@@ -125,3 +125,13 @@ The PR must remain Draft until native build/smoke/GUI are verified.
 - The test-only smoke includes a fixture with forged header newlines and
   unexpected "Verified" classification, which must remain rejected or inert
   even when a valid pair of text captures exists.
+
+
+## GitHub Actions evidence on initial Draft PR head
+
+2026-11-17, initial PR #25 head
+`d37e5b483a34c9c403c70d65c2d092918fe5a6c7`:
+- [UIv2 Windows build and smoke #44154189874](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44154189874) — **Failed; cause unknown**. Job `build` was reported failed with `steps=null` and `logs_url=null`; fetching its log returned HTTP 404 BlobNotFound.
+- [External tools no-EDA validation #44154189840](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44154189840) — **Failed; cause unknown**. Job also reported `steps=null` and `logs_url=null`; log fetch returned 404 BlobNotFound.
+
+No compiler diagnostic or EDA launch may be inferred from either status. Subsequent commits need checks on the new head. Native Windows GUI screenshots, UIA, p95 and RSS still **NotRun**. Keep the PR **Draft**.
