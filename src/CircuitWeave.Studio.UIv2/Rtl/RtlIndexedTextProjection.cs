@@ -57,7 +57,7 @@ public sealed class RtlIndexedTextProjection
             artifact.Identity.Revision < 1 || artifact.Size <= 0 ||
             string.IsNullOrWhiteSpace(artifact.Identity.ProjectId) ||
             string.IsNullOrWhiteSpace(artifact.Identity.ArtifactId) ||
-            artifact.Identity.Sha256.Length != 64 ||
+            artifact.Identity.Sha256 is not { Length: 64 } ||
             !artifact.Identity.Sha256.All(c =>
                 c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F') ||
             artifact.Text.Contains('\uFFFD') || artifact.Text.Contains('\0'))
@@ -102,9 +102,14 @@ public sealed class RtlIndexedTextProjection
             if (cursor < cap && text[cursor] == '\n') cursor++;
         }
 
-        if (cursor == cap && cap > 0 && text[cap - 1] is ('\r' or '\n') &&
-            lines.Count < MaxIndexedLines)
-            lines.Add(new(cap, 0));
+        // A trailing line break always denotes one more (possibly empty) line.
+        // If the line-index budget is exhausted this terminal line is hidden,
+        // which MUST make the capture partial instead of silently complete.
+        if (cursor == cap && cap > 0 && text[cap - 1] is ('\r' or '\n'))
+        {
+            if (lines.Count < MaxIndexedLines) lines.Add(new(cap, 0));
+            else partial = true;
+        }
         partial |= cursor < cap;
         return new(artifact.Identity, text, lines.ToArray(), markers.ToArray(),
             cap, partial);
