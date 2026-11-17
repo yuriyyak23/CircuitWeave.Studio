@@ -33,7 +33,8 @@ public sealed record OptimizationViewerKey(
 
 public enum OptimizationPreviewState { Inspected, Unsupported }
 
-public sealed record OptimizationTextLine(int Number, string Text);
+public sealed record OptimizationTextLine(int Number, string Text, int Offset = 0,
+    int OriginalLength = 0, bool Partial = false);
 public sealed record OptimizationLexicalMarker(int Line, string Label);
 public sealed record OptimizationTextHit(int Line, int Column, string Snippet);
 
@@ -58,10 +59,10 @@ public sealed record OptimizationPreviewDocument(
 public static class OptimizationPreviewProjector
 {
     public const int MaxArtifacts = 96;
-    public const int MaxCharacters = 48_000;
-    public const int MaxLines = 1_000;
+    public const int MaxCharacters = 1_000_000;
+    public const int MaxLines = 20_000;
     public const int MaxLineCharacters = 384;
-    public const int MaxMarkers = 80;
+    public const int MaxMarkers = 160;
     public const int MaxHits = 40;
     public const int MaxSearchLength = 128;
     public const int PageLines = 42;
@@ -179,7 +180,8 @@ public static class OptimizationPreviewProjector
             if (visibleLength < fullLength) clippedLine = true;
             string visible = text.Substring(first, visibleLength);
             int lineNumber = lines.Count + 1;
-            lines.Add(new(lineNumber, visible));
+            lines.Add(new(lineNumber, visible, first, fullLength,
+                visibleLength < fullLength || (cursor == limit && limit < text.Length)));
             if (markers.Count < MaxMarkers && IsLexicalMarker(visible))
                 markers.Add(new(lineNumber, visible.Trim().Length > 100
                     ? visible.Trim()[..100] + "…" : visible.Trim()));
@@ -213,9 +215,14 @@ public static class OptimizationPreviewProjector
         Math.Max(1, (document.Lines.Count + PageLines - 1) / PageLines);
 
     public static IReadOnlyList<OptimizationTextLine> Page(
-        OptimizationPreviewDocument document, int page) =>
-        document.Lines.Skip(Math.Clamp(page, 0, PageCount(document) - 1) * PageLines)
-            .Take(PageLines).ToArray();
+        OptimizationPreviewDocument document, int page)
+    {
+        int start = Math.Clamp(page, 0, PageCount(document) - 1) * PageLines;
+        var result = new List<OptimizationTextLine>(PageLines);
+        for (int i = start; i < Math.Min(document.Lines.Count, start + PageLines); i++)
+            result.Add(document.Lines[i]);
+        return result.AsReadOnly();
+    }
 
     public static IReadOnlyList<OptimizationTextHit> Search(
         OptimizationPreviewDocument document, string? query)
