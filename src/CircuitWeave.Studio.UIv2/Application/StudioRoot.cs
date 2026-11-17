@@ -7,6 +7,10 @@ using CircuitWeave.Studio.UIv2.Panels;
 using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.UIv2.Shell;
+using CircuitWeave.Studio.UIv2.Settings;
+using CircuitWeave.Studio.UIv2.Localization;
+using Windows.ApplicationModel.DataTransfer;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
@@ -25,6 +29,7 @@ internal sealed class StudioRoot : Component
     private readonly AcceptedBindingsReader _bindingReader = new();
     private readonly ProjectLoadGate _loadGate = new();
     private readonly ProjectLoadGate _bindingChoiceGate = new();
+    private readonly ProjectLoadGate _setupInspectionGate = new();
     private StudioWorkspaceSession? _acceptedSelectionSession;
     private long _acceptedSelectionRevision;
     private bool _suspendSelection;
@@ -51,6 +56,26 @@ internal sealed class StudioRoot : Component
         (ShellPaletteMode palette, Action<ShellPaletteMode>? setPalette) =
             UseState(ShellPaletteMode.Closed);
         (string paletteQuery, Action<string>? setPaletteQuery) = UseState("");
+        (UiUserPreferences preferences, Action<UiUserPreferences>? setPreferences) =
+            UseState(StartupOptions.Preferences);
+        (UiUserPreferences? wizardDraft, Action<UiUserPreferences?>? setWizardDraft) =
+            UseState<UiUserPreferences?>(null);
+        (int wizardStep, Action<int>? setWizardStep) = UseState(0);
+        (PassiveSetupInspection inspection, Action<PassiveSetupInspection>? setInspection) =
+            UseState(PassiveSetupInspection.NotRun);
+        (string setupMessage, Action<string>? setSetupMessage) = UseState("");
+
+        UseEffect(() =>
+        {
+            // Display preference only; never affect accepted publication or receipt bytes.
+            if (ReactorApp.PrimaryWindow?.NativeWindow.Content is FrameworkElement root)
+                root.RequestedTheme = preferences.Theme switch
+                {
+                    UiThemeChoice.Light => ElementTheme.Light,
+                    UiThemeChoice.Dark => ElementTheme.Dark,
+                    _ => ElementTheme.Default
+                };
+        }, preferences.Theme);
 
         void ClosePalette()
         {
@@ -74,6 +99,98 @@ internal sealed class StudioRoot : Component
             if (!DocumentsCurrent()) return;
             setDocs(docs.Open(view));
             ClosePalette();
+        }
+        void BeginSettings()
+        {
+            if (!DocumentsCurrent()) return;
+            setWizardDraft(preferences);
+            setWizardStep(0);
+            setSetupMessage("");
+            Open(WorkbenchView.Settings);
+        }
+        void ChangeDraft(UiUserPreferences next)
+        {
+            if (!DocumentsCurrent() || docs.Active != WorkbenchView.Settings) return;
+            _setupInspectionGate.Cancel();
+            setInspection(PassiveSetupInspection.NotRun);
+            setWizardDraft(next);
+        }
+        void ExitSettings(bool finish)
+        {
+            if (!DocumentsCurrent() || docs.Active != WorkbenchView.Settings) return;
+            _setupInspectionGate.Cancel();
+            if (finish && wizardDraft is not null)
+            {
+                if (!UiPreferenceStore.TrySave(wizardDraft, out string reason))
+                {
+                    setSetupMessage("Settings not saved: " + reason + ". Previous preferences retained.");
+                    return;
+                }
+                setPreferences(wizardDraft);
+            }
+            setWizardDraft(null);
+            setDocs(docs.Close(WorkbenchView.Settings));
+        }
+        async Task PickSetupPathAsync(string kind)
+        {
+            UiUserPreferences? expected = wizardDraft;
+            if (expected is null || !DocumentsCurrent() || docs.Active != WorkbenchView.Settings) return;
+            try
+            {
+                string? chosen = kind switch
+                {
+                    "profile" => await ProjectPicker.PickNamedJsonAsync("external-tools.local.json"),
+                    "report" => await ProjectPicker.PickNamedJsonAsync("installation-report.json"),
+                    "root" => await ProjectPicker.PickInstallationRootAsync(),
+                    _ => null
+                };
+                if (chosen is null || !_setupInspectionGateSafe() ||
+                    !ReferenceEquals(wizardDraft, expected)) return;
+                UiUserPreferences next = kind switch
+                {
+                    "profile" => expected with { ProfilePath = chosen },
+                    "report" => expected with { ReportPath = chosen },
+                    "root" => expected with { InstallRoot = chosen },
+                    _ => expected
+                };
+                ChangeDraft(next);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
+                InvalidDataException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+            {
+                setSetupMessage("Path selection refused: " + ex.GetType().Name + ". No changes saved.");
+            }
+        }
+        bool _setupInspectionGateSafe() => DocumentsCurrent() && docs.Active == WorkbenchView.Settings;
+        async Task InspectSetupAsync()
+        {
+            UiUserPreferences selected = wizardDraft ?? preferences;
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _setupInspectionGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setInspection(PassiveSetupInspection.NotRun with { Status = "Inspecting local profile · no launch…" });
+            try
+            {
+                PassiveSetupInspection result = await PassiveSetupInspector.InspectAsync(selected, ticket.Token);
+                if (_setupInspectionGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                    DocumentsCurrent() && (docs.Active == WorkbenchView.Settings || docs.Active == WorkbenchView.Tools))
+                    setInspection(result);
+            }
+            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
+        }
+        void CopyPinCommand()
+        {
+            if (inspection.PinCommand is null) return;
+            try
+            {
+                DataPackage package = new();
+                package.SetText(inspection.PinCommand);
+                Clipboard.SetContent(package);
+                setSetupMessage("Pin command copied; not executed.");
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or
+                System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
+            { setSetupMessage("Clipboard unavailable; no execution attempted."); }
         }
         void ActivateDocument(WorkbenchView view)
         {
@@ -248,8 +365,13 @@ internal sealed class StudioRoot : Component
                 setSelectedSource(null);
                 setSelectedBinding(null);
                 setStale(false);
+                UiUserPreferences remembered = UiPreferenceStore.RememberAccepted(preferences, accepted.ProjectPath);
+                setPreferences(remembered);
+                bool recentPersisted = UiPreferenceStore.TrySave(remembered, out _);
+                setWizardDraft(null);
+                _setupInspectionGate.Cancel();
                 setMessage("Validated publication bytes · Structural only · NOT VERIFIED · S02 " +
-                    projection.Availability);
+                    projection.Availability + (recentPersisted ? "" : " · Recent not saved"));
             }
             catch (OperationCanceledException) when (ticket.token.IsCancellationRequested)
             {
@@ -298,7 +420,11 @@ internal sealed class StudioRoot : Component
             if (path is not null && !busy) _ = OpenAsync(path);
         }
 
-        void CloseActive() => CloseDocument(docs.Active);
+        void CloseActive()
+        {
+            if (docs.Active == WorkbenchView.Settings) ExitSettings(false);
+            else CloseDocument(docs.Active);
+        }
 
         void ExecuteUiCommand(StudioCommandId cmd)
         {
@@ -315,6 +441,7 @@ internal sealed class StudioRoot : Component
                 case StudioCommandId.CloseDocument: CloseActive(); break;
                 case StudioCommandId.OpenToolCenter: Open(WorkbenchView.Tools); break;
                 case StudioCommandId.InspectDiagnostics: Open(WorkbenchView.Diagnostics); break;
+                case StudioCommandId.OpenSettings: BeginSettings(); break;
                 // Deliberately no default native tool dispatch or arbitrary command execution.
             }
         }
@@ -343,6 +470,7 @@ internal sealed class StudioRoot : Component
             {
                 _bindingChoiceGate.Dispose();
                 _loadGate.Dispose();
+                _setupInspectionGate.Dispose();
             };
         }, "startup-only");
 
@@ -354,7 +482,13 @@ internal sealed class StudioRoot : Component
             {
                 if (workspace is not null)
                     _ = SelectBindingArtifactsAsync(workspace, docs.Revision, manifestId, lockId);
-            }, bindingChoiceBusy, CancelBindingArtifacts);
+            }, bindingChoiceBusy, CancelBindingArtifacts,
+            new SettingsSetupProps(wizardDraft ?? preferences, wizardStep, path, inspection,
+                preferences.Recent, step => setWizardStep(step), ChangeDraft,
+                () => _ = BrowseAsync(), recent => _ = OpenAsync(recent),
+                kind => _ = PickSetupPathAsync(kind), () => _ = InspectSetupAsync(),
+                CopyPinCommand, () => ExitSettings(true), () => ExitSettings(false)),
+            inspection, () => _ = InspectSetupAsync(), BeginSettings);
 
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
             () => _ = BrowseAsync(), Refresh, Cancel, Open,
@@ -363,7 +497,7 @@ internal sealed class StudioRoot : Component
             () => ShowPalette(ShellPaletteMode.QuickOpen),
             () => ShowPalette(ShellPaletteMode.Commands),
             () => NextRecent(false), () => NextRecent(true),
-            ReturnRecent, GoBack, GoForward));
+            ReturnRecent, GoBack, GoForward, BeginSettings, wizardDraft?.Language ?? preferences.Language));
 
         Element toolbar = Component<MainToolbar, MainToolbarProps>(new(
             () => _ = BrowseAsync(), Refresh, Open, workspace is not null,
@@ -382,10 +516,12 @@ internal sealed class StudioRoot : Component
             ? Empty()
             : Component<ShellPalettePanel, ShellPaletteProps>(new(
                 palette, paletteQuery, value => setPaletteQuery(value),
-                Open, ExecuteUiCommand, ClosePalette, workspace is not null, busy))
+                Open, ExecuteUiCommand, ClosePalette, workspace is not null, busy,
+                wizardDraft?.Language ?? preferences.Language))
                 .WithKey("palette:" + palette + ":" + docs.Revision);
 
-        Element output = Component<OutputPanel, OutputProps>(new(workspace, message));
+        Element output = Component<OutputPanel, OutputProps>(new(workspace,
+            setupMessage.Length == 0 ? message : setupMessage));
         Element status = Component<StatusBar, StatusBarProps>(new(
             workspace?.Project.Title ?? "No project", docs.Revision,
             workspace is not null, busy,
