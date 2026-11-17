@@ -154,9 +154,10 @@ internal static class ImportTemplateWorkflow
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        string reason = "Plan does not match the inspected local source.";
         if (!string.Equals(plan.SourceSha256, scan.RawSha256, StringComparison.Ordinal) ||
             !string.Equals(plan.Content, scan.Preview, StringComparison.Ordinal) ||
-            !TryDestination(plan.Directory, acceptedProjectPath, out string directory, out string reason) ||
+            !TryDestination(plan.Directory, acceptedProjectPath, out string directory, out reason) ||
             !string.Equals(directory, plan.Directory, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(Path.GetDirectoryName(plan.OutputPath), directory,
                 StringComparison.OrdinalIgnoreCase) ||
