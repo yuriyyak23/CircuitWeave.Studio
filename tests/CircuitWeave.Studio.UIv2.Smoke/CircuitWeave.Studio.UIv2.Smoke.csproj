@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>15.0</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageId.cs" Link="StageId.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageCatalog.cs" Link="StageCatalog.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/DocumentWorkspace.cs" Link="DocumentWorkspace.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Safety/TrustPresentation.cs" Link="TrustPresentation.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Safety/UiSafetyPolicy.cs" Link="UiSafetyPolicy.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/ProjectLoadGate.cs" Link="ProjectLoadGate.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/SelectionIdentity.cs" Link="SelectionIdentity.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ArtifactDocumentIdentity.cs" Link="ArtifactDocumentIdentity.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/UiLayoutState.cs" Link="UiLayoutState.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Integrations/ToolRouteCatalog.cs" Link="ToolRouteCatalog.cs" />
+  </ItemGroup>
+</Project>

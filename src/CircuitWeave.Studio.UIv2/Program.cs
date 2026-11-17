@@ -1,0 +1,44 @@
+using Microsoft.UI.Reactor;
+
+namespace CircuitWeave.Studio.UIv2;
+
+internal static class Program
+{
+    [STAThread]
+    private static void Main(string[] args)
+    {
+        try
+        {
+            StartupOptions.InitialProject = StartupOptions.ResolveProject(args);
+        }
+        catch (ArgumentException ex)
+        {
+            StartupOptions.Error = ex.Message;
+        }
+
+        ReactorApp.Run<Application.StudioRoot>("CircuitWeave Studio — UIv2", 1480, 920);
+    }
+}
+
+internal static class StartupOptions
+{
+    internal static string? InitialProject { get; set; }
+    internal static string? Error { get; set; }
+
+    internal static string? ResolveProject(IReadOnlyList<string> args)
+    {
+        if (args.Count == 0) return null;
+        string path;
+        if (args.Count == 2 && args[0] == "--project")
+            path = args[1];
+        else if (args.Count == 1 && !args[0].StartsWith("-", StringComparison.Ordinal))
+            path = args[0];
+        else
+            throw new ArgumentException("Usage: UIv2 [--project <absolute studio.project.json>]");
+
+        if (!Path.IsPathFullyQualified(path) ||
+            !Path.GetFileName(path).Equals("studio.project.json", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Only an absolute path to studio.project.json is accepted.");
+        return Path.GetFullPath(path);
+    }
+}
