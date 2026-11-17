@@ -9,7 +9,7 @@
 | S03 HWIR | Bounded directed graph, hierarchy/table, exact HWIR admission | 10k-node large dataset viewport, graph focus/MRU | Canonical semantic and mapping provenance |
 | S04 Optimization | Read-only MLIR workbench, independent pinned diff, search/paging | Producer pass timeline integration only from actual journal | Exact pass in/out digests, ordered pass receipt |
 | S05 RTL | Read-only SystemVerilog editor, netlist bit connectivity, diagnostics | Exact RTL signal navigation/visibility in artifact tabs | Accepted RTL↔source proof and safe external gate |
-| S06 Simulation | В master после PR #18/#24: синхронные 8-row canvas/ruler, SHA-bound multirow index, carry-in, cursor probe, scope tree, 100k worker signal search, pin/page, A/B ticks; без симулятора/verification claim | Stage IV [Draft #27](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/27): exact indexed Prev/Next через 100-event page; затем native keyboard/UIA/perf, dense pagination, условный retire viewer | Отдельно: digest-bound simulator run, VCD/RTL/Golden/retire clock mapping, approved external viewer host; Windows native QA NotRun |
+| S06 Simulation | VCD indexed waveform, cursor tick, ruler and signal search | Large dataset, FST and retire alignment | Trusted VCD/retire/clock/Golden identity |
 | S07 Verification | Bounded evidence matrix, formal report inspection and compare | Qualified assumptions/witness first mismatch only with true scope | Independent verifier |
 | S08 Physical | Prerequisites, report inventory, conditional host-pinned EXT13 metrics | Real producer report target/corner/unit selection | Typed independently admitted physical contracts |
 
