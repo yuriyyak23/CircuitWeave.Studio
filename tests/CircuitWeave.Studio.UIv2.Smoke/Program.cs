@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using CircuitWeave.Studio.UIv2.Graph;
 using CircuitWeave.Studio.WinUI.Components;
+using CircuitWeave.Studio.UIv2.Evidence;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.Integration;
@@ -399,5 +400,113 @@ Console.WriteLine($"S03 TEST-ONLY 10k index + 2-hop projection p95={p95:F2} ms "
 
 BindingMatrixChecks.Run(Check);
 checks += RtlS05Smoke.Run();
+#region S07 test-only negative contract fixtures — never real hardware evidence
+const string testShaReport = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const string testShaReceipt = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const string testShaHwir = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+const string testShaSource = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+var testGraph = new StudioGraphSnapshot(StudioContractVersions.Graph,
+    "test-only-snapshot", "top", "TEST ONLY", [], []);
+var reportRef = new StudioArtifactReference("report-A", StudioArtifactKind.VerificationReport,
+    "reports/report-A.json", testShaReport, 32, "application/json");
+var receiptRef = new StudioArtifactReference("receipt-A", StudioArtifactKind.CandidateRunProvenance,
+    "reports/receipt-A.json", testShaReceipt, 64, "application/json");
+var reportInspected = new StudioArtifactInspection(reportRef, "/test-only/report-A.json",
+    testShaReport, true, 32);
+var receiptInspected = new StudioArtifactInspection(receiptRef, "/test-only/receipt-A.json",
+    testShaReceipt, true, 64);
+var testProject = new StudioProjectManifest(StudioContractVersions.Project, "project-A",
+    "TEST ONLY — not a verification run", [reportRef, receiptRef]);
+var testCandidate = new StudioFormalRunCandidate("receipt-A", testShaReceipt,
+    "sby", "producer-declared-version", "same-property-name", "PASS",
+    "report-A", testShaReport, 1, "UNQUALIFIED");
+StudioWorkspaceSession Fixture(IReadOnlyList<StudioArtifactInspection> artifacts,
+    IReadOnlyList<StudioFormalRunCandidate>? candidates,
+    StudioPublishedBuildState? buildState = null) =>
+    new("/test-only/studio.project.json", testProject, testGraph, artifacts,
+        null, null, null, null, [], BuildState: buildState, FormalRunCandidates: candidates);
+var good = Fixture([reportInspected, receiptInspected], [testCandidate]);
+var m = EvidenceMatrixProjector.Build(good, 4, false);
+Check(m.Rows.Count == 1 && m.Rows[0].Method == EvidenceMethod.Formal,
+    "S07 candidate produces exact report row");
+Check(m.Rows[0].ProducerReport.Contains("PASS") &&
+      m.Rows[0].Status == EvidenceRowStatus.Unqualified &&
+      !m.Rows[0].IsIndependentlyQualified, "S07 producer PASS is not Verified");
+Check(m.Filter(null, EvidenceRowStatus.Qualified).Count == 0,
+    "S07 no manufactured Qualified");
+Check(m.Rows[0].GoldenDigest == "Unknown" && m.Rows[0].RtlDigest == "Unknown" &&
+      m.Rows[0].Assumptions == "Unknown" && m.Rows[0].Coverage == "Unknown",
+    "S07 missing Golden, RTL, assumptions, coverage fail closed");
+Check(m.Rows[0].Scope.Contains("producer-declared") &&
+      m.Rows[0].FailReason.Contains("Unqualified"),
+    "S07 bounded formal cannot become unbounded equivalence");
+Check(!m.Rows[0].CanNavigateToMismatch && m.Rows[0].MismatchLink.Contains("Unmapped"),
+    "S07 witness without admitted trace relation cannot navigate");
+Check(m.Rows[0].Identity!.IsCurrent(good, 4, false) &&
+      !m.Rows[0].Identity!.IsCurrent(good, 5, false) &&
+      !m.Rows[0].Identity!.IsCurrent(good, 4, true),
+    "S07 identity bound to revision and stale state");
+Check(!m.Rows[0].Identity!.IsCurrent(
+    good with { Project = testProject with { ProjectId = "different-project" } }, 4, false),
+    "S07 same named report in different project is not current");
+var duplicateManifest = good with {
+    Project = testProject with { Artifacts = [reportRef, reportRef, receiptRef] }
+};
+Check(EvidenceMatrixProjector.Build(duplicateManifest, 4, false).Rows[0].Status ==
+      EvidenceRowStatus.Blocked, "S07 duplicate manifest artifact identity blocks");
+var duplicatedCandidates = EvidenceMatrixProjector.Build(
+    Fixture([reportInspected, receiptInspected], [testCandidate, testCandidate]), 4, false);
+Check(duplicatedCandidates.Rows.Count == 2 &&
+      duplicatedCandidates.Rows.All(row => row.Status == EvidenceRowStatus.Blocked &&
+                                           row.Identity is null) &&
+      duplicatedCandidates.Rows.Select(row => row.Key).Distinct().Count() == 2,
+    "S07 duplicate producer candidate has no selection identity or key collision");
+var staleMatrix = EvidenceMatrixProjector.Build(good, 4, true);
+Check(staleMatrix.Rows[0].ArtifactState == EvidenceArtifactState.Stale &&
+      !staleMatrix.Rows[0].Identity!.IsCurrent(good, 4, true),
+    "S07 stale accepted bytes never navigable");
+var wrongReport = reportInspected with { ActualSha256 = testShaHwir };
+var bad = Fixture([wrongReport, receiptInspected], [testCandidate]);
+Check(EvidenceMatrixProjector.Build(bad, 4, false).Rows[0].Status == EvidenceRowStatus.Blocked &&
+      EvidenceMatrixProjector.Build(bad, 4, false).Rows[0].Identity is null,
+    "S07 wrong report SHA blocks inspection");
+var wrongSize = reportInspected with { ActualSize = 31 };
+Check(EvidenceMatrixProjector.Build(Fixture([wrongSize, receiptInspected], [testCandidate]), 4, false)
+      .Rows[0].Status == EvidenceRowStatus.Blocked,
+    "S07 wrong report size blocks inspection");
+Check(EvidenceMatrixProjector.Build(Fixture([reportInspected], [testCandidate]), 4, false)
+      .Rows[0].Status == EvidenceRowStatus.Blocked,
+    "S07 missing receipt blocks inspection");
+var alternativeTarget = new StudioPublishedBuildState("cwstudio.build-state/v1",
+    "project-A", "build-A", "candidateOnly", testShaHwir, testShaSource,
+    null, "different-target", "different-family", "backend", null, [], "TEST ONLY");
+var targetMatrix = EvidenceMatrixProjector.Build(
+    Fixture([reportInspected, receiptInspected], [testCandidate], alternativeTarget), 4, false);
+Check(targetMatrix.Rows[0].Status == EvidenceRowStatus.Unqualified &&
+      targetMatrix.Rows[0].Target.Contains("target digest, clock and mode Unknown"),
+    "S07 mismatched target/clock/mode cannot be silently proven");
+var noCandidate = EvidenceMatrixProjector.Build(
+    Fixture([reportInspected], []), 4, false);
+Check(noCandidate.Rows[0].Method == EvidenceMethod.Unknown &&
+      noCandidate.Rows[0].Status == EvidenceRowStatus.Unqualified &&
+      noCandidate.Rows[0].Scope.StartsWith("Unknown"),
+    "S07 opaque or truncated report has no inferred claim or PASS");
+Check(!noCandidate.Rows[0].CanNavigateToMismatch,
+    "S07 same property name cannot open unrelated trace");
+var absent = EvidenceMatrixProjector.Build(Fixture([], []), 4, false);
+Check(absent.Rows[0].Status == EvidenceRowStatus.NotRun,
+    "S07 absent reports are NotRun");
+Check(EvidenceMatrixProjector.Build(null, 0, false).Rows[0].Status ==
+      EvidenceRowStatus.NotRun, "S07 no project");
+var many = Enumerable.Range(0, 140).Select(i =>
+{
+    var reference = reportRef with { Id = "test-only-" + i };
+    return new StudioArtifactInspection(reference, "/test-only/" + i, testShaReport, true, 32);
+}).ToArray();
+var bounded = EvidenceMatrixProjector.Build(Fixture(many, []), 4, false);
+Check(bounded.Rows.Count == EvidenceMatrixProjector.MaxRows &&
+      bounded.TotalRows == 140 && bounded.Truncated, "S07 bounded report projection");
+#endregion
+
 PhysicalWorkspaceSmoke.Run(Check);
 Console.WriteLine("UIv2 pure contract smoke: " + checks + " checks passed (no Windows GUI tested).");
