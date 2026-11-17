@@ -6,6 +6,8 @@ using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Panels;
 using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.Source;
+using CircuitWeave.Studio.UIv2.State;
+using CircuitWeave.Studio.UIv2.Rtl;
 using CircuitWeave.Studio.UIv2.Shell;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
@@ -40,9 +42,8 @@ internal sealed class StudioRoot : Component
         (SourceComparisonPin? pinnedSource, Action<SourceComparisonPin?>? pinSource) = UseState<SourceComparisonPin?>(null);
         (SourceEditorUiState? sourceEditor, Action<SourceEditorUiState>? setSourceEditor) =
             UseState(SourceEditorUiState.Initial(null, 0));
-        (bool showExplorer, Action<bool>? setExplorer) = UseState(true);
-        (bool showInspector, Action<bool>? setInspector) = UseState(false);
-        (bool showOutput, Action<bool>? setOutput) = UseState(false);
+        (UiLayoutState? layout, Action<UiLayoutState>? setLayout) =
+            UseState(new UiLayoutState());
         (bool busy, Action<bool>? setBusy) = UseState(false);
         (bool bindingChoiceBusy, Action<bool>? setBindingChoiceBusy) = UseState(false);
         (bool stale, Action<bool>? setStale) = UseState(false);
@@ -85,7 +86,7 @@ internal sealed class StudioRoot : Component
         }
         void NextRecent(bool backwards)
         {
-            if (DocumentsCurrent()) setDocs(docs.CycleRecent(backwards));
+            if (DocumentsCurrent()) setDocs(docs.CycleDocumentRecent(workspace, backwards));
         }
         void ReturnRecent()
         {
@@ -93,12 +94,97 @@ internal sealed class StudioRoot : Component
         }
         void GoBack()
         {
-            if (DocumentsCurrent()) setDocs(docs.Back());
+            if (DocumentsCurrent()) setDocs((docs with { Artifacts = docs.Artifacts.Deactivate() }).Back());
         }
         void GoForward()
         {
-            if (DocumentsCurrent()) setDocs(docs.Forward());
+            if (DocumentsCurrent()) setDocs((docs with { Artifacts = docs.Artifacts.Deactivate() }).Forward());
         }
+        bool CanMutateArtifact(ArtifactDocumentIdentity? key = null) =>
+            DocumentsCurrent() && workspace is not null && !stale && !busy &&
+            !_suspendSelection && (key is null || key.IsAdmitted(workspace, docs.Revision));
+
+        void OpenArtifact(StudioArtifactInspection inspection)
+        {
+            if (!CanMutateArtifact()) return;
+            ArtifactDocumentIdentity? key = ArtifactDocumentIdentity.Capture(
+                workspace, docs.Revision, inspection);
+            if (key is not null)
+            {
+                setDocs(docs.OpenArtifact(workspace, key));
+                ClosePalette();
+            }
+            else setMessage("Blocked: artifact does not have one exact SHA/size admission.");
+        }
+
+        void ActivateArtifact(ArtifactDocumentIdentity key)
+        {
+            if (CanMutateArtifact(key)) setDocs(docs.ActivateArtifact(workspace, key));
+        }
+        void CloseArtifact(ArtifactDocumentIdentity key)
+        {
+            if (CanMutateArtifact(key)) setDocs(docs.CloseArtifact(key));
+        }
+        void TogglePinArtifact(ArtifactDocumentIdentity key)
+        {
+            if (CanMutateArtifact(key)) setDocs(docs.PinArtifact(key));
+        }
+        void MoveArtifact(ArtifactDocumentIdentity key, int index)
+        {
+            if (CanMutateArtifact(key)) setDocs(docs.MoveArtifact(key, index));
+        }
+        void ToggleSplit()
+        {
+            if (CanMutateArtifact()) setDocs(docs.ToggleArtifactSplit());
+        }
+        void ShowSecondary(ArtifactDocumentIdentity key)
+        {
+            if (CanMutateArtifact(key)) setDocs(docs.ShowSecondaryArtifact(key));
+        }
+        void SelectArtifactLine(ArtifactDocumentIdentity key, int line)
+        {
+            if (!CanMutateArtifact(key) || key.ViewKind != "SystemVerilog") return;
+            RtlArtifactDocument? rtl = RtlWorkspaceProjection.From(workspace, docs.Revision)
+                .SingleOrDefault(x => x.Identity.HasExactIdentity(
+                    key.ProjectId, key.Revision, key.ArtifactId, key.Sha256, "Code"));
+            int visible = rtl?.CanDisplay == true
+                ? RtlTextProjection.Create(rtl.Text).Page(0).Count : 0;
+            setDocs(docs.SelectArtifactLine(key, line, visible));
+        }
+
+        void SaveUiLayout()
+        {
+            if (!CanMutateArtifact()) return;
+            bool saved = UiLayoutStore.TrySave(UiLayoutStore.Capture(docs, layout));
+            setMessage(saved ? "UI-only layout saved; not project/evidence state." :
+                "UI layout unavailable: settings path could not be written safely.");
+        }
+        void RestoreUiLayout()
+        {
+            if (!CanMutateArtifact()) return;
+            UiLayoutProfile? profile = UiLayoutStore.Load();
+            DocumentWorkspace restored = UiLayoutStore.Restore(docs, workspace, profile);
+            setDocs(restored);
+            setLayout(profile is not null && profile.ProjectId == docs.ProjectId
+                ? profile.Layout.Normalize() : new UiLayoutState());
+            setMessage(profile is null || profile.ProjectId != docs.ProjectId
+                ? "Invalid/missing layout: safe defaults restored."
+                : "UI-only layout requested; each artifact revalidated against accepted bytes.");
+        }
+        void ResetUiLayout()
+        {
+            if (!DocumentsCurrent()) return;
+            setDocs(docs with { Artifacts = ArtifactTabState.Empty });
+            setLayout(new UiLayoutState());
+        }
+        void ReopenClosedArtifact()
+        {
+            if (!CanMutateArtifact()) return;
+            ArtifactDocumentIdentity? recent = docs.Artifacts.ClosedMru
+                .FirstOrDefault(x => x.IsAdmitted(workspace, docs.Revision));
+            if (recent is not null) setDocs(docs.OpenArtifact(workspace, recent));
+        }
+
         void SelectNode(string id)
         {
             // Reject graph callbacks from stale accepted sessions/revisions.
@@ -118,7 +204,7 @@ internal sealed class StudioRoot : Component
                 workspace is not null && workspace.Project.ProjectId == selection.Document.ProjectId)
             {
                 setSelectedBinding(selection);
-                setInspector(true);
+                setLayout(layout with { InspectorVisible = true });
             }
         }
 
@@ -137,7 +223,7 @@ internal sealed class StudioRoot : Component
                 (workspace is null ||
                  !selection.IsCurrent(workspace, docs.Revision))) return;
             setSelectedSource(selection);
-            setInspector(true);
+            setLayout(layout with { InspectorVisible = true });
         }
 
         void CancelBindingArtifacts()
@@ -298,7 +384,11 @@ internal sealed class StudioRoot : Component
             if (path is not null && !busy) _ = OpenAsync(path);
         }
 
-        void CloseActive() => CloseDocument(docs.Active);
+        void CloseActive()
+        {
+            if (docs.ActiveArtifact is { } key) CloseArtifact(key);
+            else CloseDocument(docs.Active);
+        }
 
         void ExecuteUiCommand(StudioCommandId cmd)
         {
@@ -309,9 +399,9 @@ internal sealed class StudioRoot : Component
                 case StudioCommandId.RefreshPublication: Refresh(); break;
                 case StudioCommandId.CancelLoad: Cancel(); break;
                 case StudioCommandId.OpenOverview: Open(WorkbenchView.Overview); break;
-                case StudioCommandId.ToggleExplorer: setExplorer(!showExplorer); break;
-                case StudioCommandId.ToggleInspector: setInspector(!showInspector); break;
-                case StudioCommandId.ToggleOutput: setOutput(!showOutput); break;
+                case StudioCommandId.ToggleExplorer: setLayout(layout with { ExplorerVisible = !layout.ExplorerVisible }); break;
+                case StudioCommandId.ToggleInspector: setLayout(layout with { InspectorVisible = !layout.InspectorVisible }); break;
+                case StudioCommandId.ToggleOutput: setLayout(layout with { OutputVisible = !layout.OutputVisible }); break;
                 case StudioCommandId.CloseDocument: CloseActive(); break;
                 case StudioCommandId.OpenToolCenter: Open(WorkbenchView.Tools); break;
                 case StudioCommandId.InspectDiagnostics: Open(WorkbenchView.Diagnostics); break;
@@ -346,7 +436,7 @@ internal sealed class StudioRoot : Component
             };
         }, "startup-only");
 
-        Element active = WorkspaceRouter.Render(docs.Active, workspace, Open, () => _ = BrowseAsync(),
+        Element stage = WorkspaceRouter.Render(docs.Active, workspace, Open, () => _ = BrowseAsync(),
             selectedNode, SelectNode, stale, docs.Revision, ShowSourceDetails,
             bindings, selectedBinding, SelectBinding, pinnedSource, pinSource,
             sourceEditor, SaveSourceEditor,
@@ -354,23 +444,34 @@ internal sealed class StudioRoot : Component
             {
                 if (workspace is not null)
                     _ = SelectBindingArtifactsAsync(workspace, docs.Revision, manifestId, lockId);
-            }, bindingChoiceBusy, CancelBindingArtifacts);
+            }, bindingChoiceBusy, CancelBindingArtifacts, OpenArtifact);
+        Element active = docs.ActiveArtifact is { } activeKey
+            ? WorkspaceRouter.RenderArtifact(activeKey, workspace, stale, docs.Revision,
+                docs.Artifacts.LineFor(activeKey), line => SelectArtifactLine(activeKey, line))
+            : stage;
+        Element? secondary = docs.Artifacts.Secondary is { } second
+            ? WorkspaceRouter.RenderArtifact(second, workspace, stale, docs.Revision,
+                docs.Artifacts.LineFor(second), line => SelectArtifactLine(second, line))
+            : null;
 
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
             () => _ = BrowseAsync(), Refresh, Cancel, Open,
-            () => setExplorer(!showExplorer), () => setInspector(!showInspector),
-            () => setOutput(!showOutput), CloseActive, workspace is not null, busy,
+            () => setLayout(layout with { ExplorerVisible = !layout.ExplorerVisible }), () => setLayout(layout with { InspectorVisible = !layout.InspectorVisible }),
+            () => setLayout(layout with { OutputVisible = !layout.OutputVisible }), CloseActive, workspace is not null, busy,
             () => ShowPalette(ShellPaletteMode.QuickOpen),
             () => ShowPalette(ShellPaletteMode.Commands),
             () => NextRecent(false), () => NextRecent(true),
-            ReturnRecent, GoBack, GoForward));
+            ReturnRecent, GoBack, GoForward,
+            SaveUiLayout, RestoreUiLayout, ResetUiLayout, ToggleSplit, ReopenClosedArtifact));
 
         Element toolbar = Component<MainToolbar, MainToolbarProps>(new(
             () => _ = BrowseAsync(), Refresh, Open, workspace is not null,
             busy, workspace?.Project.Title ?? "CircuitWeave Studio UIv2"));
 
         Element documents = Component<DocumentTabHost, DocumentTabProps>(new(
-            docs, active, ActivateDocument, CloseDocument))
+            docs, active, secondary, ActivateDocument, CloseDocument,
+            ActivateArtifact, CloseArtifact, TogglePinArtifact, MoveArtifact,
+            ToggleSplit, ShowSecondary))
             .WithKey("uiv2-docs:" + (docs.ProjectId ?? "no-project") + ":" + docs.Revision);
 
         Element explorer = Component<ProjectExplorerPanel, ProjectExplorerProps>(new(
@@ -393,7 +494,7 @@ internal sealed class StudioRoot : Component
 
         return Component<WorkspaceLayout, WorkspaceLayoutProps>(new(
             menu, toolbar, explorer, documents, inspector, output, status,
-            showExplorer, showInspector, showOutput,
+            layout.Normalize(),
             paletteContent, palette != ShellPaletteMode.Closed, OnShortcut));
     }
 }
