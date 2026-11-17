@@ -37,7 +37,7 @@ public sealed record SourceEditorUiState(
     public SourceEditorUiState Select(SourceOutlineEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        return this with
+        return RememberActiveDocument() with
         {
             SelectedKey = entry.Key, FirstLine = Math.Max(1, entry.Line ?? 1),
             ActiveLine = Math.Max(1, entry.Line ?? 1),
