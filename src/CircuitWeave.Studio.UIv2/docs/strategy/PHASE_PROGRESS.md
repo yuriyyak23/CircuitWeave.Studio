@@ -57,3 +57,7 @@ async choice gate; добавлены Back/Forward, Alt+Left/Right, stage key
 `(projectId, revision, view)`, guards текущего accepted snapshot и
 тестовые отрицательные сценарии. Это **изменения исходников**, а не
 подтверждённая Windows QA. Подробности: [phase ledger](../implementation/UXV2_DOCS_PHASE_II.md).
+
+## Proposed UXV2-TRACE / S07 strict F12 increment (18.11.2026; NOT merged)
+
+Base `master` `9eb44128`, branch `feat/uiv2-s07-trace-strict-f12`. Source-only trace table and F12 preview through current HWIR selection → `StudioRoot` gate → stage 07 Traceability mode; inspected SourceMap + default graph manifest SHA/size and unique mapping/line required. UI-only pinned mapping diff available when two untruncated snapshots share exact project identity. Read-only report and independent evidence semantics unchanged: producer PASS = **Unqualified**. Source editor deep-link, RTL endpoint digests, independently admitted witness/mismatch and verified proof remain **Blocked/NotAvailable**. Portable smoke assertions **added, NotRun** until executed; native Windows/UIA/Narrator/DPI **NotRun**. [Phase ledger](../implementation/UXV2_TRACE_F12_STRICT_20261118.md).

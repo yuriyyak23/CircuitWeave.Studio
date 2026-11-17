@@ -93,10 +93,10 @@ Check(WorkspaceShortcutIndex.Resolve("P", true, false, false) ==
 Check(WorkspaceShortcutIndex.Resolve("F", true, false, false) ==
       WorkspaceShortcut.None &&
       WorkspaceShortcutIndex.Resolve("F12", false, false, false) ==
-      WorkspaceShortcut.None &&
+      WorkspaceShortcut.ExactDefinition &&
       WorkspaceShortcutIndex.Resolve("P", true, false, true) ==
       WorkspaceShortcut.None,
-    "UXV2-DOCS stage-local Ctrl+F and unqualified F12 are not stolen");
+    "UXV2-TRACE stage-local Ctrl+F remains reserved; F12 routed through strict gate");
 
 foreach (var status in Enum.GetValues<DisplayTrust>())
     Check(!TrustPresentation.GrantsHardwareVerification(status), "no proof: " + status);
@@ -615,6 +615,7 @@ Check(bounded.Rows.Count == EvidenceMatrixProjector.MaxRows &&
 #endregion
 
 checks += OptimizationS04Smoke.Run();
+TraceabilityF12Smoke.Run(Check);
 EvidenceS07Smoke.Run(Check);
 WaveformSmoke.Run(Check);
 PhysicalWorkspaceSmoke.Run(Check);
