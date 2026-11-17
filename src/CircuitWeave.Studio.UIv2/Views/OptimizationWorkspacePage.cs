@@ -17,14 +17,18 @@ internal sealed record OptimizationPrepared(
     IReadOnlyList<OptimizationPreviewDocument> Documents, string? Error = null);
 
 internal sealed record OptimizationSearchBatch(
-    StudioWorkspaceSession Session, long Revision, string Query,
-    IReadOnlyList<OptimizationGlobalHit> Hits);
+    StudioWorkspaceSession Session, long Revision, OptimizationViewerKey? SelectedKey,
+    string Query, bool AllCaptures,
+    IReadOnlyList<OptimizationTextHit> LocalHits,
+    IReadOnlyList<OptimizationGlobalHit> GlobalHits);
 
 internal sealed record OptimizationUiState(
     OptimizationDocumentTabs Tabs, string Query = "", bool AllCaptures = false,
     string Mode = "Text", int LeftPage = 0, int RightPage = 0,
     int SelectedRow = 0, string GoTo = "", string CopyFirst = "1",
-    string CopyLast = "1", string Notice = "");
+    string CopyLast = "1", string Notice = "",
+    int ArtifactPage = 0, int HitPage = 0, int MarkerPage = 0,
+    bool DifferencesOnly = false);
 
 /// <summary>
 /// Read-only MLIR workbench over loader-admitted immutable previews.
@@ -110,15 +114,25 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         {
             CancellationTokenSource cancellation = new CancellationTokenSource();
             setSearched(null);
-            if (stored.AllCaptures && stored.Query.Length > 0 && documents.Count > 0)
+            if (session is not null && !Props.Stale && stored.Query.Length > 0 &&
+                (stored.AllCaptures ? documents.Count > 0 : current?.HasText == true))
             {
+                OptimizationViewerKey? searchKey = current?.Key;
+                string query = stored.Query;
+                bool all = stored.AllCaptures;
+                OptimizationPreviewDocument? selected = current;
                 _ = Task.Run(() =>
                 {
-                    IReadOnlyList<OptimizationGlobalHit> hits;
+                    IReadOnlyList<OptimizationTextHit> localHits = [];
+                    IReadOnlyList<OptimizationGlobalHit> globalHits = [];
                     try
                     {
-                        hits = OptimizationWorkbenchProjector.SearchAll(
-                            documents, stored.Query, cancellation.Token);
+                        if (all)
+                            globalHits = OptimizationWorkbenchProjector.SearchAll(
+                                documents, query, cancellation.Token);
+                        else if (selected is not null)
+                            localHits = OptimizationPreviewProjector.Search(
+                                selected, query, cancellation.Token);
                     }
                     catch (OperationCanceledException) { return; }
                     if (cancellation.IsCancellationRequested) return;
@@ -127,12 +141,13 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                         if (!cancellation.IsCancellationRequested &&
                             ReferenceEquals(Props.Session, session) &&
                             Props.Revision == revision && !Props.Stale)
-                            setSearched(new OptimizationSearchBatch(session!, revision, stored.Query, hits));
+                            setSearched(new OptimizationSearchBatch(
+                                session, revision, searchKey, query, all, localHits, globalHits));
                     });
                 }, cancellation.Token);
             }
             return () => cancellation.Cancel();
-        }, documents, stored.AllCaptures, stored.Query, revision);
+        }, documents, current?.Key, stored.AllCaptures, stored.Query, revision, Props.Stale);
 
         void Select(OptimizationViewerKey key, int line = 1)
         {
@@ -144,7 +159,9 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                 LeftPage = (Math.Max(1, line) - 1) / OptimizationPreviewProjector.PageLines,
                 RightPage = 0, SelectedRow = line,
                 CopyFirst = Math.Max(1, line).ToString(),
-                CopyLast = Math.Max(1, line).ToString(), Notice = ""
+                CopyLast = Math.Max(1, line).ToString(), Notice = "",
+                ArtifactPage = OptimizationNavigationProjection.ArtifactPage(documents, key),
+                HitPage = 0, MarkerPage = 0, DifferencesOnly = false
             });
         }
         void Jump(int line)
