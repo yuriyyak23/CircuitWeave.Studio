@@ -12,6 +12,7 @@ using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.State;
 using CircuitWeave.Studio.UIv2.Integrations;
 using CircuitWeave.Studio.UIv2.Optimization;
+using CircuitWeave.Studio.UIv2.Qa;
 
 int checks = 0;
 void Check(bool ok, string name)
