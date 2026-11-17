@@ -132,14 +132,17 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                 ).Width(560),
                 VStack(6,
                     TextBlock("ORIGIN / OUTLINE").Bold().FontSize(13),
-                    WorkspaceChrome.Line("Artifact", current.Key.ArtifactId),
-                    WorkspaceChrome.Line("SHA-256", current.Key.Sha256),
-                    WorkspaceChrome.Line("Size", current.InspectedSize + " bytes"),
-                    WorkspaceChrome.Line("Declared hash",
-                        current.HasDeclaredDigest ? "Yes" : "No · inspected bytes only"),
-                    WorkspaceChrome.Line("Project", current.Key.ProjectId),
-                    WorkspaceChrome.Line("Revision", current.Key.AcceptedRevision.ToString()),
-                    WorkspaceChrome.Line("Origin", current.OriginPath),
+                    TextBlock("Artifact: " + UiSafetyPolicy.Preview(current.Key.ArtifactId, 60))
+                        .FontSize(11),
+                    TextBlock("SHA-256: " + current.Key.Sha256).FontSize(11),
+                    TextBlock("Size: " + current.InspectedSize + " bytes").FontSize(11),
+                    TextBlock("Declared SHA: " +
+                        (current.HasDeclaredDigest ? "Yes" : "No · inspection only")).FontSize(11),
+                    TextBlock("Project: " + UiSafetyPolicy.Preview(current.Key.ProjectId, 60))
+                        .FontSize(11),
+                    TextBlock("Revision: " + current.Key.AcceptedRevision).FontSize(11),
+                    TextBlock("Origin: " + UiSafetyPolicy.Preview(current.OriginPath, 140))
+                        .FontSize(11),
                     TextBlock("Lexical markers · no semantic module mapping")
                         .FontSize(11).Opacity(0.75),
                     ScrollView(VStack(3,
@@ -150,7 +153,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                 .WithKey(marker.Line.ToString()))
                     )).Height(150),
                     TextBlock("Execution: NotRun (no admitted journal)").FontSize(11),
-                    TextBlock("Evidence: Unqualified").FontSize(11),
+                    TextBlock("Evidence: NotRun · no verifier observed").FontSize(11),
                     TextBlock("Tool: NotInspected").FontSize(11)
                 ).Width(220)
             ),
