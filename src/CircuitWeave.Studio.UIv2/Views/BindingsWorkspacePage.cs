@@ -92,7 +92,10 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                             choices.Locks.Length == 0 ? null :
                                 choices.Locks[selectedLock].Artifact.Id))
                         .IsEnabled(!Props.ArtifactChoiceBusy)
-                        .AutomationName("Recheck explicitly chosen manifest and lock bytes")
+                        .AutomationName("Recheck explicitly chosen manifest and lock bytes"),
+                    Button("Cancel read", Props.CancelArtifactChoice)
+                        .IsEnabled(Props.ArtifactChoiceBusy)
+                        .AutomationName("Cancel explicit binding artifact read and clear old matrix")
                 ).Padding(5);
 
         void InspectReason(string code)
