@@ -429,6 +429,43 @@ StudioWorkspaceSession Fixture(IReadOnlyList<StudioArtifactInspection> artifacts
     new("/test-only/studio.project.json", testProject, testGraph, artifacts,
         null, null, null, null, [], BuildState: buildState, FormalRunCandidates: candidates);
 var good = Fixture([reportInspected, receiptInspected], [testCandidate]);
+
+var overviewNoProject = StageOverviewProjector.Build(null, false);
+Check(overviewNoProject.Count == 8 && overviewNoProject.All(row =>
+    row.Artifact == OverviewArtifactState.NoProject &&
+    row.Execution == OverviewExecutionState.Unknown &&
+    row.Evidence == OverviewEvidenceState.Unknown &&
+    row.Tool == OverviewToolState.NotInspected),
+    "UX P0 no project four independent unknown axes");
+Check(overviewNoProject.Select(row => row.Stage.View).Distinct().Count() == 8,
+    "UX P0 stage routes remain unique");
+var overviewWithReport = StageOverviewProjector.Build(good, false);
+var reportStage = overviewWithReport.Single(row => row.Stage.Id == StageId.Verification);
+Check(reportStage.Artifact == OverviewArtifactState.Inspected &&
+    reportStage.ObservedItems == 1 &&
+    reportStage.Evidence == OverviewEvidenceState.Unqualified &&
+    reportStage.Execution == OverviewExecutionState.Unknown,
+    "UX P0 producer PASS cannot promote execution or proof");
+Check(overviewWithReport.Where(row => row.Stage.Id != StageId.Verification)
+        .All(row => row.Evidence == OverviewEvidenceState.Unknown),
+    "UX P0 adjacent stage does not inherit producer claim");
+Check(overviewWithReport.All(row => row.Tool == OverviewToolState.NotInspected),
+    "UX P0 advertised tools do not mean installed or approved");
+Check(overviewWithReport.Single(row => row.Stage.Id == StageId.Physical).Artifact ==
+      OverviewArtifactState.NotAssessed,
+    "UX P0 no physical adapter must not imply absent or signoff");
+var overviewEmpty = StageOverviewProjector.Build(Fixture([], []), false);
+Check(overviewEmpty.Single(row => row.Stage.Id == StageId.Verification).Artifact ==
+      OverviewArtifactState.Absent &&
+      overviewEmpty.All(row => row.Evidence == OverviewEvidenceState.Unknown),
+    "UX P0 absent publication reports do not imply verification NotRun");
+var overviewStale = StageOverviewProjector.Build(good, true);
+Check(overviewStale.All(row => row.Artifact == OverviewArtifactState.Stale &&
+    row.Execution == OverviewExecutionState.Unknown &&
+    row.Evidence == OverviewEvidenceState.Unknown &&
+    row.NextAction.Contains("Revalidate", StringComparison.Ordinal)),
+    "UX P0 stale accepted capture cannot retain affirmative evidence");
+
 var m = EvidenceMatrixProjector.Build(good, 4, false);
 Check(m.Rows.Count == 1 && m.Rows[0].Method == EvidenceMethod.Formal,
     "S07 candidate produces exact report row");

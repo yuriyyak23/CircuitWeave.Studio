@@ -19,7 +19,7 @@ internal static class WorkspaceRouter
         SourceComparisonPin? pinnedSource, Action<SourceComparisonPin?> pinSource) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
-            ProjectOverviewPage, OverviewProps>(new(session, navigate, browse)),
+            ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale)),
         WorkbenchView.Sources => Microsoft.UI.Reactor.Factories.Component<
             SourceWorkspacePage, SourcePageProps>(new(session, stale, revision, browse, showSourceDetails, pinnedSource, pinSource))
             .WithKey("s01:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
