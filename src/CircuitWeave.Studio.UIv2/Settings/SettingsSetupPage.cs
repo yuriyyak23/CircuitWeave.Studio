@@ -1,0 +1,150 @@
+using CircuitWeave.Studio.UIv2.Localization;
+using CircuitWeave.Studio.UIv2.DesignSystem;
+using CircuitWeave.Studio.UIv2.Safety;
+using Microsoft.UI.Reactor;
+using Microsoft.UI.Reactor.Core;
+using static Microsoft.UI.Reactor.Factories;
+
+namespace CircuitWeave.Studio.UIv2.Settings;
+
+internal sealed record SettingsSetupProps(
+    UiUserPreferences Draft, int Step, string? CurrentProject,
+    PassiveSetupInspection Inspection, IReadOnlyList<string> Recent,
+    Action<int> GoToStep, Action<UiUserPreferences> SetDraft,
+    Action OpenPublication, Action<string> OpenRecent, Action<string> PickPath,
+    Action Inspect, Action CopyPin, Action Finish, Action Cancel);
+
+/// <summary>A single shell tab; all choices staged until Finish. No disk access in Render.</summary>
+internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
+{
+    public override Element Render()
+    {
+        UiUserPreferences d = Props.Draft;
+        string T(string en, string ru) => UiStrings.Label(en, ru, d.Language);
+        void Change(UiUserPreferences updated) => Props.SetDraft(updated);
+        int spacing = d.Density switch { VisualDensity.Comfortable => 14,
+            VisualDensity.Compact => 7, _ => 10 };
+        Element Choice(string title, bool active, Action choose) =>
+            Button((active ? "● " : "○ ") + title, choose)
+                .AutomationName(title + (active ? " selected" : ""));
+        Element field(string title, string? path, string kind) =>
+            VStack(4,
+                TextBlock(title).Bold(),
+                TextBlock(path ?? T("Not selected · local hint only", "Не выбрано · только локальная подсказка"))
+                    .FontSize(12).Opacity(0.8),
+                Button(T("Choose with Windows picker…", "Выбрать через Windows…"),
+                    () => Props.PickPath(kind)).AutomationName("Choose " + title));
+
+        Element body = Props.Step switch
+        {
+            0 => VStack(spacing,
+                TextBlock(T("Welcome · published hardware", "Добро пожаловать · публикации HW")).Bold().FontSize(20),
+                TextBlock(T("Studio inspects existing publications. Setup never compiles, downloads, installs or launches tools.",
+                    "Studio просматривает готовые публикации. Мастер не компилирует, не скачивает и не запускает инструменты.")),
+                Button(T("Open published studio.project.json…", "Открыть опубликованный studio.project.json…"),
+                    Props.OpenPublication).AutomationName("Open validated publication with Windows picker"),
+                TextBlock(T("Open uses the single StudioWorkspaceLoader and rechecks published bytes.",
+                    "Открытие использует единый StudioWorkspaceLoader с проверкой байтов."))),
+            1 => VStack(spacing,
+                TextBlock(T("Interface preferences", "Настройки интерфейса")).Bold().FontSize(20),
+                TextBlock(T("Language · UI only", "Язык · только интерфейс")).Bold(),
+                HStack(6,
+                    Choice("English", d.Language == UiLanguage.English, () => Change(d with { Language = UiLanguage.English })),
+                    Choice("Русский", d.Language == UiLanguage.Russian, () => Change(d with { Language = UiLanguage.Russian }))),
+                TextBlock(T("Theme", "Тема")).Bold(),
+                HStack(6,
+                    Choice("System", d.Theme == UiThemeChoice.System, () => Change(d with { Theme = UiThemeChoice.System })),
+                    Choice("Light", d.Theme == UiThemeChoice.Light, () => Change(d with { Theme = UiThemeChoice.Light })),
+                    Choice("Dark", d.Theme == UiThemeChoice.Dark, () => Change(d with { Theme = UiThemeChoice.Dark }))),
+                TextBlock(T("Visual density", "Плотность интерфейса")).Bold(),
+                HStack(6,
+                    Choice("Comfortable", d.Density == VisualDensity.Comfortable,
+                        () => Change(d with { Density = VisualDensity.Comfortable })),
+                    Choice("Balanced", d.Density == VisualDensity.Balanced,
+                        () => Change(d with { Density = VisualDensity.Balanced })),
+                    Choice("Compact", d.Density == VisualDensity.Compact,
+                        () => Change(d with { Density = VisualDensity.Compact }))),
+                Button(d.ReducedMotion ? T("Reduced motion: ON", "Уменьшение анимации: ВКЛ") :
+                    T("Reduced motion: OFF", "Уменьшение анимации: ВЫКЛ"),
+                    () => Change(d with { ReducedMotion = !d.ReducedMotion }))
+                    .AutomationName("Toggle reduced motion preference"),
+                TextBlock(T("Only shell labels and presentation change. C#, SystemVerilog and tool receipts remain verbatim.",
+                    "Меняются только подписи и отображение. C#, SystemVerilog и отчёты инструментов неизменны."))
+                    .FontSize(12)),
+            2 => VStack(spacing,
+                TextBlock(T("Project location & recent publications", "Проект и недавние публикации")).Bold().FontSize(20),
+                TextBlock(T("Accepted project: ", "Принятый проект: ") + (Props.CurrentProject ?? T("No project", "Нет проекта"))),
+                Button(T("Choose publication with Windows picker…", "Выбрать публикацию через Windows…"),
+                    Props.OpenPublication),
+                TextBlock(T("Recent · untrusted path hints; each click performs full validation",
+                    "Недавние · недоверенные пути; каждый выбор проходит полную проверку")).Bold(),
+                Props.Recent.Count == 0 ? TextBlock(T("No recent publications.", "Нет недавних публикаций.")) :
+                    VStack(5, ForEach(Props.Recent.Take(6), path =>
+                        HStack(10,
+                            TextBlock(UiSafetyPolicy.Preview(path, 116)).Width(460),
+                            Button(T("Revalidate & open", "Проверить и открыть"), () => Props.OpenRecent(path))
+                                .AutomationName("Revalidate recent publication"))
+                        .WithKey(path)))),
+            3 => VStack(spacing,
+                TextBlock(T("Local external tools · paths only", "Локальные инструменты · только пути"))
+                    .Bold().FontSize(20),
+                field(T("external-tools.local.json · profile pins", "external-tools.local.json · пины"), d.ProfilePath, "profile"),
+                field(T("installation-report.json · declaration hint", "installation-report.json · подсказка"), d.ReportPath, "report"),
+                field(T("Installation root · not a download cache", "Корень установки · не кэш загрузок"), d.InstallRoot, "root"),
+                TextBlock(T("Only external-tools.local.json supplies id/version/executable/SHA-256 and typed runtime pins. " +
+                    "The selected report/root are UI hints; the profile chooses its own report for inspection.",
+                    "Только external-tools.local.json содержит id/version/executable/SHA-256 и runtime. " +
+                    "Путь отчёта/каталога — подсказка; источник отчёта задаёт сам профиль.")).FontSize(12)),
+            4 => VStack(spacing,
+                TextBlock(T("Passive setup diagnostics", "Пассивная диагностика")).Bold().FontSize(20),
+                Button(T("Inspect selected local profile (no launch)", "Проверить выбранный профиль (без запуска)"),
+                    Props.Inspect).AutomationName("Inspect external tool setup without running tools"),
+                TextBlock(Props.Inspection.Status).Bold(),
+                TextBlock("Downloaded: " + Props.Inspection.Downloaded +
+                    "  |  Declared: " + Props.Inspection.Declared +
+                    "  |  Configured: " + Props.Inspection.Configured),
+                TextBlock("Inspected: " + (Props.Inspection.ProfileInspected ? "profile only" : "No") +
+                    "  |  Approved: NO  |  Launch: NOT ALLOWED"),
+                TextBlock(T("Profile used: ", "Выбранный профиль: ") +
+                    (Props.Inspection.ProfilePath.Length == 0 ? "Not inspected" : Props.Inspection.ProfilePath)),
+                TextBlock(T("Report from profile: ", "Отчёт из профиля: ") +
+                    (Props.Inspection.ReportPath.Length == 0 ? "Not inspected" : Props.Inspection.ReportPath)),
+                TextBlock(Props.Inspection.Guidance).FontSize(12)),
+            _ => VStack(spacing,
+                TextBlock(T("Summary · Finish or Cancel", "Итог · Завершить или отменить")).Bold().FontSize(20),
+                TextBlock(T("Language: ", "Язык: ") + d.Language + " · Theme: " + d.Theme +
+                    " · Density: " + d.Density + " · Reduced motion: " + d.ReducedMotion),
+                TextBlock(T("Selected installation root: ", "Выбранный корень установки: ") +
+                    (d.InstallRoot ?? "Not selected")),
+                TextBlock(T("Local profile: ", "Локальный профиль: ") + (d.ProfilePath ?? "Default hint")),
+                TextBlock(Props.Inspection.Status),
+                TextBlock(Props.Inspection.PinCommand is null ?
+                    T("Setup scripts unavailable here (or no installation root selected). Use a source checkout.",
+                      "Скрипты установки недоступны здесь (либо не выбран корень). Нужен исходный checkout.") :
+                    Props.Inspection.PinCommand),
+                Props.Inspection.PinCommand is null ? Empty() :
+                    Button(T("Copy pin-generation command", "Копировать команду генерации пинов"), Props.CopyPin)
+                        .AutomationName("Copy command, do not execute"),
+                TextBlock(T("Finish saves UI hints only. Cancel discards all staged changes; existing publication stays accepted.",
+                    "Завершить сохраняет только настройки интерфейса. Отмена не меняет принятую публикацию."))
+                    .FontSize(12))
+        };
+        return ScrollView(VStack(12,
+            TextBlock(T("Settings & Setup Wizard", "Настройки и мастер установки")).Bold().FontSize(24),
+            TextBlock($"{Props.Step + 1}/6 · " +
+                T("Only user-interface settings; no execution consent.", "Только UI-настройки; без разрешения на запуск."))
+                .AutomationName("Setup step " + (Props.Step + 1) + " of 6"),
+            Border(body.Padding(12)).Background(Theme.CardBackground),
+            HStack(9,
+                Button(T("Back", "Назад"), () => Props.GoToStep(Math.Max(0, Props.Step - 1)))
+                    .IsEnabled(Props.Step > 0).AutomationName("Previous setup step"),
+                Props.Step < 5
+                    ? Button(T("Next", "Далее"), () => Props.GoToStep(Math.Min(5, Props.Step + 1)))
+                        .AutomationName("Next setup step")
+                    : Button(T("Finish · save UI settings", "Готово · сохранить UI-настройки"), Props.Finish)
+                        .AutomationName("Save local UI preferences only"),
+                Button(T("Cancel · discard changes", "Отмена · не сохранять"), Props.Cancel)
+                    .AutomationName("Discard setup changes; preserve accepted publication"))
+        ).Padding(14));
+    }
+}
