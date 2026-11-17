@@ -329,9 +329,11 @@ public static class OptimizationNavigationProjection
                 row.Kind is not ("Unchanged text" or "Left only / unpaired" or
                     "Right only / unpaired") ||
                 row.Left is { } left && (left.Offset < 0 ||
-                    left.Text.Length > OptimizationPreviewProjector.MaxLineCharacters) ||
+                    left.Text.Length > OptimizationPreviewProjector.MaxLineCharacters ||
+                    left.Text.Contains('\r') || left.Text.Contains('\n')) ||
                 row.Right is { } right && (right.Offset < 0 ||
-                    right.Text.Length > OptimizationPreviewProjector.MaxLineCharacters))
+                    right.Text.Length > OptimizationPreviewProjector.MaxLineCharacters ||
+                    right.Text.Contains('\r') || right.Text.Contains('\n')))
                 return false;
         }
 
