@@ -72,5 +72,9 @@ No local Windows/.NET 11 is assumed and synthetic DTOs are not hardware evidence
 ## CI evidence
 
 `ui-v2-windows.yml` is available (Windows 2025, .NET 11 restore, build and
-portable smoke). State will be recorded from the Draft PR run, **not** guessed
-from workflow source. Native acceptance remains NotRun.
+portable smoke). **Observed on first PR head `2d81b2c0aa65`:**
+- UIv2 Windows build/smoke [run #163](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44202453534): workflow **Failure**, job `build` **Failure**, executed step summaries **empty**; job log retrieval returned BlobNotFound/404. Therefore **Infrastructure/Unknown**, restore/build/smoke **NotRun**; no C# compiler failure can be attributed.
+- External-tools no-EDA [run #923](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44202453649): workflow **Failure**, job `Windows contracts and static WinUI build` **Failure**, steps **empty**, logs BlobNotFound/404. **Infrastructure/Unknown**, no claim of tools/security test execution.
+
+These observations are for the first PR head only. An updated head requires
+a new CI read. Native keyboard/UIA/Narrator/High Contrast/DPI remain **NotRun**.
