@@ -90,6 +90,18 @@ internal sealed class StudioRoot : Component
             setInspector(true);
         }
 
+        void CancelBindingArtifacts()
+        {
+            if (!bindingChoiceBusy || workspace is null) return;
+            _bindingChoiceGate.Cancel();
+            setBindingChoiceBusy(false);
+            setSelectedBinding(null);
+            setBindings(BindingMatrixSnapshot.Empty(workspace.Project.ProjectId,
+                BindingMatrixAvailability.Blocked,
+                "S02_CHOICE_CANCELED: explicit artifact read canceled; no matrix admitted."));
+            setMessage("S02 explicit artifact inspection canceled · no binding qualification.");
+        }
+
         async Task SelectBindingArtifactsAsync(
             StudioWorkspaceSession expectedSession, long expectedRevision,
             string manifestId, string? lockId)
@@ -256,7 +268,7 @@ internal sealed class StudioRoot : Component
             {
                 if (workspace is not null)
                     _ = SelectBindingArtifactsAsync(workspace, docs.Revision, manifestId, lockId);
-            }, bindingChoiceBusy);
+            }, bindingChoiceBusy, CancelBindingArtifacts);
 
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
             () => _ = BrowseAsync(), Refresh, Cancel, Open,
