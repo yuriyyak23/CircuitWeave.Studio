@@ -105,3 +105,21 @@ opening, searching, comparing, copying or switching.
 
 **No synthetic text or fixture success is asserted as actual hardware evidence.**
 The PR must remain Draft until native build/smoke/GUI are verified.
+
+
+## Additional fail-closed details
+
+- The panel reports `displayed / total` inspected MLIR artifact counts when
+  more than the 96-row projection budget is present. Hidden entries are
+  explicitly labeled as omitted, not falsely described as the complete catalog.
+- The user-triggered clipboard report bounds origin IDs to 256 characters and
+  replaces control characters so malicious artifact names cannot inject
+  additional provenance or "Verified" report header lines. It also refuses
+  malformed diff row numbering, foreign classification labels or a decoded line
+  exceeding the 384-character preview bound.
+- Difference-navigation coordinates are *window-local*, reset when page,
+  selected artifact or mode changes, and never provide an exact cross-artifact
+  node mapping.
+- The test-only smoke includes a fixture with forged header newlines and
+  unexpected "Verified" classification, which must remain rejected or inert
+  even when a valid pair of text captures exists.
