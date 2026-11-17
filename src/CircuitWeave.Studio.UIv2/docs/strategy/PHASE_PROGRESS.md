@@ -57,3 +57,24 @@ async choice gate; добавлены Back/Forward, Alt+Left/Right, stage key
 `(projectId, revision, view)`, guards текущего accepted snapshot и
 тестовые отрицательные сценарии. Это **изменения исходников**, а не
 подтверждённая Windows QA. Подробности: [phase ledger](../implementation/UXV2_DOCS_PHASE_II.md).
+
+
+## UXV2-SETTINGS-SETUP / WELCOME — proposed Draft source slice (18.11.2026)
+
+On master 9eb44128f424d20407b4cd28d3354aa823e598ab, Settings/Setup,
+persistent UiLanguage/theme and Recent were absent. The proposed independent
+Draft PR introduces one Settings tab in existing UIv2 shell, six-stage wizard,
+bounded versioned user-local settings, Recent (6) from successful loader
+admissions only, native explicit path pickers, and passive ToolProviders
+profile diagnostics shared with Tool Center. No EDA or installer is started;
+Downloaded/Declared/Configured/Inspected remain distinct, Approved = NO.
+The source checkout has New-ExternalToolProfile.ps1 but lacks
+Install-ExternalTools.ps1, so script setup is reported unavailable.
+
+**Status:** source implemented in Draft branch; Smoke assertions written,
+CI **NotRun** until GitHub Actions has executed steps with readable logs;
+Windows UIA/Narrator/High Contrast/DPI/child-process instrumentation **NotRun**.
+Open: stage-content localization, global density/motion, full guided tasks,
+runtime/host inspection and approval, optional operator installation,
+native adversarial settings/Recent checks. Details:
+[UXV2_SETTINGS_SETUP_SAFE_SLICE](../implementation/UXV2_SETTINGS_SETUP_SAFE_SLICE.md).
