@@ -29,6 +29,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         (int paneIndex, Action<int>? setPane) = UseState(0);
         (string search, Action<string>? setSearch) = UseState("");
         (int page, Action<int>? setPage) = UseState(0);
+        (int metricPage, Action<int>? setMetricPage) = UseState(0);
         (PhysicalCandidateSelection? selection, Action<PhysicalCandidateSelection?>? setSelection) =
             UseState<PhysicalCandidateSelection?>(null);
         (string runKey, Action<string>? setRunKey) = UseState("");
@@ -52,6 +53,11 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         var comparison = commonMetrics.Length == 0
             ? PhysicalObservationProjection.Compare(a, b, "no comparable metric")
             : PhysicalObservationProjection.Compare(a, b, commonMetrics[0]);
+        var runChoices = new[] { "All independently pinned runs" }.Concat(
+            observed.Reports.Select(r => UiSafetyPolicy.Preview(
+                r.Pins.TargetId + " · " + r.Pins.Corner + " · " + r.Pins.RunId, 90))).ToArray();
+        var currentRunIndex = Math.Max(0,
+            Array.FindIndex(observed.Reports.ToArray(), r => r.Key == runKey) + 1);
 
         Element prerequisiteTable = VStack(5,
             HStack(8,
@@ -68,18 +74,29 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                             .FontSize(11).Opacity(0.7))
                 ).Padding(7)).Background(Theme.CardBackground).WithKey(item.Name)));
 
-        Element metricRows(string title, Func<PhysicalObservedMetric, bool> predicate) =>
-            VStack(7,
+        Element metricRows(string title, Func<PhysicalObservedMetric, bool> predicate)
+        {
+            var rows = observed.Reports
+                .Where(r => selectedRun is null || r.Key == selectedRun.Key)
+                .SelectMany(r => r.Metrics.Where(predicate).Select(m => (report: r, metric: m)))
+                .OrderBy(x => x.report.Pins.Corner, StringComparer.Ordinal)
+                .ThenBy(x => x.report.Pins.RunId, StringComparer.Ordinal)
+                .ThenBy(x => x.metric.Name, StringComparer.Ordinal)
+                .ToArray();
+            int last = Math.Max(0, (rows.Length - 1) /
+                PhysicalWorkspaceProjection.MaxVisibleCandidates);
+            int current = Math.Clamp(metricPage, 0, last);
+            return VStack(7,
                 TextBlock(title).Bold().FontSize(17),
-                TextBlock("Observed / Unqualified · independently pinned EXT13 report view. No signoff.")
+                TextBlock("Observed / Unqualified · exact pinned EXT13 report values. No signoff.")
                     .FontSize(12).Opacity(0.75),
                 HStack(8,
                     TextBlock("METRIC").Width(105).Bold(),
                     TextBlock("VALUE").Width(110).Bold(),
                     TextBlock("UNIT").Width(65).Bold(),
                     TextBlock("CORNER / MODE").Bold()),
-                ForEach(observed.Reports.SelectMany(report =>
-                    report.Metrics.Where(predicate).Select(metric => (report, metric))),
+                ForEach(rows.Skip(current * PhysicalWorkspaceProjection.MaxVisibleCandidates)
+                    .Take(PhysicalWorkspaceProjection.MaxVisibleCandidates),
                     item => Button(HStack(8,
                         TextBlock(item.metric.Name).Width(105),
                         TextBlock(item.metric.DisplayValue).Width(110),
@@ -89,7 +106,16 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                         () => setRunKey?.Invoke(item.report.Key))
                         .AutomationName("Inspect physical " + item.metric.Name + " from " +
                             UiSafetyPolicy.Preview(item.report.ReportArtifactId, 90))
-                        .WithKey(item.report.Key + ":" + item.metric.Name)));
+                        .WithKey(item.report.Key + ":" + item.metric.Name)),
+                HStack(8,
+                    Button("Previous metrics", () => setMetricPage?.Invoke(Math.Max(0, current - 1)))
+                        .IsEnabled(current > 0).AutomationName("Previous physical metrics page"),
+                    TextBlock("Rows " + rows.Length + " · page " + (current + 1) + " / " + (last + 1)),
+                    Button("Next metrics", () => setMetricPage?.Invoke(current + 1))
+                        .IsEnabled(current < last).AutomationName("Next physical metrics page")),
+                TextBlock("No typed critical path IDs, endpoint mapping or delay scope published.")
+                    .FontSize(11).Opacity(0.7));
+        }
 
         Element overview = VStack(10,
             TextBlock("Publication prerequisites").Bold().FontSize(17),
@@ -260,8 +286,15 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 "Read-only reports · independently pinned observations only · no automatic EDA", Props.Stale),
             HStack(12,
                 ComboBox(Panes, Math.Clamp(paneIndex, 0, Panes.Length - 1),
-                    i => setPane?.Invoke(i))
+                    i => { setPane?.Invoke(i); setMetricPage?.Invoke(0); })
                     .Width(175).AutomationName("Select Physical Design subview"),
+                observed.HasObservations
+                    ? ComboBox(runChoices, currentRunIndex, i => {
+                        setRunKey?.Invoke(i > 0 && i <= observed.Reports.Count
+                            ? observed.Reports[i - 1].Key : "");
+                        setMetricPage?.Invoke(0);
+                    }).Width(205).AutomationName("Select pinned physical target corner and run")
+                    : TextBlock("Target/corner: no admitted pin").FontSize(11),
                 TextBlock("Artifact: " + data.ArtifactState).FontSize(11),
                 TextBlock("Execution: " + data.ExecutionState).FontSize(11),
                 TextBlock("Evidence: " + data.EvidenceState).FontSize(11)),
