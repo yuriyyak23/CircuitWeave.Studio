@@ -555,13 +555,32 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 view is null || mode != 0 || view.Nodes.Count == 0) return;
             if (e.Key is not (VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down))
                 return;
-            int at = Array.FindIndex(view.Nodes.ToArray(), n => n.Node.Id == Props.SelectedId);
-            int delta = e.Key switch
+            var current = view.Nodes.FirstOrDefault(n => n.Node.Id == Props.SelectedId)
+                ?? view.Nodes[0];
+            // Directional spatial navigation follows the new signal-flow layout,
+            // never the former arbitrary four-column array index.
+            var next = view.Nodes.Where(n => n.Node.Id != current.Node.Id)
+                .Where(n => e.Key switch
+                {
+                    VirtualKey.Left => n.X < current.X - 1,
+                    VirtualKey.Right => n.X > current.X + 1,
+                    VirtualKey.Up => n.Y < current.Y - 1,
+                    _ => n.Y > current.Y + 1
+                })
+                .OrderBy(n => e.Key is VirtualKey.Left or VirtualKey.Right
+                    ? Math.Abs(n.X - current.X) + 2 * Math.Abs(n.Y - current.Y)
+                    : Math.Abs(n.Y - current.Y) + 2 * Math.Abs(n.X - current.X))
+                .ThenBy(n => n.Node.Id, StringComparer.Ordinal)
+                .FirstOrDefault();
+            if (next is not null)
             {
-                VirtualKey.Left => -1, VirtualKey.Right => 1,
-                VirtualKey.Up => -4, _ => 4
-            };
-            Select(view.Nodes[Math.Clamp(at + delta, 0, view.Nodes.Count - 1)].Node.Id);
+                Select(next.Node.Id);
+                setAutoFit(false);
+                setPanX(viewportWidth / 2 - (next.X + HwirDirectedLayout.NodeWidth / 2) * zoom);
+                setPanY(viewportHeight / 2 - (next.Y + HwirDirectedLayout.NodeHeight / 2) * zoom);
+                setInspectorOpen(true);
+                setSelectedEdgeId(null);
+            }
             e.Handled = true;
         }
 
