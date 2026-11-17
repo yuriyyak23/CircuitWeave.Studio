@@ -217,7 +217,10 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                             ? "Byte integrity observed · unqualified"
                             : "Unpinned · unqualified")
                     ).Padding(5).WithKey(artifact.Artifact.Id)),
-                TextBlock("For multiple locks, use explicit A/B comparison; no automatic lock choice.")
+                TextBlock(hasChoices
+                    ? "Choose an exact manifest/lock pair above, then Inspect pair. " +
+                        "A/B Compare is a separate read-only operation."
+                    : "No inspectable manifest/lock pair. Verify the accepted publication and pins.")
                     .FontSize(12),
                 Button("Tool Center catalog (passive)", () => Props.Navigate(WorkbenchView.Tools))
                     .AutomationName("Open read only Tool Center"));
@@ -263,6 +266,11 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
             WorkspaceChrome.Header("Bindings & IP", "Contract Matrix · declared intent, not resolved IP", false),
             ModePicker(),
             ArtifactPicker(),
+            TextBlock("Inspected authoring: " +
+                UiSafetyPolicy.Preview(snapshot.ManifestArtifactId, 85) + " · SHA " +
+                UiSafetyPolicy.Preview(snapshot.ManifestSha256, 16) +
+                " · lock " + UiSafetyPolicy.Preview(snapshot.LockArtifactId ?? "not published", 75) +
+                " · never independently qualified").FontSize(11).Opacity(0.7),
             HStack(7,
                 TextBox(query, text =>
                 {
