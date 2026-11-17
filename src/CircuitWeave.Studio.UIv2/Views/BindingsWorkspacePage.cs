@@ -78,7 +78,13 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
 
         Element TriageGroup(BindingTriageGroup group, bool byReason) =>
             Button(HStack(8,
-                TextBlock(UiSafetyPolicy.Preview(group.Label, 80)).Width(210).FontSize(12),
+                (byReason
+                    ? VStack(2,
+                        TextBlock(UiSafetyPolicy.Preview(group.Label, 62)).FontSize(12),
+                        TextBlock(UiSafetyPolicy.Preview(group.Origin, 70))
+                            .FontSize(10).Opacity(0.7))
+                    : VStack(2, TextBlock(UiSafetyPolicy.Preview(group.Label, 62)).FontSize(12)))
+                    .Width(210),
                 TextBlock(group.Total.ToString()).Width(44).FontSize(12),
                 TextBlock(group.Blocked.ToString()).Width(56).FontSize(12),
                 TextBlock(group.Unknown.ToString()).Width(56).FontSize(12),
