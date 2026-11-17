@@ -92,7 +92,7 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
                         Button("Preview redacted Markdown", Props.ShowPreview)
                             .AutomationName("Review privacy and unqualified scope before copying"),
                         Button("Copy reviewed preview", Props.CopyPreview)
-                            .IsEnabled(Props.PreviewOpen)
+                            .IsEnabled(Props.PreviewOpen && !Props.Busy)
                             .AutomationName("Explicitly copy reviewed unqualified report to clipboard")),
                     Props.PreviewOpen
                         ? VStack(4,
