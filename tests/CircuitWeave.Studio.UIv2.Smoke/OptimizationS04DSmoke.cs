@@ -61,6 +61,12 @@ internal static class OptimizationS04DSmoke
         Check(!OptimizationNavigationProjection.TryCopyDiffWindow(
                 diff with { Available = false }, out _),
             "absent comparison cannot become a valid clipboard export");
+        Check(!OptimizationNavigationProjection.TryCopyDiffWindow(
+                diff with { Rows = Enumerable.Range(0,
+                    2 * OptimizationPreviewProjector.PageLines + 1)
+                    .Select(i => new OptimizationDiffRow(i + 1, null, null, "Left only / unpaired"))
+                    .ToArray() }, out _),
+            "forged oversized diff row list cannot export unbounded text");
 
         Check(OptimizationNavigationProjection.PageCount(0, 12) == 1 &&
               OptimizationNavigationProjection.PageCount(96, 12) == 8,
@@ -85,12 +91,14 @@ internal static class OptimizationS04DSmoke
         }
         catch (ArgumentOutOfRangeException) { Check(true, "oversized page refused"); }
 
-        var accepted = new[] { left, right };
-        Check(OptimizationNavigationProjection.ArtifactPage(accepted, right.Key) == 0,
-            "actual key is used for catalog navigation");
-        var foreign = right.Key with { AcceptedRevision = 102 };
-        Check(OptimizationNavigationProjection.ArtifactPage(accepted, foreign) == 0,
-            "unknown revision cannot reveal foreign artifact coordinate");
+        var catalogDocs = Enumerable.Range(0, 14).Select(i =>
+            left with { Key = left.Key with { ArtifactId = "capture-" + i } }).ToArray();
+        Check(OptimizationNavigationProjection.ArtifactPage(
+            catalogDocs, catalogDocs[13].Key) == 1,
+            "artifact navigation reaches later exact-key catalog pages");
+        var foreign = catalogDocs[13].Key with { AcceptedRevision = 102 };
+        Check(OptimizationNavigationProjection.ArtifactPage(catalogDocs, foreign) == 0,
+            "foreign revision cannot be treated as current artifact");
 
         string manyLines = string.Concat(Enumerable.Repeat("hw.module @x\n",
             OptimizationPreviewProjector.MaxLines));
@@ -107,6 +115,12 @@ internal static class OptimizationS04DSmoke
             Check(false, "cancelled local search should throw");
         }
         catch (OperationCanceledException) { Check(true, "cancelled local search refused"); }
+        try
+        {
+            OptimizationPreviewProjector.Search(left, "module", cancellation.Token);
+            Check(false, "cancelled immediate-hit search should throw");
+        }
+        catch (OperationCanceledException) { Check(true, "cancelled immediate-hit search refused"); }
 
         Check(!UiSafetyPolicy.CanCompileSources && !UiSafetyPolicy.CanExecuteExternalTools &&
               !UiSafetyPolicy.CanVerifyHardware, "no EDA process, verifier or compiler authority");
