@@ -35,8 +35,12 @@ Pure .NET smoke tests (no GUI assertions):
 ## Current limitations (do not misrepresent as implemented)
 
 - Waveforms show bounded **exact observed transitions**, not a mature plotted timing canvas.
-- HWIR currently shows a structured bounded table; large graph visualization / native
-  Graphviz integration is still planned for this separate UIv2.
+- HWIR S03 now has a proposed native, bounded Graph / Hierarchy / Table slice
+  over the existing shared pure graph projection. Windows build, 10k-node UI
+  responsiveness, screenshots, DPI/UIA/Narrator and High Contrast are **NotRun**
+  until the dedicated native QA; this does **not** render the full 10k scene.
+  Pinned Graphviz approval/launch and qualified cross-stage mapping remain blocked
+  follow-ups. See [S03 workspace and QA ledger](docs/S03_WORKSPACE.md).
 - No docking splitter persistence, advanced editor, FST indexing, cross-probe,
   formal execution, physical signoff, installer, or native UIA/Narrator qualification.
 - No native Windows build or UIA tests were executed while creating this scaffold; the PR contains a dedicated Windows build/smoke workflow for follow-up verification.
