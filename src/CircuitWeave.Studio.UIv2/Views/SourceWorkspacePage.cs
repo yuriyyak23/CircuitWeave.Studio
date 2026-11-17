@@ -483,7 +483,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 Button("Copy facts", CopyFacts).IsEnabled(facts.CanCopy && !Props.Stale)
                     .AutomationName("Copy exact source-only producer observations")),
             TextBlock(facts.Reason).FontSize(11),
-            ForEach(facts.Properties.Take(12).ToArray(), (fact, i) =>
+            ForEach(facts.Properties.Take(16).ToArray(), (fact, i) =>
                 TextBlock(fact.Label + ": " +
                     UiSafetyPolicy.Preview(fact.Value, 175))
                     .FontSize(11).IsTextSelectionEnabled().WithKey("fact:" + i)),
