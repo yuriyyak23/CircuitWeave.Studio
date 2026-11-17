@@ -96,7 +96,7 @@ only to clipboard and never to publication or filesystem.
 | T03 | Partial: independent provenance, counts, digest, Swap/Reset | richer source-map scope and larger viewport |
 | T04 | Partial: bounded inventory rows and count deltas | owner-qualified row correspondence/filters, paging |
 | T05 / T06 | Blocked: no accepted cross-snapshot unique relation or PPA tuple | producer contracts and future UI PR |
-| T07 | 3 targeted smoke assertions added, **NotRun** pending CI | genuine fixtures, Windows keyboard/UIA/Narrator/DPI |
+| T07 | 3 targeted smoke assertions added, **NotRun**: Actions jobs had zero steps (Infrastructure/Unknown) | genuine fixtures, Windows keyboard/UIA/Narrator/DPI |
 
 **Not implemented:** any disk export, persistent notes/bookmarks, semantic
 equivalence, paired node navigation, or EDA execution. Unknown/NotRun is
