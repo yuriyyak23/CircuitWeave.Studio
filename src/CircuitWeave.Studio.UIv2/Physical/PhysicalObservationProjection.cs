@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// S08-II: pure consumer-side projection of separately host-pinned EXT13 observations.
+// Never opens a report, infers target/corner/units, executes EDA or awards signoff.
+using System.Globalization;
+using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.Presentation.External.Physical;
+
+namespace CircuitWeave.Studio.UIv2.Physical;
+
+public enum PhysicalImplementationKind { Asic, Fpga }
+
+/// <summary>
+/// Host-owned context, selected independently of the report and manifest text.
+/// A caller MUST obtain these pins from a reviewed, accepted producer/host contract.
+/// UIv2 has no producer of this record: matching a report name or its bytes is not enough.
+/// </summary>
+public sealed record PhysicalPinnedRun(
+    StudioWorkspaceSession AcceptedSession, long Revision,
+    string ReportArtifactId, string NetlistArtifactId, string NetlistSha256,
+    string SnapshotSha256, string TargetId, PhysicalImplementationKind Implementation,
+    string Corner, string Mode, string RunId, string ConstraintsSha256,
+    string TimeUnit, string? TimeUnitConfigurationSha256,
+    string? LibertySha256 = null, string? TechnologySha256 = null,
+    string? DeviceSha256 = null);
+
+/// <summary>Only a PhysicalReportView constructed by EXT13's validating reader may enter here.</summary>
+public sealed record PhysicalBoundReport(PhysicalReportView View, PhysicalPinnedRun Pins);
+
+public sealed record PhysicalObservedMetric(string Name, double Value, string Unit)
+{
+    public string DisplayValue => Value.ToString("G17", CultureInfo.InvariantCulture);
+}
+
+public sealed record PhysicalObservedRun(
+    string ReportArtifactId, string ReportSha256, string Format, string Tool,
+    string ToolVersion, string ReportProducedUtc, PhysicalPinnedRun Pins,
+    IReadOnlyList<PhysicalObservedMetric> Metrics, string Body)
+{
+    public string Key => ReportArtifactId + "|" + ReportSha256 + "|" + Pins.RunId;
+}
+
+public sealed record PhysicalObservationData(
+    IReadOnlyList<PhysicalObservedRun> Reports, IReadOnlyList<string> Rejections,
+    bool TooManyBindings)
+{
+    public bool HasObservations => Reports.Count != 0;
+    public bool CanClaimSignoff => false;
+}
+
+public sealed record PhysicalRunComparison(bool Comparable, string Reason,
+    string Metric, double? Left, double? Right, double? Delta, string? Unit);
+
+/// <summary>
+/// Manifest/epoch integrity is rechecked for each projection. Neither this class
+/// nor EXT13 is a producer or verification authority. No filesystem or UI work.
+/// </summary>
+public static class PhysicalObservationProjection
+{
+    public const int MaxBindings = 128;
+    public const int MaxMetricsPerReport = 8;
+    public const int MaxReportBodyPreview = 8192;
+
+    public static PhysicalObservationData Build(StudioWorkspaceSession? session,
+        long revision, bool stale, IReadOnlyList<PhysicalBoundReport>? bindings,
+        CancellationToken cancellationToken = default)
+    {
+        if (session is null || stale || bindings is null || bindings.Count == 0)
+            return new([], [], false);
+        if (bindings.Count > MaxBindings)
+            return new([], ["Blocked: host report selection exceeds 128 bindings."], true);
+
+        var accepted = new List<PhysicalObservedRun>();
+        var rejected = new List<string>();
+        var usedReportIds = new HashSet<string>(StringComparer.Ordinal);
+        var usedReportDigests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var binding in bindings)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var reason = Validate(session, revision, binding, out var report);
+            if (reason is not null)
+            {
+                rejected.Add(reason);
+                continue;
+            }
+            if (!usedReportIds.Add(report!.ReportArtifactId) ||
+                !usedReportDigests.Add(report.ReportSha256))
+            {
+                rejected.Add("Blocked: duplicate host report ID or digest.");
+                accepted.RemoveAll(x => x.ReportArtifactId == report.ReportArtifactId ||
+                    Same(x.ReportSha256, report.ReportSha256));
+                continue;
+            }
+            accepted.Add(report);
+        }
+        return new(accepted.AsReadOnly(), rejected.AsReadOnly(), false);
+    }
+
+    /// <summary>
+    /// No normalization: same metric, corner, mode, clock/unit config, technology,
+    /// library, constraints, netlist, snapshot and tool required. Distinct runs only.
+    /// Comparison is a read-only delta, NOT a timing PASS or equivalence proof.
+    /// </summary>
+    public static PhysicalRunComparison Compare(PhysicalObservedRun? left,
+        PhysicalObservedRun? right, string metric)
+    {
+        PhysicalRunComparison Blocked(string reason) =>
+            new(false, reason, metric, null, null, null, null);
+        if (left is null || right is null)
+            return Blocked("Select two separately admitted physical reports.");
+        var a = left.Pins;
+        var b = right.Pins;
+        if (Same(left.ReportSha256, right.ReportSha256) || a.RunId == b.RunId)
+            return Blocked("Comparison requires distinct report digests and run IDs.");
+        if (left.Format != right.Format || left.Tool != right.Tool ||
+            left.ToolVersion != right.ToolVersion ||
+            a.TargetId != b.TargetId || a.Implementation != b.Implementation ||
+            a.Corner != b.Corner || a.Mode != b.Mode ||
+            a.TimeUnit != b.TimeUnit ||
+            !Same(a.TimeUnitConfigurationSha256, b.TimeUnitConfigurationSha256) ||
+            !Same(a.NetlistSha256, b.NetlistSha256) ||
+            !Same(a.SnapshotSha256, b.SnapshotSha256) ||
+            !Same(a.ConstraintsSha256, b.ConstraintsSha256) ||
+            !Same(a.LibertySha256, b.LibertySha256) ||
+            !Same(a.TechnologySha256, b.TechnologySha256) ||
+            !Same(a.DeviceSha256, b.DeviceSha256))
+            return Blocked("Incompatible target, tool, corner, mode, unit, SDC, library, snapshot or netlist. No normalization.");
+        var l = left.Metrics.SingleOrDefault(x => x.Name == metric);
+        var r = right.Metrics.SingleOrDefault(x => x.Name == metric);
+        if (l is null || r is null || l.Unit != r.Unit ||
+            !double.IsFinite(l.Value) || !double.IsFinite(r.Value))
+            return Blocked("Metric is absent or its dimension/units differ.");
+        double delta = r.Value - l.Value;
+        if (!double.IsFinite(delta))
+            return Blocked("Non-finite arithmetic delta.");
+        return new(true, "Observed delta (right minus left); unqualified, not signoff.",
+            metric, l.Value, r.Value, delta, l.Unit);
+    }
+
+    private static string? Validate(StudioWorkspaceSession session, long revision,
+        PhysicalBoundReport? binding, out PhysicalObservedRun? result)
+    {
+        result = null;
+        if (binding?.View is null || binding.Pins is null)
+            return "Blocked: no EXT13-validated report and independently pinned host context.";
+        var p = binding.Pins;
+        var view = binding.View;
+        var id = view.Identity;
+        if (!ReferenceEquals(p.AcceptedSession, session) || p.Revision != revision)
+            return "Blocked: physical selection belongs to another accepted session or revision.";
+        if (!IsId(p.ReportArtifactId) || !IsId(p.NetlistArtifactId) ||
+            !IsId(p.RunId) || !IsId(p.Corner) || !IsId(p.Mode) ||
+            !IsId(p.TargetId) || !Enum.IsDefined(p.Implementation))
+            return "Blocked: absent or unsafe target, corner, mode, run or artifact identity.";
+        if (!IsSha(p.SnapshotSha256) || !IsSha(p.NetlistSha256) ||
+            !IsSha(p.ConstraintsSha256) || p.TargetId != id.TargetId ||
+            !Same(p.SnapshotSha256, id.SnapshotSha256) ||
+            !Same(p.ConstraintsSha256, id.ConstraintsSha256))
+            return "Blocked: missing/stale snapshot, netlist, target or SDC binding.";
+        if (id.ReportBytes is <= 0 or > PhysicalReportProjection.MaximumReportBytes ||
+            !IsSha(id.ReportSha256) || view.IsVerifiedEvidence)
+            return "Blocked: physical report is not a bounded, unqualified EXT13 observation.";
+
+        bool asic = p.Implementation == PhysicalImplementationKind.Asic;
+        if ((id.Tool == PhysicalTool.NextPnr && asic) ||
+            (id.Tool != PhysicalTool.NextPnr && !asic))
+            return "Blocked: incompatible ASIC/FPGA tool and target technology.";
+        if (id.Tool == PhysicalTool.OpenSta &&
+            (p.TimeUnit is not ("ps" or "ns" or "us") ||
+             !IsSha(p.TimeUnitConfigurationSha256)))
+            return "Blocked: OpenSTA tool-configured time units lack independently pinned configuration.";
+        if (id.Tool != PhysicalTool.OpenSta &&
+            (p.TimeUnit != "not-applicable" || p.TimeUnitConfigurationSha256 is not null))
+            return "Blocked: unsupported or invented time-unit scope.";
+        if (id.Tool is PhysicalTool.OpenSta or PhysicalTool.OpenRoad)
+        {
+            if (!IsSha(p.LibertySha256) || !Same(p.LibertySha256, id.LibertySha256))
+                return "Blocked: absent/stale Liberty input pin.";
+        }
+        if (id.Tool == PhysicalTool.OpenRoad &&
+            (!IsSha(p.TechnologySha256) || !Same(p.TechnologySha256, id.TechnologySha256)))
+            return "Blocked: absent/stale physical technology pin.";
+        if (id.Tool == PhysicalTool.NextPnr &&
+            (!IsSha(p.DeviceSha256) || !Same(p.DeviceSha256, id.DeviceSha256)))
+            return "Blocked: absent/stale FPGA device pin.";
+
+        // Resolve two independently inspected manifest entries by exact ID, kind,
+        // digest and byte length. Do NOT match by filename, label or media type alone.
+        var reportMatches = session.Artifacts.Where(x =>
+            x.Artifact.Id == p.ReportArtifactId &&
+            x.Artifact.Kind == StudioArtifactKind.VerificationReport &&
+            x.Artifact.MediaType == id.Format && Integrity(x) &&
+            x.ActualSize == id.ReportBytes && Same(x.ActualSha256, id.ReportSha256))
+            .Take(2).ToArray();
+        if (reportMatches.Length != 1 || session.Artifacts.Count(x =>
+                x.Artifact.Id == p.ReportArtifactId ||
+                (x.Artifact.Kind == StudioArtifactKind.VerificationReport &&
+                 Same(x.ActualSha256, id.ReportSha256))) != 1)
+            return "Blocked: missing, ambiguous or wrong-SHA/size physical report manifest entry.";
+        var netlistMatches = session.Artifacts.Where(x =>
+            x.Artifact.Id == p.NetlistArtifactId &&
+            x.Artifact.Kind == StudioArtifactKind.YosysNetlist &&
+            Integrity(x) && Same(x.ActualSha256, p.NetlistSha256))
+            .Take(2).ToArray();
+        if (netlistMatches.Length != 1 || session.Artifacts.Count(x =>
+                x.Artifact.Id == p.NetlistArtifactId ||
+                (x.Artifact.Kind == StudioArtifactKind.YosysNetlist &&
+                 Same(x.ActualSha256, p.NetlistSha256))) != 1)
+            return "Blocked: no unique current netlist digest/binding.";
+
+        var metrics = new List<PhysicalObservedMetric>();
+        foreach (var metric in view.Metrics)
+        {
+            if (metrics.Count >= MaxMetricsPerReport ||
+                !double.IsFinite(metric.Value) || metric.Tool != id.Tool ||
+                metric.TargetId != id.TargetId || metric.ToolVersion != id.ToolVersion ||
+                !Same(metric.ReportSha256, id.ReportSha256))
+                return "Blocked: invalid or oversized EXT13 metric set.";
+            if (id.Tool == PhysicalTool.OpenSta &&
+                metric.Name is ("wns" or "tns") &&
+                metric.Unit == "tool-configured time unit")
+            {
+                if (metrics.Any(x => x.Name == metric.Name))
+                    return "Blocked: duplicate OpenSTA metric.";
+                metrics.Add(new(metric.Name, metric.Value, p.TimeUnit));
+            }
+            else if (id.Tool == PhysicalTool.OpenRoad &&
+                ((metric.Name == "design-area" && metric.Unit == "um^2" && metric.Value >= 0) ||
+                 (metric.Name == "utilization" && metric.Unit == "%" && metric.Value is >= 0 and <= 100)))
+            {
+                if (metrics.Any(x => x.Name == metric.Name))
+                    return "Blocked: duplicate area metric.";
+                metrics.Add(new(metric.Name, metric.Value, metric.Unit));
+            }
+            else return "Blocked: unsupported metric dimension or format.";
+        }
+        result = new(p.ReportArtifactId, id.ReportSha256, id.Format, id.Tool.ToString(),
+            id.ToolVersion, id.ProducedUtc.ToString("O", CultureInfo.InvariantCulture),
+            p, metrics.AsReadOnly(), view.Body[..Math.Min(view.Body.Length, MaxReportBodyPreview)]);
+        return null;
+    }
+
+    private static bool Integrity(StudioArtifactInspection x) =>
+        x.HasDeclaredDigest && x.Artifact.ByteLength is > 0 &&
+        x.ActualSize == x.Artifact.ByteLength &&
+        IsSha(x.Artifact.Sha256) && IsSha(x.ActualSha256) &&
+        Same(x.Artifact.Sha256, x.ActualSha256);
+    private static bool Same(string? a, string? b) =>
+        string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    private static bool IsSha(string? x) =>
+        x is { Length: 64 } && x.All(char.IsAsciiHexDigit);
+    private static bool IsId(string? x) =>
+        x is { Length: > 0 and <= 128 } &&
+        char.IsAsciiLetterOrDigit(x[0]) &&
+        x.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '+');
+}
