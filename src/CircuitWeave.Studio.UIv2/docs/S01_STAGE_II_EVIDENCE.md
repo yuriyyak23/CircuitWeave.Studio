@@ -75,3 +75,11 @@ SourceMemberHwirRelation/v1: project/snapshot/revision, inventory/capture artifa
 - **Open gaps:** producer contracts above, source-specific document tabs, native acceptance and measured performance.
 
 Do not mark S01 fully Done, do not merge Draft PR automatically.
+
+## Observed Draft PR #13 GitHub Actions result (17 November 2026)
+
+After creating the Draft PR, GitHub reported two failed runs:
+- UIv2 Windows build and smoke: https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44144630578
+- External tools no-EDA validation: https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44144630844
+
+A later push also produced failed runs 44144866130 and 44144866196. For the inspected job IDs 134256288588 and 134256290146, the GitHub jobs endpoint returned **zero steps**; decoded job log download returned HTTP 404 BlobNotFound. No compiler diagnostic, smoke assertion, or failed test step was available. Thus root cause is **unknown / CI evidence blocked**, not a confirmed compilation failure. Build / Smoke / native QA remain **NotRun as verifiable executions**; GitHub workflow conclusions alone must not be translated into a compiler result. Re-run on an available Windows 11 x64 host and inspect step logs.
