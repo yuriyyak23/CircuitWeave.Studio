@@ -1,7 +1,7 @@
 # UXV2-COMPARE Phase I · independently admitted inventory workspace
 
 Date: 2026-11-18. Target: master; one small Draft PR.
-Status: **source implemented / CI NotRun pending GitHub Actions / native UX NotRun**.
+Status: **source implemented / Actions Infrastructure/Unknown / build-smoke NotRun / native UX NotRun**.
 This document describes an additive UI slice, not semantic equivalence,
 verification, complete UX15 or a finished Review Session.
 
@@ -72,8 +72,12 @@ Markdown/JSON export. UXV2-REVIEW stays an independent P2 phase.
    pure projection does not contain a writer.
 
 Three scenarios are in the existing CircuitWeave.Studio.UIv2.Smoke only.
-Actual CI result must be read from workflow run, not assumed from test
-source. Local Windows/.NET 11 unavailable. Native WinUI keyboard/focus,
+Actual GitHub Actions evidence for initial Draft PR head 260eaff: UIv2 Windows
+workflow run 44202598874 and external-tools workflow run 44202598962
+both concluded failure, but both job-step lists were empty; attempts to
+fetch both job logs returned 404 BlobNotFound. **Infrastructure/Unknown**, not
+a compiler/test FAIL; restore/build/contract-smoke were **NotRun**. Any
+new commits may trigger additional runs and require separate observation. Local Windows/.NET 11 unavailable. Native WinUI keyboard/focus,
 UIA/Narrator, High Contrast, DPI, picker-owner integration, larger project
 paging/performance and zero-child-process observation are deferred gates
 for a real Windows runner; not a prerequisite for creating this Draft PR.
