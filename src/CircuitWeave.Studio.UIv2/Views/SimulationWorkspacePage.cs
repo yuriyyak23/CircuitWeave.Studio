@@ -311,10 +311,12 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                     Button("Set A", () => setMarkerA(at)).AutomationName("Set cursor A"),
                                     Button("Set B", () => setMarkerB(at)).AutomationName("Set cursor B"),
                                     Button("Clear A/B", () => { setMarkerA(null); setMarkerB(null); }),
-                                    TextBlock(markerA is not null && markerB is not null
-                                        ? "Δ = " + (markerA >= markerB ? markerA.Value - markerB.Value :
-                                            markerB.Value - markerA.Value) + " ticks"
-                                        : "Δ = —").FontSize(12)),
+                                    TextBlock("A=" + (markerA?.ToString() ?? "—") +
+                                        " B=" + (markerB?.ToString() ?? "—") +
+                                        (markerA is not null && markerB is not null
+                                            ? " Δ=" + (markerA >= markerB ? markerA.Value - markerB.Value :
+                                                markerB.Value - markerA.Value) + " ticks"
+                                            : " Δ=—")).FontSize(12)),
                                 TextBlock(active is null ? "No signal selected" :
                                     "Inspect · " + UiSafetyPolicy.Preview(active.HierarchicalName, 55) +
                                     "  code=" + UiSafetyPolicy.Preview(active.VcdCode, 20) +
@@ -341,6 +343,11 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                     " observed events; " + (pageData.Page.NextCursor is null ? "complete" : "more pages") +
                                     " · sample at range start Unknown unless observed")
                                     .FontSize(11),
+                                pageData is null ? Empty() : TextBlock(
+                                    "Exact indexed samples (up to 6): " + string.Join(" | ",
+                                        pageData.Page.Transitions.Take(6).Select(t =>
+                                            t.Timestamp + ":" + UiSafetyPolicy.Preview(t.Value, 20))))
+                                    .FontFamily("Cascadia Mono").FontSize(11),
                                 textFallback ? TextFallback(timeline, rows) : Empty(),
                                 TextBlock("Source: published workspace preview; run origin unproven · " +
                                     (associated ? "unique inspected VCD" : "Blocked: ambiguous/missing VCD digest association") +
@@ -414,7 +421,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 double y = logic == "1" ? 3 : logic == "0" ? 29 : 16;
                 elements.Add(Line(x1, y, x2, y).Stroke(Pen("TextFillColorPrimaryBrush"))
                     .StrokeThickness(2));
-                if (logic is "X" or "Z" or "X/Z" or "?" or "BUS" && x2 - x1 >= 24)
+                if ((logic is "X" or "Z" or "X/Z" or "?" or "BUS") && x2 - x1 >= 24)
                     elements.Add(TextBlock(logic).FontSize(11).Set(c =>
                         Microsoft.UI.Xaml.Controls.Canvas.SetLeft((Microsoft.UI.Xaml.UIElement)c, x1 + 3)));
             }
