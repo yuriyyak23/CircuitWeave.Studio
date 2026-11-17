@@ -376,3 +376,24 @@ The next step remains **S04-C real Pass Timeline only after a normative
 producer-owned `pass-execution-journal/v1`** and fail-closed Integration
 admission. Nothing in this UI diff can establish execution chronology,
 semantic equivalence, frequency, area, power, or tapeout readiness.
+
+
+## GitHub Actions result on initial S04-E Draft head
+
+Initial [Draft PR #32](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/32)
+head `7cf479e76f9535d746fb5222383d35f09824cf6f`,
+observed 2026-11-17:
+
+- [UIv2 Windows build and smoke #44159698499](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44159698499):
+  **Failed; cause unknown**. Job 134309877266 has `steps=null` and
+  `logs_url=null`; step API returned `[]`, job log returned 404
+  `BlobNotFound`.
+- [External tools no-EDA validation #44159698525](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44159698525):
+  **Failed; cause unknown**. Job 134309878285 likewise has no steps or
+  logs and returned 404 `BlobNotFound`.
+
+These observations **do not establish a compiler error or an EDA process
+launch**. Both workflows need actionable job-step evidence; final document
+and metadata-only edits require checking the latest PR head again.
+No Build/Smoke PASS, GUI screenshot, UIA/Narrator, perf p95/RSS or
+runtime process instrumentation has been claimed. Keep PR #32 **Draft**.
