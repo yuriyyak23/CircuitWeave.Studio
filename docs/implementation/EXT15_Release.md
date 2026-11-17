@@ -225,3 +225,18 @@ central-directory size. EXT15 selftest covers oversized files and a growing
 bounded input stream. This limits metadata allocation/parse pressure; archive
 authenticity, signing, provenance and general ZIP expansion/race qualification
 remain separate release gates.
+
+Current workspace packaging refresh (2026-11-17):
+`dotnet run --project tests/CircuitWeave.Studio.EXT15.Release/CircuitWeave.Studio.EXT15.Release.csproj -c Release --no-restore -- selftest`
+passed the offline archive, deny-list and install/uninstall security selftests.
+It includes explicit Yosys/CIRCT/slang-server/firtool/Verible and renamed-worker
+bundle refusals, ZIP/path/hash negatives, and preservation of unknown installed
+user data. The test reports GUI smoke `NOT RUN`; no EDA process was started and
+no release archive was published. Current `Test-Path .github` is false and a
+hidden repository scan found no workflow YAML, so CI is `NotRun` in this
+checkout. `eng/build-winui.ps1` static Release/apphost gate was not run in this
+refresh; the prior policy refusal of the unsigned SDK preflight remains the
+recorded host limitation. This local EXT15 test is not release qualification,
+package signing, clean-image validation, SBOM/license review or CI evidence.
+
+Fresh local EXT15 rerun (2026-11-17): `dotnet run --project tests/CircuitWeave.Studio.EXT15.Release/CircuitWeave.Studio.EXT15.Release.csproj -c Release --no-restore -- selftest` exited 0 with 34 PASS assertions covering deterministic ZIP output, metadata/asset corruption and size bounds, ZIP traversal, denied silent executable bundling, SDK refusal and install/uninstall preservation boundaries. GUI smoke remained explicitly `NOT RUN`; this is not release qualification, signing, CI, clean-image or ARM64 evidence.

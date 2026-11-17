@@ -215,3 +215,218 @@ verification stayed `NotRun`; no GTKWave runtime check, approval, version
 command or launch occurred. No EDA process appeared in the post-check snapshot.
 This closes one native signal-query positive/negative observation only; it
 leaves keyboard/accessibility acceptance and waveform fidelity open.
+
+Relocated WinUI smoke/native follow-up (2026-11-17): the current
+`src/CircuitWeave.Studio.WinUI` Debug project ran `--ux11-self-test` with exit
+0 and `UX11 projection smoke: PASS`; its compilation emitted nullable, CsWinRT
+and generated-XAML warnings. An isolated-profile native startup with an absent
+GTKWave runtime directory showed `BLOCKED setup` naming `lib/OpenAL32.dll`,
+`Available: 0`, and `NOT RUN`; opening Tool Center performed no inspection or
+launch. UIA continued to report `Filter Explorer` focused after the visible
+Tool Center search field was clicked, leaving native keyboard/search acceptance
+open. The real LocalAppData profile and installed runtime were not modified.
+Environment policy rejected cleanup of the one-file temp test profile; the
+Studio window itself was closed.
+
+Native search/UIA correction (2026-11-17): a fresh relocated Debug interaction was checked using Windows UI Automation `FocusedElement`, not the CUA summary. After clicking search, UIA identified `Search tool, capability and operation` as the focused Edit in Studio PID 10140. Typing `gtkwave` showed one matching card; Tab visibly focused Clear and Enter cleared the query, restoring 75 matches. The CUA summary's `Filter Explorer` label was stale for this interaction. Tool Center remained `Available: 0` / `NOT RUN`; no inspection, approval or EDA process occurred. This confirms that search path only; broad keyboard, paging and Narrator acceptance remain open. Earlier observations are retained as historical results.
+
+EXT08 generic loader compatibility (2026-11-17): the former AddWord-specific
+default probe rejected `typed-slot-facts` at its project-ID assertion after the
+production loader had opened it; that failure was harness scope, not consumer
+incompatibility. New `--generic-workspace` probe passed against the actual
+Producer publication (13 manifest artifacts, all declared sizes and SHA-256
+matched, default HWIR StructuralOnly) and a disposable well-formed stale-HWIR
+pin was refused. This does not add a typed-slot receipt reader or validate its
+producer assertions. No EDA tool/proof ran; producer worktree was not changed.
+
+Native keyboard traversal refresh (2026-11-17): on the relocated Debug app,
+keyboard search reached the single GTKWave result (1 match, page 1 of 1). Tab
+moved through visible capability/setup filters and automatically scrolled to
+the card; focus reached the passive inspect, details and existing-workflow
+buttons. No button was activated; Tool Center stayed `Available: 0` / `NOT RUN`
+and no EDA process appeared. The CUA focus summary remained stale, but visible
+focus rings showed the actual control. This confirms one filtered-card route;
+all-card/page traversal, UIA tree and Narrator are still open.
+
+Native Tool Center multi-page keyboard follow-up (2026-11-17): the relocated
+Debug catalog showed 75 results on 7 pages. After the first mouse click to Next,
+Enter advanced page 2→3, Shift+Tab focused Previous and Enter returned 3→2.
+Studio now restores focus to the pager direction after page replacement; before
+the change, focus escaped to the workspace after a card-set rerender. No file
+inspection or tool action was activated; Tool Center stayed Available: 0 / NOT
+RUN, with no EDA process. Build passed with 179 warnings and UX11 smoke passed.
+This is adjacent-page keyboard evidence, not complete all-page, UIA or Narrator
+acceptance.
+
+Tool Center live page announcement (2026-11-17): the result-count/current-page
+summary now carries a polite live-region setting to announce updates after
+filtering and paging. UX11 checks the setting and the relocated Debug build plus
+`--ux11-self-test` pass. Native Narrator and full UIA acceptance remain NotRun;
+this does not close accessibility acceptance.
+
+Current host inventory refresh (2026-11-17): read-only SHA-256 verification of
+the effective local profile found 10/10 executable pins and 656/656 declared
+runtime files matching. The 9 executable-limit profiles corresponding to
+catalogued host actions match code defaults. The installation report has 19
+inventory declarations; 7 correspond to pinned executable IDs and their
+declared executable paths exist. The download report contains 64 metadata
+records; 12 historical local paths are absent. PE VersionInfo was empty for 8
+tools and 0/0 for the two CIRCT binaries. No CLI version probes or EDA tools ran.
+This confirms current byte identity/inventory only, not package authenticity,
+CLI compatibility or permission to execute; Slang/Yosys/Icarus source gates are
+unchanged.
+
+Fresh relocated native keyboard check (2026-11-17): Studio Debug was launched
+from the relocated project. On entering Tool Center, keyboard input `gtkwave`
+filtered the 75-result catalog to GTKWave (1 result); `Ctrl+A` and Backspace
+restored 75 results across 7 pages. Tab visibly focused the All capability
+filter. CUA's FocusedElement summary continued to name Explorer despite the
+visible focus ring and successful search input, so it is not treated as UIA
+focus proof. Tool Center remained `Available: 0` / `NOT RUN`, no receipt or
+inspection occurred, and no EDA process was present. Full page/card traversal,
+UIA tree completeness and native Narrator announcement remain NotRun.
+
+Relocated-project confirmation (2026-11-17): user confirmed WinUIv2 was moved
+to `src/CircuitWeave.Studio.WinUI` without code changes. The root and project
+solutions and `eng` launch/build scripts point to that project; remaining
+`src/WinUI3v2` references are historical documentation. A fresh Debug
+`dotnet build --no-restore` completed with 0 warnings/errors, and the matching
+`--ux11-self-test` passed. A fresh native Tool Center check again filtered to
+one GTKWave result, restored 75 results / 7 pages with Ctrl+A/Backspace, and
+visibly focused All capability area with Tab. The CUA FocusedElement summary
+remained stale at Explorer, so no UIA focus claim is made. Status stayed
+`Available: 0` / `NOT RUN`; no receipt, inspection, approval or EDA process.
+Full keyboard traversal, UIA tree completeness, Narrator and native
+accessibility acceptance remain NotRun.
+
+2026-11-17 relocated native GTKWave handoff pass: the workflow prepared a
+session bound to the current accepted workspace revision without launching a
+tool. The selected bundled demonstration VCD was explicitly labeled as not a
+simulation result; its bounded candidate preview was 310 bytes with SHA-256
+`62123CE77E50264BDC8566787E643C2272463367CE2AFB3846B6097C740C1386`.
+Viewer and RTL verification remained `NotRun`. Pinned-runtime recheck matched
+330 local profile-declared files (set SHA-256
+`71E05756EF7B3D42FDC04185F9E0CDE6C04A38981E85F4349CF6288449AAAA61`), with an
+explicit disclosure that publisher and Windows system DLLs are not
+authenticated. “Allow once and open” became enabled but was not selected; no
+version action or EDA launch occurred. The post-close process snapshot was
+empty. This confirms local byte identity and bounded sample handling only,
+not provenance, CLI compatibility, waveform fidelity or launch behavior.
+
+Fresh profile/install-copy audit (2026-11-17): current LocalAppData profile
+passed the read-only ToolProviders `--validate-profile` mode: all 10 executable
+pins are current native x64 PE bytes, and GTKWave (330), Yosys (9), CIRCT (11),
+firtool (11), Icarus (43), vvp (7), and Verilator (245) declared runtime maps
+match their files and aggregate identities. `--validate-startup` passed its
+absent-profile/no-scaffold control and loaded 19 installation declarations plus
+64 download metadata records without recovery, scaffold creation or EDA launch.
+All 10 profile execution limits equal current host defaults. Both the main
+ExTool-root report and separate `final` report have 11 existing executable
+entries with matching SHA-256; `verified-install` has an empty report `entries`
+object. This is byte consistency for the declared sets, not publisher trust,
+complete dependency closure or CLI version confirmation.
+
+Fresh local report-path check (2026-11-17): the ExTool-root download report has
+64 records, 12 labeled `downloaded`, and none of those 12 recorded local payload
+paths currently exists. The separate `ExTool/downloads/download-report.json`
+has 34 records: one gdsfactory wheel is present, 30 are errors and 3 are
+manual. This is not a source for restoring the missing Studio Downloader or
+proof that any additional tool is installed.
+
+Fresh relocated Debug consent precondition check (2026-11-17): Yosys details
+showed the configured executable pin and fixed `version` action, but host runtime
+was `NOT INSPECTED`; Approve, Run, and Revoke remained disabled. No version
+action, consent, receipt or EDA process occurred. Native consent issue/revoke
+and CLI version remain `NotRun`; reaching them requires the explicit host
+inspection step. A current source audit confirms the host inspection itself
+uses the read-only `InspectCapabilityAsync` path and never invokes `--version`
+or a tool. Fresh native Debug inspection then showed `Available: 1`, pinned
+Yosys executable/runtime-map match, approval still required, `CLI output NOT
+OBSERVED`, Run disabled and `NO RECEIPTS`. The post-inspection EDA process
+snapshot was empty. Native approval issue/revoke awaits explicit user
+authorization; CLI version remains `NotRun`.
+
+Disposable Yosys stale runtime native negative (2026-11-17): a temporary copy
+changed `libgcc_s_seh-1.dll` to a different valid SHA-256 and recomputed its
+runtime-map aggregate. ToolProviders `--validate-profile` rejected the altered
+inventory (exit 1) after executable pin and GTKWave checks passed. Direct launch
+of the relocated Debug EXE with `--external-tools-profile <fixture>` was
+confirmed from its process command line. Tool Center passive inspection then
+reported `Blocked · Yosys runtime identity differs from trusted host pins`,
+`Available: 0`, consent `None`, Approve and Run disabled, and `NO RECEIPTS`.
+No `--version` or source action ran, and the post-check EDA process snapshot
+was empty. The real profile and installed files were untouched. This closes the
+stale runtime-map prelaunch UI negative only; CLI version, approval issue/revoke,
+and the separate Slang/Yosys source-execution evidence gate remain open.
+
+Yosys revoke-state fix and missing-runtime startup negative (2026-11-17): the
+native stale-map session showed Revoke enabled despite consent `None`. Tool
+Center now gates Revoke on a live current grant and performs the revoke
+atomically; smoke covers None, single revoke, replay and expiry. Full provider
+smoke passed 259 assertions, relocated Debug build succeeded (179 warnings, 0
+errors), and UX11 smoke passed. Separately, direct Debug startup with a TEMP
+profile whose Yosys runtime directory was empty showed the native setup dialog
+for missing/stale pins and stated no tool was launched. Neither the real profile
+nor installed package was modified, and no EDA process appeared. This does not
+verify post-startup missing-DLL passive inspect or a CLI version result.
+
+Native setup inventory follow-up (2026-11-17): the running relocated Release
+UI opened Setup / advanced inventory from Tool Center. It displayed the
+effective profile and ExTool-root report paths and labeled report entries as
+untrusted declarations and downloads as metadata only. Fresh local checks
+showed 11/11 executable SHA matches in each current 19-entry ExTool-root and
+separate 18-entry `final` installation report, with 10 active profile pins.
+The ExTool-root download report contains 64 records; all 12 marked downloaded
+have absent payload paths. A distinct 34-record report under `downloads` has
+one downloaded payload present with matching size and digest. Tool Center
+showed no receipts, and a process snapshot found no EDA process. No profile,
+installation or downloaded payload was modified. This closes native inventory
+screen access and a fresh local declaration/payload audit only; direct
+startup-dialog handoff, ACL denial and broader accessibility remain open.
+
+Revoke post-fix native recheck (2026-11-17): with the disposable stale Yosys
+runtime fixture, consent was `None`, `Available: 0`, and Approve, Run and Revoke
+were disabled; no receipts or EDA process appeared. This supersedes the earlier
+pre-fix Revoke-enabled observation in EXT10.
+
+First-run in-app setup route (2026-11-17): a fresh relocated Debug startup
+with an isolated empty profile opened `Tools / inventory` directly. The guidance
+wrapped in-panel and appeared in UIA as `External-tool first-run setup guidance`
+with an accessible `Return from external-tool setup inventory to workspace`
+button. Activating Return returned to Architecture workspace. The guidance
+states that reports do not grant launch permission and scripts do not run
+automatically. No EDA process or receipt was observed. This closes the startup
+handoff/dismissal check; full keyboard/Narrator acceptance, ACL denial and
+file-picker paths remain open.
+
+Native Tool Center keyboard-entry recheck (2026-11-17): the current relocated
+Release window accepted `gtkwave` immediately after opening Tools, without a
+mouse click in search; the catalog showed one GTKWave card. Tab visibly focused
+Clear and Enter restored all 75 results / page 1 of 7. Tool Center remained
+profile-loaded, `Available: 0`, `NOT RUN`, and `NO RECEIPTS`; no host inspection,
+approval or EDA process occurred. This closes the initial keyboard-search route
+for this native pass, while UIA's focused-element summary still named Explorer.
+Full UIA focus reporting, all-card/page traversal and Narrator remain NotRun.
+
+Packaging refresh (2026-11-17): current EXT15 Release `selftest` passed its
+offline archive-integrity, denied-EXE bundling and safe install/uninstall cases;
+GUI smoke is explicitly `NOT RUN`, no archive was published, and no EDA process
+started. `Test-Path .github` returned false and the current hidden-file scan
+found no YAML workflow, so CI is NotRun in this checkout. The relocated
+`eng/build-winui.ps1` static Release/apphost gate also remains NotRun here; a
+local security selftest does not qualify package identity, signing, clean-image,
+SBOM/license closure or release CI.
+
+Relocated project verification refresh (2026-11-17): the active `src/CircuitWeave.Studio.WinUI` Release `win-x64` project built successfully into an isolated TEMP artifacts path while the native app remained open (0 errors, 179 warnings). UX02 and UX11 semantic smokes passed; ToolProviders passed 259 assertions, with host-privilege symlink cases reported as skips. The current Producer `typed-slot-facts-studio-publication-v2` passed EXT08 `--generic-workspace`: 13 manifest artifacts were opened and hash/size checked, and a stale HWIR pin was refused. The actual running Tool Center still showed GTKWave `Available: 0`, passive inspection `NOT RUN`, and `NO RECEIPTS`; this check did not inspect or launch the viewer. Native UIA/accessibility and release package/CI gates remain open.
+
+Native GTKWave sample refresh (2026-11-17): in the relocated Release app, passive pinned-runtime recheck matched the 330-file profile set. The bundled demonstration sample was explicitly labeled, bounded preview and VCD indexing succeeded (2 signals, 3 transitions, last tick 5, 1 ns), and exact `scalar_addw.clk` read returned `0` at tick 0 and `1` at tick 5. Selecting the new sample invalidated the prior runtime observation; the status returned to `not rechecked` and the viewer action remained disabled. Viewer and RTL verification remained `NotRun`; no GTKWave/version/proof executable ran. A later native follow-up explicitly prepared the accepted workspace handoff session, passively rechecked all 330 profile files to the same declared set SHA, and observed the one-use open action become enabled; it was not activated. No EDA process was observed. This adds one confirmed no-consent session-preparation path; it does not establish waveform fidelity, publisher/system DLL trust, approved launch, cancellation, cleanup or UIA/Narrator acceptance.
+
+Native GTKWave stale-runtime negative (2026-11-17): using a schema-valid disposable TEMP profile with one deliberately mismatched `lib/iconv.dll` digest and correctly recomputed set identity, the relocated Release UI prepared the current workspace handoff and passively rechecked the pinned runtime. The panel reported `Blocked · STALE: current GTKWave executable/runtime files differ from the trusted profile`; `Allow once and open` remained disabled. The actual operator profile/runtime were untouched and no EDA/proof process ran. This closes one native stale-byte negative for GTKWave; wrong-version output, approval/cancellation and launch behavior remain open.
+
+Fresh native demo-preview refresh (2026-11-17): in the relocated Release handoff at accepted packet-owner revision 4, selected the labeled bundled demonstration `scalar_addw.sample.vcd` and ran **Check candidate**. Studio showed a bounded VCD candidate of 310 bytes, SHA-256 `62123CE77E50264BDC8566787E643C2272463367CE2AFB3846B6097C740C1386`; the UI explicitly says it is not a simulation result and does not configure or authorize GTKWave. Viewer and RTL verification stayed `NotRun`, runtime was not rechecked, and **Allow once and open** remained disabled. This freshens passive sample-preview evidence only; no waveform-fidelity/provenance claim or EDA execution is made.
+
+Native keyboard runtime-recheck completion (2026-11-17): from the relocated Release UI, visible Tab focus moved waveform picker → demonstration sample → Check candidate → **Recheck pinned GTKWave runtime**. Enter started only the passive byte scan. UIA then reported a match for all 330 profile-declared runtime files, set SHA-256 `71E05756EF7B3D42FDC04185F9E0CDE6C04A38981E85F4349CF6288449AAAA61`, and disclosed publisher/Windows-system-DLL authentication limits. One-use open became enabled and was not selected; no version action or GTKWave launch occurred. This closes the keyboard-to-positive-passive-recheck route on this build only. Wrong-version output, cancellation/stale UIA/Narrator states, launch behavior and publisher trust remain open.
+
+Native P00-to-waveform binding negative (2026-11-17): the relocated WinUI Release app verified the existing P00 checksum manifest (879 bytes; SHA-256 `4334DCD006651B27622771FCB155516F418DDDEE0EDC03A79E54340571839B90`) and matched its 11 listed local files. The selected bundled demonstration VCD was not listed in that pack, so GTKWave one-use open remained disabled. The sample remained labeled as demonstrative; RTL verification remained `NotRun`. No project/manifest was modified and no new tool action ran. The unsigned local checksum list establishes only byte consistency and does not authenticate producer provenance. This closes one current UI trace-to-pack mismatch guard; workspace-switch invalidation and UIA/Narrator remain open.
+
+Native GTKWave workspace-switch invalidation (2026-11-17): with a demo waveform candidate, matching local P00 checksums and a current passive runtime observation on packet-owner partial-grant revision 2, Studio accepted `retire-trace-interop\studio.project.json` as P13 Synthetic revision 3 (4 artifacts; 2,974 declared bytes). Tool Center reported `Available: 0`, passive inspection `NOT RUN` and `NO RECEIPTS`. GTKWave Existing workflow showed `Handoff session NOT READY`, no waveform selected, runtime not rechecked and one-use open disabled; prior sample, P00 and runtime observations did not carry across workspace. The original packet-owner v4 manifest was restored as revision 4. No project files changed and no EDA/proof process was observed. This confirms one native workspace-switch invalidation/restore path; keyboard/accessibility and approved launch remain open.

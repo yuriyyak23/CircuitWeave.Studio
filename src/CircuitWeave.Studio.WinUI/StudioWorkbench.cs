@@ -100,6 +100,14 @@ internal sealed class StudioWorkbench : Component
             string.IsNullOrWhiteSpace(StudioLaunchArguments.InitialToolPanel) &&
             string.IsNullOrWhiteSpace(StudioLaunchArguments.InitialProjectPath)
                 ? "onboarding" : StudioLaunchArguments.InitialToolPanel);
+        (bool setupGuidanceDismissed, Action<bool>? setSetupGuidanceDismissed) = UseState(false);
+        UseEffect(() =>
+        {
+            if (ExternalToolStartupRoute.ShouldKeepInventoryOpen(
+                    StudioLaunchArguments.InitialSetupGuidance, setupGuidanceDismissed, toolPanel))
+                setToolPanel("inventory");
+            return () => { };
+        }, StudioLaunchArguments.InitialSetupGuidance ?? "(none)", setupGuidanceDismissed, toolPanel ?? "(none)");
         (StudioWaveformArtifactSelection? waveformHandoff, Action<StudioWaveformArtifactSelection?>? setWaveformHandoff) =
             UseState<StudioWaveformArtifactSelection?>(null);
         (long waveformHandoffSequence, Action<long>? setWaveformHandoffSequence) = UseState(0L);
@@ -1183,7 +1191,13 @@ internal sealed class StudioWorkbench : Component
                 suggestion => { setVeribleSuggestion(suggestion); setToolPanel("diagnostics"); },
                 suggestion => { setYosysSuggestion(suggestion); setToolPanel("yosys"); },
                 suggestion => { setGtkSuggestion(suggestion); setToolPanel("waveviewer"); },
-                StudioLaunchArguments.ExternalTools)) :
+                StudioLaunchArguments.ExternalTools,
+                StudioLaunchArguments.InitialSetupGuidance,
+                () =>
+                {
+                    setSetupGuidanceDismissed(true);
+                    setToolPanel("");
+                })) :
             toolPanel == "ipbinding" ? Component<IpBindingExamplePanel>() :
             toolPanel == "csrreceipt" ? Component<CsrAccessReceiptPanel, CsrAccessReceiptPanelProps>(new(workspace)) :
             toolPanel is "formal" or "formal-eqy" or "formal-mcy"

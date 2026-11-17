@@ -122,6 +122,18 @@ internal sealed class ToolCenterHostSession : IDisposable
         return expectedRevision == Revision && _approved.ApproveOnce(capabilityId, expectedRevision);
     }
 
+    internal bool TryRevokePending(string capabilityId)
+    {
+        if (_disposed) return false;
+        return _approved.TryRevokePending(capabilityId);
+    }
+
+    internal bool HasPendingApproval(string capabilityId)
+    {
+        if (_disposed) return false;
+        return _approved.HasPendingApproval(capabilityId);
+    }
+
     internal Task<ToolExecutionReceipt> RunApprovedAsync(string capabilityId, long expectedRevision,
         CancellationToken token)
     {

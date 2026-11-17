@@ -65,7 +65,7 @@ public static class ExternalToolSetupGuidance
 
         message += $"External tools are stored under: {installationRoot}; installation declarations come from installation-report.json and download inventory comes from download-report.json in that directory. ";
 
-        return message + "Studio will not run download/install scripts automatically. Open Tool inventory now?";
+        return message + "Studio opened Tool inventory for review and will not run download/install scripts automatically.";
     }
 
     private static string ResolveInstallationRoot(string reportPath)

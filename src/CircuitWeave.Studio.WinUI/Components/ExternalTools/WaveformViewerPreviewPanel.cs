@@ -548,32 +548,36 @@ internal sealed class WaveformViewerPreviewPanel : Component<WaveformViewerPrevi
             Button("Select demonstration sample VCD", () => SelectDemonstrationSample(demonstrationVcd))
                 .AutomationName("Select bundled demonstration VCD sample; not a simulation result and does not launch tools")
                 .IsEnabled(!busy && File.Exists(demonstrationVcd)),
-            HStack(6, Button("Check candidate", () => _ = CheckAsync())
-                    .AutomationName("Check selected waveform bytes and build a bounded preview; no viewer starts")
-                    .IsEnabled(!busy && !projectWaveformStale),
-                Button("Recheck pinned GTKWave runtime", () => _ = CheckRuntimeAsync())
-                    .AutomationName("Recheck pinned GTKWave executable and runtime bytes without launching it")
-                    .IsEnabled(!busy && kind == ViewerKind.GtkWave && configuredGtkWave is not null && Props.GtkWaveRuntime is not null),
-                Button("Index selected VCD", () => _ = IndexVcdAsync())
-                    .AutomationName("Index the selected VCD for bounded read-only signal queries")
-                    .IsEnabled(!busy && !projectWaveformStale && preview?.Format == "VCD"),
-            Button("Allow once and open GTKWave", () => _ = OpenAsync()).IsEnabled(!busy && !projectWaveformStale && kind == ViewerKind.GtkWave &&
-                sharedGtkWaveReady && runtime is not null && preview is not null &&
-                    (string.IsNullOrWhiteSpace(packManifestPath) || packVerification?.SelectedWaveformMatched == true))
-                    .AutomationName("Allow once and open the pinned GTKWave runtime on the checked waveform candidate"),
-                Button("Cancel", () =>
-                {
-                    CancellationTokenSource? operation = _operation;
-                    if (operation is null) return;
-                    GtkWavePanelOperation kind = _operationKind;
-                    _cancellation.Request(operation, kind);
-                    GtkWavePanelCancellationMessage requested = GtkWavePanelCancellationStatus.Requested(kind);
-                    if (!string.IsNullOrEmpty(requested.Main)) setMessage(requested.Main);
-                    if (!string.IsNullOrEmpty(requested.Runtime)) setRuntimeMessage(requested.Runtime);
-                    operation.Cancel();
-                })
-                    .AutomationName(GtkWavePanelCancellationStatus.CancelAutomationName)
-                    .IsEnabled(busy)),
+            VStack(6,
+                HStack(6,
+                    Button("Check candidate", () => _ = CheckAsync())
+                        .AutomationName("Check selected waveform bytes and build a bounded preview; no viewer starts")
+                        .IsEnabled(!busy && !projectWaveformStale),
+                    Button("Recheck pinned GTKWave runtime", () => _ = CheckRuntimeAsync())
+                        .AutomationName("Recheck pinned GTKWave executable and runtime bytes without launching it")
+                        .IsEnabled(!busy && kind == ViewerKind.GtkWave && configuredGtkWave is not null && Props.GtkWaveRuntime is not null)),
+                HStack(6,
+                    Button("Index selected VCD", () => _ = IndexVcdAsync())
+                        .AutomationName("Index the selected VCD for bounded read-only signal queries")
+                        .IsEnabled(!busy && !projectWaveformStale && preview?.Format == "VCD"),
+                    Button("Allow once and open GTKWave", () => _ = OpenAsync())
+                        .IsEnabled(!busy && !projectWaveformStale && kind == ViewerKind.GtkWave && sharedGtkWaveReady &&
+                            runtime is not null && preview is not null &&
+                            (string.IsNullOrWhiteSpace(packManifestPath) || packVerification?.SelectedWaveformMatched == true))
+                        .AutomationName("Allow once and open the pinned GTKWave runtime on the checked waveform candidate"),
+                    Button("Cancel", () =>
+                    {
+                        CancellationTokenSource? operation = _operation;
+                        if (operation is null) return;
+                        GtkWavePanelOperation kind = _operationKind;
+                        _cancellation.Request(operation, kind);
+                        GtkWavePanelCancellationMessage requested = GtkWavePanelCancellationStatus.Requested(kind);
+                        if (!string.IsNullOrEmpty(requested.Main)) setMessage(requested.Main);
+                        if (!string.IsNullOrEmpty(requested.Runtime)) setRuntimeMessage(requested.Runtime);
+                        operation.Cancel();
+                    })
+                        .AutomationName(GtkWavePanelCancellationStatus.CancelAutomationName)
+                        .IsEnabled(busy))),
             TextBlock(message).AutomationName(
                 ToolCenterStatusAccessibility.AutomationName("Waveform preview and handoff status", message))
                 .LiveRegion(ToolCenterStatusAccessibility.AsyncStatusLiveSetting),

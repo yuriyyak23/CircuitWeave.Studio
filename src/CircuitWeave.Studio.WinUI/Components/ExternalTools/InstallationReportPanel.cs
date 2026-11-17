@@ -19,10 +19,13 @@ internal static class InstallationReportPanelAutomationNames
     internal const string ConfigureVerible = "Use inspected Verible executable to configure its local pin";
     internal const string ConfigureYosys = "Use inspected Yosys executable to configure its local pin";
     internal const string ConfigureGtkWave = "Use inspected GTKWave executable to configure its local pin";
+    internal const string BackToWorkspace = "Return from external-tool setup inventory to workspace";
+    internal const string SetupGuidance = "External-tool first-run setup guidance";
 
     internal static IReadOnlyList<string> All =>
         [ProfilePath, LoadProfile, ReportPath, ReadReport, Cancel, DownloadReportPath,
-            ReadDownloadReport, Status, ConfigureSlang, ConfigureVerible, ConfigureYosys, ConfigureGtkWave];
+            ReadDownloadReport, Status, ConfigureSlang, ConfigureVerible, ConfigureYosys, ConfigureGtkWave,
+            BackToWorkspace, SetupGuidance];
 
     internal static string InspectConfigured(string id) => "Inspect configured " + SafeToolId(id) + " executable against its local SHA-256 pin";
     internal static string InspectDeclared(string id) => "Inspect declared executable for " + SafeToolId(id) + " without launching it";
@@ -39,7 +42,8 @@ internal static class InstallationReportPanelAutomationNames
 
 internal sealed record InstallationReportPanelProps(Action<DeclaredExecutableObservation> ConfigureSlang,
     Action<DeclaredExecutableObservation> ConfigureVerible, Action<DeclaredExecutableObservation> ConfigureYosys,
-    Action<DeclaredExecutableObservation> ConfigureGtkWave, ExternalToolStartupSettings? Startup);
+    Action<DeclaredExecutableObservation> ConfigureGtkWave, ExternalToolStartupSettings? Startup,
+    string? SetupGuidance, Action Close);
 
 internal sealed class InstallationReportPanel : Component<InstallationReportPanelProps>
 {
@@ -155,6 +159,12 @@ internal sealed class InstallationReportPanel : Component<InstallationReportPane
         UseEffect(() => () => { operation?.Cancel(); operation = null; }, Array.Empty<object>());
         return ScrollView(VStack(8,
             TextBlock("Installation report · untrusted declarations").Bold().FontSize(20),
+            string.IsNullOrWhiteSpace(Props.SetupGuidance) ? Empty() : VStack(6,
+                TextBlock(Props.SetupGuidance)
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                    .AutomationName(InstallationReportPanelAutomationNames.SetupGuidance),
+                Button("Back to workspace", Props.Close)
+                    .AutomationName(InstallationReportPanelAutomationNames.BackToWorkspace)),
             TextBlock("Report paths, versions and archive hashes are not proof of executable identity or permission to run."),
             Props.Startup?.CreatedProfile == true ? TextBlock("Studio created a machine-local profile with no tool pins. Follow the setup instructions to configure tools; nothing runs automatically.") : Empty(),
             TextBox(profilePath, value => { operation?.Cancel(); setProfilePath(value); setProfileItems([]); },

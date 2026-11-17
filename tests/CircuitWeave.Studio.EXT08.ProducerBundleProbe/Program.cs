@@ -45,10 +45,55 @@ bool pageFaultComposedV2 = args.Length == 2 && args[1] == "--pagefault-composed-
 bool smtDuplicateRetry = args.Length == 2 && args[1] == "--smt-duplicate-retry";
 bool smtNominationRepeat = args.Length == 2 && args[1] == "--smt-nomination-repeat";
 bool formalCandidateBundle = args.Length == 2 && args[1] == "--formal-candidate-bundle";
-if (!csrCandidate && !powerControlCsrCandidate && !vectorPodCsrCandidate && !immediateDispatchCandidate && !unsupportedImmediateDispatchCandidate && !vectorPodLegacyCandidate && !unsupportedVectorPodReceipt && !schedulerRunEvidence && !schedulerCycleCounter && !stageflowCsrSemantics && !smtRankTail && !smtRankCollected && !csrStorageEventCrosscheck && !memoryLogicalEventCandidate && !pipelineMemoryStepReceipts && !assistRankedCandidateChain && !assistReservation && !assistAttemptChain && !stageBLane && !smtAssistRankReachability && !consumedDecodedBundleSlots && !pageFaultDelivery && !stageAwareFaultWinner && !trapEntryRetire && !schedulerTdmPhase && !vectorSegmentRead && !schedulerTdmLegacyRank && !schedulerTdmPortState && !smtLegalityGuardPlane && !pageFaultComposed && !pageFaultComposedV2 && !smtDuplicateRetry && !smtNominationRepeat && !formalCandidateBundle && args.Length is not (1 or 4))
+bool genericWorkspace = args.Length == 2 && args[1] == "--generic-workspace";
+if (!csrCandidate && !powerControlCsrCandidate && !vectorPodCsrCandidate && !immediateDispatchCandidate && !unsupportedImmediateDispatchCandidate && !vectorPodLegacyCandidate && !unsupportedVectorPodReceipt && !schedulerRunEvidence && !schedulerCycleCounter && !stageflowCsrSemantics && !smtRankTail && !smtRankCollected && !csrStorageEventCrosscheck && !memoryLogicalEventCandidate && !pipelineMemoryStepReceipts && !assistRankedCandidateChain && !assistReservation && !assistAttemptChain && !stageBLane && !smtAssistRankReachability && !consumedDecodedBundleSlots && !pageFaultDelivery && !stageAwareFaultWinner && !trapEntryRetire && !schedulerTdmPhase && !vectorSegmentRead && !schedulerTdmLegacyRank && !schedulerTdmPortState && !smtLegalityGuardPlane && !pageFaultComposed && !pageFaultComposedV2 && !smtDuplicateRetry && !smtNominationRepeat && !formalCandidateBundle && !genericWorkspace && args.Length is not (1 or 4))
     throw new ArgumentException("Usage: EXT08 ProducerBundleProbe <studio.project.json> [source-sha256 source-commit source-kind] | <studio.project.json> --csr-candidate | --power-control-csr-candidate | --vector-pod-csr-candidate");
 
 var projectPath = Path.GetFullPath(args[0]);
+if (genericWorkspace)
+{
+    var result = await new StudioWorkspaceLoader().OpenAsync(projectPath);
+    if (!result.Success || result.Value is not { } genericSession)
+        throw new InvalidDataException("Generic producer workspace rejected by Studio: " + result.Error);
+    Require(genericSession.Project.SchemaVersion == StudioContractVersions.Project &&
+            genericSession.Project.ProjectId == "hybridcpu-typed-slot-facts",
+        "typed-slot publication is admitted through the generic Studio v1 project contract");
+    Require(genericSession.Graph.Trust == StudioDocumentTrust.StructuralOnly &&
+            genericSession.Graph.Nodes.Count > 0 && genericSession.Graph.TopModuleId.Length > 0,
+        "default HWIR is imported as a bounded structural-only graph");
+    Require(genericSession.Project.DefaultGraphArtifactId == "hwir" &&
+            genericSession.Artifacts.Count == genericSession.Project.Artifacts.Count &&
+            genericSession.Artifacts.All(item => item.HasDeclaredDigest &&
+                item.ActualSize == item.Artifact.ByteLength &&
+                string.Equals(item.ActualSha256, item.Artifact.Sha256, StringComparison.OrdinalIgnoreCase)),
+        "all manifest artifacts are staged and match declared byte lengths and SHA-256 pins");
+    Require(genericSession.Artifacts.Any(item => item.Artifact.Id == "typed-slot-rtl" &&
+                item.Artifact.Kind == StudioArtifactKind.SystemVerilog) &&
+            genericSession.Artifacts.Any(item => item.Artifact.Id == "typed-slot-run-receipt" &&
+                item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance),
+        "candidate RTL and receipt remain ordinary published artifacts without a specialized receipt projection");
+    string genericScratch = Path.Combine(Path.GetTempPath(), "cwstudio-ext08-generic-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        CopyTree(Path.GetDirectoryName(projectPath)!, genericScratch);
+        string copiedManifest = Path.Combine(genericScratch, Path.GetFileName(projectPath));
+        JsonObject tampered = JsonNode.Parse(await File.ReadAllBytesAsync(copiedManifest))!.AsObject();
+        JsonObject staleHwir = tampered["artifacts"]!.AsArray()
+            .Select(node => node!.AsObject())
+            .Single(node => node["id"]!.GetValue<string>() == "hwir");
+        staleHwir["sha256"] = new string('0', 64);
+        await File.WriteAllTextAsync(copiedManifest, tampered.ToJsonString());
+        var stale = await new StudioWorkspaceLoader().OpenAsync(copiedManifest);
+        Require(!stale.Success && stale.Error?.Contains("Artifact SHA-256 mismatch: hwir", StringComparison.Ordinal) == true,
+            "a well-formed stale HWIR pin fails closed without preventing the real publication from being changed");
+    }
+    finally
+    {
+        if (Directory.Exists(genericScratch)) Directory.Delete(genericScratch, recursive: true);
+    }
+    Console.WriteLine($"EXT08 generic typed-slot workspace PASS: {genericSession.Artifacts.Count} manifest artifacts opened and hash/size checked; stale HWIR pin refused; graph StructuralOnly; producer claims unqualified; no EDA tool or proof.");
+    return;
+}
 if (formalCandidateBundle)
 {
     var result = await new StudioWorkspaceLoader().OpenAsync(projectPath);

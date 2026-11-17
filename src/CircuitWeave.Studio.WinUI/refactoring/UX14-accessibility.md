@@ -205,6 +205,18 @@ The panel does not evaluate includes/properties or infer a relation to a dump.
 Native UIA tree, keyboard focus and Narrator behavior remain open; inspect idle,
 loaded, stale, busy and cancelled states.
 
+2026-11-17 native Tool Center keyboard/UIA refresh: on the relocated Debug
+process (PID 10140), Windows UI Automation `FocusedElement` after clicking the
+search field was `Search tool, capability and operation` (`Edit`,
+`HasKeyboardFocus=True`). Typing `gtkwave` produced one GTKWave result while the
+Explorer query remained empty. Tab visibly focused Clear; Enter cleared the
+query and restored 75 matches. The CUA summary continued to say `Filter
+Explorer`; direct system UIA plus the visible state show that summary was stale
+for this interaction. No EDA inspection, approval, receipt or process occurred;
+Tool Center remained `Available: 0` / `NOT RUN`. This confirms the search field
+and its first keyboard action only. Full catalog/page traversal, native UIA
+tree coverage and Narrator acceptance remain open.
+
 2026-11-15 PeakRDL dump panel: file selection/read/recheck/cancel, read status,
 address lookup/results, register filter, captured digest, duplicate/overlap
 summary and result count now have distinct AutomationNames. UX11 checks the
@@ -356,3 +368,86 @@ producer admission scope, source input count, and manifest-bound receipt SHA.
 Producer source paths/digests and sibling graph/IR values are excluded. UX11
 covers source-path omission, no-equivalence boundary, Formal NotRun, and
 current/missing/stale states. Native UIA/Narrator remains NotRun.
+
+2026-11-17 native Tool Center keyboard traversal refresh: in relocated Debug PID
+19484, visible focus moved from search to Clear, through the capability filters
+and trust-stage filters, then scrolled the catalog to the one-result GTKWave
+card. Tab reached `Inspect file (passive)`, `Details` and `Existing workflow`
+in order; none was activated. The result count was 1, page 1 of 1. Tool Center
+remained `Available: 0` / `NOT RUN`; no inspection, approval, handoff or EDA
+process occurred. This confirms one filtered card's keyboard path only. The
+computer-use focus summary remained stale at `Filter Explorer`; visible focus
+rings were used for this pass. Multi-card/multi-page traversal, full UIA tree,
+Narrator and broader accessibility acceptance remain open.
+
+2026-11-17 Tool Center pager focus follow-up: changing a 75-result catalog
+page replaced the card set and left the next Tab focus outside Tool Center. Pager
+buttons now keep their WinUI element references; after a real page change the
+component restores keyboard focus to the same direction (Next or Previous),
+without moving focus for search/filter rerenders. Relocated Debug native
+acceptance showed 75 matches / 7 pages: after clicking Next once, Enter advanced
+page 2→3; Shift+Tab focused Previous and Enter returned page 3→2. Tool Center
+remained Available: 0 / NOT RUN; no passive inspection, approval, receipt or
+EDA process occurred. Build succeeded with 179 warnings; UX11 projection smoke
+passed. This verifies pager focus on adjacent pages, not full keyboard traversal
+from search through all 7 pages, UIA tree completeness or Narrator behavior.
+
+2026-11-17 Tool Center page announcement follow-up: the result-count/current-page
+summary is now a polite live region so a page or filter update can be announced
+while keyboard focus remains on the pager. UX11 smoke checks the live-setting
+contract and the relocated Debug build plus `--ux11-self-test` pass. Native
+Narrator announcement and full UIA acceptance remain NotRun.
+
+2026-11-17 fresh relocated native keyboard check: after entering Tool Center,
+keyboard input filtered 75 results to GTKWave (1); Ctrl+A/Backspace restored
+75 results over 7 pages. Tab visibly focused All capability area. The CUA
+FocusedElement text remained at Explorer despite the visible focus and working
+search, so it is not accepted as UIA focus proof. No inspect/approval/receipt or
+EDA process occurred. Full card/page traversal, UIA tree and Narrator remain
+NotRun.
+
+2026-11-17 relocated-project recheck: the user confirmed the WinUIv2 move to
+`src/CircuitWeave.Studio.WinUI` did not change code. Fresh Debug build passed
+with 0 warnings/errors and UX11 projection self-test passed. Native keyboard
+search/clear again showed GTKWave 1/1 then 75/7 and visible Tab focus on All;
+the CUA focus summary remained stale at Explorer. This is not full keyboard,
+UIA tree or Narrator acceptance, all of which remain NotRun.
+
+2026-11-17 native GTKWave handoff keyboard follow-up: from the existing
+waveform handoff view, visible Tab focus traversed the P00 manifest field and
+picker, skipped disabled P00 Verify, reached the session preparation button,
+then the waveform path, picker and explicitly labeled demonstration-sample
+button, followed by Check candidate. `Allow once and open` was visibly disabled.
+The focused Check candidate action was invoked without selecting a sample; the
+panel correctly reported `Blocked · Select an absolute local waveform path.`
+No handoff preparation, sample selection, runtime recheck, approval or EDA
+process occurred. This confirms only the visible keyboard order and missing-path
+negative; sample preview and native UIA/Narrator acceptance remain open.
+
+2026-11-17 native demo-preview follow-up: selected the bundled demo VCD and
+ran bounded Check candidate. The panel exposed the candidate file and digest,
+kept `Allow once and open` disabled, and reported viewer/RTL verification
+`NotRun`; the UI identifies the file as a demonstration, not a simulation
+result. No runtime recheck or launch occurred. This confirms one passive sample
+preview state, not screen-reader announcement, waveform fidelity or approval
+accessibility; native UIA/Narrator acceptance remains open.
+
+2026-11-17 native keyboard runtime-check route: after reacquiring Studio, Tab
+focus visibly traversed waveform picker → demonstration sample → Check candidate
+→ Recheck pinned GTKWave runtime. Enter activated only the focused passive
+recheck; busy controls disabled while 330 profile-declared runtime files were
+checked. The completion state was exposed in the UIA tree with matching set
+SHA-256 and the publisher/system-DLL caveat. One-use open became enabled and
+was left untouched. This confirms keyboard access and resulting status text for
+one current positive runtime-check state; spoken Narrator announcement,
+complete UIA tree, stale/cancelled outcomes and the approved-action route remain
+unverified.
+
+2026-11-17 relocated Release layout check: GTKWave candidate/recheck actions
+are grouped in the first row; VCD index, one-use open and Cancel are in the
+second row. A native screenshot at the current 1466-pixel window width showed
+all three second-row controls fully inside the viewport. In this fresh session
+no waveform was selected, so Index and Allow once remained disabled; no
+candidate check, runtime recheck, approval or launch occurred. This confirms
+visible layout only, not keyboard/UIA/Narrator access or narrow-window/DPI
+behavior.

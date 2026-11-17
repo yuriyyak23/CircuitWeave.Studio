@@ -190,6 +190,34 @@ public sealed class ApprovedCapabilityPanelSession : IStudioExternalCapabilityVi
         }
     }
 
+    /// <summary>Atomically revoke only a live, current one-use approval; no-op otherwise.</summary>
+    public bool TryRevokePending(string capabilityId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(capabilityId);
+        lock (_sync)
+        {
+            if (_disposed || !_bindings.ContainsKey(capabilityId) || _pending is not { } pending ||
+                pending.Id != capabilityId || pending.Revision != _revision ||
+                pending.Expires <= _time.GetUtcNow() || _run is not null)
+                return false;
+            _pending = null;
+            _revoked.Add(capabilityId);
+            _inspected.Clear();
+            ++_revision;
+            return true;
+        }
+    }
+
+    /// <summary>Whether the capability currently owns a live, current one-use approval.</summary>
+    public bool HasPendingApproval(string capabilityId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(capabilityId);
+        lock (_sync)
+            return !_disposed && _bindings.ContainsKey(capabilityId) && _pending is { } pending &&
+                pending.Id == capabilityId && pending.Revision == _revision &&
+                pending.Expires > _time.GetUtcNow() && _run is null;
+    }
+
     /// <summary>Read-only file/link/native-magic/digest check; never executes --version or a tool.</summary>
     public Task<IReadOnlyList<ExternalToolView>> InspectAsync(CancellationToken token = default) =>
         InspectCoreAsync(null, token);

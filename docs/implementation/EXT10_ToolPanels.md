@@ -1087,3 +1087,124 @@ the actual profile-selected installation/download report paths and labeled the
 OSS CAD Suite row `download metadata only`; it did not treat it as installed or
 pinned. No EDA process ran. UIA focus reporting, CLI version and native consent
 remain open.
+
+Fresh passive profile and installation-copy audit (2026-11-17): the relocated
+WinUI project was not needed for these read-only checks. The current LocalAppData
+profile passed
+`dotnet run --project tests/CircuitWeave.Studio.ToolProviders.Smoke/CircuitWeave.Studio.ToolProviders.Smoke.csproj --no-restore -- --validate-profile <profile>`:
+all 10 pinned executable files are current native x64 PE bytes; Verible lint and
+format pins are sibling files sharing the profile version; GTKWave (330), Yosys
+(9), CIRCT (11), firtool (11), Icarus (43), vvp (7), and Verilator (245)
+runtime-map files and aggregate identities match. The startup-validation mode
+also passed its absent-profile/no-scaffold control and loaded the current profile,
+19 installation declarations and 64 download metadata records without recovery,
+profile creation or EDA launch. A direct comparison found all 10 configured
+execution-limit entries exactly equal the current code defaults. The two live
+installation reports (the ExTool root and its separate `final` copy) each have
+11 executable declarations whose files exist and match their declared hashes;
+`verified-install/installation-report.json` currently has an empty `entries`
+object and is not an installation inventory. These observations establish local
+byte consistency only. They do not authenticate publishers, validate every
+report version, prove complete loader closure or qualify CLI output/launch.
+
+Fresh relocated Debug native consent precondition check (2026-11-17): Tool
+Center search selected the configured `Yosys / OSS CAD Suite` profile pin and
+details showed provider `yosys`, fixed action `version`, profile pin
+`2026-11-10`, expected CLI version `0.70+368`, and the pinned executable
+SHA-256. Host runtime was still `NOT INSPECTED`; **Approve once (no launch)**,
+Run, and Revoke were disabled until explicit host inspection. No host inspection
+was invoked in that native pass, so native consent issue/revoke remains
+`NotRun`; Tool Center reported `NO RECEIPTS`, and Studio was closed with no EDA
+process started. A follow-up source audit confirmed that `InspectHostAsync` calls
+`InspectCapabilityAsync` whose documented implementation reads pinned native
+bytes and runtime maps only; it does not execute `--version` or a tool. That
+passive inspection is safe to exercise next, but CLI version and native
+consent/cancellation acceptance remain open.
+
+Fresh relocated Debug native passive host inspection (2026-11-17): after
+selecting the configured Yosys pin in Tool Center, **Inspect selected host
+runtime (passive)** reported `Available: 1` and “Pinned bytes and Yosys runtime
+map match; approval still required”. Details continued to show action `version`,
+expected version `0.70+368`, and CLI output `NOT OBSERVED`; consent was `None`,
+Run was disabled, and Tool Center showed `NO RECEIPTS`. A post-inspection
+process snapshot found no Yosys, Slang, GTKWave, Icarus, vvp, Verilator,
+firtool, or Graphviz process. This is native pinned-byte/runtime-map validation,
+not CLI version or publisher verification. Approval issue/revoke acceptance is
+pending separate user authorization; no approval or EDA launch occurred.
+
+Disposable Yosys runtime-map negative (2026-11-17): created a temporary copy
+of the operator profile, changed only the declared SHA-256 for
+`libgcc_s_seh-1.dll` to a different syntactically valid digest, and recomputed
+the map aggregate identity. `--validate-profile` passed the pinned executable
+PE/SHA checks and GTKWave runtime checks, then rejected the Yosys fixed DLL
+inventory with `configured Yosys EXE and eight fixed dependency pins match
+current local files` (exit 1). The real profile and installed runtime were not
+modified and no EDA process ran. An initial `dotnet run` attempt did not make
+profile provenance clear and is not counted as UI evidence. A subsequent
+direct launch of the built Debug EXE with `--external-tools-profile <fixture>`
+was confirmed from the process command line. In that native session passive
+inspection reported `HOST INSPECTION: Blocked · Yosys runtime identity differs
+from trusted host pins`, `Available: 0`, host consent `None`, disabled Approve
+and Run, and `NO RECEIPTS`. Revoke remained enabled in that build, but no approval
+was pending and it was not activated. This UI finding is superseded by the
+correction and native recheck below. No CLI version action or EDA process ran.
+This confirms the stale-map fail-closed UI path for this controlled digest
+mismatch; it does not qualify a native process boundary or CLI version.
+
+Yosys revoke-state correction (2026-11-17): the stale-runtime native negative
+revealed that the detail card advertised an enabled “Revoke pending” action
+while consent was `None`. The Tool Center now enables that control only for a
+current pending one-use approval, and the revoke operation atomically refuses
+missing, expired, stale or already-consumed grants. ToolProviders smoke covers
+`None`, a single successful revoke, replay refusal, expiry and the approved
+fixed-version route. Full ToolProviders smoke passed 259 assertions; relocated
+Debug build passed with 179 nullable/CsWinRT warnings and no errors;
+`--ux11-self-test` passed. Native Narrator/accessibility acceptance remains
+open.
+
+Yosys missing-runtime startup negative (2026-11-17): a disposable profile copy
+pointed `yosysRuntime.libraryDirectory` at a new empty TEMP directory while
+preserving the trusted executable pin and fixed dependency map. Direct Debug
+EXE launch with the explicit profile override showed the native “missing or
+incomplete external-tools settings” dialog, identified the existing pins as
+missing/stale/mismatched and stated that no tool was launched. The real
+LocalAppData profile, installed package and runtime were untouched; no EDA
+process appeared. This verifies setup guidance for absent runtime files, not
+the post-launch Tool Center passive-inspection diagnostic or CLI behavior.
+
+Native local setup inventory follow-up (2026-11-17): from the already-running
+relocated Release UI, Tool Center opened **Setup / advanced inventory** and
+displayed the current profile path, ExTool-root installation report and adjacent
+download report. The panel explicitly labels installation declarations
+untrusted and download rows metadata-only. It showed stale former-Downloader
+paths for the report's downloaded artifacts; this is consistent with the fresh
+local audit: ExTool-root report 64 records / 12 `downloaded` payloads, 0/12
+payload files present; the separate `downloads` report has 34 records and its
+one downloaded payload exists with matching declared size and SHA-256. Current
+installation reports were checked separately: the ExTool root has 19
+declarations and 11/11 existing executable hashes match; its separate `final`
+copy has 18 declarations and 11/11 executable hashes match. Current profile has
+10 pins and points at the ExTool-root report. These are byte-presence and
+declaration checks, not publisher authentication, runtime closure, CLI version
+or launch authorization. Native Tool Center reported `NO RECEIPTS`; a
+post-interaction process snapshot found no EDA process. This verifies the
+inventory screen and current local metadata state, not the startup-dialog
+button handoff, file-picker/access-denial paths or startup profile override
+negative in that same window.
+
+Revoke correction native recheck (2026-11-17): on the stale Yosys runtime
+fixture after the fix, the detail card reported host inspection Blocked,
+`Available: 0`, consent `None`; Approve, Run and Revoke were all disabled and
+Tool Center reported `NO RECEIPTS`. No EDA process ran. This supersedes the
+earlier observation above that Revoke was enabled in the pre-fix build.
+
+Fresh first-run setup route native check (2026-11-17): after moving the WinUI
+project to `src/CircuitWeave.Studio.WinUI`, Debug startup with an isolated empty
+profile opened directly on `Tools / inventory`. The guidance text was visible
+and wrapped within the panel; UIA exposed it as `External-tool first-run setup
+guidance` and exposed `Return from external-tool setup inventory to workspace`.
+It named the profile/report paths and explicitly said reports do not grant
+launch permission and download/install scripts will not run automatically.
+Activating Return restored Architecture workspace; no EDA process or receipt
+was created. This verifies the in-app handoff and dismissal, not full keyboard,
+Narrator, ACL-denial or file-picker acceptance.

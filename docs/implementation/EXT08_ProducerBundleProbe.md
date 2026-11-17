@@ -1057,3 +1057,16 @@ root, foreign project, re-sealed qualified status, re-sealed RTL-link mismatch,
 modified manifest-bound RTL identity, and missing-receipt fallback checks. No
 external tools were launched. This receipt does not establish that the producer's
 Icarus claim is true; it records the manifest-bound producer statement only.
+
+## Typed-slot facts generic loader compatibility (2026-11-17)
+
+The current Producer publication `typed-slot-facts-studio-publication-v2` was
+opened through Studio's production `StudioWorkspaceLoader` using the EXT08
+`--generic-workspace` probe. All 13 manifest artifacts were staged and matched
+their declared lengths and SHA-256 pins; the default HWIR imported with
+`StructuralOnly` trust. In a disposable copy, changing only the well-formed
+manifest SHA for `hwir` caused a fail-closed `Artifact SHA-256 mismatch: hwir`.
+This verifies generic contract compatibility and one stale-pin negative only.
+Studio does not currently provide a specialized typed-slot receipt projection;
+producer status/vector/RTL assertions remain unqualified, and no RTL semantics,
+C#↔HWIR↔RTL equivalence, simulation, proof or EDA execution is established.

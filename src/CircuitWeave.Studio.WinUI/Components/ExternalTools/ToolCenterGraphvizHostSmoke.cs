@@ -124,7 +124,8 @@ internal static class ToolCenterGraphvizHostSmoke
                     "Tool Center Graphviz wrapper propagates explicit cancellation through the approval bridge");
             }
 
-            await VerifyGtkWaveSessionDisposeCancelsHandoff(root, Check);
+            await VerifyGtkWaveHandoffCancellation(root, Check, cancelCallerToken: true);
+            await VerifyGtkWaveHandoffCancellation(root, Check, cancelCallerToken: false);
 
             var staleRunner = new FakeRunner(VersionOutput, SafeSvg);
             ExternalToolHostSession staleHost = CreateHost(fixture, staleRunner);
@@ -192,14 +193,15 @@ internal static class ToolCenterGraphvizHostSmoke
         return limits;
     }
 
-    private static async Task VerifyGtkWaveSessionDisposeCancelsHandoff(string root,
-        Action<bool, string> check)
+    private static async Task VerifyGtkWaveHandoffCancellation(string root,
+        Action<bool, string> check, bool cancelCallerToken)
     {
         const string version = "UX11-GTKWAVE-TEST-1";
-        string install = Path.Combine(root, "gtk-install");
+        string scenario = cancelCallerToken ? "gtk-token-cancel" : "gtk-session-dispose";
+        string install = Path.Combine(root, scenario, "install");
         string bin = Path.Combine(install, "bin");
         string library = Path.Combine(install, "lib");
-        string work = Path.Combine(root, "gtk-host-work");
+        string work = Path.Combine(root, scenario, "host-work");
         Directory.CreateDirectory(bin);
         Directory.CreateDirectory(library);
         Directory.CreateDirectory(work);
@@ -233,10 +235,11 @@ internal static class ToolCenterGraphvizHostSmoke
         {
             WaveformSha256 = Convert.ToHexString(SHA256.HashData(waveformBytes))
         };
+        using CancellationTokenSource cancellation = new();
         try
         {
             Task<ViewerOpenResult> opening = wrapper.OpenGtkWaveAsync("gtk-accepted-revision", preview,
-                CancellationToken.None);
+                cancellation.Token);
             Task completed = await Task.WhenAny(runner.OpenStarted.Task, opening.WaitAsync(TimeSpan.FromSeconds(5)));
             if (completed != runner.OpenStarted.Task)
             {
@@ -246,14 +249,17 @@ internal static class ToolCenterGraphvizHostSmoke
                 return;
             }
             string? openToken = runner.OpenToken;
-            wrapper.Dispose();
+            if (cancelCallerToken) cancellation.Cancel();
+            else wrapper.Dispose();
             ViewerOpenResult result = await opening.WaitAsync(TimeSpan.FromSeconds(5));
             bool tokenOpaque = openToken is not null &&
                 System.Text.RegularExpressions.Regex.IsMatch(openToken, "\\A[0-9A-F]{64}\\z");
             bool passed = result.Status == ViewerStatus.Cancelled && runner.CancellationObserved &&
                 runner.Arguments.Count == 2 && tokenOpaque;
             check(passed,
-                "disposing Tool Center session cancels pending GTKWave handoff before runner completion" +
+                (cancelCallerToken
+                    ? "caller cancellation token cancels pending GTKWave handoff before runner completion"
+                    : "disposing Tool Center session cancels pending GTKWave handoff before runner completion") +
                 (passed ? string.Empty : $" · status={result.Status}, cancellation={runner.CancellationObserved}, calls={runner.Arguments.Count}, tokenShape={tokenOpaque}"));
         }
         finally

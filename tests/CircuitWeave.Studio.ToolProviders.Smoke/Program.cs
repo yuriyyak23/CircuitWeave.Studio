@@ -1935,13 +1935,32 @@ if (OperatingSystem.IsWindows() && Environment.Is64BitProcess)
         yosysPanel.SwitchWorkspace(new ExternalWorkspaceBinding("yosys-panel", fixture.WorkRoot,
             new HashSet<string>(StringComparer.Ordinal), new Dictionary<string, string>(StringComparer.Ordinal)));
         var inspectedYosys = (await yosysPanel.InspectAsync()).Single();
+        Check(!yosysPanel.TryRevokePending(yosysCapability.CapabilityId),
+            "Yosys revoke is unavailable when consent is None");
         bool approved = yosysPanel.ApproveOnce(yosysCapability.CapabilityId, inspectedYosys.Revision);
+        Check(approved && yosysPanel.TryRevokePending(yosysCapability.CapabilityId) &&
+              !yosysPanel.TryRevokePending(yosysCapability.CapabilityId),
+            "Yosys pending approval revokes once and cannot be replayed");
+        var reinspectedYosys = (await yosysPanel.InspectAsync()).Single();
+        approved = yosysPanel.ApproveOnce(yosysCapability.CapabilityId, reinspectedYosys.Revision);
         ToolExecutionReceipt panelYosys = await yosysPanel.RunApprovedAsync(yosysCapability.CapabilityId,
-            inspectedYosys.Revision);
-        Check(inspectedYosys.Availability == ExternalToolAvailability.Available && approved &&
+            reinspectedYosys.Revision);
+        Check(reinspectedYosys.Availability == ExternalToolAvailability.Available && approved &&
               panelYosys.Status == ToolRunStatus.CompletedUnqualified && positiveYosysRunner.Count == 2 &&
               positiveYosysRunner.LastArguments.SequenceEqual(["-V"]),
             "Yosys panel uses the shared inspect, one-use approval and fixed-version probe route");
+    }
+    var revokeClock = new ManualTimeProvider(DateTimeOffset.UtcNow);
+    using (var expiringYosysPanel = ApprovedCapabilityPanelSession.CreateFromHostSession(positiveYosysHost,
+               [new ExternalCapabilityBinding(yosysCapability, "version")], revokeClock))
+    {
+        expiringYosysPanel.SwitchWorkspace(new ExternalWorkspaceBinding("yosys-revoke-expiry", fixture.WorkRoot,
+            new HashSet<string>(StringComparer.Ordinal), new Dictionary<string, string>(StringComparer.Ordinal)));
+        var expiringInspection = (await expiringYosysPanel.InspectAsync()).Single();
+        expiringYosysPanel.ApproveOnce(yosysCapability.CapabilityId, expiringInspection.Revision);
+        revokeClock.Advance(TimeSpan.FromSeconds(61));
+        Check(!expiringYosysPanel.TryRevokePending(yosysCapability.CapabilityId),
+            "expired Yosys approval is not exposed as pending revoke");
     }
     var wrongYosysRuntime = ExternalToolHostSession.Create(yosysFixtureProfile with
         { YosysRuntime = yosysRuntime with { IdentitySha256 = new string('0', 64) } }, fixture.WorkRoot,

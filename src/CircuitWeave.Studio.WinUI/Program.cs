@@ -108,20 +108,19 @@ internal static class Program
                 StudioLaunchArguments.ExternalTools = settings;
                 if (settings.NeedsSetup)
                 {
-                    string text = ExternalToolSetupGuidance.BuildMessage(AppContext.BaseDirectory, settings);
-                    StudioLaunchArguments.InitialToolPanel = MessageBoxW(IntPtr.Zero, text,
-                        "CircuitWeave Studio · external tools", 0x00000004 | 0x00000040) == 6 ? "inventory" : "";
+                    ExternalToolStartupRoute route = ExternalToolStartupRoute.ForSettings(
+                        settings, AppContext.BaseDirectory);
+                    StudioLaunchArguments.InitialToolPanel = route.Panel;
+                    StudioLaunchArguments.InitialSetupGuidance = route.Guidance;
                 }
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException or
             System.Text.Json.JsonException or NotSupportedException)
         {
-            MessageBoxW(IntPtr.Zero,
-                ExternalToolSetupDiagnostics.DescribeSettingsFailure(error) +
-                " Studio will open local setup and inventory for review.",
-                "CircuitWeave Studio · settings", 0x00000000 | 0x00000010);
-            StudioLaunchArguments.InitialToolPanel = "inventory";
+            ExternalToolStartupRoute route = ExternalToolStartupRoute.ForFailure(error);
+            StudioLaunchArguments.InitialToolPanel = route.Panel;
+            StudioLaunchArguments.InitialSetupGuidance = route.Guidance;
         }
         ReactorApp.Run<StudioWorkbench>("CircuitWeave Studio", 1480, 920);
     }
@@ -136,7 +135,23 @@ internal static class StudioLaunchArguments
     public static string? InitialError { get; set; }
     public static ExternalToolStartupSettings? ExternalTools { get; set; }
     public static string InitialToolPanel { get; set; } = "";
+    public static string? InitialSetupGuidance { get; set; }
     public static StudioAppearance Appearance { get; set; } = StudioAppearance.Default;
     public static bool HintsEnabled { get; set; } = true;
     public static ShellLayoutState Layout { get; set; } = ShellLayoutState.Default;
+}
+
+internal sealed record ExternalToolStartupRoute(string Panel, string Guidance)
+{
+    public static bool ShouldKeepInventoryOpen(string? guidance, bool dismissed, string? activePanel) =>
+        !string.IsNullOrWhiteSpace(guidance) && !dismissed &&
+        !string.Equals(activePanel, "inventory", StringComparison.Ordinal);
+
+    public static ExternalToolStartupRoute ForSettings(ExternalToolStartupSettings settings,
+        string applicationDirectory) =>
+        new("inventory", ExternalToolSetupGuidance.BuildMessage(applicationDirectory, settings));
+
+    public static ExternalToolStartupRoute ForFailure(Exception error) =>
+        new("inventory", ExternalToolSetupDiagnostics.DescribeSettingsFailure(error) +
+            " Studio opened local setup and inventory for review; no tool was launched.");
 }

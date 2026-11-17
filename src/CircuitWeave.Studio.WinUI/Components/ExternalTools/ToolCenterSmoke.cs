@@ -79,6 +79,22 @@ internal static class ToolCenterSmoke
               ToolCenterProjection.SetupGuidance(firstRunSettings with { Problem = "STALE profile" })
                   .Contains("Setup is blocked", StringComparison.Ordinal),
             "missing and stale first-run setup states provide safe next steps");
+        ExternalToolStartupRoute setupRoute = ExternalToolStartupRoute.ForSettings(firstRunSettings,
+            Path.Combine(Path.GetTempPath(), "published-app"));
+        ExternalToolStartupRoute failureRoute = ExternalToolStartupRoute.ForFailure(
+            new UnauthorizedAccessException("private profile path"));
+        Check(setupRoute.Panel == "inventory" &&
+              setupRoute.Guidance.Contains("download-report.json", StringComparison.OrdinalIgnoreCase) &&
+              setupRoute.Guidance.Contains("will not run", StringComparison.OrdinalIgnoreCase) &&
+              failureRoute.Panel == "inventory" &&
+              failureRoute.Guidance.Contains("Access denied", StringComparison.Ordinal) &&
+              !failureRoute.Guidance.Contains("private profile path", StringComparison.Ordinal),
+            "first-run and unreadable-profile startup route into the in-app inventory with path-safe passive guidance");
+        Check(ExternalToolStartupRoute.ShouldKeepInventoryOpen(setupRoute.Guidance, false, "Architecture") &&
+              !ExternalToolStartupRoute.ShouldKeepInventoryOpen(setupRoute.Guidance, false, "inventory") &&
+              !ExternalToolStartupRoute.ShouldKeepInventoryOpen(setupRoute.Guidance, true, "Architecture") &&
+              !ExternalToolStartupRoute.ShouldKeepInventoryOpen(null, false, "Architecture"),
+            "first-run inventory stays open across workspace restoration until the user dismisses guidance");
         string accessDenied = ExternalToolSetupDiagnostics.DescribeProfileFailure(
             new UnauthorizedAccessException(@"C:\private\external-tools.local.json"));
         Check(accessDenied.Contains("Access denied", StringComparison.Ordinal) &&
@@ -573,6 +589,7 @@ internal static class ToolCenterSmoke
             "Tool Center clear-search control has a descriptive accessible name and is enabled only for an active query");
         Check(ToolCenterPaginationAccessibility.Summary(25, 1, 3) ==
                   "Tool Center results: 25; page 2 of 3" &&
+              ToolCenterPaginationAccessibility.SummaryLiveSetting == AutomationLiveSetting.Polite &&
               ToolCenterPaginationAccessibility.PreviousName(1, 3) ==
                   "Previous tool page; current page 2 of 3" &&
               ToolCenterPaginationAccessibility.NextName(1, 3) ==
@@ -1505,7 +1522,7 @@ internal static class ToolCenterSmoke
               WaveCruxCsvPanelAutomationNames.All.Distinct(StringComparer.Ordinal).Count() ==
                   WaveCruxCsvPanelAutomationNames.All.Count,
             "WaveCrux CSV actions and status have complete unique AutomationNames");
-        Check(InstallationReportPanelAutomationNames.All.Count == 12 &&
+        Check(InstallationReportPanelAutomationNames.All.Count == 14 &&
               InstallationReportPanelAutomationNames.All.All(name => !string.IsNullOrWhiteSpace(name)) &&
               InstallationReportPanelAutomationNames.All.Distinct(StringComparer.Ordinal).Count() ==
                   InstallationReportPanelAutomationNames.All.Count,

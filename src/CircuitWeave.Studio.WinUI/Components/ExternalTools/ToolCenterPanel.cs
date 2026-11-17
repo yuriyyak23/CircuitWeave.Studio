@@ -99,6 +99,8 @@ internal static class ToolCenterStatusAccessibility
 
 internal static class ToolCenterPaginationAccessibility
 {
+    internal const AutomationLiveSetting SummaryLiveSetting = AutomationLiveSetting.Polite;
+
     internal static string Summary(int resultCount, int currentPage, int pageCount) =>
         $"Tool Center results: {resultCount}; page {currentPage + 1} of {Math.Max(1, pageCount)}";
 
@@ -131,6 +133,8 @@ internal enum ToolCenterUiIntent
     Approve,
     Run
 }
+
+internal enum ToolCenterPagerFocusDirection { Previous, Next }
 
 internal sealed record ToolCenterUiIntentHandlers(
     Action? SelectCard = null,
@@ -183,6 +187,7 @@ internal sealed class ToolCenterPanel : Component<ToolCenterPanelProps>
     private bool _unmounted;
     private bool _searchFocusAttempted;
     private bool _searchFocusCancelled;
+    private ToolCenterPagerFocusDirection? _pendingPagerFocus;
 
     public override Element Render()
     {
@@ -196,6 +201,8 @@ internal sealed class ToolCenterPanel : Component<ToolCenterPanelProps>
         (string? selectedId, Action<string?> setSelectedId) = UseState<string?>(null);
         (bool advanced, Action<bool> setAdvanced) = UseState(false);
         (int page, Action<int> setPage) = UseState(0);
+        var (previousPageRef, focusPreviousPage) = this.UseElementFocus();
+        var (nextPageRef, focusNextPage) = this.UseElementFocus();
         (int runtimePage, Action<int> setRuntimePage) = UseState(0);
         (bool inspecting, Action<bool> setInspecting) = UseState(false);
         (string inspectionMessage, Action<string> setInspectionMessage) = UseState(
@@ -240,6 +247,16 @@ internal sealed class ToolCenterPanel : Component<ToolCenterPanelProps>
         int pageCount = Math.Max(1, (filtered.Length + 11) / 12);
         int currentPage = Math.Clamp(page, 0, pageCount - 1);
         ToolCenterItem[] visible = filtered.Skip(currentPage * 12).Take(12).ToArray();
+        UseEffect(() =>
+        {
+            if (_pendingPagerFocus is { } direction)
+            {
+                _pendingPagerFocus = null;
+                if (direction == ToolCenterPagerFocusDirection.Next) focusNextPage();
+                else focusPreviousPage();
+            }
+            return () => { };
+        }, currentPage);
         ToolCenterItem? detail = selectedId is null ? null : inventory.FirstOrDefault(item =>
             string.Equals(item.Definition.Id, selectedId, StringComparison.OrdinalIgnoreCase));
         IReadOnlyList<KeyValuePair<string, string>> runtimePins = detail is null
@@ -258,6 +275,12 @@ internal sealed class ToolCenterPanel : Component<ToolCenterPanelProps>
             Availability: ExternalToolAvailability.Available,
             Consent: ExternalToolConsent.ApprovedOnce
         } && Props.HostSession is not null;
+        bool canRevoke = accepted && !hostBusy && detail?.Host is
+        {
+            Consent: ExternalToolConsent.ApprovedOnce
+        } pendingHost && Props.HostSession is { } pendingSession &&
+            pendingHost.Revision == pendingSession.Revision &&
+            pendingSession.HasPendingApproval(pendingHost.CapabilityId);
 
         void Select(string id)
         {
@@ -573,8 +596,12 @@ internal sealed class ToolCenterPanel : Component<ToolCenterPanelProps>
 
         void Revoke()
         {
-            if (detail is not null && ToolCenterProjection.HostCapability(detail.Definition.Id) is { } route)
-                Props.HostSession?.Revoke(route.CapabilityId);
+            if (detail is null || ToolCenterProjection.HostCapability(detail.Definition.Id) is not { } route ||
+                Props.HostSession is null || !Props.HostSession.TryRevokePending(route.CapabilityId))
+            {
+                setHostMessage("No current one-use approval is pending to revoke.");
+                return;
+            }
             setHostView(null);
             setHostMessage("REVOKED · re-inspect trusted host before a new one-use approval.");
         }
@@ -728,8 +755,8 @@ internal sealed class ToolCenterPanel : Component<ToolCenterPanelProps>
                         Button("Run approved version action", () => ToolCenterUiIntentRouter.Dispatch(
                             ToolCenterUiIntent.Run, new(Run: () => _ = RunHostAsync()))).IsEnabled(canRun)
                             .AutomationName("Run only the already approved pinned version observation"),
-                        Button("Revoke", Revoke).IsEnabled(Props.HostSession is not null && !hostBusy)
-                            .AutomationName("Revoke pending selected version approval"))),
+                        Button("Revoke", Revoke).IsEnabled(canRevoke)
+                            .AutomationName("Revoke current pending one-use version approval"))),
                 detail.Definition.Id == "graphviz" ? VStack(6,
                     TextBlock("Graphviz candidate layout is generated only from the current accepted structural graph. One explicit render action covers fixed -V and -Tsvg; SVG passes the static display allowlist and remains UNQUALIFIED."),
                     HStack(8,
@@ -860,14 +887,25 @@ internal sealed class ToolCenterPanel : Component<ToolCenterPanelProps>
                                 .WithKey(workflow)))
                 )).WithKey(item.Definition.Id)),
             TextBlock(ToolCenterPaginationAccessibility.Summary(filtered.Length, currentPage, pageCount))
-                .AutomationName("Tool Center search result count and current page"),
+                .AutomationName("Tool Center search result count and current page")
+                .LiveRegion(ToolCenterPaginationAccessibility.SummaryLiveSetting),
             HStack(8,
-                Button("Previous", () => setPage(Math.Max(0, currentPage - 1)))
+                Button("Previous", () =>
+                    {
+                        _pendingPagerFocus = ToolCenterPagerFocusDirection.Previous;
+                        setPage(Math.Max(0, currentPage - 1));
+                    })
                     .IsEnabled(currentPage > 0)
-                    .AutomationName(ToolCenterPaginationAccessibility.PreviousName(currentPage, pageCount)),
-                Button("Next", () => setPage(Math.Min(pageCount - 1, currentPage + 1)))
+                    .AutomationName(ToolCenterPaginationAccessibility.PreviousName(currentPage, pageCount))
+                    .Ref(previousPageRef),
+                Button("Next", () =>
+                    {
+                        _pendingPagerFocus = ToolCenterPagerFocusDirection.Next;
+                        setPage(Math.Min(pageCount - 1, currentPage + 1));
+                    })
                     .IsEnabled(currentPage + 1 < pageCount)
-                    .AutomationName(ToolCenterPaginationAccessibility.NextName(currentPage, pageCount))),
+                    .AutomationName(ToolCenterPaginationAccessibility.NextName(currentPage, pageCount))
+                    .Ref(nextPageRef)),
             Card(VStack(6,
                 TextBlock("Actual execution receipts · local session only").Bold().FontSize(17),
                 TextBlock("Passive file observation: " + (observation is null ? "NOT RUN" :

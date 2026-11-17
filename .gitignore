@@ -320,6 +320,17 @@ node_modules/
 !/eng/external-tools/New-ExternalToolProfile.ps1
 !/eng/external-tools/Test-ExternalToolProfile.ps1
 
+# Generated simulation output can become very large.
+*.vcd
+!samples/HybridCPU/scalar_addw.sample.vcd
+*.fst
+*.ghw
+*.lxt
+*.lxt2
+*.vvp
+obj_dir/
+sim_build/
+
 # Visual Studio 6 build log
 *.plg
 
