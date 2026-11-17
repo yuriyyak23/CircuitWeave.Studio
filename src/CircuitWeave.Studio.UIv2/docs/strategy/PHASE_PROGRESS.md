@@ -57,3 +57,34 @@ async choice gate; добавлены Back/Forward, Alt+Left/Right, stage key
 `(projectId, revision, view)`, guards текущего accepted snapshot и
 тестовые отрицательные сценарии. Это **изменения исходников**, а не
 подтверждённая Windows QA. Подробности: [phase ledger](../implementation/UXV2_DOCS_PHASE_II.md).
+
+## S06 / UXV2-CPU-RETIRE · proposed Draft increment (18.11.2026)
+
+**Base:** `master` `9eb44128f424d20407b4cd28d3354aa823e598ab`.
+Changes remain proposed until user merge; native Windows QA is **NotRun**.
+
+- **Code:** `Pages/WorkspaceRouter` routes the existing Simulation stage to
+  `SimulationStagePage` (project/revision key). Stage-local buttons open the
+  untouched VCD component, `RetireWorkspacePage` or `CpuInspectorPage`.
+  Source = accepted loader session only, with cancellable worker projection and
+  revision/session-identity guards; no second VCD parser.
+- **Retire:** `RetireObservationProjection` bounds trace/docs/rows, enforces
+  candidate schema, keeps nullable cycle; trace-local filters and details,
+  Golden/RTL separately displayed, no unqualified timebase alignment.
+- **CPU:** bounded unique HWIR block inventory, no synthetic registers, SMT
+  lane state or CPU execution; unprovided probes = **NotAvailable**.
+- **Blocked:** per-retire-document accepted artifact ID/SHA not retained in
+  `StudioWorkspaceSession.RetireTraces`; exact trace↔VCD relation, source
+  mapping, independent first mismatch, GTKWave/Surfer and FST handoff require
+  owner-produced contracts + separate UXV2-TOOLS/security gate. Viewer launch
+  policy remains denied by default.
+- **Targeted scenarios (source assertions):** (1) missing cycle stays null;
+  (2) RTL/Golden cycle domains cannot be merged in trace-local timeline;
+  (3) cancelled/stale selection cannot commit an async result. Existing
+  `WaveformSmoke` tests cancelled VCD reads and changed SHA; not duplicated.
+- **Validation to check per PR:** Windows workflow
+  `.github/workflows/ui-v2-windows.yml`: setup .NET 11 → restore → build
+  Release x64 → portable Smoke. Until steps actually execute:
+  **CI NotRun/Infrastructure Unknown**; no inferred compiler cause.
+  Native keyboard/focus/UIA/Narrator/High Contrast/DPI/performance and
+  no-unapproved-process observation: **Deferred/NotRun**, not a Draft PR blocker.
