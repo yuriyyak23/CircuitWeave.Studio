@@ -27,6 +27,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/UiLayoutState.cs" Link="UiLayoutState.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Integrations/ToolRouteCatalog.cs" Link="ToolRouteCatalog.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Optimization/OptimizationPreviewProjector.cs" Link="OptimizationPreviewProjector.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Optimization/OptimizationWorkbenchProjector.cs" Link="OptimizationWorkbenchProjector.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Bindings/BindingMatrixProjection.cs" Link="BindingMatrixProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Evidence/EvidenceMatrixProjector.cs" Link="EvidenceMatrixProjector.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Integrations/ExternalViewerContract.cs" Link="ExternalViewerContract.cs" />
