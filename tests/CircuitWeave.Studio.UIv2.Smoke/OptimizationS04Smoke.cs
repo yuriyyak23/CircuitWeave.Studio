@@ -130,6 +130,9 @@ internal static class OptimizationS04Smoke
         var hits = OptimizationWorkbenchProjector.SearchAll([dense, dense], "hw.module");
         Check(hits.Count <= OptimizationWorkbenchProjector.MaxGlobalHits,
             "global search bounded across duplicate-sized captures");
+        var mixedHits = OptimizationWorkbenchProjector.SearchAll([dense, docs[1]], "hw.module");
+        Check(mixedHits.Any(h => h.Key == docs[1].Key),
+            "per-artifact search budget cannot mask later accepted captures");
 
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
