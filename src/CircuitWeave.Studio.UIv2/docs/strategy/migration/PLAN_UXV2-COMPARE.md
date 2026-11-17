@@ -66,3 +66,38 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+
+## Source increment · independent inventory comparison (Draft PR, 18.11.2026)
+
+**Status: Partial source implementation; CI NotRun until a workflow has executed steps.**
+The initial UIv2 slice uses the existing StudioRoot and ReadOnlyProjectGateway
+with a distinct ProjectLoadGate for secondary. Its new WorkbenchView.Comparison
+route is reached through **Project → Compare publications · read-only**, the
+existing TabView and Quick Open; ProjectPicker.PickAsync chooses only an
+explicit studio.project.json. Current root admission is pinned only after
+success; secondary admission is independent. Pin, Swap and Reset retain
+immutable sessions, including during failed/cancelled secondary load. Root
+replacement makes a former pinned primary visibly *historical*.
+
+ComparisonProjection produces bounded per-side artifact ID, declared SHA-256
+and byte length summaries, graph counts and arithmetic deltas; no node, edge,
+source-map or artifact Changed/Added/Removed pairing is claimed. An exact
+graph byte-coincidence label requires the **same project, artifact ID,
+inspected declared SHA and size** on both sides; even this cannot authorize
+object navigation. Digest-unbound content is explicitly Unqualified. A
+privacy-reviewed Markdown preview excludes all manifest/absolute paths, raw
+code, tool logs and notes. Copy requires a second deliberate action, writes
+only to clipboard and never to publication or filesystem.
+
+| Task | Current source status | Next gate |
+|---|---|---|
+| T01 / T02 | Partial: independent admission, separate cancellation, retained pins | stale watcher / refresh races on native Windows |
+| T03 | Partial: independent provenance, counts, digest, Swap/Reset | richer source-map scope and larger viewport |
+| T04 | Partial: bounded inventory rows and count deltas | owner-qualified row correspondence/filters, paging |
+| T05 / T06 | Blocked: no accepted cross-snapshot unique relation or PPA tuple | producer contracts and future UI PR |
+| T07 | 3 targeted smoke assertions added, **NotRun** pending CI | genuine fixtures, Windows keyboard/UIA/Narrator/DPI |
+
+**Not implemented:** any disk export, persistent notes/bookmarks, semantic
+equivalence, paired node navigation, or EDA execution. Unknown/NotRun is
+not a PASS. Native release acceptance remains separate.
