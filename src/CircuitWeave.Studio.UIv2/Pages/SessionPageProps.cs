@@ -3,5 +3,5 @@ namespace CircuitWeave.Studio.UIv2.Pages;
 
 internal sealed record SessionPageProps(StudioWorkspaceSession? Session, bool Stale);
 internal sealed record HwirPageProps(StudioWorkspaceSession? Session, bool Stale,
-    string? SelectedId, Action<string> SelectNode);
+    string? SelectedId, Action<string> SelectNode, long Revision);
 
