@@ -5,6 +5,7 @@ using CircuitWeave.Studio.Traces.VcdIndex;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Waveforms;
+using CircuitWeave.Studio.WinUI.Components;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml.Media;
@@ -19,8 +20,12 @@ namespace CircuitWeave.Studio.UIv2.Views;
 internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
 {
     private CancellationTokenSource? _indexOperation;
+    private long _viewportTicket;
     private sealed record Prepared(StudioWorkspaceSession Session, long Revision,
-        WaveformPreviewIndex Index);
+        WaveformPreviewIndex Index, WaveformSignalHierarchy Hierarchy);
+    private sealed record IndexedViewport(StudioWorkspaceSession Session, long Revision,
+        PinnedVcdIndex Index, WaveformTickWindow Window, string[] SignalNames,
+        IReadOnlyList<WaveformIndexedRow> Rows);
     private sealed record ExactPage(StudioWorkspaceSession Session, long Revision,
         string Signal, WaveformTickWindow Window, VcdRangePage Page);
 
@@ -32,8 +37,12 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         (string? error, Action<string?> setError) = UseState<string?>(null);
         (string query, Action<string> setQuery) = UseState("");
         (int signalPage, Action<int> setSignalPage) = UseState(0);
-        (IReadOnlyList<string> pinned, Action<IReadOnlyList<string>> setPinned) =
-            UseState<IReadOnlyList<string>>([]);
+        (int scopePage, Action<int> setScopePage) = UseState(0);
+        (int pinnedPage, Action<int> setPinnedPage) = UseState(0);
+        (string scope, Action<string> setScope) = UseState("");
+        // null = initial eight; [] = intentionally unpinned all signals.
+        (IReadOnlyList<string>? pinned, Action<IReadOnlyList<string>?> setPinned) =
+            UseState<IReadOnlyList<string>?>(null);
         (string? selected, Action<string?> setSelected) = UseState<string?>(null);
         (WaveformTickWindow window, Action<WaveformTickWindow> setWindow) =
             UseState(new WaveformTickWindow(0, 0));
@@ -44,6 +53,9 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         (bool textFallback, Action<bool> setTextFallback) = UseState(false);
         (PinnedVcdIndex? index, Action<PinnedVcdIndex?> setIndex) = UseState<PinnedVcdIndex?>(null);
         (ExactPage? exactPage, Action<ExactPage?> setExactPage) = UseState<ExactPage?>(null);
+        (IndexedViewport? viewport, Action<IndexedViewport?> setViewport) =
+            UseState<IndexedViewport?>(null);
+        (bool details, Action<bool> setDetails) = UseState(false);
         (bool busy, Action<bool> setBusy) = UseState(false);
         (string diagnostic, Action<string> setDiagnostic) =
             UseState("Observations are Unqualified; independent verification NotRun.");
@@ -56,7 +68,10 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             setError(null);
             setQuery("");
             setSignalPage(0);
-            setPinned([]);
+            setScopePage(0);
+            setPinnedPage(0);
+            setScope("");
+            setPinned(null);
             setSelected(null);
             setWindow(new(0, 0));
             setCursor(0);
@@ -64,6 +79,9 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             setMarkerB(null);
             setIndex(null);
             setExactPage(null);
+            setViewport(null);
+            setDetails(false);
+            Interlocked.Increment(ref _viewportTicket);
             _indexOperation?.Cancel();
             setBusy(false);
             if (session is not null && timeline is not null)
@@ -72,13 +90,18 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 {
                     try
                     {
-                        var model = await Task.Run(() =>
-                            WaveformPreviewIndex.Create(timeline, cancellation.Token), cancellation.Token);
+                        var preparedModels = await Task.Run(() =>
+                        {
+                            var preview = WaveformPreviewIndex.Create(timeline, cancellation.Token);
+                            var hierarchy = WaveformSignalHierarchy.Build(timeline.Catalog);
+                            return (Preview: preview, Hierarchy: hierarchy);
+                        }, cancellation.Token);
                         if (!cancellation.IsCancellationRequested &&
                             ReferenceEquals(Props.Session, session) && Props.Revision == revision)
                         {
-                            setPrepared(new Prepared(session, revision, model));
-                            setWindow(WaveformTickWindow.Fit(model.PreviewEnd));
+                            setPrepared(new Prepared(session, revision,
+                                preparedModels.Preview, preparedModels.Hierarchy));
+                            setWindow(WaveformTickWindow.Fit(preparedModels.Preview.PreviewEnd));
                         }
                     }
                     catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -98,36 +121,91 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             prepared is not null && ReferenceEquals(prepared.Session, session) &&
             prepared.Revision == revision && ReferenceEquals(prepared.Index.Source, timeline);
         WaveformPreviewIndex? model = current ? prepared!.Index : null;
+        WaveformSignalHierarchy? hierarchy = current ? prepared!.Hierarchy : null;
         StudioSignalCatalog? catalog = model?.Source.Catalog;
-        ulong last = model?.PreviewEnd ?? 0UL;
-        WaveformTickWindow visible = model is null || window.End > last || window.End < window.Start
-            ? WaveformTickWindow.Fit(last) : window;
-        ulong at = Math.Min(cursor, last);
-        var pinNames = pinned.Count == 0 && catalog is not null
-            ? catalog.Signals.Take(WaveformPreviewIndex.VisibleRows).Select(s => s.HierarchicalName).ToArray()
-            : pinned.Take(WaveformPreviewIndex.VisibleRows).ToArray();
-        StudioSignalDescription[] rows = model is null ? [] :
-            pinNames.Select(model.FindSignal).OfType<StudioSignalDescription>().ToArray();
-        StudioSignalDescription? active = selected is null
-            ? rows.FirstOrDefault() : model?.FindSignal(selected);
-        // Only this bounded 8-row range is projected in Render. Index building is off-dispatcher.
-        WaveformPreviewRow[] plots = model is null ? [] :
-            rows.Select(s => model.Slice(s, visible)).ToArray();
-
         StudioArtifactInspection? artifact = session is null ? null :
             WaveformArtifactAssociation.FindUnique(session.Artifacts, session.Signals, timeline);
         bool associated = artifact is not null;
         PinnedVcdIndex? checkedIndex = current && associated ? index : null;
+        ulong last = checkedIndex?.Index.LastTimestamp ?? model?.PreviewEnd ?? 0UL;
+        WaveformTickWindow visible = model is null || window.End > last || window.End < window.Start
+            ? WaveformTickWindow.Fit(last) : window;
+        ulong at = Math.Min(cursor, last);
+        string[] pinNames = pinned is null && catalog is not null
+            ? catalog.Signals.Take(WaveformIndexedViewport.RowsPerPage)
+                .Select(s => s.HierarchicalName).ToArray()
+            : (pinned ?? []).Take(WaveformIndexedViewport.MaxPinned).ToArray();
+        StudioSignalDescription[] rows = model is null ? [] :
+            pinNames.Skip(pinnedPage * WaveformIndexedViewport.RowsPerPage)
+                .Take(WaveformIndexedViewport.RowsPerPage)
+                .Select(model.FindSignal).OfType<StudioSignalDescription>().ToArray();
+        StudioSignalDescription? active = selected is null
+            ? rows.FirstOrDefault() : model?.FindSignal(selected);
+        // Preview is never extended into the indexed tail; it has no events there.
+        WaveformPreviewRow[] previewPlots = model is null || visible.End > model.PreviewEnd
+            ? [] : rows.Select(s => model.Slice(s, visible)).ToArray();
+        string[] rowNames = rows.Select(s => s.HierarchicalName).ToArray();
+        IndexedViewport? exact = viewport is { } v && current &&
+            ReferenceEquals(v.Session, session) && v.Revision == revision &&
+            ReferenceEquals(v.Index, checkedIndex) && v.Window == visible &&
+            v.SignalNames.SequenceEqual(rowNames, StringComparer.Ordinal) ? v : null;
+        WaveformPreviewRow[] plots = exact is not null
+            ? exact.Rows.Select(r => r.Plot).ToArray()
+            : checkedIndex is null ? previewPlots : [];
+        WaveformIndexedRow? indexedActive = exact?.Rows.FirstOrDefault(r =>
+            r.Signal.HierarchicalName == active?.HierarchicalName);
+        VcdTimescale? timebase = checkedIndex?.Index.Timescale;
         ExactPage? pageData = exactPage is { } p && current &&
             ReferenceEquals(p.Session, session) && p.Revision == revision &&
             p.Signal == active?.HierarchicalName && p.Window == visible ? p : null;
 
         StudioSignalDescription[] choices = UseMemo(() => catalog?.Signals
-            .Where(s => string.IsNullOrWhiteSpace(query) ||
-                s.HierarchicalName.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase) ||
-                s.VcdCode.Contains(query.Trim(), StringComparison.Ordinal))
+            .Where(s => (scope.Length == 0 ||
+                    s.HierarchicalName.StartsWith(scope + ".", StringComparison.Ordinal)) &&
+                (string.IsNullOrWhiteSpace(query) ||
+                 s.HierarchicalName.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                 s.VcdCode.Contains(query.Trim(), StringComparison.Ordinal)))
             .Skip(Math.Max(0, signalPage) * 10).Take(11).ToArray() ?? [],
-            catalog, query, signalPage);
+            catalog, query, scope, signalPage);
+
+        // One request ticket for all eight rows and one atomic state transition.
+        // All disk reads, SHA hashing and projection are outside Reactor Render.
+        UseEffect(() =>
+        {
+            var op = new CancellationTokenSource();
+            long ticket = Interlocked.Increment(ref _viewportTicket);
+            setViewport(null);
+            if (checkedIndex is not null && current && session is not null && rowNames.Length > 0)
+            {
+                async Task ReadWindowAsync()
+                {
+                    try
+                    {
+                        VcdViewportSnapshot batch = await PinnedVcdSummary.ReadViewportAsync(
+                            checkedIndex, rowNames, visible.Start, visible.End, op.Token);
+                        var projected = await Task.Run(() =>
+                            WaveformIndexedViewport.Project(batch, op.Token), op.Token);
+                        if (!op.IsCancellationRequested && ticket == Interlocked.Read(ref _viewportTicket) &&
+                            ReferenceEquals(Props.Session, session) && Props.Revision == revision &&
+                            !Props.Stale && ReferenceEquals(index, checkedIndex))
+                            setViewport(new IndexedViewport(session, revision, checkedIndex,
+                                visible, rowNames, projected));
+                    }
+                    catch (OperationCanceledException) when (op.IsCancellationRequested) { }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or
+                        ArgumentException or UnauthorizedAccessException or NotSupportedException)
+                    {
+                        if (!op.IsCancellationRequested && ticket == Interlocked.Read(ref _viewportTicket) &&
+                            ReferenceEquals(Props.Session, session) && Props.Revision == revision)
+                            setDiagnostic("Indexed viewport Blocked: " +
+                                UiSafetyPolicy.Preview(ex.Message, 180));
+                    }
+                }
+                _ = ReadWindowAsync();
+            }
+            return () => { op.Cancel(); Interlocked.Increment(ref _viewportTicket); };
+        }, session, revision, checkedIndex, visible, string.Join("\u001f", rowNames), Props.Stale);
+
 
         void Seek(ulong tick)
         {
@@ -142,15 +220,25 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             setExactPage(null);
         }
 
+        void MovePin(string name, bool upward)
+        {
+            var reordered = pinNames.ToArray();
+            int i = Array.IndexOf(reordered, name);
+            int j = upward ? i - 1 : i + 1;
+            if (i < 0 || j < 0 || j >= reordered.Length) return;
+            (reordered[i], reordered[j]) = (reordered[j], reordered[i]);
+            setPinned(reordered);
+        }
+
         void Pin(StudioSignalDescription signal)
         {
             string[] currentPins = pinNames;
             if (currentPins.Contains(signal.HierarchicalName, StringComparer.Ordinal))
                 setPinned(currentPins.Where(s => s != signal.HierarchicalName).ToArray());
-            else if (currentPins.Length < WaveformPreviewIndex.VisibleRows)
+            else if (currentPins.Length < WaveformIndexedViewport.MaxPinned)
                 setPinned([.. currentPins, signal.HierarchicalName]);
             else
-                setPinned([.. currentPins.Take(currentPins.Length - 1), signal.HierarchicalName]);
+                setDiagnostic("Maximum 64 pinned signals; unpin another signal first.");
             setSelected(signal.HierarchicalName);
             setExactPage(null);
         }
@@ -184,6 +272,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                     built.Index.Catalog.Signals.SequenceEqual(timeline!.Catalog.Signals))
                 {
                     setIndex(built);
+                    setWindow(WaveformTickWindow.Fit(built.Index.LastTimestamp));
                     setExactPage(null);
                     setDiagnostic(built.Index.Timescale is null
                         ? "SHA-checked index loaded. No timescale: raw VCD ticks only."
