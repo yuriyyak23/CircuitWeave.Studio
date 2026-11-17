@@ -1,0 +1,48 @@
+# CircuitWeave Studio UIv2 — classic engineering workbench
+
+This is an **additive, parallel WinUI 3 / Microsoft.UI.Reactor .NET 11 project**.
+It does not modify or replace the existing CircuitWeave.Studio.WinUI executable.
+
+## First runnable slice
+
+- Classic native Reactor MenuBar: File / Edit / View / Project / Stages / Tools / Window / Help.
+- WinUI TabView; permanent Project Overview plus up to 15 other closeable documents.
+- Project Overview with eight C# → Bindings → HWIR → Optimization → RTL → Simulation → Verification → Physical stage tiles.
+- Project Explorer, selection Inspector and collapsible Output/Diagnostics.
+- Open/refresh through the existing, fail-closed StudioWorkspaceLoader and native Windows picker.
+- Snapshot-aware session reset and latest-request-wins cancellable loading; no implicit file guessing.
+- Read-only, bounded representations of admitted source, bindings, HWIR, MLIR, RTL, VCD, reports and diagnostics.
+- Central Tool Center **catalog** is descriptive only; no host, executable registration, approval or tool run.
+- StructuralOnly / Unqualified / NotRun / Blocked distinctions remain visible, never promoted to proof.
+
+## Run
+
+Use a compatible Windows 11 SDK / Visual Studio 2026 .NET 11 environment.
+The repository pins .NET 11 in global.json. No Linux runtime support for WinUI.
+
+    dotnet restore CircuitWeave.Studio.UIv2.slnx
+    dotnet build CircuitWeave.Studio.UIv2.slnx -c Release -p:Platform=x64
+    dotnet run --project src/CircuitWeave.Studio.UIv2 -- --project C:\work\publication\studio.project.json
+
+Without --project UIv2 starts on an empty Project Overview. The user must select
+a genuine studio.project.json; unsupported arbitrary JSON is refused.
+Existing Studio launchers and the existing WinUI project remain unchanged.
+
+Pure .NET smoke tests (no GUI assertions):
+
+    dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release
+
+## Current limitations (do not misrepresent as implemented)
+
+- Waveforms show bounded **exact observed transitions**, not a mature plotted timing canvas.
+- HWIR currently shows a structured bounded table; large graph visualization / native
+  Graphviz integration is still planned for this separate UIv2.
+- No docking splitter persistence, advanced editor, FST indexing, cross-probe,
+  formal execution, physical signoff, installer, or native UIA/Narrator qualification.
+- No Windows CI/build/test was executed while creating this initial scaffold.
+- Never infer hardware correctness from accepted bytes, tool versions, UI navigation,
+  sample traces, producer receipts or an external viewer opening.
+
+Read docs/ARCHITECTURE.md, docs/FILE_INVENTORY.md, docs/UX_REQUIREMENTS.md,
+docs/SECURITY.md, docs/IMPLEMENTATION_ROADMAP.md and docs/ACCEPTANCE.md.
+
