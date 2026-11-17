@@ -78,5 +78,65 @@ internal static class BindingMatrixChecks
         check(Load(report with { Bindings = [entry with { BlockReason = "width mismatch" }] })
             .Rows[0].Resolution == BindingMatrixResolution.Blocked,
             "S02 published authoring block reason shown, not resolved");
+        // S02 test-only 2,000-row budget. Ordering, filters and page counts must remain deterministic.
+        var many = Enumerable.Range(0, 2000).Reverse().Select(i =>
+            entry with
+            {
+                BindingId = $"binding-{i:0000}",
+                DeclaredManifestStatus = i % 3 == 0 ? "blocked" :
+                    i % 3 == 1 ? "proposed" : "verified",
+                BlockReason = i % 3 == 0 ? "producer-authored reason only" : null,
+                LockMatch = i % 17 == 0 ? BindingLockMatch.Stale :
+                    i % 3 == 2 ? BindingLockMatch.Uncheckable : BindingLockMatch.ManifestMatched,
+                Hardware = hardware with { ResultWidth = i % 2 == 0 ? 32 : 64 }
+            }).ToArray();
+        var large = Load(report with { Bindings = many });
+        check(large.Availability == BindingMatrixAvailability.Inspected &&
+            large.Rows.Count == BindingMatrixProjection.MaxRows, "S02 2000-row fixture admitted");
+        check(BindingMatrixProjection.Count(large.Rows, "", "All") == 2000 &&
+            BindingMatrixProjection.Count(large.Rows, "", "Qualified") == 0 &&
+            BindingMatrixProjection.Count(large.Rows, "", "Unresolved") == 2000,
+            "S02 unqualified and unresolved filters are trust-preserving");
+        check(BindingMatrixProjection.Count(large.Rows, "", "All", "candidate") == 2000 &&
+            BindingMatrixProjection.Count(large.Rows, "", "All", "unknown-provider") == 0,
+            "S02 exact provider filter does not infer provider identity");
+        check(BindingMatrixProjection.Count(large.Rows, "", "Lock conflict") > 0 &&
+            BindingMatrixProjection.Filter(large.Rows, "", "Lock conflict", "Lock", 0)
+                .All(x => x.Entry.LockMatch == BindingLockMatch.Stale),
+            "S02 reader-only lock conflict filter");
+        check(BindingMatrixProjection.Filter(large.Rows, "", "All", "Source", 0)
+            .Select(x => x.BindingId).SequenceEqual(
+                Enumerable.Range(0, 35).Select(i => $"binding-{i:0000}")),
+            "S02 stable ordinal sort, independent of producer row order");
+        check(BindingMatrixProjection.Filter(large.Rows, "", "All", "Source", 57).Count == 5 &&
+            BindingMatrixProjection.Filter(large.Rows, "", "All", "Source", 58).Count == 0,
+            "S02 last bounded page and out-of-range page");
+        check(BindingMatrixProjection.Filter(large.Rows, "", "All", "Width", 0,
+            descending: true).All(x => x.Entry.Hardware.ResultWidth == 64),
+            "S02 descending typed numeric width");
+        check(Load(report with { Bindings = Enumerable.Range(0, BindingMatrixProjection.MaxRows + 1)
+            .Select(i => entry with { BindingId = $"over-{i:0000}" }).ToArray() }).Availability ==
+            BindingMatrixAvailability.Blocked, "S02 over-budget 4097 refused");
+        check(large.Rows.All(x => x.Qualification == "Unqualified") &&
+            large.Rows.Where(x => x.ReasonCode == "PRODUCER_BLOCKED")
+                .All(x => x.ReasonOrigin.Contains("Producer-authored", StringComparison.Ordinal)),
+            "S02 producer free text is not independently validated");
+
+        // Same displayed provider ID is not a proof of unique IP provider identity.
+        var providerCollision = Load(report with { Bindings =
+        [
+            entry,
+            entry with
+            {
+                BindingId = "bind-2",
+                Implementation = implementation with { ProviderVersion = "different-version" }
+            }
+        ] });
+        check(BindingMatrixProjection.Count(providerCollision.Rows, "", "All", "candidate") == 2 &&
+            BindingMatrixProjection.Count(providerCollision.Rows, "", "Qualified") == 0,
+            "S02 provider display-name collision is not independently qualified");
+
+        BindingLockComparisonChecks.Run(check, matrix, report);
+
     }
 }

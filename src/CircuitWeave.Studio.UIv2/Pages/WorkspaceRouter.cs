@@ -15,12 +15,13 @@ internal static class WorkspaceRouter
         Action<string> selectNode, bool stale, long revision,
         Action<SourceWorkspaceSelection?> showSourceDetails,
         BindingMatrixSnapshot? bindings, BindingRowSelection? selectedBinding,
-        Action<BindingRowSelection> selectBinding) => view switch
+        Action<BindingRowSelection> selectBinding,
+        SourceComparisonPin? pinnedSource, Action<SourceComparisonPin?> pinSource) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse)),
         WorkbenchView.Sources => Microsoft.UI.Reactor.Factories.Component<
-            SourceWorkspacePage, SourcePageProps>(new(session, stale, revision, browse, showSourceDetails))
+            SourceWorkspacePage, SourcePageProps>(new(session, stale, revision, browse, showSourceDetails, pinnedSource, pinSource))
             .WithKey("s01:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Bindings => Microsoft.UI.Reactor.Factories.Component<
             BindingsWorkspacePage, BindingsPageProps>(new(

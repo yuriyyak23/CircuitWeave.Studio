@@ -4,13 +4,16 @@ using CircuitWeave.Studio.UIv2.Source;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.System;
+using Windows.UI.Core;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Views;
 
 /// <summary>
-/// Accepted capture only. No live C# file reads, compiler, external process or
-/// guessed SourceMap join. This is a source-document view, not hardware evidence.
+/// Native, read-only C# source editor. All text comes exclusively from accepted
+/// StudioWorkspaceSession.CapturedSourceTexts, never a live path or compiler.
 /// </summary>
 internal sealed class SourceWorkspacePage : Component<SourcePageProps>
 {
@@ -19,63 +22,99 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         var (symbolSearch, setSymbolSearch) = UseState("");
         var (collapsed, setCollapsed) = UseState(new HashSet<string>(StringComparer.Ordinal));
         var (selectedKey, setSelectedKey) = UseState<string?>(null);
-        var (selectedRevision, setSelectedRevision) = UseState(-1L);
         var (codeSearch, setCodeSearch) = UseState("");
         var (goToLine, setGoToLine) = UseState("");
         var (firstLine, setFirstLine) = UseState(1);
+        var (activeLine, setActiveLine) = UseState(1);
+        var (activeColumn, setActiveColumn) = UseState(0);
         var (fontSize, setFontSize) = UseState(13.0);
+        var (groupFiles, setGroupFiles) = UseState(false);
+        var (blockingOnly, setBlockingOnly) = UseState(false);
+        var (compareOpen, setCompareOpen) = UseState(false);
+        var (hitsOpen, setHitsOpen) = UseState(false);
+        var (notice, setNotice) = UseState("");
+        var searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
 
-        // Memoized by the *accepted session instance* and revision, not a display name.
         var index = UseMemo(() => SourceWorkspaceIndex.Create(
             Props.Session?.SourceInventory, Props.Session?.CapturedSourceTexts),
-            [Props.Session, Props.Revision]);
+            new object[] { Props.Session!, Props.Revision });
 
         if (Props.Session is null)
             return VStack(10,
-                TextBlock("C# Sources").Bold().FontSize(20),
-                WorkspaceChrome.Empty("No project", "Select a published studio.project.json; no source is read from a live workspace."),
+                TextBlock("C# Sources").Bold().FontSize(19),
+                WorkspaceChrome.Empty("No accepted project",
+                    "Open a producer-published studio.project.json. No local C# file is scanned."),
                 Button("Open publication…", Props.OpenPublication)
                     .AutomationName("Open a validated Studio publication")).Padding(16);
 
         if (Props.Session.SourceInventory is null)
             return VStack(10,
-                TextBlock("C# Sources").Bold().FontSize(20),
+                TextBlock("C# Sources").Bold().FontSize(19),
                 WorkspaceChrome.Empty("No source inventory",
-                    "This accepted publication contains no supported SourceInventory. Captured code cannot be inferred."),
-                HStack(8,
-                    Button("Open publication…", Props.OpenPublication),
-                    Button("Details", () => Props.ShowSourceDetails(null))
-                )).Padding(16);
+                    "This accepted snapshot has no supported SourceInventory. Open a publication containing the source inventory and captured sources."),
+                Button("Open publication…", Props.OpenPublication),
+                Button("Publication details", () => Props.ShowSourceDetails(null))).Padding(16);
 
-        var matching = UseMemo(() => index.Find(symbolSearch),
-            new object[] { index, symbolSearch });
-        var tree = UseMemo(() => index.VisibleTree(symbolSearch, collapsed),
-            new object[] { index, symbolSearch, collapsed });
-        SourceOutlineEntry? selected = selectedRevision == Props.Revision
-            ? index.Entries.FirstOrDefault(e => e.Key == selectedKey)
-            : null;
-        selected ??= index.Entries.FirstOrDefault(e =>
-            e.IsMember && e.TextState == SourceTextState.Available) ??
-            index.Entries.FirstOrDefault(e => e.TextState == SourceTextState.Available) ??
-            index.Entries.FirstOrDefault();
+        var matches = UseMemo(() => index.Find(symbolSearch, blockingOnly),
+            new object[] { index, symbolSearch, blockingOnly });
+        var tree = UseMemo(() => index.VisibleTree(symbolSearch, collapsed,
+            groupFiles, blockingOnly), new object[] { index, symbolSearch, collapsed, groupFiles, blockingOnly });
+        SourceOutlineEntry? selected = index.Entries.FirstOrDefault(e => e.Key == selectedKey);
+        selected ??= index.Entries.FirstOrDefault(e => e.IsMember &&
+            e.TextState == SourceTextState.Available && !index.IsAmbiguous(e)) ??
+            index.Entries.FirstOrDefault(e => e.TextState == SourceTextState.Available &&
+                !index.IsAmbiguous(e)) ?? index.Entries.FirstOrDefault();
 
-        SourceDocumentModel? document = selected is null ? null : index.OpenText(selected);
+        var identity = UseMemo(() => SourceDocumentIdentity.Capture(
+            Props.Session, Props.Revision, selected),
+            new object[] { Props.Session, Props.Revision, selected?.Key ?? "" });
+        // Never display captured text without BOTH inspected source containers and a
+        // unique exact typed identity, even when a forged dictionary contains text.
+        var document = UseMemo(() => identity is null || selected is null
+            ? null : index.OpenText(selected),
+            new object[] { index, identity! });
         int start = document is null ? 1 : document.ClampLine(
-            selectedRevision == Props.Revision && selectedKey == selected.Key
-                ? firstLine : selected.Line ?? 1);
-        var preview = document?.Window(start) ?? [];
-        SourceWorkspaceSelection? selection = selected is null ? null
-            : SourceWorkspaceSelection.Capture(Props.Session, Props.Revision, selected);
-        string jumpBlock = SourceHwirJump.BlockReason(Props.Session, selection, Props.Revision, Props.Stale);
+            selectedKey == selected?.Key ? firstLine : selected?.Line ?? 1);
+        var visible = document?.VisibleWindow(start) ?? [];
+        var hits = UseMemo(() => document?.Search(codeSearch) ?? [],
+            new object[] { document!, codeSearch });
+        var selection = selected is null ? null :
+            SourceWorkspaceSelection.Capture(Props.Session, Props.Revision, selected);
+        string block = SourceHwirJump.BlockReason(Props.Session, selection,
+            Props.Revision, Props.Stale);
+
+        var currentPin = SourceComparisonPin.Capture(identity, document);
+        var difference = UseMemo(() => compareOpen
+            ? SourceComparisonResult.Compare(Props.Pinned, currentPin) : null,
+            new object[] { compareOpen, Props.Pinned!, currentPin! });
+
+        void GoTo(int line, int column = 0)
+        {
+            if (document is null) return;
+            if (line < 1 || line > document.Lines.Count)
+            {
+                setNotice("Line is outside the bounded accepted text projection.");
+                return;
+            }
+            setFirstLine(Math.Max(1, line - 3));
+            setActiveLine(line);
+            setActiveColumn(column);
+            setNotice("Decoded captured-source coordinate " + line + ":" +
+                Math.Max(1, column) + " · local view only.");
+        }
 
         void Select(SourceOutlineEntry entry)
         {
             setSelectedKey(entry.Key);
-            setSelectedRevision(Props.Revision);
-            setFirstLine(entry.Line ?? 1);
-            setCodeSearch("");
+            setFirstLine(Math.Max(1, entry.Line ?? 1));
+            setActiveLine(entry.Line ?? 1);
+            setActiveColumn(entry.Column ?? 0);
             setGoToLine("");
-            Props.ShowSourceDetails(SourceWorkspaceSelection.Capture(Props.Session, Props.Revision, entry));
+            setNotice(index.IsAmbiguous(entry)
+                ? "Duplicate exact symbol/location identity. Source opening is blocked."
+                : "Selected exact published assembly/type/member/location.");
+            Props.ShowSourceDetails(SourceWorkspaceSelection.Capture(
+                Props.Session, Props.Revision, entry));
         }
 
         void Toggle(string key)
@@ -85,45 +124,117 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             setCollapsed(next);
         }
 
-        Element outline = VStack(7,
-            TextBlock("ASSEMBLY / NAMESPACE / TYPE / MEMBER")
-                .FontSize(11).Bold().Padding(6),
-            TextBox(symbolSearch, setSymbolSearch,
-                placeholderText: "Search ID, assembly, type or file")
-                .AutomationName("Search published source symbols and files"),
-            TextBlock($"{matching.Count} symbols · {tree.Count} tree rows" +
-                (index.Truncated ? " · projection limit reached" : ""))
-                .FontSize(11).Opacity(0.7),
+        void Find(bool backward)
+        {
+            if (document is null || string.IsNullOrEmpty(codeSearch)) return;
+            var result = document.Navigate(codeSearch,
+                selectedKey == selected?.Key ? activeLine : start,
+                selectedKey == selected?.Key ? activeColumn : 0, backward);
+            if (result is null) { setNotice("No match in displayed captured prefixes."); return; }
+            GoTo(result.Line, result.Column);
+        }
+
+        void CopyVisible()
+        {
+            if (document is null || Props.Stale)
+            {
+                setNotice("Copy blocked: no current read-only source document.");
+                return;
+            }
+            int end = Math.Min(start + visible.Count - 1, document.Lines.Count);
+            if (!document.TryCopyDisplayed(start, end, out var text, out var reason))
+            { setNotice("Copy blocked: " + reason); return; }
+            try
+            {
+                var package = new DataPackage();
+                package.SetText(text);
+                Clipboard.SetContent(package);
+                setNotice(reason);
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or
+                InvalidOperationException or UnauthorizedAccessException)
+            { setNotice("Clipboard unavailable: " + ex.GetType().Name); }
+        }
+
+        void OnKey(object _, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs args)
+        {
+            bool ctrl = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
+                VirtualKey.Control) & CoreVirtualKeyStates.Down) != 0;
+            bool shift = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
+                VirtualKey.Shift) & CoreVirtualKeyStates.Down) != 0;
+            if (ctrl && args.Key == VirtualKey.F)
+            {
+                searchRef.Current?.Focus(FocusState.Programmatic);
+                args.Handled = true;
+            }
+            else if (args.Key == VirtualKey.F3)
+            {
+                Find(shift);
+                args.Handled = true;
+            }
+            else if (args.OriginalSource is not Microsoft.UI.Xaml.Controls.TextBox &&
+                (args.Key is VirtualKey.Up or VirtualKey.Down) && document is not null)
+            {
+                GoTo(Math.Clamp(activeLine + (args.Key == VirtualKey.Up ? -1 : 1),
+                    1, document.Lines.Count));
+                args.Handled = true;
+            }
+        }
+
+        Element outline = Grid(
+            columns: [GridSize.Star()],
+            rows: [GridSize.Auto, GridSize.Auto, GridSize.Auto, GridSize.Star()],
+            TextBlock("SOURCE OUTLINE").Bold().FontSize(12).Padding(6).Grid(row: 0, column: 0),
+            TextBox(symbolSearch, value =>
+                setSymbolSearch(value.Length > 256 ? value[..256] : value),
+                placeholderText: "Assembly / full member ID / file")
+                .AutomationName("Search exact C# symbol IDs, assemblies and files")
+                .Grid(row: 1, column: 0),
+            VStack(4,
+                HStack(7,
+                    Button(groupFiles ? "By type" : "Group by file",
+                        () => setGroupFiles(!groupFiles))
+                        .AutomationName("Toggle file grouping of published source symbols"),
+                    Button(blockingOnly ? "Show all" : "Blocking only",
+                        () => setBlockingOnly(!blockingOnly))
+                        .AutomationName("Filter source entries by published blocking reasons")),
+                TextBlock($"{matches.Count} entries · {tree.Count} tree rows" +
+                    (index.Truncated ? " · first 25,000 only" : "") +
+                    (index.AmbiguousEntryCount == 0 ? "" :
+                        " · " + index.AmbiguousEntryCount + " ambiguous identities"))
+                    .FontSize(11).Opacity(0.75)
+            ).Padding(4).Grid(row: 2, column: 0),
             VirtualList(
                 itemCount: tree.Count,
                 renderItem: i =>
                 {
                     var node = tree[i];
                     var entry = node.Entry;
-                    string status = entry?.TextState switch
-                    {
-                        SourceTextState.Available => " · Text",
-                        SourceTextState.NoText => " · NoText",
-                        SourceTextState.Unsupported => " · Unsupported",
-                        SourceTextState.InventoryOnly => " · InventoryOnly",
-                        _ => ""
-                    };
                     int depth = node.Level switch
                     {
                         SourceTreeLevel.Assembly => 0,
                         SourceTreeLevel.Namespace => 1,
                         SourceTreeLevel.Type => 2,
-                        _ => 3
+                        SourceTreeLevel.File => 3,
+                        _ => groupFiles ? 4 : 3
+                    };
+                    string state = entry?.TextState switch
+                    {
+                        SourceTextState.NoText => " · NoText",
+                        SourceTextState.InventoryOnly => " · Inventory",
+                        SourceTextState.Unsupported => " · Unsupported",
+                        _ => ""
                     };
                     return HStack(3,
-                        TextBlock("").Width(depth * 10),
+                        TextBlock("").Width(Math.Min(52, depth * 12)),
                         node.HasChildren
                             ? Button(collapsed.Contains(node.Key) && symbolSearch.Length == 0
                                 ? "▸" : "▾", () => Toggle(node.Key))
-                                .Width(30).AutomationName("Expand or collapse " +
-                                    UiSafetyPolicy.Preview(node.Label, 110))
-                            : TextBlock("·").Width(30).Opacity(0.4),
-                        Button(UiSafetyPolicy.Preview(node.Label, 48) + status,
+                                .Width(28).AutomationName("Expand or collapse " +
+                                    UiSafetyPolicy.Preview(node.Label, 90))
+                            : TextBlock("·").Width(28),
+                        Button(UiSafetyPolicy.Preview(node.Label, 48) + state +
+                            (entry?.BlockingReason is null ? "" : " · blocked"),
                             () =>
                             {
                                 if (entry is not null) Select(entry);
@@ -133,107 +244,192 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                     ).WithKey(node.Key);
                 },
                 getItemKey: i => tree[i].Key,
-                itemHeight: 39).Height(510)
-                .AutomationName("Virtualized published C# source hierarchy")
-        ).Padding(8);
+                itemHeight: 38).AutomationName("Virtualized accepted C# outline")
+                .Grid(row: 3, column: 0)
+        ).Padding(6);
 
         Element code = Grid(
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Auto, GridSize.Star(), GridSize.Auto],
-            HStack(10,
-                TextBlock(selected is null ? "C# Sources" :
-                    UiSafetyPolicy.Preview(
-                        selected.File is null ? selected.Label : Path.GetFileName(selected.File), 75))
-                    .Bold().FontSize(17),
-                TextBlock(Props.Stale ? "Stale" : document is null ? "Inventory only" :
-                    "Captured · read-only").FontSize(11).Opacity(0.7)
-            ).Padding(6).Grid(row: 0, column: 0),
             HStack(8,
-                TextBox(codeSearch, setCodeSearch, placeholderText: "Find in captured text")
-                    .Width(210).AutomationName("Find literal text in source preview"),
-                Button("Next", () =>
+                TextBlock(selected is null ? "Captured C#" :
+                    UiSafetyPolicy.Preview(selected.File is null ?
+                        selected.Label : System.IO.Path.GetFileName(selected.File), 65))
+                    .Bold().FontSize(17),
+                TextBlock(Props.Stale ? "STALE · prior accepted snapshot" :
+                    document is null ? "No decoded text" : "Read-only · accepted bytes")
+                    .FontSize(11).Opacity(0.75)
+            ).Padding(6).Grid(row: 0, column: 0),
+            HStack(6,
+                TextBox(codeSearch, value =>
                 {
-                    if (document is null) return;
-                    var found = document.FindFirst(codeSearch, start + 1) ??
-                        document.FindFirst(codeSearch);
-                    if (found is not null)
-                    {
-                        setSelectedKey(selected!.Key);
-                        setSelectedRevision(Props.Revision);
-                        setFirstLine(found.Value);
-                    }
-                }).IsEnabled(document is not null),
+                    setCodeSearch(value.Length > 128 ? value[..128] : value);
+                    setHitsOpen(false);
+                    setActiveColumn(0);
+                }, placeholderText: "Find text · Ctrl+F / F3")
+                    .Width(190).Ref(searchRef)
+                    .AutomationName("Find literal text in captured C# editor"),
+                Button("↑", () => Find(true))
+                    .IsEnabled(document is not null && codeSearch.Length > 0)
+                    .AutomationName("Find previous literal source match, Shift F3"),
+                Button("↓", () => Find(false))
+                    .IsEnabled(document is not null && codeSearch.Length > 0)
+                    .AutomationName("Find next literal source match, F3"),
+                Button(hitsOpen ? "Hide hits" : "All hits · " + hits.Count +
+                    (hits.Count == SourceDocumentModel.MaxSearchHits ? "+" : ""),
+                    () => setHitsOpen(!hitsOpen))
+                    .IsEnabled(document is not null && hits.Count > 0)
+                    .AutomationName("Toggle bounded source search results"),
                 TextBox(goToLine, setGoToLine, placeholderText: "Line")
-                    .Width(75).AutomationName("Source line number"),
+                    .Width(65).AutomationName("Go to exact captured source line"),
                 Button("Go", () =>
                 {
-                    if (document is null || !int.TryParse(goToLine, out int line)) return;
-                    setSelectedKey(selected!.Key);
-                    setSelectedRevision(Props.Revision);
-                    setFirstLine(document.ClampLine(line));
+                    if (document is not null && document.TryLine(goToLine, out int line))
+                        GoTo(line);
+                    else setNotice("No such captured line; cannot jump past truncation.");
                 }).IsEnabled(document is not null),
                 Button("A−", () => setFontSize(Math.Max(10, fontSize - 1))),
                 Button("A+", () => setFontSize(Math.Min(22, fontSize + 1)))
-            ).Padding(5).Grid(row: 1, column: 0),
-            HStack(8,
+            ).Padding(4).Grid(row: 1, column: 0),
+            HStack(7,
+                Button("Copy visible", CopyVisible)
+                    .IsEnabled(document is not null && !Props.Stale)
+                    .AutomationName("Copy exact visible decoded captured C# and EOL"),
+                Button("Pin baseline", () =>
+                {
+                    if (!Props.Stale && currentPin is not null)
+                    {
+                        Props.Pin(currentPin);
+                        setNotice("Pinned this accepted source in memory for cross-revision comparison.");
+                    }
+                }).IsEnabled(currentPin is not null && !Props.Stale)
+                    .AutomationName("Pin accepted captured source version for comparison"),
+                Button(compareOpen ? "Editor" : "Compare",
+                    () => setCompareOpen(!compareOpen))
+                    .IsEnabled(Props.Pinned is not null)
+                    .AutomationName("Compare two independently accepted exact C# source identities"),
                 Button("Details", () => Props.ShowSourceDetails(selection))
                     .IsEnabled(selection is not null)
-                    .AutomationName("Inspect selected exact source identity"),
+                    .AutomationName("Open exact source provenance in global Inspector"),
                 Button("Open HWIR", () => { }).IsEnabled(false)
-                    .ToolTip(jumpBlock).AutomationName("HWIR cross probe unavailable"),
-                TextBlock(document is null ? "No captured text for selected source" :
-                    $"Lines {start}–{Math.Min(start + preview.Count - 1, document.Lines.Count)} / " +
-                    document.Lines.Count + (document.Truncated ? " · bounded preview" : ""))
-                    .FontSize(11).Opacity(0.7)
-            ).Padding(5).Grid(row: 2, column: 0),
-            document is not null
-                ? Border(VirtualList(
-                    itemCount: preview.Count,
-                    renderItem: i =>
-                    {
-                        var line = preview[i];
-                        return HStack(8,
-                            TextBlock(line.Number.ToString().PadLeft(5))
-                                .FontFamily("Cascadia Mono").FontSize(fontSize).Opacity(0.55)
-                                .Width(63),
-                            TextBlock(UiSafetyPolicy.Preview(line.Text.Replace("\t", "    "), 900))
-                                .FontFamily("Cascadia Mono").FontSize(fontSize)
-                                .IsTextSelectionEnabled()
-                                .AutomationName("Captured code line " + line.Number)
-                        ).Padding(2);
-                    },
-                    getItemKey: i => preview[i].Number.ToString(),
-                    itemHeight: Math.Max(27, fontSize + 13)
-                ).Height(460).AutomationName("Read-only captured C# code with line numbers"))
-                    .Background(Theme.CardBackground).Grid(row: 3, column: 0)
-                : WorkspaceChrome.Empty(selected is null ? "No source entries" :
-                    selected.TextState.ToString(),
-                    selected is null ? "The accepted inventory contains no symbol entries." :
-                    "Only source metadata is published or decoded text is unavailable; no live source fallback.")
-                    .Grid(row: 3, column: 0),
-            HStack(10,
-                Button("Previous lines", () =>
-                {
-                    setSelectedKey(selected!.Key);
-                    setSelectedRevision(Props.Revision);
-                    setFirstLine(Math.Max(1, start - SourceDocumentModel.PageLines));
-                }).IsEnabled(document is not null && start > 1),
-                Button("Next lines", () =>
-                {
-                    setSelectedKey(selected!.Key);
-                    setSelectedRevision(Props.Revision);
-                    setFirstLine(document!.ClampLine(start + SourceDocumentModel.PageLines));
-                }).IsEnabled(document is not null && start + SourceDocumentModel.PageLines < (document?.Lines.Count ?? 0)),
-                TextBlock("HWIR mapping: " + UiSafetyPolicy.Preview(jumpBlock, 135))
-                    .FontSize(10).Opacity(0.65)
-            ).Padding(5).Grid(row: 4, column: 0)
-        ).Padding(8);
+                    .ToolTip(block).AutomationName("HWIR cross probe blocked: exact member relation unpublished")
+            ).Padding(4).Grid(row: 2, column: 0),
+            compareOpen && difference is not null
+                ? Grid(
+                    columns: [GridSize.Star()],
+                    rows: [GridSize.Auto, GridSize.Star()],
+                    VStack(5,
+                        TextBlock(difference.Comparable ? "Decoded-text comparison · NOT equivalence" :
+                            "Comparison blocked").Bold(),
+                        TextBlock(UiSafetyPolicy.Preview(difference.Reason, 280))
+                            .TextWrapping(TextWrapping.Wrap),
+                        TextBlock(difference.Comparable
+                            ? $"Added {difference.Added} · Removed {difference.Removed} · Changed {difference.Changed}" +
+                                (difference.Partial ? " · PARTIAL / bounded" : "")
+                            : "Open a second accepted revision of the same exact member to compare."),
+                        TextBlock(Props.Pinned is null ? "" :
+                            "Baseline rev " + Props.Pinned.Identity.Revision + " · raw SHA " +
+                            Props.Pinned.Identity.RawCapturedFileSha256[..12] + "…"),
+                        TextBlock(identity is null ? "Current source identity unavailable" :
+                            "Current rev " + identity.Revision + " · raw SHA " +
+                            identity.RawCapturedFileSha256[..12] + "…")
+                    ).Padding(8).Grid(row: 0, column: 0),
+                    VirtualList(itemCount: difference.Rows.Count,
+                        renderItem: i =>
+                        {
+                            var line = difference.Rows[i];
+                            return HStack(6,
+                                TextBlock(line.Kind.ToString()).Width(74).FontSize(11),
+                                TextBlock((line.BeforeLine?.ToString() ?? "—") + " → " +
+                                    (line.AfterLine?.ToString() ?? "—")).Width(75)
+                                    .FontFamily("Cascadia Mono").FontSize(11),
+                                TextBlock(UiSafetyPolicy.Preview(
+                                    line.Before + "  →  " + line.After, 260))
+                                    .FontFamily("Cascadia Mono").FontSize(fontSize)
+                                    .IsTextSelectionEnabled()
+                            ).Padding(3);
+                        }, getItemKey: i => i.ToString(),
+                        itemHeight: Math.Max(28, fontSize + 13))
+                        .AutomationName("Bounded UI-only decoded source comparison")
+                        .Grid(row: 1, column: 0)
+                ).Grid(row: 3, column: 0)
+                : document is null
+                    ? WorkspaceChrome.Empty(selected is null ? "No source entries" :
+                        index.IsAmbiguous(selected) ? "Ambiguous published member identity" :
+                        selected.TextState.ToString(),
+                        selected is null ? "Source inventory has no entries." :
+                        selected.TextState == SourceTextState.NoText
+                            ? "Raw captured bytes may be valid but UTF-8 is invalid or decoded text is unavailable. No live file fallback."
+                            : "Publication has source metadata only or a blocked captured document. Open an accepted capture with valid UTF-8.")
+                        .Grid(row: 3, column: 0)
+                    : Grid(
+                        columns: [GridSize.Star()],
+                        rows: [GridSize.Star()],
+                        Border(VirtualList(
+                            itemCount: hitsOpen ? Math.Min(60, hits.Count) : visible.Count,
+                            renderItem: i =>
+                            {
+                                if (hitsOpen)
+                                {
+                                    var hit = hits[i];
+                                    return Button(hit.Line + ":" + hit.Column + " · " +
+                                        UiSafetyPolicy.Preview(hit.Preview, 135),
+                                        () =>
+                                        {
+                                            GoTo(hit.Line, hit.Column);
+                                            setHitsOpen(false);
+                                        }).AutomationName("Go to source search hit " +
+                                            hit.Line + ":" + hit.Column);
+                                }
+                                var line = visible[i];
+                                return HStack(5,
+                                    Button(line.Number.ToString().PadLeft(5),
+                                        () => GoTo(line.Number))
+                                        .Width(66)
+                                        .AutomationName("Select captured source line " + line.Number),
+                                    TextBlock(line.Number == activeLine ? "▸" : " ")
+                                        .Width(12),
+                                    TextBlock(line.Text.Length == 0 ? " " : line.Text)
+                                        .FontFamily("Cascadia Mono").FontSize(fontSize)
+                                        .TextWrapping(TextWrapping.NoWrap)
+                                        .IsTextSelectionEnabled()
+                                        .AutomationName("Read-only decoded captured C# line " +
+                                            line.Number + (line.Partial ? " partial suffix hidden" : "")),
+                                    line.Partial ? TextBlock("… partial line").FontSize(10).Opacity(0.75)
+                                        : Empty()
+                                ).Padding(1);
+                            },
+                            getItemKey: i => hitsOpen
+                                ? "hit:" + hits[i].Line + ":" + hits[i].Column
+                                : "line:" + visible[i].Number,
+                            itemHeight: Math.Max(28, fontSize + 14))
+                            .AutomationName(hitsOpen ? "Search results" :
+                                "Virtualized read-only captured C# editor with line numbers"))
+                            .Background(Theme.CardBackground).Grid(row: 0, column: 0)
+                    ).Grid(row: 3, column: 0),
+            HStack(8,
+                Button("◀ Lines", () => GoTo(Math.Max(1, start - SourceDocumentModel.PageLines)))
+                    .IsEnabled(document is not null && start > 1),
+                TextBlock(document is null ? "No captured lines" :
+                    "Lines " + start + "–" +
+                    Math.Min(start + visible.Count - 1, document.Lines.Count) + " / " +
+                    document.Lines.Count + (document.Truncated ? " · PARTIAL" : "")),
+                Button("Lines ▶", () => GoTo(
+                    Math.Min(document!.Lines.Count, start + SourceDocumentModel.PageLines)))
+                    .IsEnabled(document is not null &&
+                        start + SourceDocumentModel.PageLines < document.Lines.Count),
+                TextBlock(UiSafetyPolicy.Preview(
+                    string.IsNullOrEmpty(notice) ? block : notice, 160))
+                    .FontSize(11).Opacity(0.75)
+            ).Padding(4).Grid(row: 4, column: 0)
+        ).Padding(6);
 
         return Grid(
-            columns: [GridSize.Px(280), GridSize.Star()],
+            columns: [GridSize.Px(295), GridSize.Star()],
             rows: [GridSize.Star()],
             Border(outline).Background(Theme.CardBackground).Grid(row: 0, column: 0),
             code.Grid(row: 0, column: 1)
-        ).VAlign(VerticalAlignment.Stretch);
+        ).VAlign(VerticalAlignment.Stretch)
+            .OnPreviewKeyDown(OnKey);
     }
 }

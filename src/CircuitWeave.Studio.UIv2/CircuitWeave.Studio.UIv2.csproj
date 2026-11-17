@@ -19,6 +19,7 @@
   <!-- Reuse the platform-neutral legacy Studio graph projection without launching its UI. -->
   <ItemGroup>
     <Compile Include="../CircuitWeave.Studio.WinUI/Components/HwirGraphProjection.cs" Link="Graph/HwirGraphProjection.cs" />
+    <Compile Include="../CircuitWeave.Studio.WinUI/Components/WaveformSignalHierarchy.cs" Link="Waveforms/WaveformSignalHierarchy.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
@@ -26,5 +27,6 @@
     <ProjectReference Include="../CircuitWeave.Studio.EvidenceExplorer/CircuitWeave.Studio.EvidenceExplorer.csproj" />
     <ProjectReference Include="../CircuitWeave.Studio.BindingsExplorer/CircuitWeave.Studio.BindingsExplorer.csproj" />
     <ProjectReference Include="../CircuitWeave.Studio.Traces/CircuitWeave.Studio.Traces.csproj" />
+    <ProjectReference Include="../CircuitWeave.Studio.Schematic/CircuitWeave.Studio.Schematic.csproj" />
   </ItemGroup>
 </Project>

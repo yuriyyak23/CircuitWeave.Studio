@@ -34,6 +34,7 @@ internal sealed class StudioRoot : Component
         var (docs, setDocs) = UseState(DocumentWorkspace.Initial);
         var (selectedNode, setSelectedNode) = UseState<string?>(null);
         var (selectedSource, setSelectedSource) = UseState<SourceWorkspaceSelection?>(null);
+        var (pinnedSource, pinSource) = UseState<SourceComparisonPin?>(null);
         var (showExplorer, setExplorer) = UseState(true);
         var (showInspector, setInspector) = UseState(false);
         var (showOutput, setOutput) = UseState(false);
@@ -101,6 +102,9 @@ internal sealed class StudioRoot : Component
                 _acceptedSelectionSession = accepted;
                 _acceptedSelectionRevision = nextDocuments.Revision;
                 _suspendSelection = false;
+                if (pinnedSource is not null &&
+                    pinnedSource.Identity.ProjectId != accepted.Project.ProjectId)
+                    pinSource(null);
                 setWorkspace(accepted);
                 setBindings(projection);
                 setPath(accepted.ProjectPath);
@@ -168,7 +172,7 @@ internal sealed class StudioRoot : Component
 
         Element active = WorkspaceRouter.Render(docs.Active, workspace, Open, () => _ = BrowseAsync(),
             selectedNode, SelectNode, stale, docs.Revision, ShowSourceDetails,
-            bindings, selectedBinding, SelectBinding);
+            bindings, selectedBinding, SelectBinding, pinnedSource, pinSource);
 
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
             () => _ = BrowseAsync(), Refresh, Cancel, Open,

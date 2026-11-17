@@ -14,6 +14,14 @@ public sealed class PinnedVcdIndex
     public string ObservedSha256 => Sha256;
 }
 
+/// <summary>A bounded exact row from the pinned index, not verification evidence.</summary>
+public sealed record VcdViewportRow(StudioSignalDescription Signal, VcdIndexedCarryIn CarryIn,
+    VcdRangePage Page);
+
+/// <summary>All rows use the same inclusive raw-tick window and one validated pinned index.</summary>
+public sealed record VcdViewportSnapshot(Guid IndexId, ulong Start, ulong End,
+    IReadOnlyList<VcdViewportRow> Rows);
+
 /// <summary>Read-only index summary bound to explicitly captured VCD bytes.</summary>
 public static class PinnedVcdSummary
 {
@@ -53,6 +61,60 @@ public static class PinnedVcdSummary
         await RequireCurrentAsync(pinned.Path, pinned.Sha256, token);
         return page.Value;
     }
+    /// <summary>
+    /// Atomically acquire 1-16 exact rows for one shared viewport, with known/unknown
+    /// predecessor semantics. Two worker reads at most; a single full SHA before
+    /// and after the batch, never one full hash for each row or in UI Render.
+    /// Partial pages remain partial (NextCursor non-null).
+    /// </summary>
+    public static async Task<VcdViewportSnapshot> ReadViewportAsync(
+        PinnedVcdIndex pinned, IReadOnlyList<string> signalIds, ulong start, ulong end,
+        CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(pinned);
+        ArgumentNullException.ThrowIfNull(signalIds);
+        if (signalIds.Count is < 1 or > 16 ||
+            signalIds.Any(string.IsNullOrWhiteSpace) ||
+            signalIds.Distinct(StringComparer.Ordinal).Count() != signalIds.Count ||
+            start > end || end > pinned.Index.LastTimestamp)
+            throw new InvalidDataException("Invalid bounded VCD viewport, range or exact signal identities.");
+        StudioSignalDescription[] signals = new StudioSignalDescription[signalIds.Count];
+        for (int i = 0; i < signals.Length; i++)
+        {
+            if (!pinned.Index.Catalog.Signals.Any(s =>
+                string.Equals(s.HierarchicalName, signalIds[i], StringComparison.Ordinal)))
+                throw new InvalidDataException("An exact signal does not occur in the captured VCD catalog.");
+            signals[i] = pinned.Index.Catalog.Signals.First(s =>
+                string.Equals(s.HierarchicalName, signalIds[i], StringComparison.Ordinal));
+        }
+
+        token.ThrowIfCancellationRequested();
+        await RequireCurrentAsync(pinned.Path, pinned.Sha256, token).ConfigureAwait(false);
+        using SemaphoreSlim gate = new(2);
+        Task<VcdViewportRow>[] jobs = signals.Select(async signal =>
+        {
+            await gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                VcdIndexedReader reader = new();
+                var carry = await reader.ReadCarryInAsync(
+                    pinned.Index, signal.HierarchicalName, start, token).ConfigureAwait(false);
+                if (carry.Value is null)
+                    throw new InvalidDataException(carry.Error ?? "Cannot establish indexed carry-in.");
+                var page = await reader.ReadRangeAsync(pinned.Index, start, end,
+                    signal.HierarchicalName, 100, null, token).ConfigureAwait(false);
+                if (page.Value is null)
+                    throw new InvalidDataException(page.Error ?? "Cannot read indexed VCD window.");
+                return new VcdViewportRow(signal, carry.Value, page.Value);
+            }
+            finally { gate.Release(); }
+        }).ToArray();
+        VcdViewportRow[] rows = await Task.WhenAll(jobs).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        await RequireCurrentAsync(pinned.Path, pinned.Sha256, token).ConfigureAwait(false);
+        return new VcdViewportSnapshot(pinned.Index.IndexId, start, end, rows);
+    }
+
     public static async Task<PinnedVcdIndex> CaptureAsync(string path, string sha256, CancellationToken token = default)
         => new(path, sha256, await BuildAsync(path, sha256, token));
     public static async Task<VcdTimelineIndex> BuildAsync(string path, string sha256, CancellationToken token = default)

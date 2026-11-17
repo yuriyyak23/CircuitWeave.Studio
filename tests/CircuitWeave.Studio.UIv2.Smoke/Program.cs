@@ -18,6 +18,7 @@ void Check(bool ok, string name)
     checks++;
     if (!ok) throw new InvalidOperationException("UIv2 smoke failed: " + name);
 }
+checks += SourceEditorS01Checks.Run();
 Check(StageCatalog.All.Count == 8, "stage count");
 Check(StageCatalog.All.Select(s => s.View).Distinct().Count() == 8, "unique routes");
 Check(StageCatalog.All.Select(s => s.Id).SequenceEqual(Enum.GetValues<StageId>()), "stage order");
@@ -362,6 +363,8 @@ using (var cancelled = new CancellationTokenSource())
     catch (OperationCanceledException) { Check(true, "S03 cancelled projection"); }
 }
 
+checks += S03DirectedLayoutSmoke.Run();
+
 // 10k-node benchmark runs ONLY when the smoke executable is actually executed.
 // No p95 host measurement is asserted by adding this source to a PR.
 var scaleNodes = new List<StudioGraphNode> { top };
@@ -380,8 +383,8 @@ for (int iteration = 0; iteration < 8; iteration++)
 {
     var watch = Stopwatch.StartNew();
     largeIndex = HwirGraphProjection.Index.Create(scaleGraph);
-    var sample = largeIndex.Project("n00001", null,
-        HwirGraphProjection.GroupBy.Module, new HashSet<string>(), 2, true, false);
+    var sample = HwirDirectedLayout.Arrange(largeIndex.Project("n00001", null,
+        HwirGraphProjection.GroupBy.Module, new HashSet<string>(), 2, true, false));
     watch.Stop();
     times.Add(watch.Elapsed.TotalMilliseconds);
     Check(sample.Nodes.Count <= HwirGraphProjection.MaxVisibleNodes &&
@@ -508,6 +511,7 @@ Check(bounded.Rows.Count == EvidenceMatrixProjector.MaxRows &&
       bounded.TotalRows == 140 && bounded.Truncated, "S07 bounded report projection");
 #endregion
 
+checks += OptimizationS04Smoke.Run();
 EvidenceS07Smoke.Run(Check);
 WaveformSmoke.Run(Check);
 PhysicalWorkspaceSmoke.Run(Check);
