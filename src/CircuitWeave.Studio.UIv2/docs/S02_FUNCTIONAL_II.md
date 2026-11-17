@@ -173,3 +173,10 @@ ran. Build cause: **Unknown / blocked by unavailable step diagnostics**.
 Portable smoke: **NotRun / not evidenced**. Windows GUI: **NotRun**.
 External process instrumentation: **NotRun**. Re-run with a provisioned runner
 and attach actual steps/logs; do not label this a compiler error without one.
+
+- Following functional negative-test commits, latest observed head
+  `f3f03caa6a2676062a7c63ec322eea35cbf8eaad` also has
+  [UIv2 Windows build and smoke run 44145027628](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44145027628)
+  and [External tools no-EDA run 44145027407](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44145027407)
+  at job-level **failure**; both have empty API step lists, so no
+  compiler/test failure diagnosis is warranted from these signals alone.
