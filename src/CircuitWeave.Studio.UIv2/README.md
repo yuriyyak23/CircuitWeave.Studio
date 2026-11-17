@@ -50,7 +50,7 @@ Pure .NET smoke tests (no GUI assertions):
   until the dedicated native QA; this does **not** render the full 10k scene.
   Pinned Graphviz approval/launch and qualified cross-stage mapping remain blocked
   follow-ups. See [S03 workspace and QA ledger](docs/S03_WORKSPACE.md).
-- UXV2 P0 first-run overview does not yet persist recent publications or bundle a verified sample. Candidate build telemetry never grants an execution verdict; producer PASS never grants independent evidence. See [overview implementation ledger](docs/implementation/UXV2_P0_OVERVIEW_CAPABILITY_MATRIX.md).
+- UXV2 P0 first-run overview does not yet persist recent publications or bundle a verified sample. Candidate build telemetry never grants an execution verdict; producer PASS never grants independent evidence. The HWIR matrix row requires an exact admitted manifest artifact via the S03 capture guard; a graph-only DTO is insufficient. See [overview implementation ledger](docs/implementation/UXV2_P0_OVERVIEW_CAPABILITY_MATRIX.md) and [integrated PR20 negative tests](docs/implementation/UXV2_BASE_OVERVIEW_FACETS.md).
 - No docking splitter persistence, advanced editor, FST indexing, cross-probe,
   formal execution, physical signoff, installer, or native UIA/Narrator qualification.
 - No native Windows build or UIA tests were executed while creating this scaffold; the PR contains a dedicated Windows build/smoke workflow for follow-up verification.

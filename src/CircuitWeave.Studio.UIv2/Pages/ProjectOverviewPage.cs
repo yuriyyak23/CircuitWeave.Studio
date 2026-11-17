@@ -8,7 +8,7 @@ using static Microsoft.UI.Reactor.Factories;
 namespace CircuitWeave.Studio.UIv2.Pages;
 
 internal sealed record OverviewProps(StudioWorkspaceSession? Session,
-    Action<WorkbenchView> Navigate, Action OpenPublication, bool Stale);
+    Action<WorkbenchView> Navigate, Action OpenPublication, bool Stale, long Revision);
 
 /// <summary>Four independent status axes; only accepted, read-only inputs are surfaced.</summary>
 internal sealed class ProjectOverviewPage : Component<OverviewProps>
@@ -16,7 +16,7 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
     public override Element Render()
     {
         IReadOnlyList<StageOverviewRow> rows = StageOverviewProjector.Build(
-            Props.Session, Props.Stale);
+            Props.Session, Props.Stale, Props.Revision);
 
         Element Row(StageOverviewRow item) => Border(VStack(4,
             HStack(8,

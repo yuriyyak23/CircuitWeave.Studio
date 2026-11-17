@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Graph;
 
 namespace CircuitWeave.Studio.UIv2.Navigation;
 
@@ -25,15 +26,31 @@ public sealed record StageOverviewRow(
 /// </summary>
 public static class StageOverviewProjector
 {
-    public static IReadOnlyList<StageOverviewRow> Build(StudioWorkspaceSession? session, bool stale)
+    public static IReadOnlyList<StageOverviewRow> Build(StudioWorkspaceSession? session, bool stale, long revision = 0)
     {
         return StageCatalog.All.Select(stage =>
         {
             StageAvailability available = StageAvailabilityProjector.For(stage.Id, session);
+            // S03's graph DTO can be present without uniquely admitted HWIR bytes.
+            // The existing graph workspace uses this same SHA/size/unique-ID guard.
+            string? hwirRefusal = null;
+            int displayItems = available.Artifacts;
+            if (session is not null && !stale && stage.Id == StageId.Hwir)
+            {
+                var (capture, reason) = HwirGraphCapture.Inspect(session, revision);
+                if (capture is null || session.Graph.Nodes.Count == 0)
+                {
+                    displayItems = 0;
+                    hwirRefusal = reason;
+                }
+            }
+
             OverviewArtifactState artifact = session is null
                 ? OverviewArtifactState.NoProject
                 : stale ? OverviewArtifactState.Stale
                 : stage.Id == StageId.Physical ? OverviewArtifactState.NotAssessed
+                : stage.Id == StageId.Hwir ? (displayItems > 0
+                    ? OverviewArtifactState.Inspected : OverviewArtifactState.Absent)
                 : available.State == StageDataState.AvailableUnqualified
                     ? OverviewArtifactState.Inspected
                     : OverviewArtifactState.Absent;
@@ -46,7 +63,7 @@ public static class StageOverviewProjector
                 OverviewArtifactState.Stale => "Stale capture",
                 OverviewArtifactState.NotAssessed => "Not assessed",
                 OverviewArtifactState.Absent => "Absent",
-                _ => "Present · " + available.Artifacts + " " + (stage.Id switch
+                _ => "Present · " + displayItems + " " + (stage.Id switch
                 {
                     StageId.Sources => "source items",
                     StageId.Hwir => "graph nodes",
@@ -68,10 +85,13 @@ public static class StageOverviewProjector
                         ? "Inspect the published data in this read-only workspace; no proof is implied."
                         : stage.Id == StageId.Physical
                             ? "Inspect target, corner and report prerequisites inside Physical Design."
-                            : MissingInput(stage.Id);
+                            : stage.Id == StageId.Hwir && hwirRefusal is not null
+                                ? "HWIR unavailable: " + hwirRefusal
+                                : MissingInput(stage.Id);
 
             return new StageOverviewRow(stage, artifact, OverviewExecutionState.Unknown,
-                evidence, OverviewToolState.NotInspected, available.Artifacts,
+                evidence, OverviewToolState.NotInspected,
+                artifact == OverviewArtifactState.Inspected ? displayItems : 0,
                 artifactText, action);
         }).ToArray();
     }

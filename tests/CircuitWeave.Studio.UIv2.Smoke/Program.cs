@@ -20,6 +20,7 @@ void Check(bool ok, string name)
 }
 checks += SourceEditorS01Checks.Run();
 checks += SourceStageThreeChecks.Run();
+checks += OverviewCapabilitiesSmoke.Run();
 Check(StageCatalog.All.Count == 8, "stage count");
 Check(StageCatalog.All.Select(s => s.View).Distinct().Count() == 8, "unique routes");
 Check(StageCatalog.All.Select(s => s.Id).SequenceEqual(Enum.GetValues<StageId>()), "stage order");

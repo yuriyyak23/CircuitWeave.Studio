@@ -20,7 +20,7 @@ internal static class WorkspaceRouter
         SourceEditorUiState sourceEditor, Action<SourceEditorUiState> saveSourceEditor) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
-            ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale)),
+            ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision)),
         WorkbenchView.Sources => Microsoft.UI.Reactor.Factories.Component<
             SourceWorkspacePage, SourcePageProps>(new(session, stale, revision, browse, showSourceDetails, pinnedSource, pinSource,
                 sourceEditor, saveSourceEditor))
