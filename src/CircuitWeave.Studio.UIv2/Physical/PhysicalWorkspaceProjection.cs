@@ -127,7 +127,7 @@ public static class PhysicalWorkspaceProjection
         return new(true, stale, session.Project.ProjectId,
             prerequisiteRows, rows, reports.Length, incomplete,
             stale ? "Stale · physical data suppressed" :
-                "NotSupported · no admitted physical report",
+                "Unsupported · no admitted physical report",
             "Unknown · no physical run receipt admitted",
             reports.Length == 0
                 ? "Unknown · no independent physical evidence observed"
