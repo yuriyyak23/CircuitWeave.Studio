@@ -34,7 +34,7 @@ Pure .NET smoke tests (no GUI assertions):
 
 ## Current limitations (do not misrepresent as implemented)
 
-- Waveforms show bounded **exact observed transitions**, not a mature plotted timing canvas.
+- S06 now has a native **bounded VCD tick waveform canvas** with eight visible/pinned rows, shared ruler, cursor A/B, zoom/pan, and an optional explicit SHA-checked indexed signal page. This is **not** a fully virtualized indexed multi-row viewer, a simulator, or hardware proof. See [S06 implementation status](docs/implementation/S06_WAVEFORM_VERTICAL_SLICE.md).
 - HWIR currently shows a structured bounded table; large graph visualization / native
   Graphviz integration is still planned for this separate UIv2.
 - No docking splitter persistence, advanced editor, FST indexing, cross-probe,
