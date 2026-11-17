@@ -1,6 +1,6 @@
 # S02 · Bindings/IP, CSR и provenance — план переноса и закрытия UX-фазы
 
-**Приоритет:** P1. **Статус:** *Planned / implementation NotRun*. **Baseline:** `master` `f76f2dcace434877a644ec70e42b0e2f682f47cc` (18.11.2026). **Owner:** UIv2 read-only presentation; исключения требуют отдельного владельца. **Нормативная стратегия:** [02-BINDINGS.md](../02-BINDINGS.md), [DATA-AND-TRUST](../DATA-AND-TRUST.md), [ACCEPTANCE](../ACCEPTANCE.md), [External Tools Roadmap](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/docs/roadmap/External_Tools_Refactor_Plan.md).
+**Приоритет:** P1. **Статус:** *Partial / native acceptance NotRun*. **Baseline для нового S02 инкремента:** `master` `9eb44128f424d20407b4cd28d3354aa823e598ab` (18.11.2026). **Owner:** UIv2 read-only presentation; исключения требуют отдельного владельца. **Нормативная стратегия:** [02-BINDINGS.md](../02-BINDINGS.md), [DATA-AND-TRUST](../DATA-AND-TRUST.md), [ACCEPTANCE](../ACCEPTANCE.md), [External Tools Roadmap](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/docs/roadmap/External_Tools_Refactor_Plan.md).
 
 ## 1. Ценность и границы
 
@@ -69,3 +69,55 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+## S02 scoped increment · admitted pair + passive captures (Draft PR, 18.11.2026)
+
+**Scope, not a release completion.** На указанном `master` уже существуют
+`BindingsWorkspacePage`, `BindingArtifactSelection`, `BindingLockComparePanel`,
+`BindingMatrixProjection`, `ObjectInspectorPanel` и `StudioRoot` gating.
+Предложен небольшой UIv2-only draft поверх master; никакого кода old WinUI,
+resolver, ToolBridge, install/profile, runtime parser или schema v0.3 не переносится.
+
+| Reference old internal class | UIv2 source / state / точная обвязка | Результат |
+|---|---|---|
+| `IpBindingExamplePanel` | `BindingsWorkspacePage` / `BindingMatrixProjection` / `ObjectInspectorPanel` | Только loader-accepted authoring bytes; отдельный candidate-import из локального пути **NotAvailable** |
+| `CsrAccessReceiptPanel` | новый `BindingsPassiveCapturePanel`, `SessionPageProps`, `StudioWorkspaceSession.CsrCandidateRunReceipt` | Read-only validated receipt/status/SHA/linked pins, producer-candidate only; отсутствующий либо несовпадающий receipt **NotAvailable/Blocked** |
+| `SystemRdlSourcePanel` / `PeakRdlDumpPanel` | `BindingsPassiveCapturePanel` | **NotAvailable** до importer-admitted typed RDL/dump capture; нет file picker, local reader или проверки compatibility |
+| `FuseSocCorePanel` | `BindingsPassiveCapturePanel` | **NotAvailable** до bounded captured CAPI=2 contract; hooks/dependencies не исполняются |
+| `WorkbenchSidePanels` | existing `StudioRoot` → `WorkspaceRouter` → `BindingsWorkspacePage` → shared `ObjectInspectorPanel` | Same WorkbenchView.Bindings / TabView, no second shell |
+
+**Concretely wired:** existing Stages/Bindings route and view ComboBox
+(`Contract Matrix`, `Compare admitted locks`, `Diagnostic triage`,
+`Passive CSR / IP captures`); existing accepted manifest/lock ComboBox
+passes exact artifact IDs to `StudioRoot.SelectBindingArtifactsAsync` →
+`AcceptedBindingsReader.ReadSelectedAsync` → strict public
+`BindingsWorkspaceReader`; `ChangeBindingArtifacts` cancels pending choice
+and clears matrix/Inspector immediately. No new menu, command, file picker,
+tool profile, DI or ProjectReference.
+
+**Trust contracts:** materialized manifest + lock must each match
+`StudioWorkspaceSession`/project ID, SHA-256, declared byte length and
+reader's observed bytes. The typed lock canonical manifest/toolchain
+digest must match its inspected manifest; another admitted lock with a
+different canonical scope is **Blocked**, not qualified, even if its own
+SHA/size matches. `BindingRowSelection` now includes the selected lock ID
+and SHA, so a later lock selection cannot keep the previous inspector
+identity. Lock diff still compares separately admitted A/B sides (not
+hardware equivalence), always Unqualified.
+
+**Targeted TEST-ONLY scenarios (added, execution unconfirmed):**
+1. Wrong canonical manifest/lock pair → `S02_PAIR_SCOPE` / `Blocked`.
+2. Changed accepted lock SHA → previous `BindingRowSelection.Resolve`
+   returns null; picker callback clears Inspector and cancels in-flight read.
+
+**CI/native acceptance:** no local Windows/.NET 11 available. New smoke
+assertions are *source present, execution NotRun until actual Actions logs*.
+Native WinUI keyboard, UIA/Narrator, High Contrast, DPI 100–200%,
+1366×768/1440×900 and zero unsolicited-process capture remain deferred
+acceptance gates, not draft-creation prerequisites.
+
+**Remaining owner gates:** hwbindings v0.3/lock v0.2 reader/resolver and
+exact source↔HWIR/IP relations; independent IP qualification and producer
+license/ports/protocol/clock/reset diagnostics; admitted SystemRDL,
+PeakRDL and FuseSoC capture contracts; durable handle-bound immutable read
+under hostile concurrent replacement; real Windows native acceptance.
