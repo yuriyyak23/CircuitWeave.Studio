@@ -48,7 +48,9 @@ public static class PassiveToolProfile
         }).ToArray();
         return new(settings, state, settings.Problem is null
             ? "TOOL_PROFILE_CONFIGURED_NOT_APPROVED" : "TOOL_PROFILE_BLOCKED", pins,
-            ExternalToolSetupGuidance.BuildMessage(AppContext.BaseDirectory, settings));
+            settings.NeedsSetup
+                ? ExternalToolSetupGuidance.BuildMessage(AppContext.BaseDirectory, settings)
+                : "Configured pins are only local observations; explicit SHA inspection and separate host approval are required.");
     }
 
     public static ToolProfileSnapshot MarkStale(ToolProfileSnapshot current) =>
