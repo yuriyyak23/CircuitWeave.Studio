@@ -19,7 +19,8 @@ namespace CircuitWeave.Studio.UIv2.Views;
 
 internal sealed record RtlUiState(
     RtlDocumentIdentity? Document, string Query = "", string GoTo = "",
-    int Page = 0, int SelectedLine = 0, string Mode = "Code",
+    int Page = 0, int SelectedLine = 0, int SelectedColumn = 1,
+    string Mode = "Code",
     string Notice = "", int SearchIndex = -1,
     RtlDocumentIdentity? CompareDocument = null, int DiffPage = 0,
     string? NetlistId = null, string? ModuleId = null, string? CellId = null,
@@ -35,10 +36,15 @@ internal sealed record RtlUiState(
 internal sealed record RtlBitInspection(
     RtlNetlistLoaded Source, string ModuleId, int BitId, RtlNetBitDetail Detail);
 
+internal sealed record RtlIndexedSearchCapture(
+    RtlIndexedTextCapture Source, string Query, RtlIndexedSearchResult Result);
+
 internal sealed class RtlWorkspacePage : Component<RtlPageProps>
 {
     private CancellationTokenSource? _netlistRequest;
     private CancellationTokenSource? _bitRequest;
+    private CancellationTokenSource? _textIndexRequest;
+    private CancellationTokenSource? _textSearchRequest;
 
     public override Element Render()
     {
@@ -48,6 +54,11 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         (bool netlistBusy, Action<bool>? setNetlistBusy) = UseState(false);
         (RtlBitInspection? bitInspection, Action<RtlBitInspection?>? setBitInspection) =
             UseState<RtlBitInspection?>(null);
+        (RtlIndexedTextCapture? indexed, Action<RtlIndexedTextCapture?>? setIndexed) =
+            UseState<RtlIndexedTextCapture?>(null);
+        (RtlIndexedSearchCapture? searched, Action<RtlIndexedSearchCapture?>? setSearched) =
+            UseState<RtlIndexedSearchCapture?>(null);
+        (bool searchBusy, Action<bool>? setSearchBusy) = UseState(false);
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         StudioWorkspaceSession? session = Props.Session;
         long revision = Props.Revision;
@@ -79,10 +90,75 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         RtlTextProjection? code = UseMemo(
             () => selected?.CanDisplay == true ? RtlTextProjection.Create(selected.Text) : null,
             selected?.Identity, selected?.Text);
-        int page = Math.Clamp(state.Page, 0, (code?.Pages ?? 1) - 1);
-        IReadOnlyList<RtlTextHit> hits = UseMemo(() => code?.Search(state.Query) ?? [],
-            code, state.Query);
-        IReadOnlyList<RtlTextMarker> markers = UseMemo(() => code?.TextMarkers() ?? [], code);
+        // The first, bounded prefix is available immediately. Build the index
+        // over the admitted full preview off-dispatcher. Never re-open an RTL path.
+        UseEffect(() =>
+        {
+            _textIndexRequest?.Cancel();
+            _textSearchRequest?.Cancel();
+            setIndexed(null);
+            setSearched(null);
+            setSearchBusy(false);
+            if (session is null || selected?.CanDisplay != true || Props.Stale)
+                return () =>
+                {
+                    _textIndexRequest?.Cancel();
+                    _textSearchRequest?.Cancel();
+                };
+            RtlArtifactDocument document = selected;
+            var request = new CancellationTokenSource();
+            _textIndexRequest = request;
+            async Task BuildIndexAsync()
+            {
+                try
+                {
+                    RtlIndexedTextProjection projection = await Task.Run(
+                        () => RtlIndexedTextProjection.Build(document, request.Token),
+                        request.Token);
+                    if (!request.IsCancellationRequested &&
+                        ReferenceEquals(_textIndexRequest, request) &&
+                        ReferenceEquals(Props.Session, session) &&
+                        Props.Revision == revision && !Props.Stale)
+                        setIndexed(new RtlIndexedTextCapture(
+                            session, revision, document.Identity, projection));
+                }
+                catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+                catch (InvalidDataException)
+                {
+                    // The original 65k prefix remains a safe, explicitly partial fallback.
+                }
+                finally
+                {
+                    if (ReferenceEquals(_textIndexRequest, request))
+                        _textIndexRequest = null;
+                    request.Dispose();
+                }
+            }
+            _ = BuildIndexAsync();
+            return () =>
+            {
+                request.Cancel();
+                _textSearchRequest?.Cancel();
+            };
+        }, session, revision, selected?.Identity, selected?.Text, Props.Stale);
+
+        RtlIndexedTextCapture? full = indexed is not null &&
+            indexed.IsCurrent(session, revision, selected?.Identity, Props.Stale)
+                ? indexed : null;
+        int page = Math.Clamp(state.Page, 0, (full?.Index.Pages ?? code?.Pages ?? 1) - 1);
+        int lineCount = full?.Index.LineCount ?? code?.Lines.Count ?? 0;
+        bool textPartial = full?.Index.Partial ?? code?.Partial ?? false;
+        RtlIndexedTextPage? window = full?.Index.Page(page, state.SelectedLine, state.SelectedColumn);
+        RtlIndexedSearchCapture? fullSearch = searched is not null &&
+            full is not null && ReferenceEquals(searched.Source, full) &&
+            string.Equals(searched.Query, state.Query, StringComparison.Ordinal)
+                ? searched : null;
+        IReadOnlyList<RtlTextHit> prefixHits = UseMemo(
+            () => code?.Search(state.Query) ?? [], code, state.Query);
+        IReadOnlyList<RtlTextHit> hits = fullSearch?.Result.Hits ?? prefixHits;
+        IReadOnlyList<RtlTextMarker> prefixMarkers = UseMemo(
+            () => code?.TextMarkers() ?? [], code);
+        IReadOnlyList<RtlTextMarker> markers = full?.Index.Markers ?? prefixMarkers;
         RtlArtifactDocument? comparison = documents.FirstOrDefault(
             d => d.Identity == state.CompareDocument && d.CanDisplay && d.Identity != selected?.Identity);
         comparison ??= documents.FirstOrDefault(
