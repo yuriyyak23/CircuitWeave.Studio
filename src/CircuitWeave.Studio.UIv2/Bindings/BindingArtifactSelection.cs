@@ -27,7 +27,9 @@ public static class BindingArtifactSelection
             return ([], [], "S02_CHOICE_LIMIT: more than 16 accepted manifests or locks; narrow the publication.");
         if (manifests.Length == 0)
             return ([], locks, "S02_CHOICE_NO_MANIFEST: no accepted hardwareBindings artifact.");
-        if (session.Project.Artifacts is null ||
+        if (manifests.Concat(locks).Select(x => x.Artifact.Id)
+                .Distinct(StringComparer.Ordinal).Count() != manifests.Length + locks.Length ||
+            session.Project.Artifacts is null ||
             session.Project.Artifacts.Select(a => a.Id).Distinct(StringComparer.Ordinal).Count() !=
                 session.Project.Artifacts.Count)
             return ([], [], "S02_CHOICE_DUPLICATE: ambiguous published artifact identity.");
