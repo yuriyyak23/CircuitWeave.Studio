@@ -43,9 +43,21 @@ internal static class RetireObservationSmoke
                 new RetireQuery(), stop.Token);
         }
         catch (OperationCanceledException) { cancelled = true; }
+        StudioWorkspaceSession workspace = new("/test-only/studio.project.json",
+            new StudioProjectManifest("test-only/v1", "p", "TEST ONLY", []),
+            graph, [], null, null, null, null, []);
+        StudioWorkspaceSession other = workspace with { ProjectPath = "/test-only/other.json" };
         check(cancelled &&
+            RetireObservationProjection.CanCommit(
+                new(workspace, 5), new(workspace, 5), cancelled: false, stale: false) &&
             !RetireObservationProjection.CanCommit(
-                new(null, 5), new(null, 6), cancelled: true, stale: true),
+                new(workspace, 5), new(workspace, 5), cancelled: true, stale: false) &&
+            !RetireObservationProjection.CanCommit(
+                new(workspace, 5), new(workspace, 5), cancelled: false, stale: true) &&
+            !RetireObservationProjection.CanCommit(
+                new(workspace, 5), new(workspace, 6), cancelled: false, stale: false) &&
+            !RetireObservationProjection.CanCommit(
+                new(workspace, 5), new(other, 5), cancelled: false, stale: false),
             "S06 cancelled/stale retire callback cannot replace a newer snapshot");
         // Existing WaveformSmoke.Run already asserts cancelled VCD viewport reads,
         // mutated VCD SHA rejection, and cancelled signal browsing.
