@@ -75,3 +75,12 @@ Additional fail-closed review made these corrections before PR:
 - SourceWorkspaceIndex.FindUniqueByKey provides a bounded O(1) exact identity map over the already capped 25,000 entries; duplicate keys are quarantined and return null, never the first same-named record.
 - The native file-tab admission state is memoized by accepted session + revision + length-prefixed file key and exact selected entry anchor; editing a file-local search query does not re-scan 25k source symbols just to revalidate four unchanged tabs.
 - New test-only negatives reject forged assembly/full member/raw file SHA, ambiguous duplicate exact key, incorrect accepted revision and source inventory removal. Real WinUI p95 and 25k-symbol UX remain NotRun; these changes are algorithmic limits, not a measured performance result.
+
+
+## Observed Draft PR #34 GitHub Actions (initial head, 17 November 2026)
+
+Initial Draft head d7d0672c57c52dbf252dfb2e463efc5d7c3c5f35:
+- UIv2 Windows build and smoke: https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44159989119 — GitHub reports conclusion **failure**.
+- External tools no-EDA validation: https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44159989185 — GitHub reports conclusion **failure**.
+
+Jobs 134310891070 and 134310892935 returned **no recorded steps**; attempts to download decoded job logs yielded HTTP **404 BlobNotFound**. Consequently the specific compiler/test failure is **Unknown**. Do not interpret the workflow conclusion as a verified compiler error, a passed smoke test, or any Windows GUI evidence. The Windows QA, pinned .NET 11 test execution and genuine accepted producer fixture remain **NotRun as inspectable evidence** in this environment. Subsequent branch pushes require independent CI inspection.
