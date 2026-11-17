@@ -55,7 +55,11 @@ no implicit joins, no fallback to the first lock, and no v0.3 parser.
    *same shared Inspector* with exact project, revision, manifest artifact ID
    and full SHA pins. The matrix does **not** acquire an independent
    resolver/evidence authority.
-5. **Compare admitted locks** remains separate: two explicitly chosen A/B
+5. While the explicit read is in progress, **Cancel read** invalidates the
+   request epoch, clears the old matrix and Inspector binding, and displays
+   `S02_CHOICE_CANCELED`. A late completion cannot repaint the canceled
+   selection. The cancel control is disabled when idle.
+6. **Compare admitted locks** remains separate: two explicitly chosen A/B
    sides are compared within the accepted project, without interpreting
    similar names or equal hashes as semantic equivalence. Changing A/B
    selection during a read cancels and clears stale busy state.
@@ -121,3 +125,14 @@ error from a job-level Github Actions `failure` with no steps/logs.
 
 **No changes to CircuitWeave/Core, external tool execution, legacy WinUI,
 or S01/S03–S08 feature implementations.**
+
+## Observed GitHub Actions limitation (initial PR head)
+
+At initial PR head `0fee8d684f9bcdf77a990137551f885fe7db5155`,
+[External tools no-EDA validation #44159412156](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44159412156)
+and [UIv2 Windows build and smoke #44159412108](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44159412108)
+both reported job-level **failure**. Job steps returned `[]`; job log
+downloads returned **404 BlobNotFound**. No compiler diagnostic, smoke
+result, runner process trace or executed test step is evidenced by
+these endpoints; the root cause is **Unknown**. New head CI results must
+be checked independently after final commits.
