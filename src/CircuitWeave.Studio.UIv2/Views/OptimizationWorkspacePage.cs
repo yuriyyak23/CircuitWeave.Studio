@@ -14,7 +14,8 @@ namespace CircuitWeave.Studio.UIv2.Views;
 
 internal sealed record OptimizationPrepared(
     StudioWorkspaceSession Session, long Revision,
-    IReadOnlyList<OptimizationPreviewDocument> Documents, string? Error = null);
+    IReadOnlyList<OptimizationPreviewDocument> Documents, string? Error = null,
+    int TotalMlirArtifacts = 0);
 
 internal sealed record OptimizationSearchBatch(
     StudioWorkspaceSession Session, long Revision, OptimizationViewerKey? SelectedKey,
@@ -69,7 +70,9 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                 p.ArtifactId, p.AbsolutePath, p.Sha256,
                                 p.Size, p.HasDeclaredDigest, p.Text, p.UnavailableReason)),
                             cancellation.Token);
-                        result = new(session, revision, captures);
+                        result = new(session, revision, captures,
+                            TotalMlirArtifacts: session.Artifacts.Count(a =>
+                                a.Artifact.Kind == StudioArtifactKind.Mlir));
                     }
                     catch (OperationCanceledException) { return; }
                     catch (Exception ex)
@@ -319,7 +322,11 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                 rows: [GridSize.Star()],
                 Border(ScrollView(VStack(5,
                     TextBlock("Accepted MLIR artifacts").Bold().Padding(5),
-                    TextBlock(documents.Count + " inspected artifacts · at most 8 decoded")
+                    TextBlock(documents.Count + " / " + prepared.TotalMlirArtifacts +
+                        " MLIR entries" +
+                        (prepared.TotalMlirArtifacts > documents.Count
+                            ? " · first " + OptimizationPreviewProjector.MaxArtifacts + " only"
+                            : "") + " · at most 8 decoded")
                         .FontSize(11).Opacity(0.75),
                     HStack(3,
                         Button("◀", () => setState(stored with {
