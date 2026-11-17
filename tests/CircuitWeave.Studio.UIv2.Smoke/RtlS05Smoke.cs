@@ -178,6 +178,148 @@ internal static class RtlS05Smoke
             Check(loaded.IsCurrent(withNetlist, 2, false) && loaded.Snapshot.TopModule == "top" &&
                   loaded.Snapshot.Modules.Single().Ports.Count == 2,
                   "positive bounded read-only netlist observation; no tools");
+            var bitIndex = loaded.Connectivity?.Find(loaded.Snapshot.Modules.Single().Id);
+            Check(bitIndex is not null && bitIndex.BitCount == 1 &&
+                  bitIndex.Pages == 1 && bitIndex.Page(0).Count == 1,
+                  "Yosys numeric bit index derived from exact accepted module");
+            Check(bitIndex!.TryFind("2", out var row) && row is not null &&
+                  row.Id == 2 && row.PortReferences == 2 &&
+                  row.PinReferences == 0 && row.AliasReferences == 1,
+                  "exact module-local numeric bit reference counts");
+            Check(!bitIndex.TryFind("3", out _) && !bitIndex.TryFind("-2", out _) &&
+                  !bitIndex.TryFind("2 ", out _) && !bitIndex.TryFind("0", out _),
+                  "invalid/absent/ambiguous bit text must not navigate");
+            Check(bitIndex.PageOf(2) == 0 && bitIndex.PageOf(3) == -1,
+                  "exact bit lookup resolves its bounded page");
+            var detail = bitIndex.Inspect(2);
+            Check(detail.EndpointCount == 2 && detail.Endpoints.Count == 2 &&
+                  detail.AliasCount == 1 && detail.Aliases.Count == 1 &&
+                  detail.Aliases[0].Contains("alias", StringComparison.Ordinal),
+                  "actual module port/net alias endpoints are visible without running Yosys");
+            try
+            {
+                _ = bitIndex.Inspect(3);
+                Check(false, "nonexistent bit inspection must refuse");
+            }
+            catch (InvalidDataException) { checks++; }
+            using (var cancelledBit = new CancellationTokenSource())
+            {
+                cancelledBit.Cancel();
+                try
+                {
+                    _ = bitIndex.Inspect(2, cancelledBit.Token);
+                    Check(false, "cancelled bit lookup must refuse");
+                }
+                catch (OperationCanceledException) { checks++; }
+            }
+
+            var admittedModule = loaded.Snapshot.Modules.Single();
+            var renamedModule = admittedModule with { Id = "module:other",
+                Name = "other", IsTop = false };
+            var separateModuleIndex = RtlNetlistConnectivityIndex.Build(
+                loaded.Snapshot with { Modules = [admittedModule, renamedModule] });
+            Check(separateModuleIndex.ModuleCount == 2 &&
+                  separateModuleIndex.Find(admittedModule.Id)?.TryFind(2, out _) == true &&
+                  separateModuleIndex.Find(renamedModule.Id)?.TryFind(2, out _) == true &&
+                  separateModuleIndex.Find("module:unknown") is null,
+                  "same numeric bit ID remains separate in two exact module scopes");
+            try
+            {
+                _ = RtlNetlistConnectivityIndex.Build(
+                    loaded.Snapshot with { Modules = [admittedModule, admittedModule] });
+                Check(false, "duplicate module identities must refuse");
+            }
+            catch (InvalidDataException) { checks++; }
+            var pagedNets = Enumerable.Range(2, 100)
+                .Select(id => new CircuitWeave.Studio.Schematic.SchematicNet(
+                    "net:" + id, false,
+                    new CircuitWeave.Studio.Schematic.SchematicVector(
+                        "net" + id, 0, false, false,
+                        [new CircuitWeave.Studio.Schematic.SchematicBit("bit:" + id, id, null)])))
+                .ToArray();
+            var pagedModule = admittedModule with { Ports = [], Cells = [], Nets = pagedNets };
+            var pagedIndex = RtlModuleBitIndex.Build(pagedModule);
+            Check(pagedIndex.BitCount == 100 && pagedIndex.Pages == 4 &&
+                  pagedIndex.Page(0).Count == 32 &&
+                  pagedIndex.Page(3).Count == 4 &&
+                  pagedIndex.PageOf(101) == 3 && pagedIndex.PageOf(1000) == -1,
+                  "100 numeric bit entries paginate without missing or invented rows");
+            using (var preCancelled = new CancellationTokenSource())
+            {
+                preCancelled.Cancel();
+                try
+                {
+                    _ = RtlModuleBitIndex.Build(pagedModule, preCancelled.Token);
+                    Check(false, "cancelled bit index build must stop");
+                }
+                catch (OperationCanceledException) { checks++; }
+            }
+            var emptyNumericModule = admittedModule with
+            {
+                Ports = [], Nets = [], Cells = []
+            };
+            Check(RtlModuleBitIndex.Build(emptyNumericModule).BitCount == 0,
+                  "no numeric bits, no fabricated connections");
+
+            // Direct test-only DTO: Yosys constants are distinct from numeric rails.
+            var constantModule = admittedModule with
+            {
+                Ports = [
+                    new CircuitWeave.Studio.Schematic.SchematicPort("const-p",
+                        CircuitWeave.Studio.Schematic.SchematicDirection.Input,
+                        new CircuitWeave.Studio.Schematic.SchematicVector(
+                            "const", 0, false, false, [
+                                new CircuitWeave.Studio.Schematic.SchematicBit("const-zero", null, "0"),
+                                new CircuitWeave.Studio.Schematic.SchematicBit("num", 2, null)]))
+                ],
+                Nets = [], Cells = []
+            };
+            Check(RtlModuleBitIndex.Build(constantModule).BitCount == 1,
+                  "constant 0 is not indexed as an invented Yosys net");
+            var cellModule = admittedModule with
+            {
+                Cells = [new CircuitWeave.Studio.Schematic.SchematicCell(
+                    "cell:0", "u0", "$pos", null,
+                    [new CircuitWeave.Studio.Schematic.SchematicPin(
+                        "cell:0/pin:A", "A",
+                        CircuitWeave.Studio.Schematic.SchematicDirection.Input,
+                        [new CircuitWeave.Studio.Schematic.SchematicBit("net-bit-2", 2, null)])],
+                    new Dictionary<string, long>(), false)]
+            };
+            var cellIndex = RtlModuleBitIndex.Build(cellModule);
+            Check(cellIndex.TryFind(2, out var pinRow) && pinRow is not null &&
+                  pinRow.PortReferences == 2 && pinRow.PinReferences == 1 &&
+                  pinRow.AliasReferences == 1,
+                  "cell pin and port refs retain separate observed counts");
+            Check(cellIndex.Inspect(2).Endpoints.Any(x =>
+                  x.Contains("u0", StringComparison.Ordinal)),
+                  "cell pin endpoint is visible from the existing schematic consumer");
+            var manyAliases = Enumerable.Range(0, 25)
+                .Select(i => new CircuitWeave.Studio.Schematic.SchematicNet(
+                    "net:" + i, false,
+                    new CircuitWeave.Studio.Schematic.SchematicVector(
+                        "alias" + i, 0, false, false,
+                        [new CircuitWeave.Studio.Schematic.SchematicBit("shared", 2, null)])))
+                .ToArray();
+            var aliasModule = admittedModule with { Nets = manyAliases };
+            var aliasDetail = RtlModuleBitIndex.Build(aliasModule).Inspect(2);
+            Check(aliasDetail.AliasCount == 25 &&
+                  aliasDetail.Aliases.Count == 20 &&
+                  aliasDetail.AliasPreviewPartial,
+                  "bounded alias preview retains exact total and never invents connectivity");
+            var manyPorts = Enumerable.Range(0, 45).Select(i =>
+                new CircuitWeave.Studio.Schematic.SchematicPort(
+                    "port:" + i, CircuitWeave.Studio.Schematic.SchematicDirection.Input,
+                    new CircuitWeave.Studio.Schematic.SchematicVector(
+                        "pin" + i, 0, false, false, [
+                            new CircuitWeave.Studio.Schematic.SchematicBit("shared-bit", 2, null)])))
+                .ToArray();
+            var denseModule = admittedModule with { Ports = manyPorts, Cells = [], Nets = [] };
+            var denseIndex = RtlModuleBitIndex.Build(denseModule);
+            Check(denseIndex.Inspect(2).EndpointCount == 45 &&
+                  denseIndex.Inspect(2).Endpoints.Count == 40 &&
+                  denseIndex.Inspect(2).EndpointPreviewPartial,
+                  "truncated endpoint preview retains exact full count");
             Check(!loaded.IsCurrent(withNetlist, 3, false) &&
                   !loaded.IsCurrent(withNetlist, 2, true) &&
                   !loaded.IsCurrent(session, 2, false),

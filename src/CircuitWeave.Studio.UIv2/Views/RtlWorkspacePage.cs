@@ -24,6 +24,7 @@ internal sealed record RtlUiState(
     RtlDocumentIdentity? CompareDocument = null, int DiffPage = 0,
     string? NetlistId = null, string? ModuleId = null, string? CellId = null,
     int NetlistPage = 0, int ProblemsPage = 0,
+    int? SelectedNetBit = null, string BitInput = "", int BitPage = 0,
     bool InspectorOpen = false, bool ProblemsOpen = false);
 
 /// <summary>
@@ -31,9 +32,13 @@ internal sealed record RtlUiState(
 /// All expensive I/O and JSON inspection are explicitly initiated, asynchronous
 /// and epoch-guarded. No new parser, tool runner, verifier or artifact importer.
 /// </summary>
+internal sealed record RtlBitInspection(
+    RtlNetlistLoaded Source, string ModuleId, int BitId, RtlNetBitDetail Detail);
+
 internal sealed class RtlWorkspacePage : Component<RtlPageProps>
 {
     private CancellationTokenSource? _netlistRequest;
+    private CancellationTokenSource? _bitRequest;
 
     public override Element Render()
     {
@@ -41,6 +46,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         (RtlNetlistLoaded? loaded, Action<RtlNetlistLoaded?>? setLoaded) = UseState<RtlNetlistLoaded?>(null);
         (string? netlistError, Action<string?>? setNetlistError) = UseState<string?>(null);
         (bool netlistBusy, Action<bool>? setNetlistBusy) = UseState(false);
+        (RtlBitInspection? bitInspection, Action<RtlBitInspection?>? setBitInspection) =
+            UseState<RtlBitInspection?>(null);
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         StudioWorkspaceSession? session = Props.Session;
         long revision = Props.Revision;
@@ -53,10 +60,16 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         UseEffect(() =>
         {
             _netlistRequest?.Cancel();
+            _bitRequest?.Cancel();
+            setBitInspection(null);
             setLoaded(null);
             setNetlistError(null);
             setNetlistBusy(false);
-            return () => _netlistRequest?.Cancel();
+            return () =>
+            {
+                _netlistRequest?.Cancel();
+                _bitRequest?.Cancel();
+            };
         }, session, revision);
 
         RtlArtifactDocument? selected = documents.FirstOrDefault(
@@ -87,6 +100,12 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         SchematicModule? module = schematic?.Modules.FirstOrDefault(x => x.Id == state.ModuleId) ??
             schematic?.Modules.FirstOrDefault(x => x.Name == schematic.TopModule);
         SchematicCell? cell = module?.Cells.FirstOrDefault(x => x.Id == state.CellId);
+        RtlModuleBitIndex? bitIndex = exactNetlist?.Connectivity?.Find(module?.Id);
+        int bitPage = Math.Clamp(state.BitPage, 0, (bitIndex?.Pages ?? 1) - 1);
+        RtlBitInspection? selectedBit = bitInspection is not null &&
+            ReferenceEquals(bitInspection.Source, exactNetlist) &&
+            bitInspection.ModuleId == module?.Id &&
+            bitInspection.BitId == state.SelectedNetBit ? bitInspection : null;
         int netlistPage = Math.Clamp(state.NetlistPage, 0,
             Math.Max(0, ((module?.Cells.Count ?? 0) - 1) / 30));
 
@@ -149,6 +168,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             CancellationTokenSource request = new CancellationTokenSource();
             _netlistRequest = request;
             setNetlistBusy(true);
+            _bitRequest?.Cancel();
+            setBitInspection(null);
             setNetlistError(null);
             setLoaded(null);
             try
@@ -166,6 +187,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                     {
                         Mode = "Netlist", NetlistId = candidate.Identity.ArtifactId,
                         ModuleId = null, CellId = null, NetlistPage = 0,
+                        SelectedNetBit = null, BitInput = "", BitPage = 0,
                         Notice = "Digest-bound Yosys topology; candidate only."
                     });
                 }
@@ -186,6 +208,53 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                     _netlistRequest = null;
                     setNetlistBusy(false);
                 }
+                request.Dispose();
+            }
+        }
+
+        async Task InspectBitAsync(int bitId)
+        {
+            if (exactNetlist is null || module is null || bitIndex is null || Props.Stale ||
+                !bitIndex.TryFind(bitId, out _))
+            {
+                setBitInspection(null);
+                setState(state with
+                {
+                    SelectedNetBit = null,
+                    Notice = "Blocked: bit ID is absent in this exact netlist module."
+                });
+                return;
+            }
+            _bitRequest?.Cancel();
+            var request = new CancellationTokenSource();
+            _bitRequest = request;
+            setBitInspection(null);
+            setState(state with
+            {
+                SelectedNetBit = bitId, BitInput = bitId.ToString(),
+                BitPage = bitIndex.PageOf(bitId),
+                Notice = "Inspecting module-local bit #" + bitId
+            });
+            try
+            {
+                RtlNetBitDetail detail = await Task.Run(
+                    () => bitIndex.Inspect(bitId, request.Token), request.Token);
+                if (!request.IsCancellationRequested && ReferenceEquals(_bitRequest, request) &&
+                    ReferenceEquals(Props.Session, session) && Props.Revision == revision &&
+                    !Props.Stale && exactNetlist.IsCurrent(Props.Session, Props.Revision, Props.Stale))
+                    setBitInspection(new RtlBitInspection(exactNetlist, module.Id, bitId, detail));
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is InvalidDataException or ArgumentException)
+            {
+                if (!request.IsCancellationRequested && ReferenceEquals(_bitRequest, request))
+                    setState(state with { SelectedNetBit = null,
+                        Notice = "Blocked: " + UiSafetyPolicy.Preview(ex.Message, 100) });
+            }
+            finally
+            {
+                if (ReferenceEquals(_bitRequest, request))
+                    _bitRequest = null;
                 request.Dispose();
             }
         }
@@ -264,17 +333,24 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             if (module is null)
                 return WorkspaceChrome.Empty("Netlist Blocked", "No admissible module in parsed snapshot.");
             SchematicCell[] cells = module.Cells.Skip(netlistPage * 30).Take(30).ToArray();
-            return Grid(columns: [GridSize.Px(210), GridSize.Star()],
+            IReadOnlyList<RtlNetBitRow> shownBits = bitIndex?.Page(bitPage) ?? [];
+            return Grid(columns: [GridSize.Px(172), GridSize.Star(), GridSize.Px(275)],
                 rows: [GridSize.Star()],
                 Border(ScrollView(VStack(6,
                     TextBlock("MODULE HIERARCHY · structural").Bold(),
                     ForEach(schematic.Modules, m =>
                         Button((m.IsTop ? "TOP · " : "") +
                             UiSafetyPolicy.Preview(m.Name, 48),
-                            () => setState(state with
+                            () =>
                             {
-                                ModuleId = m.Id, CellId = null, NetlistPage = 0
-                            })).WithKey(m.Id)),
+                                _bitRequest?.Cancel();
+                                setBitInspection(null);
+                                setState(state with
+                                {
+                                    ModuleId = m.Id, CellId = null, NetlistPage = 0,
+                                    SelectedNetBit = null, BitInput = "", BitPage = 0
+                                });
+                            }).WithKey(m.Id)),
                     TextBlock("No RTL↔netlist source association is asserted.").FontSize(11)
                 ).Padding(8))).Background(Theme.CardBackground).Grid(row: 0, column: 0),
                 Border(ScrollView(VStack(8,
@@ -317,7 +393,97 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                             .FontSize(12).WithKey(n.Id)),
                     module.Nets.Count > 48
                         ? TextBlock("Further net labels not shown; no completeness claim.") : Empty()
-                ).Padding(10))).Background(Theme.CardBackground).Grid(row: 0, column: 1)
+                ).Padding(10))).Background(Theme.CardBackground).Grid(row: 0, column: 1),
+                Border(ScrollView(VStack(7,
+                    TextBlock("BIT CONNECTIVITY").Bold().FontSize(12),
+                    TextBlock("Numeric IDs scoped to module " +
+                        UiSafetyPolicy.Preview(module.Name, 36)).FontSize(11),
+                    HStack(5,
+                        TextBox(state.BitInput, value => setState(state with
+                        {
+                            BitInput = value.Length > 10 ? value[..10] : value
+                        }), placeholderText: "Bit #").Width(90)
+                            .AutomationName("Exact Yosys module-local numeric bit ID"),
+                        Button("Locate", () =>
+                        {
+                            if (bitIndex is not null &&
+                                bitIndex.TryFind(state.BitInput, out RtlNetBitRow? found) &&
+                                found is not null)
+                                _ = InspectBitAsync(found.Id);
+                            else
+                            {
+                                _bitRequest?.Cancel();
+                                setBitInspection(null);
+                                setState(state with
+                                {
+                                    SelectedNetBit = null,
+                                    Notice = "Unmapped numeric bit in selected Yosys module."
+                                });
+                            }
+                        }).IsEnabled(bitIndex is not null &&
+                            state.BitInput.Length is > 0 and <= 10)
+                            .AutomationName("Inspect exact numeric bit in selected module")
+                    ),
+                    TextBlock(bitIndex is null
+                        ? "No admitted numeric bit index."
+                        : bitIndex.BitCount + " numeric bits · " + bitIndex.Pages +
+                            " bounded pages · constants excluded")
+                        .FontSize(11).Opacity(0.75),
+                    ForEach(shownBits, b =>
+                        Button("#" + b.Id + "  ·  " + b.Endpoints +
+                            " endpoints  ·  " + b.AliasReferences + " aliases",
+                            () => { _ = InspectBitAsync(b.Id); })
+                            .AutomationName("Inspect module-local Yosys bit " + b.Id)
+                            .WithKey("bit:" + b.Id)),
+                    HStack(5,
+                        Button("◀ Bits", () => setState(state with
+                            { BitPage = bitPage - 1 })).IsEnabled(bitIndex is not null &&
+                                bitPage > 0),
+                        TextBlock((bitPage + 1) + "/" + (bitIndex?.Pages ?? 1))
+                            .FontSize(11),
+                        Button("Bits ▶", () => setState(state with
+                            { BitPage = bitPage + 1 })).IsEnabled(bitIndex is not null &&
+                                bitPage + 1 < bitIndex.Pages)
+                    ),
+                    selectedBit is null
+                        ? TextBlock(state.SelectedNetBit is null
+                            ? "Select a numbered bit to inspect exact endpoints."
+                            : "Checking selected bit connectivity…")
+                            .FontSize(11).Opacity(0.75)
+                        : VStack(5,
+                            TextBlock("BIT #" + selectedBit.BitId + " · " +
+                                selectedBit.Detail.Bit.Endpoints + " endpoints")
+                                .Bold().FontSize(13),
+                            TextBlock(selectedBit.Detail.Bit.PortReferences + " port references · " +
+                                selectedBit.Detail.Bit.PinReferences + " cell-pin references · " +
+                                selectedBit.Detail.Bit.AliasReferences + " net aliases")
+                                .FontSize(11),
+                            TextBlock("PORT / CELL-PIN ENDPOINTS").Bold().FontSize(10),
+                            selectedBit.Detail.Endpoints.Count == 0
+                                ? TextBlock("No port or cell-pin endpoint for this bit.")
+                                    .FontSize(11) : Empty(),
+                            ForEach(selectedBit.Detail.Endpoints.Select((label, i) => (label, i)),
+                                entry => TextBlock(UiSafetyPolicy.Preview(entry.label, 105))
+                                    .IsTextSelectionEnabled().FontSize(11)
+                                    .WithKey("endpoint:" + entry.i)),
+                            selectedBit.Detail.EndpointPreviewPartial
+                                ? TextBlock("Endpoint preview bounded; more endpoints exist.")
+                                    .FontSize(11) : Empty(),
+                            TextBlock("NET ALIASES").Bold().FontSize(10),
+                            selectedBit.Detail.Aliases.Count == 0
+                                ? TextBlock("No named alias on this numeric bit.").FontSize(11)
+                                : Empty(),
+                            ForEach(selectedBit.Detail.Aliases.Select((label, i) => (label, i)),
+                                entry => TextBlock(UiSafetyPolicy.Preview(entry.label, 105))
+                                    .IsTextSelectionEnabled().FontSize(11)
+                                    .WithKey("alias:" + entry.i)),
+                            selectedBit.Detail.AliasPreviewPartial
+                                ? TextBlock("Alias preview bounded; more aliases exist.")
+                                    .FontSize(11) : Empty(),
+                            TextBlock("Module-local structural observation only; no RTL, HWIR or proof link.")
+                                .FontSize(10).Opacity(0.75)
+                        )
+                ).Padding(8))).Background(Theme.CardBackground).Grid(row: 0, column: 2)
             );
         }
 
@@ -366,6 +532,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                 () =>
                                 {
                                     _netlistRequest?.Cancel();
+                                    _bitRequest?.Cancel();
+                                    setBitInspection(null);
                                     setState(new RtlUiState(d.Identity,
                                         InspectorOpen: state.InspectorOpen,
                                         ProblemsOpen: state.ProblemsOpen));
@@ -402,12 +570,15 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                         () =>
                                         {
                                             _netlistRequest?.Cancel();
+                                            _bitRequest?.Cancel();
+                                            setBitInspection(null);
                                             setLoaded(null);
                                             setNetlistError(null);
                                             setState(state with
                                             {
                                                 NetlistId = item.Identity.ArtifactId,
-                                                ModuleId = null, CellId = null, NetlistPage = 0
+                                                ModuleId = null, CellId = null, NetlistPage = 0,
+                                                SelectedNetBit = null, BitInput = "", BitPage = 0
                                             });
                                         }).WithKey(item.Identity.ArtifactId +
                                             item.Identity.Sha256)))
@@ -430,12 +601,14 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                             Button("Code", () =>
                             {
                                 _netlistRequest?.Cancel();
+                                _bitRequest?.Cancel();
                                 setState(state with { Mode = "Code" });
                             }),
                             Button("Netlist", () => setState(state with { Mode = "Netlist" })),
                             Button("Diff", () =>
                             {
                                 _netlistRequest?.Cancel();
+                                _bitRequest?.Cancel();
                                 setState(state with { Mode = "Diff" });
                             }),
                             state.Mode == "Code"
