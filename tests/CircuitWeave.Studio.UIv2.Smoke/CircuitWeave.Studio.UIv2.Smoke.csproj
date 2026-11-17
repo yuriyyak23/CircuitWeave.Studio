@@ -6,11 +6,16 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
+    <ProjectReference Include="../../src/CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
     <ProjectReference Include="../../src/CircuitWeave.Studio.BindingsExplorer/CircuitWeave.Studio.BindingsExplorer.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceDocumentModel.cs" Link="SourceDocumentModel.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.WinUI/Components/HwirGraphProjection.cs" Link="HwirGraphProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Graph/HwirGraphCapture.cs" Link="HwirGraphCapture.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceWorkspaceIndex.cs" Link="SourceWorkspaceIndex.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlDocumentIdentity.cs" Link="RtlDocumentIdentity.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlWorkspaceProjection.cs" Link="RtlWorkspaceProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageId.cs" Link="StageId.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageCatalog.cs" Link="StageCatalog.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/DocumentWorkspace.cs" Link="DocumentWorkspace.cs" />

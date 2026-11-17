@@ -22,6 +22,9 @@ internal sealed class StudioRoot : Component
     private readonly ReadOnlyProjectGateway _gateway = new();
     private readonly AcceptedBindingsReader _bindingReader = new();
     private readonly ProjectLoadGate _loadGate = new();
+    private StudioWorkspaceSession? _acceptedSelectionSession;
+    private long _acceptedSelectionRevision;
+    private bool _suspendSelection;
 
     public override Element Render()
     {
@@ -42,7 +45,11 @@ internal sealed class StudioRoot : Component
         void Open(WorkbenchView view) => setDocs(docs.Open(view));
         void SelectNode(string id)
         {
-            if (workspace is not null && workspace.Graph.Nodes.Any(n => n.Id == id))
+            // Reject graph callbacks from stale accepted sessions/revisions.
+            if (!_suspendSelection && !stale &&
+                ReferenceEquals(workspace, _acceptedSelectionSession) &&
+                docs.Revision == _acceptedSelectionRevision &&
+                workspace is not null && workspace.Graph.Nodes.Count(n => n.Id == id) == 1)
                 setSelectedNode(id);
         }
 
@@ -70,6 +77,7 @@ internal sealed class StudioRoot : Component
             (int epoch, CancellationToken token) ticket;
             try { ticket = _loadGate.Begin(); }
             catch (ObjectDisposedException) { return; }
+            _suspendSelection = true;
             setBusy(true);
             setMessage("Inspecting publication and validating artifact bytes…");
             try
@@ -89,10 +97,14 @@ internal sealed class StudioRoot : Component
                 BindingMatrixSnapshot projection =
                     await _bindingReader.ReadAsync(accepted, ticket.token);
                 if (!_loadGate.IsCurrent(ticket.epoch, ticket.token)) return;
+                DocumentWorkspace nextDocuments = docs.NewSnapshot();
+                _acceptedSelectionSession = accepted;
+                _acceptedSelectionRevision = nextDocuments.Revision;
+                _suspendSelection = false;
                 setWorkspace(accepted);
                 setBindings(projection);
                 setPath(accepted.ProjectPath);
-                setDocs(docs.NewSnapshot());
+                setDocs(nextDocuments);
                 setSelectedNode(null);
                 setSelectedSource(null);
                 setSelectedBinding(null);
@@ -135,6 +147,7 @@ internal sealed class StudioRoot : Component
         void Cancel()
         {
             _loadGate.Cancel();
+            _suspendSelection = stale;
             setBusy(false);
             setMessage("Load cancelled · previous accepted snapshot retained.");
         }
