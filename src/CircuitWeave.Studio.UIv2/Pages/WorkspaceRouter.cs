@@ -1,5 +1,6 @@
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Navigation;
+using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.UIv2.Views;
 using Microsoft.UI.Reactor.Core;
 
@@ -9,18 +10,21 @@ internal static class WorkspaceRouter
 {
     internal static Element Render(WorkbenchView view, StudioWorkspaceSession? session,
         Action<WorkbenchView> navigate, Action browse, string? selectedNode,
-        Action<string> selectNode, bool stale) => view switch
+        Action<string> selectNode, bool stale, long revision,
+        Action<SourceWorkspaceSelection?> showSourceDetails) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse)),
         WorkbenchView.Sources => Microsoft.UI.Reactor.Factories.Component<
-            SourceWorkspacePage, SessionPageProps>(new(session, stale)),
+            SourceWorkspacePage, SourcePageProps>(new(session, stale, revision, browse, showSourceDetails))
+            .WithKey("s01:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Bindings => Microsoft.UI.Reactor.Factories.Component<
             BindingsWorkspacePage, SessionPageProps>(new(session, stale)),
         WorkbenchView.Hwir => Microsoft.UI.Reactor.Factories.Component<
             HwirWorkspacePage, HwirPageProps>(new(session, stale, selectedNode, selectNode)),
         WorkbenchView.Optimization => Microsoft.UI.Reactor.Factories.Component<
-            OptimizationWorkspacePage, SessionPageProps>(new(session, stale)),
+            OptimizationWorkspacePage, SessionPageProps>(new(session, stale, revision))
+            .WithKey("s04:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Rtl => Microsoft.UI.Reactor.Factories.Component<
             RtlWorkspacePage, SessionPageProps>(new(session, stale)),
         WorkbenchView.Simulation => Microsoft.UI.Reactor.Factories.Component<
