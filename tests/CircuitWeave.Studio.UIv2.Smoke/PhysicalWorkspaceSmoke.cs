@@ -256,6 +256,89 @@ internal static class PhysicalWorkspaceSmoke
                   differentUnits.Reports[1], "wns").Comparable,
             "S08 incompatible units not silently normalized");
 
+        // TEST ONLY: EXT13 OpenROAD area/utilization is not a placement geometry
+        // report and neither case ever supplies real power or signoff.
+        string technology = sha('3'), device = sha('4');
+        PhysicalReportView ReadOther(PhysicalTool tool, string format, string body,
+            string target = "chip-A")
+        {
+            byte[] bytes = Encoding.ASCII.GetBytes(body);
+            string digest = Convert.ToHexString(SHA256.HashData(bytes));
+            var identity = new PhysicalReportIdentity(tool, format, target, snapshot, sdc,
+                "pinned-1", executable, digest, bytes.Length, utc,
+                LibertySha256: tool == PhysicalTool.NextPnr ? null : liberty,
+                TechnologySha256: tool == PhysicalTool.OpenRoad ? technology : null,
+                DeviceSha256: tool == PhysicalTool.NextPnr ? device : null);
+            var host = new PhysicalCurrentTarget(tool, target, snapshot, sdc,
+                "pinned-1", executable, digest, bytes.Length, utc,
+                LibertySha256: tool == PhysicalTool.NextPnr ? null : liberty,
+                TechnologySha256: tool == PhysicalTool.OpenRoad ? technology : null,
+                DeviceSha256: tool == PhysicalTool.NextPnr ? device : null);
+            return PhysicalReportProjection.Read(bytes, identity, host);
+        }
+        var area = ReadOther(PhysicalTool.OpenRoad, "openroad/placement-text/v1",
+            "Design area 340.25 um^2 32% utilization.\n");
+        var areaArt = PhysicalArtifact("area", area);
+        var areaSession = Session(netlist, areaArt);
+        var areaPins = scope with
+        {
+            AcceptedSession = areaSession, ReportArtifactId = "area",
+            RunId = "place-run", TimeUnit = "not-applicable",
+            TimeUnitConfigurationSha256 = null, TechnologySha256 = technology
+        };
+        var areaModel = PhysicalObservationProjection.Build(areaSession, 7, false,
+            [new(area, areaPins)]);
+        check(areaModel.Reports.Count == 1 &&
+              areaModel.Reports[0].Metrics.Count == 2 &&
+              areaModel.Reports[0].Metrics.Any(m =>
+                  m.Name == "design-area" && m.Unit == "um^2" && m.Value == 340.25) &&
+              areaModel.Reports[0].Metrics.All(m => m.Name != "power") &&
+              !areaModel.CanClaimSignoff,
+            "S08 exact OpenROAD area and utilization are unqualified, never power or signoff");
+        check(PhysicalObservationProjection.Build(areaSession, 7, false,
+            [new(area, areaPins with { TechnologySha256 = sha('a') })]).Reports.Count == 0,
+            "S08 incorrect LEF/technology pin blocks area observation");
+
+        var fpga = ReadOther(PhysicalTool.NextPnr, "nextpnr/fpga-text/v1",
+            "TEST ONLY / device resource report has no generic PPA metric.\n",
+            target: "fpga-part-A");
+        var fpgaSession = Session(netlist, PhysicalArtifact("fpga", fpga));
+        var fpgaPins = scope with
+        {
+            AcceptedSession = fpgaSession, ReportArtifactId = "fpga",
+            RunId = "fpga-run", TargetId = "fpga-part-A",
+            Implementation = PhysicalImplementationKind.Fpga,
+            TimeUnit = "not-applicable", TimeUnitConfigurationSha256 = null,
+            LibertySha256 = null, DeviceSha256 = device
+        };
+        var fpgaModel = PhysicalObservationProjection.Build(fpgaSession, 7, false,
+            [new(fpga, fpgaPins)]);
+        check(fpgaModel.Reports.Count == 1 && fpgaModel.Reports[0].Metrics.Count == 0,
+            "S08 nextpnr pinned text stays observation without invented FPGA PPA");
+
+        bool rejectedAmbiguousArea = false;
+        try { ReadOther(PhysicalTool.OpenRoad, "openroad/placement-text/v1",
+            "Design area 1 um^2 10% utilization.\nDesign area 2 um^2 20% utilization.\n"); }
+        catch (InvalidDataException) { rejectedAmbiguousArea = true; }
+        check(rejectedAmbiguousArea,
+            "S08 repeated/partial OpenROAD area summary blocked by narrow reader");
+
+        // Same target and corner but different netlist SHA is not comparable.
+        var secondNetlist = Artifact("net-2", StudioArtifactKind.YosysNetlist,
+            declaredSha: sha('5'), observedSha: sha('5'));
+        var twoNetlistSession = Session(netlist, secondNetlist, report1, report2);
+        var x1 = bound1 with { Pins = scope with { AcceptedSession = twoNetlistSession } };
+        var x2 = bound2 with { Pins = bound2.Pins with {
+            AcceptedSession = twoNetlistSession, NetlistArtifactId = "net-2",
+            NetlistSha256 = sha('5')
+        } };
+        var netlistMismatch = PhysicalObservationProjection.Build(twoNetlistSession, 7, false,
+            [x1, x2]);
+        check(netlistMismatch.Reports.Count == 2 &&
+              !PhysicalObservationProjection.Compare(netlistMismatch.Reports[0],
+                  netlistMismatch.Reports[1], "wns").Comparable,
+            "S08 cross-netlist comparison refused without exact match");
+
         bool rejectedMalformed = false;
         try { ReadSta("wns NaN\ntns 0\n"); }
         catch (InvalidDataException) { rejectedMalformed = true; }
