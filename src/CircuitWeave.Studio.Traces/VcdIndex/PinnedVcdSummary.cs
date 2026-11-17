@@ -62,6 +62,27 @@ public static class PinnedVcdSummary
         return page.Value;
     }
     /// <summary>
+    /// Read the last actual event at or before an exact tick for one named signal.
+    /// Full-byte hash checks surround the bounded read, even for null/unknown.
+    /// No simulation run or evidence status is established.
+    /// </summary>
+    public static async Task<VcdIndexedCarryIn> ReadCursorAsync(PinnedVcdIndex pinned,
+        string exactSignalId, ulong tick, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(pinned);
+        if (string.IsNullOrWhiteSpace(exactSignalId) || tick > pinned.Index.LastTimestamp)
+            throw new InvalidDataException("An exact signal and in-range cursor tick are required.");
+        token.ThrowIfCancellationRequested();
+        await RequireCurrentAsync(pinned.Path, pinned.Sha256, token).ConfigureAwait(false);
+        StudioLoadResult<VcdIndexedCarryIn> observed = await new VcdIndexedReader()
+            .ReadAtOrBeforeAsync(pinned.Index, exactSignalId, tick, token).ConfigureAwait(false);
+        if (observed.Value is null)
+            throw new InvalidDataException(observed.Error ?? "Cannot inspect VCD cursor.");
+        await RequireCurrentAsync(pinned.Path, pinned.Sha256, token).ConfigureAwait(false);
+        return observed.Value;
+    }
+
+    /// <summary>
     /// Atomically acquire 1-16 exact rows for one shared viewport, with known/unknown
     /// predecessor semantics. Two worker reads at most; a single full SHA before
     /// and after the batch, never one full hash for each row or in UI Render.

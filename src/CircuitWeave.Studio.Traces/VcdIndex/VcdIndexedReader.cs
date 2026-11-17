@@ -277,9 +277,24 @@ public sealed class VcdIndexedReader
     /// deliberately not used. Refuse a too-large intervening scan rather than
     /// inventing a stable signal value. The pinned caller validates full SHA.
     /// </summary>
-    public async Task<StudioLoadResult<VcdIndexedCarryIn>> ReadCarryInAsync(
+    public Task<StudioLoadResult<VcdIndexedCarryIn>> ReadCarryInAsync(
         VcdTimelineIndex index, string exactSignalId, ulong start,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ReadObservedBoundaryAsync(index, exactSignalId, start, inclusive: false, cancellationToken);
+
+    /// <summary>
+    /// Last actual observation at or before the tick, including all same-tick
+    /// events in file order. Never infers a waveform from missing observations.
+    /// A bounded scan may report Complete=false instead of a guessed value.
+    /// </summary>
+    public Task<StudioLoadResult<VcdIndexedCarryIn>> ReadAtOrBeforeAsync(
+        VcdTimelineIndex index, string exactSignalId, ulong tick,
+        CancellationToken cancellationToken = default) =>
+        ReadObservedBoundaryAsync(index, exactSignalId, tick, inclusive: true, cancellationToken);
+
+    private async Task<StudioLoadResult<VcdIndexedCarryIn>> ReadObservedBoundaryAsync(
+        VcdTimelineIndex index, string exactSignalId, ulong start,
+        bool inclusive, CancellationToken cancellationToken)
     {
         try
         {
@@ -290,13 +305,17 @@ public sealed class VcdIndexedReader
                 return new(null, "Unknown exact VCD signal or invalid carry-in tick.");
             if (!IsUnchanged(index))
                 return new(null, "VCD changed since indexing.");
-            if (start == 0 || !index.PerCode.TryGetValue(signal.VcdCode, out VcdCodeMarkers? markers) ||
-                markers.Markers.Count == 0 || markers.Markers[0].Time >= start)
+            if ((!inclusive && start == 0) ||
+                !index.PerCode.TryGetValue(signal.VcdCode, out VcdCodeMarkers? markers) ||
+                markers.Markers.Count == 0 ||
+                (inclusive ? markers.Markers[0].Time > start : markers.Markers[0].Time >= start))
                 return new(new VcdIndexedCarryIn(null, true), null);
 
-            // Code-specific markers are every 512 matching events; scan only a
-            // finite byte budget since unrelated signals may be arbitrarily dense.
-            VcdCheckpoint point = FindBefore(markers.Markers, start)!.Value;
+            // Use only code-specific checkpoints: unrelated busy signals cannot
+            // establish the value of a quiet signal. At the first same-tick
+            // checkpoint scan from body start so no event at that tick is lost.
+            VcdCheckpoint point = FindBefore(markers.Markers, start) ??
+                new VcdCheckpoint(0, index.BodyOffset, false);
             await using FileStream file = new(index.Path, FileMode.Open, FileAccess.Read,
                 FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
             if (file.Length != index.ByteLength)
@@ -316,7 +335,7 @@ public sealed class VcdIndexedReader
                 if (lines.Offset > index.ByteLength)
                     throw new InvalidDataException("VCD grew during carry-in read.");
                 bool hasTransition = scanner.Consume(line, out string? code, out string? value, expandVectors: false);
-                if (scanner.Timestamp >= start) break;
+                if (inclusive ? scanner.Timestamp > start : scanner.Timestamp >= start) break;
                 if (!hasTransition || code != signal.VcdCode) continue;
                 if (value!.Length < signal.Width)
                     value = value.PadLeft(signal.Width, value[0] is 'X' or 'Z' ? value[0] : '0');
