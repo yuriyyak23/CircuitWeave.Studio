@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Bindings;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.UIv2.Views;
@@ -11,7 +12,9 @@ internal static class WorkspaceRouter
     internal static Element Render(WorkbenchView view, StudioWorkspaceSession? session,
         Action<WorkbenchView> navigate, Action browse, string? selectedNode,
         Action<string> selectNode, bool stale, long revision,
-        Action<SourceWorkspaceSelection?> showSourceDetails) => view switch
+        Action<SourceWorkspaceSelection?> showSourceDetails,
+        BindingMatrixSnapshot? bindings, BindingRowSelection? selectedBinding,
+        Action<BindingRowSelection> selectBinding) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse)),
@@ -19,13 +22,18 @@ internal static class WorkspaceRouter
             SourceWorkspacePage, SourcePageProps>(new(session, stale, revision, browse, showSourceDetails))
             .WithKey("s01:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Bindings => Microsoft.UI.Reactor.Factories.Component<
-            BindingsWorkspacePage, SessionPageProps>(new(session, stale)),
+            BindingsWorkspacePage, BindingsPageProps>(new(
+                session, bindings, stale, revision, selectedBinding, selectBinding, navigate))
+            .WithKey("bindings:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Hwir => Microsoft.UI.Reactor.Factories.Component<
-            HwirWorkspacePage, HwirPageProps>(new(session, stale, selectedNode, selectNode)),
+            HwirWorkspacePage, HwirPageProps>(new(session, stale, selectedNode, selectNode, revision))
+            .WithKey("s03:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Optimization => Microsoft.UI.Reactor.Factories.Component<
-            OptimizationWorkspacePage, SessionPageProps>(new(session, stale)),
+            OptimizationWorkspacePage, SessionPageProps>(new(session, stale, revision))
+            .WithKey("s04:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Rtl => Microsoft.UI.Reactor.Factories.Component<
-            RtlWorkspacePage, SessionPageProps>(new(session, stale)),
+            RtlWorkspacePage, RtlPageProps>(new(session, stale, revision))
+            .WithKey("s05:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Simulation => Microsoft.UI.Reactor.Factories.Component<
             SimulationWorkspacePage, SessionPageProps>(new(session, stale, revision)),
         WorkbenchView.Verification => Microsoft.UI.Reactor.Factories.Component<

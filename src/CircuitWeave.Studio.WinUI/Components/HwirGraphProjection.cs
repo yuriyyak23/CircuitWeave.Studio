@@ -85,8 +85,8 @@ internal static class HwirGraphProjection
             foreach (StudioGraphNode node in graph.Nodes)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (node is null || node.DisplayName is null)
-                    throw new ArgumentException("Null node or display name in HWIR graph.", nameof(graph));
+                if (node is null || node.DisplayName is null || !Enum.IsDefined(node.Kind))
+                    throw new ArgumentException("Null node, unknown kind or missing display name in HWIR graph.", nameof(graph));
                 if (!string.IsNullOrWhiteSpace(node.Id))
                     nodeMultiplicity[node.Id] = nodeMultiplicity.GetValueOrDefault(node.Id) + 1;
             }
@@ -101,8 +101,8 @@ internal static class HwirGraphProjection
             foreach (StudioGraphEdge edge in graph.Edges)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (edge is null)
-                    throw new ArgumentException("Null edge in HWIR graph.", nameof(graph));
+                if (edge is null || !Enum.IsDefined(edge.Kind))
+                    throw new ArgumentException("Null edge or unknown edge kind in HWIR graph.", nameof(graph));
                 if (!string.IsNullOrWhiteSpace(edge.Id))
                     edgeMultiplicity[edge.Id] = edgeMultiplicity.GetValueOrDefault(edge.Id) + 1;
             }
@@ -190,8 +190,12 @@ internal static class HwirGraphProjection
         public Slice Project(string? selectedId, string? query, GroupBy groupBy,
             IReadOnlySet<string> collapsed, int depth, bool focus,
             bool selectedEdgesOnly, string? groupFilter = null,
-            FocusDirection direction = FocusDirection.Both)
+            FocusDirection direction = FocusDirection.Both,
+            Func<StudioGraphNode, bool>? nodeFilter = null,
+            StudioGraphEdgeKind? edgeKindFilter = null,
+            CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             HashSet<string>? reachable = null;
             bool focusTruncated = false;
             if (focus)
@@ -204,11 +208,13 @@ internal static class HwirGraphProjection
                     reachable.Add(selectedId);
                     while (queue.Count > 0)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         var (id, level) = queue.Dequeue();
                         if (level >= Math.Clamp(depth, 0, 3) ||
                             !_incident.TryGetValue(id, out var edges)) continue;
                         foreach (StudioGraphEdge e in edges)
                         {
+                            cancellationToken.ThrowIfCancellationRequested();
                             if (direction == FocusDirection.Incoming && e.ToId != id) continue;
                             if (direction == FocusDirection.Outgoing && e.FromId != id) continue;
                             string next = e.FromId == id ? e.ToId : e.FromId;
@@ -227,6 +233,7 @@ internal static class HwirGraphProjection
             }
 
             IEnumerable<StudioGraphNode> filtered = _orderedNodes[groupBy];
+            if (nodeFilter is not null) filtered = filtered.Where(nodeFilter);
             if (reachable is not null) filtered = filtered.Where(n => reachable.Contains(n.Id));
             if (!string.IsNullOrWhiteSpace(query))
             {
@@ -240,6 +247,7 @@ internal static class HwirGraphProjection
             filtered = filtered.Where(n => !collapsed.Contains(Group(n, groupBy)));
             // Enumerate only MaxVisibleNodes + 1. Canvas controls never scale with the complete graph.
             StudioGraphNode[] visible = filtered.Take(MaxVisibleNodes + 1).ToArray();
+            cancellationToken.ThrowIfCancellationRequested();
             bool clippedNodes = visible.Length > MaxVisibleNodes;
             if (clippedNodes) visible = visible[..MaxVisibleNodes];
             PlacedNode[] placed = visible.Select((n, i) =>
@@ -251,6 +259,8 @@ internal static class HwirGraphProjection
             // Bound the *drawn* connections, not the declared graph: no invented endpoints.
             foreach (StudioGraphEdge edge in _validEdges)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (edgeKindFilter is not null && edge.Kind != edgeKindFilter) continue;
                 if (!positions.TryGetValue(edge.FromId, out var from) ||
                     !positions.TryGetValue(edge.ToId, out var to)) continue;
                 if (selectedEdgesOnly && (selectedId is null ||
