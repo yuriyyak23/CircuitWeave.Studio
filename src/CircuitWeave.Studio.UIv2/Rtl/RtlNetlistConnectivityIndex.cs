@@ -53,6 +53,12 @@ public sealed class RtlModuleBitIndex
         Array.AsReadOnly(_bits.Skip(Math.Clamp(page, 0, Pages - 1) * PageSize)
             .Take(PageSize).ToArray());
 
+    public int PageOf(int id)
+    {
+        int index = Array.BinarySearch(_ids, id);
+        return index < 0 ? -1 : index / PageSize;
+    }
+
     public bool TryFind(int id, out RtlNetBitRow? bit)
     {
         int index = Array.BinarySearch(_ids, id);
