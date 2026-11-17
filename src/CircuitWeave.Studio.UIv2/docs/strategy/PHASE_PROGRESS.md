@@ -72,7 +72,10 @@ SystemRDL/PeakRDL/FuseSoC не имеют typed admitted capture в текуще
 
 Точные изменения, mapping old→new, 2 TEST-ONLY сценария и незакрытые
 producer gates: [PLAN_S02-BINDINGS](migration/PLAN_S02-BINDINGS.md).
-**Статус:** proposed source changes / smoke execution NotRun;
-CI проверяется отдельно по фактическим Actions jobs, не по наличию тестового
-исходника. **Native Windows UIA/Narrator/High Contrast/DPI:** NotRun;
+**Статус:** proposed source changes / two smoke assertions source-present.
+PR #40 Windows UIv2 run [44202082590](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44202082590)
+and external validation run [44202082616](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44202082616):
+GitHub `failure`, **job steps = []**, logs `404 BlobNotFound`;
+classification **Infrastructure/Unknown, build/smoke NotRun**, neither PASS nor
+code/test failure diagnosed. Native gate remains separate. **Native Windows UIA/Narrator/High Contrast/DPI:** NotRun;
 upstream independent IP qualification/evidence: Blocked.
