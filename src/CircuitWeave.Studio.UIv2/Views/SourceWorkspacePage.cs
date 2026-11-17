@@ -17,6 +17,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
     public override Element Render()
     {
         var (symbolSearch, setSymbolSearch) = UseState("");
+        var (collapsed, setCollapsed) = UseState(new HashSet<string>(StringComparer.Ordinal));
         var (selectedKey, setSelectedKey) = UseState<string?>(null);
         var (selectedRevision, setSelectedRevision) = UseState(-1L);
         var (codeSearch, setCodeSearch) = UseState("");
@@ -47,6 +48,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 )).Padding(16);
 
         var matching = index.Find(symbolSearch);
+        var tree = index.VisibleTree(symbolSearch, collapsed);
         SourceOutlineEntry? selected = selectedRevision == Props.Revision
             ? index.Entries.FirstOrDefault(e => e.Key == selectedKey)
             : null;
@@ -74,40 +76,63 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             Props.ShowSourceDetails(SourceWorkspaceSelection.Capture(Props.Session, Props.Revision, entry));
         }
 
+        void Toggle(string key)
+        {
+            var next = new HashSet<string>(collapsed, StringComparer.Ordinal);
+            if (!next.Add(key)) next.Remove(key);
+            setCollapsed(next);
+        }
+
         Element outline = VStack(7,
             TextBlock("ASSEMBLY / NAMESPACE / TYPE / MEMBER")
                 .FontSize(11).Bold().Padding(6),
             TextBox(symbolSearch, setSymbolSearch,
                 placeholderText: "Search ID, assembly, type or file")
                 .AutomationName("Search published source symbols and files"),
-            TextBlock($"{matching.Count} entries" + (index.Truncated ? " · projection limit reached" : ""))
+            TextBlock($"{matching.Count} symbols · {tree.Count} tree rows" +
+                (index.Truncated ? " · projection limit reached" : ""))
                 .FontSize(11).Opacity(0.7),
             VirtualList(
-                itemCount: matching.Count,
+                itemCount: tree.Count,
                 renderItem: i =>
                 {
-                    var entry = matching[i];
-                    string name = entry.IsMember ? "  ↳ " + entry.MemberId : entry.TypeSymbol;
-                    string status = entry.TextState switch
+                    var node = tree[i];
+                    var entry = node.Entry;
+                    string status = entry?.TextState switch
                     {
-                        SourceTextState.Available => "Text",
-                        SourceTextState.NoText => "NoText",
-                        SourceTextState.Unsupported => "Unsupported",
-                        _ => "InventoryOnly"
+                        SourceTextState.Available => " · Text",
+                        SourceTextState.NoText => " · NoText",
+                        SourceTextState.Unsupported => " · Unsupported",
+                        SourceTextState.InventoryOnly => " · InventoryOnly",
+                        _ => ""
                     };
-                    return Button(VStack(2,
-                        TextBlock(UiSafetyPolicy.Preview(name, 68))
-                            .Bold().FontSize(12),
-                        TextBlock(UiSafetyPolicy.Preview(entry.Assembly, 26) +
-                            " · " + status).FontSize(10).Opacity(0.75)
-                    ).Padding(3), () => Select(entry))
-                        .AutomationName("Select " + UiSafetyPolicy.Preview(entry.Assembly + " " +
-                            entry.Label + " " + status, 180))
-                        .WithKey(entry.Key);
+                    int depth = node.Level switch
+                    {
+                        SourceTreeLevel.Assembly => 0,
+                        SourceTreeLevel.Namespace => 1,
+                        SourceTreeLevel.Type => 2,
+                        _ => 3
+                    };
+                    return HStack(3,
+                        TextBlock("").Width(depth * 10),
+                        node.HasChildren
+                            ? Button(collapsed.Contains(node.Key) && symbolSearch.Length == 0
+                                ? "▸" : "▾", () => Toggle(node.Key))
+                                .Width(30).AutomationName("Expand or collapse " +
+                                    UiSafetyPolicy.Preview(node.Label, 110))
+                            : TextBlock("·").Width(30).Opacity(0.4),
+                        Button(UiSafetyPolicy.Preview(node.Label, 48) + status,
+                            () =>
+                            {
+                                if (entry is not null) Select(entry);
+                                else Toggle(node.Key);
+                            }).AutomationName("Select " + node.Level + " " +
+                                UiSafetyPolicy.Preview(node.Label, 130))
+                    ).WithKey(node.Key);
                 },
-                getItemKey: i => matching[i].Key,
-                itemHeight: 53).Height(510)
-                .AutomationName("Virtualized published C# symbols")
+                getItemKey: i => tree[i].Key,
+                itemHeight: 39).Height(510)
+                .AutomationName("Virtualized published C# source hierarchy")
         ).Padding(8);
 
         Element code = Grid(
