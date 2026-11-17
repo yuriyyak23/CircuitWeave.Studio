@@ -247,6 +247,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             else
                 setDiagnostic("Maximum 64 pinned signals; unpin another signal first.");
             setSelected(signal.HierarchicalName);
+            setPinnedPage(0);
             setExactPage(null);
         }
 
@@ -533,6 +534,10 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                         ? VStack(3,
                                             TextBlock("Published observation, execution origin unproven; " +
                                                 "independent verification NotRun/Unqualified.").FontSize(11),
+                                            TextBlock("Project " + UiSafetyPolicy.Preview(session.Project.ProjectId, 64) +
+                                                " · Artifact " + UiSafetyPolicy.Preview(artifact!.Artifact.Id, 64) +
+                                                " · SHA-256 " + artifact.ActualSha256 +
+                                                " · bytes " + artifact.ActualSize).FontSize(11),
                                             TextBlock(checkedIndex is null
                                                 ? "Timebase Unknown · preview ticks only"
                                                 : checkedIndex.Index.Timescale is null
