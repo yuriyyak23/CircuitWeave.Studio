@@ -6,6 +6,7 @@ using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Panels;
 using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.Source;
+using CircuitWeave.Studio.UIv2.Traceability;
 using CircuitWeave.Studio.UIv2.Shell;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
@@ -36,6 +37,10 @@ internal sealed class StudioRoot : Component
         (BindingRowSelection? selectedBinding, Action<BindingRowSelection?>? setSelectedBinding) = UseState<BindingRowSelection?>(null);
         (DocumentWorkspace? docs, Action<DocumentWorkspace>? setDocs) = UseState(DocumentWorkspace.Initial);
         (string? selectedNode, Action<string?>? setSelectedNode) = UseState<string?>(null);
+        (ExactSourceTarget? definitionTarget, Action<ExactSourceTarget?>? setDefinitionTarget) =
+            UseState<ExactSourceTarget?>(null);
+        (TraceabilitySnapshot? traceBaseline, Action<TraceabilitySnapshot?>? pinTraceBaseline) =
+            UseState<TraceabilitySnapshot?>(null);
         (SourceWorkspaceSelection? selectedSource, Action<SourceWorkspaceSelection?>? setSelectedSource) = UseState<SourceWorkspaceSelection?>(null);
         (SourceComparisonPin? pinnedSource, Action<SourceComparisonPin?>? pinSource) = UseState<SourceComparisonPin?>(null);
         (SourceEditorUiState? sourceEditor, Action<SourceEditorUiState>? setSourceEditor) =
@@ -107,6 +112,27 @@ internal sealed class StudioRoot : Component
                 docs.Revision == _acceptedSelectionRevision &&
                 workspace is not null && workspace.Graph.Nodes.Count(n => n.Id == id) == 1)
                 setSelectedNode(id);
+        }
+
+        bool CanExactDefinition() =>
+            DocumentsCurrent() && !stale && !busy &&
+            docs.Active == WorkbenchView.Hwir && workspace is not null &&
+            ExactSourceTargets.Resolve(workspace, selectedNode, docs.Revision, stale) is not null;
+
+        void OpenExactDefinition()
+        {
+            if (!CanExactDefinition() || workspace is null)
+            {
+                setMessage("F12 Blocked: requires active HWIR, unique admitted source-map row, positive line, exact manifest/graph SHA and current revision.");
+                return;
+            }
+            ExactSourceTarget? target = ExactSourceTargets.Resolve(workspace, selectedNode,
+                docs.Revision, stale);
+            if (target is null) return;
+            setDefinitionTarget(target);
+            setDocs(docs.Open(WorkbenchView.Verification));
+            ClosePalette();
+            setMessage("Exact published source location in Traceability · structural only, NOT VERIFIED.");
         }
 
         void SelectBinding(BindingRowSelection selection)
@@ -245,6 +271,7 @@ internal sealed class StudioRoot : Component
                 setDocs(nextDocuments);
                 ClosePalette();
                 setSelectedNode(null);
+                setDefinitionTarget(null);
                 setSelectedSource(null);
                 setSelectedBinding(null);
                 setStale(false);
@@ -332,6 +359,7 @@ internal sealed class StudioRoot : Component
                 case WorkspaceShortcut.DismissPalette: ClosePalette(); break;
                 case WorkspaceShortcut.Back: GoBack(); break;
                 case WorkspaceShortcut.Forward: GoForward(); break;
+                case WorkspaceShortcut.ExactDefinition: OpenExactDefinition(); break;
             }
         }
 
@@ -354,7 +382,8 @@ internal sealed class StudioRoot : Component
             {
                 if (workspace is not null)
                     _ = SelectBindingArtifactsAsync(workspace, docs.Revision, manifestId, lockId);
-            }, bindingChoiceBusy, CancelBindingArtifacts);
+            }, bindingChoiceBusy, CancelBindingArtifacts,
+            definitionTarget, traceBaseline, pinTraceBaseline);
 
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
             () => _ = BrowseAsync(), Refresh, Cancel, Open,
@@ -363,7 +392,8 @@ internal sealed class StudioRoot : Component
             () => ShowPalette(ShellPaletteMode.QuickOpen),
             () => ShowPalette(ShellPaletteMode.Commands),
             () => NextRecent(false), () => NextRecent(true),
-            ReturnRecent, GoBack, GoForward));
+            ReturnRecent, GoBack, GoForward,
+            OpenExactDefinition, CanExactDefinition()));
 
         Element toolbar = Component<MainToolbar, MainToolbarProps>(new(
             () => _ = BrowseAsync(), Refresh, Open, workspace is not null,

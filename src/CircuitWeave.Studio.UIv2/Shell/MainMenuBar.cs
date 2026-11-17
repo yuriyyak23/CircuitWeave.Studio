@@ -11,7 +11,8 @@ internal sealed record MainMenuProps(
     Action CloseActive, bool HasProject, bool Loading,
     Action QuickOpen, Action CommandPalette,
     Action NextRecent, Action PreviousRecent, Action ReturnRecent,
-    Action Back, Action Forward);
+    Action Back, Action Forward,
+    Action ExactDefinition, bool CanExactDefinition);
 
 /// <summary>Actual WinUI/Reactor MenuBar; no menu ever replaces the document view.</summary>
 internal sealed class MainMenuBar : Component<MainMenuProps>
@@ -28,7 +29,9 @@ internal sealed class MainMenuBar : Component<MainMenuProps>
             MenuItem("UI Commands · Ctrl+Shift+P", Props.CommandPalette),
             MenuSeparator(),
             MenuItem("Find / inspect source", () => Props.Navigate(WorkbenchView.Sources)),
-            MenuItem("Browse diagnostics", () => Props.Navigate(WorkbenchView.Diagnostics))),
+            MenuItem("Browse diagnostics", () => Props.Navigate(WorkbenchView.Diagnostics)),
+            MenuItem("Exact source definition · F12 (HWIR only)", Props.ExactDefinition)
+                .IsEnabled(Props.CanExactDefinition)),
         Menu("View",
             MenuItem("Project Explorer", Props.ToggleExplorer),
             MenuItem("Inspector", Props.ToggleInspector),

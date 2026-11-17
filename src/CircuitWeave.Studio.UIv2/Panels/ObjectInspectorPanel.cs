@@ -5,6 +5,7 @@ using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.UIv2.Views;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Safety;
+using CircuitWeave.Studio.UIv2.Traceability;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
@@ -184,6 +185,13 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                             UiSafetyPolicy.Preview(graphSnapshot?.Provenance?.HwirDigest, 90))
                             .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                         TextBlock("Source metadata").Bold(),
+                        TextBlock(Props.Session is not null &&
+                            ExactSourceTargets.Resolve(Props.Session, Props.NodeId,
+                                Props.Revision, Props.Stale) is { } definition
+                            ? "F12 Exact available: " + UiSafetyPolicy.Preview(definition.RelativePath, 90) +
+                                ":" + definition.Line + " · structural only"
+                            : "F12 Blocked: no unique digest-pinned source-map/default graph/location.")
+                            .FontSize(11),
                         TextBlock(node.Source is null
                             ? "Node source: not published"
                             : UiSafetyPolicy.Preview(node.Source.Repository, 90) + " / " +

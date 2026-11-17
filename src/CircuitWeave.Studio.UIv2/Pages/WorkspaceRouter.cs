@@ -2,6 +2,7 @@ using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Bindings;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Source;
+using CircuitWeave.Studio.UIv2.Traceability;
 using CircuitWeave.Studio.UIv2.Views;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
@@ -19,7 +20,8 @@ internal static class WorkspaceRouter
         SourceComparisonPin? pinnedSource, Action<SourceComparisonPin?> pinSource,
         SourceEditorUiState sourceEditor, Action<SourceEditorUiState> saveSourceEditor,
         Action<string, string?> selectBindingArtifacts, bool bindingChoiceBusy,
-        Action cancelBindingArtifacts) => view switch
+        Action cancelBindingArtifacts, ExactSourceTarget? definitionTarget,
+        TraceabilitySnapshot? traceBaseline, Action<TraceabilitySnapshot?> pinTraceBaseline) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision)),
@@ -44,7 +46,8 @@ internal static class WorkspaceRouter
         WorkbenchView.Simulation => Microsoft.UI.Reactor.Factories.Component<
             SimulationWorkspacePage, SessionPageProps>(new(session, stale, revision)),
         WorkbenchView.Verification => Microsoft.UI.Reactor.Factories.Component<
-            VerificationWorkspacePage, SessionPageProps>(new(session, stale, revision)),
+            VerificationWorkspacePage, VerificationPageProps>(new(session, stale, revision,
+                selectedNode, selectNode, definitionTarget, traceBaseline, pinTraceBaseline)),
         WorkbenchView.Physical => Microsoft.UI.Reactor.Factories.Component<
             PhysicalWorkspacePage, PhysicalPageProps>(new(session, stale, navigate, revision, Browse: browse))
             .WithKey("s08:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
