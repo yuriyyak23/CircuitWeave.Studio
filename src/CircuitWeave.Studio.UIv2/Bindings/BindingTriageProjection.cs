@@ -3,7 +3,11 @@ namespace CircuitWeave.Studio.UIv2.Bindings;
 /// <summary>Counts authored and structurally inspected rows. No IP resolution, evidence or provider qualification.</summary>
 public sealed record BindingTriageGroup(
     string Key, string Label, int Total, int Blocked, int Unknown, int Proposed,
-    string Origin, string FirstBindingId);
+    string Origin, string FirstBindingId)
+{
+    // Exact producer-declared version, not a qualified provider or pinned package identity.
+    public string? ProviderVersion { get; init; }
+}
 
 public sealed record BindingTriageSnapshot(
     int Total, int Blocked, int Unknown, int Proposed, int LockIssues,
@@ -53,14 +57,21 @@ public static class BindingTriageProjection
             .ThenByDescending(x => x.Total)
             .ThenBy(x => x.Key, StringComparer.Ordinal).ToArray();
 
+        // Do not collapse the same declared ID across two authored versions.
+        // Tuple equality preserves ordinal, case-sensitive identity without delimiter collisions.
         BindingTriageGroup[] providers = rows
-            .GroupBy(row => row.ProviderId, StringComparer.Ordinal)
-            .Select(g => Group(g.Key, g.Key.Length == 0 ? "Provider not published" : g.Key,
-                "Declared provider ID, not qualified identity", g))
+            .GroupBy(row => (Id: row.ProviderId,
+                Version: row.Entry.Implementation.ProviderVersion ?? ""))
+            .Select(g => Group(g.Key.Id,
+                (g.Key.Id.Length == 0 ? "Provider not published" : g.Key.Id) +
+                    " / " + (g.Key.Version.Length == 0 ? "version N/A" : g.Key.Version),
+                "Declared ID/version only · not independently qualified", g)
+                with { ProviderVersion = g.Key.Version })
             .OrderByDescending(x => x.Blocked)
             .ThenByDescending(x => x.Unknown)
             .ThenByDescending(x => x.Total)
-            .ThenBy(x => x.Key, StringComparer.Ordinal).ToArray();
+            .ThenBy(x => x.Key, StringComparer.Ordinal)
+            .ThenBy(x => x.ProviderVersion, StringComparer.Ordinal).ToArray();
 
         return new(rows.Count,
             rows.Count(x => x.Resolution == BindingMatrixResolution.Blocked),
