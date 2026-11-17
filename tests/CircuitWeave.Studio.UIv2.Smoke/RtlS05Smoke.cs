@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Rtl;
@@ -99,6 +101,127 @@ internal static class RtlS05Smoke
             "oversized line bounded");
         Check(oversized.Search("missing").Count == 0, "no phantom match in hidden bytes");
         Check(RtlTextProjection.Create(null).Lines.Count == 0, "NoText");
+
+
+        // Text markers are explicitly lexical: never semantic SV symbols.
+        var markerModel = RtlTextProjection.Create(
+            "module alpha;\n// module fake;\n  module beta;\nendmodule\n");
+        Check(markerModel.TextMarkers().Count == 2 &&
+              markerModel.TextMarkers()[1].Line == 3,
+              "bounded text markers only (no HDL parser)");
+        Check(RtlTextProjection.Create(
+            string.Join("\n", Enumerable.Repeat("module many;", 300)))
+            .TextMarkers().Count == 64, "text marker cap");
+
+        var left = items[0];
+        var right = new RtlArtifactDocument(
+            left.Identity with { ArtifactId = "rtl-other", Sha256 = DigestB },
+            left.Size, "module demo;\n  logic b;\nendmodule\n", null);
+        var diff = RtlDiffProjection.Compare(left, right);
+        Check(diff.Left == left.Identity && diff.Right == right.Identity &&
+              diff.Rows.Any(row => row.Kind != "Same text"),
+              "two exact independently pinned diff identities, textual difference");
+        Check(diff.Rows.Count <= RtlDiffProjection.MaxLinesPerSide * 2 &&
+              diff.Pages > 0, "bounded diff rows");
+        var sameArtifactNextRevision = right with
+        {
+            Identity = left.Identity with { Revision = 3, Sha256 = DigestB }
+        };
+        Check(RtlDiffProjection.Compare(left, sameArtifactNextRevision).Right ==
+              sameArtifactNextRevision.Identity,
+              "same artifact name in new revision retains independent digest and scope");
+        var truncatedA = left with { Text = new string('z', 600) };
+        var truncatedB = right with { Text = new string('z', 600) };
+        Check(RtlDiffProjection.Compare(truncatedA, truncatedB).Rows
+              .All(row => row.Kind != "Same text"),
+              "two identically truncated lines do not falsely match as complete");
+        var previousRevision = right with {
+            Identity = right.Identity with { Revision = 1, ProjectId = "another-project" }
+        };
+        Check(RtlDiffProjection.Compare(left, previousRevision).Right ==
+              previousRevision.Identity, "pure compare never joins names across revisions/projects");
+        try
+        {
+            _ = RtlDiffProjection.Compare(left, left);
+            Check(false, "identical document must be refused");
+        }
+        catch (InvalidDataException) { checks++; }
+        var partialLeft = left with { Text = new string('x', 100_000) };
+        Check(RtlDiffProjection.Compare(partialLeft, right).Partial,
+              "partial RTL cannot be presented as complete diff");
+
+        // Test-only minimal already-admitted Yosys JSON. Never execute Yosys.
+        const string netlistJson =
+            """{"modules":{"top":{"ports":{"A":{"direction":"input","bits":[2]},"Y":{"direction":"output","bits":[2]}},"cells":{},"netnames":{"alias":{"bits":[2]}}}}}""";
+        byte[] jsonBytes = Encoding.UTF8.GetBytes(netlistJson);
+        string netlistPath = Path.GetFullPath(Path.Combine(
+            Path.GetTempPath(), "uiv2-s05-" + Guid.NewGuid().ToString("N") + ".json"));
+        try
+        {
+            File.WriteAllBytes(netlistPath, jsonBytes);
+            string digest = Convert.ToHexString(SHA256.HashData(jsonBytes));
+            var netRef = new StudioArtifactReference("yosys-netlist",
+                StudioArtifactKind.YosysNetlist, Path.GetFileName(netlistPath),
+                digest, jsonBytes.Length);
+            var withNetlist = session with
+            {
+                Project = session.Project with
+                    { Artifacts = [.. session.Project.Artifacts, netRef] },
+                Artifacts = [.. session.Artifacts,
+                    new StudioArtifactInspection(netRef, netlistPath, digest, true, jsonBytes.Length)]
+            };
+            var candidates = RtlNetlistProjection.Enumerate(withNetlist, 2);
+            Check(candidates.Count == 1 && candidates[0].IsAvailable,
+                  "unique digest-bound already inspected netlist choice");
+            var loaded = RtlNetlistProjection.InspectAsync(withNetlist, 2, candidates[0])
+                .GetAwaiter().GetResult();
+            Check(loaded.IsCurrent(withNetlist, 2, false) && loaded.Snapshot.TopModule == "top" &&
+                  loaded.Snapshot.Modules.Single().Ports.Count == 2,
+                  "positive bounded read-only netlist observation; no tools");
+            Check(!loaded.IsCurrent(withNetlist, 3, false) &&
+                  !loaded.IsCurrent(withNetlist, 2, true) &&
+                  !loaded.IsCurrent(session, 2, false),
+                  "netlist epoch, stale and accepted-session guards");
+            Check(!RtlNetlistProjection.Enumerate(
+                withNetlist with { Artifacts = [
+                    .. session.Artifacts,
+                    new StudioArtifactInspection(netRef, netlistPath, DigestB, true, jsonBytes.Length)] },
+                2)[0].IsAvailable, "netlist declared/observed SHA mismatch");
+            var duplicate = withNetlist with
+            {
+                Artifacts = [.. withNetlist.Artifacts,
+                    new StudioArtifactInspection(netRef, netlistPath, digest, true, jsonBytes.Length)]
+            };
+            Check(RtlNetlistProjection.Enumerate(duplicate, 2)
+                  .All(a => !a.IsAvailable), "ambiguous netlist artifact ID blocked");
+            var oversizedNet = withNetlist with
+            {
+                Artifacts = [.. session.Artifacts,
+                    new StudioArtifactInspection(netRef, netlistPath, digest, true, 4 * 1024 * 1024 + 1)]
+            };
+            Check(!RtlNetlistProjection.Enumerate(oversizedNet, 2)[0].IsAvailable,
+                  "netlist oversized observed size blocked");
+
+            // TOCTOU: a previously inspected manifest cannot admit mutated JSON bytes.
+            File.WriteAllBytes(netlistPath, Encoding.UTF8.GetBytes(netlistJson + " "));
+            try
+            {
+                _ = RtlNetlistProjection.InspectAsync(withNetlist, 2, candidates[0])
+                    .GetAwaiter().GetResult();
+                Check(false, "changed netlist content must refuse");
+            }
+            catch (InvalidDataException) { checks++; }
+            using var cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+            try
+            {
+                _ = RtlNetlistProjection.InspectAsync(withNetlist, 2,
+                    candidates[0], cancelled.Token).GetAwaiter().GetResult();
+                Check(false, "cancelled netlist operation must refuse");
+            }
+            catch (OperationCanceledException) { checks++; }
+        }
+        finally { if (File.Exists(netlistPath)) File.Delete(netlistPath); }
 
         return checks;
     }

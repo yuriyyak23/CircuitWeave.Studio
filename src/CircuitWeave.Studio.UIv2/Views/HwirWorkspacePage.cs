@@ -21,7 +21,7 @@ internal sealed record S03ProjectionRequest(
     HwirGraphProjection.Index Index, string? SelectedId, string Search,
     HwirGraphProjection.GroupBy Group, string? GroupFilter,
     IReadOnlySet<string> Collapsed, bool Focus, int Depth,
-    bool SelectedEdgesOnly, int TypedFilter);
+    bool SelectedEdgesOnly, int TypedFilter, int FocusDirection);
 
 internal sealed record S03ProjectionResult(S03ProjectionRequest Request,
     HwirGraphProjection.Slice? Slice, string? Error);
@@ -32,8 +32,8 @@ internal sealed record S03ProjectionResult(S03ProjectionRequest Request,
 /// </summary>
 internal sealed class HwirWorkspacePage : Component<HwirPageProps>
 {
-    private const double SurfaceWidth = 930;
-    private const double SurfaceHeight = 510;
+    private const double InitialViewportWidth = 930;
+    private const double InitialViewportHeight = 510;
 
     public override Element Render()
     {
@@ -47,11 +47,19 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
         var (depth, setDepth) = UseState(1);
         var (typedFilter, setTypedFilter) = UseState(0); // All / Ports / Clock / Reset
         var (selectedEdgesOnly, setSelectedEdgesOnly) = UseState(false);
-        var (zoom, setZoom) = UseState(0.85);
+        var (focusDirection, setFocusDirection) = UseState(0);
+        var (showFilters, setShowFilters) = UseState(false);
+        var (inspectorOpen, setInspectorOpen) = UseState(false);
+        var (selectedEdgeId, setSelectedEdgeId) = UseState<string?>(null);
+        var (autoFit, setAutoFit) = UseState(true);
+        var (viewportWidth, setViewportWidth) = UseState(InitialViewportWidth);
+        var (viewportHeight, setViewportHeight) = UseState(InitialViewportHeight);
+        var (zoom, setZoom) = UseState(1.0);
         var (panX, setPanX) = UseState(0d);
         var (panY, setPanY) = UseState(0d);
         var (outlinePage, setOutlinePage) = UseState(0);
         var (tablePage, setTablePage) = UseState(0);
+        var (edgePage, setEdgePage) = UseState(0);
         var (notice, setNotice) = UseState("");
         var (indexed, setIndexed) = UseState<S03IndexResult?>(null);
         var (projected, setProjected) = UseState<S03ProjectionResult?>(null);
@@ -90,10 +98,13 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
         var group = (HwirGraphProjection.GroupBy)Math.Clamp(grouping, 0, 2);
         S03ProjectionRequest? request = UseMemo(
             () => index is null ? null :
-                new S03ProjectionRequest(index, Props.SelectedId, search, group,
-                    groupFilter, collapsed, focus, depth, selectedEdgesOnly, typedFilter),
-            new object[] { index!, Props.SelectedId!, search, group, groupFilter!,
-                collapsed, focus, depth, selectedEdgesOnly, typedFilter });
+                // Search is an action, not a filter that can hide the selected
+                // fan-in/fan-out path. Use explicit bounded group/kind filters.
+                new S03ProjectionRequest(index, Props.SelectedId, "", group,
+                    groupFilter, collapsed, focus, depth, selectedEdgesOnly, typedFilter,
+                    focusDirection),
+            new object[] { index!, Props.SelectedId!, group, groupFilter!,
+                collapsed, focus, depth, selectedEdgesOnly, typedFilter, focusDirection });
 
         // Projection scans and layout are off the Reactor Render/UI thread.
         // Both the query and the capture are checked before accepting callbacks.
@@ -119,7 +130,9 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                     slice = request.Index.Project(request.SelectedId, request.Search,
                         request.Group, request.Collapsed, request.Depth,
                         request.Focus, request.SelectedEdgesOnly, request.GroupFilter,
-                        HwirGraphProjection.FocusDirection.Both, nodes, edges, stop.Token);
+                        (HwirGraphProjection.FocusDirection)Math.Clamp(
+                            request.FocusDirection, 0, 2), nodes, edges, stop.Token);
+                    slice = HwirDirectedLayout.Arrange(slice, stop.Token);
                 }
                 catch (OperationCanceledException) { return; }
                 catch (Exception ex) { error = ex.GetType().Name; }
@@ -137,6 +150,20 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
         HwirGraphProjection.Slice? view = ReferenceEquals(projected?.Request, request)
             ? projected?.Slice : null;
 
+        // Fit only the immutable, already projected slice. Resizing the native
+        // editor re-fits while auto-fit is armed; manual zoom/pan disarms it.
+        UseEffect(() =>
+        {
+            if (view is not null && autoFit && mode == 0)
+            {
+                var fit = HwirDirectedLayout.Fit(view, viewportWidth, viewportHeight);
+                setZoom(fit.Zoom);
+                setPanX(fit.PanX);
+                setPanY(fit.PanY);
+            }
+            return () => { };
+        }, new object[] { view!, autoFit, viewportWidth, viewportHeight, mode });
+
         void Select(string id)
         {
             if (Props.Stale || capture is null ||
@@ -147,10 +174,12 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
 
         void Fit()
         {
-            int rows = (view?.Nodes.Count ?? 0) is > 0 ? (view!.Nodes.Count + 3) / 4 : 1;
-            setZoom(Math.Clamp(Math.Min(0.95, 450.0 / (rows * 84 + 48)), 0.35, 2));
-            setPanX(0);
-            setPanY(0);
+            if (view is null) return;
+            var fit = HwirDirectedLayout.Fit(view, viewportWidth, viewportHeight);
+            setAutoFit(true);
+            setZoom(fit.Zoom);
+            setPanX(fit.PanX);
+            setPanY(fit.PanY);
         }
 
         void FindNode()
@@ -158,13 +187,15 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             var hit = index?.Search(search);
             if (hit is null) { setNotice("No exact published node matching search."); return; }
             setSearch(hit.Id);
+            setMode(0);
             setGroupFilter(null);
             setFocus(true);
-            setDepth(0);
+            setDepth(2);
+            setAutoFit(true);
             setPanX(0);
             setPanY(0);
             Select(hit.Id);
-            setNotice("Exact-ID focus; candidate graph, not independently verified.");
+            setNotice("Published unique-ID focus; structural only, not independently verified.");
         }
 
         void ToggleGroup(string name)
@@ -185,75 +216,172 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 bool input = link.Edge.ToId == Props.SelectedId;
                 bool output = link.Edge.FromId == Props.SelectedId;
                 var stroke = input ? into : output ? outOf : normal;
-                double thick = input || output ? 2.7 : 1.4;
-                double x1 = (link.From.X + 92) * zoom + panX;
-                double y1 = (link.From.Y + 22) * zoom + panY;
-                double x2 = (link.To.X + 92) * zoom + panX;
-                double y2 = (link.To.Y + 22) * zoom + panY;
-                if (link.From.Node.Id == link.To.Node.Id)
+                double thick = input || output || selectedEdgeId == link.Edge.Id ? 2.8 : 1.5;
+                var route = HwirDirectedLayout.Route(link);
+                for (int part = 1; part < route.Count; part++)
                 {
-                    double top = y1 - 30 * zoom;
-                    shapes.Add(Line(x1, y1, x1 + 62 * zoom, top)
-                        .Stroke(stroke).StrokeThickness(thick).WithKey("loop-a:" + link.Edge.Id));
-                    shapes.Add(Line(x1 + 62 * zoom, top, x1 + 88 * zoom, top)
-                        .Stroke(stroke).StrokeThickness(thick).WithKey("loop-b:" + link.Edge.Id));
-                    shapes.Add(Line(x1 + 88 * zoom, top, x1, y1)
-                        .Stroke(stroke).StrokeThickness(thick).WithKey("loop-c:" + link.Edge.Id));
+                    var a = route[part - 1];
+                    var b = route[part];
+                    shapes.Add(Line(a.X * zoom + panX, a.Y * zoom + panY,
+                        b.X * zoom + panX, b.Y * zoom + panY)
+                        .Stroke(stroke).StrokeThickness(thick)
+                        .WithKey("edge:" + link.Edge.Id + ":" + part));
                 }
-                else
-                {
-                    shapes.Add(Line(x1, y1, x2, y2).Stroke(stroke)
-                        .StrokeThickness(thick).WithKey("edge:" + link.Edge.Id));
-                    // An arrowhead is a marker for this same published directed edge,
-                    // not a newly inferred signal or a crossing junction.
-                    double angle = Math.Atan2(y2 - y1, x2 - x1);
-                    double ax = x2 - Math.Cos(angle) * 35 * zoom;
-                    double ay = y2 - Math.Sin(angle) * 25 * zoom;
-                    double wing = 8 * zoom;
-                    shapes.Add(Line(ax, ay,
-                        ax - Math.Cos(angle - 0.55) * wing,
-                        ay - Math.Sin(angle - 0.55) * wing)
-                        .Stroke(stroke).StrokeThickness(thick).WithKey("arrow-a:" + link.Edge.Id));
-                    shapes.Add(Line(ax, ay,
-                        ax - Math.Cos(angle + 0.55) * wing,
-                        ay - Math.Sin(angle + 0.55) * wing)
-                        .Stroke(stroke).StrokeThickness(thick).WithKey("arrow-b:" + link.Edge.Id));
-                }
+                var tip = route[^1];
+                var beforeTip = route[^2];
+                double angle = Math.Atan2(tip.Y - beforeTip.Y, tip.X - beforeTip.X);
+                for (int wing = -1; wing <= 1; wing += 2)
+                    shapes.Add(Line(tip.X * zoom + panX, tip.Y * zoom + panY,
+                        (tip.X - 11 * Math.Cos(angle + wing * 0.58)) * zoom + panX,
+                        (tip.Y - 11 * Math.Sin(angle + wing * 0.58)) * zoom + panY)
+                        .Stroke(stroke).StrokeThickness(thick)
+                        .WithKey("arrow:" + link.Edge.Id + ":" + wing));
+                // Explicit hit target: this button selects the *published* edge,
+                // not a new junction at a line crossing.
+                var hit = route[route.Count / 2];
+                shapes.Add(Button("›", () =>
+                    {
+                        setSelectedEdgeId(link.Edge.Id);
+                        setInspectorOpen(true);
+                    })
+                    .Width(26).Height(26)
+                    .Canvas(hit.X * zoom + panX - 13, hit.Y * zoom + panY - 13)
+                    .AutomationName("Inspect published HWIR edge " +
+                        UiSafetyPolicy.Preview(link.Edge.Id, 100))
+                    .ToolTip("Published " + link.Edge.Kind + " edge " +
+                        UiSafetyPolicy.Preview(link.Edge.Id, 100))
+                    .WithKey("edge-hit:" + link.Edge.Id));
             }
             foreach (var placed in slice.Nodes)
             {
                 var node = placed.Node;
-                string label = UiSafetyPolicy.Preview(node.DisplayName, 25).Replace('\n', ' ');
-                string prefix = node.Kind == StudioGraphNodeKind.Unknown ? "[Unknown] "
-                    : "[" + node.Kind + "] ";
+                string label = UiSafetyPolicy.Preview(node.DisplayName, 26).Replace('\n', ' ');
+                string prefix = node.Kind switch
+                {
+                    StudioGraphNodeKind.InputPort => "IN",
+                    StudioGraphNodeKind.OutputPort => "OUT",
+                    StudioGraphNodeKind.Operation => "OP",
+                    StudioGraphNodeKind.Module => "MODULE",
+                    StudioGraphNodeKind.Instance => "INSTANCE",
+                    _ => node.Kind.ToString()
+                };
                 shapes.Add(Button(
-                    (Props.SelectedId == node.Id ? "● " : "") + prefix + label,
+                    (Props.SelectedId == node.Id ? "● " : "") + prefix + " · " + label,
                     () =>
                     {
                         Select(node.Id);
-                        setPanX(Math.Clamp(410 - (placed.X + 92) * zoom, -1700, 1700));
-                        setPanY(Math.Clamp(220 - (placed.Y + 22) * zoom, -1200, 1200));
+                        setSelectedEdgeId(null);
+                        setInspectorOpen(true);
+                        setAutoFit(false);
+                        setPanX(viewportWidth / 2 - (placed.X +
+                            HwirDirectedLayout.NodeWidth / 2) * zoom);
+                        setPanY(viewportHeight / 2 - (placed.Y +
+                            HwirDirectedLayout.NodeHeight / 2) * zoom);
                     })
-                    .Width(184 * zoom).Height(48 * zoom)
+                    .Width(HwirDirectedLayout.NodeWidth * zoom)
+                    .Height(HwirDirectedLayout.NodeHeight * zoom)
                     .Canvas(placed.X * zoom + panX, placed.Y * zoom + panY)
-                    .AutomationName("HWIR " + node.Kind + " " + UiSafetyPolicy.Preview(node.Id, 100) +
+                    .AutomationName("HWIR " + node.Kind + " " +
+                        UiSafetyPolicy.Preview(node.Id, 100) +
                         (Props.SelectedId == node.Id ? ", selected" : ""))
                     .ToolTip("Published ID: " + UiSafetyPolicy.Preview(node.Id, 120) +
                         " · structural observation only")
                     .WithKey("node:" + node.Id));
             }
-            shapes.Add(TextBlock("STRUCTURAL VIEW · NOT PHYSICAL PLACEMENT · NOT VERIFIED")
-                .FontSize(11).Canvas(12, SurfaceHeight - 25).WithKey("watermark"));
+            shapes.Add(TextBlock("STRUCTURAL · UNQUALIFIED")
+                .FontSize(11).Canvas(12, Math.Max(10, viewportHeight - 26))
+                .WithKey("watermark"));
 
-            return ScrollView(
-                Canvas(shapes.ToArray()).Width(SurfaceWidth).Height(SurfaceHeight)
+            var selectedNode = index?.Find(Props.SelectedId);
+            var selectedEdge = selectedEdgeId is null ? null :
+                slice.Edges.FirstOrDefault(e => e.Edge.Id == selectedEdgeId)?.Edge;
+            Element details;
+            if (selectedEdge is not null)
+                details = VStack(7,
+                    TextBlock("Directed edge").Bold(),
+                    TextBlock("ID: " + selectedEdge.Id)
+                        .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                    TextBlock("Kind: " + selectedEdge.Kind),
+                    TextBlock("Pin / bus width: Unknown (not published)"),
+                    TextBlock("Label: " + (selectedEdge.Label ?? "Unknown")),
+                    Button("From · " + UiSafetyPolicy.Preview(selectedEdge.FromId, 35),
+                        () => { Select(selectedEdge.FromId); setSelectedEdgeId(null); }),
+                    Button("To · " + UiSafetyPolicy.Preview(selectedEdge.ToId, 35),
+                        () => { Select(selectedEdge.ToId); setSelectedEdgeId(null); }));
+            else if (selectedNode is not null)
+            {
+                var incidents = index!.SelectedEdges(selectedNode.Id, 8);
+                details = VStack(7,
+                    TextBlock("Node · " + selectedNode.Kind).Bold(),
+                    TextBlock("ID: " + selectedNode.Id)
+                        .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                    TextBlock("Module: " + (selectedNode.ModuleId ?? "Unknown")),
+                    TextBlock("Width: " + (selectedNode.Width ?? "Unknown")),
+                    TextBlock("Source: candidate hint only · cross-probe unavailable")
+                        .FontSize(11),
+                    TextBlock("Published incident edges: " + index.IncidentEdgeCount(selectedNode.Id)),
+                    ForEach(incidents, edge =>
+                        Button(edge.Kind + " · " + UiSafetyPolicy.Preview(edge.Id, 27), () =>
+                        {
+                            setSelectedEdgeId(edge.Id);
+                            setFocus(true);
+                            setDepth(2);
+                            setGroupFilter(null);
+                            setAutoFit(true);
+                        }).AutomationName("Inspect published edge " +
+                            UiSafetyPolicy.Preview(edge.Id, 100)).WithKey("incident:" + edge.Id)));
+            }
+            else
+                details = TextBlock(selectedEdgeId is null
+                    ? "Select a published node or edge on the canvas."
+                    : "Selected edge is outside the bounded slice; select its endpoint or narrow the scope.");
+            Element inspector = ScrollView(VStack(9,
+                HStack(6, TextBlock("Graph Inspector").Bold(),
+                    Button("×", () => setInspectorOpen(false))
+                        .AutomationName("Close HWIR Inspector")),
+                details,
+                TextBlock("Snapshot: " + UiSafetyPolicy.Preview(
+                    capture?.Graph.SnapshotId, 64)).FontSize(11)
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                TextBlock("Artifact: " + (capture?.ArtifactId ?? "Unknown"))
+                    .FontSize(11),
+                TextBlock("SHA-256: " + (capture?.Sha256 ?? "Unknown"))
+                    .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                TextBlock("Unresolved/ambiguous edges: " + (index?.IssueCount ?? 0))
+                    .FontSize(11),
+                TextBlock("No exact source/RTL relation admitted in this view.")
+                    .FontSize(11).Opacity(0.7)
+            ).Padding(10)).Width(278);
+
+            return Grid(
+                columns: [GridSize.Star(), GridSize.Auto],
+                rows: [GridSize.Star()],
+                Canvas(shapes.ToArray())
                     .Background(Theme.LayerFill).Ref(surfaceRef)
+                    .OnSizeChanged((_, args) =>
+                    {
+                        double width = args.NewSize.Width;
+                        double height = args.NewSize.Height;
+                        if (double.IsFinite(width) && width >= 280 &&
+                            Math.Abs(width - viewportWidth) >= 1)
+                            setViewportWidth(width);
+                        if (double.IsFinite(height) && height >= 220 &&
+                            Math.Abs(height - viewportHeight) >= 1)
+                            setViewportHeight(height);
+                    })
                     .OnPointerWheelChanged((_, e) =>
                     {
                         if (surfaceRef.Current is not { } surface) return;
                         int delta = e.GetCurrentPoint(surface).Properties.MouseWheelDelta;
                         if (delta == 0) return;
-                        setZoom(Math.Clamp(zoom + (delta > 0 ? 0.12 : -0.12), 0.35, 2));
+                        var pointer = e.GetCurrentPoint(surface).Position;
+                        var next = HwirDirectedLayout.ZoomAt(
+                            new(zoom, panX, panY), pointer.X, pointer.Y,
+                            delta > 0 ? 1.12 : 1 / 1.12);
+                        setAutoFit(false);
+                        setZoom(next.Zoom);
+                        setPanX(next.PanX);
+                        setPanY(next.PanY);
                         e.Handled = true;
                     })
                     .OnPan(
@@ -261,71 +389,163 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                         {
                             if (surfaceRef.Current is { } surface)
                                 surface.Translation = new Vector3(
-                                    (float)Math.Clamp(g.Translation.X, -1700, 1700),
-                                    (float)Math.Clamp(g.Translation.Y, -1200, 1200), 0);
+                                    (float)Math.Clamp(g.Translation.X, -20000, 20000),
+                                    (float)Math.Clamp(g.Translation.Y, -20000, 20000), 0);
                         },
                         onEnded: g =>
                         {
-                            setPanX(Math.Clamp(panX + g.Translation.X, -1700, 1700));
-                            setPanY(Math.Clamp(panY + g.Translation.Y, -1200, 1200));
+                            setAutoFit(false);
+                            setPanX(Math.Clamp(panX + g.Translation.X, -20000, 20000));
+                            setPanY(Math.Clamp(panY + g.Translation.Y, -20000, 20000));
                             if (surfaceRef.Current is { } surface)
                                 surface.Translation = Vector3.Zero;
                         },
                         minimumDistance: 8, withInertia: false)
-            ).Height(SurfaceHeight + 8);
+                    .Grid(row: 0, column: 0),
+                (inspectorOpen ? inspector : Empty()).Grid(row: 0, column: 1));
         }
 
         Element RenderHierarchy()
         {
-            if (index is null) return WorkspaceChrome.Empty("Indexing", "Read-only graph index is pending.");
+            if (index is null)
+                return WorkspaceChrome.Empty("Indexing", "Read-only published graph index pending.");
             int count = index.GroupCount(group);
             int last = Math.Max(0, (count - 1) / 24);
             int page = Math.Clamp(outlinePage, 0, last);
             var outline = index.GroupOutline(group, page * 24, 24);
-            return VStack(9,
-                HStack(7, Button("By module", () => { setGrouping(0); setOutlinePage(0); }),
-                    Button("By kind", () => { setGrouping(1); setOutlinePage(0); }),
-                    Button("Instances", () => { setGrouping(2); setOutlinePage(0); }),
-                    Button("All groups", () => { setGroupFilter(null); setCollapsed(new HashSet<string>()); })),
-                HStack(9,
-                    Button("Previous", () => setOutlinePage(page - 1)).IsEnabled(page > 0),
-                    TextBlock($"Groups {page + 1}/{last + 1} · {count} indexed"),
-                    Button("Next", () => setOutlinePage(page + 1)).IsEnabled(page < last)),
-                ScrollView(VStack(4,
+            var members = view?.Nodes.Take(24).ToArray() ??
+                Array.Empty<HwirGraphProjection.PlacedNode>();
+            return Grid(
+                columns: [GridSize.Px(285), GridSize.Star()],
+                rows: [GridSize.Auto, GridSize.Star()],
+                HStack(7,
+                    Button("Module scopes", () =>
+                    {
+                        setGrouping(0); setGroupFilter(null); setOutlinePage(0);
+                    }),
+                    Button("Kinds", () =>
+                    {
+                        setGrouping(1); setGroupFilter(null); setOutlinePage(0);
+                    }),
+                    Button("Instances", () =>
+                    {
+                        setGrouping(2); setGroupFilter(null); setOutlinePage(0);
+                    }),
+                    Button("All", () => { setGroupFilter(null); setAutoFit(true); }))
+                    .Grid(row: 0, column: 0, columnSpan: 2),
+                ScrollView(VStack(6,
+                    HStack(6,
+                        Button("‹", () => setOutlinePage(page - 1))
+                            .IsEnabled(page > 0).AutomationName("Previous HWIR scope page"),
+                        TextBlock($"{page + 1}/{last + 1} · {count} scopes"),
+                        Button("›", () => setOutlinePage(page + 1))
+                            .IsEnabled(page < last).AutomationName("Next HWIR scope page")),
                     ForEach(outline, item =>
-                        Button((item.Group == groupFilter ? "● " : "") +
-                            UiSafetyPolicy.Preview(item.Group, 52) + " (" + item.Count + ")",
-                            () => { setGroupFilter(item.Group); setMode(0); setFocus(false); })
-                            .AutomationName("Inspect published HWIR group " +
-                                UiSafetyPolicy.Preview(item.Group, 80))
-                            .WithKey("group:" + item.Group))
-                )).Height(400),
-                TextBlock("Module definitions and instances are distinct; a group is not an inferred electrical connection.")
-                    .Opacity(0.7));
+                        HStack(4,
+                            Button((item.Group == groupFilter ? "● " : "") +
+                                UiSafetyPolicy.Preview(item.Group, 29) +
+                                " (" + item.Count + ")", () =>
+                                {
+                                    setGroupFilter(item.Group);
+                                    if (collapsed.Contains(item.Group)) ToggleGroup(item.Group);
+                                    setAutoFit(true);
+                                })
+                                .AutomationName("Show published HWIR scope " +
+                                    UiSafetyPolicy.Preview(item.Group, 75)),
+                            Button(collapsed.Contains(item.Group) ? "▸" : "▾",
+                                () => ToggleGroup(item.Group))
+                                .AutomationName("Collapse or expand scope " +
+                                    UiSafetyPolicy.Preview(item.Group, 75))
+                        ).WithKey("scope:" + item.Group))
+                ).Padding(8)).Grid(row: 1, column: 0),
+                ScrollView(VStack(7,
+                    TextBlock("Published scope members · bounded to 24 rows").Bold(),
+                    TextBlock(groupFilter is null ? "All indexed scopes" :
+                        "Current scope: " + UiSafetyPolicy.Preview(groupFilter, 80))
+                        .FontSize(11),
+                    members.Length == 0 ? TextBlock("No visible members. Select a scope or clear filters.")
+                        : Empty(),
+                    ForEach(members, member =>
+                        Button(member.Node.Kind + "  ·  " +
+                            UiSafetyPolicy.Preview(member.Node.Id, 72),
+                            () =>
+                            {
+                                Select(member.Node.Id);
+                                setGroupFilter(null);
+                                setFocus(true);
+                                setDepth(2);
+                                setAutoFit(true);
+                                setInspectorOpen(true);
+                                setMode(0);
+                            })
+                            .AutomationName("Inspect HWIR scope member " +
+                                UiSafetyPolicy.Preview(member.Node.Id, 100))
+                            .WithKey("member:" + member.Node.Id)),
+                    TextBlock("Definitions, instances and ports are separate published nodes. " +
+                        "An instance parent path is Unknown unless supplied by the producer.")
+                        .FontSize(11).Opacity(0.7)
+                ).Padding(8)).Grid(row: 1, column: 1));
         }
 
         Element RenderTable(HwirGraphProjection.Slice slice)
         {
-            var rows = slice.Nodes.Skip(tablePage * 20).Take(20).ToArray();
             int last = Math.Max(0, (slice.Nodes.Count - 1) / 20);
-            return VStack(8,
-                HStack(10,
-                    TextBlock($"Published subset · {slice.Nodes.Count} nodes · {slice.Edges.Count} directed edges").Bold(),
-                    Button("Previous", () => setTablePage(Math.Max(0, tablePage - 1)))
-                        .IsEnabled(tablePage > 0),
-                    Button("Next", () => setTablePage(Math.Min(last, tablePage + 1)))
-                        .IsEnabled(tablePage < last)),
+            int current = Math.Clamp(tablePage, 0, last);
+            var rows = slice.Nodes.Skip(current * 20).Take(20).ToArray();
+            int edgeLast = Math.Max(0, (slice.Edges.Count - 1) / 12);
+            int currentEdge = Math.Clamp(edgePage, 0, edgeLast);
+            var edgeRows = slice.Edges.Skip(currentEdge * 12).Take(12).ToArray();
+            return Grid(
+                columns: [GridSize.Star()],
+                rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto, GridSize.Star()],
+                HStack(9,
+                    TextBlock($"Nodes · {slice.Nodes.Count} bounded").Bold(),
+                    Button("‹", () => setTablePage(current - 1))
+                        .IsEnabled(current > 0).AutomationName("Previous HWIR node table page"),
+                    TextBlock($"{current + 1}/{last + 1}"),
+                    Button("›", () => setTablePage(current + 1))
+                        .IsEnabled(current < last).AutomationName("Next HWIR node table page"))
+                    .Grid(row: 0, column: 0),
                 ScrollView(VStack(4,
                     ForEach(rows, item =>
                         Button(HStack(9,
                             TextBlock(item.Node.Id == Props.SelectedId ? "●" : "○"),
-                            TextBlock(UiSafetyPolicy.Preview(item.Node.Id, 60)).Width(260),
-                            TextBlock(item.Node.Kind.ToString()).Width(110),
-                            TextBlock(UiSafetyPolicy.Preview(item.Node.Width, 30))),
-                            () => Select(item.Node.Id))
-                            .AutomationName("Inspect HWIR node " + UiSafetyPolicy.Preview(item.Node.Id, 100))
+                            TextBlock(UiSafetyPolicy.Preview(item.Node.Id, 64)).Width(290),
+                            TextBlock(item.Node.Kind.ToString()).Width(130),
+                            TextBlock("Width: " + (item.Node.Width ?? "Unknown"))),
+                            () =>
+                            {
+                                Select(item.Node.Id);
+                                setFocus(true); setDepth(2); setGroupFilter(null);
+                                setAutoFit(true); setInspectorOpen(true); setMode(0);
+                            })
+                            .AutomationName("Inspect HWIR node on canvas " +
+                                UiSafetyPolicy.Preview(item.Node.Id, 100))
                             .WithKey("row:" + item.Node.Id))
-                )).Height(425));
+                ).Padding(4)).Grid(row: 1, column: 0),
+                HStack(9,
+                    TextBlock($"Directed edges · {slice.Edges.Count} bounded").Bold(),
+                    Button("‹", () => setEdgePage(currentEdge - 1))
+                        .IsEnabled(currentEdge > 0).AutomationName("Previous HWIR edge table page"),
+                    TextBlock($"{currentEdge + 1}/{edgeLast + 1}"),
+                    Button("›", () => setEdgePage(currentEdge + 1))
+                        .IsEnabled(currentEdge < edgeLast).AutomationName("Next HWIR edge table page"))
+                    .Grid(row: 2, column: 0),
+                ScrollView(VStack(4,
+                    ForEach(edgeRows, item =>
+                        Button(item.Edge.Kind + "  ·  " +
+                            UiSafetyPolicy.Preview(item.Edge.Id, 48) + "  ·  " +
+                            UiSafetyPolicy.Preview(item.Edge.FromId, 34) + " → " +
+                            UiSafetyPolicy.Preview(item.Edge.ToId, 34),
+                            () =>
+                            {
+                                setSelectedEdgeId(item.Edge.Id);
+                                setInspectorOpen(true); setAutoFit(true); setMode(0);
+                            })
+                            .AutomationName("Inspect directed HWIR edge on canvas " +
+                                UiSafetyPolicy.Preview(item.Edge.Id, 100))
+                            .WithKey("edge-row:" + item.Edge.Id))
+                ).Padding(4)).Grid(row: 3, column: 0));
         }
 
         Element body;
@@ -349,42 +569,69 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             body = mode == 0 ? Draw(view) : RenderTable(view);
 
         Element toolbar = HStack(6,
-            Button("Graph", () => setMode(0)).AutomationName("HWIR graph view"),
-            Button("Hierarchy", () => setMode(1)).AutomationName("HWIR hierarchy view"),
-            Button("Table", () => { setMode(2); setTablePage(0); }).AutomationName("HWIR table fallback"),
+            Button("Graph", () => { setMode(0); setAutoFit(true); })
+                .AutomationName("HWIR graph view"),
+            Button("Hierarchy", () => setMode(1))
+                .AutomationName("HWIR hierarchy view"),
+            Button("Table", () => { setMode(2); setTablePage(0); })
+                .AutomationName("HWIR table view"),
             TextBox(search, value => setSearch(value.Length > 128 ? value[..128] : value),
-                placeholderText: "Node ID or name").Width(185).Ref(searchRef)
-                .AutomationName("Search published HWIR nodes, Control F"),
+                placeholderText: "Published ID / name").Width(170).Ref(searchRef)
+                .AutomationName("Search published HWIR, Control F"),
             Button("Find", FindNode).IsEnabled(index is not null),
-            Button("Fit", Fit).AutomationName("Fit visible graph"),
-            Button("−", () => setZoom(Math.Clamp(zoom - 0.1, 0.35, 2))),
-            Button("+", () => setZoom(Math.Clamp(zoom + 0.1, 0.35, 2))));
-
-        Element filters = HStack(7,
-            Button("Top module", () =>
+            Button("Fit", Fit).IsEnabled(view is not null),
+            Button("−", () =>
+            {
+                setAutoFit(false);
+                var next = HwirDirectedLayout.ZoomAt(new(zoom, panX, panY),
+                    viewportWidth / 2, viewportHeight / 2, 1 / 1.12);
+                setZoom(next.Zoom); setPanX(next.PanX); setPanY(next.PanY);
+            }).AutomationName("Zoom out HWIR"),
+            Button("+", () =>
+            {
+                setAutoFit(false);
+                var next = HwirDirectedLayout.ZoomAt(new(zoom, panX, panY),
+                    viewportWidth / 2, viewportHeight / 2, 1.12);
+                setZoom(next.Zoom); setPanX(next.PanX); setPanY(next.PanY);
+            }).AutomationName("Zoom in HWIR"),
+            Button("Top scope", () =>
             {
                 if (capture is null) return;
                 string top = capture.Graph.TopModuleId;
                 setGrouping(0);
+                // The importer keeps child ModuleId in unprefixed producer form.
                 setGroupFilter(top.StartsWith("module:", StringComparison.Ordinal)
                     ? top["module:".Length..] : top);
-                setFocus(false);
-                setMode(0);
+                setFocus(false); setAutoFit(true); setMode(0);
             }).IsEnabled(capture is not null && index is not null),
-            Button(focus ? "Neighbourhood on" : "Neighbourhood off",
-                () => setFocus(!focus)).IsEnabled(Props.SelectedId is not null),
+            Button(focus ? "Local" : "All", () => { setFocus(!focus); setAutoFit(true); })
+                .AutomationName("Toggle bounded graph neighbourhood")
+                .IsEnabled(Props.SelectedId is not null),
+            Button("Filters" + (showFilters ? " ▴" : " ▾"),
+                () => setShowFilters(!showFilters))
+                .AutomationName("Show HWIR graph filters"),
+            Button(inspectorOpen ? "Hide details" : "Inspect",
+                () => setInspectorOpen(!inspectorOpen))
+                .AutomationName("Toggle HWIR context inspector"));
+
+        Element filters = showFilters ? HStack(7,
             Button("Depth " + depth, () => setDepth((depth + 1) % 4)),
-            Button(typedFilter switch { 1 => "Ports", 2 => "Clock edges",
-                3 => "Reset edges", _ => "All kinds" },
-                () => setTypedFilter((typedFilter + 1) % 4)),
-            Button(selectedEdgesOnly ? "Selected edges" : "All visible edges",
+            Button(focusDirection switch
+                { 1 => "Fan-in", 2 => "Fan-out", _ => "Both directions" },
+                () => setFocusDirection((focusDirection + 1) % 3)),
+            Button(typedFilter switch
+                { 1 => "Ports", 2 => "Clock edges", 3 => "Reset edges", _ => "All types" },
+                () => { setTypedFilter((typedFilter + 1) % 4); setAutoFit(true); }),
+            Button(selectedEdgesOnly ? "Selected edges" : "All edges",
                 () => setSelectedEdgesOnly(!selectedEdgesOnly)),
             Button("Clear filters", () =>
             {
-                setSearch(""); setGroupFilter(null); setFocus(false);
+                setSearch(""); setGrouping(0); setGroupFilter(null);
+                setFocus(false); setDepth(1); setFocusDirection(0);
                 setTypedFilter(0); setSelectedEdgesOnly(false);
                 setCollapsed(new HashSet<string>(StringComparer.Ordinal));
-            }));
+                setAutoFit(true);
+            })) : Empty();
 
         void OnKey(object _, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
         {
@@ -400,26 +647,45 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 view is null || mode != 0 || view.Nodes.Count == 0) return;
             if (e.Key is not (VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down))
                 return;
-            int at = Array.FindIndex(view.Nodes.ToArray(), n => n.Node.Id == Props.SelectedId);
-            int delta = e.Key switch
+            var current = view.Nodes.FirstOrDefault(n => n.Node.Id == Props.SelectedId)
+                ?? view.Nodes[0];
+            // Directional spatial navigation follows the new signal-flow layout,
+            // never the former arbitrary four-column array index.
+            var next = view.Nodes.Where(n => n.Node.Id != current.Node.Id)
+                .Where(n => e.Key switch
+                {
+                    VirtualKey.Left => n.X < current.X - 1,
+                    VirtualKey.Right => n.X > current.X + 1,
+                    VirtualKey.Up => n.Y < current.Y - 1,
+                    _ => n.Y > current.Y + 1
+                })
+                .OrderBy(n => e.Key is VirtualKey.Left or VirtualKey.Right
+                    ? Math.Abs(n.X - current.X) + 2 * Math.Abs(n.Y - current.Y)
+                    : Math.Abs(n.Y - current.Y) + 2 * Math.Abs(n.X - current.X))
+                .ThenBy(n => n.Node.Id, StringComparer.Ordinal)
+                .FirstOrDefault();
+            if (next is not null)
             {
-                VirtualKey.Left => -1, VirtualKey.Right => 1,
-                VirtualKey.Up => -4, _ => 4
-            };
-            Select(view.Nodes[Math.Clamp(at + delta, 0, view.Nodes.Count - 1)].Node.Id);
+                Select(next.Node.Id);
+                setAutoFit(false);
+                setPanX(viewportWidth / 2 - (next.X + HwirDirectedLayout.NodeWidth / 2) * zoom);
+                setPanY(viewportHeight / 2 - (next.Y + HwirDirectedLayout.NodeHeight / 2) * zoom);
+                setInspectorOpen(true);
+                setSelectedEdgeId(null);
+            }
             e.Handled = true;
         }
 
         return Grid(
             columns: [GridSize.Star()],
-            rows: [GridSize.Auto, GridSize.Auto, GridSize.Star()],
+            rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
             VStack(4,
                 HStack(12,
                     TextBlock("HWIR · " + (capture is null ? "No artifact" :
-                        UiSafetyPolicy.Preview(capture.Graph.Title, 75))).Bold().FontSize(19),
+                        UiSafetyPolicy.Preview(capture.Graph.Title, 75))).Bold().FontSize(16),
                     TextBlock(Props.Stale ? "STALE" : "StructuralOnly · Unqualified")
                         .FontSize(11).Opacity(0.7)),
-                toolbar, filters).Padding(8).Grid(row: 0, column: 0),
+                toolbar, filters).Padding(6).Grid(row: 0, column: 0),
             body.Grid(row: 1, column: 0),
             VStack(4,
                 TextBlock(view is null
@@ -433,7 +699,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                     $"Layout: deterministic local · graph issues: {index.IssueCount} · Graphviz not invoked")
                     .FontSize(11).Opacity(0.75),
                 TextBlock(notice).FontSize(11).Opacity(0.75)
-            ).Padding(8).Grid(row: 2, column: 0)
+            ).Padding(5).Grid(row: 2, column: 0)
         ).OnPreviewKeyDown(OnKey);
     }
 }

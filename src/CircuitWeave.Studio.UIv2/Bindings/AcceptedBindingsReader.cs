@@ -68,4 +68,55 @@ internal sealed class AcceptedBindingsReader
                 "S02_READ_REFUSED: " + ex.GetType().Name + " · " + ex.Message);
         }
     }
+
+    /// <summary>
+    /// Explicit compare-side admission. Every artifact must already belong to the accepted
+    /// loader snapshot, have a declared byte SHA and length, and be independently re-read.
+    /// Never choose a lock by name/order when multiple are published.
+    /// </summary>
+    internal async Task<AcceptedLockSide> ReadPinnedSideAsync(
+        StudioWorkspaceSession session, string manifestId, string lockId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(manifestId) || string.IsNullOrWhiteSpace(lockId) ||
+            string.Equals(manifestId, lockId, StringComparison.Ordinal))
+            throw new InvalidDataException("S02_COMPARE_IDS: select distinct exact manifest and lock artifact IDs.");
+
+        StudioArtifactInspection[] manifests = session.Artifacts
+            .Where(x => x.Artifact.Kind == StudioArtifactKind.HardwareBindings &&
+                string.Equals(x.Artifact.Id, manifestId, StringComparison.Ordinal))
+            .Take(2).ToArray();
+        StudioArtifactInspection[] locks = session.Artifacts
+            .Where(x => x.Artifact.Kind == StudioArtifactKind.ToolchainLock &&
+                string.Equals(x.Artifact.Id, lockId, StringComparison.Ordinal))
+            .Take(2).ToArray();
+        if (manifests.Length != 1 || locks.Length != 1 ||
+            !Pinned(manifests[0]) || !Pinned(locks[0]) ||
+            !session.Project.Artifacts.Contains(manifests[0].Artifact) ||
+            !session.Project.Artifacts.Contains(locks[0].Artifact))
+            throw new InvalidDataException(
+                "S02_COMPARE_UNPINNED: both sides require unique loader-accepted artifact IDs, declared SHA-256 and size.");
+
+        string workspace = Path.GetDirectoryName(session.ProjectPath) ??
+            throw new InvalidDataException("S02_COMPARE_PATH: accepted project directory missing.");
+        var report = await _reader.OpenAsync(workspace, session.Project,
+            bindingArtifactId: manifestId, lockArtifactId: lockId,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var matrix = BindingMatrixProjection.FromInspection(
+            session, manifests[0], locks[0], report);
+        if (matrix.Availability != BindingMatrixAvailability.Inspected)
+            throw new InvalidDataException("S02_COMPARE_REFUSED: " + matrix.Detail);
+        return new(matrix, report);
+    }
+
+    private static bool Pinned(StudioArtifactInspection x) =>
+        x.HasDeclaredDigest && x.Artifact.ByteLength is long expected &&
+        expected > 0 && x.ActualSize == expected &&
+        x.Artifact.Sha256 is { Length: 64 } declared &&
+        string.Equals(declared, x.ActualSha256, StringComparison.OrdinalIgnoreCase);
 }
+
+internal sealed record AcceptedLockSide(BindingMatrixSnapshot Matrix, BindingsInspection Inspection);

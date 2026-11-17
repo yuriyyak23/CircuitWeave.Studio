@@ -140,6 +140,13 @@ Check(parsedLock.Bindings.Count == withPins.Entries.Count,
 Check(BindingsManifestInspector.ParseLock(JsonNode.Parse(lockJson)!.ToJsonString())
     .ManifestDigest == parsedLock.ManifestDigest, "v0.1 lock JSON replay");
 var inspection = BindingsManifestInspector.Inspect(pinned, lockJson);
+Check(inspection.LockDocument is not null &&
+      inspection.LockDocument.Bindings.Keys.Order(StringComparer.Ordinal)
+          .SequenceEqual(parsedLock.Bindings.Keys.Order(StringComparer.Ordinal)),
+    "S02 typed comparison receives the same strictly parsed lock IDs, including orphan entries");
+Check(BindingsManifestInspector.Inspect(pinned, null).LockDocument is null,
+    "S02 missing lock never creates a synthetic lock document");
+
 Check(inspection.Availability == BindingsInspectionAvailability.Available &&
       inspection.Bindings.All(x => x.LockMatch == BindingLockMatch.ManifestMatched),
     "manifest/lock authored identity matches");
