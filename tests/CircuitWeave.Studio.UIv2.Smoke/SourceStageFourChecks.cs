@@ -93,7 +93,8 @@ internal static class SourceStageFourChecks
         };
         SourceOutlineEntry entryTwo = a with
         {
-            Key = "other-entry", File = fileTwo.FilePath, Line = 12
+            Key = "other-entry", File = fileTwo.FilePath, Line = 12,
+            FileSha256 = fileTwo.RawCapturedFileSha256
         };
         var two = preserved.OpenDocument(fileTwo, entryTwo);
         Check(two.Documents.Count == 2 && two.CodeQuery == "" && two.ActiveLine == 12,
