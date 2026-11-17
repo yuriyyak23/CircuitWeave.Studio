@@ -75,6 +75,7 @@ public sealed class SourceWorkspaceIndex
     public const int MaximumEntries = 25_000;
     private readonly IReadOnlyDictionary<string, string>? _captured;
     private readonly IReadOnlyList<SourceOutlineEntry> _entries;
+    private readonly HashSet<SourceOutlineEntry> _entryMembership;
     private readonly HashSet<string> _ambiguousKeys;
     // Accepted-session-local, bounded decoded model cache: multiple overloads in
     // one file must not re-index the same 2 MiB capture on every selection.
@@ -86,6 +87,7 @@ public sealed class SourceWorkspaceIndex
         IReadOnlyDictionary<string, string>? captured, bool truncated)
     {
         _entries = entries;
+        _entryMembership = entries.ToHashSet();
         _ambiguousKeys = entries.GroupBy(e => e.Key, StringComparer.Ordinal)
             .Where(g => g.Count() != 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
         _captured = captured;
@@ -268,7 +270,7 @@ public sealed class SourceWorkspaceIndex
     {
         if (_ambiguousKeys.Contains(entry.Key) ||
             entry.TextState != SourceTextState.Available ||
-            !_entries.Any(e => e.Key == entry.Key && e == entry) ||
+            !_entryMembership.Contains(entry) ||
             entry.File is null || entry.FileSha256 is null || _captured is null ||
             !_captured.TryGetValue(entry.File, out string? text)) return null;
         string key = entry.File.Length + ":" + entry.File + ":" + entry.FileSha256;
