@@ -1,0 +1,90 @@
+using CircuitWeave.Studio.Integration;
+
+namespace CircuitWeave.Studio.UIv2.Navigation;
+
+/// <summary>Artifact inspection is distinct from execution, evidence and tool readiness.</summary>
+public enum OverviewArtifactState { NoProject, Absent, Inspected, NotAssessed, Stale }
+public enum OverviewExecutionState { Unknown }
+public enum OverviewEvidenceState { Unknown, Unqualified }
+public enum OverviewToolState { NotInspected }
+
+public sealed record StageOverviewRow(
+    StageDefinition Stage,
+    OverviewArtifactState Artifact,
+    OverviewExecutionState Execution,
+    OverviewEvidenceState Evidence,
+    OverviewToolState Tool,
+    int ObservedItems,
+    string ArtifactSummary,
+    string NextAction);
+
+/// <summary>
+/// Pure, bounded overview over an already accepted StudioWorkspaceSession.
+/// Candidate build telemetry and producer-declared PASS cannot grant execution,
+/// independent evidence, or an installed/approved external tool capability.
+/// </summary>
+public static class StageOverviewProjector
+{
+    public static IReadOnlyList<StageOverviewRow> Build(StudioWorkspaceSession? session, bool stale)
+    {
+        return StageCatalog.All.Select(stage =>
+        {
+            StageAvailability available = StageAvailabilityProjector.For(stage.Id, session);
+            OverviewArtifactState artifact = session is null
+                ? OverviewArtifactState.NoProject
+                : stale ? OverviewArtifactState.Stale
+                : stage.Id == StageId.Physical ? OverviewArtifactState.NotAssessed
+                : available.State == StageDataState.AvailableUnqualified
+                    ? OverviewArtifactState.Inspected
+                    : OverviewArtifactState.Absent;
+
+            // Physical reports require separate host-pinned scope admission.
+            // StageAvailability currently counts zero here: do not infer 'absent'.
+            string artifactText = artifact switch
+            {
+                OverviewArtifactState.NoProject => "No project",
+                OverviewArtifactState.Stale => "Stale capture",
+                OverviewArtifactState.NotAssessed => "Not assessed",
+                OverviewArtifactState.Absent => "Absent",
+                _ => "Present · " + available.Artifacts + " " + (stage.Id switch
+                {
+                    StageId.Sources => "source items",
+                    StageId.Hwir => "graph nodes",
+                    _ => "artifacts"
+                })
+            };
+
+            OverviewEvidenceState evidence =
+                session is not null && !stale && stage.Id == StageId.Verification &&
+                artifact == OverviewArtifactState.Inspected
+                    ? OverviewEvidenceState.Unqualified
+                    : OverviewEvidenceState.Unknown;
+
+            string action = session is null
+                ? "Open an accepted studio.project.json before inspecting this stage."
+                : stale
+                    ? "Revalidate the publication; retained data is not a current selection."
+                    : artifact == OverviewArtifactState.Inspected
+                        ? "Inspect the published data in this read-only workspace; no proof is implied."
+                        : stage.Id == StageId.Physical
+                            ? "Inspect target, corner and report prerequisites inside Physical Design."
+                            : MissingInput(stage.Id);
+
+            return new StageOverviewRow(stage, artifact, OverviewExecutionState.Unknown,
+                evidence, OverviewToolState.NotInspected, available.Artifacts,
+                artifactText, action);
+        }).ToArray();
+    }
+
+    private static string MissingInput(StageId stage) => stage switch
+    {
+        StageId.Sources => "Publish a source inventory or captured C# text.",
+        StageId.Bindings => "Publish a manifest-bound HardwareBindings artifact.",
+        StageId.Hwir => "Publish an admitted graph with exact nodes.",
+        StageId.Optimization => "Publish MLIR; absence does not mean a pass failed.",
+        StageId.Rtl => "Publish a SystemVerilog artifact.",
+        StageId.Simulation => "Publish a VCD, FST or retire trace.",
+        StageId.Verification => "Publish a report; independent verification remains separate.",
+        _ => "Inspect the read-only stage prerequisites."
+    };
+}

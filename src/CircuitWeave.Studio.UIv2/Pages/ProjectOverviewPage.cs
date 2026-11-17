@@ -1,5 +1,4 @@
 using CircuitWeave.Studio.Integration;
-using CircuitWeave.Studio.UIv2.DesignSystem;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Safety;
 using Microsoft.UI.Reactor;
@@ -9,47 +8,80 @@ using static Microsoft.UI.Reactor.Factories;
 namespace CircuitWeave.Studio.UIv2.Pages;
 
 internal sealed record OverviewProps(StudioWorkspaceSession? Session,
-    Action<WorkbenchView> Navigate, Action OpenPublication);
+    Action<WorkbenchView> Navigate, Action OpenPublication, bool Stale);
 
+/// <summary>Four independent status axes; only accepted, read-only inputs are surfaced.</summary>
 internal sealed class ProjectOverviewPage : Component<OverviewProps>
 {
     public override Element Render()
     {
-        Element Tile(StageDefinition stage)
-        {
-            StageAvailability availability = StageAvailabilityProjector.For(stage.Id, Props.Session);
-            string state = availability.State switch
-            {
-                StageDataState.AvailableUnqualified => "Data present · unqualified",
-                StageDataState.NoProject => "No project",
-                _ => "No published artifact"
-            };
+        IReadOnlyList<StageOverviewRow> rows = StageOverviewProjector.Build(
+            Props.Session, Props.Stale);
 
-            return Button(VStack(7,
-                TextBlock($"{(int)stage.Id:00} · {stage.Title}").Bold().FontSize(17),
-                TextBlock(stage.Subtitle).FontSize(12).Opacity(0.75),
-                TextBlock(state).FontSize(12),
-                TextBlock(string.Join(" · ", stage.Tools.Take(2)))
-                    .FontSize(11).Opacity(0.65)
-            ).Padding(8), () => Props.Navigate(stage.View))
-                .Width(UiTokens.TileWidth).Height(UiTokens.TileHeight)
-                .AutomationName("Open " + stage.Title + " workspace");
-        }
+        Element Row(StageOverviewRow item) => Border(VStack(4,
+            HStack(8,
+                VStack(3,
+                    TextBlock($"{(int)item.Stage.Id:00} · {item.Stage.Title}")
+                        .Bold().FontSize(14),
+                    TextBlock(item.Stage.Subtitle).FontSize(11).Opacity(0.7)
+                ).Width(168),
+                TextBlock(item.ArtifactSummary).Width(124).FontSize(12)
+                    .AutomationName("Artifact: " + item.ArtifactSummary),
+                TextBlock(item.Execution.ToString()).Width(94).FontSize(12)
+                    .AutomationName("Execution: " + item.Execution),
+                TextBlock(item.Evidence.ToString()).Width(105).FontSize(12)
+                    .AutomationName("Evidence: " + item.Evidence),
+                TextBlock(item.Tool == OverviewToolState.NotInspected
+                    ? "Not inspected" : item.Tool.ToString()).Width(106).FontSize(12)
+                    .AutomationName("Tool: " + item.Tool),
+                Button("Open", () => Props.Navigate(item.Stage.View))
+                    .Width(75).AutomationName("Open " + item.Stage.Title + " workspace")
+            ),
+            TextBlock(item.NextAction).FontSize(11).Opacity(0.72)
+        ).Padding(7)).Background(Theme.CardBackground)
+            .WithKey(item.Stage.Id.ToString());
 
-        return ScrollView(VStack(18,
-            TextBlock("Project Overview").Bold().FontSize(28),
-            TextBlock(Props.Session is null
-                ? "No publication loaded. Select studio.project.json to inspect real compiler artifacts."
-                : UiSafetyPolicy.Preview(Props.Session.Project.Title, 180) +
-                  " · immutable read-only publication · NOT VERIFIED"),
+        return ScrollView(VStack(10,
+            TextBlock("Project Overview").Bold().FontSize(24),
             Props.Session is null
-                ? Button("Open publication…", Props.OpenPublication)
-                : TextBlock("Select an engineering stage. A tile indicates data presence, never hardware proof."),
-            HStack(12, StageCatalog.All.Take(4).Select(Tile).ToArray()),
-            HStack(12, StageCatalog.All.Skip(4).Take(4).Select(Tile).ToArray()),
-            TextBlock("All stage tools are descriptive. Opening any page cannot compile, execute EDA or upgrade evidence.")
-                .FontSize(12).Opacity(0.7)
-        ).Padding(22));
+                ? Border(VStack(7,
+                    TextBlock("Start with a published Studio project").Bold().FontSize(17),
+                    TextBlock("Open studio.project.json using the native picker. " +
+                        "The existing loader revalidates publication bytes; no build or EDA starts."),
+                    Button("Open published studio.project.json", Props.OpenPublication)
+                        .AutomationName("Open validated Studio project manifest"),
+                    TextBlock("Recent publications and a bundled demo are not available yet. " +
+                        "The eight workspaces below explain the actual prerequisites.")
+                        .FontSize(11).Opacity(0.7)
+                ).Padding(12)).Background(Theme.CardBackground)
+                : VStack(5,
+                    TextBlock(UiSafetyPolicy.Preview(Props.Session.Project.Title, 140))
+                        .Bold().FontSize(15),
+                    TextBlock("Accepted read-only snapshot · status axes do not imply compilation, equivalence or signoff.")
+                        .FontSize(11).Opacity(0.7),
+                    Props.Stale
+                        ? Border(VStack(4,
+                            TextBlock("STALE · previous accepted capture retained").Bold(),
+                            TextBlock("Open the publication again to revalidate bytes. " +
+                                "Old selections and evidence cannot become current by navigation."),
+                            Button("Re-open publication…", Props.OpenPublication)
+                        ).Padding(9)).Background(Theme.CardBackground)
+                        : Empty()
+                ),
+            TextBlock("Pipeline workspaces · inspect the published data, not a computed completion score")
+                .Bold().FontSize(14),
+            HStack(8,
+                TextBlock("WORKSPACE").Width(168).FontSize(11),
+                TextBlock("ARTIFACT").Width(124).FontSize(11),
+                TextBlock("EXECUTION").Width(94).FontSize(11),
+                TextBlock("EVIDENCE").Width(105).FontSize(11),
+                TextBlock("TOOL").Width(106).FontSize(11),
+                TextBlock("VIEW").Width(75).FontSize(11)
+            ).Opacity(0.7).Padding(7),
+            ForEach(rows, Row),
+            TextBlock("Presence means inspected data only. Execution needs scoped producer observations; " +
+                "evidence needs independent authority; tool readiness needs an approved profile.")
+                .FontSize(11).Opacity(0.7).Padding(4)
+        ).Padding(14));
     }
 }
-
