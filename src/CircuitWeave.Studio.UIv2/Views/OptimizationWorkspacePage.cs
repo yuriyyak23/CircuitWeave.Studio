@@ -313,57 +313,95 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                 rows: [GridSize.Star()],
                 Border(ScrollView(VStack(5,
                     TextBlock("Accepted MLIR artifacts").Bold().Padding(5),
-                    TextBlock(documents.Count + " inspected entries · 8 decoded previews max")
+                    TextBlock(documents.Count + " inspected artifacts · at most 8 decoded")
                         .FontSize(11).Opacity(0.75),
-                    ForEach(documents, (document, index) =>
+                    HStack(3,
+                        Button("◀", () => setState(stored with {
+                            ArtifactPage = artifactPage - 1
+                        })).IsEnabled(artifactPage > 0)
+                            .AutomationName("Previous accepted MLIR artifact group"),
+                        TextBlock("Artifacts " + (artifactPage + 1) + "/" +
+                            OptimizationNavigationProjection.PageCount(documents.Count,
+                                OptimizationNavigationProjection.ArtifactRowsPerPage))
+                            .FontSize(11),
+                        Button("▶", () => setState(stored with {
+                            ArtifactPage = artifactPage + 1
+                        })).IsEnabled(artifactPage + 1 <
+                            OptimizationNavigationProjection.PageCount(documents.Count,
+                                OptimizationNavigationProjection.ArtifactRowsPerPage))
+                            .AutomationName("Next accepted MLIR artifact group")),
+                    ForEach(visibleArtifacts, (document, index) =>
                         HStack(2,
                             Button((document.Key == current?.Key ? "● " : "") +
-                                UiSafetyPolicy.Preview(document.Key.ArtifactId, 42),
+                                UiSafetyPolicy.Preview(document.Key.ArtifactId, 28),
                                 () => Select(document.Key))
-                                .AutomationName("Open MLIR " + UiSafetyPolicy.Preview(
-                                    document.Key.ArtifactId, 72) + " exact digest " +
-                                    document.Key.Sha256)
+                                .AutomationName("Open MLIR " +
+                                    UiSafetyPolicy.Preview(document.Key.ArtifactId, 72) +
+                                    " exact inspected SHA " + document.Key.Sha256)
                                 .WithKey("open:" + index),
-                            Button("⇄", () =>
+                            Button("⇄", () => setState(stored with
                             {
-                                setState(stored with
-                                {
-                                    Tabs = stored.Tabs.PinComparison(document.Key, documents),
-                                    Mode = "Compare", RightPage = 0,
-                                    Notice = "Independent artifacts; no pass linkage."
-                                });
-                            }).IsEnabled(document.HasText && current?.HasText == true &&
+                                Tabs = stored.Tabs.PinComparison(document.Key, documents),
+                                Mode = "Compare", RightPage = 0, SelectedRow = 0,
+                                DifferencesOnly = false,
+                                Notice = "Independent captures only; no pass relation."
+                            })).IsEnabled(document.HasText && current?.HasText == true &&
                                 document.Key != current.Key)
-                                .AutomationName("Pin right comparison capture " +
+                                .AutomationName("Pin independent right MLIR artifact " +
                                     UiSafetyPolicy.Preview(document.Key.ArtifactId, 72))
                                 .WithKey("right:" + index)
-                        ).WithKey("artifact:" + index)),
-                    TextBlock(stored.AllCaptures ? "All-capture search hits (bounded)" :
-                        "Selected-capture search hits").Bold().Padding(5),
+                        ).WithKey("artifact:" +
+                            (artifactPage * OptimizationNavigationProjection.ArtifactRowsPerPage + index))),
+                    TextBlock(stored.AllCaptures ? "Find across captures" :
+                        "Find within current capture").Bold().Padding(5),
                     stored.Query.Length == 0
-                        ? TextBlock("Enter a search query above.").FontSize(11)
-                        : Empty(),
+                        ? TextBlock("Enter a query above.").FontSize(11)
+                        : !searchCurrent
+                            ? TextBlock("Searching bounded decoded previews…").FontSize(11)
+                            : hitCount == 0
+                                ? TextBlock("No matches in accepted displayed prefixes.")
+                                    .FontSize(11)
+                                : Empty(),
+                    HStack(3,
+                        Button("◀", () => setState(stored with {
+                            HitPage = hitPage - 1
+                        })).IsEnabled(hitPage > 0)
+                            .AutomationName("Previous MLIR search results"),
+                        TextBlock("Hits " + hitCount + " · page " + (hitPage + 1) + "/" +
+                            OptimizationNavigationProjection.PageCount(hitCount,
+                                OptimizationNavigationProjection.SearchRowsPerPage))
+                            .FontSize(11),
+                        Button("▶", () => setState(stored with {
+                            HitPage = hitPage + 1
+                        })).IsEnabled(hitPage + 1 <
+                            OptimizationNavigationProjection.PageCount(hitCount,
+                                OptimizationNavigationProjection.SearchRowsPerPage))
+                            .AutomationName("Next MLIR search results")),
                     stored.AllCaptures
                         ? VStack(2,
-                            ForEach(globalHits.Take(OptimizationWorkbenchProjector.MaxGlobalHits),
-                                (hit, index) =>
-                                    Button(UiSafetyPolicy.Preview(hit.Key.ArtifactId, 30) +
-                                        " L" + hit.Line + ":" + hit.Column +
-                                        " · " + UiSafetyPolicy.Preview(hit.LexicalGroup, 30),
-                                        () => Select(hit.Key, hit.Line))
-                                        .AutomationName("Select exact MLIR search hit " +
-                                            hit.Key.ArtifactId + " line " + hit.Line)
-                                        .WithKey("global:" + index)),
-                            TextBlock("Lexical labels only · ≤" +
-                                OptimizationWorkbenchProjector.MaxGlobalHits + " hits")
-                                .FontSize(11).Opacity(0.7))
+                            ForEach(visibleGlobalHits, (hit, index) =>
+                                Button(UiSafetyPolicy.Preview(hit.Key.ArtifactId, 22) +
+                                    " L" + hit.Line + ":" + hit.Column +
+                                    " · " + UiSafetyPolicy.Preview(hit.Snippet, 26),
+                                    () => Select(hit.Key, hit.Line))
+                                    .AutomationName("Open accepted MLIR search hit " +
+                                        hit.Key.ArtifactId + " line " + hit.Line +
+                                        " column " + hit.Column)
+                                    .WithKey("global:" + hitPage + ":" + index)),
+                            TextBlock("Lexical grouping · max " +
+                                OptimizationWorkbenchProjector.MaxGlobalHits +
+                                " hits across captures").FontSize(11).Opacity(0.7))
                         : VStack(2,
-                            ForEach(localHits.Take(32), (hit, index) =>
+                            ForEach(visibleLocalHits, (hit, index) =>
                                 Button("L" + hit.Line + ":" + hit.Column + " · " +
-                                    UiSafetyPolicy.Preview(hit.Snippet, 32),
+                                    UiSafetyPolicy.Preview(hit.Snippet, 26),
                                     () => Jump(hit.Line))
-                                    .AutomationName("Go to MLIR match line " + hit.Line)
-                                    .WithKey("local:" + index)))
+                                    .AutomationName("Go to accepted MLIR match line " +
+                                        hit.Line + " column " + hit.Column)
+                                    .WithKey("local:" + hitPage + ":" + index)),
+                            TextBlock("Displayed prefixes only · max " +
+                                OptimizationPreviewProjector.MaxHits + " hits")
+                                .FontSize(11).Opacity(0.7))
                 ).Padding(5))).Background(Theme.CardBackground).Grid(row: 0, column: 0),
                 Grid(
                     columns: [GridSize.Star()],
