@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 namespace CircuitWeave.Studio.UIv2.Optimization;
 
@@ -70,7 +71,8 @@ public static class OptimizationPreviewProjector
     public static IReadOnlyList<OptimizationPreviewDocument> Capture(
         string projectId, long acceptedRevision,
         IEnumerable<OptimizationArtifactCapture> artifacts,
-        IEnumerable<OptimizationPreviewCapture>? previews)
+        IEnumerable<OptimizationPreviewCapture>? previews,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(artifacts);
         var source = artifacts.Take(MaxArtifacts).ToArray();
@@ -81,6 +83,7 @@ public static class OptimizationPreviewProjector
 
         foreach (var artifact in source)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var key = new OptimizationViewerKey(projectId, acceptedRevision,
                 artifact.ArtifactId, artifact.ActualSha256, OptimizationViewerKey.MlirText);
             OptimizationPreviewDocument Refuse(string reason) =>
@@ -150,14 +153,15 @@ public static class OptimizationPreviewProjector
                 continue;
             }
 
-            result.Add(ProjectText(key, artifact, preview.Text));
+            result.Add(ProjectText(key, artifact, preview.Text, cancellationToken));
         }
 
         return result.AsReadOnly();
     }
 
     private static OptimizationPreviewDocument ProjectText(
-        OptimizationViewerKey key, OptimizationArtifactCapture artifact, string text)
+        OptimizationViewerKey key, OptimizationArtifactCapture artifact, string text,
+        CancellationToken cancellationToken)
     {
         int limit = Math.Min(text.Length, MaxCharacters);
         if (limit > 0 && limit < text.Length &&
@@ -170,6 +174,7 @@ public static class OptimizationPreviewProjector
         bool clippedLine = false;
         while (cursor < limit && lines.Count < MaxLines)
         {
+            if ((lines.Count & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
             int first = cursor;
             while (cursor < limit && text[cursor] is not ('\r' or '\n')) cursor++;
             int fullLength = cursor - first;
