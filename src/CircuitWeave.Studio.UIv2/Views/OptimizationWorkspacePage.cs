@@ -29,7 +29,10 @@ internal sealed record OptimizationUiState(
     int SelectedRow = 0, string GoTo = "", string CopyFirst = "1",
     string CopyLast = "1", string Notice = "",
     int ArtifactPage = 0, int HitPage = 0, int MarkerPage = 0,
-    bool DifferencesOnly = false);
+    bool DifferencesOnly = false, string CatalogQuery = "",
+    OptimizationCatalogMode CatalogMode = OptimizationCatalogMode.All,
+    string DecodedOffset = "", int SelectedColumn = 0,
+    int SelectedDiffRow = 0);
 
 /// <summary>
 /// Read-only MLIR workbench over loader-admitted immutable previews.
@@ -164,7 +167,8 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                 CopyFirst = Math.Max(1, line).ToString(),
                 CopyLast = Math.Max(1, line).ToString(), Notice = "",
                 ArtifactPage = OptimizationNavigationProjection.ArtifactPage(documents, key),
-                HitPage = 0, MarkerPage = 0, DifferencesOnly = false
+                HitPage = 0, MarkerPage = 0, DifferencesOnly = false,
+                SelectedDiffRow = 0, SelectedColumn = 0
             });
         }
         void Jump(int line)
@@ -178,9 +182,35 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
             setState(stored with
             {
                 LeftPage = (line - 1) / OptimizationPreviewProjector.PageLines,
-                SelectedRow = line, CopyFirst = line.ToString(),
+                SelectedRow = line, SelectedColumn = 1, SelectedDiffRow = 0,
+                CopyFirst = line.ToString(),
                 CopyLast = line.ToString(),
                 Notice = "Local decoded MLIR coordinate only; no source-map or pass link."
+            });
+        }
+        void JumpOffset()
+        {
+            if (current is null || Props.Stale ||
+                !int.TryParse(stored.DecodedOffset, out int offset))
+            {
+                setState(stored with {
+                    Notice = "Enter a valid nonnegative decoded UTF-16 offset."
+                });
+                return;
+            }
+            OptimizationOffsetLocation location = OptimizationTextNavigator.Locate(current, offset);
+            if (!location.CanNavigate)
+            {
+                setState(stored with { Notice = location.Reason });
+                return;
+            }
+            setState(stored with {
+                LeftPage = (location.Line - 1) / OptimizationPreviewProjector.PageLines,
+                SelectedRow = location.Line, SelectedColumn = location.Column,
+                SelectedDiffRow = 0, CopyFirst = location.Line.ToString(),
+                CopyLast = location.Line.ToString(), Mode = "Text",
+                Notice = "Located UTF-16 offset " + offset + " at L" + location.Line +
+                    ":" + location.Column + " (decoded display, NOT original MLIR bytes)."
             });
         }
         void Copy()
