@@ -42,7 +42,7 @@ public sealed record SourceOpenDocument(
             string.Equals(e.Key, SelectedEntryKey, StringComparison.Ordinal))
             .Take(2).ToArray();
         return entries.Length == 1 && !index.IsAmbiguous(entries[0]) &&
-            Equals(Identity, SourceDocumentIdentity.Capture(session, revision, entries[0]));
+            object.Equals(Identity, SourceDocumentIdentity.Capture(session, revision, entries[0]));
     }
 
     public static SourceOpenDocument Create(SourceDocumentIdentity identity, SourceOutlineEntry entry) =>
