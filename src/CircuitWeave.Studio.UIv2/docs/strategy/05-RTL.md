@@ -70,3 +70,32 @@ navigation actions, report provenance and mapping status, and
 understand that visible RTL is not accepted hardware. Real netlist
 visualization does not require a new Studio synthesis engine.
 Core P00/P08/P13 + Studio P5 are dependencies.
+
+## Реальный прогресс реализации · актуализация 2026-11-17
+
+Этот раздел **дополняет стратегию**, а не меняет её DoD. Исходные
+описания экрана, workflow и negative gate выше остаются требованиями.
+
+| Итерация | Фактический UIv2 результат | Проверка / блокировка |
+|---|---|---|
+| S05 I–II, merged PR #12 | Digest/size/path-bound SystemVerilog preview, нативный read-only Code/Netlist/Diff, 36-стр. страницы, lexical markers, bounded textual diff | Native Windows UIA/perf не зафиксированы; Code ограничен первым 65 536 UTF-16 |
+| S05 III, merged PR #22 | Принятая Yosys JSON topology, модульно-локальный numeric-bit browser (32/страница), port/cell-pin endpoints, net aliases через существующий Schematic consumer | StructuralOnly, не RTL equivalence; native QA остаётся отдельной |
+| S05 IV, proposed (см. [отчёт](../S05_RTL_PHASE_IV.md)) | Off-dispatcher index всего уже принятого RTL preview (до 1 млн UTF-16 / 100 тыс. строк), 36-стр. окна, full literal search по явному действию, дальний GoTo, выбранная колонка, 512-символьный контекст | Build/smoke/Windows native QA **NotRun** в авторском окружении; не считать release-accepted |
+
+**Статус S05-A:** функциональное read-only представление и поиск реализованы
+в исходниках; full-preview index ожидает Windows QA. Сохранён prefix fallback.
+**Статус S05-B:** текстовые маркеры lexical-only; typed module/signal hierarchy,
+привязанные к SHA координаты compiler diagnostics и error navigation
+**Blocked** до versioned producer-owned contracts. Проектные строки Problems
+не становятся позиционными RTL diagnostics.
+**Статус S05-C:** независимый bounded read-only Yosys inspector и numeric-bit
+exploration реализованы в Studio; *qualified* RTL↔HWIR/source
+mapping и external viewer/tool one-use handoff **Blocked**.
+**Статус S05-D:** source negative-smoke расширен; выполнение сборки/smoke,
+native UIA/Narrator/High Contrast/DPI 100/125/150/200, screenshots,
+zero-EDA instrumentation и p95 benchmark должны быть проведены на Windows
+до объявления Viewer Accepted.
+
+Ограничения нельзя обходить повышением UI preview budget за пределы строгой
+границы StudioWorkspaceLoader, введением собственного SV parser, Yosys/Verible
+runner или сопоставлением module/signal по одинаковым строковым именам.

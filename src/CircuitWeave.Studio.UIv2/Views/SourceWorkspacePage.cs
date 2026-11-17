@@ -43,7 +43,10 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         bool hitsOpen = editor.HitsOpen;
         string notice = editor.Notice;
 
-        void Save(SourceEditorUiState next) => Props.SaveEditorState(next);
+        // Saving also snapshots independent cursor/search context for the active
+        // typed file tab; a stage TabView remount cannot mix two source files.
+        void Save(SourceEditorUiState next) =>
+            Props.SaveEditorState(next.RememberActiveDocument());
         void setSymbolSearch(string value) => Save(editor with { SymbolQuery = value });
         void setGoToLine(string value) => Save(editor with { GoToText = value });
         void setFontSize(double value) => Save(editor with { FontSize = value });
@@ -58,6 +61,23 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         SourceWorkspaceIndex index = UseMemo(() =>
             SourceWorkspaceIndex.ForAcceptedSession(Props.Session),
             new object[] { Props.Session!, Props.Revision });
+        // Tab trust depends on accepted identity + member anchor, not on every
+        // keystroke changing a per-file cursor. Avoid repeated 25k-symbol scans.
+        string tabIdentitySignature = string.Concat(editor.Documents.Select(d =>
+            d.Key.Length + ":" + d.Key +
+            d.SelectedEntryKey.Length + ":" + d.SelectedEntryKey));
+        IReadOnlyDictionary<string, bool> tabValid = UseMemo(() =>
+        {
+            Dictionary<string, bool> states = new(StringComparer.Ordinal);
+            foreach (IGrouping<string, SourceOpenDocument> group in editor.Documents
+                .GroupBy(d => d.Key, StringComparer.Ordinal))
+            {
+                SourceOpenDocument[] candidates = group.Take(2).ToArray();
+                states[group.Key] = candidates.Length == 1 &&
+                    candidates[0].IsCurrent(Props.Session, Props.Revision, index);
+            }
+            return states;
+        }, new object[] { Props.Session!, Props.Revision, index, tabIdentitySignature });
 
         if (Props.Session is null)
             return VStack(10,
@@ -79,7 +99,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             new object[] { index, symbolSearch, blockingOnly });
         IReadOnlyList<SourceTreeRow> tree = UseMemo(() => index.VisibleTree(symbolSearch, collapsed,
             groupFiles, blockingOnly), new object[] { index, symbolSearch, collapsed, groupFiles, blockingOnly });
-        SourceOutlineEntry? selected = index.Entries.FirstOrDefault(e => e.Key == selectedKey);
+        SourceOutlineEntry? selected = index.FindUniqueByKey(selectedKey);
         selected ??= index.Entries.FirstOrDefault(e => e.IsMember &&
             e.TextState == SourceTextState.Available && !index.IsAmbiguous(e)) ??
             index.Entries.FirstOrDefault(e => e.TextState == SourceTextState.Available &&
@@ -129,14 +149,59 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
 
         void Select(SourceOutlineEntry entry)
         {
-            Save(editor.Select(entry) with
+            if (Props.Stale)
             {
-                Notice = index.IsAmbiguous(entry)
-                    ? "Duplicate exact symbol/location identity. Source opening is blocked."
-                    : "Selected exact published assembly/type/member/location."
-            });
+                setNotice("Stale publication: revalidate before a new file selection.");
+                return;
+            }
+            if (index.IsAmbiguous(entry))
+            {
+                setNotice("Duplicate exact symbol/location identity. Selection blocked.");
+                return;
+            }
+
+            SourceDocumentIdentity? openedIdentity = SourceDocumentIdentity.Capture(
+                Props.Session, Props.Revision, entry);
+            SourceEditorUiState next = openedIdentity is null
+                ? editor.Select(entry) with
+                {
+                    Notice = "Selected published metadata only · exact captured text unavailable."
+                }
+                : editor.OpenDocument(openedIdentity, entry);
+            Save(next);
+            if (openedIdentity is not null &&
+                next.ActiveDocumentKey != SourceOpenDocument.KeyFor(openedIdentity))
+                return; // The bounded tab limit refused this file; preserve old inspector.
             Props.ShowSourceDetails(SourceWorkspaceSelection.Capture(
                 Props.Session, Props.Revision, entry));
+        }
+
+        void ActivateTab(SourceOpenDocument tab)
+        {
+            if (Props.Stale || !tabValid.TryGetValue(tab.Key, out bool admitted) || !admitted)
+            {
+                setNotice("Source tab blocked: stale or ambiguous published identity.");
+                return;
+            }
+            SourceEditorUiState next = editor.ActivateDocument(tab.Key);
+            Save(next);
+            SourceOutlineEntry? entry = index.FindUniqueByKey(next.SelectedKey);
+            if (entry is not null && !index.IsAmbiguous(entry))
+                Props.ShowSourceDetails(SourceWorkspaceSelection.Capture(
+                    Props.Session, Props.Revision, entry));
+        }
+
+        void CloseTab(SourceOpenDocument tab)
+        {
+            SourceEditorUiState next = editor.CloseDocument(tab.Key);
+            Save(next);
+            // Inspector must not keep facts for a file whose active tab just closed.
+            if (editor.ActiveDocumentKey == tab.Key)
+            {
+                SourceOutlineEntry? replacement = index.FindUniqueByKey(next.SelectedKey);
+                Props.ShowSourceDetails(replacement is null ? null :
+                    SourceWorkspaceSelection.Capture(Props.Session, Props.Revision, replacement));
+            }
         }
 
         void Toggle(string key)
@@ -206,6 +271,15 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 if (editor.OutlineVisible)
                     outlineRef.Current?.Focus(FocusState.Programmatic);
                 else Save(editor with { OutlineVisible = true });
+                args.Handled = true;
+                return;
+            }
+            if (ctrl && (args.Key is VirtualKey.PageDown or VirtualKey.PageUp))
+            {
+                SourceEditorUiState next = editor.CycleDocument(args.Key == VirtualKey.PageUp);
+                SourceOpenDocument? target = next.Documents.FirstOrDefault(
+                    d => d.Key == next.ActiveDocumentKey);
+                if (target is not null) ActivateTab(target);
                 args.Handled = true;
                 return;
             }
@@ -298,17 +372,39 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         Element code = Grid(
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Auto, GridSize.Star(), GridSize.Auto],
-            HStack(8,
-                Button(editor.OutlineVisible ? "Hide outline" : "Show outline",
-                    () => Save(editor with { OutlineVisible = !editor.OutlineVisible }))
-                    .AutomationName("Toggle C# symbols outline pane"),
-                TextBlock(selected is null ? "Captured C#" :
-                    UiSafetyPolicy.Preview(selected.File is null ?
-                        selected.Label : System.IO.Path.GetFileName(selected.File), 65))
-                    .Bold().FontSize(17),
-                TextBlock(Props.Stale ? "STALE · prior accepted snapshot" :
-                    document is null ? "No decoded text" : "Read-only · accepted bytes")
-                    .FontSize(11).Opacity(0.75)
+            VStack(4,
+                HStack(4,
+                    TextBlock("FILES").FontSize(11).Opacity(0.7),
+                    ForEach(editor.Documents, (tab, i) =>
+                        HStack(0,
+                            Button(
+                                (tab.Key == editor.ActiveDocumentKey ? "● " : "") +
+                                UiSafetyPolicy.Preview(System.IO.Path.GetFileName(tab.Identity.FilePath), 16),
+                                () => ActivateTab(tab))
+                                .IsEnabled(!Props.Stale && tabValid.TryGetValue(tab.Key, out bool valid) && valid)
+                                .ToolTip(tab.Identity.FilePath + " · captured SHA " + tab.Identity.RawCapturedFileSha256[..12])
+                                .AutomationName("Activate accepted C# file " + tab.Identity.FilePath),
+                            Button("×", () => CloseTab(tab))
+                                .AutomationName("Close local C# file tab " + tab.Identity.FilePath)
+                        ).WithKey(tab.Key)),
+                    TextBlock(editor.Documents.Count == 0
+                        ? "Preview · select a captured source member" :
+                        editor.Documents.Count + "/" + SourceOpenDocument.MaximumOpenDocuments +
+                            " · Ctrl+PgUp/PgDn")
+                        .FontSize(11).Opacity(0.7)
+                ),
+                HStack(8,
+                    Button(editor.OutlineVisible ? "Hide outline" : "Show outline",
+                        () => Save(editor with { OutlineVisible = !editor.OutlineVisible }))
+                        .AutomationName("Toggle C# symbols outline pane"),
+                    TextBlock(selected is null ? "Captured C#" :
+                        UiSafetyPolicy.Preview(selected.File is null ?
+                            selected.Label : System.IO.Path.GetFileName(selected.File), 65))
+                        .Bold().FontSize(17),
+                    TextBlock(Props.Stale ? "STALE · prior accepted snapshot" :
+                        document is null ? "No decoded text" : "Read-only · accepted bytes")
+                        .FontSize(11).Opacity(0.75)
+                )
             ).Padding(6).Grid(row: 0, column: 0),
             HStack(6,
                 TextBox(codeSearch, value =>

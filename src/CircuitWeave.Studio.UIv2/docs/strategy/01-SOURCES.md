@@ -63,3 +63,50 @@ Acceptance: при настоящем accepted capture доступны файл
 отменяет прежние transition/cross-probe; 1000+ symbols обрабатываются
 виртуализацией; Windows keyboard/Narrator и NoProject QA проходят.
 Связанные core роли: Roslyn P05, provenance P13, Studio source explorer P2.
+
+
+## Реализация по итерациям (checkpoint S01-IV · 17.11.2026)
+
+Этот раздел отражает **реализованный код**, а не подтверждённую нативную приёмку
+или факт compiler/hardware execution. Полные статусы и негативные тесты:
+[S01 Stage IV Evidence](../S01_STAGE_IV_EVIDENCE.md).
+
+| Направление | Статус на этапе IV | Основание / граница |
+|---|---|---|
+| S01-A: SourceInventory, overload-aware outline, search, captured read-only editor | **Implemented UI-only** | Строгий уже принятый StudioWorkspaceSession; bounded text/virtualization, SHA разделены по уровням; без live-file fallback |
+| S01-A: запоминание выбора между stage tabs | **Implemented UI-only** | projectId + accepted revision; reset на успешном новом snapshot |
+| S01-A: несколько C# файлов в пределах Sources | **Implemented UI-only, Stage IV** | До четырёх source-file tabs по project/revision + inspected container IDs/SHAs + raw file digest/path/assembly; локальный TabView-подобный ряд, не новые глобальные artifact tabs; закрытие, Ctrl+PgUp/PgDn, независимый поиск и курсор |
+| S01-B: источники producer-facts, blockers, source dependencies | **Partial** | Наблюдаемые значения в facts/Inspector; невозможна точная per-member Roslyn CFG/effect admission без producer DTO |
+| S01-C: exact C# member → HWIR navigation | **Blocked / producer** | SourceMap не предоставляет versioned single digest-bound full Member.Id inverse relation. Open HWIR остается disabled |
+| S01-D: negative pure smoke | **Authored, execution NotRun здесь** | wrong SHA, duplicate, overload, stale, wrong revision, tab cap/close, collisions, bounded source |
+| S01-D: Windows x64 GUI, Narrator/UIA, keyboard, DPI, RSS/p95 | **NotRun** | На соответствующем native host нужны реальные accepted HybridCPU artifacts и измерения |
+| Global artifact-specific TabView / split editor | **NotImplemented / separate UXV2-DOCS** | Четыре локальных S01 file tabs **не считаются** shell-wide artifact documents |
+
+### Текущие пользовательские сценарии
+
+Открыть принятую публикацию → C# Sources → выбрать **точный** метод/файл →
+вкладка опубликованного файла → открыть до четырёх файлов → переключаться
+между ними, сохраняя отдельные локальные поиск/строку; закрывать вкладки.
+Файлы с одинаковым display-name из разных identity не объединяются.
+При пятом файле явный отказ до закрытия вкладки, без скрытого LRU-удаления
+открытого документа. При принятии новой ревизии tab-state сбрасывается,
+при неуспешной/отменённой повторной загрузке остаётся последняя accepted
+сессия с маркировкой STALE. Несовпадение SHA, duplicate или stale tab
+не разрешает новую навигацию. Ни один tab не читает текущую файловую систему.
+
+### Что дальше
+
+1. S01-D: выполнить pinned .NET 11 Windows build/smoke, GUI screenshots на
+   1366×768 и 1440×900 при DPI 100/125/150/200, High Contrast,
+   клавиатурный фокус/UIA/Narrator, p95/RSS на 1k/25k symbols и реальном
+   accepted HybridCPU captured source; записать отдельные PASS/FAIL/NotRun.
+2. UXV2-DOCS: единые typed artifact tabs, MRU/split и focus restoration
+   на уровне общего shell, не создавать вторую систему импортирования.
+3. Producer/Integration: versioned bounded per-member Roslyn admission с
+   диапазонами diagnostics и source digest; затем exact digest-bound
+   full overload Member.Id → canonical HWIR relation с validation. После
+   этого — отдельный PR на cross-probe. До него **Blocked**, не Verified.
+
+**S01 viewer implementation остаётся Partial** до закрытия нативной QA
+и producer-dependent функций. Срабатывание search/статус producer не
+являются доказательством синтеза, lowering или verification.

@@ -70,6 +70,55 @@ internal sealed class AcceptedBindingsReader
     }
 
     /// <summary>
+    /// Explicit, non-comparison Contract Matrix selection; no inferred lock pairing.
+    /// Both bytes are rechecked by the strict legacy reader after loader acceptance.
+    /// A null lock ID is allowed only when the accepted inventory contains no lock.
+    /// </summary>
+    internal async Task<BindingMatrixSnapshot> ReadSelectedAsync(
+        StudioWorkspaceSession session, string manifestId, string? lockId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        cancellationToken.ThrowIfCancellationRequested();
+        BindingArtifactChoice choice = BindingArtifactSelection.Choose(
+            session, manifestId, lockId);
+        if (!choice.Admitted || choice.Manifest is null)
+            return BindingMatrixSnapshot.Empty(session.Project.ProjectId,
+                BindingMatrixAvailability.Blocked, choice.Reason);
+
+        try
+        {
+            string workspace = Path.GetDirectoryName(session.ProjectPath) ??
+                throw new InvalidDataException("S02_CHOICE_PATH: accepted project directory missing.");
+            BindingsInspection report = await _reader.OpenAsync(workspace, session.Project,
+                bindingArtifactId: choice.Manifest.Artifact.Id,
+                lockArtifactId: choice.Lock?.Artifact.Id,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return BindingMatrixProjection.FromInspection(
+                session, choice.Manifest, choice.Lock, report);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (BindingsInspectorException ex)
+        {
+            return BindingMatrixSnapshot.Empty(session.Project.ProjectId,
+                ex.Code == BindingsInspectorCodes.InvalidSchema
+                    ? BindingMatrixAvailability.Unsupported : BindingMatrixAvailability.Blocked,
+                ex.Code + ": " + ex.Message);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            InvalidDataException or ArgumentException or System.Security.SecurityException)
+        {
+            return BindingMatrixSnapshot.Empty(session.Project.ProjectId,
+                BindingMatrixAvailability.Blocked,
+                "S02_CHOICE_READ_REFUSED: " + ex.GetType().Name + " · " + ex.Message);
+        }
+    }
+
+    /// <summary>
     /// Explicit compare-side admission. Every artifact must already belong to the accepted
     /// loader snapshot, have a declared byte SHA and length, and be independently re-read.
     /// Never choose a lock by name/order when multiple are published.

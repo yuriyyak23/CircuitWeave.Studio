@@ -6,7 +6,7 @@ It does not modify or replace the existing CircuitWeave.Studio.WinUI executable.
 ## First runnable slice
 
 - Classic native Reactor MenuBar: File / Edit / View / Project / Stages / Tools / Window / Help.
-- WinUI TabView; permanent Project Overview plus up to 15 other closeable documents.
+- WinUI TabView; permanent Project Overview plus up to 15 other closeable documents. UXV2-DOCS PR adds session-scoped MRU and bounded Ctrl+P/Ctrl+Shift+P shell navigation (Windows QA pending).
 - Project Overview 2.0: eight compact C# → Physical Design stage rows with separate artifact, execution, evidence and tool states, explicit prerequisites, and read-only routes. The states are not a pipeline completion or proof score.
 - Project Explorer, selection Inspector and collapsible Output/Diagnostics.
 - Open/refresh through the existing, fail-closed StudioWorkspaceLoader and native Windows picker.
@@ -65,6 +65,7 @@ docs/SECURITY.md, docs/IMPLEMENTATION_ROADMAP.md and docs/ACCEPTANCE.md.
 [Общая стратегия C# → Physical Design: восемь stage workspaces](docs/strategy/README.md)
 с отдельными контрактами и UX-планами для каждого этапа,
 [матрицей текущего состояния](docs/strategy/CURRENT-TO-TARGET.md),
+[актуальным состоянием и незакрытыми задачами фазы](docs/strategy/PHASE_PROGRESS.md),
 [wireframes](docs/strategy/WIREFRAMES.md) и
 [тестами приёмки](docs/strategy/ACCEPTANCE.md).
 Это проектная документация, а не реализация этих 8 экранов.
