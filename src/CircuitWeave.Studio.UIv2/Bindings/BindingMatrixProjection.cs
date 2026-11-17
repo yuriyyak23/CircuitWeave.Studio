@@ -33,7 +33,10 @@ public sealed record BindingMatrixRow(
     public string LockState => Entry.LockMatch.ToString();
     public string ReasonOrigin => ReasonCode.StartsWith("PRODUCER_", StringComparison.Ordinal)
         || ReasonCode.StartsWith("AUTHORING_", StringComparison.Ordinal)
-        ? "Producer-authored / unqualified" : "Reader structural check (not hardware verification)";
+        ? "Producer-authored / unqualified"
+        : ReasonCode.StartsWith("S02_LOCK_", StringComparison.Ordinal)
+            ? "Reader lock/pin inspection · NOT hardware verification"
+            : "Studio trust gate · no independent resolution";
     public bool HasLockConflict => Entry.LockMatch == BindingLockMatch.Stale;
 }
 
@@ -184,10 +187,11 @@ public static class BindingMatrixProjection
     /// <summary>Bounded deterministic table. Filtering never resolves hardware or accepts evidence.</summary>
     public static IReadOnlyList<BindingMatrixRow> Filter(
         IReadOnlyList<BindingMatrixRow> rows, string? query, string? status,
-        string? sort, int page, string? provider = null, bool descending = false)
+        string? sort, int page, string? provider = null, bool descending = false,
+        string? reasonCode = null)
     {
         ArgumentNullException.ThrowIfNull(rows);
-        IEnumerable<BindingMatrixRow> filtered = Matches(rows, query, status, provider);
+        IEnumerable<BindingMatrixRow> filtered = Matches(rows, query, status, provider, reasonCode);
         IOrderedEnumerable<BindingMatrixRow> ordered = sort switch
         {
             "Provider" => descending
@@ -221,20 +225,26 @@ public static class BindingMatrixProjection
     }
 
     public static int Count(IReadOnlyList<BindingMatrixRow> rows,
-        string? query, string? status, string? provider = null)
+        string? query, string? status, string? provider = null,
+        string? reasonCode = null)
     {
         ArgumentNullException.ThrowIfNull(rows);
-        return Matches(rows, query, status, provider).Count();
+        return Matches(rows, query, status, provider, reasonCode).Count();
     }
 
     private static IEnumerable<BindingMatrixRow> Matches(
-        IReadOnlyList<BindingMatrixRow> rows, string? query, string? status, string? provider)
+        IReadOnlyList<BindingMatrixRow> rows, string? query, string? status, string? provider,
+        string? reasonCode)
     {
         string term = (query ?? "").Trim();
         if (term.Length > MaxQuery) term = term[..MaxQuery];
         string providerTerm = (provider ?? "").Trim();
         if (providerTerm.Length > MaxQuery) providerTerm = providerTerm[..MaxQuery];
+        string reasonTerm = (reasonCode ?? "").Trim();
+        if (reasonTerm.Length > 128) reasonTerm = reasonTerm[..128];
         return rows.Where(r =>
+            (reasonTerm.Length == 0 ||
+             string.Equals(r.ReasonCode, reasonTerm, StringComparison.Ordinal)) &&
             (term.Length == 0 ||
              r.BindingId.Contains(term, StringComparison.OrdinalIgnoreCase) ||
              r.Source.Contains(term, StringComparison.OrdinalIgnoreCase) ||
@@ -245,6 +255,8 @@ public static class BindingMatrixProjection
             (status is null or "" or "All" or "Unresolved" ||
              (status == "Qualified" ? false :
               status == "Lock conflict" ? r.HasLockConflict :
+              status == "Reader issue" ? r.Entry.LockMatch != BindingLockMatch.ManifestMatched :
+              status == "Provider missing" ? string.IsNullOrEmpty(r.ProviderId) :
               status == "Needs attention" ? r.Resolution is
                   BindingMatrixResolution.Blocked or BindingMatrixResolution.Unknown :
               string.Equals(r.Resolution.ToString(), status, StringComparison.Ordinal))));
