@@ -312,7 +312,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
 
         void Seek(ulong tick)
         {
-            if (model is null || tick > last) { setDiagnostic("Blocked: outside the observed preview."); return; }
+            if (model is null || tick > last) { setDiagnostic("Blocked: outside the admitted VCD tick range."); return; }
             setCursor(tick);
             if (tick < visible.Start || tick > visible.End)
             {
