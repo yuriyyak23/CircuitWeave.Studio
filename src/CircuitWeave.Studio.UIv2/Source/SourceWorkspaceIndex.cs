@@ -231,8 +231,9 @@ public sealed class SourceWorkspaceIndex
 
     public SourceDocumentModel? OpenText(SourceOutlineEntry entry)
     {
-        if (entry.TextState != SourceTextState.Available || entry.File is null ||
-            entry.FileSha256 is null || _captured is null ||
+        if (entry.TextState != SourceTextState.Available ||
+            !_entries.Any(e => e.Key == entry.Key && e == entry) ||
+            entry.File is null || entry.FileSha256 is null || _captured is null ||
             !_captured.TryGetValue(entry.File, out var text)) return null;
         return SourceDocumentModel.Create(entry.File, entry.FileSha256, text);
     }
