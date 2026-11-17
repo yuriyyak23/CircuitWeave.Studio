@@ -1,4 +1,7 @@
 using CircuitWeave.Studio.UIv2.Navigation;
+using CircuitWeave.Studio.UIv2.Source;
+using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.State;
@@ -44,6 +47,137 @@ Check(!gate.IsCurrent(t1.Epoch, t1.Token) && gate.IsCurrent(t2.Epoch, t2.Token),
     "superseded load");
 gate.Cancel();
 Check(!gate.IsCurrent(t2.Epoch, t2.Token), "cancelled load");
+
+
+// S01 pure/contract negative smoke. These are TEST-ONLY DTOs, not producer evidence.
+const string hashA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const string hashB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const string fileA = "C:\\fixture\\AssemblyA\\Add.cs";
+const string fileB = "C:\\fixture\\AssemblyB\\Add.cs";
+const string overloadInt = "M:Demo.Add.Sum(System.Int32)";
+const string overloadLong = "M:Demo.Add.Sum(System.Int64)";
+StudioSourceInventorySymbol MakeType(string assembly, string path) =>
+    new("Demo.Add", assembly, "Class", 2,
+        [new StudioSourceInventoryDeclaration(path, 1, 1, 2)],
+        [
+            new StudioSourceInventoryMember(overloadInt, "Method", 0,
+                [new StudioSourceInventoryMemberLocation(path, 2, 5)]),
+            new StudioSourceInventoryMember(overloadLong, "Method", null,
+                [new StudioSourceInventoryMemberLocation(path, 3, 5)])
+        ]);
+var inventory = new StudioSourceInventory("demo", "test-only", hashA,
+    [MakeType("AssemblyA", fileA), MakeType("AssemblyB", fileB)],
+    CapturedSourceFiles: [
+        new StudioCapturedSourceFile(fileA, hashA, 53),
+        new StudioCapturedSourceFile(fileB, hashB, 53)
+    ]);
+var textA = "class Add {\n  int Sum(int x) => x;\n  long Sum(long x) => x;\n}";
+var textB = "class Add {\n  int Sum(int x) => x+1;\n  long Sum(long x) => x+1;\n}";
+var captured = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    { [fileA] = textA, [fileB] = textB };
+var sourceIndex = SourceWorkspaceIndex.Create(inventory, captured);
+Check(sourceIndex.Entries.Count == 6, "two assemblies and same-name overloads preserved");
+Check(sourceIndex.Entries.Select(x => x.Key).Distinct(StringComparer.Ordinal).Count() == 6,
+    "no cross-assembly/overload key collision");
+Check(sourceIndex.Find(overloadInt).Count == 2, "full method ID search preserves assembly");
+Check(sourceIndex.Find(fileA).Count == 3, "file path search");
+Check(sourceIndex.Find("AssemblyB").Count == 3, "assembly search");
+Check(sourceIndex.Find("Demo.Add").Count == 6, "type search");
+var tree = sourceIndex.VisibleTree("", new HashSet<string>());
+Check(tree.Count == 10 &&
+    tree.Count(x => x.Level == SourceTreeLevel.Assembly) == 2 &&
+    tree.Count(x => x.Level == SourceTreeLevel.Namespace) == 2 &&
+    tree.Count(x => x.Level == SourceTreeLevel.Type) == 2 &&
+    tree.Count(x => x.Level == SourceTreeLevel.Member) == 4, "hierarchy includes all identities");
+var collapsedAssembly = new HashSet<string> { tree[0].Key };
+Check(sourceIndex.VisibleTree("", collapsedAssembly).Count == 6,
+    "expanded tree collapses one assembly without changing source identity");
+Check(sourceIndex.VisibleTree(overloadLong, collapsedAssembly).Count == 8,
+    "filter searches full IDs and exposes collapsed matched parents");
+Check(SourceWorkspaceIndex.Create(null, null).Entries.Count == 0, "no inventory");
+Check(SourceWorkspaceIndex.Create(inventory, null).Entries.All(x =>
+    x.TextState == SourceTextState.InventoryOnly), "inventory but no captured text");
+Check(SourceWorkspaceIndex.Create(inventory, new Dictionary<string, string>()).Entries
+    .Any(x => x.TextState == SourceTextState.NoText), "declared captured file with missing text");
+var chosen = sourceIndex.Entries.Single(x =>
+    x.Assembly == "AssemblyA" && x.MemberId == overloadLong);
+Check(chosen.TextState == SourceTextState.Available && sourceIndex.OpenText(chosen) is not null,
+    "exact accepted captured file projection");
+
+var codeView = SourceDocumentModel.Create("test-only", hashA, textA, 2000);
+Check(codeView.Lines.Count == 4 && codeView.FindFirst("SUM(LONG") == 3,
+    "line split and literal case-insensitive search");
+Check(codeView.Window(3).First().Number == 3 &&
+      codeView.Window(1000).First().Number == 4, "go to line is bounded");
+Check(SourceDocumentModel.Create("test-only", hashA, new string('z', 1000), 128).Truncated,
+    "oversized decoded text preview truncated");
+Check(SourceDocumentModel.Create("test-only", hashA, textA).FindFirst("") is null,
+    "empty literal source search disabled");
+using (var cancelSource = new CancellationTokenSource())
+{
+    cancelSource.Cancel();
+    bool cancelled = false;
+    try { _ = SourceWorkspaceIndex.Create(inventory, captured, cancelSource.Token); }
+    catch (OperationCanceledException) { cancelled = true; }
+    Check(cancelled, "cancellation prevents stale projection");
+}
+var invalidInventory = inventory with
+{
+    CapturedSourceFiles = [new StudioCapturedSourceFile(fileA, "not-a-sha", 53)]
+};
+var invalid = SourceWorkspaceIndex.Create(invalidInventory, captured);
+Check(invalid.Entries.Any(x => x.File == fileA && x.TextState == SourceTextState.Unsupported),
+    "invalid source hash cannot show accepted preview");
+var oversized = inventory with
+{
+    CapturedSourceFiles = [new StudioCapturedSourceFile(fileA, hashA, 2 * 1024 * 1024 + 1)]
+};
+Check(SourceWorkspaceIndex.Create(oversized, captured).Entries.Any(e =>
+    e.File == fileA && e.TextState == SourceTextState.Unsupported),
+    "oversized source cannot show preview");
+// The loader normally rejects incorrect raw SHA/size before the session exists.
+var acceptedGraph = new StudioGraphSnapshot(StudioContractVersions.Graph,
+    "project-1", "root", "TEST-ONLY", [], [], Trust: StudioDocumentTrust.StructuralOnly);
+var manifest = new StudioProjectManifest(StudioContractVersions.Project, "project-1",
+    "TEST-ONLY", []);
+var sourceMap = new StudioImportedSourceMap(StudioContractVersions.SourceMap,
+    "project-1", "partial", [
+        new StudioImportedSourceMapping("node-1",
+            new StudioSourceLocation("repo", "commit", "Add.cs", 2, 5, "Demo.Add.Sum"),
+            "AssemblyA", hashA, "candidate")
+    ]);
+var capturedArtifact = new StudioArtifactReference("captured", StudioArtifactKind.CapturedSources,
+    "capture.json", hashA, 123);
+var testSession = new StudioWorkspaceSession("test-only", manifest, acceptedGraph,
+    [new StudioArtifactInspection(capturedArtifact, "test-only-capture", hashA, true, 123)],
+    sourceMap, null, null, null, [], SourceInventory: inventory,
+    CapturedSourceTexts: captured);
+var sourceSelection = SourceWorkspaceSelection.Capture(testSession, 8, chosen);
+Check(sourceSelection is not null && sourceSelection.IsCurrent(testSession, 8) &&
+    !sourceSelection.IsCurrent(testSession, 9), "source selection invalidates on revision");
+Check(SourceWorkspaceSelection.Capture(testSession with { Artifacts = [] }, 8, chosen) is null,
+    "uninspected artifact cannot provide source selection");
+Check(!sourceSelection!.IsCurrent(testSession with { Artifacts = [] }, 8),
+    "removed artifact invalidates source selection");
+Check(!sourceSelection.IsCurrent(testSession with
+    { Artifacts = [new StudioArtifactInspection(capturedArtifact, "test-only-capture", hashB, true, 123)] }, 8),
+    "wrong inspected artifact SHA invalidates source selection");
+Check(!sourceSelection.IsCurrent(testSession with
+    { SourceInventory = inventory with { CapturedSourceFiles =
+        [new StudioCapturedSourceFile(fileA, hashB, 53)] } }, 8),
+    "changed source file SHA invalidates exact selection");
+Check(SourceHwirJump.BlockReason(testSession,
+    sourceSelection, 8, false).Contains("blocked"),
+    "candidate source-map does not authorize guessed HWIR jump");
+Check(SourceHwirJump.BlockReason(testSession,
+    sourceSelection, 9, false).Contains("revision"),
+    "mismatched source revision blocks jump");
+Check(SourceHwirJump.BlockReason(testSession,
+    sourceSelection, 8, true).Contains("Stale"),
+    "stale source map blocks jump");
+Check(SourceHwirJump.BlockReason(testSession with { SourceMap = null },
+    sourceSelection, 8, false).Contains("No accepted"),
+    "absent source map blocks jump");
 
 /* S04 test-only synthetic fixtures. Never represent a producer run or hardware proof. */
 const string MlirPath = "/test-only/accepted/input.mlir";
