@@ -59,6 +59,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
         var (panY, setPanY) = UseState(0d);
         var (outlinePage, setOutlinePage) = UseState(0);
         var (tablePage, setTablePage) = UseState(0);
+        var (edgePage, setEdgePage) = UseState(0);
         var (notice, setNotice) = UseState("");
         var (indexed, setIndexed) = UseState<S03IndexResult?>(null);
         var (projected, setProjected) = UseState<S03ProjectionResult?>(null);
@@ -186,6 +187,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             var hit = index?.Search(search);
             if (hit is null) { setNotice("No exact published node matching search."); return; }
             setSearch(hit.Id);
+            setMode(0);
             setGroupFilter(null);
             setFocus(true);
             setDepth(2);
@@ -405,55 +407,145 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
 
         Element RenderHierarchy()
         {
-            if (index is null) return WorkspaceChrome.Empty("Indexing", "Read-only graph index is pending.");
+            if (index is null)
+                return WorkspaceChrome.Empty("Indexing", "Read-only published graph index pending.");
             int count = index.GroupCount(group);
             int last = Math.Max(0, (count - 1) / 24);
             int page = Math.Clamp(outlinePage, 0, last);
             var outline = index.GroupOutline(group, page * 24, 24);
-            return VStack(9,
-                HStack(7, Button("By module", () => { setGrouping(0); setOutlinePage(0); }),
-                    Button("By kind", () => { setGrouping(1); setOutlinePage(0); }),
-                    Button("Instances", () => { setGrouping(2); setOutlinePage(0); }),
-                    Button("All groups", () => { setGroupFilter(null); setCollapsed(new HashSet<string>()); })),
-                HStack(9,
-                    Button("Previous", () => setOutlinePage(page - 1)).IsEnabled(page > 0),
-                    TextBlock($"Groups {page + 1}/{last + 1} · {count} indexed"),
-                    Button("Next", () => setOutlinePage(page + 1)).IsEnabled(page < last)),
-                ScrollView(VStack(4,
+            var members = view?.Nodes.Take(24).ToArray() ??
+                Array.Empty<HwirGraphProjection.PlacedNode>();
+            return Grid(
+                columns: [GridSize.Px(285), GridSize.Star()],
+                rows: [GridSize.Auto, GridSize.Star()],
+                HStack(7,
+                    Button("Module scopes", () =>
+                    {
+                        setGrouping(0); setGroupFilter(null); setOutlinePage(0);
+                    }),
+                    Button("Kinds", () =>
+                    {
+                        setGrouping(1); setGroupFilter(null); setOutlinePage(0);
+                    }),
+                    Button("Instances", () =>
+                    {
+                        setGrouping(2); setGroupFilter(null); setOutlinePage(0);
+                    }),
+                    Button("All", () => { setGroupFilter(null); setAutoFit(true); }))
+                    .Grid(row: 0, column: 0, columnSpan: 2),
+                ScrollView(VStack(6,
+                    HStack(6,
+                        Button("‹", () => setOutlinePage(page - 1))
+                            .IsEnabled(page > 0).AutomationName("Previous HWIR scope page"),
+                        TextBlock($"{page + 1}/{last + 1} · {count} scopes"),
+                        Button("›", () => setOutlinePage(page + 1))
+                            .IsEnabled(page < last).AutomationName("Next HWIR scope page")),
                     ForEach(outline, item =>
-                        Button((item.Group == groupFilter ? "● " : "") +
-                            UiSafetyPolicy.Preview(item.Group, 52) + " (" + item.Count + ")",
-                            () => { setGroupFilter(item.Group); setMode(0); setFocus(false); })
-                            .AutomationName("Inspect published HWIR group " +
-                                UiSafetyPolicy.Preview(item.Group, 80))
-                            .WithKey("group:" + item.Group))
-                )).Height(400),
-                TextBlock("Module definitions and instances are distinct; a group is not an inferred electrical connection.")
-                    .Opacity(0.7));
+                        HStack(4,
+                            Button((item.Group == groupFilter ? "● " : "") +
+                                UiSafetyPolicy.Preview(item.Group, 29) +
+                                " (" + item.Count + ")", () =>
+                                {
+                                    setGroupFilter(item.Group);
+                                    if (collapsed.Contains(item.Group)) ToggleGroup(item.Group);
+                                    setAutoFit(true);
+                                })
+                                .AutomationName("Show published HWIR scope " +
+                                    UiSafetyPolicy.Preview(item.Group, 75)),
+                            Button(collapsed.Contains(item.Group) ? "▸" : "▾",
+                                () => ToggleGroup(item.Group))
+                                .AutomationName("Collapse or expand scope " +
+                                    UiSafetyPolicy.Preview(item.Group, 75))
+                        ).WithKey("scope:" + item.Group))
+                ).Padding(8)).Grid(row: 1, column: 0),
+                ScrollView(VStack(7,
+                    TextBlock("Published scope members · bounded to 24 rows").Bold(),
+                    TextBlock(groupFilter is null ? "All indexed scopes" :
+                        "Current scope: " + UiSafetyPolicy.Preview(groupFilter, 80))
+                        .FontSize(11),
+                    members.Length == 0 ? TextBlock("No visible members. Select a scope or clear filters.")
+                        : Empty(),
+                    ForEach(members, member =>
+                        Button(member.Node.Kind + "  ·  " +
+                            UiSafetyPolicy.Preview(member.Node.Id, 72),
+                            () =>
+                            {
+                                Select(member.Node.Id);
+                                setGroupFilter(null);
+                                setFocus(true);
+                                setDepth(2);
+                                setAutoFit(true);
+                                setInspectorOpen(true);
+                                setMode(0);
+                            })
+                            .AutomationName("Inspect HWIR scope member " +
+                                UiSafetyPolicy.Preview(member.Node.Id, 100))
+                            .WithKey("member:" + member.Node.Id)),
+                    TextBlock("Definitions, instances and ports are separate published nodes. " +
+                        "An instance parent path is Unknown unless supplied by the producer.")
+                        .FontSize(11).Opacity(0.7)
+                ).Padding(8)).Grid(row: 1, column: 1));
         }
 
         Element RenderTable(HwirGraphProjection.Slice slice)
         {
-            var rows = slice.Nodes.Skip(tablePage * 20).Take(20).ToArray();
             int last = Math.Max(0, (slice.Nodes.Count - 1) / 20);
-            return VStack(8,
-                HStack(10,
-                    TextBlock($"Published subset · {slice.Nodes.Count} nodes · {slice.Edges.Count} directed edges").Bold(),
-                    Button("Previous", () => setTablePage(Math.Max(0, tablePage - 1)))
-                        .IsEnabled(tablePage > 0),
-                    Button("Next", () => setTablePage(Math.Min(last, tablePage + 1)))
-                        .IsEnabled(tablePage < last)),
+            int current = Math.Clamp(tablePage, 0, last);
+            var rows = slice.Nodes.Skip(current * 20).Take(20).ToArray();
+            int edgeLast = Math.Max(0, (slice.Edges.Count - 1) / 12);
+            int currentEdge = Math.Clamp(edgePage, 0, edgeLast);
+            var edgeRows = slice.Edges.Skip(currentEdge * 12).Take(12).ToArray();
+            return Grid(
+                columns: [GridSize.Star()],
+                rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto, GridSize.Star()],
+                HStack(9,
+                    TextBlock($"Nodes · {slice.Nodes.Count} bounded").Bold(),
+                    Button("‹", () => setTablePage(current - 1))
+                        .IsEnabled(current > 0).AutomationName("Previous HWIR node table page"),
+                    TextBlock($"{current + 1}/{last + 1}"),
+                    Button("›", () => setTablePage(current + 1))
+                        .IsEnabled(current < last).AutomationName("Next HWIR node table page"))
+                    .Grid(row: 0, column: 0),
                 ScrollView(VStack(4,
                     ForEach(rows, item =>
                         Button(HStack(9,
                             TextBlock(item.Node.Id == Props.SelectedId ? "●" : "○"),
-                            TextBlock(UiSafetyPolicy.Preview(item.Node.Id, 60)).Width(260),
-                            TextBlock(item.Node.Kind.ToString()).Width(110),
-                            TextBlock(UiSafetyPolicy.Preview(item.Node.Width, 30))),
-                            () => Select(item.Node.Id))
-                            .AutomationName("Inspect HWIR node " + UiSafetyPolicy.Preview(item.Node.Id, 100))
+                            TextBlock(UiSafetyPolicy.Preview(item.Node.Id, 64)).Width(290),
+                            TextBlock(item.Node.Kind.ToString()).Width(130),
+                            TextBlock("Width: " + (item.Node.Width ?? "Unknown"))),
+                            () =>
+                            {
+                                Select(item.Node.Id);
+                                setFocus(true); setDepth(2); setGroupFilter(null);
+                                setAutoFit(true); setInspectorOpen(true); setMode(0);
+                            })
+                            .AutomationName("Inspect HWIR node on canvas " +
+                                UiSafetyPolicy.Preview(item.Node.Id, 100))
                             .WithKey("row:" + item.Node.Id))
-                )).Height(425));
+                ).Padding(4)).Grid(row: 1, column: 0),
+                HStack(9,
+                    TextBlock($"Directed edges · {slice.Edges.Count} bounded").Bold(),
+                    Button("‹", () => setEdgePage(currentEdge - 1))
+                        .IsEnabled(currentEdge > 0).AutomationName("Previous HWIR edge table page"),
+                    TextBlock($"{currentEdge + 1}/{edgeLast + 1}"),
+                    Button("›", () => setEdgePage(currentEdge + 1))
+                        .IsEnabled(currentEdge < edgeLast).AutomationName("Next HWIR edge table page"))
+                    .Grid(row: 2, column: 0),
+                ScrollView(VStack(4,
+                    ForEach(edgeRows, item =>
+                        Button(item.Edge.Kind + "  ·  " +
+                            UiSafetyPolicy.Preview(item.Edge.Id, 48) + "  ·  " +
+                            UiSafetyPolicy.Preview(item.Edge.FromId, 34) + " → " +
+                            UiSafetyPolicy.Preview(item.Edge.ToId, 34),
+                            () =>
+                            {
+                                setSelectedEdgeId(item.Edge.Id);
+                                setInspectorOpen(true); setAutoFit(true); setMode(0);
+                            })
+                            .AutomationName("Inspect directed HWIR edge on canvas " +
+                                UiSafetyPolicy.Preview(item.Edge.Id, 100))
+                            .WithKey("edge-row:" + item.Edge.Id))
+                ).Padding(4)).Grid(row: 3, column: 0));
         }
 
         Element body;
