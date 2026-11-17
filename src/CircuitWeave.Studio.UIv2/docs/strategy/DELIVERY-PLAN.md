@@ -1,5 +1,7 @@
 # Приоритеты реализации и границы последовательных PR
 
+**Пакет миграции UX00–UX19 → UIv2:** [19 самостоятельных планов и промптов](migration/README.md), включая S01–S08 и cross-cutting UX. Материалы — backlog/NotRun, без изменения runtime и без автоматического hardware trust.
+
 Этот документ задаёт целевой roadmap; **фактический срез объединённых исходников и незакрытых gate** см. в [PHASE_PROGRESS](PHASE_PROGRESS.md) (17.11.2026, PR #20 merged). UXV2-DOCS MRU/keyboard/quick navigation — source-in-PR, не Windows-QA-accepted. Ни одна стадия не считается исполненной по наличию viewer.
 Разделять независимые UI, producer и security integration PR. Никакого big-bang
 переноса старого Studio и не переписывать StudioWorkbench целиком.
