@@ -76,6 +76,11 @@ public sealed class SourceWorkspaceIndex
     private readonly IReadOnlyDictionary<string, string>? _captured;
     private readonly IReadOnlyList<SourceOutlineEntry> _entries;
     private readonly HashSet<string> _ambiguousKeys;
+    // Accepted-session-local, bounded decoded model cache: multiple overloads in
+    // one file must not re-index the same 2 MiB capture on every selection.
+    private const int MaxCachedDocuments = 4;
+    private readonly Dictionary<string, SourceDocumentModel> _documents = new(StringComparer.Ordinal);
+    private readonly LinkedList<string> _recentDocuments = new();
 
     private SourceWorkspaceIndex(IReadOnlyList<SourceOutlineEntry> entries,
         IReadOnlyDictionary<string, string>? captured, bool truncated)
@@ -266,7 +271,33 @@ public sealed class SourceWorkspaceIndex
             !_entries.Any(e => e.Key == entry.Key && e == entry) ||
             entry.File is null || entry.FileSha256 is null || _captured is null ||
             !_captured.TryGetValue(entry.File, out string? text)) return null;
-        return SourceDocumentModel.Create(entry.File, entry.FileSha256, text);
+        string key = entry.File.Length + ":" + entry.File + ":" + entry.FileSha256;
+        lock (_documents)
+        {
+            if (_documents.TryGetValue(key, out var cached))
+            {
+                _recentDocuments.Remove(key);
+                _recentDocuments.AddLast(key);
+                return cached;
+            }
+        }
+        // Only already decoded accepted in-memory text; never read a live file.
+        SourceDocumentModel projected = SourceDocumentModel.Create(
+            entry.File, entry.FileSha256, text);
+        lock (_documents)
+        {
+            // Concurrent consumers may have populated this exact document.
+            if (_documents.TryGetValue(key, out var cached)) return cached;
+            _documents.Add(key, projected);
+            _recentDocuments.AddLast(key);
+            if (_recentDocuments.Count > MaxCachedDocuments)
+            {
+                string oldest = _recentDocuments.First!.Value;
+                _recentDocuments.RemoveFirst();
+                _documents.Remove(oldest);
+            }
+            return projected;
+        }
     }
 }
 
