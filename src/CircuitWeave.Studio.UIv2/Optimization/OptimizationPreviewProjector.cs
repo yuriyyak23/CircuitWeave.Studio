@@ -242,6 +242,7 @@ public static class OptimizationPreviewProjector
         OptimizationPreviewDocument document, string? query,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (!document.HasText || string.IsNullOrWhiteSpace(query) ||
             query.Length > MaxSearchLength) return [];
         List<OptimizationTextHit> hits = new List<OptimizationTextHit>();
