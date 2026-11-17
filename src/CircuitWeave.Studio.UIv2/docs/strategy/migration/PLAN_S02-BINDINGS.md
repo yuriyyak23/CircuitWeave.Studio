@@ -110,8 +110,15 @@ hardware equivalence), always Unqualified.
 2. Changed accepted lock SHA → previous `BindingRowSelection.Resolve`
    returns null; picker callback clears Inspector and cancels in-flight read.
 
-**CI/native acceptance:** no local Windows/.NET 11 available. New smoke
-assertions are *source present, execution NotRun until actual Actions logs*.
+**CI/native acceptance:** no local Windows/.NET 11 available.
+PR #40 SHA `ba6d4e8b3935c1099b9d2e22e834cfe6f9bbdaa2`:
+[UIv2 Windows build and smoke](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44202082590)
+and [External tools no-EDA validation](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44202082616)
+both show GitHub conclusion `failure`, but API reports **zero job steps**
+and both job log downloads returned `404 BlobNotFound`. Therefore
+**CI Infrastructure/Unknown; restore/build/smoke NotRun (no executed step evidence)**.
+No compiler error, test failure or PASS can be inferred. New smoke assertions are
+source present only.
 Native WinUI keyboard, UIA/Narrator, High Contrast, DPI 100–200%,
 1366×768/1440×900 and zero unsolicited-process capture remain deferred
 acceptance gates, not draft-creation prerequisites.
