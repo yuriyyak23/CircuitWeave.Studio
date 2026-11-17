@@ -75,7 +75,7 @@ public static class EvidenceReportReader
             .Where(c => string.Equals(c.ReportArtifactId, identity.ArtifactId, StringComparison.Ordinal) &&
                         string.Equals(c.ReportSha256, identity.Sha256, StringComparison.OrdinalIgnoreCase))
             .Take(2).ToArray();
-        if (candidates.Length == 1 && candidates[0].ToolId is "sby" or "eqy" or "mcy")
+        if (candidates.Length == 1 && candidates[0].ToolId is ("sby" or "eqy" or "mcy"))
         {
             try
             {

@@ -311,11 +311,18 @@ internal sealed class VerificationWorkspacePage : Component<SessionPageProps>
                         });
                         setPage(0);
                     }).AutomationName("Change evidence sort column"),
-                    FilterButton("All", method, setMethod),
-                    FilterButton("Formal", method, setMethod),
-                    FilterButton("Coverage", method, setMethod),
-                    FilterButton("Equivalence", method, setMethod),
-                    FilterButton("Golden-vs-RTL", method, setMethod)
+                    Button("Method: " + method, () =>
+                    {
+                        setMethod(method switch
+                        {
+                            "All" => "Formal",
+                            "Formal" => "Coverage",
+                            "Coverage" => "Equivalence",
+                            "Equivalence" => "Golden-vs-RTL",
+                            _ => "All"
+                        });
+                        setPage(0);
+                    }).AutomationName("Cycle evidence method filter")
                 ),
                 HStack(6,
                     FilterButton("All", status, setStatus),
