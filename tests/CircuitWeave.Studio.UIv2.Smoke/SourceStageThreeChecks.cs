@@ -69,6 +69,11 @@ internal static class SourceStageThreeChecks
             });
 
         var index = SourceWorkspaceIndex.Create(session.SourceInventory, session.CapturedSourceTexts);
+        var weakIndex = SourceWorkspaceIndex.ForAcceptedSession(session);
+        Check(ReferenceEquals(weakIndex, SourceWorkspaceIndex.ForAcceptedSession(session)),
+            "same accepted session reuses exact source index across stage remounts");
+        Check(!ReferenceEquals(weakIndex, SourceWorkspaceIndex.ForAcceptedSession(session with { })),
+            "new accepted session object cannot silently reuse previous source index");
         var entry = index.FindExact(asm, type, overloadA).Single();
         var otherOverload = index.FindExact(asm, type, overloadB).Single();
         Check(ReferenceEquals(index.OpenText(entry), index.OpenText(otherOverload)),
