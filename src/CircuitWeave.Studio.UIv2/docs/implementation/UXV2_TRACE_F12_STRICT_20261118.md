@@ -56,3 +56,13 @@ byte domains and are not compared to each other as if equal.
    contrast/DPI and actual accepted publisher fixture are separate follow-up gates.
 4. Pinned diff compares two UI mapping projections only if same project, inspected
    map and graph SHAs and untruncated snapshots. It is not an equivalence comparison.
+
+## GitHub Actions observed on Draft PR #45 (2026-11-18)
+
+At head `d5052dec43c61f8a384ca5995864ba730a11eb81`:
+
+- [UIv2 Windows build and smoke run 44202401850](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44202401850), job `build` (`134459570323`): GitHub conclusion **failure**, but API returned **zero steps**, and job log download **404 BlobNotFound**. Classification **Infrastructure/Unknown**, not compiler/test FAIL; no build/smoke steps observed.
+- [External tools no-EDA validation run 44202401914](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44202401914), job `Windows contracts and static WinUI build` (`134459570899`): GitHub conclusion **failure**, but **zero steps** and log **404 BlobNotFound**. Classification **Infrastructure/Unknown**.
+- Added test assertions: **NotRun**. Windows GUI, keyboard/F12, UIA/Narrator, contrast and DPI: **NotRun**. No root cause of workflow failure asserted without logs.
+
+This is the observed pre-follow-up-guard commit. New head CI must be checked separately; historical statuses are not transferred to subsequent commits.

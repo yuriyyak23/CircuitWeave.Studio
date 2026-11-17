@@ -12,10 +12,10 @@ public sealed record TraceRelationRow(string Key, string? GraphNodeId,
 
 public sealed record TraceabilitySnapshot(string ProjectId, long Revision, string GraphSnapshotId,
     string? SourceMapArtifactId, string? SourceMapSha256, string? GraphArtifactId,
-    string? GraphSha256, string Completeness, bool Stale,
+    string? GraphSha256, string Completeness, bool ScopeAdmitted, bool Stale,
     IReadOnlyList<TraceRelationRow> Rows, int TotalRows, bool Truncated)
 {
-    public bool Admitted => !Stale && SourceMapSha256 is not null && GraphSha256 is not null;
+    public bool Admitted => ScopeAdmitted && !Stale && SourceMapSha256 is not null && GraphSha256 is not null;
 
     public TraceRelationRow? Exact(string? nodeId)
     {
@@ -46,14 +46,17 @@ public static class TraceabilityProjector
         StudioArtifactInspection[] matches = session.Artifacts.Where(a => a.Artifact.Kind == kind &&
             (id is null || string.Equals(a.Artifact.Id, id, StringComparison.Ordinal)))
             .Take(2).ToArray();
-        if (matches.Length != 1 || !EvidenceMatrixProjector.IsManifestMember(session, matches[0]) ||
+        if (matches.Length != 1 ||
+            session.Project.Artifacts.Count(a => a.Id == matches[0].Artifact.Id) != 1 ||
+            session.Artifacts.Count(a => a.Artifact.Id == matches[0].Artifact.Id) != 1 ||
+            !EvidenceMatrixProjector.IsManifestMember(session, matches[0]) ||
             !EvidenceMatrixProjector.IsPinned(matches[0])) return null;
         // A second manifest entry for the same kind/ID is not a second admitted origin.
         return matches[0];
     }
 
     private static bool SafePath(string? path) =>
-        !string.IsNullOrWhiteSpace(path) && !path.StartsWith('/') &&
+        !string.IsNullOrWhiteSpace(path) && !path.Replace('\\', '/').StartsWith('/') &&
         !path.Contains(':') && !path.Any(char.IsControl) &&
         !path.Replace('\\', '/').Split('/').Any(x => x is "" or "." or "..");
 
@@ -67,7 +70,7 @@ public static class TraceabilityProjector
     public static TraceabilitySnapshot Build(StudioWorkspaceSession? session, long revision, bool stale)
     {
         if (session is null) return new("", revision, "", null, null, null, null,
-            "NotAvailable", stale, [], 0, false);
+            "NotAvailable", false, stale, [], 0, false);
 
         StudioArtifactInspection? mapArtifact = UniquePinned(session, StudioArtifactKind.SourceMap);
         StudioArtifactInspection? graphArtifact = UniquePinned(session, StudioArtifactKind.HardwareIr,
@@ -141,7 +144,7 @@ public static class TraceabilityProjector
         return new(session.Project.ProjectId, revision, session.Graph.SnapshotId,
             mapArtifact?.Artifact.Id, mapArtifact?.ActualSha256, graphArtifact?.Artifact.Id,
             graphArtifact?.ActualSha256, map?.Completeness ?? "NotAvailable",
-            stale, rows, total, total > rows.Count);
+            admitted, stale, rows, total, total > rows.Count);
     }
 
     private sealed record Fingerprint(string? NodeId, StudioSourceLocation? Source,
@@ -152,7 +155,7 @@ public static class TraceabilityProjector
     {
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
-        bool compatible = !left.Truncated && !right.Truncated &&
+        bool compatible = left.Admitted && right.Admitted && !left.Truncated && !right.Truncated &&
             !string.IsNullOrEmpty(left.SourceMapSha256) && !string.IsNullOrEmpty(right.SourceMapSha256) &&
             !string.IsNullOrEmpty(left.GraphSha256) && !string.IsNullOrEmpty(right.GraphSha256) &&
             string.Equals(left.ProjectId, right.ProjectId, StringComparison.Ordinal);
