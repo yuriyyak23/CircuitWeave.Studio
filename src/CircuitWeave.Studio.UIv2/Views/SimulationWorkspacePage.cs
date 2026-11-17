@@ -106,13 +106,10 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         var pinNames = pinned.Count == 0 && catalog is not null
             ? catalog.Signals.Take(WaveformPreviewIndex.VisibleRows).Select(s => s.HierarchicalName).ToArray()
             : pinned.Take(WaveformPreviewIndex.VisibleRows).ToArray();
-        StudioSignalDescription[] rows = catalog?.Signals
-            .Where(s => pinNames.Contains(s.HierarchicalName, StringComparer.Ordinal))
-            .OrderBy(s => Array.IndexOf(pinNames, s.HierarchicalName))
-            .Take(WaveformPreviewIndex.VisibleRows).ToArray() ?? [];
+        StudioSignalDescription[] rows = model is null ? [] :
+            pinNames.Select(model.FindSignal).OfType<StudioSignalDescription>().ToArray();
         StudioSignalDescription? active = selected is null
-            ? rows.FirstOrDefault()
-            : catalog?.Signals.FirstOrDefault(s => s.HierarchicalName == selected);
+            ? rows.FirstOrDefault() : model?.FindSignal(selected);
         // Only this bounded 8-row range is projected in Render. Index building is off-dispatcher.
         WaveformPreviewRow[] plots = model is null ? [] :
             rows.Select(s => model.Slice(s, visible)).ToArray();
@@ -122,19 +119,23 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 string.Equals(Path.GetFileName(a.AbsolutePath), timeline.Catalog.Source,
                     StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
         StudioArtifactInspection? artifact = matching.Length == 1 ? matching[0] : null;
-        bool associated = artifact is not null && session is not null &&
-            session.Signals is not null && timeline is not null &&
+        bool associated = artifact is { HasDeclaredDigest: true, ActualSize: > 0 } &&
+            artifact.Artifact.ByteLength == artifact.ActualSize &&
+            string.Equals(artifact.Artifact.Sha256, artifact.ActualSha256,
+                StringComparison.OrdinalIgnoreCase) &&
+            session is not null && session.Signals is not null && timeline is not null &&
             session.Signals.Signals.SequenceEqual(timeline.Catalog.Signals);
         PinnedVcdIndex? checkedIndex = current && associated ? index : null;
         ExactPage? pageData = exactPage is { } p && current &&
             ReferenceEquals(p.Session, session) && p.Revision == revision &&
             p.Signal == active?.HierarchicalName && p.Window == visible ? p : null;
 
-        StudioSignalDescription[] choices = catalog?.Signals
+        StudioSignalDescription[] choices = UseMemo(() => catalog?.Signals
             .Where(s => string.IsNullOrWhiteSpace(query) ||
                 s.HierarchicalName.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase) ||
                 s.VcdCode.Contains(query.Trim(), StringComparison.Ordinal))
-            .Skip(Math.Max(0, signalPage) * 10).Take(11).ToArray() ?? [];
+            .Skip(Math.Max(0, signalPage) * 10).Take(11).ToArray() ?? [],
+            catalog, query, signalPage);
 
         void Seek(ulong tick)
         {
@@ -261,8 +262,11 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                         ? WorkspaceChrome.Empty("Stale snapshot", "Reload accepted publication before inspecting VCD or accessing its index.")
                         : model is null
                             ? WorkspaceChrome.Empty(error ?? "Preparing waveform projection",
-                                "Bounded worker projection. Existing textual preview remains available below.")
-                            : VStack(5,
+                                "Bounded worker projection. Text fallback is retained once the preview is ready.")
+                            : !associated
+                                ? WorkspaceChrome.Empty("Blocked: ambiguous or unqualified VCD identity",
+                                    "An exact unique manifest VCD with declared SHA-256/size matching the admitted preview is required.")
+                                : VStack(5,
                                 HStack(6,
                                     Button("Fit", () => setWindow(WaveformTickWindow.Fit(last)))
                                         .AutomationName("Fit observed VCD tick range"),
