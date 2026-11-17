@@ -7,6 +7,9 @@
   <ItemGroup>
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageId.cs" Link="StageId.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageCatalog.cs" Link="StageCatalog.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageAvailability.cs" Link="StageAvailability.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalWorkspaceProjection.cs" Link="PhysicalWorkspaceProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalReportState.cs" Link="PhysicalReportState.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/DocumentWorkspace.cs" Link="DocumentWorkspace.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Safety/TrustPresentation.cs" Link="TrustPresentation.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Safety/UiSafetyPolicy.cs" Link="UiSafetyPolicy.cs" />
@@ -15,5 +18,9 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ArtifactDocumentIdentity.cs" Link="ArtifactDocumentIdentity.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/UiLayoutState.cs" Link="UiLayoutState.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Integrations/ToolRouteCatalog.cs" Link="ToolRouteCatalog.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
+    <ProjectReference Include="../../src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
   </ItemGroup>
 </Project>
