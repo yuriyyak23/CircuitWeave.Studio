@@ -24,7 +24,8 @@ internal sealed record S03ProjectionRequest(
     HwirGraphProjection.Index Index, string? SelectedId, string Search,
     HwirGraphProjection.GroupBy Group, string? GroupFilter,
     IReadOnlySet<string> Collapsed, bool Focus, int Depth,
-    bool SelectedEdgesOnly, int TypedFilter, int FocusDirection);
+    bool SelectedEdgesOnly, int TypedFilter, int FocusDirection,
+    int WindowOffset);
 
 internal sealed record S03ProjectionResult(S03ProjectionRequest Request,
     HwirGraphProjection.Slice? Slice, string? Error);
@@ -63,6 +64,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
         (int outlinePage, Action<int>? setOutlinePage) = UseState(0);
         (int tablePage, Action<int>? setTablePage) = UseState(0);
         (int edgePage, Action<int>? setEdgePage) = UseState(0);
+        (int graphWindow, Action<int>? setGraphWindow) = UseState(0);
         (string? notice, Action<string>? setNotice) = UseState("");
         (S03IndexResult? indexed, Action<S03IndexResult?>? setIndexed) = UseState<S03IndexResult?>(null);
         (S03ProjectionResult? projected, Action<S03ProjectionResult?>? setProjected) = UseState<S03ProjectionResult?>(null);
@@ -105,9 +107,10 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 // fan-in/fan-out path. Use explicit bounded group/kind filters.
                 new S03ProjectionRequest(index, Props.SelectedId, "", group,
                     groupFilter, collapsed, focus, depth, selectedEdgesOnly, typedFilter,
-                    focusDirection),
+                    focusDirection, graphWindow * HwirGraphProjection.MaxVisibleNodes),
             new object[] { index!, Props.SelectedId!, group, groupFilter!,
-                collapsed, focus, depth, selectedEdgesOnly, typedFilter, focusDirection });
+                collapsed, focus, depth, selectedEdgesOnly, typedFilter, focusDirection,
+                graphWindow });
 
         // Projection scans and layout are off the Reactor Render/UI thread.
         // Both the query and the capture are checked before accepting callbacks.
@@ -134,7 +137,8 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                         request.Group, request.Collapsed, request.Depth,
                         request.Focus, request.SelectedEdgesOnly, request.GroupFilter,
                         (HwirGraphProjection.FocusDirection)Math.Clamp(
-                            request.FocusDirection, 0, 2), nodes, edges, stop.Token);
+                            request.FocusDirection, 0, 2), nodes, edges, stop.Token,
+                        request.WindowOffset);
                     slice = HwirDirectedLayout.Arrange(slice, stop.Token);
                 }
                 catch (OperationCanceledException) { return; }
@@ -194,6 +198,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             setGroupFilter(null);
             setFocus(true);
             setDepth(2);
+            setGraphWindow(0);
             setAutoFit(true);
             setPanX(0);
             setPanY(0);
@@ -425,16 +430,19 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                     Button("Module scopes", () =>
                     {
                         setGrouping(0); setGroupFilter(null); setOutlinePage(0);
+                        setGraphWindow(0);
                     }),
                     Button("Kinds", () =>
                     {
                         setGrouping(1); setGroupFilter(null); setOutlinePage(0);
+                        setGraphWindow(0);
                     }),
                     Button("Instances", () =>
                     {
                         setGrouping(2); setGroupFilter(null); setOutlinePage(0);
+                        setGraphWindow(0);
                     }),
-                    Button("All", () => { setGroupFilter(null); setAutoFit(true); }))
+                    Button("All", () => { setGroupFilter(null); setGraphWindow(0); setAutoFit(true); }))
                     .Grid(row: 0, column: 0, columnSpan: 2),
                 ScrollView(VStack(6,
                     HStack(6,
@@ -450,6 +458,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                                 " (" + item.Count + ")", () =>
                                 {
                                     setGroupFilter(item.Group);
+                                    setGraphWindow(0);
                                     if (collapsed.Contains(item.Group)) ToggleGroup(item.Group);
                                     setAutoFit(true);
                                 })
@@ -475,6 +484,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                             {
                                 Select(member.Node.Id);
                                 setGroupFilter(null);
+                                setGraphWindow(0);
                                 setFocus(true);
                                 setDepth(2);
                                 setAutoFit(true);
@@ -520,6 +530,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                             {
                                 Select(item.Node.Id);
                                 setFocus(true); setDepth(2); setGroupFilter(null);
+                                setGraphWindow(0);
                                 setAutoFit(true); setInspectorOpen(true); setMode(0);
                             })
                             .AutomationName("Inspect HWIR node on canvas " +
@@ -605,9 +616,10 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 // The importer keeps child ModuleId in unprefixed producer form.
                 setGroupFilter(top.StartsWith("module:", StringComparison.Ordinal)
                     ? top["module:".Length..] : top);
-                setFocus(false); setAutoFit(true); setMode(0);
+                setFocus(false); setGraphWindow(0); setAutoFit(true); setMode(0);
             }).IsEnabled(capture is not null && index is not null),
-            Button(focus ? "Local" : "All", () => { setFocus(!focus); setAutoFit(true); })
+            Button(focus ? "Local" : "All", () =>
+                { setFocus(!focus); setGraphWindow(0); setAutoFit(true); })
                 .AutomationName("Toggle bounded graph neighbourhood")
                 .IsEnabled(Props.SelectedId is not null),
             Button("Filters" + (showFilters ? " ▴" : " ▾"),
@@ -618,20 +630,23 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 .AutomationName("Toggle HWIR context inspector"));
 
         Element filters = showFilters ? HStack(7,
-            Button("Depth " + depth, () => setDepth((depth + 1) % 4)),
+            Button("Depth " + depth, () =>
+                { setDepth((depth + 1) % 4); setGraphWindow(0); }),
             Button(focusDirection switch
                 { 1 => "Fan-in", 2 => "Fan-out", _ => "Both directions" },
-                () => setFocusDirection((focusDirection + 1) % 3)),
+                () => { setFocusDirection((focusDirection + 1) % 3); setGraphWindow(0); }),
             Button(typedFilter switch
                 { 1 => "Ports", 2 => "Clock edges", 3 => "Reset edges", _ => "All types" },
-                () => { setTypedFilter((typedFilter + 1) % 4); setAutoFit(true); }),
+                () => { setTypedFilter((typedFilter + 1) % 4);
+                    setGraphWindow(0); setAutoFit(true); }),
             Button(selectedEdgesOnly ? "Selected edges" : "All edges",
-                () => setSelectedEdgesOnly(!selectedEdgesOnly)),
+                () => { setSelectedEdgesOnly(!selectedEdgesOnly); setGraphWindow(0); }),
             Button("Clear filters", () =>
             {
                 setSearch(""); setGrouping(0); setGroupFilter(null);
                 setFocus(false); setDepth(1); setFocusDirection(0);
                 setTypedFilter(0); setSelectedEdgesOnly(false);
+                setGraphWindow(0);
                 setCollapsed(new HashSet<string>(StringComparer.Ordinal));
                 setAutoFit(true);
             })) : Empty();
@@ -648,6 +663,23 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             }
             if (e.OriginalSource is Microsoft.UI.Xaml.Controls.TextBox ||
                 view is null || mode != 0 || view.Nodes.Count == 0) return;
+            if (e.Key is VirtualKey.PageDown or VirtualKey.PageUp)
+            {
+                int lastWindow = Math.Max(0, (view.MatchedNodes - 1) /
+                    HwirGraphProjection.MaxVisibleNodes);
+                int currentWindow = view.WindowStart /
+                    HwirGraphProjection.MaxVisibleNodes;
+                int requested = Math.Clamp(currentWindow +
+                    (e.Key == VirtualKey.PageDown ? 1 : -1), 0, lastWindow);
+                if (requested != currentWindow)
+                {
+                    setGraphWindow(requested);
+                    setAutoFit(true);
+                    setSelectedEdgeId(null);
+                }
+                e.Handled = true;
+                return;
+            }
             if (e.Key is not (VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down))
                 return;
             HwirGraphProjection.PlacedNode current = view.Nodes.FirstOrDefault(n => n.Node.Id == Props.SelectedId)
@@ -691,15 +723,43 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 toolbar, filters).Padding(6).Grid(row: 0, column: 0),
             body.Grid(row: 1, column: 0),
             VStack(4,
-                TextBlock(view is null
-                    ? captureReason
-                    : $"Visible: {view.Nodes.Count}/{index?.PublishedNodeCount} nodes; " +
-                      $"{view.Edges.Count}/{index?.ValidEdgeCount} directed edges" +
-                      (view.Truncated ? " · BOUNDED" : "") +
-                      (view.FocusTruncated ? " · focus capped" : ""))
-                    .FontSize(11),
-                TextBlock(index is null ? "Layout: deterministic local (pending)" :
-                    $"Layout: deterministic local · graph issues: {index.IssueCount} · Graphviz not invoked")
+                HStack(9,
+                    TextBlock(view is null ? captureReason :
+                        view.MatchedNodes == 0 ? "No unique published nodes match this scope." :
+                        $"Nodes {view.WindowStart + 1}–{view.WindowStart + view.Nodes.Count}" +
+                        $" of {view.MatchedNodes} matched · " +
+                        $"{view.Edges.Count} published edges in window" +
+                        (view.FocusTruncated ? " · neighbourhood capped" : ""))
+                        .FontSize(11),
+                    Button("‹ Previous", () =>
+                    {
+                        if (view is null) return;
+                        setGraphWindow(Math.Max(0, view.WindowStart /
+                            HwirGraphProjection.MaxVisibleNodes - 1));
+                        setAutoFit(true); setSelectedEdgeId(null);
+                    })
+                        .IsEnabled(view is not null && view.WindowStart > 0)
+                        .AutomationName("Previous bounded HWIR graph window, Page Up"),
+                    TextBlock(view is null ? "Window pending" :
+                        $"Window {view.WindowStart / HwirGraphProjection.MaxVisibleNodes + 1}" +
+                        $"/{Math.Max(1, (view.MatchedNodes + HwirGraphProjection.MaxVisibleNodes - 1) / HwirGraphProjection.MaxVisibleNodes)}")
+                        .FontSize(11),
+                    Button("Next ›", () =>
+                    {
+                        if (view is null) return;
+                        setGraphWindow(view.WindowStart /
+                            HwirGraphProjection.MaxVisibleNodes + 1);
+                        setAutoFit(true); setSelectedEdgeId(null);
+                    })
+                        .IsEnabled(view is not null &&
+                            view.WindowStart + view.Nodes.Count < view.MatchedNodes)
+                        .AutomationName("Next bounded HWIR graph window, Page Down")),
+                TextBlock(view is not null && Props.SelectedId is not null &&
+                    !view.Nodes.Any(n => n.Node.Id == Props.SelectedId)
+                    ? "Selected node is outside this window; use Find or Local to inspect it."
+                    : index is null ? "Layout: deterministic local (pending)" :
+                    $"Local layout · {index.IssueCount} unresolved/ambiguous edges · " +
+                    "Graphviz not invoked · structural only")
                     .FontSize(11).Opacity(0.75),
                 TextBlock(notice).FontSize(11).Opacity(0.75)
             ).Padding(5).Grid(row: 2, column: 0)
