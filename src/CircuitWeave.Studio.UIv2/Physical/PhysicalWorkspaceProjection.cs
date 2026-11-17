@@ -14,7 +14,26 @@ public sealed record PhysicalPrerequisite(
 
 public sealed record PhysicalReportCandidate(
     string ArtifactId, string Format, string ObservedSha256, long ObservedBytes,
-    string Inspection);
+    string Inspection, string RelativePath = "", string? DeclaredSha256 = null,
+    long? DeclaredBytes = null)
+{
+    // Selection keys are digest-bound; these rows are NOT physical report admission.
+    public string Key => ArtifactId + "|" + Format + "|" + ObservedSha256;
+}
+
+public sealed record PhysicalCandidatePage(
+    IReadOnlyList<PhysicalReportCandidate> Rows, int TotalMatches, int Page,
+    bool Incomplete, bool QueryTooLong);
+
+/// <summary>Selection cannot survive a session instance/revision/epoch change.</summary>
+public sealed record PhysicalCandidateSelection(
+    StudioWorkspaceSession Session, long Revision, string Key)
+{
+    public bool IsCurrent(StudioWorkspaceSession? session, long revision, bool stale,
+        PhysicalReportCandidate? candidate) =>
+        !stale && ReferenceEquals(Session, session) && Revision == revision &&
+        candidate is not null && Key == candidate.Key;
+}
 
 public sealed record PhysicalWorkspaceData(
     bool HasProject, bool Stale, string ProjectId,
@@ -81,17 +100,9 @@ public static class PhysicalWorkspaceProjection
             PhysicalPrerequisiteState.NotSupported;
 
         var rows = reports.Take(MaxVisibleCandidates)
-            .Select(a => new PhysicalReportCandidate(
-                a.Artifact.Id, a.Artifact.MediaType ?? "unknown",
-                a.ActualSha256, a.ActualSize,
-                stale ? "Stale · retained capture; do not use" :
-                incomplete ? "Unknown · inventory projection truncated" :
+            .Select(a => Candidate(a, stale, incomplete,
                 duplicateIds.Contains(a.Artifact.Id) ||
-                    duplicateHashes.Contains(a.ActualSha256)
-                    ? "NotSupported · ambiguous ID or digest" :
-                !HasExactManifestIntegrity(a)
-                    ? "NotSupported · missing/incorrect SHA-256 or byte length" :
-                "Inspected bytes only · NoAdapter / Unqualified"))
+                duplicateHashes.Contains(a.ActualSha256)))
             .ToArray();
 
         var prerequisiteRows = new[]
@@ -134,6 +145,53 @@ public static class PhysicalWorkspaceProjection
                 : "Unqualified · format candidates are not independent evidence",
             "NotInspected · catalog does not establish tool readiness");
     }
+
+    /// <summary>
+    /// Bounded, filterable manifest page. Search includes all first 4096 inspected
+    /// artifacts, not just the first 32 displayed by the overview. No file I/O.
+    /// </summary>
+    public static PhysicalCandidatePage SearchCandidates(
+        StudioWorkspaceSession? session, bool stale, string? query, int page)
+    {
+        if (session is null) return new([], 0, 0, false, false);
+        string filter = (query ?? "").Trim();
+        if (filter.Length > 128)
+            return new([], 0, 0, session.Artifacts.Count > MaxInspectedArtifacts, true);
+        var physical = session.Artifacts.Take(MaxInspectedArtifacts)
+            .Where(x => IsKnownPhysicalCandidate(x.Artifact)).ToArray();
+        bool incomplete = session.Artifacts.Count > MaxInspectedArtifacts;
+        var repeatedIds = physical.GroupBy(x => x.Artifact.Id, StringComparer.Ordinal)
+            .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        var repeatedHashes = physical.Where(x => IsSha256(x.ActualSha256))
+            .GroupBy(x => x.ActualSha256, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1).Select(g => g.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var matching = physical.Where(x => filter.Length == 0 ||
+            x.Artifact.Id.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+            (x.Artifact.MediaType?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false))
+            .OrderBy(x => x.Artifact.Id, StringComparer.Ordinal).ToArray();
+        int last = Math.Max(0, (matching.Length - 1) / MaxVisibleCandidates);
+        int current = Math.Clamp(page, 0, last);
+        var rows = matching.Skip(current * MaxVisibleCandidates)
+            .Take(MaxVisibleCandidates)
+            .Select(x => Candidate(x, stale, incomplete,
+                repeatedIds.Contains(x.Artifact.Id) ||
+                repeatedHashes.Contains(x.ActualSha256)))
+            .ToArray();
+        return new(rows, matching.Length, current, incomplete, false);
+    }
+
+    private static PhysicalReportCandidate Candidate(StudioArtifactInspection x,
+        bool stale, bool incomplete, bool ambiguous) =>
+        new(x.Artifact.Id, x.Artifact.MediaType ?? "unknown",
+            x.ActualSha256, x.ActualSize,
+            stale ? "Stale · retained capture; do not use" :
+            incomplete ? "Unknown · inventory projection truncated" :
+            ambiguous ? "NotSupported · ambiguous ID or digest" :
+            !HasExactManifestIntegrity(x)
+                ? "NotSupported · missing/incorrect SHA-256 or byte length" :
+            "Inspected bytes only · NoAdapter / Unqualified",
+            x.Artifact.RelativePath, x.Artifact.Sha256, x.Artifact.ByteLength);
 
     private static IReadOnlyList<PhysicalPrerequisite> Prerequisites(
         PhysicalPrerequisiteState state, string netlist, string reports) =>

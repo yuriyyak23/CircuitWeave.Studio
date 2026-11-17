@@ -34,10 +34,13 @@ Pure .NET smoke tests (no GUI assertions):
 
 ## Current limitations (do not misrepresent as implemented)
 
-- Physical S08 offers an accepted-session prerequisites panel and bounded
-  manifest candidate inventory only. There is no admitted physical report
-  adapter, PPA metric, timing path table, comparison or signoff claim; see
-  [S08 contract dependency](docs/strategy/08-PHYSICAL-CONTRACT-PROPOSAL.md).
+- Physical S08-II now adds a searchable, paged accepted-manifest candidate table,
+  exact provenance Inspector and a conditional read-only EXT13 host-pinned WNS/TNS
+  and area/utilization projection with strict comparable-run guard. The **current
+  loader does not supply independently pinned physical target/corner/units**, so
+  real runtime metric admission, timing paths, power, geometry and signoff remain
+  blocked. See [implementation ledger](docs/implementation/S08_PHYSICAL_WORKBENCH_II.md)
+  and [upstream producer contract proposal](docs/strategy/08-PHYSICAL-CONTRACT-PROPOSAL.md).
 
 
 - S06 now has a native **bounded VCD tick waveform canvas** with eight visible/pinned rows, shared ruler, cursor A/B, zoom/pan, and an optional explicit SHA-checked indexed signal page. This is **not** a fully virtualized indexed multi-row viewer, a simulator, or hardware proof. See [S06 implementation status](docs/implementation/S06_WAVEFORM_VERTICAL_SLICE.md).

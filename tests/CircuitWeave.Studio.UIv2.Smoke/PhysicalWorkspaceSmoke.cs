@@ -1,5 +1,8 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.Presentation.External.Physical;
+using System.Security.Cryptography;
+using System.Text;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Physical;
 
@@ -109,6 +112,249 @@ internal static class PhysicalWorkspaceSmoke
               bounded.ReportCandidates.Count == PhysicalWorkspaceProjection.MaxVisibleCandidates &&
               bounded.TotalReportCandidates == PhysicalWorkspaceProjection.MaxInspectedArtifacts,
             "S08 bounded scan and projection do not pretend completeness");
+
+        var secondPage = PhysicalWorkspaceProjection.SearchCandidates(Session(overBudget),
+            false, "opensta", 1);
+        check(secondPage.Rows.Count == PhysicalWorkspaceProjection.MaxVisibleCandidates &&
+              secondPage.TotalMatches == PhysicalWorkspaceProjection.MaxInspectedArtifacts &&
+              secondPage.Incomplete && secondPage.Page == 1,
+            "S08 bounded candidate pages and incomplete scan");
+        var exactFilter = PhysicalWorkspaceProjection.SearchCandidates(Session(report, sameHash),
+            false, "r2", 0);
+        check(exactFilter.Rows.Count == 1 &&
+              exactFilter.Rows[0].Inspection.Contains("ambiguous", StringComparison.Ordinal),
+            "S08 filtering does not hide duplicate report digests");
+        check(PhysicalWorkspaceProjection.SearchCandidates(Session(report), false,
+                new string('x', 129), 0).QueryTooLong,
+            "S08 overlong filter rejected");
+        var selected = new PhysicalCandidateSelection(withNetlist, 7, "test-key");
+        check(!selected.IsCurrent(Session(netlist), 7, false, null) &&
+              !selected.IsCurrent(withNetlist, 8, false, null) &&
+              !selected.IsCurrent(withNetlist, 7, true, null),
+            "S08 candidate selection cannot escape epoch or stale snapshot");
+        PinnedReportsSmoke(check);
+    }
+
+    private static void PinnedReportsSmoke(Action<bool, string> check)
+    {
+        // TEST ONLY. View construction exercises the REAL EXT13 narrow parser.
+        // All SHA/SDC/Liberty/target values are synthetic test fixtures, not silicon.
+        string sha(char value) => new(value, 64);
+        string snapshot = sha('c'), sdc = sha('d'), liberty = sha('e'),
+            executable = sha('f'), netlistSha = sha('1'), unitsSha = sha('2');
+        var utc = new DateTimeOffset(2026, 11, 17, 0, 0, 0, TimeSpan.Zero);
+        PhysicalReportView ReadSta(string text)
+        {
+            byte[] bytes = Encoding.ASCII.GetBytes(text);
+            string digest = Convert.ToHexString(SHA256.HashData(bytes));
+            var identity = new PhysicalReportIdentity(
+                PhysicalTool.OpenSta, "opensta/wns-tns-text/v1", "chip-A",
+                snapshot, sdc, "opensta-2.6", executable, digest, bytes.Length, utc,
+                LibertySha256: liberty);
+            var host = new PhysicalCurrentTarget(PhysicalTool.OpenSta, "chip-A",
+                snapshot, sdc, "opensta-2.6", executable, digest, bytes.Length, utc,
+                LibertySha256: liberty);
+            return PhysicalReportProjection.Read(bytes, identity, host);
+        }
+
+        var view1 = ReadSta("wns -0.125\ntns -2.500\n");
+        var view2 = ReadSta("wns -0.075\ntns -1.250\n");
+        StudioArtifactInspection PhysicalArtifact(string name, PhysicalReportView view) =>
+            Artifact(name, StudioArtifactKind.VerificationReport, view.Identity.Format,
+                declaredSha: view.Identity.ReportSha256,
+                observedSha: view.Identity.ReportSha256,
+                declaredBytes: view.Identity.ReportBytes, observedBytes: view.Identity.ReportBytes);
+        var netlist = Artifact("net", StudioArtifactKind.YosysNetlist,
+            declaredSha: netlistSha, observedSha: netlistSha);
+        var report1 = PhysicalArtifact("sta-1", view1);
+        var report2 = PhysicalArtifact("sta-2", view2);
+        var session = Session(netlist, report1, report2);
+        var scope = new PhysicalPinnedRun(session, 7, "sta-1", "net", netlistSha,
+            snapshot, "chip-A", PhysicalImplementationKind.Asic,
+            "SS_0p80V_125C", "functional", "run-one", sdc, "ns", unitsSha,
+            LibertySha256: liberty);
+        var bound1 = new PhysicalBoundReport(view1, scope);
+        var bound2 = new PhysicalBoundReport(view2, scope with
+        {
+            ReportArtifactId = "sta-2", RunId = "run-two"
+        });
+        var admitted = PhysicalObservationProjection.Build(session, 7, false, [bound1, bound2]);
+        check(admitted.Reports.Count == 2 && admitted.Rejections.Count == 0 &&
+              !admitted.CanClaimSignoff && admitted.Reports[0].Metrics.Count == 2,
+            "S08 separately pinned EXT13 observations remain unqualified");
+        check(admitted.Reports[0].Metrics[0].Value == -0.125 &&
+              admitted.Reports[0].Metrics[0].DisplayValue.StartsWith("-", StringComparison.Ordinal) &&
+              admitted.Reports[0].Metrics[0].Unit == "ns" &&
+              !view1.IsVerifiedEvidence,
+            "S08 WNS sign/polarity retained, tool-configured unit pinned; no PASS");
+        var cmp = PhysicalObservationProjection.Compare(admitted.Reports[0], admitted.Reports[1], "wns");
+        check(cmp.Comparable && cmp.Delta is > 0 && cmp.Unit == "ns",
+            "S08 explicit same-scope observed run delta only");
+        check(!PhysicalObservationProjection.Compare(admitted.Reports[0],
+            admitted.Reports[0], "wns").Comparable, "S08 same run cannot compare");
+        check(!PhysicalObservationProjection.Compare(admitted.Reports[0],
+            admitted.Reports[1], "critical-path").Comparable,
+            "S08 unreported path cannot be invented");
+
+        PhysicalObservationData Project(PhysicalPinnedRun pins) =>
+            PhysicalObservationProjection.Build(session, 7, false, [new(view1, pins)]);
+        check(Project(scope with { Corner = "" }).Reports.Count == 0,
+            "S08 missing PVT corner blocks observations");
+        check(Project(scope with { TimeUnit = "unknown" }).Reports.Count == 0,
+            "S08 unknown OpenSTA unit blocks observations");
+        check(Project(scope with { TimeUnitConfigurationSha256 = null }).Reports.Count == 0,
+            "S08 unpinned time config blocks observations");
+        check(Project(scope with { ConstraintsSha256 = sha('a') }).Reports.Count == 0,
+            "S08 wrong SDC blocks observations");
+        check(Project(scope with { LibertySha256 = null }).Reports.Count == 0,
+            "S08 missing Liberty blocks observations");
+        check(Project(scope with { TargetId = "other-target" }).Reports.Count == 0,
+            "S08 different ASIC target blocks observations");
+        check(Project(scope with { NetlistSha256 = sha('a') }).Reports.Count == 0,
+            "S08 stale RTL/netlist digest blocks observations");
+        check(Project(scope with { Implementation = PhysicalImplementationKind.Fpga }).Reports.Count == 0,
+            "S08 ASIC/FPGA mismatch blocks observations");
+        check(Project(scope with { SnapshotSha256 = sha('a') }).Reports.Count == 0,
+            "S08 stale snapshot digest blocks observations");
+        check(Project(scope with { Revision = 8 }).Reports.Count == 0 &&
+              PhysicalObservationProjection.Build(session, 8, false, [bound1]).Reports.Count == 0 &&
+              PhysicalObservationProjection.Build(session, 7, true, [bound1]).Reports.Count == 0,
+            "S08 epoch and stale suppression");
+        check(PhysicalObservationProjection.Build(Session(netlist, report1, report2),
+            7, false, [bound1]).Reports.Count == 0,
+            "S08 reloaded session instance cannot inherit report scope");
+        check(PhysicalObservationProjection.Build(Session(netlist, report1 with
+            { ActualSha256 = sha('a') }, report2), 7, false,
+            [new(view1, scope with { AcceptedSession = Session() })]).Reports.Count == 0,
+            "S08 forged manifest or wrong session never admits observed metric");
+        var duplicated = Session(netlist, report1, report1);
+        check(PhysicalObservationProjection.Build(duplicated, 7, false,
+            [new(view1, scope with { AcceptedSession = duplicated })]).Reports.Count == 0,
+            "S08 duplicate physical ID/digest blocked");
+        var wrongBytes = Session(netlist, report1 with { ActualSize = report1.ActualSize + 1 });
+        check(PhysicalObservationProjection.Build(wrongBytes, 7, false,
+            [new(view1, scope with { AcceptedSession = wrongBytes })]).Reports.Count == 0,
+            "S08 wrong report size blocks metric admission");
+        var boundary = PhysicalObservationProjection.Build(session, 7, false,
+            Enumerable.Repeat(bound1, PhysicalObservationProjection.MaxBindings + 1).ToArray());
+        check(boundary.TooManyBindings && boundary.Reports.Count == 0,
+            "S08 over-budget host binding collection refused");
+        check(PhysicalObservationProjection.Build(session, 7, false,
+            [bound1, bound1]).Reports.Count == 0,
+            "S08 duplicate host binding cannot retain a selected report");
+
+        var differentCorner = PhysicalObservationProjection.Build(session, 7, false,
+            [bound1, bound2 with { Pins = bound2.Pins with { Corner = "FF_1p00V_0C" } }]);
+        check(differentCorner.Reports.Count == 2 &&
+              !PhysicalObservationProjection.Compare(differentCorner.Reports[0],
+                  differentCorner.Reports[1], "wns").Comparable,
+            "S08 same metric different PVT corner not comparable");
+        var differentUnits = PhysicalObservationProjection.Build(session, 7, false,
+            [bound1, bound2 with { Pins = bound2.Pins with { TimeUnit = "ps" } }]);
+        check(differentUnits.Reports.Count == 2 &&
+              !PhysicalObservationProjection.Compare(differentUnits.Reports[0],
+                  differentUnits.Reports[1], "wns").Comparable,
+            "S08 incompatible units not silently normalized");
+
+        // TEST ONLY: EXT13 OpenROAD area/utilization is not a placement geometry
+        // report and neither case ever supplies real power or signoff.
+        string technology = sha('3'), device = sha('4');
+        PhysicalReportView ReadOther(PhysicalTool tool, string format, string body,
+            string target = "chip-A")
+        {
+            byte[] bytes = Encoding.ASCII.GetBytes(body);
+            string digest = Convert.ToHexString(SHA256.HashData(bytes));
+            var identity = new PhysicalReportIdentity(tool, format, target, snapshot, sdc,
+                "pinned-1", executable, digest, bytes.Length, utc,
+                LibertySha256: tool == PhysicalTool.NextPnr ? null : liberty,
+                TechnologySha256: tool == PhysicalTool.OpenRoad ? technology : null,
+                DeviceSha256: tool == PhysicalTool.NextPnr ? device : null);
+            var host = new PhysicalCurrentTarget(tool, target, snapshot, sdc,
+                "pinned-1", executable, digest, bytes.Length, utc,
+                LibertySha256: tool == PhysicalTool.NextPnr ? null : liberty,
+                TechnologySha256: tool == PhysicalTool.OpenRoad ? technology : null,
+                DeviceSha256: tool == PhysicalTool.NextPnr ? device : null);
+            return PhysicalReportProjection.Read(bytes, identity, host);
+        }
+        var area = ReadOther(PhysicalTool.OpenRoad, "openroad/placement-text/v1",
+            "Design area 340.25 um^2 32% utilization.\n");
+        var areaArt = PhysicalArtifact("area", area);
+        var areaSession = Session(netlist, areaArt);
+        var areaPins = scope with
+        {
+            AcceptedSession = areaSession, ReportArtifactId = "area",
+            RunId = "place-run", TimeUnit = "not-applicable",
+            TimeUnitConfigurationSha256 = null, TechnologySha256 = technology
+        };
+        var areaModel = PhysicalObservationProjection.Build(areaSession, 7, false,
+            [new(area, areaPins)]);
+        check(areaModel.Reports.Count == 1 &&
+              areaModel.Reports[0].Metrics.Count == 2 &&
+              areaModel.Reports[0].Metrics.Any(m =>
+                  m.Name == "design-area" && m.Unit == "um^2" && m.Value == 340.25) &&
+              areaModel.Reports[0].Metrics.All(m => m.Name != "power") &&
+              !areaModel.CanClaimSignoff,
+            "S08 exact OpenROAD area and utilization are unqualified, never power or signoff");
+        check(PhysicalObservationProjection.Build(areaSession, 7, false,
+            [new(area, areaPins with { TechnologySha256 = sha('a') })]).Reports.Count == 0,
+            "S08 incorrect LEF/technology pin blocks area observation");
+
+        var fpga = ReadOther(PhysicalTool.NextPnr, "nextpnr/fpga-text/v1",
+            "TEST ONLY / device resource report has no generic PPA metric.\n",
+            target: "fpga-part-A");
+        var fpgaSession = Session(netlist, PhysicalArtifact("fpga", fpga));
+        var fpgaPins = scope with
+        {
+            AcceptedSession = fpgaSession, ReportArtifactId = "fpga",
+            RunId = "fpga-run", TargetId = "fpga-part-A",
+            Implementation = PhysicalImplementationKind.Fpga,
+            TimeUnit = "not-applicable", TimeUnitConfigurationSha256 = null,
+            LibertySha256 = null, DeviceSha256 = device
+        };
+        var fpgaModel = PhysicalObservationProjection.Build(fpgaSession, 7, false,
+            [new(fpga, fpgaPins)]);
+        check(fpgaModel.Reports.Count == 1 && fpgaModel.Reports[0].Metrics.Count == 0,
+            "S08 nextpnr pinned text stays observation without invented FPGA PPA");
+
+        bool rejectedAmbiguousArea = false;
+        try { ReadOther(PhysicalTool.OpenRoad, "openroad/placement-text/v1",
+            "Design area 1 um^2 10% utilization.\nDesign area 2 um^2 20% utilization.\n"); }
+        catch (InvalidDataException) { rejectedAmbiguousArea = true; }
+        check(rejectedAmbiguousArea,
+            "S08 repeated/partial OpenROAD area summary blocked by narrow reader");
+
+        // Same target and corner but different netlist SHA is not comparable.
+        var secondNetlist = Artifact("net-2", StudioArtifactKind.YosysNetlist,
+            declaredSha: sha('5'), observedSha: sha('5'));
+        var twoNetlistSession = Session(netlist, secondNetlist, report1, report2);
+        var x1 = bound1 with { Pins = scope with { AcceptedSession = twoNetlistSession } };
+        var x2 = bound2 with { Pins = bound2.Pins with {
+            AcceptedSession = twoNetlistSession, NetlistArtifactId = "net-2",
+            NetlistSha256 = sha('5')
+        } };
+        var netlistMismatch = PhysicalObservationProjection.Build(twoNetlistSession, 7, false,
+            [x1, x2]);
+        check(netlistMismatch.Reports.Count == 2 &&
+              !PhysicalObservationProjection.Compare(netlistMismatch.Reports[0],
+                  netlistMismatch.Reports[1], "wns").Comparable,
+            "S08 cross-netlist comparison refused without exact match");
+
+        bool rejectedMalformed = false;
+        try { ReadSta("wns NaN\ntns 0\n"); }
+        catch (InvalidDataException) { rejectedMalformed = true; }
+        check(rejectedMalformed, "S08 malformed/NaN OpenSTA report rejected by EXT13");
+        bool cancelled = false;
+        using (var cancellation = new CancellationTokenSource())
+        {
+            cancellation.Cancel();
+            try { PhysicalObservationProjection.Build(session, 7, false,
+                [bound1], cancellation.Token); }
+            catch (OperationCanceledException) { cancelled = true; }
+        }
+        check(cancelled, "S08 cancelled projection cannot publish old selection");
+
+        // No executor/registry/host is constructed or called by this test.
+        // Native Windows GUI and passive process-count evidence remain NotRun.
     }
 
     private static StudioArtifactInspection Artifact(

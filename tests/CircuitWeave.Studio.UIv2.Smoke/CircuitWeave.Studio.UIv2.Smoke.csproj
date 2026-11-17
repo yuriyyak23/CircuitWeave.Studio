@@ -8,6 +8,7 @@
     <ProjectReference Include="../../src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
     <ProjectReference Include="../../src/CircuitWeave.Studio.EvidenceExplorer/CircuitWeave.Studio.EvidenceExplorer.csproj" />
     <ProjectReference Include="../../src/CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
+    <ProjectReference Include="../../src/CircuitWeave.Studio.Presentation/CircuitWeave.Studio.Presentation.csproj" />
     <ProjectReference Include="../../src/CircuitWeave.Studio.BindingsExplorer/CircuitWeave.Studio.BindingsExplorer.csproj" />
   </ItemGroup>
   <ItemGroup>
@@ -44,5 +45,6 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageAvailability.cs" Link="StageAvailability.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalWorkspaceProjection.cs" Link="PhysicalWorkspaceProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalReportState.cs" Link="PhysicalReportState.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalObservationProjection.cs" Link="PhysicalObservationProjection.cs" />
   </ItemGroup>
 </Project>
