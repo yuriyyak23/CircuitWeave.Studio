@@ -7,7 +7,12 @@ public enum BindingLockChange { Added, Removed, Changed }
 
 public sealed record BindingLockDifference(
     string BindingId, BindingLockChange Change, string Fields,
-    BindingLockDetails? Before, BindingLockDetails? After);
+    BindingLockDetails? Before, BindingLockDetails? After)
+{
+    // These are exact IDs within each separately admitted manifest, NOT cross-stage source maps.
+    public BindingMatrixRow? AuthoredManifestA { get; init; }
+    public BindingMatrixRow? AuthoredManifestB { get; init; }
+}
 
 public sealed record BindingLockComparisonSnapshot(
     string ProjectId, string ManifestA, string ManifestShaA, string LockA, string LockShaA,
@@ -91,6 +96,12 @@ public static class BindingLockComparisonProjection
         if (left.Bindings.Count > MaxDiffRows || right.Bindings.Count > MaxDiffRows)
             return Block("S02_COMPARE_BUDGET: lock exceeds bounded comparison budget.");
 
+        // Local exact-ID context only: no join by source symbol, provider label, filename or HWIR name.
+        // Fail closed for forged/mixed row inventories, including duplicate IDs or mismatched digests.
+        if (!TryExactIndex(a, reportA, out var indexA) ||
+            !TryExactIndex(b, reportB, out var indexB))
+            return Block("S02_COMPARE_MANIFEST_IDS: accepted manifest row identities are missing, duplicated or stale.");
+
         List<string> scopes = new List<string>();
         if (!string.Equals(left.ManifestDigest, right.ManifestDigest, StringComparison.Ordinal))
             scopes.Add("Manifest canonical digest differs; authoring scope changed.");
@@ -102,15 +113,23 @@ public static class BindingLockComparisonProjection
             scopes.Add("Source closure digest differs; exact source mapping is unestablished.");
 
         List<BindingLockDifference> changes = new List<BindingLockDifference>();
+        void Add(string id, BindingLockChange change, string fields,
+            BindingLockDetails? before, BindingLockDetails? after) =>
+            changes.Add(new BindingLockDifference(id, change, fields, before, after)
+            {
+                AuthoredManifestA = indexA.GetValueOrDefault(id),
+                AuthoredManifestB = indexB.GetValueOrDefault(id)
+            });
+
         IOrderedEnumerable<string> allIds = left.Bindings.Keys.Concat(right.Bindings.Keys)
             .Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal);
         foreach (string id in allIds)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!left.Bindings.TryGetValue(id, out BindingLockDetails? before))
-                changes.Add(new(id, BindingLockChange.Added, "Lock B only", null, right.Bindings[id]));
+                Add(id, BindingLockChange.Added, "Lock B only", null, right.Bindings[id]);
             else if (!right.Bindings.TryGetValue(id, out BindingLockDetails? after))
-                changes.Add(new(id, BindingLockChange.Removed, "Lock A only", before, null));
+                Add(id, BindingLockChange.Removed, "Lock A only", before, null);
             else
             {
                 List<string> fields = new List<string>(4);
@@ -123,7 +142,7 @@ public static class BindingLockComparisonProjection
                 if (!string.Equals(before.DeclaredStatus, after.DeclaredStatus, StringComparison.Ordinal))
                     fields.Add("Authored status");
                 if (fields.Count != 0)
-                    changes.Add(new(id, BindingLockChange.Changed, string.Join(", ", fields), before, after));
+                    Add(id, BindingLockChange.Changed, string.Join(", ", fields), before, after);
             }
             if (changes.Count > MaxDiffRows)
                 return Block("S02_COMPARE_BUDGET: combined changes exceed bounded comparison budget.");
@@ -157,6 +176,29 @@ public static class BindingLockComparisonProjection
         return comparison.Changes.Count(x =>
             (term.Length == 0 || x.BindingId.Contains(term, StringComparison.OrdinalIgnoreCase)) &&
             (change is null or "All" || string.Equals(x.Change.ToString(), change, StringComparison.Ordinal)));
+    }
+
+    private static bool TryExactIndex(
+        BindingMatrixSnapshot side, BindingsInspection report,
+        out Dictionary<string, BindingMatrixRow> index)
+    {
+        index = new Dictionary<string, BindingMatrixRow>(StringComparer.Ordinal);
+        if (side.Rows.Count > BindingMatrixProjection.MaxRows ||
+            side.Rows.Count != report.Bindings.Count ||
+            report.Bindings.Select(x => x.BindingId).Distinct(StringComparer.Ordinal).Count() != report.Bindings.Count)
+            return false;
+
+        HashSet<string> acceptedIds = report.Bindings.Select(x => x.BindingId)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (BindingMatrixRow row in side.Rows)
+        {
+            if (!acceptedIds.Contains(row.BindingId) ||
+                !string.Equals(row.ManifestArtifactId, side.ManifestArtifactId, StringComparison.Ordinal) ||
+                !string.Equals(row.ManifestSha256, side.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
+                !index.TryAdd(row.BindingId, row))
+                return false;
+        }
+        return index.Count == report.Bindings.Count;
     }
 
     private static bool IsSha(string? sha) => sha is { Length: 64 } &&
