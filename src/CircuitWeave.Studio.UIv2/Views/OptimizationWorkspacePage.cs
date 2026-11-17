@@ -182,6 +182,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
             setState(stored with
             {
                 LeftPage = (line - 1) / OptimizationPreviewProjector.PageLines,
+                Mode = "Text", DifferencesOnly = false,
                 SelectedRow = line, SelectedColumn = 1, SelectedDiffRow = 0,
                 CopyFirst = line.ToString(),
                 CopyLast = line.ToString(),
