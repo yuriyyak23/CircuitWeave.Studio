@@ -45,7 +45,16 @@ calls to the existing smoke file; it does not create a second harness.
 ## Tests / CI / deferred acceptance
 
 - Local Windows .NET 11 build: **NotRun** (environment unavailable).
-- Existing UIv2 smoke: **NotRun locally**; inspect GitHub Actions for observed results.
+- Existing UIv2 smoke: **NotRun locally**. GitHub Actions pull-request run
+  [44201653566](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44201653566)
+  (`UIv2 Windows build and smoke`) reported **failure** for job `build`,
+  but the job steps API returned `[]` and logs returned HTTP 404
+  `BlobNotFound`. **Infrastructure/Unknown; no build/smoke steps
+  confirmed executed.** Do not classify this as compiler or assertion failure.
+- External-tools PR run
+  [44201653705](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44201653705)
+  likewise ended **failure** with `[]` job steps and unavailable 404 job log;
+  **Infrastructure/Unknown**, not EDA/tool-test evidence.
 - Windows native keyboard, accessibility/UIA/Narrator, High Contrast,
   DPI 100/125/150/200, screenshots, actual producer bundle and zero-process
   instrumentation: **deferred / NotRun**, not a prerequisite for Draft PR.
