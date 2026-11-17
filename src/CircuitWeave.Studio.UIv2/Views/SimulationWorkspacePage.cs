@@ -272,6 +272,41 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             return () => { op.Cancel(); Interlocked.Increment(ref _viewportTicket); };
         }, session, revision, checkedIndex, visible, string.Join("\u001f", rowNames), Props.Stale);
 
+        // A cursor probe is valid only for the same accepted snapshot, exact
+        // indexed bytes, signal ID and tick. Selection/epoch changes cancel it.
+        UseEffect(() =>
+        {
+            Interlocked.Increment(ref _probeTicket);
+            _probeOperation?.Cancel();
+            setProbe(null);
+            setProbing(false);
+            return () =>
+            {
+                Interlocked.Increment(ref _probeTicket);
+                _probeOperation?.Cancel();
+            };
+        }, session, revision, checkedIndex, active?.HierarchicalName, at, Props.Stale);
+
+        ExactProbe? pinnedProbe = probe is { } observed && current &&
+            ReferenceEquals(observed.Session, session) && observed.Revision == revision &&
+            ReferenceEquals(observed.Index, checkedIndex) &&
+            observed.Signal == active?.HierarchicalName && observed.Tick == at
+                ? observed : null;
+        WaveformCursorReading cursorReading = active is null ? WaveformCursorReading.Unresolved :
+            checkedIndex is null
+                ? WaveformCursorResolution.FromPreview(model!, active.VcdCode, at)
+                : pinnedProbe is not null
+                    ? WaveformCursorResolution.FromProbe(pinnedProbe.Observation, at)
+                    : WaveformCursorResolution.FromIndexed(indexedActive, at);
+        string cursorDescription = cursorReading.State switch
+        {
+            WaveformCursorState.Observed =>
+                UiSafetyPolicy.Preview(cursorReading.Bits, 64) +
+                " (last observed at tick " + cursorReading.ObservedAt + ")",
+            WaveformCursorState.BeforeFirstObservation => "Unknown: no earlier observed VCD event",
+            _ => checkedIndex is null ? "Preview interval unavailable" :
+                "Unresolved: indexed page/carry-in incomplete; use Probe exact tick"
+        };
 
         void Seek(ulong tick)
         {
@@ -350,9 +385,53 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             else setMarkerB(tick);
         }
 
-        string? cursorValue = active is null ? null
-            : checkedIndex is not null ? indexedActive?.ValueAt(at)
-            : at <= model!.PreviewEnd ? model.AtOrBefore(active.VcdCode, at)?.Value : null;
+        async Task ProbeCursorAsync()
+        {
+            if (!current || checkedIndex is null || session is null || active is null ||
+                _probeOperation is not null || busy)
+            {
+                setDiagnostic("Blocked: select a signal and load a current SHA-checked index first.");
+                return;
+            }
+            var op = new CancellationTokenSource();
+            _probeOperation = op;
+            long ticket = Interlocked.Increment(ref _probeTicket);
+            setProbing(true);
+            setProbe(null);
+            try
+            {
+                string name = active.HierarchicalName;
+                ulong tick = at;
+                VcdIndexedCarryIn result = await PinnedVcdSummary.ReadCursorAsync(
+                    checkedIndex, name, tick, op.Token);
+                if (op.IsCancellationRequested ||
+                    Interlocked.Read(ref _probeTicket) != ticket ||
+                    !ReferenceEquals(Props.Session, session) ||
+                    Props.Revision != revision || Props.Stale ||
+                    !ReferenceEquals(index, checkedIndex)) return;
+                setProbe(new ExactProbe(session, revision, checkedIndex, name, tick, result));
+                setDiagnostic(result.Complete
+                    ? "Exact indexed cursor inspected; observation only, NOT verification."
+                    : "Cursor probe Unresolved: bounded checkpoint scan limit; no value inferred.");
+            }
+            catch (OperationCanceledException) when (op.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or
+                UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                if (!op.IsCancellationRequested && ticket == Interlocked.Read(ref _probeTicket) &&
+                    ReferenceEquals(Props.Session, session) && Props.Revision == revision)
+                    setDiagnostic("Cursor probe Blocked: " + UiSafetyPolicy.Preview(ex.Message, 160));
+            }
+            finally
+            {
+                if (ReferenceEquals(_probeOperation, op))
+                {
+                    _probeOperation = null;
+                    setProbing(false);
+                }
+                op.Dispose();
+            }
+        }
 
         async Task LoadIndexAsync()
         {
@@ -557,8 +636,20 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 "Signal " + UiSafetyPolicy.Preview(active.HierarchicalName, 45) +
                                                 " · code=" + UiSafetyPolicy.Preview(active.VcdCode, 16) +
                                                 " · width=" + active.Width + " · value@" + at + "=" +
-                                                UiSafetyPolicy.Preview(cursorValue ?? "Unknown", 55))
+                                                cursorDescription)
                                                 .FontFamily("Cascadia Mono").FontSize(12),
+                                            HStack(6,
+                                                Button("Probe exact tick", () => _ = ProbeCursorAsync())
+                                                    .IsEnabled(!busy && !probing && checkedIndex is not null &&
+                                                        active is not null)
+                                                    .AutomationName("SHA-revalidate and inspect exact VCD value at cursor"),
+                                                TextBlock(probing ? "Checking indexed VCD bytes..." :
+                                                    pinnedProbe is not null ? "SHA-checked cursor observation" :
+                                                    checkedIndex is null ? "Preview observations only" :
+                                                    cursorReading.State == WaveformCursorState.Unresolved
+                                                        ? "Click Probe for exact value beyond indexed page"
+                                                        : "Indexed visible row")
+                                                        .FontSize(11).Opacity(0.72)),
                                             TextBlock(active is null ? "" : hierarchy!.AliasNotice(active.VcdCode))
                                                 .FontSize(11).Opacity(0.75)
                                         )
