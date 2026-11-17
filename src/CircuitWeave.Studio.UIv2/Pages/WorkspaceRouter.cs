@@ -51,7 +51,8 @@ internal static class WorkspaceRouter
         WorkbenchView.Tools => Microsoft.UI.Reactor.Factories.Component<
             ToolCenterWorkspacePage, SessionPageProps>(new(session, stale)),
         WorkbenchView.Diagnostics => Microsoft.UI.Reactor.Factories.Component<
-            DiagnosticsWorkspacePage, SessionPageProps>(new(session, stale)),
+            DiagnosticsWorkspacePage, SessionPageProps>(new(session, stale, revision))
+            .WithKey("diagnostics:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         _ => Microsoft.UI.Reactor.Factories.TextBlock("Unknown view")
     };
 }
