@@ -62,6 +62,20 @@ public static class BindingLockComparisonProjection
         if (string.Equals(a.LockArtifactId, b.LockArtifactId, StringComparison.Ordinal))
             return Block("S02_COMPARE_SAME_LOCK: select two distinct accepted lock artifact IDs.");
 
+        // Cross-check both typed reports against the exact loader-observed byte identities.
+        // A synthetic or mismatched caller cannot reuse an unrelated parsed lock DTO.
+        if (!reportA.ManifestArtifactHashChecked || !reportA.LockArtifactHashChecked ||
+            !reportB.ManifestArtifactHashChecked || !reportB.LockArtifactHashChecked ||
+            !string.Equals(reportA.ManifestContentSha256, a.ManifestSha256,
+                StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(reportB.ManifestContentSha256, b.ManifestSha256,
+                StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(reportA.LockContentSha256, a.LockSha256,
+                StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(reportB.LockContentSha256, b.LockSha256,
+                StringComparison.OrdinalIgnoreCase))
+            return Block("S02_COMPARE_BYTES: typed lock report is not bound to accepted SHA-256 bytes.");
+
         var left = reportA.LockDocument;
         var right = reportB.LockDocument;
         if (left is null || right is null ||
