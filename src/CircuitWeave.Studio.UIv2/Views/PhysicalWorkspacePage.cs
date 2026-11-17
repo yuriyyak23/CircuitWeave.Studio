@@ -146,8 +146,8 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                                     .Width(100),
                                 TextBlock(UiSafetyPolicy.Preview(report.Inspection, 90))
                                     .FontSize(12)),
-                                () => setSelection?.Invoke(new PhysicalCandidateSelection(
-                                    Props.Session!, Props.Revision, report.Key)))
+                                () => { setRunKey?.Invoke(""); setSelection?.Invoke(new PhysicalCandidateSelection(
+                                    Props.Session!, Props.Revision, report.Key)); })
                                 .AutomationName("Inspect physical candidate " +
                                     UiSafetyPolicy.Preview(report.ArtifactId, 90) +
                                     " (not an admitted physical report)")
