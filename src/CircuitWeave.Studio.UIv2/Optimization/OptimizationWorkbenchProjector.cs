@@ -28,44 +28,72 @@ public static class OptimizationWorkbenchProjector
     public const int MaxHitsPerArtifact = 24;
     public const int MaxCopyLines = 128;
 
+    /// <summary>
+    /// Distributes the capped global result budget across independently admitted
+    /// document keys. Previously the first four noisy captures could exhaust all
+    /// 96 results and hide every match in later captures.
+    /// </summary>
     public static IReadOnlyList<OptimizationGlobalHit> SearchAll(
         IEnumerable<OptimizationPreviewDocument> documents, string? query,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(documents);
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(query) ||
             query.Length > OptimizationPreviewProjector.MaxSearchLength) return [];
-        List<OptimizationGlobalHit> hits = new List<OptimizationGlobalHit>();
+
+        List<IReadOnlyList<OptimizationGlobalHit>> buckets = [];
+        HashSet<OptimizationViewerKey> unique = [];
+        OptimizationViewerKey? acceptedScope = null;
         foreach (OptimizationPreviewDocument? doc in documents.Take(OptimizationPreviewProjector.MaxArtifacts))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!doc.HasText || !OptimizationPreviewProjector.IsSha256(doc.Key.Sha256))
+            if (doc is null || !doc.HasText ||
+                !OptimizationPreviewProjector.IsSha256(doc.Key.Sha256) ||
+                doc.Key.ViewKind != OptimizationViewerKey.MlirText ||
+                string.IsNullOrWhiteSpace(doc.Key.ProjectId) ||
+                doc.Key.AcceptedRevision < 0 ||
+                !unique.Add(doc.Key)) continue;
+            if (acceptedScope is not null &&
+                (acceptedScope.ProjectId != doc.Key.ProjectId ||
+                 acceptedScope.AcceptedRevision != doc.Key.AcceptedRevision))
                 continue;
-            int local = 0, markerIndex = 0;
+            acceptedScope ??= doc.Key;
+
+            List<OptimizationGlobalHit> localHits = [];
+            int markerIndex = 0;
             string group = "No lexical module marker";
             foreach (OptimizationTextLine line in doc.Lines)
             {
-                if (local >= MaxHitsPerArtifact) break;
                 if ((line.Number & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
                 while (markerIndex < doc.Markers.Count &&
                        doc.Markers[markerIndex].Line <= line.Number)
                     group = doc.Markers[markerIndex++].Label;
                 int from = 0;
-                while (from < line.Text.Length)
+                while (from < line.Text.Length && localHits.Count < MaxHitsPerArtifact)
                 {
                     int index = line.Text.IndexOf(query, from, StringComparison.OrdinalIgnoreCase);
                     if (index < 0) break;
                     int begin = Math.Max(0, index - 18);
-                    hits.Add(new(doc.Key, line.Number, index + 1,
+                    localHits.Add(new(doc.Key, line.Number, index + 1,
                         line.Text.Substring(begin, Math.Min(80, line.Text.Length - begin)), group));
-                    local++;
-                    if (hits.Count >= MaxGlobalHits) return hits.AsReadOnly();
-                    if (local >= MaxHitsPerArtifact) break;
                     from = index + Math.Max(1, query.Length);
                 }
+                if (localHits.Count >= MaxHitsPerArtifact) break;
             }
+            if (localHits.Count > 0) buckets.Add(localHits);
         }
-        return hits.AsReadOnly();
+
+        // Round-robin produces stable, fair sample coverage without claiming
+        // an exhaustive index of unseen lines or uninspected artifacts.
+        List<OptimizationGlobalHit> result = [];
+        for (int depth = 0; depth < MaxHitsPerArtifact && result.Count < MaxGlobalHits; depth++)
+            foreach (IReadOnlyList<OptimizationGlobalHit> bucket in buckets)
+            {
+                if (depth < bucket.Count) result.Add(bucket[depth]);
+                if (result.Count == MaxGlobalHits) return result.AsReadOnly();
+            }
+        return result.AsReadOnly();
     }
 
     public static OptimizationTextComparison ComparePage(
