@@ -69,7 +69,7 @@ internal static class S03SearchNavigationSmoke
             wrappedReverse.Position == 10_000 && wrappedReverse.Wrapped,
             "next/previous wrap explicitly and only to real published IDs");
 
-        var lostCursor = index.FindMatch(commonName, "not-a-published-ID");
+        var lostCursor = index.FindMatch(commonName, "a:missing-ID");
         Check(lostCursor.Node?.Id == "id:00000" && !lostCursor.Wrapped,
             "missing cursor respects ordinal positioning without aliasing names");
 
@@ -115,8 +115,11 @@ internal static class S03SearchNavigationSmoke
 
         // A selected node with >56 published fan-in links must remain in the
         // FIRST bounded focus window; never substitute one of its neighbours.
-        List<StudioGraphNode> fanNodes = [new("z:selected", "selected",
-            StudioGraphNodeKind.Operation, "top")];
+        List<StudioGraphNode> fanNodes =
+        [
+            new("module:top", "top", StudioGraphNodeKind.Module),
+            new("z:selected", "selected", StudioGraphNodeKind.Operation, "top")
+        ];
         List<StudioGraphEdge> fanEdges = [];
         for (int i = 0; i < 70; i++)
         {
@@ -126,7 +129,7 @@ internal static class S03SearchNavigationSmoke
                 StudioGraphEdgeKind.Data));
         }
         var fanGraph = new StudioGraphSnapshot(StudioContractVersions.Graph,
-            "TEST-ONLY/fan", "z:selected", "fan-in",
+            "TEST-ONLY/fan", "module:top", "fan-in",
             fanNodes, fanEdges);
         var fanIndex = HwirGraphProjection.Index.Create(fanGraph);
         var slice = fanIndex.Project("z:selected", null,
