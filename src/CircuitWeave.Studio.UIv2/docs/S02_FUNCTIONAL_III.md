@@ -32,6 +32,10 @@ IP resolver, filesystem picker, scripts, HTTP fetch, tool host or EDA launch.
 
 ### 1. Diagnostic triage (read-only S02 mode)
 
+The three S02 representations are switched by one accessible native ComboBox
+instead of a second full-width row of similarly weighted command buttons.
+This keeps the shared MenuBar/TabView/Explorer/Inspector shell intact.
+
 - A new S02 mode displays two compact counted tables: **exact reason codes**
   with reader-vs-author origin, and **declared provider ID/version groups**.
 - Blocked/Unknown/Proposed counts and reader lock issues are derived from
