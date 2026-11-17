@@ -311,9 +311,9 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             return VStack(8,
                 HStack(10,
                     TextBlock($"Published subset · {slice.Nodes.Count} nodes · {slice.Edges.Count} directed edges").Bold(),
-                    Button("Previous", () => setTablePage(Math.Max(0, tablePage - 1))
+                    Button("Previous", () => setTablePage(Math.Max(0, tablePage - 1)))
                         .IsEnabled(tablePage > 0),
-                    Button("Next", () => setTablePage(Math.Min(last, tablePage + 1))
+                    Button("Next", () => setTablePage(Math.Min(last, tablePage + 1)))
                         .IsEnabled(tablePage < last)),
                 ScrollView(VStack(4,
                     ForEach(rows, item =>
