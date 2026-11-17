@@ -47,14 +47,13 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
 
         Element Compare() => Component<BindingsLockComparePanel, BindingsCompareProps>(
             new(session, Props.Stale, Props.Revision));
+        // One compact native view selector, not an additional browser-like command ribbon.
+        string[] s02Views = ["Contract Matrix", "Compare admitted locks", "Diagnostic triage"];
         Element ModePicker() => HStack(9,
-            Button("Contract Matrix", () => setMode(0)).IsEnabled(mode != 0)
-                .AutomationName("Show binding contract matrix"),
-            Button("Compare admitted locks", () => setMode(1)).IsEnabled(mode != 1)
-                .AutomationName("Show explicit two-lock comparison"),
-            Button("Diagnostic triage", () => setMode(2)).IsEnabled(mode != 2)
-                .AutomationName("Open bounded provider and reason triage"),
-            TextBlock("v0.2 authoring · unqualified").FontSize(11).Opacity(0.7));
+            ComboBox(s02Views, Math.Clamp(mode, 0, 2), setMode)
+                .Width(220).AutomationName("Bindings and IP workspace view"),
+            TextBlock("Accepted v0.2 authoring / v0.1 lock · not independently qualified")
+                .FontSize(11).Opacity(0.7));
 
         void InspectReason(string code)
         {
