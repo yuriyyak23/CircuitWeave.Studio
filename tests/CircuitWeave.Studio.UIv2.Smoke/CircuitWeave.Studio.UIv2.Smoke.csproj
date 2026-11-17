@@ -11,6 +11,8 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceDocumentModel.cs" Link="SourceDocumentModel.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceDocumentIdentity.cs" Link="SourceDocumentIdentity.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceSnapshotComparison.cs" Link="SourceSnapshotComparison.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.WinUI/Components/HwirGraphProjection.cs" Link="HwirGraphProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Graph/HwirGraphCapture.cs" Link="HwirGraphCapture.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceWorkspaceIndex.cs" Link="SourceWorkspaceIndex.cs" />

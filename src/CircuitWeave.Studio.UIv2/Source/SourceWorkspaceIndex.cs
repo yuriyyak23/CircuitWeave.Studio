@@ -4,7 +4,7 @@ using CircuitWeave.Studio.Integration;
 namespace CircuitWeave.Studio.UIv2.Source;
 
 public enum SourceTextState { InventoryOnly, NoText, Available, Unsupported }
-public enum SourceTreeLevel { Assembly, Namespace, Type, Member }
+public enum SourceTreeLevel { Assembly, Namespace, Type, File, Member }
 public sealed record SourceTreeRow(
     string Key, SourceTreeLevel Level, string Label, SourceOutlineEntry? Entry,
     bool HasChildren);
@@ -75,28 +75,33 @@ public sealed class SourceWorkspaceIndex
     public const int MaximumEntries = 25_000;
     private readonly IReadOnlyDictionary<string, string>? _captured;
     private readonly IReadOnlyList<SourceOutlineEntry> _entries;
+    private readonly HashSet<string> _ambiguousKeys;
 
     private SourceWorkspaceIndex(IReadOnlyList<SourceOutlineEntry> entries,
         IReadOnlyDictionary<string, string>? captured, bool truncated)
     {
         _entries = entries;
+        _ambiguousKeys = entries.GroupBy(e => e.Key, StringComparer.Ordinal)
+            .Where(g => g.Count() != 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
         _captured = captured;
         Truncated = truncated;
     }
 
     public IReadOnlyList<SourceOutlineEntry> Entries => _entries;
     public bool Truncated { get; }
+    public int AmbiguousEntryCount => _ambiguousKeys.Count;
 
     public static SourceWorkspaceIndex Create(StudioSourceInventory? inventory,
         IReadOnlyDictionary<string, string>? captured, CancellationToken cancellationToken = default)
     {
         if (inventory is null) return new([], null, false);
         var files = new Dictionary<string, StudioCapturedSourceFile>(StringComparer.OrdinalIgnoreCase);
+        var ambiguousFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in inventory.CapturedSourceFiles ?? [])
         {
             cancellationToken.ThrowIfCancellationRequested();
             // The accepted loader validates the source manifest and raw captured bytes.
-            files.TryAdd(file.Path, file);
+            if (!files.TryAdd(file.Path, file)) ambiguousFiles.Add(file.Path);
         }
         var entries = new List<SourceOutlineEntry>();
         bool truncated = false;
@@ -111,7 +116,8 @@ public sealed class SourceWorkspaceIndex
             string ns = dot < 0 ? "(global)" : label[..dot]; // grouping label only
             files.TryGetValue(path ?? "", out var capturedFile);
             var state = SourceTextState.InventoryOnly;
-            if (captured is not null && capturedFile is not null)
+            if (ambiguousFiles.Contains(path ?? "")) state = SourceTextState.Unsupported;
+            else if (captured is not null && capturedFile is not null)
             {
                 state = capturedFile.Sha256.Length != 64 ||
                     !capturedFile.Sha256.All(char.IsAsciiHexDigit) ||
@@ -181,16 +187,19 @@ public sealed class SourceWorkspaceIndex
         return new(entries.AsReadOnly(), captured, truncated);
     }
 
-    public IReadOnlyList<SourceOutlineEntry> Find(string? query)
+    public IReadOnlyList<SourceOutlineEntry> Find(string? query,
+        bool blockingOnly = false, bool availableOnly = false)
     {
         string term = (query ?? "").Trim();
-        if (term.Length == 0) return _entries;
         if (term.Length > 256) return [];
         return _entries.Where(x =>
-            x.Assembly.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-            x.TypeSymbol.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-            (x.MemberId?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
-            (x.File?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false)).ToArray();
+            (!blockingOnly || !string.IsNullOrWhiteSpace(x.BlockingReason)) &&
+            (!availableOnly || x.TextState == SourceTextState.Available) &&
+            (term.Length == 0 ||
+             x.Assembly.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+             x.TypeSymbol.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+             (x.MemberId?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+             (x.File?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false))).ToArray();
     }
 
     /// <summary>
@@ -198,12 +207,13 @@ public sealed class SourceWorkspaceIndex
     /// Collapse state affects only presentation, never exact source identity.
     /// </summary>
     public IReadOnlyList<SourceTreeRow> VisibleTree(string? query,
-        IReadOnlySet<string> collapsed)
+        IReadOnlySet<string> collapsed, bool groupFiles = false,
+        bool blockingOnly = false, bool availableOnly = false)
     {
         ArgumentNullException.ThrowIfNull(collapsed);
         bool filtering = !string.IsNullOrWhiteSpace(query);
         var result = new List<SourceTreeRow>();
-        foreach (var assembly in Find(query).GroupBy(e => e.Assembly, StringComparer.Ordinal))
+        foreach (var assembly in Find(query, blockingOnly, availableOnly).GroupBy(e => e.Assembly, StringComparer.Ordinal))
         {
             string aKey = "assembly:" + assembly.Key.Length + ":" + assembly.Key;
             result.Add(new(aKey, SourceTreeLevel.Assembly, assembly.Key, null, true));
@@ -220,18 +230,39 @@ public sealed class SourceWorkspaceIndex
                     result.Add(new(tKey, SourceTreeLevel.Type, type.Key,
                         typeEntry, type.Any(e => e.IsMember)));
                     if (!filtering && collapsed.Contains(tKey)) continue;
-                    foreach (var member in type.Where(e => e.IsMember))
-                        result.Add(new(member.Key, SourceTreeLevel.Member,
-                            member.MemberId!, member, false));
+                    if (groupFiles)
+                    {
+                        foreach (var file in type.Where(e => e.IsMember).GroupBy(
+                            e => e.File ?? "(no published location)", StringComparer.Ordinal))
+                        {
+                            string fKey = tKey + "/file:" + file.Key.Length + ":" + file.Key;
+                            result.Add(new(fKey, SourceTreeLevel.File, file.Key, null, true));
+                            if (!filtering && collapsed.Contains(fKey)) continue;
+                            foreach (var member in file)
+                                result.Add(new(member.Key, SourceTreeLevel.Member,
+                                    member.MemberId!, member, false));
+                        }
+                    }
+                    else
+                        foreach (var member in type.Where(e => e.IsMember))
+                            result.Add(new(member.Key, SourceTreeLevel.Member,
+                                member.MemberId!, member, false));
                 }
             }
         }
         return result;
     }
 
+    public IReadOnlyList<SourceOutlineEntry> FindExact(string assembly, string type, string memberId) =>
+        _entries.Where(e => e.Assembly == assembly && e.TypeSymbol == type &&
+            e.MemberId == memberId).ToArray();
+
+    public bool IsAmbiguous(SourceOutlineEntry entry) => _ambiguousKeys.Contains(entry.Key);
+
     public SourceDocumentModel? OpenText(SourceOutlineEntry entry)
     {
-        if (entry.TextState != SourceTextState.Available ||
+        if (_ambiguousKeys.Contains(entry.Key) ||
+            entry.TextState != SourceTextState.Available ||
             !_entries.Any(e => e.Key == entry.Key && e == entry) ||
             entry.File is null || entry.FileSha256 is null || _captured is null ||
             !_captured.TryGetValue(entry.File, out var text)) return null;
@@ -261,6 +292,6 @@ public static class SourceHwirJump
             return "Source map belongs to a different snapshot.";
         // Source.Symbol is not a full Roslyn member ID, and SourceIdentityDigest
         // has no documented projection from CapturedSourceFiles.Sha256.
-        return "Unmapped: published source-map lacks an exact member-ID + source-digest join; HWIR cross-probe is blocked.";
+        return "S01-C-MEMBER-RELATION-UNPUBLISHED · Unmapped: published source-map lacks an exact member-ID + source-digest join; HWIR cross-probe is blocked.";
     }
 }
