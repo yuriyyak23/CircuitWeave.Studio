@@ -34,6 +34,12 @@ Pure .NET smoke tests (no GUI assertions):
 
 ## Current limitations (do not misrepresent as implemented)
 
+- Physical S08 offers an accepted-session prerequisites panel and bounded
+  manifest candidate inventory only. There is no admitted physical report
+  adapter, PPA metric, timing path table, comparison or signoff claim; see
+  [S08 contract dependency](docs/strategy/08-PHYSICAL-CONTRACT-PROPOSAL.md).
+
+
 - Waveforms show bounded **exact observed transitions**, not a mature plotted timing canvas.
 - HWIR S03 now has a proposed native, bounded Graph / Hierarchy / Table slice
   over the existing shared pure graph projection. Windows build, 10k-node UI
