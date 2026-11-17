@@ -33,7 +33,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         string Signal, WaveformTickWindow Window, VcdRangePage Page);
     private sealed record SignalBrowserPage(StudioWorkspaceSession Session, long Revision,
         StudioSignalCatalog Catalog, string Scope, string Query, int Page,
-        WaveformSignalSearchPage Results);
+        WaveformSignalSearchPage Results, string? Error = null);
     private sealed record ExactProbe(StudioWorkspaceSession Session, long Revision,
         PinnedVcdIndex Index, string Signal, ulong Tick, VcdIndexedCarryIn Observation);
 
@@ -226,9 +226,17 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                     catch (Exception ex) when (ex is InvalidDataException or ArgumentException)
                     {
                         if (!stop.IsCancellationRequested &&
-                            Interlocked.Read(ref _browserTicket) == request)
-                            setDiagnostic("Signal search Blocked: " +
-                                UiSafetyPolicy.Preview(ex.Message, 150));
+                            Interlocked.Read(ref _browserTicket) == request &&
+                            ReferenceEquals(Props.Session, session) &&
+                            Props.Revision == revision && !Props.Stale)
+                        {
+                            string message = "Search Blocked: " +
+                                UiSafetyPolicy.Preview(ex.Message, 150);
+                            setSignalResults(new SignalBrowserPage(session!, revision, catalog!,
+                                scope, query, signalPage,
+                                new WaveformSignalSearchPage([], signalPage, false), message));
+                            setDiagnostic(message);
+                        }
                     }
                 }
                 _ = FilterAsync();
@@ -575,7 +583,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                     Grid(
                                         columns: [GridSize.Px(194), GridSize.Star()],
                                         rows: [GridSize.Auto],
-                                        SignalBrowser(hierarchy!, choices, hasNextSignals, browser is null, pinNames,
+                                        SignalBrowser(hierarchy!, choices, hasNextSignals, browser is null,
+                                            browser?.Error, pinNames,
                                             signalPage, scopePage, scope, query,
                                             setQuery, setSignalPage, setScopePage, setScope, Pin)
                                             .Grid(row: 0, column: 0),
@@ -734,7 +743,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
 
     private static Element SignalBrowser(WaveformSignalHierarchy hierarchy,
         StudioSignalDescription[] choices, bool hasNext, bool searching,
-        IReadOnlyList<string> pins, int page, int scopePage,
+        string? searchError, IReadOnlyList<string> pins, int page, int scopePage,
         string scope, string query, Action<string> search, Action<int> move,
         Action<int> moveScope, Action<string> chooseScope, Action<StudioSignalDescription> pin)
     {
@@ -776,6 +785,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 TextBlock("Signals " + (page + 1)).FontSize(11),
                 Button("Next", () => move(page + 1)).IsEnabled(hasNext)),
             searching ? TextBlock("Searching admitted signal catalog…").FontSize(11) :
+                searchError is not null ? TextBlock(searchError).FontSize(11) :
                 choices.Length == 0 ? TextBlock("No signal matches. Change scope or search.").FontSize(11) :
                 Empty(),
             ForEach(choices, s =>
