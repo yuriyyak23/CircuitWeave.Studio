@@ -129,7 +129,9 @@ public static class PhysicalWorkspaceProjection
             stale ? "Stale · physical data suppressed" :
                 "NotSupported · no admitted physical report",
             "Unknown · no physical run receipt admitted",
-            "Unqualified · no independently admitted physical evidence",
+            reports.Length == 0
+                ? "Unknown · no independent physical evidence observed"
+                : "Unqualified · format candidates are not independent evidence",
             "NotInspected · catalog does not establish tool readiness");
     }
 
