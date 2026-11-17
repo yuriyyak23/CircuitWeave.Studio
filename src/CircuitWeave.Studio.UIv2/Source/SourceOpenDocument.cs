@@ -38,11 +38,9 @@ public sealed record SourceOpenDocument(
             Identity.Revision != revision || Identity.ProjectId != session.Project.ProjectId ||
             !string.Equals(Key, KeyFor(Identity), StringComparison.Ordinal))
             return false;
-        SourceOutlineEntry[] entries = index.Entries.Where(e =>
-            string.Equals(e.Key, SelectedEntryKey, StringComparison.Ordinal))
-            .Take(2).ToArray();
-        return entries.Length == 1 && !index.IsAmbiguous(entries[0]) &&
-            object.Equals(Identity, SourceDocumentIdentity.Capture(session, revision, entries[0]));
+        SourceOutlineEntry? entry = index.FindUniqueByKey(SelectedEntryKey);
+        return entry is not null &&
+            object.Equals(Identity, SourceDocumentIdentity.Capture(session, revision, entry));
     }
 
     public static SourceOpenDocument Create(SourceDocumentIdentity identity, SourceOutlineEntry entry) =>
