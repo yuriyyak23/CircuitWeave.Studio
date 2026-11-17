@@ -90,6 +90,13 @@ internal static class PhysicalWorkspaceSmoke
               stale.ReportCandidates[0].Inspection.StartsWith("Stale", StringComparison.Ordinal) &&
               !stale.CanDisplayMetrics,
             "S08 stale snapshot suppresses all physical claims");
+        check(!new PhysicalReportState("candidate", DigestA, true, true).CanDisplayPpa,
+            "S08 legacy flags do not admit PPA");
+        var misleadingNetlist = Artifact("netlist-report-mime",
+            StudioArtifactKind.YosysNetlist, "opensta/wns-tns-text/v1");
+        check(PhysicalWorkspaceProjection.Build(Session(misleadingNetlist), false)
+            .TotalReportCandidates == 0,
+            "S08 physical media type on wrong artifact kind cannot become report");
         var unrelated = Artifact("generic", StudioArtifactKind.VerificationReport, "json/v1");
         check(PhysicalWorkspaceProjection.Build(Session(unrelated), false).TotalReportCandidates == 0,
             "S08 no generic JSON admission");
