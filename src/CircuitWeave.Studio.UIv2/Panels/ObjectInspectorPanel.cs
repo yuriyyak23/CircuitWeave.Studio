@@ -113,10 +113,17 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                         .Padding(10));
 
             SourceOutlineEntry item = chosen.Entry;
-            string dependencyKey = item.Assembly + "|" + item.TypeSymbol + "|" + (item.MemberId ?? "");
-            IReadOnlyList<StudioObservedDependency>? dependencies = item.IsMember && Props.Session.SourceDependencies is not null &&
-                Props.Session.SourceDependencies.TryGetValue(dependencyKey, out IReadOnlyList<StudioObservedDependency>? observed)
-                ? observed : null;
+            // Reuse the same exact, bounded source-only projection as the workspace.
+            // In particular a pipe-delimited legacy dependency key can collide
+            // across different assembly/type/member IDs: never display a guessed join.
+            SourceSymbolFacts sourceFacts = SourceSymbolFacts.Capture(
+                Props.Session, Props.Revision, item, Props.Stale);
+            if (sourceFacts.Availability != SourceFactsAvailability.Available)
+                return VStack(8,
+                    TextBlock("SOURCE INSPECTOR").Bold().FontSize(13).Padding(12),
+                    TextBlock("Source facts " + sourceFacts.Availability + ": " +
+                        UiSafetyPolicy.Preview(sourceFacts.Reason, 240)).Padding(10));
+            IReadOnlyList<StudioObservedDependency> dependencies = sourceFacts.Dependencies;
             return VStack(8,
                 TextBlock("SOURCE INSPECTOR").Bold().FontSize(13).Padding(12),
                 ScrollView(VStack(8,
@@ -136,7 +143,8 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                     WorkspaceLine("Independent verification", item.VerificationProducerStatus ?? "NotRun / not published"),
                     WorkspaceLine("Blocking reason", item.BlockingReason ?? "No reason published"),
                     WorkspaceLine("Dependency count", item.ObservedDependencyCount?.ToString() ?? "Unknown"),
-                    WorkspaceLine("Observed dependency rows", dependencies?.Count.ToString() ?? "Unavailable"),
+                    WorkspaceLine("Observed dependency rows", dependencies.Count +
+                        (sourceFacts.DependenciesPartial ? "+ / first 32 shown" : "")),
                     ForEach((dependencies ?? []).Take(15), (d, i) =>
                         TextBlock(UiSafetyPolicy.Preview(d.Kind + " → " + d.Assembly +
                             " / " + d.Target + " @ " + d.File + ":" + d.Line, 235))
