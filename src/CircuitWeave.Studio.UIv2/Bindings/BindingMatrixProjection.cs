@@ -188,10 +188,12 @@ public static class BindingMatrixProjection
     public static IReadOnlyList<BindingMatrixRow> Filter(
         IReadOnlyList<BindingMatrixRow> rows, string? query, string? status,
         string? sort, int page, string? provider = null, bool descending = false,
-        string? reasonCode = null, bool exactProvider = false)
+        string? reasonCode = null, bool exactProvider = false,
+        string? providerVersion = null, bool exactVersion = false)
     {
         ArgumentNullException.ThrowIfNull(rows);
-        IEnumerable<BindingMatrixRow> filtered = Matches(rows, query, status, provider, reasonCode, exactProvider);
+        IEnumerable<BindingMatrixRow> filtered = Matches(rows, query, status, provider,
+            reasonCode, exactProvider, providerVersion, exactVersion);
         IOrderedEnumerable<BindingMatrixRow> ordered = sort switch
         {
             "Provider" => descending
@@ -226,15 +228,17 @@ public static class BindingMatrixProjection
 
     public static int Count(IReadOnlyList<BindingMatrixRow> rows,
         string? query, string? status, string? provider = null,
-        string? reasonCode = null, bool exactProvider = false)
+        string? reasonCode = null, bool exactProvider = false,
+        string? providerVersion = null, bool exactVersion = false)
     {
         ArgumentNullException.ThrowIfNull(rows);
-        return Matches(rows, query, status, provider, reasonCode, exactProvider).Count();
+        return Matches(rows, query, status, provider,
+            reasonCode, exactProvider, providerVersion, exactVersion).Count();
     }
 
     private static IEnumerable<BindingMatrixRow> Matches(
         IReadOnlyList<BindingMatrixRow> rows, string? query, string? status, string? provider,
-        string? reasonCode, bool exactProvider)
+        string? reasonCode, bool exactProvider, string? providerVersion, bool exactVersion)
     {
         string term = (query ?? "").Trim();
         if (term.Length > MaxQuery) term = term[..MaxQuery];
@@ -253,6 +257,8 @@ public static class BindingMatrixProjection
             (providerTerm.Length == 0 ||
              (exactProvider ? string.Equals(r.ProviderId, providerTerm, StringComparison.Ordinal)
                  : r.ProviderId.Contains(providerTerm, StringComparison.OrdinalIgnoreCase))) &&
+            (!exactVersion || string.Equals(r.Entry.Implementation.ProviderVersion ?? "",
+                providerVersion ?? "", StringComparison.Ordinal)) &&
             (status is null or "" or "All" or "Unresolved" ||
              (status == "Qualified" ? false :
               status == "Lock conflict" ? r.HasLockConflict :
