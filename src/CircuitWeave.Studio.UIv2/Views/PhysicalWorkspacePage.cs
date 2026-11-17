@@ -11,7 +11,7 @@ namespace CircuitWeave.Studio.UIv2.Views;
 
 internal sealed record PhysicalPageProps(StudioWorkspaceSession? Session, bool Stale,
     Action<WorkbenchView> Navigate, long Revision = 0,
-    IReadOnlyList<PhysicalBoundReport>? BoundReports = null);
+    IReadOnlyList<PhysicalBoundReport>? BoundReports = null, Action? Browse = null);
 
 internal enum PhysicalPane { Overview, Timing, Area, Power, Placement, Routing, DrcLvs, Reports }
 
@@ -295,22 +295,28 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                         setMetricPage?.Invoke(0);
                     }).Width(205).AutomationName("Select pinned physical target corner and run")
                     : TextBlock("Target/corner: no admitted pin").FontSize(11),
-                TextBlock("Artifact: " + data.ArtifactState).FontSize(11),
-                TextBlock("Execution: " + data.ExecutionState).FontSize(11),
-                TextBlock("Evidence: " + data.EvidenceState).FontSize(11)),
-            TextBlock("Tool: " + data.ToolState + " · Physical reports: " +
-                observed.Reports.Count + " host-bound observation(s) · " +
-                data.TotalReportCandidates + " manifest format candidate(s)")
+                TextBlock("Artifact: " + (observed.HasObservations
+                    ? "Inspected · host-pinned EXT13" : data.ArtifactState)).FontSize(11)),
+            TextBlock("Execution: " + (observed.HasObservations
+                ? "Observed report bytes; tool run unqualified" : data.ExecutionState) +
+                " · Evidence: " + data.EvidenceState + " · Tool: " + data.ToolState +
+                " · Reports: " + observed.Reports.Count + " bound / " +
+                data.TotalReportCandidates + " candidate(s)")
                 .FontSize(11).Opacity(0.75),
             Props.Stale
-                ? WorkspaceChrome.Empty("STALE · retained accepted publication",
-                    "Previous selections and physical values are disabled. Re-open and revalidate the publication.")
+                ? VStack(8,
+                    WorkspaceChrome.Empty("STALE · retained accepted publication",
+                        "Previous selections and physical values are disabled. Re-open and revalidate the publication."),
+                    Button("Open a fresh publication", () => Props.Browse?.Invoke())
+                        .IsEnabled(Props.Browse is not null)
+                        .AutomationName("Reopen approved studio publication through existing loader"))
                 : Props.Session is null
                     ? VStack(8,
                         WorkspaceChrome.Empty("No accepted project",
                             "Open a published studio.project.json through the project loader; no sample metrics will be generated."),
-                        Button("Inspect RTL stage", () => Props.Navigate(WorkbenchView.Rtl))
-                            .AutomationName("Navigate to RTL without physical tool execution"))
+                        Button("Open published studio.project.json", () => Props.Browse?.Invoke())
+                            .IsEnabled(Props.Browse is not null)
+                            .AutomationName("Open a publication through the existing StudioWorkspaceLoader"))
                     : Grid(
                         columns: [GridSize.Star(), GridSize.Px(290)],
                         rows: [GridSize.Star()],
