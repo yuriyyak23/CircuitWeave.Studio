@@ -164,11 +164,19 @@ public static class OptimizationWorkbenchProjector
             !OptimizationPreviewProjector.IsSha256(doc.Key.Sha256))
             return false;
         OptimizationTextLine[] lines = doc.Lines.Skip(first - 1).Take(last - first + 1).ToArray();
-        if (lines.Length > 1 && lines.Any(l => l.Partial)) return false;
+        if (lines.Length > 1 && lines.Any(l => l.Partial) ||
+            lines.Any(l => l.Text.Length > OptimizationPreviewProjector.MaxLineCharacters ||
+                l.Text.IndexOfAny(['\\r', '\\n']) >= 0 ||
+                l.Offset < 0 || l.OriginalLength < l.Text.Length))
+            return false;
         StringBuilder builder = new StringBuilder();
         builder.AppendLine("// UI-DERIVED READ-ONLY MLIR DISPLAY; NOT original bytes or verification");
-        builder.AppendLine("// Project: " + doc.Key.ProjectId + " | revision: " + doc.Key.AcceptedRevision);
-        builder.AppendLine("// Artifact: " + doc.Key.ArtifactId + " | inspected SHA-256: " + doc.Key.Sha256);
+        builder.AppendLine("// Project: " +
+            OptimizationNavigationProjection.SafeIdentity(doc.Key.ProjectId) +
+            " | revision: " + doc.Key.AcceptedRevision);
+        builder.AppendLine("// Artifact: " +
+            OptimizationNavigationProjection.SafeIdentity(doc.Key.ArtifactId) +
+            " | inspected SHA-256: " + doc.Key.Sha256);
         builder.AppendLine("// Status: inspected artifact / execution NotRun / evidence Unqualified");
         builder.AppendLine("// Lines: " + first + "-" + last +
             (lines.Any(l => l.Partial) ? " / PARTIAL PREFIX ONLY" : ""));
@@ -347,7 +355,7 @@ public static class OptimizationNavigationProjection
         return true;
     }
 
-    private static string SafeIdentity(string value)
+    internal static string SafeIdentity(string value)
     {
         const int max = 256;
         StringBuilder cleaned = new StringBuilder(Math.Min(value.Length, max));
