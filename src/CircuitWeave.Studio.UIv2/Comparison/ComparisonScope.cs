@@ -28,11 +28,26 @@ public sealed record ComparisonScope(SnapshotSide Left, SnapshotSide Right)
             var (a, _) = HwirGraphCapture.Inspect(Left.Session, Left.AcceptedRevision);
             var (b, _) = HwirGraphCapture.Inspect(Right.Session, Right.AcceptedRevision);
             return a is not null && b is not null &&
+                ExactGraph(side: Left, capture: a) && ExactGraph(side: Right, capture: b) &&
                 string.Equals(a.ProjectId, b.ProjectId, StringComparison.Ordinal) &&
                 string.Equals(a.ArtifactId, b.ArtifactId, StringComparison.Ordinal) &&
                 string.Equals(a.Sha256, b.Sha256, StringComparison.OrdinalIgnoreCase) &&
                 a.Size == b.Size;
         }
+    }
+
+    private static bool ExactGraph(SnapshotSide side, HwirGraphCapture capture)
+    {
+        var matches = side.Session.Artifacts.Where(x =>
+            x.Artifact.Id == capture.ArtifactId &&
+            x.ActualSize == capture.Size &&
+            string.Equals(x.ActualSha256, capture.Sha256, StringComparison.OrdinalIgnoreCase))
+            .Take(2).ToArray();
+        return matches.Length == 1 &&
+            matches[0].HasDeclaredDigest &&
+            matches[0].Artifact.ByteLength == capture.Size &&
+            string.Equals(matches[0].Artifact.Sha256, capture.Sha256,
+                StringComparison.OrdinalIgnoreCase);
     }
 
     public bool CanPairGraphObjects => false;
