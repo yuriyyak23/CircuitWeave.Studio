@@ -3,6 +3,7 @@ using CircuitWeave.Studio.UIv2.Bindings;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.UIv2.Views;
+using CircuitWeave.Studio.UIv2.Tooling;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 
@@ -19,7 +20,10 @@ internal static class WorkspaceRouter
         SourceComparisonPin? pinnedSource, Action<SourceComparisonPin?> pinSource,
         SourceEditorUiState sourceEditor, Action<SourceEditorUiState> saveSourceEditor,
         Action<string, string?> selectBindingArtifacts, bool bindingChoiceBusy,
-        Action cancelBindingArtifacts) => view switch
+        Action cancelBindingArtifacts,
+        ToolProfileSnapshot toolProfile, bool toolsLoading, bool toolInspecting,
+        Action browseToolProfile, Action refreshTools, Action<string> inspectTool,
+        Action cancelToolInspection) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision)),
@@ -49,7 +53,9 @@ internal static class WorkspaceRouter
             PhysicalWorkspacePage, PhysicalPageProps>(new(session, stale, navigate, revision, Browse: browse))
             .WithKey("s08:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Tools => Microsoft.UI.Reactor.Factories.Component<
-            ToolCenterWorkspacePage, SessionPageProps>(new(session, stale)),
+            ToolCenterWorkspacePage, ToolCenterPageProps>(new(
+                toolProfile, toolsLoading, toolInspecting, browseToolProfile,
+                refreshTools, inspectTool, cancelToolInspection)),
         WorkbenchView.Diagnostics => Microsoft.UI.Reactor.Factories.Component<
             DiagnosticsWorkspacePage, SessionPageProps>(new(session, stale)),
         _ => Microsoft.UI.Reactor.Factories.TextBlock("Unknown view")
