@@ -73,7 +73,7 @@ Core P09 and ToolBridge policy define backend boundaries.
 `7bcc4c2c6a28d7d10971577e55ea5398980f77c9`, после слияния
 [PR #25](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/25).
 Эта секция различает **написанный код**, **выполненную приёмку** и
-**upstream-зависимости**. Новое S04-E содержится в отдельном Draft PR;
+**upstream-зависимости**. Новое S04-E содержится в отдельном [Draft PR #32](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/32);
 до его слияния оно не считается функцией `master`.
 
 | Фаза | Состояние по исходникам | Достоверность / оставшийся барьер |
