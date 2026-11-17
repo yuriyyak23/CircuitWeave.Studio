@@ -75,6 +75,15 @@ internal static class BindingLockComparisonChecks
                 Bindings = [baselineReport.Bindings[0] with { LockMatch = BindingLockMatch.Stale }]
             }, sideB, reportB).Availability == "Blocked",
             "S02 reader-reported stale entry refuses diff");
+        using (var cancelled = new CancellationTokenSource())
+        {
+            cancelled.Cancel();
+            bool refusedCancellation = false;
+            try { _ = BindingLockComparisonProjection.Compare(sideA, reportA,
+                sideB, reportB, cancelled.Token); }
+            catch (OperationCanceledException) { refusedCancellation = true; }
+            check(refusedCancellation, "S02 canceled diff never returns a comparison");
+        }
         check(diff.Changes.All(x => x.Before?.DeclaredStatus != "Qualified" &&
             x.After?.DeclaredStatus != "Qualified"),
             "S02 untrusted authoring status never upgrades to IP qualification");
