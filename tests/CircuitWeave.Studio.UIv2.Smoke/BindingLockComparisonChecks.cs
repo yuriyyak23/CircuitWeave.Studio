@@ -84,6 +84,37 @@ internal static class BindingLockComparisonChecks
             catch (OperationCanceledException) { refusedCancellation = true; }
             check(refusedCancellation, "S02 canceled diff never returns a comparison");
         }
+
+        // Exact manifest context is allowed only when BOTH side inventories are admitted
+        // and the bindingId is unique within that side. These DTOs are TEST-ONLY.
+        var row = baseline.Rows[0];
+        var entry = baselineReport.Bindings[0];
+        BindingMatrixRow A(string id) => row with { Entry = row.Entry with { BindingId = id } };
+        BindingInspectorEntry E(string id) => entry with { BindingId = id };
+        var scopedA = sideA with { Rows = [A("shared"), A("removed")] };
+        var scopedB = sideB with { Rows = [A("shared"), A("added")] };
+        var checkedA = reportA with { Bindings = [E("shared"), E("removed")] };
+        var checkedB = reportB with { Bindings = [E("shared"), E("added")] };
+        var exact = BindingLockComparisonProjection.Compare(scopedA, checkedA, scopedB, checkedB);
+        check(exact.Availability == "Inspected" &&
+            exact.Changes.Single(x => x.BindingId == "shared").AuthoredManifestA is not null &&
+            exact.Changes.Single(x => x.BindingId == "shared").AuthoredManifestB is not null &&
+            exact.Changes.Single(x => x.BindingId == "removed").AuthoredManifestB is null &&
+            exact.Changes.Single(x => x.BindingId == "added").AuthoredManifestA is null,
+            "S02 exact same-side authored context with missing sides preserved, never inferred");
+        check(BindingLockComparisonProjection.Compare(scopedA with
+            { Rows = [A("shared"), A("shared")] }, checkedA, scopedB, checkedB)
+            .Availability == "Blocked",
+            "S02 duplicate binding identity in either side refuses the entire context diff");
+        check(BindingLockComparisonProjection.Compare(scopedA with
+            { Rows = [A("shared") with { ManifestSha256 = b }, A("removed")] },
+            checkedA, scopedB, checkedB).Availability == "Blocked",
+            "S02 stale manifest-row digest cannot supply a context link");
+        check(BindingLockComparisonProjection.Compare(scopedA, checkedA with
+            { Bindings = [E("shared"), E("shared")] }, scopedB, checkedB)
+            .Availability == "Blocked",
+            "S02 ambiguous producer binding identity cannot masquerade as exact context");
+
         check(diff.Changes.All(x => x.Before?.DeclaredStatus != "Qualified" &&
             x.After?.DeclaredStatus != "Qualified"),
             "S02 untrusted authoring status never upgrades to IP qualification");
