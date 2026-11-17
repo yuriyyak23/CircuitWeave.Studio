@@ -1,3 +1,5 @@
+using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.Traces;
 using CircuitWeave.Studio.UIv2.Integrations;
 using CircuitWeave.Studio.UIv2.Waveforms;
@@ -118,6 +120,36 @@ internal static class WaveformSmoke
         try { _ = WaveformPreviewIndex.Create(timeline, cancelled.Token); }
         catch (OperationCanceledException) { cancelledCorrectly = true; }
         check(cancelledCorrectly, "S06 cancelled index projection rejected");
+
+        // Exact artifact tests are TEST-ONLY: metadata matching is not simulator provenance.
+        string digest = new string('a', 64);
+        var vcdRef = new StudioArtifactReference("test-vcd", StudioArtifactKind.VcdWaveform,
+            "test-only.vcd", digest, 42);
+        var inspected = new StudioArtifactInspection(vcdRef,
+            Path.Combine(Path.GetTempPath(), "test-only.vcd"), digest, true, 42);
+        check(ReferenceEquals(WaveformArtifactAssociation.FindUnique(
+            [inspected], catalog, timeline), inspected),
+            "S06 unique digest and size-qualified catalog association");
+        check(WaveformArtifactAssociation.FindUnique(
+            [inspected, inspected with { Artifact = vcdRef with { Id = "second" } }],
+            catalog, timeline) is null,
+            "S06 duplicate same-basename VCD identity refused");
+        check(WaveformArtifactAssociation.FindUnique(
+            [inspected with { ActualSha256 = new string('b', 64) }],
+            catalog, timeline) is null,
+            "S06 mismatching SHA-256 refused");
+        check(WaveformArtifactAssociation.FindUnique(
+            [inspected with { ActualSize = 43 }], catalog, timeline) is null,
+            "S06 mismatching declared size refused");
+        check(WaveformArtifactAssociation.FindUnique(
+            [inspected with { HasDeclaredDigest = false }], catalog, timeline) is null,
+            "S06 missing declared digest refused");
+        check(WaveformArtifactAssociation.FindUnique(
+            [inspected], catalog with { Signals = [a] }, timeline) is null,
+            "S06 catalog mismatch refused");
+        check(WaveformArtifactAssociation.FindUnique(
+            [inspected], catalog, null) is null,
+            "S06 no accepted timeline prevents association");
 
         check(!ExternalViewerPolicy.IsAuthorizedForLaunch(new ExternalViewerIntent(
             "gtkwave", "test-only", "fake-vcd", new string('a', 64), 1)),
