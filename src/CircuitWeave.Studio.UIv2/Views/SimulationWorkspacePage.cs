@@ -21,6 +21,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
 {
     private CancellationTokenSource? _indexOperation;
     private CancellationTokenSource? _probeOperation;
+    private CancellationTokenSource? _edgeOperation;
+    private long _edgeTicket;
     private long _viewportTicket;
     private long _browserTicket;
     private long _probeTicket;
@@ -74,6 +76,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             UseState<SignalBrowserPage?>(null);
         (ExactProbe? probe, Action<ExactProbe?> setProbe) = UseState<ExactProbe?>(null);
         (bool probing, Action<bool> setProbing) = UseState(false);
+        (bool seekingEdge, Action<bool> setSeekingEdge) = UseState(false);
         (bool busy, Action<bool> setBusy) = UseState(false);
         (string diagnostic, Action<string> setDiagnostic) =
             UseState("Observations are Unqualified; independent verification NotRun.");
@@ -105,6 +108,10 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             setSignalResults(null);
             setProbe(null);
             setProbing(false);
+            setSeekingEdge(false);
+            Interlocked.Increment(ref _edgeTicket);
+            _edgeOperation?.Cancel();
+            _edgeOperation = null;
             Interlocked.Increment(ref _browserTicket);
             Interlocked.Increment(ref _probeTicket);
             Interlocked.Increment(ref _viewportTicket);
@@ -146,6 +153,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 cancellation.Cancel();
                 _indexOperation?.Cancel();
                 _probeOperation?.Cancel();
+                _edgeOperation?.Cancel();
             };
         }, session, Props.Revision, timeline);
 
@@ -297,6 +305,21 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             };
         }, session, revision, checkedIndex, active?.HierarchicalName, at, Props.Stale);
 
+        // Edge seek is an explicitly requested, potentially expensive SHA-bound
+        // operation; a different cursor/signal/index/revision must invalidate it.
+        UseEffect(() =>
+        {
+            Interlocked.Increment(ref _edgeTicket);
+            _edgeOperation?.Cancel();
+            _edgeOperation = null;
+            setSeekingEdge(false);
+            return () =>
+            {
+                Interlocked.Increment(ref _edgeTicket);
+                _edgeOperation?.Cancel();
+            };
+        }, session, revision, checkedIndex, active?.HierarchicalName, at, Props.Stale);
+
         ExactProbe? pinnedProbe = probe is { } observed && current &&
             ReferenceEquals(observed.Session, session) && observed.Revision == revision &&
             ReferenceEquals(observed.Index, checkedIndex) &&
@@ -358,16 +381,74 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         void Jump(bool forward)
         {
             if (active is null || model is null) return;
-            StudioVcdTransition? next = checkedIndex is not null
-                ? (forward
-                    ? indexedActive?.ObservedPage.FirstOrDefault(t => t.Timestamp > at)
-                    : indexedActive?.ObservedPage.LastOrDefault(t => t.Timestamp < at))
-                : model.Adjacent(active.VcdCode, at, forward);
+            if (checkedIndex is not null)
+            {
+                _ = JumpIndexedAsync(forward);
+                return;
+            }
+            StudioVcdTransition? next = model.Adjacent(active.VcdCode, at, forward);
             if (next is null)
-                setDiagnostic(checkedIndex is null
-                    ? "No more observed transitions in bounded preview; tail not inferred."
-                    : "Edge outside this indexed page or row is pending; pan/zoom or load another page.");
+                setDiagnostic("No more observed transitions in bounded preview; tail not inferred.");
             else Seek(next.Timestamp);
+        }
+
+        async Task JumpIndexedAsync(bool forward)
+        {
+            if (!current || checkedIndex is null || session is null || active is null ||
+                _edgeOperation is not null || busy || probing)
+            {
+                setDiagnostic("Blocked: selected signal and a current SHA-checked index required.");
+                return;
+            }
+            CancellationTokenSource op = new();
+            _edgeOperation = op;
+            long ticket = Interlocked.Increment(ref _edgeTicket);
+            string exactName = active.HierarchicalName;
+            ulong originalTick = at;
+            PinnedVcdIndex capturedIndex = checkedIndex;
+            setSeekingEdge(true);
+            try
+            {
+                VcdIndexedAdjacent result = await Task.Run(() =>
+                    PinnedVcdSummary.ReadAdjacentAsync(
+                        capturedIndex, exactName, originalTick, forward, op.Token), op.Token);
+                if (op.IsCancellationRequested || ticket != Interlocked.Read(ref _edgeTicket) ||
+                    !ReferenceEquals(Props.Session, session) || Props.Revision != revision ||
+                    Props.Stale || !ReferenceEquals(index, capturedIndex)) return;
+
+                if (!result.Complete)
+                    setDiagnostic("Edge Unresolved: indexed scan exceeded 32 MiB; " +
+                        "no timestamp or missing edge inferred.");
+                else if (result.Transition is null)
+                    setDiagnostic(forward
+                        ? "End of observed VCD signal: no strictly later transition."
+                        : "Start of observed VCD signal: no strictly earlier transition.");
+                else
+                {
+                    Seek(result.Transition.Timestamp);
+                    setDiagnostic((forward ? "Next" : "Previous") +
+                        " exact observed tick " + result.Transition.Timestamp +
+                        " · SHA-checked VCD; observation is Unqualified.");
+                }
+            }
+            catch (OperationCanceledException) when (op.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or
+                ArgumentException or UnauthorizedAccessException or NotSupportedException)
+            {
+                if (!op.IsCancellationRequested && ticket == Interlocked.Read(ref _edgeTicket) &&
+                    ReferenceEquals(Props.Session, session) && Props.Revision == revision)
+                    setDiagnostic("Indexed edge Blocked: " +
+                        UiSafetyPolicy.Preview(ex.Message, 180));
+            }
+            finally
+            {
+                if (ReferenceEquals(_edgeOperation, op))
+                {
+                    _edgeOperation = null;
+                    setSeekingEdge(false);
+                }
+                op.Dispose();
+            }
         }
 
         ulong? SnapToObserved(ulong tick)
@@ -563,9 +644,11 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                             else setDiagnostic("Blocked: invalid/out-of-range unsigned VCD tick.");
                                         }).AutomationName("Go to exact tick"),
                                         Button("Prev edge", () => Jump(false))
-                                            .AutomationName("Previous actually observed edge"),
+                                            .IsEnabled(active is not null && !seekingEdge && !probing && !busy)
+                                            .AutomationName("Previous exact observed VCD tick, including indexed pages"),
                                         Button("Next edge", () => Jump(true))
-                                            .AutomationName("Next actually observed edge"),
+                                            .IsEnabled(active is not null && !seekingEdge && !probing && !busy)
+                                            .AutomationName("Next exact observed VCD tick, including indexed pages"),
                                         Button("Index VCD", () => _ = LoadIndexAsync())
                                             .IsEnabled(!busy && checkedIndex is null)
                                             .AutomationName("Read SHA-checked VCD index; starts no simulator")
@@ -664,10 +747,11 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 .FontFamily("Cascadia Mono").FontSize(12),
                                             HStack(6,
                                                 Button("Probe exact tick", () => _ = ProbeCursorAsync())
-                                                    .IsEnabled(!busy && !probing && checkedIndex is not null &&
+                                                    .IsEnabled(!busy && !probing && !seekingEdge && checkedIndex is not null &&
                                                         active is not null)
                                                     .AutomationName("SHA-revalidate and inspect exact VCD value at cursor"),
-                                                TextBlock(probing ? "Checking indexed VCD bytes..." :
+                                                TextBlock(seekingEdge ? "Finding exact adjacent observed tick..." :
+                                                    probing ? "Checking indexed VCD bytes..." :
                                                     pinnedProbe is not null ? "SHA-checked cursor observation" :
                                                     checkedIndex is null ? "Preview observations only" :
                                                     cursorReading.State == WaveformCursorState.Unresolved

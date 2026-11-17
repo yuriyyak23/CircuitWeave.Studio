@@ -79,3 +79,42 @@ Done: waveform visible before vertical scrolling at 1440×900,
 dense-100k preview does not freeze dispatcher, no sample mistaken
 for verified RTL execution. Studio P6/P7/P8 are upstream integration
 references; complex FST/GHW delegated to external tools.
+
+## Реализация и текущий статус — 17 ноября 2026
+
+Этот раздел — **операционный статус фактического consumer-кода**, отдельно от
+целевой UX-стратегии выше. Базовый срез: Studio `master`
+`7bcc4c2c6a28d7d10971577e55ea5398980f77c9`. Влитые
+инкременты: [S06-B indexed viewport, PR #18](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/18),
+[S06-B cursor/search, PR #24](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/24).
+Следующий S06-B/S06-E инкремент — [**Draft PR #27**](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/27), см.
+[Stage IV implementation & evidence](../implementation/S06_STAGE_IV_EDGE_NAVIGATION.md).
+Исходная стратегия остаётся нормативной целью; запись Draft не равна мерджу
+или выполненному native acceptance.
+
+| Подфаза | Фактическая реализация на базовом master | Готовность / оставшийся gate |
+|---|---|---|
+| S06-A · waveform preview | Встроенный Reactor canvas, signal tree / поиск, 8 видимых pinned строк, exact raw VCD ticks, X/Z, aliases | Реализовано в исходниках; DPI/клавиатура/UIA не подтверждены отдельным запуском |
+| S06-B · indexed waveform | SHA-bound PinnedVcdIndex, carry-in, 100 событий/страница, до 64 pinned, multirow renderer, cursor/A-B/seek/zoom; worker search 100k и явный Probe exact tick | Реализовано в исходниках; полный 100k-events benchmark и Windows GUI-QA **NotRun** |
+| S06-B · previous/next beyond page | Stage IV добавляет SHA-checked per-code sparse-index поиск ближайшего строгого соседнего tick вне viewport-page; отсутствие перехода отличается от неполного bounded scan | **Draft source implementation**, не квалифицирован как сборка или native UX |
+| S06-C · retire / first mismatch | Только текстовый Blocked/Unmapped; нет exact digest-bound RTL/VCD/Golden/retire/cycle mapping | **Blocked** на producer contract и независимую evidence authority |
+| S06-D · external GTKWave/Surfer | Безусловного автозапуска нет; однократный pinned-host approval из UIv2 отсутствует | **Blocked** до отдельной security/host-интеграции и тестов |
+| S06-E · scale/accessibility | Cancellable worker/UIA labels/native Canvas/статусы, точный поиск сигналов; Stage IV добавляет bounded edge navigation | **Partial**. Windows DPI 100–200%, 1366×768/1440×900, Narrator/UIA, p95/RSS, zero-EDA-process instrumentation **NotRun** |
+
+**Семантика:** `Observed` — только событие из фактически принятого VCD;
+`BeforeFirstObservation` — событие до курсора отсутствует;
+`Unresolved` — неполный индексированный поиск (например, лимит 32 MiB).
+Для Prev/Next `Complete + null` значит подтверждённый край наблюдений
+конкретного сигнала, `!Complete` — неизвестно, не край. Вариант
+`Unqualified` не превращается в Verified через курсор, alias, hash или
+один лишь факт запуска GUI. Physical time — только из timescale принятого
+и повторно SHA-проверенного VCD; иначе только raw ticks.
+
+**Следующие независимые шаги:** native Windows x64 Release/smoke;
+подтверждённое открытие HybridCPU VCD со скриншотами в 1440×900 и 1366×768;
+устойчивость при 100k signals/dense pages, p95/RSS; клавиатурные
+Ctrl/arrow/selection и UIA/Narrator; многорядное paginated dense inspection;
+UI-only экспорт CSV/SVG с маркировкой not evidence; отдельный approved
+external viewer handoff. Retire/first mismatch запускать **только**
+после версионированного digest-bound контракта producer. Полный DoD S06
+**не достигнут**.

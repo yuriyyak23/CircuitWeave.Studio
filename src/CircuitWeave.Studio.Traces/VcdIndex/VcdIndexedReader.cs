@@ -27,6 +27,13 @@ public sealed record VcdRangePage(
 /// Complete=false means the bounded checkpoint scan cannot establish a carry-in.</summary>
 public sealed record VcdIndexedCarryIn(StudioVcdTransition? Transition, bool Complete);
 
+/// <summary>
+/// First strictly later (or last strictly earlier) observed VCD timestamp.
+/// Complete=false means a bounded scan cannot establish a neighbor; null
+/// with Complete=true means no such observed event exists in this file.
+/// </summary>
+public sealed record VcdIndexedAdjacent(StudioVcdTransition? Transition, bool Complete);
+
 
 internal readonly record struct VcdCheckpoint(ulong Time, long Offset, bool InDumpvars);
 internal sealed class VcdCodeMarkers
@@ -352,6 +359,99 @@ public sealed class VcdIndexedReader
         {
             return new(null, ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Find a strictly adjacent *observed tick* for an exact named VCD signal.
+    /// Checkpoints are per VCD code: starting at a global marker could skip
+    /// a quiet signal. No interpolation or guessed clock edges are permitted.
+    /// Scans at most 32 MiB and refuses to assert exhaustion on a partial scan.
+    /// The pinned caller independently revalidates full SHA before/after.
+    /// </summary>
+    public async Task<StudioLoadResult<VcdIndexedAdjacent>> ReadAdjacentAsync(
+        VcdTimelineIndex index, string exactSignalId, ulong tick, bool forward,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ArgumentNullException.ThrowIfNull(index);
+            if (string.IsNullOrWhiteSpace(exactSignalId) ||
+                !index.ByName.TryGetValue(exactSignalId, out StudioSignalDescription? signal) ||
+                tick > index.LastTimestamp)
+                return new(null, "Unknown exact VCD signal or invalid neighbor tick.");
+            if (!IsUnchanged(index))
+                return new(null, "VCD changed since indexing.");
+
+            if ((!forward && tick == 0) ||
+                (forward && tick == index.LastTimestamp) ||
+                !index.PerCode.TryGetValue(signal.VcdCode, out VcdCodeMarkers? markers) ||
+                markers.Markers.Count == 0)
+                return new(new VcdIndexedAdjacent(null, true), null);
+
+            // For next, the first code marker strictly after the cursor can
+            // be used ONLY when it is the very first code event. Otherwise use
+            // the most recent marker at/before the cursor to avoid skipping an
+            // earlier matching timestamp between checkpoints.
+            VcdCheckpoint? point = forward
+                ? FindAtOrBefore(markers.Markers, tick) ?? markers.Markers[0]
+                : FindBefore(markers.Markers, tick);
+            if (point is null)
+                return new(new VcdIndexedAdjacent(null, true), null);
+
+            await using FileStream file = new(index.Path, FileMode.Open, FileAccess.Read,
+                FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (file.Length != index.ByteLength)
+                return new(null, "VCD length changed since indexing.");
+            file.Seek(point.Value.Offset, SeekOrigin.Begin);
+            using AsciiVcdLines lines = new(file);
+            long origin = lines.Offset;
+            VcdEventScanner scanner = new(index.ByCode, point.Value.Time, point.Value.InDumpvars);
+            StudioVcdTransition? neighbor = null;
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (lines.Offset - origin > 32L * 1024 * 1024)
+                    return new(new VcdIndexedAdjacent(null, false), null);
+                string? line = await lines.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                if (line is null) break;
+                if (lines.Offset > index.ByteLength)
+                    throw new InvalidDataException("VCD grew during indexed neighbor search.");
+                bool hasEvent = scanner.Consume(line, out string? code, out string? value,
+                    expandVectors: false);
+                if (!forward && scanner.Timestamp >= tick) break;
+                if (!hasEvent || code != signal.VcdCode) continue;
+                if (forward && scanner.Timestamp <= tick) continue;
+                if (value!.Length < signal.Width)
+                    value = value.PadLeft(signal.Width,
+                        value[0] is 'X' or 'Z' ? value[0] : '0');
+                neighbor = new StudioVcdTransition(scanner.Timestamp,
+                    exactSignalId, signal.VcdCode, value);
+                if (forward) break;
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsUnchanged(index))
+                return new(null, "VCD changed during indexed neighbor search.");
+            return new(new VcdIndexedAdjacent(neighbor, true), null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or
+            UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return new(null, ex.Message);
+        }
+    }
+
+    private static VcdCheckpoint? FindAtOrBefore(List<VcdCheckpoint> markers, ulong tick)
+    {
+        int lo = 0, hi = markers.Count;
+        while (lo < hi)
+        {
+            int mid = lo + ((hi - lo) / 2);
+            if (markers[mid].Time <= tick) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo == 0 ? null : markers[lo - 1];
     }
 
     public async Task<StudioLoadResult<VcdRangePage>> ReadRangeAsync(

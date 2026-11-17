@@ -35,6 +35,7 @@ Pipeline — ориентир для пользователя. Из него н�
 - [Publication and trust semantics](DATA-AND-TRUST.md) — контракт данных, статусы, блокировки, инструменты.
 - [Delivery sequence and dependencies](DELIVERY-PLAN.md) — PR-пакеты, границы и порядок.
 - [Acceptance and negative QA matrix](ACCEPTANCE.md) — измеримые критерии.
+- [S06 Stage IV](../implementation/S06_STAGE_IV_EDGE_NAVIGATION.md) — индексированный Prev/Next, source slice; Windows native QA NotRun.
 
 ## Основание
 
