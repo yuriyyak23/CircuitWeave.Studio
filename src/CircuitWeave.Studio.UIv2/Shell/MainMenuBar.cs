@@ -8,7 +8,9 @@ namespace CircuitWeave.Studio.UIv2.Shell;
 internal sealed record MainMenuProps(
     Action Open, Action Refresh, Action Cancel, Action<WorkbenchView> Navigate,
     Action ToggleExplorer, Action ToggleInspector, Action ToggleOutput,
-    Action CloseActive, bool HasProject, bool Loading);
+    Action CloseActive, bool HasProject, bool Loading,
+    Action QuickOpen, Action CommandPalette,
+    Action NextRecent, Action PreviousRecent);
 
 /// <summary>Actual WinUI/Reactor MenuBar; no menu ever replaces the document view.</summary>
 internal sealed class MainMenuBar : Component<MainMenuProps>
@@ -21,6 +23,9 @@ internal sealed class MainMenuBar : Component<MainMenuProps>
             MenuSeparator(),
             MenuItem("Project Overview", () => Props.Navigate(WorkbenchView.Overview))),
         Menu("Edit",
+            MenuItem("Quick Open · Ctrl+P", Props.QuickOpen),
+            MenuItem("UI Commands · Ctrl+Shift+P", Props.CommandPalette),
+            MenuSeparator(),
             MenuItem("Find / inspect source", () => Props.Navigate(WorkbenchView.Sources)),
             MenuItem("Browse diagnostics", () => Props.Navigate(WorkbenchView.Diagnostics))),
         Menu("View",
@@ -42,7 +47,10 @@ internal sealed class MainMenuBar : Component<MainMenuProps>
         Menu("Tools",
             MenuItem("Tool Center · read-only inventory", () => Props.Navigate(WorkbenchView.Tools))),
         Menu("Window",
-            MenuItem("Close active document", Props.CloseActive),
+            MenuItem("Next recent document · Ctrl+Tab", Props.NextRecent),
+            MenuItem("Previous recent document · Ctrl+Shift+Tab", Props.PreviousRecent),
+            MenuItem("Close active document · Ctrl+W", Props.CloseActive),
+            MenuSeparator(),
             MenuItem("Project Overview", () => Props.Navigate(WorkbenchView.Overview)),
             MenuItem("Show/hide Explorer", Props.ToggleExplorer),
             MenuItem("Show/hide Inspector", Props.ToggleInspector)),

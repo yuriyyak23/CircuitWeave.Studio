@@ -1,7 +1,6 @@
 # UIv2 strategy acceptance — cross-stage gates and negative QA
 
-This is the acceptance **plan**. None of the proposed tests is claimed
-passed by adding Markdown files.
+This is the acceptance **plan**, not a completion certificate. See [PHASE_PROGRESS](PHASE_PROGRESS.md) for the current merged code vs pending UXV2-DOCS source, upstream blockers and native-QA gaps. Added smoke assertions are **NotRun** until actually executed; user's successful prior app launch is not a pass for the new branch.
 
 ## General gates for every implementation PR
 

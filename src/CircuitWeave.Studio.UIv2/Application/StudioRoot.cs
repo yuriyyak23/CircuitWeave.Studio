@@ -1,5 +1,6 @@
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Bindings;
+using CircuitWeave.Studio.UIv2.Commands;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Panels;
@@ -45,8 +46,26 @@ internal sealed class StudioRoot : Component
         (bool stale, Action<bool>? setStale) = UseState(false);
         (string? message, Action<string>? setMessage) = UseState(StartupOptions.Error ?? "Choose a publication to begin.");
         (string? path, Action<string?>? setPath) = UseState<string?>(null);
+        (ShellPaletteMode palette, Action<ShellPaletteMode>? setPalette) =
+            UseState(ShellPaletteMode.Closed);
+        (string paletteQuery, Action<string>? setPaletteQuery) = UseState("");
 
-        void Open(WorkbenchView view) => setDocs(docs.Open(view));
+        void ClosePalette()
+        {
+            setPalette(ShellPaletteMode.Closed);
+            setPaletteQuery("");
+        }
+        void ShowPalette(ShellPaletteMode mode)
+        {
+            setPaletteQuery("");
+            setPalette(mode);
+        }
+        void Open(WorkbenchView view)
+        {
+            setDocs(docs.Open(view));
+            ClosePalette();
+        }
+        void NextRecent(bool backwards) => setDocs(docs.CycleRecent(backwards));
         void SelectNode(string id)
         {
             // Reject graph callbacks from stale accepted sessions/revisions.
@@ -122,6 +141,7 @@ internal sealed class StudioRoot : Component
                 setBindings(projection);
                 setPath(accepted.ProjectPath);
                 setDocs(nextDocuments);
+                ClosePalette();
                 setSelectedNode(null);
                 setSelectedSource(null);
                 setSelectedBinding(null);
@@ -176,6 +196,39 @@ internal sealed class StudioRoot : Component
 
         void CloseActive() => setDocs(docs.Close(docs.Active));
 
+        void ExecuteUiCommand(StudioCommandId cmd)
+        {
+            ClosePalette();
+            switch (cmd)
+            {
+                case StudioCommandId.OpenPublication: _ = BrowseAsync(); break;
+                case StudioCommandId.RefreshPublication: Refresh(); break;
+                case StudioCommandId.CancelLoad: Cancel(); break;
+                case StudioCommandId.OpenOverview: Open(WorkbenchView.Overview); break;
+                case StudioCommandId.ToggleExplorer: setExplorer(!showExplorer); break;
+                case StudioCommandId.ToggleInspector: setInspector(!showInspector); break;
+                case StudioCommandId.ToggleOutput: setOutput(!showOutput); break;
+                case StudioCommandId.CloseDocument: CloseActive(); break;
+                case StudioCommandId.OpenToolCenter: Open(WorkbenchView.Tools); break;
+                case StudioCommandId.InspectDiagnostics: Open(WorkbenchView.Diagnostics); break;
+                // Deliberately no default native tool dispatch or arbitrary command execution.
+            }
+        }
+
+        void OnShortcut(WorkspaceShortcut action)
+        {
+            switch (action)
+            {
+                case WorkspaceShortcut.OpenPublication: _ = BrowseAsync(); break;
+                case WorkspaceShortcut.NextRecent: NextRecent(false); break;
+                case WorkspaceShortcut.PreviousRecent: NextRecent(true); break;
+                case WorkspaceShortcut.CloseActive: CloseActive(); break;
+                case WorkspaceShortcut.QuickOpen: ShowPalette(ShellPaletteMode.QuickOpen); break;
+                case WorkspaceShortcut.CommandPalette: ShowPalette(ShellPaletteMode.Commands); break;
+                case WorkspaceShortcut.DismissPalette: ClosePalette(); break;
+            }
+        }
+
         UseEffect(() =>
         {
             if (StartupOptions.InitialProject is { } initial)
@@ -191,7 +244,10 @@ internal sealed class StudioRoot : Component
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
             () => _ = BrowseAsync(), Refresh, Cancel, Open,
             () => setExplorer(!showExplorer), () => setInspector(!showInspector),
-            () => setOutput(!showOutput), CloseActive, workspace is not null, busy));
+            () => setOutput(!showOutput), CloseActive, workspace is not null, busy,
+            () => ShowPalette(ShellPaletteMode.QuickOpen),
+            () => ShowPalette(ShellPaletteMode.Commands),
+            () => NextRecent(false), () => NextRecent(true)));
 
         Element toolbar = Component<MainToolbar, MainToolbarProps>(new(
             () => _ = BrowseAsync(), Refresh, Open, workspace is not null,
@@ -206,6 +262,13 @@ internal sealed class StudioRoot : Component
         Element inspector = Component<ObjectInspectorPanel, ObjectInspectorProps>(new(
             workspace, selectedNode, selectedSource, docs.Revision, docs.Active,
             bindings, selectedBinding, stale));
+        Element paletteContent = palette == ShellPaletteMode.Closed
+            ? Empty()
+            : Component<ShellPalettePanel, ShellPaletteProps>(new(
+                palette, paletteQuery, value => setPaletteQuery(value),
+                Open, ExecuteUiCommand, ClosePalette, workspace is not null, busy))
+                .WithKey("palette:" + palette + ":" + docs.Revision);
+
         Element output = Component<OutputPanel, OutputProps>(new(workspace, message));
         Element status = Component<StatusBar, StatusBarProps>(new(
             workspace?.Project.Title ?? "No project", docs.Revision,
@@ -214,7 +277,8 @@ internal sealed class StudioRoot : Component
 
         return Component<WorkspaceLayout, WorkspaceLayoutProps>(new(
             menu, toolbar, explorer, documents, inspector, output, status,
-            showExplorer, showInspector, showOutput));
+            showExplorer, showInspector, showOutput,
+            paletteContent, palette != ShellPaletteMode.Closed, OnShortcut));
     }
 }
 
