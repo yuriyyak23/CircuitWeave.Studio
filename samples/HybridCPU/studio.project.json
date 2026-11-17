@@ -1,0 +1,26 @@
+{
+  "schemaVersion": "cwstudio.project/v1",
+  "projectId": "hybridcpu-studio-examples",
+  "title": "HybridCPU Studio examples — NOT VERIFIED",
+  "defaultGraphArtifactId": "hwir-preview",
+  "artifacts": [
+    {
+      "id": "hwir-preview",
+      "kind": "hardwareIr",
+      "relativePath": "scalar_addw.structural.hwir.json",
+      "mediaType": "application/json"
+    },
+    {
+      "id": "wave-demo",
+      "kind": "vcdWaveform",
+      "relativePath": "scalar_addw.sample.vcd",
+      "mediaType": "text/plain"
+    },
+    {
+      "id": "concept",
+      "kind": "dotGraph",
+      "relativePath": "hybridcpu.concept.graph.json",
+      "mediaType": "application/json"
+    }
+  ]
+}

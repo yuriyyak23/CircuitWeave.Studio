@@ -1,0 +1,17 @@
+$date
+  demo only
+$end
+$version
+  CircuitWeave Studio sample (not RTL simulation)
+$end
+$timescale 1ns $end
+$scope module scalar_addw $end
+$var wire 1 ! clk $end
+$var wire 64 " result [63:0] $end
+$upscope $end
+$enddefinitions $end
+#0
+0!
+b0000000000000000000000000000000000000000000000000000000000000000 "
+#5
+1!

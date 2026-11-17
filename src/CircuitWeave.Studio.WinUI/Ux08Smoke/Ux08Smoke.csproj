@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- WinUI-local, headless semantic test: no packages, no source execution. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="../Components/Ux08Projection.cs" Link="Ux08Projection.cs" />
+    <ProjectReference Include="../../CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
+    <ProjectReference Include="../../CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
+    <ProjectReference Include="../../CircuitWeave.Studio.Traces/CircuitWeave.Studio.Traces.csproj" />
+  </ItemGroup>
+</Project>

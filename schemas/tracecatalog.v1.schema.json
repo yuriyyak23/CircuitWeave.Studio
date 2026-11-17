@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Studio trace signal catalog v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "source",
+    "signals",
+    "hasValueTransitions"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "cwstudio.tracecatalog/v1"
+    },
+    "source": {
+      "type": "string"
+    },
+    "hasValueTransitions": {
+      "type": "boolean"
+    },
+    "notice": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "signals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "hierarchicalName",
+          "vcdCode",
+          "width",
+          "dataKind"
+        ],
+        "properties": {
+          "hierarchicalName": {
+            "type": "string"
+          },
+          "vcdCode": {
+            "type": "string"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "dataKind": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

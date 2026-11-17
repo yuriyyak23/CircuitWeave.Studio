@@ -1,0 +1,607 @@
+using System.Text.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using CircuitWeave.Studio.ToolProviders;
+
+namespace CircuitWeave.Studio.ToolProviders.External;
+
+/// <summary>
+/// Reads a user-created local tool profile.  It is deliberately separate from a
+/// project and an installation report: it provides setup hints only, never an
+/// approval to start a program.
+/// </summary>
+public sealed record ExternalToolProfile(string InstallationReportPath,
+    IReadOnlyList<ExternalToolProfileEntry> Tools, GtkWaveRuntimeProfile? GtkWaveRuntime = null,
+    YosysRuntimeProfile? YosysRuntime = null,
+    IReadOnlyDictionary<string, ApprovedToolExecutionLimits>? ExecutionLimits = null,
+    CirctRuntimeProfile? CirctRuntime = null, GraphvizRuntimeProfile? GraphvizRuntime = null,
+    CirctFirtoolRuntimeProfile? CirctFirtoolRuntime = null,
+    VvpRuntimeProfile? VvpRuntime = null,
+    VerilatorRuntimeProfile? VerilatorRuntime = null,
+    IverilogRuntimeProfile? IverilogRuntime = null);
+
+public sealed record ExternalToolProfileEntry(string Id, string Version,
+    string ExecutablePath, string ExecutableSha256);
+
+/// <summary>Saved GTKWave direct runtime DLL inventory; not launch approval.</summary>
+public sealed record GtkWaveRuntimeProfile(string LibraryDirectory,
+    IReadOnlyDictionary<string, string> FileSha256, string IdentitySha256);
+
+/// <summary>Saved fixed Yosys executable/dependency inventory; not execution permission.</summary>
+public sealed record YosysRuntimeProfile(string LibraryDirectory,
+    IReadOnlyDictionary<string, string> FileSha256, string IdentitySha256,
+    string? ExpectedVersion = null);
+
+/// <summary>Saved CIRCT opt executable and direct bin DLL inventory; not launch approval.</summary>
+public sealed record CirctRuntimeProfile(string LibraryDirectory,
+    IReadOnlyDictionary<string, string> FileSha256, string IdentitySha256);
+
+/// <summary>Saved separate firtool.exe and direct bin DLL inventory; never launch approval or full loader closure.</summary>
+public sealed record CirctFirtoolRuntimeProfile(string LibraryDirectory,
+    IReadOnlyDictionary<string, string> FileSha256, string IdentitySha256);
+
+/// <summary>Saved vvp executable and fixed runtime dependency map; not simulation approval.</summary>
+public sealed record VvpRuntimeProfile(string BinDirectory, string LibraryDirectory,
+    IReadOnlyDictionary<string, string> FileSha256, string IdentitySha256, string ExpectedVersion);
+
+/// <summary>Saved Verilator executable plus direct suite-bin/lib DLL inventory; not loader closure or source approval.</summary>
+public sealed record VerilatorRuntimeProfile(string BinDirectory, string LibraryDirectory,
+    IReadOnlyDictionary<string, string> FileSha256, string IdentitySha256, string ExpectedVersion);
+
+/// <summary>Saved Icarus package support-tree identity for fixed -V inspection only.</summary>
+public sealed record IverilogRuntimeProfile(string SuiteRoot,
+    IReadOnlyDictionary<string, string> FileSha256, string IdentitySha256, string ExpectedVersion);
+
+/// <summary>Saved bounded Graphviz executable, direct-bin DLL and GVBINDIR observation; not launch approval or full loader closure.</summary>
+public sealed record GraphvizRuntimeProfile(string PluginDirectory,
+    IReadOnlyDictionary<string, string> FileSha256, string IdentitySha256);
+
+public static class ExternalToolProfileReader
+{
+    public const int MaximumBytes = 128 * 1024;
+    public const string Schema = "circuitweave.studio.external-tools-profile/v1";
+
+    /// <summary>Match a captured observation to a local profile entry; this is not execution approval.</summary>
+    public static bool MatchesObservation(ExternalToolProfileEntry entry, string expectedId,
+        DeclaredExecutableObservation observation)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(observation);
+        return string.Equals(entry.Id, expectedId, StringComparison.Ordinal) &&
+            string.Equals(entry.ExecutablePath, observation.Path, OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) &&
+            entry.ExecutableSha256 is { Length: 64 } && observation.Sha256 is { Length: 64 } &&
+            entry.ExecutableSha256.All(Uri.IsHexDigit) && observation.Sha256.All(Uri.IsHexDigit) &&
+            System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                Convert.FromHexString(entry.ExecutableSha256), Convert.FromHexString(observation.Sha256));
+    }
+
+    public static async Task<ExternalToolProfile> ReadAsync(string profilePath,
+        CancellationToken token = default)
+    {
+        var path = SafeToolPaths.RequireCanonicalAbsolute(profilePath);
+        if (OperatingSystem.IsWindows() && new DriveInfo(Path.GetPathRoot(path)!).DriveType == DriveType.Network)
+            throw new IOException("Network drives are not supported.");
+        SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
+        await using FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        if (stream.Length is < 1 or > MaximumBytes) throw new InvalidDataException("Tool profile exceeds the allowed size.");
+        var bytes = new byte[(int)stream.Length];
+        await stream.ReadExactlyAsync(bytes, token);
+        if (stream.ReadByte() != -1) throw new InvalidDataException("Tool profile changed while reading.");
+        using JsonDocument json = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 12 });
+        JsonElement root = json.RootElement;
+        static void RejectDuplicateProperties(JsonElement element)
+        {
+            if (element.ValueKind != JsonValueKind.Object) return;
+            HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (JsonProperty property in element.EnumerateObject())
+                if (!names.Add(property.Name)) throw new InvalidDataException("Duplicate tool profile field: " + property.Name);
+        }
+        static void RejectUnknownProperties(JsonElement element, params string[] allowed)
+        {
+            HashSet<string> names = new HashSet<string>(allowed, StringComparer.Ordinal);
+            foreach (JsonProperty property in element.EnumerateObject())
+                if (!names.Contains(property.Name)) throw new InvalidDataException("Unknown tool profile field: " + property.Name);
+        }
+        RejectDuplicateProperties(root);
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("schema", out JsonElement schema) || schema.ValueKind != JsonValueKind.String || schema.GetString() != Schema ||
+            !root.TryGetProperty("installationReport", out JsonElement report) || report.ValueKind != JsonValueKind.String ||
+            !root.TryGetProperty("tools", out JsonElement tools) || tools.ValueKind != JsonValueKind.Array ||
+            tools.GetArrayLength() > 32)
+            throw new InvalidDataException("Invalid external tool profile.");
+        RejectUnknownProperties(root, "schema", "installationReport", "tools", "generatedUtc", "gtkWaveRuntime", "yosysRuntime", "circtRuntime", "circtFirtoolRuntime", "graphvizRuntime", "vvpRuntime", "verilatorRuntime", "iverilogRuntime", "executionLimits");
+
+        List<ExternalToolProfileEntry> result = new List<ExternalToolProfileEntry>();
+        HashSet<string> ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (JsonElement item in tools.EnumerateArray())
+        {
+            token.ThrowIfCancellationRequested();
+            if (item.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid tool profile entry.");
+            RejectDuplicateProperties(item);
+            RejectUnknownProperties(item, "id", "version", "executable", "sha256");
+            string Required(string name)
+            {
+                if (!item.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.String ||
+                    value.GetString() is not { Length: > 0 and <= 4096 } text) throw new InvalidDataException("Invalid tool profile field: " + name);
+                return text;
+            }
+            var id = Required("id");
+            var version = Required("version");
+            var executable = SafeToolPaths.RequireCanonicalAbsolute(Required("executable"));
+            var sha256 = Required("sha256");
+            if (!System.Text.RegularExpressions.Regex.IsMatch(id, "\\A[A-Za-z][A-Za-z0-9._-]{0,63}\\z") ||
+                !System.Text.RegularExpressions.Regex.IsMatch(version, "\\A[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\\z") ||
+                !System.Text.RegularExpressions.Regex.IsMatch(sha256, "\\A[0-9a-fA-F]{64}\\z") || !ids.Add(id))
+                throw new InvalidDataException("Invalid or duplicate tool profile entry.");
+            if (id.Equals("circt", StringComparison.OrdinalIgnoreCase) &&
+                !Path.GetFileName(executable).Equals("circt-opt.exe", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The circt profile ID is pinned to circt-opt.exe; other CIRCT tools need distinct IDs.");
+            if (id.Equals("circt-firtool", StringComparison.OrdinalIgnoreCase) &&
+                !Path.GetFileName(executable).Equals("firtool.exe", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The circt-firtool profile ID is pinned only to firtool.exe.");
+            if (id.Equals("vvp", StringComparison.OrdinalIgnoreCase) &&
+                !Path.GetFileName(executable).Equals("vvp.exe", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The vvp profile ID is pinned only to vvp.exe.");
+            if (id.Equals("iverilog", StringComparison.OrdinalIgnoreCase) &&
+                !Path.GetFileName(executable).Equals("iverilog.exe", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The iverilog inventory ID is pinned only to iverilog.exe.");
+            if (id.Equals("verible-format", StringComparison.OrdinalIgnoreCase) &&
+                !Path.GetFileName(executable).Equals("verible-verilog-format.exe", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The verible-format profile ID is pinned to verible-verilog-format.exe.");
+            result.Add(new ExternalToolProfileEntry(id, version, executable, sha256.ToUpperInvariant()));
+        }
+        GtkWaveRuntimeProfile? gtkWaveRuntime = null;
+        if (root.TryGetProperty("gtkWaveRuntime", out JsonElement runtime))
+        {
+            if (runtime.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid GTKWave runtime profile.");
+            RejectDuplicateProperties(runtime);
+            RejectUnknownProperties(runtime, "libraryDirectory", "identitySha256", "fileSha256");
+            if (!runtime.TryGetProperty("libraryDirectory", out JsonElement libraryElement) || libraryElement.ValueKind != JsonValueKind.String ||
+                !runtime.TryGetProperty("identitySha256", out JsonElement identityElement) || identityElement.ValueKind != JsonValueKind.String ||
+                !runtime.TryGetProperty("fileSha256", out JsonElement filesElement) || filesElement.ValueKind != JsonValueKind.Object ||
+                filesElement.EnumerateObject().Count() is < 2 or > 1025)
+                throw new InvalidDataException("Invalid GTKWave runtime profile fields.");
+            var library = SafeToolPaths.RequireCanonicalAbsolute(libraryElement.GetString()!);
+            var identity = identityElement.GetString()!;
+            if (!System.Text.RegularExpressions.Regex.IsMatch(identity, "\\A[0-9a-fA-F]{64}\\z"))
+                throw new InvalidDataException("Invalid GTKWave runtime identity hash.");
+            SortedDictionary<string, string> files = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            HashSet<string> fileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (JsonProperty file in filesElement.EnumerateObject())
+            {
+                if (file.Value.ValueKind != JsonValueKind.String || file.Value.GetString() is not { } hash ||
+                    !System.Text.RegularExpressions.Regex.IsMatch(hash, "\\A[0-9a-fA-F]{64}\\z") ||
+                    !(file.Name == "bin/gtkwave.exe" || IsRuntimeDllKey(file.Name)) || !fileNames.Add(file.Name) ||
+                    !files.TryAdd(file.Name, hash.ToUpperInvariant()))
+                    throw new InvalidDataException("Invalid GTKWave runtime DLL pin.");
+            }
+            ExternalToolProfileEntry? executablePin = result.SingleOrDefault(x => x.Id.Equals("gtkwave", StringComparison.OrdinalIgnoreCase));
+            if (executablePin is null || !files.TryGetValue("bin/gtkwave.exe", out var executableHash) ||
+                !string.Equals(Path.GetFileName(executablePin.ExecutablePath), "gtkwave.exe", StringComparison.OrdinalIgnoreCase) ||
+                !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(executablePin.ExecutableSha256), Convert.FromHexString(executableHash)))
+                throw new InvalidDataException("GTKWave runtime must match a gtkwave executable pin.");
+            var canonical = string.Join('\n', files.Select(x => x.Key + ":" + x.Value)) + "\n";
+            var expectedIdentity = SHA256.HashData(Encoding.UTF8.GetBytes(canonical));
+            if (!CryptographicOperations.FixedTimeEquals(expectedIdentity, Convert.FromHexString(identity)))
+                throw new InvalidDataException("GTKWave runtime identity does not match its file hashes.");
+            gtkWaveRuntime = new GtkWaveRuntimeProfile(library, files, identity.ToUpperInvariant());
+        }
+        YosysRuntimeProfile? yosysRuntime = null;
+        if (root.TryGetProperty("yosysRuntime", out JsonElement yosys))
+        {
+            if (yosys.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid Yosys runtime profile.");
+            RejectDuplicateProperties(yosys);
+            RejectUnknownProperties(yosys, "libraryDirectory", "identitySha256", "fileSha256", "expectedVersion");
+            if (!yosys.TryGetProperty("libraryDirectory", out JsonElement libraryElement) || libraryElement.ValueKind != JsonValueKind.String ||
+                !yosys.TryGetProperty("identitySha256", out JsonElement identityElement) || identityElement.ValueKind != JsonValueKind.String ||
+                !yosys.TryGetProperty("fileSha256", out JsonElement filesElement) || filesElement.ValueKind != JsonValueKind.Object ||
+                filesElement.EnumerateObject().Count() != 9)
+                throw new InvalidDataException("Invalid Yosys runtime profile fields.");
+            var library = SafeToolPaths.RequireCanonicalAbsolute(libraryElement.GetString()!);
+            var identity = identityElement.GetString()!;
+            if (!System.Text.RegularExpressions.Regex.IsMatch(identity, "\\A[0-9a-fA-F]{64}\\z"))
+                throw new InvalidDataException("Invalid Yosys runtime identity hash.");
+            HashSet<string> allowedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "yosys.exe", "libgcc_s_seh-1.dll", "libwinpthread-1.dll", "libstdc++-6.dll", "libffi-8.dll",
+                "libreadline8.dll", "libtermcap-0.dll", "tcl86.dll", "zlib1.dll"
+            };
+            SortedDictionary<string, string> files = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (JsonProperty file in filesElement.EnumerateObject())
+            {
+                if (file.Value.ValueKind != JsonValueKind.String || file.Value.GetString() is not { } hash ||
+                    !System.Text.RegularExpressions.Regex.IsMatch(hash, "\\A[0-9a-fA-F]{64}\\z") ||
+                    !allowedNames.Contains(file.Name) || !names.Add(file.Name) || !files.TryAdd(file.Name, hash.ToUpperInvariant()))
+                    throw new InvalidDataException("Invalid Yosys runtime file pin.");
+            }
+            ExternalToolProfileEntry? yosysPin = result.SingleOrDefault(x => x.Id.Equals("oss-cad-suite", StringComparison.OrdinalIgnoreCase));
+            if (yosysPin is null || !files.TryGetValue("yosys.exe", out var exeHash) ||
+                !string.Equals(Path.GetFileName(yosysPin.ExecutablePath), "yosys.exe", StringComparison.OrdinalIgnoreCase) ||
+                !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(yosysPin.ExecutableSha256), Convert.FromHexString(exeHash)))
+                throw new InvalidDataException("Yosys runtime must match the oss-cad-suite executable pin.");
+            var canonical = string.Join('\n', files.Select(x => x.Key + ":" + x.Value)) + "\n";
+            if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.ASCII.GetBytes(canonical)),
+                    Convert.FromHexString(identity)))
+                throw new InvalidDataException("Yosys runtime identity does not match its file hashes.");
+            string? expectedVersion = null;
+            if (yosys.TryGetProperty("expectedVersion", out JsonElement versionElement))
+            {
+                if (versionElement.ValueKind != JsonValueKind.String || versionElement.GetString() is not { Length: > 0 and <= 64 } version ||
+                    !System.Text.RegularExpressions.Regex.IsMatch(version, "\\A[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\\z"))
+                    throw new InvalidDataException("Invalid Yosys expected version.");
+                expectedVersion = version;
+            }
+            yosysRuntime = new YosysRuntimeProfile(library, files, identity.ToUpperInvariant(), expectedVersion);
+        }
+        CirctRuntimeProfile? circtRuntime = null;
+        if (root.TryGetProperty("circtRuntime", out JsonElement circt))
+        {
+            if (circt.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid CIRCT runtime profile.");
+            RejectDuplicateProperties(circt);
+            RejectUnknownProperties(circt, "libraryDirectory", "identitySha256", "fileSha256");
+            if (!circt.TryGetProperty("libraryDirectory", out JsonElement libraryElement) || libraryElement.ValueKind != JsonValueKind.String ||
+                !circt.TryGetProperty("identitySha256", out JsonElement identityElement) || identityElement.ValueKind != JsonValueKind.String ||
+                !circt.TryGetProperty("fileSha256", out JsonElement filesElement) || filesElement.ValueKind != JsonValueKind.Object ||
+                filesElement.EnumerateObject().Count() is < 1 or > 33)
+                throw new InvalidDataException("Invalid CIRCT runtime profile fields.");
+            string library = SafeToolPaths.RequireCanonicalAbsolute(libraryElement.GetString()!);
+            string identity = identityElement.GetString()!;
+            if (!Regex.IsMatch(identity, "\\A[0-9a-fA-F]{64}\\z"))
+                throw new InvalidDataException("Invalid CIRCT runtime identity hash.");
+            SortedDictionary<string, string> files = new(StringComparer.Ordinal);
+            HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
+            foreach (JsonProperty file in filesElement.EnumerateObject())
+            {
+                if (file.Value.ValueKind != JsonValueKind.String || file.Value.GetString() is not { } hash ||
+                    !Regex.IsMatch(hash, "\\A[0-9a-fA-F]{64}\\z") ||
+                    !(file.Name.Equals("circt-opt.exe", StringComparison.OrdinalIgnoreCase) ||
+                      (file.Name.Length is > 4 and <= 128 && file.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) &&
+                       file.Name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '+'))) ||
+                    !names.Add(file.Name) || !files.TryAdd(file.Name, hash.ToUpperInvariant()))
+                    throw new InvalidDataException("Invalid CIRCT executable or runtime DLL pin.");
+            }
+            ExternalToolProfileEntry? circtPin = result.SingleOrDefault(x => x.Id.Equals("circt", StringComparison.OrdinalIgnoreCase));
+            if (circtPin is null || !files.TryGetValue("circt-opt.exe", out string? exeHash) ||
+                !string.Equals(Path.GetFileName(circtPin.ExecutablePath), "circt-opt.exe", StringComparison.OrdinalIgnoreCase) ||
+                !SamePath(Path.GetDirectoryName(circtPin.ExecutablePath)!, library) ||
+                !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(circtPin.ExecutableSha256), Convert.FromHexString(exeHash)))
+                throw new InvalidDataException("CIRCT runtime must match the circt executable pin and bin directory.");
+            if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(CirctRuntimeSnapshot.ComputeIdentity(files)),
+                    Convert.FromHexString(identity)))
+                throw new InvalidDataException("CIRCT runtime identity does not match its file hashes.");
+            circtRuntime = new CirctRuntimeProfile(library, files, identity.ToUpperInvariant());
+        }
+        CirctFirtoolRuntimeProfile? circtFirtoolRuntime = null;
+        if (root.TryGetProperty("circtFirtoolRuntime", out JsonElement firtoolJson))
+        {
+            if (firtoolJson.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid CIRCT firtool runtime profile.");
+            RejectDuplicateProperties(firtoolJson);
+            RejectUnknownProperties(firtoolJson, "libraryDirectory", "identitySha256", "fileSha256");
+            if (!firtoolJson.TryGetProperty("libraryDirectory", out JsonElement libraryElement) || libraryElement.ValueKind != JsonValueKind.String ||
+                !firtoolJson.TryGetProperty("identitySha256", out JsonElement identityElement) || identityElement.ValueKind != JsonValueKind.String ||
+                !firtoolJson.TryGetProperty("fileSha256", out JsonElement filesElement) || filesElement.ValueKind != JsonValueKind.Object ||
+                filesElement.EnumerateObject().Count() is < 1 or > CirctFirtoolRuntimeSnapshot.MaximumFiles)
+                throw new InvalidDataException("Invalid CIRCT firtool runtime profile fields.");
+            string library = SafeToolPaths.RequireCanonicalAbsolute(libraryElement.GetString()!);
+            string identity = identityElement.GetString()!;
+            if (!Regex.IsMatch(identity, "\\A[0-9a-fA-F]{64}\\z"))
+                throw new InvalidDataException("Invalid CIRCT firtool runtime identity hash.");
+            SortedDictionary<string, string> files = new(StringComparer.Ordinal);
+            HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
+            foreach (JsonProperty file in filesElement.EnumerateObject())
+            {
+                bool executableKey = file.Name.Equals("firtool.exe", StringComparison.OrdinalIgnoreCase);
+                bool dllKey = file.Name.Length is > 4 and <= 128 &&
+                    file.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) &&
+                    file.Name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '+');
+                if (file.Value.ValueKind != JsonValueKind.String || file.Value.GetString() is not { } hash ||
+                    !Regex.IsMatch(hash, "\\A[0-9a-fA-F]{64}\\z") || !(executableKey || dllKey) ||
+                    !names.Add(file.Name) || !files.TryAdd(file.Name, hash.ToUpperInvariant()))
+                    throw new InvalidDataException("Invalid CIRCT firtool executable or runtime DLL pin.");
+            }
+            ExternalToolProfileEntry? firtoolPin = result.SingleOrDefault(x => x.Id.Equals("circt-firtool", StringComparison.OrdinalIgnoreCase));
+            if (firtoolPin is null || !files.TryGetValue("firtool.exe", out string? exeHash) ||
+                !Path.GetFileName(firtoolPin.ExecutablePath).Equals("firtool.exe", StringComparison.OrdinalIgnoreCase) ||
+                !SamePath(Path.GetDirectoryName(firtoolPin.ExecutablePath)!, library) ||
+                !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(firtoolPin.ExecutableSha256), Convert.FromHexString(exeHash)))
+                throw new InvalidDataException("CIRCT firtool runtime must match the separate circt-firtool executable pin.");
+            if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(CirctFirtoolRuntimeSnapshot.ComputeIdentity(files)),
+                    Convert.FromHexString(identity)))
+                throw new InvalidDataException("CIRCT firtool runtime identity does not match its file hashes.");
+            circtFirtoolRuntime = new CirctFirtoolRuntimeProfile(library, files, identity.ToUpperInvariant());
+        }
+        VvpRuntimeProfile? vvpRuntime = null;
+        if (root.TryGetProperty("vvpRuntime", out JsonElement vvpJson))
+        {
+            if (vvpJson.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid vvp runtime profile.");
+            RejectDuplicateProperties(vvpJson);
+            RejectUnknownProperties(vvpJson, "binDirectory", "libraryDirectory", "identitySha256", "fileSha256", "expectedVersion");
+            if (!vvpJson.TryGetProperty("binDirectory", out JsonElement binElement) || binElement.ValueKind != JsonValueKind.String ||
+                !vvpJson.TryGetProperty("libraryDirectory", out JsonElement libraryElement) || libraryElement.ValueKind != JsonValueKind.String ||
+                !vvpJson.TryGetProperty("identitySha256", out JsonElement identityElement) || identityElement.ValueKind != JsonValueKind.String ||
+                !vvpJson.TryGetProperty("fileSha256", out JsonElement filesElement) || filesElement.ValueKind != JsonValueKind.Object ||
+                filesElement.EnumerateObject().Count() != VvpRuntimeSnapshot.FileCount ||
+                !vvpJson.TryGetProperty("expectedVersion", out JsonElement versionElement) || versionElement.ValueKind != JsonValueKind.String ||
+                versionElement.GetString() is not { Length: > 0 and <= 128 } expectedVersion ||
+                !Regex.IsMatch(expectedVersion, "\\A[A-Za-z0-9][A-Za-z0-9._+() -]{0,127}\\z"))
+                throw new InvalidDataException("Invalid vvp runtime profile fields.");
+            string bin = SafeToolPaths.RequireCanonicalAbsolute(binElement.GetString()!);
+            string library = SafeToolPaths.RequireCanonicalAbsolute(libraryElement.GetString()!);
+            string identity = identityElement.GetString()!;
+            if (!Regex.IsMatch(identity, "\\A[0-9a-fA-F]{64}\\z"))
+                throw new InvalidDataException("Invalid vvp runtime identity hash.");
+            HashSet<string> allowed = new(StringComparer.Ordinal)
+            {
+                "bin/vvp.exe", "bin/libvvp-1.dll", "lib/libgcc_s_seh-1.dll", "lib/libreadline8.dll",
+                "lib/libstdc++-6.dll", "lib/libwinpthread-1.dll", "lib/libtermcap-0.dll"
+            };
+            SortedDictionary<string, string> files = new(StringComparer.Ordinal);
+            foreach (JsonProperty file in filesElement.EnumerateObject())
+            {
+                if (!allowed.Contains(file.Name) || file.Value.ValueKind != JsonValueKind.String ||
+                    file.Value.GetString() is not { } hash || !Regex.IsMatch(hash, "\\A[0-9a-fA-F]{64}\\z") ||
+                    !files.TryAdd(file.Name, hash.ToUpperInvariant()))
+                    throw new InvalidDataException("Invalid vvp runtime file pin.");
+            }
+            ExternalToolProfileEntry? vvpPin = result.SingleOrDefault(x => x.Id.Equals("vvp", StringComparison.OrdinalIgnoreCase));
+            ExternalToolProfileEntry? suitePin = result.SingleOrDefault(x => x.Id.Equals("oss-cad-suite", StringComparison.OrdinalIgnoreCase));
+            if (vvpPin is null || !files.TryGetValue("bin/vvp.exe", out string? exeHash) ||
+                !Path.GetFileName(vvpPin.ExecutablePath).Equals("vvp.exe", StringComparison.OrdinalIgnoreCase) ||
+                !SamePath(Path.GetDirectoryName(vvpPin.ExecutablePath)!, bin) ||
+                !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(vvpPin.ExecutableSha256), Convert.FromHexString(exeHash)))
+                throw new InvalidDataException("vvp runtime must match the distinct vvp.exe profile pin.");
+            if (suitePin is null || !SamePath(Path.GetDirectoryName(suitePin.ExecutablePath)!, bin) ||
+                !string.Equals(suitePin.Version, vvpPin.Version, StringComparison.Ordinal) ||
+                SamePath(suitePin.ExecutablePath, vvpPin.ExecutablePath) ||
+                CryptographicOperations.FixedTimeEquals(Convert.FromHexString(suitePin.ExecutableSha256),
+                    Convert.FromHexString(vvpPin.ExecutableSha256)))
+                throw new InvalidDataException("vvp must be a distinct sibling executable in the pinned OSS CAD Suite package.");
+            if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(VvpRuntimeSnapshot.ComputeIdentity(files)),
+                    Convert.FromHexString(identity)))
+                throw new InvalidDataException("vvp runtime identity does not match its file hashes.");
+            vvpRuntime = new VvpRuntimeProfile(bin, library, files, identity.ToUpperInvariant(), expectedVersion);
+        }
+        VerilatorRuntimeProfile? verilatorRuntime = null;
+        if (root.TryGetProperty("verilatorRuntime", out JsonElement verilatorJson))
+        {
+            if (verilatorJson.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid Verilator runtime profile.");
+            RejectDuplicateProperties(verilatorJson);
+            RejectUnknownProperties(verilatorJson, "binDirectory", "libraryDirectory", "identitySha256", "fileSha256", "expectedVersion");
+            if (!verilatorJson.TryGetProperty("binDirectory", out JsonElement binElement) || binElement.ValueKind != JsonValueKind.String ||
+                !verilatorJson.TryGetProperty("libraryDirectory", out JsonElement libraryElement) || libraryElement.ValueKind != JsonValueKind.String ||
+                !verilatorJson.TryGetProperty("identitySha256", out JsonElement identityElement) || identityElement.ValueKind != JsonValueKind.String ||
+                !verilatorJson.TryGetProperty("fileSha256", out JsonElement filesElement) || filesElement.ValueKind != JsonValueKind.Object ||
+                filesElement.EnumerateObject().Count() is < 2 or > VerilatorRuntimeSnapshot.MaximumFileCount ||
+                !verilatorJson.TryGetProperty("expectedVersion", out JsonElement versionElement) || versionElement.ValueKind != JsonValueKind.String ||
+                versionElement.GetString() is not { Length: > 0 and <= 128 } expectedVersion ||
+                !Regex.IsMatch(expectedVersion, "\\A[A-Za-z0-9][A-Za-z0-9._+() -]{0,127}\\z"))
+                throw new InvalidDataException("Invalid Verilator runtime profile fields.");
+            string bin = SafeToolPaths.RequireCanonicalAbsolute(binElement.GetString()!);
+            string library = SafeToolPaths.RequireCanonicalAbsolute(libraryElement.GetString()!);
+            string identity = identityElement.GetString()!;
+            if (!Regex.IsMatch(identity, "\\A[0-9a-fA-F]{64}\\z"))
+                throw new InvalidDataException("Invalid Verilator runtime identity hash.");
+            SortedDictionary<string, string> files = new(StringComparer.Ordinal);
+            HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
+            foreach (JsonProperty file in filesElement.EnumerateObject())
+            {
+                bool isExecutable = file.Name == "bin/verilator_bin.exe";
+                // The prefix doubles as the runner's staging location. Require its
+                // canonical lowercase spelling; case-folded aliases hash differently
+                // from the captured inventory and are never meaningful profile keys.
+                bool validDll = Regex.IsMatch(file.Name,
+                    "\\A(?:bin|lib)/[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\\.dll\\z",
+                    RegexOptions.CultureInvariant);
+                string basename = Path.GetFileName(file.Name);
+                if ((!isExecutable && !validDll) || !names.Add(basename) || file.Value.ValueKind != JsonValueKind.String ||
+                    file.Value.GetString() is not { } hash || !Regex.IsMatch(hash, "\\A[0-9a-fA-F]{64}\\z") ||
+                    !files.TryAdd(file.Name, hash.ToUpperInvariant()))
+                    throw new InvalidDataException("Invalid or colliding Verilator runtime file pin.");
+            }
+            if (!files.ContainsKey("bin/verilator_bin.exe"))
+                throw new InvalidDataException("Verilator runtime is missing its executable pin.");
+            ExternalToolProfileEntry? verilatorPin = result.SingleOrDefault(x => x.Id.Equals("verilator", StringComparison.OrdinalIgnoreCase));
+            ExternalToolProfileEntry? suitePin = result.SingleOrDefault(x => x.Id.Equals("oss-cad-suite", StringComparison.OrdinalIgnoreCase));
+            string suiteRoot = Directory.GetParent(bin)?.FullName ?? string.Empty;
+            if (verilatorPin is null || !Path.GetFileName(verilatorPin.ExecutablePath).Equals("verilator_bin.exe", StringComparison.OrdinalIgnoreCase) ||
+                !SamePath(Path.GetDirectoryName(verilatorPin.ExecutablePath)!, bin) ||
+                !SamePath(library, Path.Combine(suiteRoot, "lib")) ||
+                !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(verilatorPin.ExecutableSha256),
+                    Convert.FromHexString(files["bin/verilator_bin.exe"])))
+                throw new InvalidDataException("Verilator runtime must match the distinct verilator_bin.exe profile pin and suite layout.");
+            if (suitePin is null || !SamePath(Path.GetDirectoryName(Path.GetDirectoryName(suitePin.ExecutablePath)!)!, suiteRoot) ||
+                string.Equals(suitePin.Version, verilatorPin.Version, StringComparison.Ordinal) == false ||
+                SamePath(suitePin.ExecutablePath, verilatorPin.ExecutablePath) ||
+                CryptographicOperations.FixedTimeEquals(Convert.FromHexString(suitePin.ExecutableSha256),
+                    Convert.FromHexString(verilatorPin.ExecutableSha256)))
+                throw new InvalidDataException("Verilator must be a distinct sibling executable in the pinned OSS CAD Suite package.");
+            if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(VerilatorRuntimeSnapshot.ComputeIdentity(files)),
+                    Convert.FromHexString(identity)))
+                throw new InvalidDataException("Verilator runtime identity does not match its file hashes.");
+            verilatorRuntime = new VerilatorRuntimeProfile(bin, library, files, identity.ToUpperInvariant(), expectedVersion);
+        }
+        IverilogRuntimeProfile? iverilogRuntime = null;
+        if (root.TryGetProperty("iverilogRuntime", out JsonElement iverilogJson))
+        {
+            if (iverilogJson.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid Icarus runtime profile.");
+            RejectDuplicateProperties(iverilogJson);
+            RejectUnknownProperties(iverilogJson, "suiteRoot", "identitySha256", "fileSha256", "expectedVersion");
+            if (!iverilogJson.TryGetProperty("suiteRoot", out JsonElement suiteElement) || suiteElement.ValueKind != JsonValueKind.String ||
+                !iverilogJson.TryGetProperty("identitySha256", out JsonElement identityElement) || identityElement.ValueKind != JsonValueKind.String ||
+                !iverilogJson.TryGetProperty("fileSha256", out JsonElement filesElement) || filesElement.ValueKind != JsonValueKind.Object ||
+                filesElement.EnumerateObject().Count() is < 5 or > IverilogRuntimeSnapshot.MaximumFileCount ||
+                !iverilogJson.TryGetProperty("expectedVersion", out JsonElement versionElement) || versionElement.ValueKind != JsonValueKind.String ||
+                versionElement.GetString() is not { Length: > 0 and <= 128 } expectedVersion ||
+                !Regex.IsMatch(expectedVersion, "\\AIcarus Verilog version [A-Za-z0-9][A-Za-z0-9._+() -]{0,110}\\z"))
+                throw new InvalidDataException("Invalid Icarus runtime profile fields.");
+            string suiteRoot = SafeToolPaths.RequireCanonicalAbsolute(suiteElement.GetString()!);
+            string identity = identityElement.GetString()!;
+            if (!Regex.IsMatch(identity, "\\A[0-9a-fA-F]{64}\\z"))
+                throw new InvalidDataException("Invalid Icarus runtime identity hash.");
+            SortedDictionary<string, string> files = new(StringComparer.Ordinal);
+            HashSet<string> keysIgnoreCase = new(StringComparer.OrdinalIgnoreCase);
+            foreach (JsonProperty file in filesElement.EnumerateObject())
+            {
+                bool exe = file.Name == "bin/iverilog.exe";
+                bool runtimeDll = file.Name is "lib/libgcc_s_seh-1.dll" or "lib/libstdc++-6.dll" or "lib/libwinpthread-1.dll";
+                bool supportFile = file.Name.StartsWith("lib/ivl/", StringComparison.Ordinal) &&
+                    Regex.IsMatch(file.Name, "\\Alib/ivl/(?:include/)?[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\\.(?:conf|exe|tgt|vams|vpi)\\z",
+                        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                if ((!exe && !runtimeDll && !supportFile) || file.Value.ValueKind != JsonValueKind.String ||
+                    file.Value.GetString() is not { } hash || !Regex.IsMatch(hash, "\\A[0-9a-fA-F]{64}\\z") ||
+                    !keysIgnoreCase.Add(file.Name) || !files.TryAdd(file.Name, hash.ToUpperInvariant()))
+                    throw new InvalidDataException("Invalid or aliased Icarus runtime file pin.");
+            }
+            if (!files.ContainsKey("bin/iverilog.exe") ||
+                !new[] { "lib/ivl/ivl.exe", "lib/ivl/ivlpp.exe", "lib/ivl/vhdlpp.exe",
+                    "lib/libgcc_s_seh-1.dll", "lib/libstdc++-6.dll", "lib/libwinpthread-1.dll" }.All(files.ContainsKey))
+                throw new InvalidDataException("Icarus runtime profile is missing a fixed package component.");
+            ExternalToolProfileEntry? iverilogPin = result.SingleOrDefault(x => x.Id.Equals("iverilog", StringComparison.OrdinalIgnoreCase));
+            ExternalToolProfileEntry? suitePin = result.SingleOrDefault(x => x.Id.Equals("oss-cad-suite", StringComparison.OrdinalIgnoreCase));
+            string pinRoot = Directory.GetParent(Path.GetDirectoryName(iverilogPin?.ExecutablePath ?? "") ?? "")?.FullName ?? "";
+            if (iverilogPin is null || suitePin is null || !Path.GetFileName(iverilogPin.ExecutablePath).Equals("iverilog.exe", StringComparison.OrdinalIgnoreCase) ||
+                !SamePath(pinRoot, suiteRoot) || !SamePath(suiteRoot, Path.GetFullPath(suiteRoot)) ||
+                !SamePath(Path.GetDirectoryName(Path.GetDirectoryName(suitePin.ExecutablePath)!)!.TrimEnd(Path.DirectorySeparatorChar), suiteRoot) ||
+                !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(iverilogPin.ExecutableSha256), Convert.FromHexString(files["bin/iverilog.exe"])) ||
+                string.Equals(suitePin.Version, iverilogPin.Version, StringComparison.Ordinal) == false)
+                throw new InvalidDataException("Icarus runtime must match its distinct locked OSS CAD Suite sibling pin.");
+            if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(IverilogRuntimeSnapshot.ComputeIdentity(files)), Convert.FromHexString(identity)))
+                throw new InvalidDataException("Icarus runtime identity does not match its file hashes.");
+            iverilogRuntime = new IverilogRuntimeProfile(suiteRoot, files, identity.ToUpperInvariant(), expectedVersion);
+        }
+        GraphvizRuntimeProfile? graphvizRuntime = null;
+        if (root.TryGetProperty("graphvizRuntime", out JsonElement graphvizJson))
+        {
+            if (graphvizJson.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid Graphviz runtime profile.");
+            RejectDuplicateProperties(graphvizJson);
+            RejectUnknownProperties(graphvizJson, "pluginDirectory", "identitySha256", "fileSha256");
+            if (!graphvizJson.TryGetProperty("pluginDirectory", out JsonElement pluginElement) || pluginElement.ValueKind != JsonValueKind.String ||
+                !graphvizJson.TryGetProperty("identitySha256", out JsonElement identityElement) || identityElement.ValueKind != JsonValueKind.String ||
+                !graphvizJson.TryGetProperty("fileSha256", out JsonElement filesElement) || filesElement.ValueKind != JsonValueKind.Object ||
+                filesElement.EnumerateObject().Count() is < 2 or > GraphvizRuntimeSnapshot.MaximumFiles)
+                throw new InvalidDataException("Invalid Graphviz runtime profile fields.");
+            string pluginDirectory = SafeToolPaths.RequireCanonicalAbsolute(pluginElement.GetString()!);
+            string identity = identityElement.GetString()!;
+            if (!Regex.IsMatch(identity, "\\A[0-9a-fA-F]{64}\\z"))
+                throw new InvalidDataException("Invalid Graphviz runtime identity hash.");
+            SortedDictionary<string, string> files = new(StringComparer.Ordinal);
+            HashSet<string> keysIgnoreCase = new(StringComparer.OrdinalIgnoreCase);
+            foreach (JsonProperty file in filesElement.EnumerateObject())
+            {
+                if (file.Value.ValueKind != JsonValueKind.String || file.Value.GetString() is not { } hash ||
+                    !Regex.IsMatch(hash, "\\A[0-9a-fA-F]{64}\\z") || !IsGraphvizRuntimeKey(file.Name) ||
+                    !keysIgnoreCase.Add(file.Name) || !files.TryAdd(file.Name, hash.ToUpperInvariant()))
+                    throw new InvalidDataException("Invalid Graphviz runtime file pin.");
+            }
+            ExternalToolProfileEntry? graphvizPin = result.SingleOrDefault(x => x.Id.Equals("graphviz", StringComparison.OrdinalIgnoreCase));
+            if (graphvizPin is null || !files.TryGetValue("bin/dot.exe", out string? dotHash) ||
+                !Path.GetFileName(graphvizPin.ExecutablePath).Equals("dot.exe", StringComparison.OrdinalIgnoreCase) ||
+                !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(graphvizPin.ExecutableSha256), Convert.FromHexString(dotHash)))
+                throw new InvalidDataException("Graphviz runtime must match a graphviz dot.exe pin.");
+            string installRoot = Directory.GetParent(Path.GetDirectoryName(graphvizPin.ExecutablePath)!)?.FullName ??
+                throw new InvalidDataException("Graphviz executable must be under an installation root.");
+            if (!SafeToolPaths.IsWithin(installRoot, pluginDirectory))
+                throw new InvalidDataException("Graphviz plugin/config directory must be inside the pinned installation root.");
+            if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(GraphvizRuntimeSnapshot.ComputeIdentity(files)),
+                    Convert.FromHexString(identity)))
+                throw new InvalidDataException("Graphviz runtime identity does not match its file hashes.");
+            graphvizRuntime = new GraphvizRuntimeProfile(pluginDirectory, files, identity.ToUpperInvariant());
+        }
+        IReadOnlyDictionary<string, ApprovedToolExecutionLimits>? executionLimits = null;
+        if (root.TryGetProperty("executionLimits", out JsonElement limitsElement))
+        {
+            if (limitsElement.ValueKind != JsonValueKind.Object || limitsElement.EnumerateObject().Count() is < 1 or > 10)
+                throw new InvalidDataException("Invalid external-tool execution limits.");
+            HashSet<string> knownProviderIds = new HashSet<string>(StringComparer.Ordinal)
+                { "circt", "circt-firtool", "graphviz", "gtkwave", "iverilog", "slang-server", "verible", "verilator", "vvp", "yosys" };
+            Dictionary<string, ApprovedToolExecutionLimits> limits = new Dictionary<string, ApprovedToolExecutionLimits>(StringComparer.Ordinal);
+            foreach (JsonProperty tool in limitsElement.EnumerateObject())
+            {
+                if (!knownProviderIds.Contains(tool.Name) || tool.Value.ValueKind != JsonValueKind.Object)
+                    throw new InvalidDataException("Unknown external-tool execution limit entry: " + tool.Name);
+                RejectDuplicateProperties(tool.Value);
+                RejectUnknownProperties(tool.Value, "maximumDurationMilliseconds", "maximumOutputBytesPerStream",
+                    "maximumInputBytes", "maximumArtifactBytes");
+                int RequiredInt(string name, int min, int max)
+                {
+                    if (!tool.Value.TryGetProperty(name, out JsonElement value) ||
+                        value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int number) || number < min || number > max)
+                        throw new InvalidDataException("Invalid external-tool execution limit: " + tool.Name + "." + name);
+                    return number;
+                }
+                long RequiredLong(string name, long min, long max)
+                {
+                    if (!tool.Value.TryGetProperty(name, out JsonElement value) ||
+                        value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out long number) || number < min || number > max)
+                        throw new InvalidDataException("Invalid external-tool execution limit: " + tool.Name + "." + name);
+                    return number;
+                }
+                var parsed = new ApprovedToolExecutionLimits(
+                    RequiredInt("maximumDurationMilliseconds", 1, 300_000),
+                    RequiredInt("maximumOutputBytesPerStream", 1, 8 * 1024 * 1024),
+                    RequiredInt("maximumInputBytes", 1, 112 * 1024 * 1024),
+                    RequiredLong("maximumArtifactBytes", 1, 64 * 1024 * 1024));
+                parsed.Validate();
+                limits.Add(tool.Name, parsed);
+            }
+            executionLimits = new System.Collections.ObjectModel.ReadOnlyDictionary<string, ApprovedToolExecutionLimits>(limits);
+        }
+        // Older profiles predate this optional field. Supply the complete typed
+        // settings snapshot in memory; explicit JSON entries override defaults,
+        // while the bridge still intersects every value with compiled action caps.
+        Dictionary<string, ApprovedToolExecutionLimits> effectiveLimits =
+            new Dictionary<string, ApprovedToolExecutionLimits>(ExternalToolExecutionLimitDefaults.Create(), StringComparer.Ordinal);
+        foreach ((string id, ApprovedToolExecutionLimits configured) in
+                 executionLimits ?? new Dictionary<string, ApprovedToolExecutionLimits>(StringComparer.Ordinal))
+            effectiveLimits[id] = configured;
+        executionLimits = new System.Collections.ObjectModel.ReadOnlyDictionary<string, ApprovedToolExecutionLimits>(effectiveLimits);
+        return new(SafeToolPaths.RequireCanonicalAbsolute(report.GetString()!), result.AsReadOnly(),
+            gtkWaveRuntime, yosysRuntime, executionLimits, circtRuntime, graphvizRuntime, circtFirtoolRuntime,
+            vvpRuntime, verilatorRuntime, iverilogRuntime);
+    }
+
+    private static bool SamePath(string left, string right)
+    {
+        try
+        {
+            return string.Equals(Path.GetFullPath(left), Path.GetFullPath(right), OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException) { return false; }
+    }
+
+    private static bool IsRuntimeDllKey(string key)
+    {
+        // These keys are also staging paths. Keep prefixes canonical because the runner
+        // routes only the exact lowercase layout captured from the suite.
+        if (key.Length is < 8 or > 140 || !(key.StartsWith("bin/", StringComparison.Ordinal) || key.StartsWith("lib/", StringComparison.Ordinal))) return false;
+        var name = key[4..];
+        var parts = name.Split('/');
+        return parts.All(part => part.Length is > 0 and <= 128 && part is not "." and not ".." &&
+                   part.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '+')) &&
+            name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsGraphvizRuntimeKey(string key)
+    {
+        if (key.Length is < 8 or > 256) return false;
+        string prefix;
+        string relative;
+        if (key.StartsWith("bin/", StringComparison.Ordinal)) { prefix = "bin/"; relative = key[4..]; }
+        else if (key.StartsWith("plugins/", StringComparison.Ordinal)) { prefix = "plugins/"; relative = key[8..]; }
+        else return false;
+        _ = prefix;
+        string[] segments = relative.Split('/');
+        if (segments.Any(part => part.Length is 0 or > 128 || part is "." or ".." ||
+                part.EndsWith(' ') || part.EndsWith('.') ||
+                !part.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '+' or ' '))) return false;
+        string leaf = segments[^1];
+        return (key.Equals("bin/dot.exe", StringComparison.OrdinalIgnoreCase) ||
+                (key.StartsWith("bin/", StringComparison.Ordinal) && leaf.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))) ||
+               key.StartsWith("plugins/", StringComparison.Ordinal);
+    }
+}

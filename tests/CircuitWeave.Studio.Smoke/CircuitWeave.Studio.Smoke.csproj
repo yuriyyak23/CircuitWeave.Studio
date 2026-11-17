@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
+    <ProjectReference Include="../../src/CircuitWeave.Studio.Model/CircuitWeave.Studio.Model.csproj" />
+    <ProjectReference Include="../../src/CircuitWeave.Studio.Export/CircuitWeave.Studio.Export.csproj" />
+    <ProjectReference Include="../../src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
+    <ProjectReference Include="../../src/CircuitWeave.Studio.Traces/CircuitWeave.Studio.Traces.csproj" />
+    <ProjectReference Include="../../src/CircuitWeave.Studio.Presentation/CircuitWeave.Studio.Presentation.csproj" />
+  </ItemGroup>
+</Project>

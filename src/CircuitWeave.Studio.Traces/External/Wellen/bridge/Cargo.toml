@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-only
+[package]
+name = "cwstudio-ext04-wellen-bridge"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90.0"
+publish = false
+license = "GPL-3.0-only"
+description = "Opt-in isolated IPC bridge from CircuitWeave Studio to wellen 0.25.6"
+
+[dependencies]
+wellen = "=0.25.6"
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.145"
+sha2 = "=0.10.9"
+unicode-general-category = "=1.1.0"
+
+[profile.release]
+# Keep catch_unwind effective in release for Rust parser failures;
+# OOM/OS aborts still terminate only the isolated child.
+panic = "unwind"
+lto = true
+codegen-units = 1

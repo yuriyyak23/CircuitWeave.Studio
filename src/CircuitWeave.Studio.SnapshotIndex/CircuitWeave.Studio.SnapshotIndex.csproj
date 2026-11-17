@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
+    <ProjectReference Include="../CircuitWeave.Studio.Model/CircuitWeave.Studio.Model.csproj" />
+    <ProjectReference Include="../CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
+  </ItemGroup>
+</Project>

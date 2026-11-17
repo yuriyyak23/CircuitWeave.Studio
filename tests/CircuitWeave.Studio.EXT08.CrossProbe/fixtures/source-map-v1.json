@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "cwstudio.sourcemap/v1",
+  "snapshotId": "ext08-project",
+  "completeness": "partial",
+  "mappings": [
+    {
+      "graphNodeId": "op",
+      "source": {
+        "repository": "https://example.invalid/approved/source",
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "relativePath": "src/Block.cs",
+        "line": 3,
+        "column": 1,
+        "symbol": "M:Demo.Block.Add(System.Int32,System.Int32)"
+      },
+      "assembly": "Demo",
+      "sourceIdentityDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "role": "Primary",
+      "hwirNodeId": null,
+      "rtlSignal": null
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>preview</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Components/EngineeringAnalyticsProjection.cs" Link="EngineeringAnalyticsProjection.cs" />
+    <ProjectReference Include="../../CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
+    <ProjectReference Include="../../CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
+    <ProjectReference Include="../../CircuitWeave.Studio.Traces/CircuitWeave.Studio.Traces.csproj" />
+  </ItemGroup>
+</Project>

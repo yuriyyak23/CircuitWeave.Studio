@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Compile the exact UI-state source on plain net11.0: no WinUI/Reactor dependency. -->
+    <Compile Include="../../src/CircuitWeave.Studio.WinUI/Components/WorkbenchNavigation.cs"
+             Link="WorkbenchNavigation.cs" />
+  </ItemGroup>
+</Project>

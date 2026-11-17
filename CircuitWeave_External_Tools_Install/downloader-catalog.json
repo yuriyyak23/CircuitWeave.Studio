@@ -1,0 +1,411 @@
+{
+  "schema": "circuitweave.tool-catalog/v1",
+  "purpose": "download-only / not qualified for execution",
+  "tools": [
+    {
+      "id": "yosys",
+      "group": "baseline",
+      "priority": "P0",
+      "mode": "github",
+      "repo": "YosysHQ/yosys",
+      "included_in": "oss-cad-suite"
+    },
+    {
+      "id": "verilator",
+      "group": "baseline",
+      "priority": "P0",
+      "mode": "github",
+      "repo": "verilator/verilator",
+      "included_in": "oss-cad-suite"
+    },
+    {
+      "id": "iverilog",
+      "group": "baseline",
+      "priority": "P0",
+      "mode": "github",
+      "repo": "steveicarus/iverilog",
+      "included_in": "oss-cad-suite"
+    },
+    {
+      "id": "slang",
+      "group": "baseline",
+      "priority": "P1",
+      "mode": "github",
+      "repo": "MikePopoloski/slang",
+      "included_in": "oss-cad-suite"
+    },
+    {
+      "id": "surelog",
+      "group": "baseline",
+      "priority": "P2",
+      "mode": "github",
+      "repo": "chipsalliance/Surelog"
+    },
+    {
+      "id": "sv2v",
+      "group": "baseline",
+      "priority": "P2",
+      "mode": "github",
+      "repo": "zachjs/sv2v"
+    },
+    {
+      "id": "graphviz",
+      "group": "baseline",
+      "priority": "P1",
+      "mode": "github",
+      "repo": "graphviz/graphviz"
+    },
+    {
+      "id": "orfs",
+      "group": "asic",
+      "priority": "P0",
+      "mode": "source",
+      "repo": "The-OpenROAD-Project/OpenROAD-flow-scripts",
+      "note": "No published GitHub release assets: exact latest main-commit source ZIP, not a compiled flow."
+    },
+    {
+      "id": "librelane",
+      "group": "asic",
+      "priority": "P0",
+      "mode": "github",
+      "repo": "librelane/librelane",
+      "note": "Flow source/archives. Dependencies and PDK assets not bundled in source snapshot."
+    },
+    {
+      "id": "openroad",
+      "group": "physical",
+      "priority": "P1",
+      "mode": "github",
+      "repo": "The-OpenROAD-Project/OpenROAD"
+    },
+    {
+      "id": "opensta",
+      "group": "physical",
+      "priority": "P1",
+      "mode": "github",
+      "repo": "The-OpenROAD-Project/OpenSTA"
+    },
+    {
+      "id": "openrcx",
+      "group": "physical",
+      "priority": "P1",
+      "mode": "bundle",
+      "included_in": "The-OpenROAD-Project/OpenROAD",
+      "note": "OpenRCX / rcx is an OpenROAD module, not an independent second application.",
+      "homepage": "https://github.com/The-OpenROAD-Project/OpenROAD"
+    },
+    {
+      "id": "pdnsim",
+      "group": "physical",
+      "priority": "P1",
+      "mode": "bundle",
+      "included_in": "The-OpenROAD-Project/OpenROAD",
+      "note": "PDNSim / psm is an OpenROAD module, not an independent second application.",
+      "homepage": "https://github.com/The-OpenROAD-Project/OpenROAD"
+    },
+    {
+      "id": "klayout",
+      "group": "physical",
+      "priority": "P1",
+      "mode": "github",
+      "repo": "KLayout/klayout"
+    },
+    {
+      "id": "magic",
+      "group": "physical",
+      "priority": "P1",
+      "mode": "source",
+      "repo": "RTimothyEdwards/magic"
+    },
+    {
+      "id": "netgen",
+      "group": "physical",
+      "priority": "P1",
+      "mode": "source",
+      "repo": "RTimothyEdwards/netgen"
+    },
+    {
+      "id": "openram",
+      "group": "physical",
+      "priority": "P1",
+      "mode": "source",
+      "repo": "VLSIDA/OpenRAM",
+      "note": "SRAM source only; requires PDK and verified port/latency semantics."
+    },
+    {
+      "id": "odatix",
+      "group": "physical",
+      "priority": "P1",
+      "mode": "source",
+      "repo": "jsaussereau/Odatix",
+      "note": "Bleeding-edge source; PyPI may lag current v4 documentation."
+    },
+    {
+      "id": "sky130",
+      "group": "pdk",
+      "priority": "P0",
+      "mode": "source",
+      "repo": "google/skywater-pdk",
+      "note": "Experimental PDK; snapshot may NOT contain submodules or LFS. Not a qualified installed PDK."
+    },
+    {
+      "id": "gf180mcu",
+      "group": "pdk",
+      "priority": "P0",
+      "mode": "source",
+      "repo": "google/gf180mcu-pdk",
+      "note": "PDK sources only, not assembled into a runnable technology target."
+    },
+    {
+      "id": "ihp-sg13g2",
+      "group": "pdk",
+      "priority": "P0",
+      "mode": "source",
+      "repo": "IHP-GmbH/IHP-Open-PDK",
+      "note": "Check foundry conditions, submodules and early-access status."
+    },
+    {
+      "id": "open-pdks",
+      "group": "pdk",
+      "priority": "P1",
+      "mode": "source",
+      "repo": "fossi-foundation/open-pdks",
+      "note": "PDK build/integration helper; this script does not run any make/install steps."
+    },
+    {
+      "id": "nextpnr",
+      "group": "fpga",
+      "priority": "P1",
+      "mode": "github",
+      "repo": "YosysHQ/nextpnr",
+      "included_in": "oss-cad-suite"
+    },
+    {
+      "id": "icestorm",
+      "group": "fpga",
+      "priority": "P1",
+      "mode": "github",
+      "repo": "YosysHQ/icestorm",
+      "included_in": "oss-cad-suite"
+    },
+    {
+      "id": "trellis",
+      "group": "fpga",
+      "priority": "P1",
+      "mode": "github",
+      "repo": "YosysHQ/prjtrellis",
+      "included_in": "oss-cad-suite"
+    },
+    {
+      "id": "openfpgaloader",
+      "group": "fpga",
+      "priority": "P1",
+      "mode": "github",
+      "repo": "trabucayre/openFPGALoader",
+      "included_in": "oss-cad-suite"
+    },
+    {
+      "id": "ghdl",
+      "group": "fpga",
+      "priority": "P2",
+      "mode": "github",
+      "repo": "ghdl/ghdl",
+      "included_in": "oss-cad-suite"
+    },
+    {
+      "id": "fpga-toolchain",
+      "group": "fpga",
+      "priority": "P2",
+      "mode": "github",
+      "repo": "YosysHQ/fpga-toolchain",
+      "note": "Alternate nightly bundle, not necessarily required alongside OSS CAD Suite."
+    },
+    {
+      "id": "xschem",
+      "group": "analog",
+      "priority": "P2",
+      "mode": "source",
+      "repo": "StefanSchippers/xschem"
+    },
+    {
+      "id": "qucs-s",
+      "group": "analog",
+      "priority": "P2",
+      "mode": "github",
+      "repo": "ra3xdh/qucs_s"
+    },
+    {
+      "id": "ngspice",
+      "group": "analog",
+      "priority": "P2",
+      "mode": "sourceforge",
+      "sourceforge": "ngspice",
+      "homepage": "https://sourceforge.net/projects/ngspice/files/",
+      "note": "Windows-oriented SourceForge latest file; verify actual filename and content; may overlap with Qucs-S installer."
+    },
+    {
+      "id": "xyce",
+      "group": "analog",
+      "priority": "P2",
+      "mode": "source",
+      "repo": "Xyce/Xyce",
+      "note": "Official binaries via Sandia website may require registration; GitHub source is not a binary distribution."
+    },
+    {
+      "id": "openvaf-reloaded",
+      "group": "analog",
+      "priority": "P2",
+      "mode": "github",
+      "repo": "OpenVAF/OpenVAF-Reloaded",
+      "note": "OpenVAF-Reloaded; official Windows binaries additionally at fides.fe.uni-lj.si/openvaf/download/"
+    },
+    {
+      "id": "elmer-fem",
+      "group": "multiphysics",
+      "priority": "P3",
+      "mode": "github",
+      "repo": "ElmerCSC/elmerfem"
+    },
+    {
+      "id": "gmsh",
+      "group": "multiphysics",
+      "priority": "P3",
+      "mode": "source",
+      "repo": "gmsh-project/gmsh",
+      "note": "Official project is on gitlab.onelab.info; this GitHub repo is explicitly a read-only mirror. Windows binaries: gmsh.info."
+    },
+    {
+      "id": "paraview",
+      "group": "multiphysics",
+      "priority": "P3",
+      "mode": "github",
+      "repo": "Kitware/ParaView"
+    },
+    {
+      "id": "openems",
+      "group": "multiphysics",
+      "priority": "P3",
+      "mode": "source",
+      "repo": "thliebig/openEMS",
+      "note": "Electromagnetic FDTD, NOT OpenEMS energy-management system; build requires CSXCAD."
+    },
+    {
+      "id": "csxcad",
+      "group": "multiphysics",
+      "priority": "P3",
+      "mode": "source",
+      "repo": "thliebig/CSXCAD"
+    },
+    {
+      "id": "appcsxcad",
+      "group": "multiphysics",
+      "priority": "P3",
+      "mode": "source",
+      "repo": "thliebig/AppCSXCAD"
+    },
+    {
+      "id": "gdsfactory",
+      "group": "multiphysics",
+      "priority": "P3",
+      "mode": "pypi",
+      "package": "gdsfactory",
+      "note": "PyPI artifact download only; dependencies and PDKs are not installed."
+    },
+    {
+      "id": "surfer",
+      "group": "viewers",
+      "priority": "P1",
+      "mode": "gitlab",
+      "gitlab": "surfer-project/surfer",
+      "homepage": "https://gitlab.com/surfer-project/surfer",
+      "included_in": "oss-cad-suite",
+      "note": "Official GitLab source; native binaries may be separately provided by project website."
+    },
+    {
+      "id": "gtkwave",
+      "group": "viewers",
+      "priority": "P1",
+      "mode": "github",
+      "repo": "gtkwave/gtkwave",
+      "included_in": "oss-cad-suite"
+    },
+    {
+      "id": "rohd-schematic",
+      "group": "viewers",
+      "priority": "P2",
+      "mode": "source",
+      "repo": "intel/rohd-schematic-viewer"
+    },
+    {
+      "id": "rohd-wave",
+      "group": "viewers",
+      "priority": "P2",
+      "mode": "source",
+      "repo": "intel/rohd-wave-viewer"
+    },
+    {
+      "id": "symbiyosys",
+      "group": "verification",
+      "priority": "P1",
+      "mode": "github",
+      "repo": "YosysHQ/sby",
+      "included_in": "oss-cad-suite"
+    },
+    {
+      "id": "eqy",
+      "group": "verification",
+      "priority": "P1",
+      "mode": "github",
+      "repo": "YosysHQ/eqy",
+      "included_in": "oss-cad-suite"
+    },
+    {
+      "id": "mcy",
+      "group": "verification",
+      "priority": "P1",
+      "mode": "github",
+      "repo": "YosysHQ/mcy",
+      "included_in": "oss-cad-suite"
+    },
+    {
+      "id": "rtl-buddy-cdc",
+      "group": "verification",
+      "priority": "P2",
+      "mode": "source",
+      "repo": "rtl-buddy/rtl-buddy-cdc",
+      "note": "EXPERIMENTAL CDC/RDC lint, not formal CDC closure or signoff."
+    },
+    {
+      "id": "opencdc",
+      "group": "verification",
+      "priority": "P2",
+      "mode": "source",
+      "repo": "Ayoubbelguellaoui/CDC",
+      "note": "Experimental OpenCDC; not a qualified CDC/RDC checker."
+    },
+    {
+      "id": "upf-power-intent",
+      "group": "verification",
+      "priority": "P2",
+      "mode": "manual",
+      "homepage": "https://www.accellera.org/downloads/standards/upf",
+      "note": "IEEE 1801/UPF specification and methodology. No verified free drop-in implementation selected; review commercial/compatible provider separately."
+    },
+    {
+      "id": "openems-windows-binary",
+      "group": "multiphysics",
+      "priority": "P3",
+      "mode": "manual",
+      "homepage": "https://openems.de/",
+      "note": "Vendor-provided Windows binaries are hosted separately from official GitHub core; no unreviewed scrape of latest binary URL."
+    },
+    {
+      "id": "gmsh-windows-binary",
+      "group": "multiphysics",
+      "priority": "P3",
+      "mode": "manual",
+      "homepage": "https://gmsh.info/",
+      "note": "Official Windows binary website; GitHub mirror source is included under gmsh."
+    }
+  ]
+}

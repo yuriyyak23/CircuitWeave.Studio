@@ -1,0 +1,290 @@
+using CircuitWeave.Studio.Contracts;
+
+namespace CircuitWeave.Studio.WinUI.Components;
+
+/// <summary>
+/// Read-only, deterministic UI coordinates over *published* HWIR graph data.
+/// Never infer connectivity from names, geometry, module membership or labels.
+/// This file is also linked into the WinUI-local, platform-neutral UX04 smoke project.
+/// </summary>
+internal static class HwirGraphProjection
+{
+    public const int MaxVisibleNodes = 56;
+    public const int MaxVisibleEdges = 96;
+    public const int MaxIssuePreview = 80;
+    public const int MaxFocusVisits = 4096;
+
+    internal enum GroupBy { Module, Kind, Instance }
+    internal enum FocusDirection { Both, Incoming, Outgoing }
+
+    internal sealed record Issue(int Ordinal, string EdgeId, string FromId, string ToId, string Reason);
+    internal sealed record PlacedNode(StudioGraphNode Node, string Group, double X, double Y);
+    internal sealed record PlacedEdge(StudioGraphEdge Edge, PlacedNode From, PlacedNode To);
+    internal sealed record Slice(
+        IReadOnlyList<PlacedNode> Nodes, IReadOnlyList<PlacedEdge> Edges,
+        int MatchedNodes, int MatchedEdges, bool Truncated, bool FocusTruncated);
+
+    internal sealed class Index
+    {
+        private readonly StudioGraphNode[] _uniqueNodes;
+        private readonly Dictionary<string, StudioGraphNode> _byId;
+        private readonly Dictionary<string, List<StudioGraphEdge>> _incident;
+        private readonly StudioGraphEdge[] _validEdges;
+        private readonly Issue[] _issues;
+        private readonly Dictionary<GroupBy, (string Group, int Count)[]> _outlines;
+        private readonly Dictionary<GroupBy, StudioGraphNode[]> _orderedNodes;
+
+        public string SnapshotId { get; }
+        public int PublishedNodeCount { get; }
+        public int PublishedEdgeCount { get; }
+        public int IssueCount { get; }
+        public int ValidEdgeCount => _validEdges.Length;
+        public IReadOnlyList<Issue> Issues => _issues;
+
+        private Index(StudioGraphSnapshot graph, StudioGraphNode[] nodes,
+            Dictionary<string, StudioGraphNode> byId,
+            Dictionary<string, List<StudioGraphEdge>> incident,
+            StudioGraphEdge[] validEdges, Issue[] issues, int issueCount,
+            CancellationToken cancellationToken)
+        {
+            SnapshotId = graph.SnapshotId;
+            PublishedNodeCount = graph.Nodes.Count;
+            PublishedEdgeCount = graph.Edges.Count;
+            _uniqueNodes = nodes;
+            _byId = byId;
+            _incident = incident;
+            _validEdges = validEdges;
+            _issues = issues;
+            IssueCount = issueCount;
+            _outlines = new();
+            _orderedNodes = new();
+            foreach (GroupBy mode in Enum.GetValues<GroupBy>())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // Created once outside Render during background index admission.
+                _orderedNodes[mode] = _uniqueNodes.OrderBy(n => Group(n, mode), StringComparer.Ordinal)
+                    .ThenBy(n => n.Id, StringComparer.Ordinal).ToArray();
+                _outlines[mode] = _orderedNodes[mode].GroupBy(n => Group(n, mode), StringComparer.Ordinal)
+                    .OrderBy(group => group.Key, StringComparer.Ordinal)
+                    .Select(group => (group.Key, group.Count())).ToArray();
+            }
+        }
+
+        public static Index Create(StudioGraphSnapshot graph, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(graph);
+            cancellationToken.ThrowIfCancellationRequested();
+            // The importer normally admits typed snapshots. A corrupted or
+            // programmatically constructed one must fail before legacy fallback
+            // or rendering can use it as if its identity were established.
+            if (string.IsNullOrWhiteSpace(graph.SnapshotId) ||
+                graph.Nodes is null || graph.Edges is null)
+                throw new ArgumentException("HWIR snapshot identity or node/edge collections are missing.", nameof(graph));
+            // Duplicate IDs are ambiguous: neither endpoint may be drawn as a resolved wire.
+            Dictionary<string, int> nodeMultiplicity = new(StringComparer.Ordinal);
+            foreach (StudioGraphNode node in graph.Nodes)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (node is null || node.DisplayName is null)
+                    throw new ArgumentException("Null node or display name in HWIR graph.", nameof(graph));
+                if (!string.IsNullOrWhiteSpace(node.Id))
+                    nodeMultiplicity[node.Id] = nodeMultiplicity.GetValueOrDefault(node.Id) + 1;
+            }
+
+            StudioGraphNode[] nodes = graph.Nodes
+                .Where(n => !string.IsNullOrWhiteSpace(n.Id) && nodeMultiplicity[n.Id] == 1)
+                .OrderBy(n => n.Id, StringComparer.Ordinal).ToArray();
+            Dictionary<string, StudioGraphNode> byId =
+                nodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
+
+            Dictionary<string, int> edgeMultiplicity = new(StringComparer.Ordinal);
+            foreach (StudioGraphEdge edge in graph.Edges)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (edge is null)
+                    throw new ArgumentException("Null edge in HWIR graph.", nameof(graph));
+                if (!string.IsNullOrWhiteSpace(edge.Id))
+                    edgeMultiplicity[edge.Id] = edgeMultiplicity.GetValueOrDefault(edge.Id) + 1;
+            }
+
+            List<StudioGraphEdge> valid = new();
+            List<Issue> issuePreview = new();
+            int issueCount = 0;
+            void AddIssue(StudioGraphEdge e, string reason)
+            {
+                issueCount++;
+                if (issuePreview.Count < MaxIssuePreview)
+                    issuePreview.Add(new Issue(issueCount, e.Id, e.FromId, e.ToId, reason));
+            }
+
+            foreach (StudioGraphEdge edge in graph.Edges)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(edge.Id) || edgeMultiplicity[edge.Id] != 1)
+                    AddIssue(edge, "Ambiguous or empty edge identity");
+                else if (string.IsNullOrWhiteSpace(edge.FromId) ||
+                         string.IsNullOrWhiteSpace(edge.ToId))
+                    AddIssue(edge, "Missing endpoint identity");
+                else if (nodeMultiplicity.GetValueOrDefault(edge.FromId) > 1 ||
+                         nodeMultiplicity.GetValueOrDefault(edge.ToId) > 1)
+                    AddIssue(edge, "Ambiguous endpoint: duplicate node identity");
+                else if (!byId.ContainsKey(edge.FromId) || !byId.ContainsKey(edge.ToId))
+                    AddIssue(edge, "Unresolved endpoint: not in published node set");
+                else
+                    valid.Add(edge);
+            }
+
+            StudioGraphEdge[] validEdges = valid.OrderBy(e => e.Id, StringComparer.Ordinal).ToArray();
+            Dictionary<string, List<StudioGraphEdge>> incident = new(StringComparer.Ordinal);
+            foreach (StudioGraphEdge edge in validEdges)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!incident.TryGetValue(edge.FromId, out var from))
+                    incident[edge.FromId] = from = new List<StudioGraphEdge>();
+                from.Add(edge);
+                if (edge.ToId != edge.FromId)
+                {
+                    if (!incident.TryGetValue(edge.ToId, out var to))
+                        incident[edge.ToId] = to = new List<StudioGraphEdge>();
+                    to.Add(edge);
+                }
+            }
+
+            return new Index(graph, nodes, byId, incident, validEdges,
+                issuePreview.OrderBy(x => x.EdgeId, StringComparer.Ordinal).ThenBy(x => x.Ordinal).ToArray(),
+                issueCount, cancellationToken);
+        }
+
+        public StudioGraphNode? Find(string? id) =>
+            id is not null && _byId.TryGetValue(id, out var node) ? node : null;
+
+        public StudioGraphNode? Search(string query)
+        {
+            if (string.IsNullOrWhiteSpace(query)) return null;
+            string text = query.Trim();
+            return _uniqueNodes.FirstOrDefault(n => string.Equals(n.Id, text, StringComparison.Ordinal)) ??
+                _uniqueNodes.FirstOrDefault(n => n.Id.Contains(text, StringComparison.OrdinalIgnoreCase) ||
+                    n.DisplayName.Contains(text, StringComparison.OrdinalIgnoreCase) ||
+                    n.Kind.ToString().Contains(text, StringComparison.OrdinalIgnoreCase));
+        }
+
+        public (int Incoming, int Outgoing) Fan(string? id)
+        {
+            if (id is null || !_incident.TryGetValue(id, out var edges)) return (0, 0);
+            return (edges.Count(e => e.ToId == id), edges.Count(e => e.FromId == id));
+        }
+
+        public static string Group(StudioGraphNode n, GroupBy groupBy) => groupBy switch
+        {
+            GroupBy.Kind => n.Kind.ToString(),
+            GroupBy.Module => string.IsNullOrWhiteSpace(n.ModuleId)
+                ? (n.Kind == StudioGraphNodeKind.Module ? n.Id : "(unscoped module)")
+                : n.ModuleId,
+            // There is no parent InstanceId in StudioGraphNode: do NOT infer one
+            // from a module/name match. Group real instances individually; others unknown.
+            GroupBy.Instance => n.Kind == StudioGraphNodeKind.Instance
+                ? n.Id : "(no published parent instance)",
+            _ => "(unscoped)"
+        };
+
+        public Slice Project(string? selectedId, string? query, GroupBy groupBy,
+            IReadOnlySet<string> collapsed, int depth, bool focus,
+            bool selectedEdgesOnly, string? groupFilter = null,
+            FocusDirection direction = FocusDirection.Both)
+        {
+            HashSet<string>? reachable = null;
+            bool focusTruncated = false;
+            if (focus)
+            {
+                reachable = new HashSet<string>(StringComparer.Ordinal);
+                if (selectedId is not null && _byId.ContainsKey(selectedId))
+                {
+                    Queue<(string Id, int Depth)> queue = new();
+                    queue.Enqueue((selectedId, 0));
+                    reachable.Add(selectedId);
+                    while (queue.Count > 0)
+                    {
+                        var (id, level) = queue.Dequeue();
+                        if (level >= Math.Clamp(depth, 0, 3) ||
+                            !_incident.TryGetValue(id, out var edges)) continue;
+                        foreach (StudioGraphEdge e in edges)
+                        {
+                            if (direction == FocusDirection.Incoming && e.ToId != id) continue;
+                            if (direction == FocusDirection.Outgoing && e.FromId != id) continue;
+                            string next = e.FromId == id ? e.ToId : e.FromId;
+                            if (reachable.Contains(next)) continue;
+                            if (reachable.Count >= MaxFocusVisits)
+                            {
+                                focusTruncated = true;
+                                break;
+                            }
+                            reachable.Add(next);
+                            queue.Enqueue((next, level + 1));
+                        }
+                        if (focusTruncated) break;
+                    }
+                }
+            }
+
+            IEnumerable<StudioGraphNode> filtered = _orderedNodes[groupBy];
+            if (reachable is not null) filtered = filtered.Where(n => reachable.Contains(n.Id));
+            if (!string.IsNullOrWhiteSpace(query))
+            {
+                string q = query.Trim();
+                filtered = filtered.Where(n => n.Id.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    n.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    n.Kind.ToString().Contains(q, StringComparison.OrdinalIgnoreCase));
+            }
+            if (groupFilter is not null)
+                filtered = filtered.Where(n => string.Equals(Group(n, groupBy), groupFilter, StringComparison.Ordinal));
+            filtered = filtered.Where(n => !collapsed.Contains(Group(n, groupBy)));
+            // Enumerate only MaxVisibleNodes + 1. Canvas controls never scale with the complete graph.
+            StudioGraphNode[] visible = filtered.Take(MaxVisibleNodes + 1).ToArray();
+            bool clippedNodes = visible.Length > MaxVisibleNodes;
+            if (clippedNodes) visible = visible[..MaxVisibleNodes];
+            PlacedNode[] placed = visible.Select((n, i) =>
+                new PlacedNode(n, Group(n, groupBy), 24 + (i % 4) * 214,
+                    24 + (i / 4) * 84)).ToArray();
+            Dictionary<string, PlacedNode> positions = placed.ToDictionary(n => n.Node.Id, StringComparer.Ordinal);
+            List<PlacedEdge> links = new();
+            int matchedEdges = 0;
+            // Bound the *drawn* connections, not the declared graph: no invented endpoints.
+            foreach (StudioGraphEdge edge in _validEdges)
+            {
+                if (!positions.TryGetValue(edge.FromId, out var from) ||
+                    !positions.TryGetValue(edge.ToId, out var to)) continue;
+                if (selectedEdgesOnly && (selectedId is null ||
+                    (edge.FromId != selectedId && edge.ToId != selectedId))) continue;
+                matchedEdges++;
+                if (links.Count < MaxVisibleEdges)
+                    links.Add(new PlacedEdge(edge, from, to));
+            }
+            return new Slice(placed, links, placed.Length + (clippedNodes ? 1 : 0),
+                matchedEdges, clippedNodes || matchedEdges > MaxVisibleEdges, focusTruncated);
+        }
+
+        // Count unique published incident edges. A self-loop must not be counted
+        // twice when deciding whether an inspector preview was truncated.
+        public int IncidentEdgeCount(string? id) =>
+            id is not null && _incident.TryGetValue(id, out var edges) ? edges.Count : 0;
+
+        public IReadOnlyList<StudioGraphEdge> SelectedEdges(string? id, int limit = 16) =>
+            id is not null && _incident.TryGetValue(id, out var edges)
+                ? edges.Take(Math.Clamp(limit, 0, 128)).ToArray()
+                : Array.Empty<StudioGraphEdge>();
+
+        // Complete navigable outline is indexed off-thread. Paging materializes
+        // at most 24 rows in the UI, including when there are >256 distinct groups.
+        public int GroupCount(GroupBy grouping) =>
+            _outlines.TryGetValue(grouping, out var rows) ? rows.Length : 0;
+
+        public IReadOnlyList<(string Group, int Count)> GroupOutline(GroupBy grouping,
+            int skip = 0, int take = 24) =>
+            _outlines.TryGetValue(grouping, out var rows)
+                ? rows.Skip(Math.Clamp(skip, 0, rows.Length))
+                    .Take(Math.Clamp(take, 0, 24)).ToArray()
+                : Array.Empty<(string Group, int Count)>();
+
+        public int UniqueNodeCount => _uniqueNodes.Length;
+    }
+}

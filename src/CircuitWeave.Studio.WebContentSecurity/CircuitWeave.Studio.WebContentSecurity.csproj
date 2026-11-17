@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>15.0</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Assets/index.html" />
+    <EmbeddedResource Include="Assets/viewer.js" />
+    <EmbeddedResource Include="Assets/viewer.css" />
+  </ItemGroup>
+</Project>

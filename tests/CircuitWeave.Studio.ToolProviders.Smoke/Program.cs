@@ -1,0 +1,2513 @@
+using System.Security.Cryptography;
+using System.Text;
+using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.ToolProviders;
+using CircuitWeave.Studio.ToolProviders.External;
+using CircuitWeave.Studio.WaveformViewers;
+
+if (args.Length == 3 && args[0] == "--pipe-fixture")
+{
+    await PipeLifecycleSmoke.RunChildAsync(args[1], args[2]);
+    return;
+}
+if (args.Length == 1 && args[0] == "--graphviz-runtime-smoke")
+{
+    await GraphvizRuntimeSmoke.RunAsync();
+    return;
+}
+if (args.Length == 2 && args[0] == "--inspect-iverilog-runtime")
+{
+    IverilogRuntimeSnapshot runtime = await IverilogRuntimeSnapshot.CaptureAsync(args[1]);
+    Console.WriteLine($"Icarus package support-tree: {runtime.FileSha256.Count} files · {runtime.IdentitySha256} · no executable launched.");
+    return;
+}
+if (args.Length == 1 && args[0] == "--iverilog-runtime-smoke")
+{
+    await IverilogRuntimeSmoke.RunAsync();
+    return;
+}
+if (args.Length == 1 && args[0] == "--example-profile-smoke")
+{
+    ExternalToolExampleSmoke.Run();
+    return;
+}
+
+int assertions = 0;
+void Check(bool value, string caseName)
+{
+    assertions++;
+    if (!value) throw new Exception("FAIL: " + caseName);
+    Console.WriteLine("PASS: " + caseName);
+}
+void Reject(Action action, string name)
+{
+    try { action(); }
+    catch (ArgumentException) { Check(true, name); return; }
+    catch (UnauthorizedAccessException) { Check(true, name); return; }
+    Check(false, name);
+}
+
+if (args.Length == 2 && args[0] == "--validate-profile")
+{
+    var loaded = await ExternalToolProfileReader.ReadAsync(args[1]);
+    foreach (ExternalToolProfileEntry pin in loaded.Tools)
+    {
+        DeclaredExecutableObservation executable = await DeclaredExecutableInspector.InspectPinnedAsync(
+            pin.ExecutablePath, pin.ExecutableSha256);
+        Check(executable.WindowsX64Pe,
+            $"configured {pin.Id} executable matches its SHA-256 pin and is native x64 PE");
+    }
+    Console.WriteLine("Pinned executable bytes: " + loaded.Tools.Count + " profile entries matched · no executable launched.");
+    var veribleTool = loaded.Tools.Single(x => x.Id == "verible");
+    var veribleFormatTool = loaded.Tools.Single(x => x.Id == "verible-format");
+    var veribleObservation = await DeclaredExecutableInspector.InspectPinnedAsync(
+        veribleTool.ExecutablePath, veribleTool.ExecutableSha256);
+    var veribleFormatObservation = await DeclaredExecutableInspector.InspectPinnedAsync(
+        veribleFormatTool.ExecutablePath, veribleFormatTool.ExecutableSha256);
+    Check(veribleObservation.WindowsX64Pe && veribleFormatObservation.WindowsX64Pe &&
+          Path.GetFileName(veribleTool.ExecutablePath).Equals("verible-verilog-lint.exe", StringComparison.OrdinalIgnoreCase) &&
+          Path.GetFileName(veribleFormatTool.ExecutablePath).Equals("verible-verilog-format.exe", StringComparison.OrdinalIgnoreCase) &&
+          string.Equals(Path.GetDirectoryName(veribleTool.ExecutablePath), Path.GetDirectoryName(veribleFormatTool.ExecutablePath), StringComparison.OrdinalIgnoreCase) &&
+          veribleTool.Version == veribleFormatTool.Version,
+        "configured Verible lint and formatter pins are current native x64 siblings with one version pin");
+    Console.WriteLine("Verible version pin: " + veribleTool.Version + " · formatter SHA-256: " +
+        veribleFormatObservation.Sha256 + " · no executable launched.");
+    var gtkTool = loaded.Tools.Single(x => x.Id == "gtkwave");
+    var gtkRuntime = loaded.GtkWaveRuntime ?? throw new InvalidDataException("GTKWave runtime profile missing.");
+    var captured = await GtkWaveRuntimeSnapshot.CaptureAsync(gtkTool.ExecutablePath, gtkRuntime.LibraryDirectory);
+    Check(captured.FileSha256.Count == gtkRuntime.FileSha256.Count &&
+          captured.FileSha256.All(x => gtkRuntime.FileSha256.TryGetValue(x.Key, out var pin) &&
+              string.Equals(pin, x.Value, StringComparison.OrdinalIgnoreCase)) &&
+          string.Equals(captured.IdentitySha256, gtkRuntime.IdentitySha256, StringComparison.OrdinalIgnoreCase),
+        "configured GTKWave EXE and runtime DLL pins match current local files");
+    var yosysTool = loaded.Tools.Single(x => x.Id == "oss-cad-suite");
+    var yosysRuntime = loaded.YosysRuntime ?? throw new InvalidDataException("Yosys runtime profile missing.");
+    var capturedYosys = await YosysWindowsInstallation.CaptureAsync(yosysTool.ExecutablePath, yosysRuntime.LibraryDirectory);
+    Check(capturedYosys.FileSha256.Count == yosysRuntime.FileSha256.Count &&
+          capturedYosys.FileSha256.All(x => yosysRuntime.FileSha256.TryGetValue(x.Key, out var pin) &&
+              string.Equals(pin, x.Value, StringComparison.OrdinalIgnoreCase)) &&
+          string.Equals(capturedYosys.IdentitySha256, yosysRuntime.IdentitySha256, StringComparison.OrdinalIgnoreCase),
+        "configured Yosys EXE and eight fixed dependency pins match current local files");
+    Check(yosysRuntime.ExpectedVersion == "0.70+368",
+        "configured Yosys expected version is loaded from the startup profile");
+    var circtTool = loaded.Tools.Single(x => x.Id == "circt");
+    var circtRuntime = loaded.CirctRuntime ?? throw new InvalidDataException("CIRCT runtime profile missing.");
+    var capturedCirct = await CirctRuntimeSnapshot.CaptureAsync(circtTool.ExecutablePath, circtRuntime.LibraryDirectory);
+    Check(capturedCirct.FileSha256.Count == circtRuntime.FileSha256.Count &&
+          capturedCirct.FileSha256.All(x => circtRuntime.FileSha256.TryGetValue(x.Key, out var pin) &&
+              string.Equals(pin, x.Value, StringComparison.OrdinalIgnoreCase)) &&
+          string.Equals(capturedCirct.IdentitySha256, circtRuntime.IdentitySha256, StringComparison.OrdinalIgnoreCase),
+        "configured CIRCT executable and direct DLL identity match current local files");
+    var firtoolTool = loaded.Tools.SingleOrDefault(x => x.Id == "circt-firtool");
+    if (firtoolTool is not null)
+    {
+        var firtoolRuntime = loaded.CirctFirtoolRuntime ??
+            throw new InvalidDataException("Separate CIRCT firtool runtime profile missing.");
+        var capturedFirtool = await CirctFirtoolRuntimeSnapshot.CaptureAsync(
+            firtoolTool.ExecutablePath, firtoolRuntime.LibraryDirectory);
+        Check(firtoolTool.Version == CirctFirtoolVersionProbe.ExpectedRelease &&
+              Path.GetFileName(firtoolTool.ExecutablePath).Equals("firtool.exe", StringComparison.OrdinalIgnoreCase) &&
+              capturedFirtool.FileSha256.Count == firtoolRuntime.FileSha256.Count &&
+              capturedFirtool.FileSha256.All(x => firtoolRuntime.FileSha256.TryGetValue(x.Key, out var pin) &&
+                  string.Equals(pin, x.Value, StringComparison.OrdinalIgnoreCase)) &&
+              string.Equals(capturedFirtool.IdentitySha256, firtoolRuntime.IdentitySha256, StringComparison.OrdinalIgnoreCase),
+            "configured firtool identity is separate, exact-version pinned and matches its direct DLL snapshot");
+        Console.WriteLine("CIRCT firtool runtime identity: " + capturedFirtool.IdentitySha256 + " · no executable launched.");
+        var firtoolHost = ExternalToolHostSession.Create(loaded,
+            Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
+        Check(firtoolHost.Registry.TryGet(CirctFirtoolVersionProbe.ProviderId, out var registeredFirtool) &&
+              registeredFirtool.VersionPin == CirctFirtoolVersionProbe.ExpectedRelease &&
+              registeredFirtool.Actions.Count == 1 &&
+              registeredFirtool.Actions["version"].ExactArguments.SequenceEqual(["--version"]),
+            "validated local profile registers only the separate fixed --version firtool action without launching it");
+    }
+    var iverilogTool = loaded.Tools.SingleOrDefault(x => x.Id == "iverilog");
+    if (iverilogTool is not null)
+    {
+        var iverilogRuntime = loaded.IverilogRuntime ??
+            throw new InvalidDataException("Icarus profile pin is missing its package support-tree map.");
+        var capturedIverilog = await IverilogRuntimeSnapshot.CaptureAsync(iverilogTool.ExecutablePath);
+        Check(iverilogTool.Version == "2026-11-10" &&
+              Path.GetFileName(iverilogTool.ExecutablePath).Equals("iverilog.exe", StringComparison.OrdinalIgnoreCase) &&
+              SafeToolPaths.Equal(iverilogRuntime.SuiteRoot,
+                  Directory.GetParent(Path.GetDirectoryName(iverilogTool.ExecutablePath)!)!.FullName) &&
+              capturedIverilog.FileSha256.Count == iverilogRuntime.FileSha256.Count &&
+              capturedIverilog.FileSha256.TryGetValue("bin/iverilog.exe", out string? iverilogExeSha256) &&
+              string.Equals(iverilogExeSha256, iverilogTool.ExecutableSha256, StringComparison.OrdinalIgnoreCase) &&
+              capturedIverilog.FileSha256.All(x => iverilogRuntime.FileSha256.TryGetValue(x.Key, out var pin) &&
+                  string.Equals(pin, x.Value, StringComparison.OrdinalIgnoreCase)) &&
+              string.Equals(capturedIverilog.IdentitySha256, iverilogRuntime.IdentitySha256, StringComparison.OrdinalIgnoreCase) &&
+              iverilogRuntime.ExpectedVersion == IverilogVersionProbe.CandidateVersion,
+            "configured Icarus package pin and support-tree map match current local files");
+        var iverilogHost = ExternalToolHostSession.Create(loaded,
+            Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
+        Check(iverilogHost.Registry.TryGet(IverilogVersionProbe.ProviderId, out var registeredIverilog) &&
+              registeredIverilog.Actions.Count == 1 &&
+              registeredIverilog.Actions["version"].ExactArguments.SequenceEqual(["-V"]),
+            "validated Icarus profile registers only fixed -V without launching it");
+        Console.WriteLine("Icarus support-tree identity: " + capturedIverilog.IdentitySha256 +
+            " · " + capturedIverilog.FileSha256.Count + " pinned files · no executable launched.");
+    }
+    var vvpTool = loaded.Tools.SingleOrDefault(x => x.Id == "vvp");
+    if (vvpTool is not null)
+    {
+        var vvpRuntime = loaded.VvpRuntime ??
+            throw new InvalidDataException("vvp profile pin is missing its runtime dependency map.");
+        var capturedVvp = await VvpRuntimeSnapshot.CaptureAsync(
+            vvpTool.ExecutablePath, vvpRuntime.LibraryDirectory);
+        Check(vvpTool.Version == "2026-11-10" &&
+              Path.GetFileName(vvpTool.ExecutablePath).Equals("vvp.exe", StringComparison.OrdinalIgnoreCase) &&
+              SafeToolPaths.Equal(vvpRuntime.BinDirectory, Path.GetDirectoryName(vvpTool.ExecutablePath)!) &&
+              capturedVvp.FileSha256.Count == vvpRuntime.FileSha256.Count &&
+              capturedVvp.FileSha256.TryGetValue("bin/vvp.exe", out string? vvpExeSha256) &&
+              string.Equals(vvpExeSha256, vvpTool.ExecutableSha256, StringComparison.OrdinalIgnoreCase) &&
+              capturedVvp.FileSha256.All(x => vvpRuntime.FileSha256.TryGetValue(x.Key, out var pin) &&
+                  string.Equals(pin, x.Value, StringComparison.OrdinalIgnoreCase)) &&
+              string.Equals(capturedVvp.IdentitySha256, vvpRuntime.IdentitySha256, StringComparison.OrdinalIgnoreCase) &&
+              vvpRuntime.ExpectedVersion == VvpVersionProbe.CandidateVersion,
+            "configured vvp pin and fixed runtime DLL map match current local files");
+        var configuredVvpHost = ExternalToolHostSession.Create(loaded,
+            Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
+        Check(configuredVvpHost.Registry.TryGet(VvpVersionProbe.ProviderId, out var registeredVvp) &&
+              registeredVvp.Actions.Count == 1 &&
+              registeredVvp.Actions["version"].ExactArguments.SequenceEqual(["-V"]),
+            "validated vvp profile registers only fixed -V without launching it");
+        Console.WriteLine("vvp runtime identity: " + capturedVvp.IdentitySha256 +
+            " · " + capturedVvp.FileSha256.Count + " pinned files · no executable launched.");
+    }
+    var verilatorTool = loaded.Tools.SingleOrDefault(x => x.Id == "verilator");
+    if (verilatorTool is not null)
+    {
+        var verilatorRuntime = loaded.VerilatorRuntime ??
+            throw new InvalidDataException("Verilator profile pin is missing its direct suite runtime map.");
+        var capturedVerilator = await VerilatorRuntimeSnapshot.CaptureAsync(verilatorTool.ExecutablePath);
+        Check(verilatorTool.Version == "2026-11-10" &&
+              Path.GetFileName(verilatorTool.ExecutablePath).Equals("verilator_bin.exe", StringComparison.OrdinalIgnoreCase) &&
+              SafeToolPaths.Equal(verilatorRuntime.BinDirectory, capturedVerilator.BinDirectory) &&
+              SafeToolPaths.Equal(verilatorRuntime.LibraryDirectory, capturedVerilator.LibraryDirectory) &&
+              capturedVerilator.FileSha256.Count == verilatorRuntime.FileSha256.Count &&
+              capturedVerilator.FileSha256.All(x => verilatorRuntime.FileSha256.TryGetValue(x.Key, out var pin) &&
+                  string.Equals(pin, x.Value, StringComparison.OrdinalIgnoreCase)) &&
+              string.Equals(capturedVerilator.IdentitySha256, verilatorRuntime.IdentitySha256, StringComparison.OrdinalIgnoreCase) &&
+              verilatorRuntime.ExpectedVersion == VerilatorVersionProbe.CandidateVersion,
+            "configured Verilator package pin and direct suite DLL map match current local files");
+        var verilatorHost = ExternalToolHostSession.Create(loaded,
+            Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
+        Check(verilatorHost.Registry.TryGet(VerilatorVersionProbe.ProviderId, out var registeredVerilator) &&
+              registeredVerilator.Actions.Count == 1 &&
+              registeredVerilator.Actions["version"].ExactArguments.SequenceEqual(["--version"]),
+            "validated Verilator profile registers only fixed --version without launching it");
+        var startup = await ExternalToolStartupSettingsLoader.LoadAsync(
+            Path.GetDirectoryName(loaded.InstallationReportPath), args[1]);
+        Check(!startup.NeedsSetup && startup.Problem is null,
+            "startup validates current profile/report and all configured runtime pins without launching tools");
+        Console.WriteLine("Verilator direct DLL identity: " + capturedVerilator.IdentitySha256 +
+            " · " + capturedVerilator.FileSha256.Count + " pinned files · no executable launched.");
+    }
+    Console.WriteLine("GTKWave version pin: " + gtkTool.Version + " · no executable launched.");
+    Console.WriteLine("CIRCT runtime identity: " + capturedCirct.IdentitySha256 + " · no executable launched.");
+    return;
+}
+if (args.Length == 2 && args[0] == "--probe-circt")
+{
+    var loaded = await ExternalToolProfileReader.ReadAsync(args[1]);
+    var session = ExternalToolHostSession.Create(loaded,
+        Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
+    CirctVersionProbeReceipt probe = await new CirctVersionProbe(session).RunAsync(userApproved: true);
+    Console.WriteLine(probe.Diagnostic);
+    Console.WriteLine(probe.CapturedOutput);
+    if (!probe.MatchesExpected) throw new InvalidDataException("CIRCT version probe did not match the profile pin.");
+    return;
+}
+if (args.Length == 2 && args[0] == "--probe-circt-firtool")
+{
+    // This opt-in CLI mode is a user action. It exposes only the fixed, bounded
+    // version inspection and reports the result as unqualified metadata.
+    var loaded = await ExternalToolProfileReader.ReadAsync(args[1]);
+    var session = ExternalToolHostSession.Create(loaded,
+        Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
+    CirctFirtoolVersionProbeReceipt probe = await new CirctFirtoolVersionProbe(session)
+        .RunAsync(userApproved: true);
+    Console.WriteLine(probe.Diagnostic);
+    Console.WriteLine("UNQUALIFIED · fixed firtool --version only; no source or project action.");
+    Console.WriteLine(probe.CapturedOutput);
+    if (!probe.MatchesExpected) throw new InvalidDataException("CIRCT firtool version probe did not match the profile pin.");
+    return;
+}
+if (args.Length == 2 && args[0] == "--probe-yosys")
+{
+    var loaded = await ExternalToolProfileReader.ReadAsync(args[1]);
+    var session = ExternalToolHostSession.Create(loaded,
+        Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
+    YosysVersionProbeReceipt probe = await new YosysVersionProbe(session).RunAsync(userApproved: true);
+    Console.WriteLine(probe.Diagnostic);
+    Console.WriteLine(probe.CapturedOutput);
+    if (!probe.MatchesExpected) throw new InvalidDataException("Yosys version probe did not match the profile pin.");
+    return;
+}
+if (args.Length == 2 && args[0] == "--probe-vvp")
+{
+    // Opt-in fixed version action only. This never compiles or runs a simulation.
+    var loaded = await ExternalToolProfileReader.ReadAsync(args[1]);
+    var session = ExternalToolHostSession.Create(loaded,
+        Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
+    VvpVersionProbeReceipt probe = await new VvpVersionProbe(session).RunAsync(userApproved: true);
+    Console.WriteLine(probe.Diagnostic);
+    Console.WriteLine("UNQUALIFIED · fixed vvp -V only; Icarus compilation/simulation not invoked.");
+    Console.WriteLine(probe.CapturedOutput);
+    if (!probe.MatchesExpected) throw new InvalidDataException("vvp version probe did not match the profile pin.");
+    return;
+}
+if (args.Length == 2 && args[0] == "--probe-slang-version")
+{
+    var loaded = await ExternalToolProfileReader.ReadAsync(args[1]);
+    var session = ExternalToolHostSession.Create(loaded,
+        Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
+    SlangVersionProbeReceipt probe = await new SlangVersionProbe(session).RunAsync(userApproved: true);
+    Console.WriteLine(probe.Diagnostic);
+    Console.WriteLine(probe.CapturedOutput);
+    if (!probe.MatchesExpected) throw new InvalidDataException("Slang version probe did not match the profile pin.");
+    return;
+}
+if (args.Length == 3 && args[0] == "--probe-verible")
+{
+    if (args[2] is not ("verible" or "verible-format"))
+        throw new ArgumentException("Choose exactly 'verible' or 'verible-format'.");
+    var loaded = await ExternalToolProfileReader.ReadAsync(args[1]);
+    var session = ExternalToolHostSession.Create(loaded,
+        Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
+    VeribleVersionProbeReceipt probe = await new VeribleVersionProbe(session)
+        .RunAsync(args[2], userApproved: true);
+    Console.WriteLine(probe.Diagnostic);
+    Console.WriteLine(probe.CapturedOutput);
+    if (!probe.MatchesExpected)
+        throw new InvalidDataException("Verible version did not match its profile pin.");
+    return;
+}
+if (args.Length == 2 && args[0] == "--run-verible-adapters")
+{
+    var loaded = await ExternalToolProfileReader.ReadAsync(args[1]);
+    var lintTool = loaded.Tools.Single(x => x.Id == "verible");
+    var formatTool = loaded.Tools.Single(x => x.Id == "verible-format");
+    var session = ExternalToolHostSession.Create(loaded,
+        Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
+    var sourceDirectory = Directory.CreateTempSubdirectory("cw-verible-host-smoke-");
+    var sourcePath = Path.Combine(sourceDirectory.FullName, "host-bridge-smoke.sv");
+    const string sourceText = "module host_bridge_smoke(input logic a, output logic y);assign y=~a;endmodule\n";
+    try
+    {
+        await File.WriteAllTextAsync(sourcePath, sourceText, new UTF8Encoding(false));
+        var lint = VeribleLint.CreateForHostSession(session);
+        var lintDenied = await lint.RunAsync(new VeriblePin(lintTool.ExecutablePath,
+            lintTool.Version, lintTool.ExecutableSha256), sourcePath, userApproved: false);
+        Check(lintDenied.Status == ToolRunStatus.Blocked,
+            "shared Verible lint adapter refuses without explicit approval");
+        var lintResult = await lint.RunAsync(new VeriblePin(lintTool.ExecutablePath,
+            lintTool.Version, lintTool.ExecutableSha256), sourcePath, userApproved: true);
+        Check(lintResult.Status == ToolRunStatus.CompletedUnqualified && lintResult.SourceSha256 is not null,
+            "pinned Verible lint completes on an immutable staged source via the shared bridge");
+
+        var formatter = VeribleFormat.CreateForHostSession(session);
+        var formatDenied = await formatter.RunAsync(new VeriblePin(formatTool.ExecutablePath,
+            formatTool.Version, formatTool.ExecutableSha256), sourcePath, userApproved: false);
+        Check(formatDenied.Status == ToolRunStatus.Blocked,
+            "shared Verible formatter refuses without explicit approval");
+        var formatResult = await formatter.RunAsync(new VeriblePin(formatTool.ExecutablePath,
+            formatTool.Version, formatTool.ExecutableSha256), sourcePath, userApproved: true);
+        Check(formatResult.Status == ToolRunStatus.CompletedUnqualified && formatResult.Preview is not null &&
+              formatResult.Preview.Contains("module host_bridge_smoke", StringComparison.Ordinal) &&
+              await File.ReadAllTextAsync(sourcePath) == sourceText,
+            "pinned Verible formatter returns a preview and leaves the selected source unchanged");
+        Console.WriteLine("Pinned Verible lint/formatter used their fixed AppContainer actions through the shared host registry/bridge; outputs remain UNQUALIFIED.");
+    }
+    finally
+    {
+        if (File.Exists(sourcePath)) File.Delete(sourcePath);
+        sourceDirectory.Delete();
+    }
+    return;
+}
+if (args.Length == 2 && args[0] == "--validate-circt-runtime")
+{
+    var loaded = await ExternalToolProfileReader.ReadAsync(args[1]);
+    var circtTool = loaded.Tools.Single(x => x.Id == "circt");
+    var circtRuntime = loaded.CirctRuntime ?? throw new InvalidDataException("CIRCT runtime profile missing.");
+    var captured = await CirctRuntimeSnapshot.CaptureAsync(circtTool.ExecutablePath, circtRuntime.LibraryDirectory);
+    Check(captured.FileSha256.Count == circtRuntime.FileSha256.Count &&
+          captured.FileSha256.All(x => circtRuntime.FileSha256.TryGetValue(x.Key, out var pin) &&
+              string.Equals(pin, x.Value, StringComparison.OrdinalIgnoreCase)) &&
+          string.Equals(captured.IdentitySha256, circtRuntime.IdentitySha256, StringComparison.OrdinalIgnoreCase),
+        "configured CIRCT executable and direct DLL identity match current local files");
+    Console.WriteLine("CIRCT identity: " + captured.IdentitySha256 + " · files: " + captured.FileSha256.Count + " · no executable launched.");
+    return;
+}
+if (args.Length == 1 && args[0] == "--validate-startup")
+{
+    string inspectionRoot = Path.Combine(Path.GetTempPath(), "cw-startup-inspection-" + Guid.NewGuid().ToString("N"));
+    string inspectionProfile = Path.Combine(inspectionRoot, "external-tools.local.json");
+    var missingFirstRun = await ExternalToolStartupSettingsLoader.LoadForInspectionAsync(
+        inspectionRoot, inspectionProfile);
+    Check(missingFirstRun.NeedsSetup && !missingFirstRun.CreatedProfile && missingFirstRun.Profile is null &&
+          missingFirstRun.Problem is not null && !Directory.Exists(inspectionRoot),
+        "passive startup validation reports an absent profile without recovery or scaffold creation");
+    var startup = await ExternalToolStartupSettingsLoader.LoadForInspectionAsync();
+    if (startup.Problem is not null || startup.DownloadReportProblem is not null || startup.NeedsSetup)
+        Console.WriteLine($"Startup diagnostics: setup={startup.NeedsSetup}; profileProblem={startup.Problem}; downloadProblem={startup.DownloadReportProblem}; report={startup.ReportPath}; download={startup.DownloadReportPath}");
+    Check(startup.Profile?.GtkWaveRuntime is not null && startup.Profile.YosysRuntime?.ExpectedVersion == "0.70+368" &&
+          startup.Profile.CirctRuntime is not null &&
+          startup.Profile.VerilatorRuntime is not null &&
+          startup.Profile.IverilogRuntime?.ExpectedVersion == IverilogVersionProbe.CandidateVersion &&
+          startup.Profile.VvpRuntime?.ExpectedVersion == VvpVersionProbe.CandidateVersion &&
+          startup.Profile.Tools.Any(x => x.Id == "gtkwave") &&
+          startup.Profile.Tools.Any(x => x.Id == "verilator") &&
+          startup.Profile.Tools.Any(x => x.Id == "iverilog") &&
+          startup.Profile.Tools.Any(x => x.Id == "vvp") &&
+          startup.Profile.ExecutionLimits?.Count == 10 &&
+          startup.Declarations.Count > 0 && startup.Problem is null && !startup.NeedsSetup &&
+          startup.DownloadReportPath.Length > 0 && startup.DownloadedArtifacts.Count > 0 &&
+          startup.DownloadReportState == ExternalDownloadReportState.Loaded,
+        "current startup discovery loads GTKWave/Yosys/CIRCT/Icarus/vvp/Verilator pins, install declarations and download metadata");
+    Console.WriteLine("Profile: " + startup.ProfilePath + " · declarations: " + startup.Declarations.Count +
+        " · downloaded artifact records: " + startup.DownloadedArtifacts.Count +
+        " · no recovery, profile creation or EDA executable launch.");
+    return;
+}
+
+await PipeLifecycleSmoke.RunAsync();
+assertions += await IverilogRuntimeSmoke.RunAsync();
+assertions += ExternalToolExampleSmoke.Run();
+using var fixture = new ToolFixture();
+var pythonRoot = Directory.CreateDirectory(Path.Combine(fixture.Root, "python-inventory"));
+var venvRoot = Directory.CreateDirectory(Path.Combine(fixture.Root, "venv-inventory"));
+await File.WriteAllTextAsync(Path.Combine(pythonRoot.FullName, "python.exe"), "base");
+await File.WriteAllTextAsync(Path.Combine(venvRoot.FullName, "pyvenv.cfg"), "venv");
+var scriptsDirectory = Directory.CreateDirectory(Path.Combine(venvRoot.FullName, "Scripts"));
+var pythonExecutable = Path.Combine(scriptsDirectory.FullName, "python.exe");
+await File.WriteAllTextAsync(pythonExecutable, "synthetic interpreter bytes; never executed");
+var metadataDirectory = Directory.CreateDirectory(Path.Combine(venvRoot.FullName, "Lib", "site-packages", "fusesoc-2.4.7.dist-info"));
+var metadataPath = Path.Combine(metadataDirectory.FullName, "METADATA");
+await File.WriteAllTextAsync(metadataPath, "Metadata-Version: 2.3\nName: fusesoc\nVersion: 2.4.7\n\nDescription\n");
+var edalizeMetadata = Path.Combine(Directory.CreateDirectory(Path.Combine(venvRoot.FullName,
+    "Lib", "site-packages", "edalize-0.6.8.dist-info")).FullName, "METADATA");
+await File.WriteAllTextAsync(edalizeMetadata, "Metadata-Version: 2.3\nName: edalize\nVersion: 0.6.8\n\n");
+var peakrdlMetadata = Path.Combine(Directory.CreateDirectory(Path.Combine(venvRoot.FullName,
+    "Lib", "site-packages", "peakrdl-1.5.0.dist-info")).FullName, "METADATA");
+await File.WriteAllTextAsync(peakrdlMetadata, "Metadata-Version: 2.3\nName: peakrdl\nVersion: 1.5.0\n\n");
+var pythonSnapshot = await PythonRuntimeSnapshot.CaptureAsync(pythonRoot.FullName, venvRoot.FullName);
+Check(pythonSnapshot.FileSha256.Count == 6 && pythonSnapshot.IdentitySha256.Length == 64,
+    "Python inventory captures both explicitly selected trees");
+var packages = await PythonPackageInventory.ReadAsync(pythonSnapshot);
+Check(packages.Count == 3 && packages.Any(x => x.Name == "fusesoc" && x.Version == "2.4.7") &&
+      packages.Any(x => x.Name == "edalize" && x.Version == "0.6.8") && packages.Any(x => x.Name == "peakrdl" && x.Version == "1.5.0"),
+    "package metadata read without Python execution");
+var declaration = new InstalledToolDeclaration("python-eda", "venv", "installed-dev-only", "Python 3.15.2",
+    venvRoot.FullName, pythonExecutable, "fusesoc==2.4.7, edalize==0.6.8, peakrdl==1.5.0",
+    ExecutableSha256: pythonSnapshot.FileSha256["venv/Scripts/python.exe"]);
+var packageReview = await PythonEdaPackageInspector.InspectAsync(declaration, pythonSnapshot);
+Check(packageReview.State == PythonEdaPackageSetState.DeclaredPackagesMatchObserved && packageReview.Requirements.Count == 3 &&
+      packageReview.Requirements.All(x => x.Matches) && !packageReview.GrantsLaunchCapability,
+    "Python EDA declared direct package pins match the captured dev-only venv without granting launch");
+var venvOnlySnapshot = await PythonRuntimeSnapshot.CaptureVenvAsync(venvRoot.FullName);
+var venvOnlyReview = await PythonEdaPackageInspector.InspectAsync(declaration, venvOnlySnapshot);
+await venvOnlySnapshot.RequireCurrentAsync();
+Check(venvOnlyReview.State == PythonEdaPackageSetState.DeclaredPackagesMatchObserved && venvOnlyReview.Requirements.Count == 3 &&
+      venvOnlySnapshot.BaseDirectory is null,
+    "self-contained development venv can be inventoried without a fabricated separate Python root");
+var absentPackage = await PythonEdaPackageInspector.InspectAsync(declaration with
+    { Requirements = declaration.Requirements + ", absent-package==1.0" }, pythonSnapshot);
+Check(absentPackage.State == PythonEdaPackageSetState.DeclaredPackagesMissing &&
+      absentPackage.Requirements.Count(x => x.ObservedVersion is null) == 1 && !absentPackage.GrantsLaunchCapability,
+    "Python EDA missing direct package is reported without launch capability");
+var versionMismatch = await PythonEdaPackageInspector.InspectAsync(declaration with
+    { Requirements = declaration.Requirements.Replace("fusesoc==2.4.7", "fusesoc==2.4", StringComparison.Ordinal) }, pythonSnapshot);
+Check(versionMismatch.State == PythonEdaPackageSetState.DeclaredPackageVersionMismatch &&
+      versionMismatch.Requirements.Single(x => x.Name == "fusesoc").ObservedVersion == "2.4.7" &&
+      !versionMismatch.GrantsLaunchCapability,
+    "Python EDA wrong direct package version is reported as a mismatch");
+var wrongPythonHash = await PythonEdaPackageInspector.InspectAsync(declaration with
+    { ExecutableSha256 = new string('0', 64) }, pythonSnapshot);
+Check(wrongPythonHash.State == PythonEdaPackageSetState.DeclarationMismatch,
+    "Python EDA declaration executable hash mismatch is not treated as current");
+if (OperatingSystem.IsWindows())
+{
+    var caseVariantPath = await PythonEdaPackageInspector.InspectAsync(declaration with
+        { DeclaredExecutable = declaration.DeclaredExecutable.Replace("Scripts", "sCRIPTS", StringComparison.Ordinal) }, pythonSnapshot);
+    Check(caseVariantPath.State == PythonEdaPackageSetState.DeclaredPackagesMatchObserved,
+        "Windows Python EDA declaration paths compare using Windows path case rules");
+}
+var renamedDeclaration = await PythonEdaPackageInspector.InspectAsync(declaration with { Id = "other-tool" }, pythonSnapshot);
+Check(renamedDeclaration.State == PythonEdaPackageSetState.NotDeveloperOnly,
+    "non-python-eda declaration cannot claim the Python EDA package set");
+var unpinnedDeclaration = await PythonEdaPackageInspector.InspectAsync(declaration with
+    { Requirements = "fusesoc>=2.4.7" }, pythonSnapshot);
+Check(unpinnedDeclaration.State == PythonEdaPackageSetState.DeclarationMismatch,
+    "Python EDA range requirement is not misreported as an exact version match");
+using (var cancelledPackageInspection = new CancellationTokenSource())
+{
+    cancelledPackageInspection.Cancel();
+    try
+    {
+        await PythonEdaPackageInspector.InspectAsync(declaration, pythonSnapshot, cancelledPackageInspection.Token);
+        Check(false, "Python EDA package inspection honors cancellation");
+    }
+    catch (OperationCanceledException) { Check(true, "Python EDA package inspection honors cancellation"); }
+}
+await File.WriteAllTextAsync(metadataPath, "Name: changed\nVersion: 2.4\n\n");
+try { await PythonPackageInventory.ReadAsync(pythonSnapshot); Check(false, "stale package metadata rejected"); }
+catch (InvalidDataException) { Check(true, "stale package metadata rejected"); }
+try { await PythonEdaPackageInspector.InspectAsync(declaration, pythonSnapshot); Check(false, "stale dev venv package status rejected"); }
+catch (InvalidDataException) { Check(true, "stale dev venv package status rejected"); }
+await File.WriteAllTextAsync(metadataPath, "Metadata-Version: 2.3\nName: fusesoc\nVersion: 2.4.7\n\nDescription\n");
+using (var cancelledPackages = new CancellationTokenSource())
+{
+    cancelledPackages.Cancel();
+    try { await PythonPackageInventory.ReadAsync(pythonSnapshot, cancelledPackages.Token); Check(false, "package metadata cancellation"); }
+    catch (OperationCanceledException) { Check(true, "package metadata cancellation"); }
+}
+await pythonSnapshot.RequireCurrentAsync();
+var matchingPython = await pythonSnapshot.CompareCurrentAsync();
+Check(matchingPython.Added == 0 && matchingPython.Removed == 0 && matchingPython.Changed == 0,
+    "unchanged Python inventory has no differences");
+await File.WriteAllTextAsync(Path.Combine(venvRoot.FullName, "extra.py"), "changed");
+try { await pythonSnapshot.RequireCurrentAsync(); Check(false, "added Python file rejected"); }
+catch (InvalidDataException) { Check(true, "added Python file rejected"); }
+File.Delete(Path.Combine(pythonRoot.FullName, "python.exe"));
+await File.WriteAllTextAsync(Path.Combine(venvRoot.FullName, "pyvenv.cfg"), "different");
+var pythonDiff = await pythonSnapshot.CompareCurrentAsync();
+Check(pythonDiff.Added == 1 && pythonDiff.Removed == 1 && pythonDiff.Changed == 1 &&
+      pythonDiff.Examples.Any(x => x.Path == "venv/extra.py" && x.Change == "added") &&
+      pythonDiff.Examples.Any(x => x.Path == "python/python.exe" && x.Change == "removed") &&
+      pythonDiff.Examples.Any(x => x.Path == "venv/pyvenv.cfg" && x.Change == "changed"),
+    "Python inventory comparison reports added, removed and modified files");
+try { await PythonRuntimeSnapshot.CaptureAsync(pythonRoot.FullName, pythonRoot.FullName); Check(false, "overlapping Python roots rejected"); }
+catch (ArgumentException) { Check(true, "overlapping Python roots rejected"); }
+using (var cancelInventory = new CancellationTokenSource())
+{
+    cancelInventory.Cancel();
+    try { await PythonRuntimeSnapshot.CaptureAsync(pythonRoot.FullName, venvRoot.FullName, cancelInventory.Token); Check(false, "Python inventory cancellation"); }
+    catch (OperationCanceledException) { Check(true, "Python inventory cancellation"); }
+}
+var argv = new[] { "-Tsvg", "literal file with spaces", "quote\"inside", ";$(touch nope)", "", @"C:\with\slashes" };
+var action = new ApprovedToolAction("render", "studio.tools.execute", argv,
+    TimeSpan.FromSeconds(1), maximumOutputBytesPerStream: 12);
+var provider = fixture.Provider(action);
+var registry = new ApprovedToolRegistry([provider]);
+var mock = new StubRunner((_, _) => Task.FromResult(new ToolProcessResult(0,
+    Encoding.UTF8.GetBytes("hello"), [], false)));
+var bridge = new ApprovedToolBridge(registry, mock);
+var req = fixture.Request(argv);
+
+var noPermission = await bridge.Executor.RunAsync(req);
+Check(noPermission.ExitCode == -1 && noPermission.DiagnosticSummary.StartsWith("Blocked") && mock.Count == 0,
+    "no approval: IStudioToolExecutor fails closed");
+bridge.ApprovalGate.ApproveOnce(req, "render", "studio.tools.execute");
+var pass = await bridge.Executor.RunDetailedAsync(req);
+Check(pass.Status == ToolRunStatus.CompletedUnqualified && pass.ExitCode == 0 &&
+    pass.Diagnostic.Contains("hardware verification NOT RUN") && mock.Count == 1,
+    "approved invocation remains UNQUALIFIED / NOT RUN");
+Check(pass.ExecutableSha256 == fixture.FileSha && pass.ArtifactSha256 == HexSha("hello") &&
+    pass.CapturedStdoutSha256 == pass.ArtifactSha256 && pass.InvocationSha256?.Length == 64,
+    "SHA-256 pins, deterministic byte integrity and receipt identity");
+Check(mock.Last?.ExecutablePath == fixture.Executable &&
+    mock.Last.Arguments.SequenceEqual(argv) &&
+    mock.Last.Environment.Count == 1 && mock.Last.Environment["LANG"] == "C" &&
+    !mock.Last.Environment.ContainsKey("PATH"),
+    "native argv array preserves Windows/Unix quoting and does not inherit PATH");
+var stdinAction = new ApprovedToolAction("stdin", "studio.tools.execute", ["-Tsvg"],
+    TimeSpan.FromSeconds(1), maximumOutputBytesPerStream: 12, maximumInputBytes: 32);
+var stdinProvider = fixture.Provider(stdinAction);
+var stdinBridge = new ApprovedToolBridge(new ApprovedToolRegistry([stdinProvider]), mock);
+byte[] dotInput = Encoding.UTF8.GetBytes("digraph { a -> b }\n");
+var stdinRequest = fixture.Request(stdinAction.ExactArguments) with { StandardInput = dotInput };
+Reject(() => stdinBridge.ApprovalGate.ApproveOnce(stdinRequest with
+    { StandardInput = new byte[33] }, "stdin", "studio.tools.execute"),
+    "oversized standard input cannot receive approval");
+stdinBridge.ApprovalGate.ApproveOnce(stdinRequest, "stdin", "studio.tools.execute");
+var stdinReceipt = await stdinBridge.Executor.RunDetailedAsync(stdinRequest);
+Check(stdinReceipt.Status == ToolRunStatus.CompletedUnqualified &&
+    mock.Last?.StandardInput?.SequenceEqual(dotInput) == true,
+    "approved bounded standard input reaches process runner");
+var changedInput = stdinRequest with { StandardInput = Encoding.UTF8.GetBytes("different") };
+Check((await stdinBridge.Executor.RunDetailedAsync(changedInput)).Status == ToolRunStatus.Blocked,
+    "approval is bound to exact standard input bytes");
+Check((await stdinBridge.Executor.RunDetailedAsync(stdinRequest)).Status == ToolRunStatus.Blocked,
+    "standard input approval is one use");
+string[] mutableArguments = ["-Tsvg"];
+byte[] mutableInput = Encoding.UTF8.GetBytes("original");
+var mutableRequest = fixture.Request(mutableArguments) with { StandardInput = mutableInput };
+var privateRequest = ToolInvocationDigest.Snapshot(mutableRequest);
+stdinBridge.ApprovalGate.ApproveOnce(mutableRequest, "stdin", "studio.tools.execute");
+mutableArguments[0] = "-Tpng";
+mutableInput[0] = (byte)'X';
+Check(privateRequest.Arguments.SequenceEqual(["-Tsvg"]) &&
+      Encoding.UTF8.GetString(privateRequest.StandardInput!) == "original",
+    "request snapshot owns argv and standard input bytes");
+Check((await stdinBridge.Executor.RunDetailedAsync(mutableRequest)).Status == ToolRunStatus.Blocked,
+    "mutating argv and input after approval cannot authorize changed invocation");
+stdinBridge.Executor.RevokePendingApproval(privateRequest);
+Check((await bridge.Executor.RunDetailedAsync(req)).Status == ToolRunStatus.Blocked && mock.Count == 2,
+    "approval can only be consumed once");
+bridge.ApprovalGate.ApproveOnce(req, "render", "studio.tools.execute");
+var repeat = await bridge.Executor.RunDetailedAsync(req);
+Check(repeat.InvocationSha256 == pass.InvocationSha256 && repeat.ArtifactSha256 == pass.ArtifactSha256,
+    "same pinned invocation has deterministic digests");
+
+// Approvals expire, cannot launch after expiry and must be renewable without a dummy RunAsync.
+var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
+var expiringBridge = new ApprovedToolBridge(registry, mock, clock);
+expiringBridge.ApprovalGate.ApproveOnce(req, "render", "studio.tools.execute");
+clock.Advance(TimeSpan.FromSeconds(61));
+expiringBridge.ApprovalGate.ApproveOnce(req, "render", "studio.tools.execute");
+Check((await expiringBridge.Executor.RunDetailedAsync(req)).Status == ToolRunStatus.CompletedUnqualified,
+    "expired permission can be renewed by a fresh explicit approval");
+expiringBridge.ApprovalGate.ApproveOnce(req, "render", "studio.tools.execute");
+clock.Advance(TimeSpan.FromSeconds(61));
+var previousRuns = mock.Count;
+Check((await expiringBridge.Executor.RunDetailedAsync(req)).Status == ToolRunStatus.Blocked &&
+    mock.Count == previousRuns, "expired permission cannot execute");
+
+Reject(() => bridge.ApprovalGate.ApproveOnce(req, null!, "studio.tools.execute"),
+    "null action cannot grant execution");
+Reject(() => bridge.ApprovalGate.ApproveOnce(req with { ToolId = null! },
+    "render", "studio.tools.execute"), "null tool ID cannot grant execution");
+Reject(() => bridge.ApprovalGate.ApproveOnce(req, "render", "wrong.permission"),
+    "permission mismatch denied");
+Reject(() => bridge.ApprovalGate.ApproveOnce(req with { Arguments = [.. argv, "--extra"] },
+    "render", "studio.tools.execute"), "extra argv refused");
+Reject(() => bridge.ApprovalGate.ApproveOnce(req with { Timeout = TimeSpan.FromSeconds(2) },
+    "render", "studio.tools.execute"), "timeout escalation refused");
+Reject(() => bridge.ApprovalGate.ApproveOnce(req with { Workspace = Path.GetTempPath() },
+    "render", "studio.tools.execute"), "unapproved workspace outside trusted root refused");
+Reject(() => bridge.ApprovalGate.ApproveOnce(req, "not-an-action", "studio.tools.execute"),
+    "unregistered action refused");
+Check((await bridge.Executor.RunDetailedAsync(req with { ToolId = "from-project-metadata" })).Status ==
+    ToolRunStatus.Blocked, "unknown project-supplied provider cannot auto-start");
+
+var gtkTokenAction = new ApprovedToolAction("open", "waveform-open", ["--open-token", "{token}"],
+    TimeSpan.FromSeconds(5), argumentPolicy: ApprovedToolArgumentPolicy.GtkWavePreviewToken);
+var gtkTokenProvider = new ApprovedToolProvider("gtkwave", "4.0.0", fixture.FileSha,
+    fixture.InstallRoot, fixture.Executable, fixture.WorkRoot, [gtkTokenAction]);
+var gtkTokenRunner = new FixedOutputToolRunner("started");
+var gtkTokenBridge = new ApprovedToolBridge(new ApprovedToolRegistry([gtkTokenProvider]), gtkTokenRunner);
+string gtkToken = new string('A', 64);
+var gtkTokenRequest = new StudioToolRequest("gtkwave", ["--open-token", gtkToken],
+    fixture.WorkRoot, TimeSpan.FromSeconds(5));
+gtkTokenBridge.ApprovalGate.ApproveOnce(gtkTokenRequest, "open", "waveform-open");
+var gtkTokenReceipt = await gtkTokenBridge.Executor.RunDetailedAsync(gtkTokenRequest);
+Check(gtkTokenReceipt.Status == ToolRunStatus.CompletedUnqualified &&
+      gtkTokenRunner.LastArguments.SequenceEqual(["--open-token", gtkToken]),
+    "GTKWave closed token policy binds the opaque argv to one-use approval and invocation");
+int afterGtkTokenRun = gtkTokenRunner.Count;
+Check((await gtkTokenBridge.Executor.RunDetailedAsync(gtkTokenRequest with
+      { Arguments = ["--open-token", new string('B', 64)] })).Status == ToolRunStatus.Blocked &&
+      (await gtkTokenBridge.Executor.RunDetailedAsync(gtkTokenRequest)).Status == ToolRunStatus.Blocked &&
+      gtkTokenRunner.Count == afterGtkTokenRun,
+    "GTKWave preview token approval cannot be changed or replayed");
+Reject(() => gtkTokenBridge.ApprovalGate.ApproveOnce(gtkTokenRequest with
+    { Arguments = ["--open-token", Path.Combine(fixture.WorkRoot, "wave.vcd")] }, "open", "waveform-open"),
+    "GTKWave preview argument policy rejects paths");
+Reject(() => new ApprovedToolProvider("not-gtkwave", "4.0.0", fixture.FileSha,
+    fixture.InstallRoot, fixture.Executable, fixture.WorkRoot, [gtkTokenAction]),
+    "GTKWave token argument policy cannot be assigned to another provider");
+
+var evilPath = Path.Combine(fixture.Root, "malicious-path");
+Directory.CreateDirectory(evilPath);
+var oldPath = Environment.GetEnvironmentVariable("PATH");
+try
+{
+    Environment.SetEnvironmentVariable("PATH", evilPath);
+    bridge.ApprovalGate.ApproveOnce(req, "render", "studio.tools.execute");
+    await bridge.Executor.RunDetailedAsync(req);
+    Check(mock.Last?.ExecutablePath == fixture.Executable && !mock.Last.Environment.ContainsKey("PATH"),
+        "manipulated PATH cannot alter executable selection");
+}
+finally { Environment.SetEnvironmentVariable("PATH", oldPath); }
+
+Reject(() => new ApprovedToolProvider("bad\n", "1.0", fixture.FileSha, fixture.InstallRoot,
+    fixture.Executable, fixture.WorkRoot, [action]), "provider ID with trailing newline is rejected");
+Reject(() => new ApprovedToolProvider("bad", "1.0\n", fixture.FileSha, fixture.InstallRoot,
+    fixture.Executable, fixture.WorkRoot, [action]), "version with trailing newline is rejected");
+Reject(() => new ApprovedToolRegistry([(ApprovedToolProvider)null!]), "null provider rejected");
+Reject(() => new ApprovedToolProvider("bad", "1.0", fixture.FileSha,
+    fixture.InstallRoot, fixture.Executable, fixture.WorkRoot, [(ApprovedToolAction)null!]),
+    "null action rejected");
+Reject(() => new ApprovedToolProvider("bad", "1.0", "", fixture.InstallRoot,
+    fixture.Executable, fixture.WorkRoot, [action]), "missing SHA pin rejected");
+Reject(() => new ApprovedToolProvider("bad", "", fixture.FileSha, fixture.InstallRoot,
+    fixture.Executable, fixture.WorkRoot, [action]), "missing version pin rejected");
+Reject(() => new ApprovedToolProvider("bad", "1.0", fixture.FileSha, fixture.InstallRoot,
+    "relative-tool.exe", fixture.WorkRoot, [action]), "relative executable rejected");
+Reject(() => new ApprovedToolProvider("bad", "1.0", fixture.FileSha, fixture.InstallRoot,
+    Path.Combine(fixture.WorkRoot, "outside.exe"), fixture.WorkRoot, [action]),
+    "executable outside install root rejected");
+Reject(() => new ApprovedToolProvider("bad", "1.0", fixture.FileSha, fixture.InstallRoot,
+    Path.Combine(fixture.InstallRoot, "bad.cmd"), fixture.WorkRoot, [action]),
+    "shell/PowerShell/batch executable refused");
+if (OperatingSystem.IsWindows())
+{
+    Reject(() => new ApprovedToolProvider("bad", "1.0", fixture.FileSha, fixture.InstallRoot,
+        fixture.Executable + ":hidden.exe", fixture.WorkRoot, [action]),
+        "Windows alternate data stream executable refused before launch");
+    Reject(() => new ApprovedToolProvider("bad", "1.0", fixture.FileSha, fixture.InstallRoot,
+        fixture.Executable, fixture.WorkRoot + ":hidden", [action]),
+        "Windows alternate data stream working root refused");
+}
+Reject(() => fixture.Provider(action, new Dictionary<string, string> { ["PATH"] = evilPath }),
+    "PATH environment override denied");
+Reject(() => fixture.Provider(action, new Dictionary<string, string> { ["LD_PRELOAD"] = "evil.so" }),
+    "dynamic loader injection denied");
+
+var badPin = new ApprovedToolProvider("fake", "1.2.3", new string('0', 64),
+    fixture.InstallRoot, fixture.Executable, fixture.WorkRoot, [action]);
+var badBridge = new ApprovedToolBridge(new ApprovedToolRegistry([badPin]), mock);
+badBridge.ApprovalGate.ApproveOnce(req, "render", "studio.tools.execute");
+int beforeBad = mock.Count;
+Check((await badBridge.Executor.RunDetailedAsync(req)).Status == ToolRunStatus.Blocked && mock.Count == beforeBad,
+    "mismatched SHA blocks process before runner");
+
+var outputAction = new ApprovedToolAction("emit", "studio.tools.execute", ["output.bin"],
+    TimeSpan.FromSeconds(1), outputFileName: "output.bin", maximumArtifactBytes: 16);
+var artifactBridge = new ApprovedToolBridge(new ApprovedToolRegistry([fixture.Provider(outputAction)]),
+    new StubRunner((spec, _) =>
+    {
+        File.WriteAllBytes(Path.Combine(spec.WorkingDirectory, "output.bin"), [1, 2, 3, 4]);
+        return Task.FromResult(new ToolProcessResult(0, [], [], false));
+    }));
+var outputReq = fixture.Request(["output.bin"]);
+artifactBridge.ApprovalGate.ApproveOnce(outputReq, "emit", "studio.tools.execute");
+var outputReceipt = await artifactBridge.Executor.RunDetailedAsync(outputReq);
+Check(outputReceipt.Status == ToolRunStatus.CompletedUnqualified &&
+    outputReceipt.ArtifactSha256 == Convert.ToHexString(SHA256.HashData([1, 2, 3, 4])),
+    "fixed output artifact hashed after successful run");
+artifactBridge.ApprovalGate.ApproveOnce(outputReq, "emit", "studio.tools.execute");
+Check((await artifactBridge.Executor.RunDetailedAsync(outputReq)).Status == ToolRunStatus.Blocked,
+    "stale output path cannot be mistaken for current command output");
+
+// A dangling symlink at the destination must block *before* a provider starts.
+var danglingAction = new ApprovedToolAction("dangling", "studio.tools.execute", ["dangling.bin"],
+    TimeSpan.FromSeconds(1), outputFileName: "dangling.bin");
+var danglingPath = Path.Combine(fixture.WorkRoot, "dangling.bin");
+try
+{
+    File.CreateSymbolicLink(danglingPath, Path.Combine(fixture.Root, "missing-target.bin"));
+    var danglingBridge = new ApprovedToolBridge(
+        new ApprovedToolRegistry([fixture.Provider(danglingAction)]), mock);
+    var danglingRequest = fixture.Request(["dangling.bin"]);
+    danglingBridge.ApprovalGate.ApproveOnce(danglingRequest, "dangling", "studio.tools.execute");
+    var previous = mock.Count;
+    Check((await danglingBridge.Executor.RunDetailedAsync(danglingRequest)).Status == ToolRunStatus.Blocked &&
+        mock.Count == previous, "dangling output symlink is rejected before process launch");
+}
+catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+{
+    Console.WriteLine("SKIP: platform disallows creating a dangling symbolic link");
+}
+
+var growingAction = new ApprovedToolAction("grow", "studio.tools.execute", ["growing.bin"],
+    TimeSpan.FromSeconds(1), outputFileName: "growing.bin", maximumArtifactBytes: 16);
+var growingRunner = new StubRunner(async (spec, ct) =>
+{
+    File.WriteAllBytes(Path.Combine(spec.WorkingDirectory, "growing.bin"), new byte[17]);
+    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+    return new ToolProcessResult(0, [], [], false);
+});
+var growingBridge = new ApprovedToolBridge(new ApprovedToolRegistry([fixture.Provider(growingAction)]),
+    growingRunner);
+var growingRequest = fixture.Request(["growing.bin"]);
+growingBridge.ApprovalGate.ApproveOnce(growingRequest, "grow", "studio.tools.execute");
+var growingReceipt = await growingBridge.Executor.RunDetailedAsync(growingRequest);
+Check(growingReceipt.Status == ToolRunStatus.OutputLimitExceeded &&
+    growingReceipt.ArtifactSha256 is null && growingRunner.SawCancellation,
+    "output artifact size watchdog cancels a still-running provider");
+File.Delete(Path.Combine(fixture.WorkRoot, "growing.bin"));
+
+var truncatedRunner = new StubRunner((_, _) => Task.FromResult(new ToolProcessResult(0,
+    Encoding.UTF8.GetBytes(new string('x', 30)), [], false)));
+var truncatedBridge = new ApprovedToolBridge(registry, truncatedRunner);
+truncatedBridge.ApprovalGate.ApproveOnce(req, "render", "studio.tools.execute");
+var truncated = await truncatedBridge.Executor.RunDetailedAsync(req);
+Check(truncated.Status == ToolRunStatus.OutputLimitExceeded && truncated.OutputTruncated &&
+    truncated.ArtifactSha256 is null && truncated.ExitCode == -1,
+    "over-limit stdout is not qualified as a complete digest");
+
+var exitedBridge = new ApprovedToolBridge(registry,
+    new StubRunner((_, _) => Task.FromResult(new ToolProcessResult(9, [], Encoding.UTF8.GetBytes("parse error"), false))));
+exitedBridge.ApprovalGate.ApproveOnce(req, "render", "studio.tools.execute");
+var failedReceipt = await exitedBridge.Executor.RunDetailedAsync(req);
+Check(failedReceipt.Status == ToolRunStatus.ProcessFailed && failedReceipt.CapturedStderr == "parse error" &&
+    failedReceipt.ArtifactSha256 is null, "nonzero exit retains bounded stderr without qualifying an artifact");
+
+var timeoutRunner = new StubRunner(async (_, ct) =>
+{
+    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+    return new ToolProcessResult(0, [], [], false);
+});
+var timeoutBridge = new ApprovedToolBridge(registry, timeoutRunner);
+var shortReq = req with { Timeout = TimeSpan.FromMilliseconds(30) };
+timeoutBridge.ApprovalGate.ApproveOnce(shortReq, "render", "studio.tools.execute");
+Check((await timeoutBridge.Executor.RunDetailedAsync(shortReq)).Status == ToolRunStatus.TimedOut &&
+    timeoutRunner.SawCancellation, "bounded execution timeout propagates to process runner");
+
+var configuredLimitRunner = new StubRunner(async (_, ct) =>
+{
+    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+    return new ToolProcessResult(0, [], [], false);
+});
+var configuredLimits = new Dictionary<string, ApprovedToolExecutionLimits>(StringComparer.Ordinal)
+{
+    ["fake"] = new(30, 4, 1, 8)
+};
+var configuredLimitBridge = new ApprovedToolBridge(registry, configuredLimitRunner, executionLimits: configuredLimits);
+var configuredReq = req with { Timeout = TimeSpan.FromSeconds(1) };
+configuredLimitBridge.ApprovalGate.ApproveOnce(configuredReq, "render", "studio.tools.execute");
+Check((await configuredLimitBridge.Executor.RunDetailedAsync(configuredReq)).Status == ToolRunStatus.TimedOut &&
+      configuredLimitRunner.SawCancellation && configuredLimitRunner.Last?.MaximumOutputBytesPerStream == 4 &&
+      configuredLimitRunner.Last?.MaximumInputBytes == 1,
+    "machine-local limits tighten deadline, output and input caps in the shared bridge");
+var formatProvider = new ApprovedToolProvider("verible-format", "1.2.3", fixture.FileSha,
+    fixture.InstallRoot, fixture.Executable, fixture.WorkRoot, [action]);
+var formatRunner = new StubRunner((_, _) => Task.FromResult(new ToolProcessResult(0,
+    Encoding.UTF8.GetBytes("123456"), [], false)));
+var formatLimits = new Dictionary<string, ApprovedToolExecutionLimits>(StringComparer.Ordinal)
+{ ["verible"] = new(100, 4, 1, 8) };
+var formatBridge = new ApprovedToolBridge(new ApprovedToolRegistry([formatProvider]), formatRunner,
+    executionLimits: formatLimits);
+var formatRequest = configuredReq with { ToolId = "verible-format" };
+formatBridge.ApprovalGate.ApproveOnce(formatRequest, "render", "studio.tools.execute");
+Check((await formatBridge.Executor.RunDetailedAsync(formatRequest)).Status == ToolRunStatus.OutputLimitExceeded &&
+      formatRunner.Last?.MaximumOutputBytesPerStream == 4,
+    "Verible formatter internal provider ID inherits the shared verible profile cap");
+Reject(() => new ApprovedToolBridge(registry, executionLimits: new Dictionary<string, ApprovedToolExecutionLimits>
+    { ["fake"] = new(300_001, 4, 1, 8) }), "machine-local limit above host hard ceiling rejected");
+
+var uncooperativeRunner = new StubRunner(async (_, _) =>
+{
+    await Task.Delay(90); // Deliberately ignores the cancellation token and returns a fake success.
+    return new ToolProcessResult(0, Encoding.UTF8.GetBytes("late success"), [], false);
+});
+var uncooperativeBridge = new ApprovedToolBridge(registry, uncooperativeRunner);
+uncooperativeBridge.ApprovalGate.ApproveOnce(shortReq, "render", "studio.tools.execute");
+var lateSuccess = await uncooperativeBridge.Executor.RunDetailedAsync(shortReq);
+Check(lateSuccess.Status == ToolRunStatus.TimedOut && lateSuccess.ArtifactSha256 is null,
+    "late process success cannot bypass the shared execution deadline");
+
+var cancellationBridge = new ApprovedToolBridge(registry, timeoutRunner);
+cancellationBridge.ApprovalGate.ApproveOnce(req, "render", "studio.tools.execute");
+using (var cancel = new CancellationTokenSource())
+{
+    cancel.CancelAfter(30);
+    Check((await cancellationBridge.Executor.RunDetailedAsync(req, cancel.Token)).Status == ToolRunStatus.Cancelled,
+        "explicit cancellation propagates to process runner");
+}
+
+var childStopped = false;
+var childRunner = new StubRunner(async (_, ct) =>
+{
+    try { await Task.Delay(Timeout.InfiniteTimeSpan, ct); }
+    finally { childStopped = true; } // simulated runaway child attached to runner cancellation
+    return new ToolProcessResult(0, [], [], false);
+});
+var childBridge = new ApprovedToolBridge(registry, childRunner);
+childBridge.ApprovalGate.ApproveOnce(shortReq, "render", "studio.tools.execute");
+Check((await childBridge.Executor.RunDetailedAsync(shortReq)).Status == ToolRunStatus.TimedOut && childStopped,
+    "mock child process runaway is cancelled with bounded runner token");
+
+var alias = Path.Combine(fixture.InstallRoot, "symlink-tool" + (OperatingSystem.IsWindows() ? ".exe" : ""));
+try
+{
+    File.CreateSymbolicLink(alias, fixture.Executable);
+    var linked = new ApprovedToolProvider("fake", "1.2.3", fixture.FileSha,
+        fixture.InstallRoot, alias, fixture.WorkRoot, [action]);
+    var linkedBridge = new ApprovedToolBridge(new ApprovedToolRegistry([linked]), mock);
+    linkedBridge.ApprovalGate.ApproveOnce(req, "render", "studio.tools.execute");
+    beforeBad = mock.Count;
+    Check((await linkedBridge.Executor.RunDetailedAsync(req)).Status == ToolRunStatus.Blocked &&
+        mock.Count == beforeBad, "symlink executable denied before launch");
+}
+catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+{
+    Console.WriteLine("SKIP: symlink creation not supported by this CI runner");
+}
+
+var script = Path.Combine(fixture.InstallRoot, "looks-native");
+File.WriteAllText(script, "#!/bin/sh\necho malicious\n");
+var scriptBridge = new ApprovedToolBridge(new ApprovedToolRegistry([
+    new ApprovedToolProvider("fake", "1.2.3", HexSha("#!/bin/sh\necho malicious\n"),
+        fixture.InstallRoot, script, fixture.WorkRoot, [action])]), mock);
+scriptBridge.ApprovalGate.ApproveOnce(req, "render", "studio.tools.execute");
+beforeBad = mock.Count;
+Check((await scriptBridge.Executor.RunDetailedAsync(req)).Status == ToolRunStatus.Blocked && mock.Count == beforeBad,
+    "shebang script with no extension rejected by native magic check");
+
+var duplexAction = new ApprovedToolAction("language", "studio.tools.language", [],
+    TimeSpan.FromSeconds(1), duplex: true);
+var duplexRegistry = new ApprovedToolRegistry([fixture.Provider(duplexAction)]);
+var duplexRunner = new StubDuplexRunner();
+var duplexBridge = new ApprovedToolBridge(duplexRegistry, duplexRunner: duplexRunner);
+var duplexRequest = fixture.Request([]);
+var callbacks = 0;
+Task Session(Stream output, Stream input, CancellationToken token)
+{
+    callbacks++;
+    Check(output.CanRead && input.CanWrite, "approved session receives duplex streams");
+    return Task.CompletedTask;
+}
+Check((await duplexBridge.Executor.RunDuplexAsync(duplexRequest, Session)).Status == ToolRunStatus.Blocked &&
+    duplexRunner.Count == 0, "duplex action without approval is blocked");
+duplexBridge.ApprovalGate.ApproveOnce(duplexRequest, "language", "studio.tools.language");
+Check((await duplexBridge.Executor.RunDetailedAsync(duplexRequest)).Status == ToolRunStatus.Blocked &&
+    duplexRunner.Count == 0, "duplex grant cannot run through one-shot executor");
+duplexBridge.ApprovalGate.ApproveOnce(duplexRequest, "language", "studio.tools.language");
+var duplexResult = await duplexBridge.Executor.RunDuplexAsync(duplexRequest, Session);
+Check(duplexResult.Status == ToolRunStatus.CompletedUnqualified && callbacks == 1 &&
+    duplexRunner.Count == 1 && duplexResult.ArtifactSha256 is null &&
+    duplexResult.ExecutableSha256 == fixture.FileSha,
+    "approved duplex session returns only unqualified pinned receipt");
+Check((await duplexBridge.Executor.RunDuplexAsync(duplexRequest, Session)).Status == ToolRunStatus.Blocked &&
+    duplexRunner.Count == 1, "duplex approval is single-use");
+var absentDuplex = new ApprovedToolBridge(duplexRegistry);
+absentDuplex.ApprovalGate.ApproveOnce(duplexRequest, "language", "studio.tools.language");
+Check((await absentDuplex.Executor.RunDuplexAsync(duplexRequest, Session)).Status == ToolRunStatus.Blocked,
+    "duplex is blocked when the host has no confinement broker");
+foreach (var failure in new Exception[] { new System.Runtime.InteropServices.COMException("injected"),
+    new PlatformNotSupportedException("injected") })
+{
+    var failingRunner = new StubRunner((_, _) => Task.FromException<ToolProcessResult>(failure));
+    var failingBridge = new ApprovedToolBridge(registry, failingRunner);
+    failingBridge.ApprovalGate.ApproveOnce(req, "render", "studio.tools.execute");
+    Check((await failingBridge.Executor.RunDetailedAsync(req)).Status == ToolRunStatus.Blocked &&
+        (await failingBridge.Executor.RunDetailedAsync(req)).Status == ToolRunStatus.Blocked && failingRunner.Count == 1,
+        $"one-shot {failure.GetType().Name} blocks and consumes approval");
+    var failingDuplex = new FailingDuplexRunner(failure);
+    var failingDuplexBridge = new ApprovedToolBridge(duplexRegistry, duplexRunner: failingDuplex);
+    failingDuplexBridge.ApprovalGate.ApproveOnce(duplexRequest, "language", "studio.tools.language");
+    var failureReceipt = await failingDuplexBridge.Executor.RunDuplexAsync(duplexRequest, Session);
+    Check(failureReceipt.Status == ToolRunStatus.Blocked && failureReceipt.Diagnostic.Contains(failure.GetType().Name) &&
+        (await failingDuplexBridge.Executor.RunDuplexAsync(duplexRequest, Session)).Status == ToolRunStatus.Blocked &&
+        failingDuplex.Count == 1, $"duplex {failure.GetType().Name} blocks and consumes approval");
+}
+var wrongPinProvider = new ApprovedToolProvider("fake", "1.2.3", new string('0', 64),
+    fixture.InstallRoot, fixture.Executable, fixture.WorkRoot, [duplexAction]);
+var wrongPinBridge = new ApprovedToolBridge(new ApprovedToolRegistry([wrongPinProvider]), duplexRunner: duplexRunner);
+wrongPinBridge.ApprovalGate.ApproveOnce(duplexRequest, "language", "studio.tools.language");
+Check((await wrongPinBridge.Executor.RunDuplexAsync(duplexRequest, Session)).Status == ToolRunStatus.Blocked &&
+    duplexRunner.Count == 1, "duplex pin mismatch is blocked before broker invocation");
+duplexRunner.WaitForCancellation = true;
+var duplexTimeout = duplexRequest with { Timeout = TimeSpan.FromMilliseconds(30) };
+duplexBridge.ApprovalGate.ApproveOnce(duplexTimeout, "language", "studio.tools.language");
+Check((await duplexBridge.Executor.RunDuplexAsync(duplexTimeout, Session)).Status == ToolRunStatus.TimedOut &&
+    duplexRunner.SawCancellation, "duplex deadline cancels the broker");
+duplexBridge.ApprovalGate.ApproveOnce(duplexRequest, "language", "studio.tools.language");
+using (var cancel = new CancellationTokenSource())
+{
+    cancel.CancelAfter(30);
+    Check((await duplexBridge.Executor.RunDuplexAsync(duplexRequest, Session, cancel.Token)).Status ==
+        ToolRunStatus.Cancelled && duplexRunner.SawCancellation, "duplex cancellation reaches the broker");
+}
+
+File.Delete(fixture.Executable);
+var missingBridge = new ApprovedToolBridge(registry, mock);
+missingBridge.ApprovalGate.ApproveOnce(req, "render", "studio.tools.execute");
+Check((await missingBridge.Executor.RunDetailedAsync(req)).Status == ToolRunStatus.Blocked,
+    "missing pinned executable safely blocked");
+
+var inventoryPath = Path.Combine(fixture.WorkRoot, "installation-report.json");
+var profilePath = Path.Combine(fixture.WorkRoot, "external-tools.local.json");
+var hintRoot = Path.Combine(fixture.WorkRoot, "hint-layout");
+var hintApp = Path.Combine(hintRoot, "Studio", "bin", "app");
+var hintConfig = Path.Combine(hintRoot, "Studio", "config");
+var hintExternal = Path.Combine(hintRoot, "CircuitWeave ExTool");
+var hintUserProfile = Path.Combine(hintRoot, "user", "external-tools.local.json");
+Directory.CreateDirectory(hintApp);
+Directory.CreateDirectory(hintConfig);
+Directory.CreateDirectory(hintExternal);
+var expectedHintProfile = Path.Combine(hintConfig, "external-tools.local.json");
+var expectedHintReport = Path.Combine(hintExternal, "installation-report.json");
+var expectedDownloadReport = Path.Combine(hintExternal, "download-report.json");
+await File.WriteAllTextAsync(expectedHintProfile, "{}");
+await File.WriteAllTextAsync(expectedHintReport, "{}");
+Check(InstallationReportPathHint.Find(hintApp) == expectedHintReport &&
+      InstallationReportPathHint.FindProfile(hintApp, hintUserProfile) == expectedHintProfile,
+    "installation and profile hints resolve from the application tree");
+var invalidHintProfile = Path.Combine(fixture.WorkRoot, "invalid-hint", "external-tools.local.json");
+var invalidHintStartup = await ExternalToolStartupSettingsLoader.LoadAsync("bad\0startup-path", invalidHintProfile);
+Check(invalidHintStartup.NeedsSetup && invalidHintStartup.Problem is not null &&
+      !Directory.Exists(Path.GetDirectoryName(invalidHintProfile)) &&
+      !invalidHintStartup.Problem.Contains(fixture.WorkRoot, StringComparison.OrdinalIgnoreCase),
+    "invalid startup hint path becomes safe setup state without scaffolding or path disclosure");
+string publishedGuidance = ExternalToolSetupGuidance.BuildMessage(hintApp, hintUserProfile);
+Check(publishedGuidance.Contains("not included in this published application", StringComparison.Ordinal) &&
+      !publishedGuidance.Contains("Install-ExternalTools.ps1' -Profile", StringComparison.Ordinal),
+    "first-run guidance does not offer an unusable repository-relative script from a published app");
+string portableRoot = Path.Combine(hintRoot, "Portable");
+string portableApp = Path.Combine(portableRoot, "Studio", "bin");
+Directory.CreateDirectory(portableApp);
+string portableGuidance = ExternalToolSetupGuidance.BuildMessage(portableApp, hintUserProfile);
+Check(portableGuidance.Contains(hintExternal, StringComparison.Ordinal) &&
+      portableGuidance.Contains("download-report.json", StringComparison.Ordinal) &&
+      !portableGuidance.Contains("CircuitWeave_External_Tools_Downloader", StringComparison.Ordinal),
+    "first-run guidance points to the external-tools installation root and report");
+string hintCheckout = Path.Combine(hintRoot, "Studio");
+string hintScripts = Path.Combine(hintCheckout, "eng", "external-tools");
+Directory.CreateDirectory(hintScripts);
+await File.WriteAllTextAsync(Path.Combine(hintScripts, "Install-ExternalTools.ps1"), "# fixture");
+await File.WriteAllTextAsync(Path.Combine(hintScripts, "New-ExternalToolProfile.ps1"), "# fixture");
+string checkoutGuidance = ExternalToolSetupGuidance.BuildMessage(hintApp, hintUserProfile);
+Check(checkoutGuidance.Contains(Path.Combine(hintScripts, "Install-ExternalTools.ps1"), StringComparison.Ordinal) &&
+      checkoutGuidance.Contains("To explicitly install the selected core profile", StringComparison.Ordinal) &&
+      checkoutGuidance.Contains("-Profile core -Destination", StringComparison.Ordinal) &&
+      checkoutGuidance.Contains($"& '{Path.Combine(hintScripts, "Install-ExternalTools.ps1")}' -Profile core -Destination '{hintExternal}' -Install", StringComparison.Ordinal) &&
+      checkoutGuidance.Contains($"& '{Path.Combine(hintScripts, "New-ExternalToolProfile.ps1")}' -ExToolRoot", StringComparison.Ordinal) &&
+      checkoutGuidance.Contains($"-OutputPath '{hintUserProfile}'", StringComparison.Ordinal) &&
+      !checkoutGuidance.Contains("& ''", StringComparison.Ordinal),
+    "first-run guidance provides verified absolute commands when scripts exist in a nearby checkout");
+string nonDefaultReport = Path.Combine(hintRoot, "Alternate ExTool", "installation-report.json");
+string existingInstallGuidance = ExternalToolSetupGuidance.BuildMessage(hintApp, hintUserProfile,
+    nonDefaultReport, hasInstallationDeclarations: true);
+Check(existingInstallGuidance.Contains("If its declared files are present", StringComparison.Ordinal) &&
+      existingInstallGuidance.Contains("you do not need to reinstall it", StringComparison.Ordinal) &&
+      existingInstallGuidance.Contains($"-ExToolRoot '{Path.GetDirectoryName(nonDefaultReport)}'", StringComparison.Ordinal) &&
+      existingInstallGuidance.Contains($"-OutputPath '{hintUserProfile}'", StringComparison.Ordinal) &&
+      !existingInstallGuidance.Contains("-Profile core -Destination", StringComparison.Ordinal),
+    "first-run guidance pins an existing non-default install directly without suggesting a reinstall");
+Check(checkoutGuidance.Contains(hintExternal, StringComparison.Ordinal) &&
+      !checkoutGuidance.Contains("Download-EDA-Tools.ps1", StringComparison.Ordinal),
+    "checkout startup guidance references the installation directory, not the downloader");
+string quotedProfilePath = Path.Combine(hintRoot, "user's profile", "external-tools.local.json");
+string quotedPathGuidance = ExternalToolSetupGuidance.BuildMessage(hintApp, quotedProfilePath);
+Check(quotedPathGuidance.Contains("-OutputPath '" + quotedProfilePath.Replace("'", "''", StringComparison.Ordinal) + "'",
+        StringComparison.Ordinal),
+    "first-run PowerShell guidance escapes apostrophes in a user profile path");
+Directory.CreateDirectory(Path.GetDirectoryName(hintUserProfile)!);
+await File.WriteAllTextAsync(hintUserProfile, "{}");
+Check(InstallationReportPathHint.FindProfile(hintApp, hintUserProfile) == hintUserProfile,
+    "per-user profile takes precedence over a nearby checkout profile");
+Check(PathHintProbe.ExistsOrInaccessible("profile.json", _ => FileAttributes.Normal) &&
+      !PathHintProbe.ExistsOrInaccessible("missing.json", _ => throw new FileNotFoundException()) &&
+      PathHintProbe.ExistsOrInaccessible("denied.json", _ => throw new UnauthorizedAccessException()) &&
+      PathHintProbe.ExistsOrInaccessible("io-error.json", _ => throw new IOException()),
+    "path hints distinguish missing files from inaccessible candidates without falling back");
+string deniedUserProfile = InstallationReportPathHint.FindProfileCore(hintApp, hintUserProfile,
+    path => PathHintProbe.ExistsOrInaccessible(path, candidate =>
+        string.Equals(candidate, hintUserProfile, StringComparison.Ordinal)
+            ? throw new UnauthorizedAccessException()
+            : throw new FileNotFoundException()));
+Check(deniedUserProfile == hintUserProfile,
+    "an inaccessible higher-priority user profile is retained instead of selecting a checkout fallback");
+File.Delete(hintUserProfile);
+var defaultHint = InstallationReportPathHint.Find();
+var defaultProfileHint = InstallationReportPathHint.FindProfile();
+var originalDirectory = Environment.CurrentDirectory;
+try
+{
+    Environment.CurrentDirectory = hintApp;
+    Check(InstallationReportPathHint.Find() == defaultHint &&
+          InstallationReportPathHint.FindProfile() == defaultProfileHint,
+        "default setup hints do not depend on process working directory");
+}
+finally { Environment.CurrentDirectory = originalDirectory; }
+await File.WriteAllTextAsync(expectedHintReport, "{\"entries\":{\"demo\":{\"kind\":\"source-only\",\"status\":\"declared\",\"version\":\"1\"}}}");
+var downloadReportFixture = System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalDownloadReportReader.Schema,
+    generated_at_utc = "2026-11-14T00:00:00Z",
+    tools = new object[]
+    {
+        new { id = "oss-cad-suite", priority = "P1", mode = "bundle", included_in = "oss-cad-suite",
+            note = "Bundled runtime inventory only", reason = "Covered by pinned package", group = "baseline", platform = "windows", kind = "binary-archive",
+            status = "downloaded", version = "2026-11-12", filename = "oss-cad-suite.tgz",
+            local_path = Path.Combine(hintExternal, "downloads", "oss-cad-suite", "oss-cad-suite.tgz"), sha256 = new string('a', 64),
+            bytes = 123L, upstream_verified = true, url = "https://example.invalid/?token=never-display" },
+        new { id = "verible", group = "baseline", priority = "P2", mode = "github", included_in = "",
+            note = "", reason = "", platform = "auto", kind = "binary-archive", status = "error",
+            version = "", filename = "", local_path = "", sha256 = "", bytes = 0L, upstream_verified = false,
+            error = "private-error-detail-never-display" }
+    }
+});
+await File.WriteAllTextAsync(expectedDownloadReport, downloadReportFixture);
+string isolatedOutput = Path.Combine(fixture.WorkRoot, "isolated-app-output", "win-x64");
+Directory.CreateDirectory(isolatedOutput);
+string isolatedProfilePath = Path.Combine(fixture.WorkRoot, "isolated-user-profile.json");
+await File.WriteAllTextAsync(isolatedProfilePath, System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema,
+    installationReport = expectedHintReport,
+    tools = Array.Empty<object>()
+}));
+Check(ExternalDownloadReportPathHint.Find(isolatedOutput).Length == 0,
+    "temporary app-output layout has no adjacent downloader-report hint");
+var isolatedProfileStartup = await ExternalToolStartupSettingsLoader.LoadForInspectionAsync(
+    isolatedOutput, isolatedProfilePath);
+Check(isolatedProfileStartup.ReportPath == expectedHintReport &&
+      isolatedProfileStartup.DownloadReportPath == expectedDownloadReport &&
+      isolatedProfileStartup.DownloadedArtifacts.Count == 2 &&
+      isolatedProfileStartup.DownloadReportState == ExternalDownloadReportState.Loaded,
+    "startup follows the operator-selected installation report to adjacent optional download metadata from an isolated app output");
+var firstRunProfile = Path.Combine(fixture.WorkRoot, "first-run", "external-tools.local.json");
+Directory.CreateDirectory(Path.GetDirectoryName(firstRunProfile)!);
+var passiveFirstRunProfile = Path.Combine(fixture.WorkRoot, "passive-first-run", "external-tools.local.json");
+var passiveFirstRun = await ExternalToolStartupSettingsLoader.LoadForInspectionAsync(hintApp, passiveFirstRunProfile);
+Check(passiveFirstRun.NeedsSetup && !passiveFirstRun.CreatedProfile && passiveFirstRun.Profile is null &&
+      passiveFirstRun.Problem is not null && !File.Exists(passiveFirstRunProfile) &&
+      !Directory.Exists(Path.GetDirectoryName(passiveFirstRunProfile)),
+    "passive startup inspection reports a missing first-run profile without creating it or its parent directory");
+var startupSettings = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, firstRunProfile);
+Console.WriteLine($"First-run fixture diagnostics: setup={startupSettings.NeedsSetup}; problem={startupSettings.Problem}; limits={startupSettings.Profile?.ExecutionLimits?.Count}; declarations={startupSettings.Declarations.Count}; downloads={startupSettings.DownloadedArtifacts.Count}; state={startupSettings.DownloadReportState}");
+Check(startupSettings.CreatedProfile && startupSettings.Profile?.Tools.Count == 0 &&
+      startupSettings.Declarations.Count == 1 && startupSettings.Problem is null && File.Exists(firstRunProfile) &&
+      startupSettings.Profile.ExecutionLimits?.Count == 10 &&
+      startupSettings.Profile.ExecutionLimits["slang-server"].MaximumInputBytes == 112 * 1024 * 1024 &&
+      startupSettings.DownloadReportPath == expectedDownloadReport && startupSettings.DownloadedArtifacts.Count == 2 &&
+      startupSettings.DownloadReportState == ExternalDownloadReportState.Loaded &&
+      startupSettings.DownloadedArtifacts[0].UpstreamVerified && startupSettings.DownloadedArtifacts[1].Status == "error" &&
+      startupSettings.DownloadedArtifacts[0].Mode == "bundle" &&
+      startupSettings.DownloadedArtifacts[0].IncludedIn == "oss-cad-suite" &&
+      startupSettings.DownloadedArtifacts[0].Priority == "P1",
+    "first-run startup loads settings, install declarations, and adjacent download metadata without approval");
+var missingOverrideParent = Path.Combine(fixture.WorkRoot, "override-parent-must-not-be-created", "external-tools.local.json");
+var missingOverrideSettings = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, missingOverrideParent);
+Check(missingOverrideSettings.NeedsSetup && missingOverrideSettings.Profile is null &&
+      !Directory.Exists(Path.GetDirectoryName(missingOverrideParent)!),
+    "explicit profile override never creates a missing parent folder");
+var nonCanonicalOverride = Path.Combine(fixture.WorkRoot, "unused", "..", "override-escape", "external-tools.local.json");
+var nonCanonicalOverrideSettings = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, nonCanonicalOverride);
+Check(nonCanonicalOverrideSettings.NeedsSetup && nonCanonicalOverrideSettings.Profile is null &&
+      !Directory.Exists(Path.Combine(fixture.WorkRoot, "override-escape")),
+    "noncanonical explicit profile override is rejected before filesystem creation");
+var directoryOverrideSettings = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, fixture.WorkRoot);
+Check(directoryOverrideSettings.NeedsSetup && directoryOverrideSettings.Profile is null &&
+      !Directory.EnumerateFiles(fixture.WorkRoot, "*.tmp", SearchOption.TopDirectoryOnly).Any(),
+    "existing directory cannot be used as a profile file or receive a scaffold temp file");
+var linkedProfileParent = Path.Combine(fixture.WorkRoot, "profile-override-linked-parent");
+var linkedProfileTarget = Path.Combine(fixture.WorkRoot, "profile-override-link-target");
+Directory.CreateDirectory(linkedProfileTarget);
+bool profileDirectoryLinkCreated = false;
+try
+{
+    Directory.CreateSymbolicLink(linkedProfileParent, linkedProfileTarget);
+    profileDirectoryLinkCreated = true;
+}
+catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+    System.Security.SecurityException or PlatformNotSupportedException)
+{
+    Console.WriteLine("SKIP profile override reparse negatives (host privilege unavailable)");
+}
+if (profileDirectoryLinkCreated)
+{
+    string throughLinkedParent = Path.Combine(linkedProfileParent, "external-tools.local.json");
+    var linkedParentSettings = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, throughLinkedParent);
+    Check(linkedParentSettings.NeedsSetup && linkedParentSettings.Profile is null &&
+          !File.Exists(Path.Combine(linkedProfileTarget, "external-tools.local.json")),
+        "explicit profile override refuses reparse parent before writing a scaffold");
+
+    string sentinelProfile = Path.Combine(linkedProfileTarget, "profile-sentinel.json");
+    await File.WriteAllTextAsync(sentinelProfile, "profile sentinel");
+    string linkedProfileFile = Path.Combine(fixture.WorkRoot, "profile-override-linked-file.json");
+    File.CreateSymbolicLink(linkedProfileFile, sentinelProfile);
+    var linkedFileSettings = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, linkedProfileFile);
+    Check(linkedFileSettings.NeedsSetup && linkedFileSettings.Profile is null &&
+          await File.ReadAllTextAsync(sentinelProfile) == "profile sentinel",
+        "explicit profile override refuses a linked profile file without changing its target");
+}
+Check(startupSettings.DownloadedArtifacts[0].Note == "Bundled runtime inventory only" &&
+      startupSettings.DownloadedArtifacts[0].Reason == "Covered by pinned package" &&
+      startupSettings.DownloadedArtifacts[1].Error == "private-error-detail-never-display",
+    "bounded bundle and download-status details remain descriptive metadata");
+string profileParentFile = Path.Combine(fixture.WorkRoot, "profile-parent-is-file");
+await File.WriteAllTextAsync(profileParentFile, "blocking file");
+ExternalToolStartupSettings blockedProfileCreation = await ExternalToolStartupSettingsLoader.LoadAsync(
+    hintApp, Path.Combine(profileParentFile, "external-tools.local.json"));
+Check(blockedProfileCreation.Problem is not null && blockedProfileCreation.Profile is null &&
+      blockedProfileCreation.Problem.Contains("folder", StringComparison.OrdinalIgnoreCase) &&
+      !blockedProfileCreation.Problem.Contains(profileParentFile, StringComparison.OrdinalIgnoreCase),
+    "explicit profile override with a non-directory parent returns safe setup state without creating parents or leaking paths");
+string accessDeniedSetup = ExternalToolSetupDiagnostics.DescribeProfileFailure(
+    new UnauthorizedAccessException(@"C:\private-user-profile\external-tools.local.json"));
+Check(accessDeniedSetup.Contains("Access denied", StringComparison.Ordinal) &&
+      accessDeniedSetup.Contains("permissions", StringComparison.OrdinalIgnoreCase) &&
+      !accessDeniedSetup.Contains(@"C:\private-user-profile", StringComparison.OrdinalIgnoreCase),
+    "permission-denied setup guidance is actionable and does not echo the selected absolute path");
+string filteredDownloadJson = System.Text.Json.JsonSerializer.Serialize(startupSettings.DownloadedArtifacts);
+Check(!filteredDownloadJson.Contains("example.invalid", StringComparison.Ordinal) &&
+      !filteredDownloadJson.Contains("token=", StringComparison.Ordinal),
+    "download report reader discards signed URL fields");
+await File.WriteAllTextAsync(expectedDownloadReport, "{\"schema\":\"wrong\",\"tools\":[]}");
+var corruptDownloadStartup = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, firstRunProfile);
+Check(corruptDownloadStartup.Problem is null && corruptDownloadStartup.DownloadReportProblem is not null &&
+      corruptDownloadStartup.Profile?.ExecutionLimits?.Count == 10 &&
+      corruptDownloadStartup.DownloadReportState == ExternalDownloadReportState.Blocked,
+    "malformed optional downloader metadata does not block primary startup settings");
+await File.WriteAllTextAsync(expectedDownloadReport, System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalDownloadReportReader.Schema,
+    tools = Array.Empty<object>()
+}));
+var emptyDownloadStartup = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, firstRunProfile);
+Check(emptyDownloadStartup.DownloadReportState == ExternalDownloadReportState.Loaded &&
+      emptyDownloadStartup.DownloadedArtifacts.Count == 0,
+    "valid empty downloader inventory is distinguished from a missing report");
+string noDownloaderApp = Path.Combine(fixture.WorkRoot, "no-downloader", "Studio", "bin");
+Directory.CreateDirectory(noDownloaderApp);
+var missingDownloadStartup = await ExternalToolStartupSettingsLoader.LoadAsync(noDownloaderApp, firstRunProfile);
+Check(missingDownloadStartup.DownloadReportState == ExternalDownloadReportState.Loaded &&
+      missingDownloadStartup.DownloadReportPath == expectedDownloadReport &&
+      missingDownloadStartup.DownloadedArtifacts.Count == 0,
+    "operator profile resolves a valid empty adjacent downloader inventory despite an isolated app output");
+string noMetadataRoot = Path.Combine(fixture.WorkRoot, "no-metadata-install");
+Directory.CreateDirectory(noMetadataRoot);
+string installReportWithoutMetadata = Path.Combine(noMetadataRoot, "installation-report.json");
+await File.WriteAllTextAsync(installReportWithoutMetadata, "{\"entries\":{}}");
+string noMetadataProfile = Path.Combine(fixture.WorkRoot, "no-metadata-profile.json");
+await File.WriteAllTextAsync(noMetadataProfile, System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema,
+    installationReport = installReportWithoutMetadata,
+    tools = Array.Empty<object>()
+}));
+var genuinelyMissingDownloadStartup = await ExternalToolStartupSettingsLoader.LoadForInspectionAsync(
+    noDownloaderApp, noMetadataProfile);
+Check(genuinelyMissingDownloadStartup.DownloadReportState == ExternalDownloadReportState.NotFound &&
+      genuinelyMissingDownloadStartup.DownloadReportPath.Length == 0 &&
+      genuinelyMissingDownloadStartup.DownloadedArtifacts.Count == 0,
+    "absent downloader report beside the operator-selected installation remains distinct from a loaded empty inventory");
+await File.WriteAllTextAsync(expectedDownloadReport, System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalDownloadReportReader.Schema,
+    tools = new[] { new { id = "tool", status = "downloaded", version = "safe\u202Eexe", sha256 = "" } }
+}));
+try
+{
+    await ExternalDownloadReportReader.ReadAsync(expectedDownloadReport);
+    Check(false, "bidi controls in downloader display metadata rejected");
+}
+catch (InvalidDataException) { Check(true, "bidi controls in downloader display metadata rejected"); }
+await File.WriteAllTextAsync(expectedDownloadReport, downloadReportFixture);
+var nextStartupSettings = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, firstRunProfile);
+Check(!nextStartupSettings.CreatedProfile && nextStartupSettings.Profile?.Tools.Count == 0 && nextStartupSettings.Problem is null,
+    "subsequent startup loads existing JSON without recreating it");
+var veribleExecutable = Path.Combine(hintApp, "verible.exe");
+var veribleFormatExecutable = Path.Combine(hintApp, "verible-verilog-format.exe");
+var circtExecutable = Path.Combine(hintApp, "circt-opt.exe");
+var circtRuntimeDll = Path.Combine(hintApp, "CIRCTArcRuntime.dll");
+await File.WriteAllTextAsync(veribleExecutable, "availability fixture only; not a verified executable");
+await File.WriteAllTextAsync(veribleFormatExecutable, "availability fixture only; not a verified executable");
+await File.WriteAllTextAsync(circtExecutable, "availability fixture only; not a verified executable");
+await File.WriteAllTextAsync(circtRuntimeDll, "fixture runtime DLL bytes");
+var circtExeHash = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(circtExecutable)));
+var circtDllHash = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(circtRuntimeDll)));
+var veribleFormatHash = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(veribleFormatExecutable)));
+var circtFixtureHashes = new Dictionary<string, string>(StringComparer.Ordinal)
+{
+    ["circt-opt.exe"] = circtExeHash, ["CIRCTArcRuntime.dll"] = circtDllHash
+};
+var circtFixtureIdentity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+    string.Join('\n', circtFixtureHashes.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => x.Key + ":" + x.Value)) + "\n")));
+var circtRuntimeFixture = new { libraryDirectory = hintApp, identitySha256 = circtFixtureIdentity, fileSha256 = circtFixtureHashes };
+await File.WriteAllTextAsync(expectedHintReport, System.Text.Json.JsonSerializer.Serialize(new
+{
+    entries = new Dictionary<string, object>
+    {
+        ["verible"] = new { kind = "binary-archive", status = "extracted", version = "1", executable = veribleExecutable },
+        ["circt"] = new { kind = "binary-archive", status = "extracted", version = "2", executable = circtExecutable },
+        ["verilator"] = new { kind = "binary-archive", status = "extracted", version = "suite-release",
+            executable = Path.Combine(hintApp, "verilator_bin.exe"), packageId = "oss-cad-suite" }
+    }
+}));
+string partialProfile = System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema, installationReport = expectedHintReport,
+    tools = new[] { new { id = "verible", version = "1", executable = veribleExecutable, sha256 = new string('A', 64) } }
+});
+await File.WriteAllTextAsync(firstRunProfile, partialProfile);
+var partialStartup = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, firstRunProfile);
+Check(partialStartup.Profile?.Tools.All(t => !t.Id.Equals("circt", StringComparison.OrdinalIgnoreCase)) == true &&
+      partialStartup.Problem?.Contains("circt", StringComparison.OrdinalIgnoreCase) != true &&
+      partialStartup.Problem?.Contains("verilator", StringComparison.OrdinalIgnoreCase) != true,
+    "unpinned inventory-only CIRCT and Verilator declarations do not invalidate an unrelated configured provider");
+string completeProfile = System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema, installationReport = expectedHintReport,
+    circtRuntime = circtRuntimeFixture,
+    tools = new[]
+    {
+        new { id = "verible", version = "1", executable = veribleExecutable, sha256 = new string('A', 64) },
+        new { id = "verible-format", version = "1", executable = veribleFormatExecutable, sha256 = veribleFormatHash },
+        new { id = "circt", version = "2", executable = circtExecutable, sha256 = circtExeHash }
+    }
+});
+await File.WriteAllTextAsync(firstRunProfile, completeProfile);
+var completeStartup = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, firstRunProfile);
+Console.WriteLine($"CIRCT startup fixture diagnostics: setup={completeStartup.NeedsSetup}; problem={completeStartup.Problem}; runtimeFiles={completeStartup.Profile?.CirctRuntime?.FileSha256.Count}; limits={completeStartup.Profile?.ExecutionLimits?.Count}");
+Check(!completeStartup.NeedsSetup && completeStartup.Problem is null &&
+      completeStartup.Profile?.Tools.All(t => !t.Id.Equals("verilator", StringComparison.OrdinalIgnoreCase)) == true &&
+      completeStartup.Profile?.Tools.Single(t => t.Id == "verible-format").ExecutableSha256 == veribleFormatHash &&
+      completeStartup.Profile?.ExecutionLimits?.Count == 10 &&
+      completeStartup.Profile.CirctRuntime?.FileSha256.Count == 2 &&
+      completeStartup.Profile.ExecutionLimits["circt"].MaximumDurationMilliseconds == 10_000 &&
+      completeStartup.Profile.ExecutionLimits["yosys"].MaximumDurationMilliseconds == 20_000,
+    "startup accepts typed CIRCT runtime pins and ignores unpinned Verilator inventory when validating configured providers");
+string emptyPinsProfilePath = Path.Combine(fixture.WorkRoot, "empty-pins-profile", "external-tools.local.json");
+Directory.CreateDirectory(Path.GetDirectoryName(emptyPinsProfilePath)!);
+await File.WriteAllTextAsync(emptyPinsProfilePath, System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema,
+    installationReport = expectedHintReport,
+    tools = Array.Empty<object>()
+}));
+ExternalToolStartupSettings emptyPinsStartup = await ExternalToolStartupSettingsLoader.LoadAsync(
+    hintApp, emptyPinsProfilePath);
+string emptyPinsGuidance = ExternalToolSetupGuidance.BuildMessage(hintApp, emptyPinsStartup);
+Check(emptyPinsStartup.NeedsSetup && emptyPinsStartup.Declarations.Any(item =>
+          item.Kind == "binary-archive" && item.Status == "extracted") &&
+      emptyPinsGuidance.Contains("If its declared files are present", StringComparison.Ordinal) &&
+      emptyPinsGuidance.Contains("you do not need to reinstall it", StringComparison.Ordinal) &&
+      emptyPinsGuidance.Contains(expectedHintReport, StringComparison.Ordinal) &&
+      !emptyPinsGuidance.Contains("-Profile core -Destination", StringComparison.Ordinal),
+    "first-run startup guidance uses loaded installation declarations and never recommends reinstalling an existing declared installation");
+string noFormatterProfile = System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema, installationReport = expectedHintReport,
+    circtRuntime = circtRuntimeFixture,
+    tools = new[]
+    {
+        new { id = "verible", version = "1", executable = veribleExecutable, sha256 = new string('A', 64) },
+        new { id = "circt", version = "2", executable = circtExecutable, sha256 = circtExeHash }
+    }
+});
+await File.WriteAllTextAsync(firstRunProfile, noFormatterProfile);
+var missingFormatterPin = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, firstRunProfile);
+Check(missingFormatterPin.NeedsSetup && missingFormatterPin.Problem?.Contains("verible-format", StringComparison.Ordinal) == true,
+    "startup requires a separate formatter pin when the installed sibling exists");
+string wrongFormatterVersion = completeProfile.Replace(
+    "\"id\":\"verible-format\",\"version\":\"1\"",
+    "\"id\":\"verible-format\",\"version\":\"2\"", StringComparison.Ordinal);
+await File.WriteAllTextAsync(firstRunProfile, wrongFormatterVersion);
+var staleFormatterPin = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, firstRunProfile);
+Check(staleFormatterPin.NeedsSetup && staleFormatterPin.Problem?.Contains("verible-format", StringComparison.Ordinal) == true,
+    "startup rejects a formatter pin with a different package version");
+string staleFormatterGuidance = ExternalToolSetupGuidance.BuildMessage(hintApp, staleFormatterPin);
+Check(staleFormatterGuidance.Contains("local profile already contains tool pins", StringComparison.Ordinal) &&
+      staleFormatterGuidance.Contains("missing, stale or mismatched", StringComparison.Ordinal) &&
+      staleFormatterGuidance.Contains("do not reinstall or overwrite the profile", StringComparison.Ordinal) &&
+      !staleFormatterGuidance.Contains("create local pins by hashing", StringComparison.Ordinal),
+    "stale declared-version guidance directs operators to review existing pins without regenerating or reinstalling");
+await File.WriteAllTextAsync(firstRunProfile, completeProfile);
+string formatAliasProfilePath = Path.Combine(fixture.WorkRoot, "verible-format-alias-profile.json");
+await File.WriteAllTextAsync(formatAliasProfilePath, completeProfile.Replace("verible-verilog-format.exe", "verible-verilog-lint.exe", StringComparison.Ordinal));
+try
+{
+    await ExternalToolProfileReader.ReadAsync(formatAliasProfilePath);
+    Check(false, "Verible formatter profile rejects lint executable alias");
+}
+catch (InvalidDataException) { Check(true, "Verible formatter profile rejects lint executable alias"); }
+var circtAliasProfilePath = Path.Combine(fixture.WorkRoot, "circt-alias-profile.json");
+await File.WriteAllTextAsync(circtAliasProfilePath, completeProfile.Replace("circt-opt.exe", "firtool.exe", StringComparison.Ordinal));
+try
+{
+    await ExternalToolProfileReader.ReadAsync(circtAliasProfilePath);
+    Check(false, "CIRCT profile rejects firtool alias as executable identity");
+}
+catch (InvalidDataException) { Check(true, "CIRCT profile rejects firtool alias as executable identity"); }
+File.Delete(circtRuntimeDll);
+var removedCirctRuntimeStartup = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, firstRunProfile);
+Check(removedCirctRuntimeStartup.NeedsSetup &&
+      removedCirctRuntimeStartup.Problem?.Contains("CIRCT runtime file unavailable", StringComparison.Ordinal) == true,
+    "startup reports a missing CIRCT runtime DLL even when its profile digest is unchanged");
+await File.WriteAllTextAsync(circtRuntimeDll, "fixture runtime DLL bytes");
+File.Delete(circtExecutable);
+var removedExecutableStartup = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, firstRunProfile);
+Check(removedExecutableStartup.NeedsSetup &&
+      removedExecutableStartup.Problem?.Contains("circt executable unavailable", StringComparison.Ordinal) == true,
+    "startup reports a deleted executable even when report and profile metadata agree");
+await File.WriteAllTextAsync(circtExecutable, "availability fixture only");
+var cancelledProfile = Path.Combine(fixture.WorkRoot, "cancelled-first-run", "external-tools.local.json");
+using (var startupCancellation = new CancellationTokenSource())
+{
+    startupCancellation.Cancel();
+    try
+    {
+        await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, cancelledProfile, startupCancellation.Token);
+        Check(false, "cancelled startup does not scaffold a profile");
+    }
+    catch (OperationCanceledException)
+    {
+        Check(!Directory.Exists(Path.GetDirectoryName(cancelledProfile)), "cancelled startup does not scaffold a profile");
+    }
+}
+string stalePathProfile = System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema, installationReport = expectedHintReport,
+    tools = new[]
+    {
+        new { id = "verible", version = "1", executable = veribleExecutable, sha256 = new string('A', 64) },
+        new { id = "circt", version = "2", executable = Path.Combine(fixture.WorkRoot, "stale-circt-bin", "circt-opt.exe"), sha256 = new string('B', 64) }
+    }
+});
+await File.WriteAllTextAsync(firstRunProfile, stalePathProfile);
+var stalePathStartup = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, firstRunProfile);
+Check(stalePathStartup.NeedsSetup && stalePathStartup.Problem?.Contains("circt", StringComparison.Ordinal) == true,
+    "startup marks a report/profile executable path mismatch as setup-required");
+await File.WriteAllTextAsync(firstRunProfile, completeProfile.Replace("\"version\":\"2\"", "\"version\":\"stale\"", StringComparison.Ordinal));
+var staleVersionStartup = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, firstRunProfile);
+Check(staleVersionStartup.NeedsSetup && staleVersionStartup.Problem?.Contains("circt", StringComparison.Ordinal) == true,
+    "startup marks a report/profile version mismatch as setup-required");
+var suiteRoot = Path.Combine(hintExternal, "oss-cad-suite");
+var suiteBin = Path.Combine(suiteRoot, "bin");
+var suiteLib = Path.GetFullPath(Path.Combine(suiteRoot, "lib"));
+var suiteYosys = Path.GetFullPath(Path.Combine(suiteBin, "yosys.exe"));
+var suiteGtkWave = Path.GetFullPath(Path.Combine(suiteBin, "gtkwave.exe"));
+await File.WriteAllTextAsync(expectedHintReport, System.Text.Json.JsonSerializer.Serialize(new
+{
+    entries = new Dictionary<string, object>
+    {
+        ["oss-cad-suite"] = new { kind = "binary-archive", status = "extracted", version = "bundle-1", executable = suiteYosys }
+    }
+}));
+var suiteYosysHashes = new Dictionary<string, string>(StringComparer.Ordinal)
+{
+    ["yosys.exe"] = new string('C', 64), ["libgcc_s_seh-1.dll"] = new string('1', 64),
+    ["libwinpthread-1.dll"] = new string('2', 64), ["libstdc++-6.dll"] = new string('3', 64),
+    ["libffi-8.dll"] = new string('4', 64), ["libreadline8.dll"] = new string('5', 64),
+    ["libtermcap-0.dll"] = new string('6', 64), ["tcl86.dll"] = new string('7', 64),
+    ["zlib1.dll"] = new string('8', 64)
+};
+var suiteYosysCanonical = string.Join('\n', suiteYosysHashes.OrderBy(x => x.Key, StringComparer.Ordinal)
+    .Select(x => x.Key + ":" + x.Value)) + "\n";
+var suiteYosysIdentity = Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(suiteYosysCanonical)));
+var suiteGtkHashes = new Dictionary<string, string>(StringComparer.Ordinal)
+{
+    ["bin/gtkwave.exe"] = new string('A', 64), ["lib/runtime.dll"] = new string('B', 64)
+};
+var suiteGtkCanonical = string.Join('\n', suiteGtkHashes.OrderBy(x => x.Key, StringComparer.Ordinal)
+    .Select(x => x.Key + ":" + x.Value)) + "\n";
+var suiteGtkIdentity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(suiteGtkCanonical)));
+var missingYosysVersionProfile = System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema,
+    installationReport = expectedHintReport,
+    tools = new[]
+    {
+        new { id = "oss-cad-suite", version = "bundle-1", executable = suiteYosys, sha256 = suiteYosysHashes["yosys.exe"] },
+        new { id = "gtkwave", version = "4.0.0-prealpha", executable = suiteGtkWave, sha256 = suiteGtkHashes["bin/gtkwave.exe"] }
+    },
+    gtkWaveRuntime = new { libraryDirectory = suiteLib, identitySha256 = suiteGtkIdentity, fileSha256 = suiteGtkHashes },
+    yosysRuntime = new { libraryDirectory = suiteLib, identitySha256 = suiteYosysIdentity, fileSha256 = suiteYosysHashes }
+});
+await File.WriteAllTextAsync(firstRunProfile, missingYosysVersionProfile);
+var missingYosysVersionStartup = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, firstRunProfile);
+Check(missingYosysVersionStartup.NeedsSetup &&
+      missingYosysVersionStartup.Problem?.Contains("Yosys expected version", StringComparison.Ordinal) == true,
+    "startup requests setup when Yosys runtime profile omits its expected version");
+Directory.CreateDirectory(suiteBin);
+Directory.CreateDirectory(suiteLib);
+await File.WriteAllTextAsync(suiteYosys, "availability fixture only");
+await File.WriteAllTextAsync(suiteGtkWave, "availability fixture only");
+foreach (string name in suiteYosysHashes.Keys.Where(x => x != "yosys.exe"))
+    await File.WriteAllTextAsync(Path.Combine(suiteLib, name), "availability fixture only");
+await File.WriteAllTextAsync(Path.Combine(suiteLib, "runtime.dll"), "availability fixture only");
+string availableSuiteProfile = missingYosysVersionProfile.Replace("\"yosysRuntime\":{",
+    "\"yosysRuntime\":{\"expectedVersion\":\"0.70+368\",", StringComparison.Ordinal);
+await File.WriteAllTextAsync(firstRunProfile, availableSuiteProfile);
+var availableSuiteStartup = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, firstRunProfile);
+Check(!availableSuiteStartup.NeedsSetup && availableSuiteStartup.Problem is null,
+    "startup availability accepts present runtime files without claiming executable or digest verification");
+File.Delete(Path.Combine(suiteLib, "runtime.dll"));
+File.Delete(Path.Combine(suiteLib, "zlib1.dll"));
+var removedRuntimeStartup = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, firstRunProfile);
+Check(removedRuntimeStartup.NeedsSetup &&
+      removedRuntimeStartup.Problem?.Contains("GTKWave runtime file unavailable", StringComparison.Ordinal) == true &&
+      removedRuntimeStartup.Problem.Contains("Yosys runtime file unavailable", StringComparison.Ordinal),
+    "startup reports deleted GTKWave and Yosys runtime files independently of matching metadata");
+await File.WriteAllTextAsync(expectedHintReport,
+    "{\"entries\":{\"verible\":{\"kind\":\"binary-archive\",\"status\":\"extracted\",\"version\":\"1\"}}}");
+await File.WriteAllTextAsync(firstRunProfile, System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema, installationReport = expectedHintReport,
+    tools = new[] { new { id = "verible", version = "1", executable = veribleExecutable, sha256 = veribleFormatHash } }
+}));
+var missingExecutableStartup = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, firstRunProfile);
+Check(missingExecutableStartup.NeedsSetup && missingExecutableStartup.Problem?.Contains("verible", StringComparison.Ordinal) == true,
+    "startup requests setup when a binary declaration omits its executable path");
+File.Delete(expectedHintReport);
+File.Delete(expectedHintProfile);
+var missingReportSettings = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, firstRunProfile);
+Check(missingReportSettings.Problem is not null && missingReportSettings.NeedsSetup,
+    "startup marks a stale profile with a missing installation report as setup-required");
+string missingReportGuidance = ExternalToolSetupGuidance.BuildMessage(hintApp, missingReportSettings);
+Check(missingReportSettings.Profile?.Tools.Count > 0 &&
+      missingReportGuidance.Contains("profile contains tool pins", StringComparison.Ordinal) &&
+      missingReportGuidance.Contains("does not establish that the pinned tools are absent", StringComparison.Ordinal) &&
+      !missingReportGuidance.Contains("-Profile core -Destination", StringComparison.Ordinal),
+    "first-run guidance with existing pins treats a missing installation report as stale inventory, not a reason to reinstall");
+Check(InstallationReportPathHint.Find(hintApp) == "" &&
+      InstallationReportPathHint.FindProfile(hintApp, hintUserProfile) == hintUserProfile,
+    "missing setup hints do not imply an installed tool or approval");
+var escapedReport = inventoryPath.Replace("\\", "\\\\");
+var escapedProgram = Path.Combine(fixture.WorkRoot, "configured-tool.exe").Replace("\\", "\\\\");
+await File.WriteAllTextAsync(profilePath, "{\"schema\":\"circuitweave.studio.external-tools-profile/v1\",\"installationReport\":\"" + escapedReport +
+    "\",\"tools\":[{\"id\":\"slang-server\",\"version\":\"v0.3.1\",\"executable\":\"" + escapedProgram +
+    "\",\"sha256\":\"" + new string('a', 64) + "\"}],\"executionLimits\":{\"slang-server\":{" +
+    "\"maximumDurationMilliseconds\":1000,\"maximumOutputBytesPerStream\":4096,\"maximumInputBytes\":1048576,\"maximumArtifactBytes\":8388608}}}");
+var profile = await ExternalToolProfileReader.ReadAsync(profilePath);
+Check(profile.Tools.Count == 1 && profile.Tools[0].Id == "slang-server" &&
+      profile.Tools[0].ExecutableSha256 == new string('A', 64) &&
+      profile.ExecutionLimits?["slang-server"].MaximumInputBytes == 1024 * 1024,
+    "local tool profile reads setup pins without executing a tool");
+var validProfileJson = await File.ReadAllTextAsync(profilePath);
+await File.WriteAllTextAsync(profilePath, validProfileJson.Replace("\"schema\":", "\"schema\":\"wrong\",\"schema\":", StringComparison.Ordinal));
+try { await ExternalToolProfileReader.ReadAsync(profilePath); Check(false, "duplicate profile root field rejected"); }
+catch (InvalidDataException) { Check(true, "duplicate profile root field rejected"); }
+await File.WriteAllTextAsync(profilePath, validProfileJson.Replace("\"sha256\":", "\"sha256\":\"" + new string('0', 64) + "\",\"sha256\":", StringComparison.Ordinal));
+try { await ExternalToolProfileReader.ReadAsync(profilePath); Check(false, "duplicate profile pin rejected"); }
+catch (InvalidDataException) { Check(true, "duplicate profile pin rejected"); }
+await File.WriteAllTextAsync(profilePath, validProfileJson.Replace("\"schema\":\"circuitweave.studio.external-tools-profile/v1\"", "\"schema\":42", StringComparison.Ordinal));
+try { await ExternalToolProfileReader.ReadAsync(profilePath); Check(false, "non-string profile schema rejected"); }
+catch (InvalidDataException) { Check(true, "non-string profile schema rejected"); }
+await File.WriteAllTextAsync(profilePath, "{\"schema\":\"wrong\",\"installationReport\":\"" + escapedReport + "\",\"tools\":[]}");
+try { await ExternalToolProfileReader.ReadAsync(profilePath); Check(false, "invalid local tool profile rejected"); }
+catch (InvalidDataException) { Check(true, "invalid local tool profile rejected"); }
+var gtkExe = Path.Combine(fixture.WorkRoot, "gtkwave.exe");
+var gtkLib = Path.Combine(fixture.WorkRoot, "gtk-lib");
+Directory.CreateDirectory(gtkLib);
+var gtkExeHash = new string('A', 64);
+var gtkDllHash = new string('B', 64);
+var gtkCanonical = "bin/gtkwave.exe:" + gtkExeHash + "\nlib/libgtk.dll:" + gtkDllHash + "\n";
+var gtkIdentity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(gtkCanonical)));
+var gtkProfileJson = System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema,
+    installationReport = inventoryPath,
+    tools = new[] { new { id = "gtkwave", version = "4.0.0-prealpha", executable = gtkExe, sha256 = gtkExeHash } },
+    gtkWaveRuntime = new
+    {
+        libraryDirectory = gtkLib,
+        identitySha256 = gtkIdentity,
+        fileSha256 = new Dictionary<string, string> { ["bin/gtkwave.exe"] = gtkExeHash, ["lib/libgtk.dll"] = gtkDllHash }
+    }
+});
+await File.WriteAllTextAsync(profilePath, gtkProfileJson);
+var gtkProfile = await ExternalToolProfileReader.ReadAsync(profilePath);
+Check(gtkProfile.GtkWaveRuntime?.FileSha256.Count == 2 && gtkProfile.Tools.Single().Version == "4.0.0-prealpha" &&
+      gtkProfile.ExecutionLimits?.Count == 10 && gtkProfile.ExecutionLimits["gtkwave"].MaximumDurationMilliseconds == 60_000,
+    "typed GTKWave runtime pins and default execution limits load from a legacy profile");
+await File.WriteAllTextAsync(profilePath, gtkProfileJson.Replace("\"gtkWaveRuntime\":", "\"unrecognizedLaunchParameters\":{\"args\":[\"--unsafe\"]},\"gtkWaveRuntime\":", StringComparison.Ordinal));
+try { await ExternalToolProfileReader.ReadAsync(profilePath); Check(false, "unknown profile launch fields rejected"); }
+catch (InvalidDataException) { Check(true, "unknown profile launch fields rejected"); }
+await File.WriteAllTextAsync(profilePath, gtkProfileJson.Replace(gtkIdentity, new string('0', 64), StringComparison.Ordinal));
+try { await ExternalToolProfileReader.ReadAsync(profilePath); Check(false, "GTKWave runtime identity mismatch rejected"); }
+catch (InvalidDataException) { Check(true, "GTKWave runtime identity mismatch rejected"); }
+var yosysExe = Path.Combine(fixture.WorkRoot, "yosys.exe");
+var yosysLibraries = new[] { "libgcc_s_seh-1.dll", "libwinpthread-1.dll", "libstdc++-6.dll", "libffi-8.dll",
+    "libreadline8.dll", "libtermcap-0.dll", "tcl86.dll", "zlib1.dll" };
+var yosysHashes = new Dictionary<string, string>(StringComparer.Ordinal) { ["yosys.exe"] = new string('C', 64) };
+foreach (var name in yosysLibraries) yosysHashes[name] = new string((char)('0' + (yosysHashes.Count % 10)), 64);
+var yosysCanonical = string.Join('\n', yosysHashes.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => x.Key + ":" + x.Value)) + "\n";
+var yosysIdentity = Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(yosysCanonical)));
+var yosysProfileJson = System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema,
+    installationReport = inventoryPath,
+    tools = new[] { new { id = "oss-cad-suite", version = "2026-11-10", executable = yosysExe, sha256 = yosysHashes["yosys.exe"] } },
+    yosysRuntime = new { libraryDirectory = gtkLib, expectedVersion = "0.70+368", identitySha256 = yosysIdentity, fileSha256 = yosysHashes }
+});
+await File.WriteAllTextAsync(profilePath, yosysProfileJson);
+var yosysProfile = await ExternalToolProfileReader.ReadAsync(profilePath);
+Check(yosysProfile.YosysRuntime?.FileSha256.Count == 9 && yosysProfile.YosysRuntime.ExpectedVersion == "0.70+368" &&
+      yosysProfile.Tools.Single().Id == "oss-cad-suite",
+    "typed Yosys version, executable and fixed runtime DLL pins load from the existing profile");
+var invalidYosysJson = System.Text.Json.Nodes.JsonNode.Parse(yosysProfileJson)!.AsObject();
+invalidYosysJson["yosysRuntime"]!["expectedVersion"] = "invalid version!";
+await File.WriteAllTextAsync(profilePath, invalidYosysJson.ToJsonString());
+try { await ExternalToolProfileReader.ReadAsync(profilePath); Check(false, "invalid Yosys expected version rejected"); }
+catch (InvalidDataException) { Check(true, "invalid Yosys expected version rejected"); }
+await File.WriteAllTextAsync(profilePath, yosysProfileJson.Replace("\"zlib1.dll\":", "\"zlib1.dll\":\"" + new string('0', 64) + "\",\"zlib1.dll\":", StringComparison.Ordinal));
+try { await ExternalToolProfileReader.ReadAsync(profilePath); Check(false, "duplicate Yosys DLL profile field rejected"); }
+catch (InvalidDataException) { Check(true, "duplicate Yosys DLL profile field rejected"); }
+var circtTestBin = Path.Combine(fixture.WorkRoot, "circt-runtime-bin");
+Directory.CreateDirectory(circtTestBin);
+var circtTestExe = Path.Combine(circtTestBin, "circt-opt.exe");
+var circtTestDll = Path.Combine(circtTestBin, "fixture-runtime.dll");
+File.Copy(Environment.ProcessPath ?? throw new InvalidOperationException("Native smoke apphost required."), circtTestExe);
+if (OperatingSystem.IsWindows())
+    File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "kernel32.dll"), circtTestDll);
+else
+    await File.WriteAllBytesAsync(circtTestDll, [1, 2, 3, 4]);
+var circtSnapshot = await CirctRuntimeSnapshot.CaptureAsync(circtTestExe, circtTestBin);
+Check(circtSnapshot.FileSha256.Count == 2 && circtSnapshot.IdentitySha256.Length == 64,
+    "CIRCT runtime snapshot captures executable and bounded direct DLL inventory");
+var circtFixtureTool = new ExternalToolProfileEntry("circt", "firtool-1.163.0", circtTestExe,
+    circtSnapshot.FileSha256["circt-opt.exe"]);
+var circtFixtureRuntime = new CirctRuntimeProfile(circtTestBin, circtSnapshot.FileSha256, circtSnapshot.IdentitySha256);
+var firtoolTestBin = Path.Combine(fixture.WorkRoot, "firtool-runtime-bin");
+Directory.CreateDirectory(firtoolTestBin);
+var firtoolTestExe = Path.Combine(firtoolTestBin, "firtool.exe");
+var firtoolTestDll = Path.Combine(firtoolTestBin, "fixture-firtool.dll");
+File.Copy(Environment.ProcessPath ?? throw new InvalidOperationException("Native smoke apphost required."), firtoolTestExe);
+if (OperatingSystem.IsWindows())
+    File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "kernel32.dll"), firtoolTestDll);
+else
+    await File.WriteAllBytesAsync(firtoolTestDll, [5, 6, 7, 8]);
+var firtoolSnapshot = await CirctFirtoolRuntimeSnapshot.CaptureAsync(firtoolTestExe, firtoolTestBin);
+var firtoolProfilePath = Path.Combine(fixture.WorkRoot, "circt-firtool-profile.json");
+var firtoolProfileJson = System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema,
+    installationReport = inventoryPath,
+    tools = new[] { new { id = "circt-firtool", version = CirctFirtoolVersionProbe.ExpectedRelease,
+        executable = firtoolTestExe, sha256 = firtoolSnapshot.FileSha256["firtool.exe"] } },
+    circtFirtoolRuntime = new { libraryDirectory = firtoolTestBin,
+        identitySha256 = firtoolSnapshot.IdentitySha256, fileSha256 = firtoolSnapshot.FileSha256 },
+    executionLimits = ExternalToolExecutionLimitDefaults.CreateJsonShape()
+});
+await File.WriteAllTextAsync(firtoolProfilePath, firtoolProfileJson);
+var parsedFirtoolProfile = await ExternalToolProfileReader.ReadAsync(firtoolProfilePath);
+Check(parsedFirtoolProfile.Tools.Single().Id == "circt-firtool" &&
+      parsedFirtoolProfile.Tools.Single().Version == CirctFirtoolVersionProbe.ExpectedRelease &&
+      parsedFirtoolProfile.CirctFirtoolRuntime?.FileSha256.Count == firtoolSnapshot.FileSha256.Count &&
+      parsedFirtoolProfile.CirctFirtoolRuntime?.IdentitySha256 == firtoolSnapshot.IdentitySha256,
+    "profile reader loads a distinct firtool executable and direct-DLL runtime identity");
+var firtoolAliasJson = System.Text.Json.Nodes.JsonNode.Parse(firtoolProfileJson)!.AsObject();
+firtoolAliasJson["tools"]![0]!["executable"] = circtTestExe;
+firtoolAliasJson["tools"]![0]!["sha256"] = circtSnapshot.FileSha256["circt-opt.exe"];
+await File.WriteAllTextAsync(firtoolProfilePath, firtoolAliasJson.ToJsonString());
+try { await ExternalToolProfileReader.ReadAsync(firtoolProfilePath); Check(false, "firtool profile rejects circt-opt executable alias"); }
+catch (InvalidDataException) { Check(true, "firtool profile rejects circt-opt executable alias"); }
+var firtoolBadIdentityJson = System.Text.Json.Nodes.JsonNode.Parse(firtoolProfileJson)!.AsObject();
+firtoolBadIdentityJson["circtFirtoolRuntime"]!["identitySha256"] = new string('0', 64);
+await File.WriteAllTextAsync(firtoolProfilePath, firtoolBadIdentityJson.ToJsonString());
+try { await ExternalToolProfileReader.ReadAsync(firtoolProfilePath); Check(false, "firtool profile rejects stale aggregate identity"); }
+catch (InvalidDataException) { Check(true, "firtool profile rejects stale aggregate identity"); }
+var firtoolStartupReport = Path.Combine(fixture.WorkRoot, "firtool-installation-report.json");
+await File.WriteAllTextAsync(firtoolStartupReport, System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = "circuitweave.install-report/v1",
+    entries = new Dictionary<string, object>
+    {
+        ["circt-firtool"] = new { kind = "binary-archive", status = "extracted",
+            version = CirctFirtoolVersionProbe.ExpectedRelease, executable = firtoolTestExe }
+    }
+}));
+var firtoolStartupProfile = System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema,
+    installationReport = firtoolStartupReport,
+    tools = new[] { new { id = "circt-firtool", version = CirctFirtoolVersionProbe.ExpectedRelease,
+        executable = firtoolTestExe, sha256 = firtoolSnapshot.FileSha256["firtool.exe"] } },
+    circtFirtoolRuntime = new { libraryDirectory = firtoolTestBin,
+        identitySha256 = firtoolSnapshot.IdentitySha256, fileSha256 = firtoolSnapshot.FileSha256 }
+});
+await File.WriteAllTextAsync(firtoolProfilePath, firtoolStartupProfile);
+var availableFirtoolStartup = await ExternalToolStartupSettingsLoader.LoadAsync(fixture.WorkRoot, firtoolProfilePath);
+Check(!availableFirtoolStartup.NeedsSetup && availableFirtoolStartup.Problem is null &&
+      availableFirtoolStartup.Profile?.CirctFirtoolRuntime?.IdentitySha256 == firtoolSnapshot.IdentitySha256,
+    "startup accepts current firtool executable and direct-DLL pins without launching it");
+var missingFirtoolRuntimeProfile = System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema,
+    installationReport = firtoolStartupReport,
+    tools = new[] { new { id = "circt-firtool", version = CirctFirtoolVersionProbe.ExpectedRelease,
+        executable = firtoolTestExe, sha256 = firtoolSnapshot.FileSha256["firtool.exe"] } }
+});
+await File.WriteAllTextAsync(firtoolProfilePath, missingFirtoolRuntimeProfile);
+var missingFirtoolRuntimeStartup = await ExternalToolStartupSettingsLoader.LoadAsync(fixture.WorkRoot, firtoolProfilePath);
+Check(missingFirtoolRuntimeStartup.NeedsSetup &&
+      missingFirtoolRuntimeStartup.Problem?.Contains("CIRCT firtool runtime pins", StringComparison.Ordinal) == true,
+    "startup requires a firtool runtime map when its executable is pinned");
+await File.WriteAllTextAsync(firtoolProfilePath, firtoolStartupProfile);
+await File.AppendAllTextAsync(firtoolTestDll, "stale runtime bytes");
+var staleFirtoolRuntimeStartup = await ExternalToolStartupSettingsLoader.LoadAsync(fixture.WorkRoot, firtoolProfilePath);
+Check(staleFirtoolRuntimeStartup.NeedsSetup &&
+      staleFirtoolRuntimeStartup.Problem?.Contains("firtool runtime identity stale", StringComparison.Ordinal) == true,
+    "startup detects changed firtool DLL bytes against the pinned runtime map");
+if (OperatingSystem.IsWindows())
+    File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "kernel32.dll"), firtoolTestDll, overwrite: true);
+else
+    await File.WriteAllBytesAsync(firtoolTestDll, [5, 6, 7, 8]);
+var vvpBin = Path.Combine(fixture.WorkRoot, "vvp-suite", "bin");
+var vvpLib = Path.Combine(fixture.WorkRoot, "vvp-suite", "lib");
+Directory.CreateDirectory(vvpBin);
+Directory.CreateDirectory(vvpLib);
+var vvpExe = Path.Combine(vvpBin, "vvp.exe");
+var vvpYosysExe = Path.Combine(vvpBin, "yosys.exe");
+File.Copy(Environment.ProcessPath ?? throw new InvalidOperationException("Native smoke apphost required."), vvpExe);
+File.Copy(Environment.ProcessPath ?? throw new InvalidOperationException("Native smoke apphost required."), vvpYosysExe);
+await File.AppendAllTextAsync(vvpYosysExe, "distinct Yosys fixture bytes");
+var vvpDllNames = new[] { "libvvp-1.dll", "libgcc_s_seh-1.dll", "libreadline8.dll", "libstdc++-6.dll", "libwinpthread-1.dll", "libtermcap-0.dll" };
+foreach (string name in vvpDllNames)
+    File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "kernel32.dll"),
+        Path.Combine(name == "libvvp-1.dll" ? vvpBin : vvpLib, name));
+var vvpSnapshot = await VvpRuntimeSnapshot.CaptureAsync(vvpExe, vvpLib);
+string vvpReportPath = Path.Combine(fixture.WorkRoot, "vvp-installation-report.json");
+await File.WriteAllTextAsync(vvpReportPath, System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = "circuitweave.install-report/v1",
+    entries = new Dictionary<string, object>
+    {
+        ["vvp"] = new { kind = "binary-archive", status = "extracted", version = "fixture-release", executable = vvpExe }
+    }
+}));
+var vvpProfileJson = System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema,
+    installationReport = vvpReportPath,
+    tools = new[]
+    {
+        new { id = "oss-cad-suite", version = "fixture-release", executable = vvpYosysExe,
+            sha256 = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(vvpYosysExe))) },
+        new { id = "vvp", version = "fixture-release", executable = vvpExe,
+            sha256 = vvpSnapshot.FileSha256["bin/vvp.exe"] }
+    },
+    vvpRuntime = new { binDirectory = vvpBin, libraryDirectory = vvpLib,
+        expectedVersion = VvpVersionProbe.CandidateVersion, identitySha256 = vvpSnapshot.IdentitySha256,
+        fileSha256 = vvpSnapshot.FileSha256 },
+    executionLimits = ExternalToolExecutionLimitDefaults.CreateJsonShape()
+});
+var vvpProfilePath = Path.Combine(fixture.WorkRoot, "vvp-profile.json");
+await File.WriteAllTextAsync(vvpProfilePath, vvpProfileJson);
+var parsedVvpProfile = await ExternalToolProfileReader.ReadAsync(vvpProfilePath);
+Check(parsedVvpProfile.VvpRuntime?.FileSha256.Count == VvpRuntimeSnapshot.FileCount &&
+      parsedVvpProfile.VvpRuntime.ExpectedVersion == VvpVersionProbe.CandidateVersion &&
+      parsedVvpProfile.Tools.Single(x => x.Id == "vvp").Version == "fixture-release",
+    "vvp profile keeps the locked package version separate from its candidate runtime output and runtime map");
+var availableVvpStartup = await ExternalToolStartupSettingsLoader.LoadAsync(fixture.WorkRoot, vvpProfilePath);
+Console.WriteLine($"vvp startup fixture diagnostics: setup={availableVvpStartup.NeedsSetup}; problem={availableVvpStartup.Problem}; declarations={availableVvpStartup.Declarations.Count}");
+Check(!availableVvpStartup.NeedsSetup && availableVvpStartup.Problem is null,
+    "startup accepts current vvp executable and recursive DLL pins without launching it");
+var vvpHostRunner = new FixedOutputToolRunner("Icarus Verilog runtime version " + VvpVersionProbe.CandidateVersion + "\n");
+var vvpHost = ExternalToolHostSession.Create(parsedVvpProfile, fixture.WorkRoot, vvpHostRunner);
+var noConsentVvp = await new VvpVersionProbe(vvpHost).RunAsync(userApproved: false);
+Check(noConsentVvp.Status == ToolRunStatus.Blocked && vvpHostRunner.Count == 0 &&
+      vvpHost.Registry.TryGet("vvp", out var vvpProvider) && vvpProvider.Actions["version"].ExactArguments.SequenceEqual(["-V"]) &&
+      vvpProvider.Actions["version"].AllowEmptyStdout,
+    "vvp fixed version action requires explicit consent and exposes no simulation arguments");
+var observedVvp = await new VvpVersionProbe(vvpHost).RunAsync(userApproved: true);
+Check(observedVvp.Status == ToolRunStatus.CompletedUnqualified && observedVvp.MatchesExpected &&
+      vvpHostRunner.Count == 1 && vvpHostRunner.LastArguments.SequenceEqual(["-V"]) &&
+      vvpHostRunner.LastOutputLimit == 16 * 1024,
+    "vvp version observation uses the shared one-use bridge, exact -V, bounded output and remains UNQUALIFIED");
+var wrongVvpRunner = new FixedOutputToolRunner("Icarus Verilog runtime version 14.0-compatible\n");
+var wrongVvpHost = ExternalToolHostSession.Create(parsedVvpProfile, fixture.WorkRoot, wrongVvpRunner);
+var wrongVvp = await new VvpVersionProbe(wrongVvpHost).RunAsync(userApproved: true);
+Check(wrongVvp.Status == ToolRunStatus.Blocked && !wrongVvp.MatchesExpected,
+    "vvp version inspection refuses a compatible-looking but non-exact output line");
+string vvpMutatedRuntimeDll = Path.Combine(vvpLib, "libtermcap-0.dll");
+var vvpMutationHost = ExternalToolHostSession.Create(parsedVvpProfile, fixture.WorkRoot,
+    new MutatingFixedOutputToolRunner("Icarus Verilog runtime version " + VvpVersionProbe.CandidateVersion + "\n", vvpMutatedRuntimeDll));
+var vvpMutated = await new VvpVersionProbe(vvpMutationHost).RunAsync(userApproved: true);
+Check(vvpMutated.Status == ToolRunStatus.Blocked &&
+      vvpMutated.Diagnostic.Contains("changed during version inspection", StringComparison.Ordinal),
+    "vvp probe refuses a runtime dependency changed during the approved action");
+File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "kernel32.dll"),
+    vvpMutatedRuntimeDll, overwrite: true);
+using (var vvpCancellation = new CancellationTokenSource())
+{
+    var vvpCancellationHost = ExternalToolHostSession.Create(parsedVvpProfile, fixture.WorkRoot,
+        new CancellingToolRunner(vvpCancellation));
+    var cancelledVvp = await new VvpVersionProbe(vvpCancellationHost)
+        .RunAsync(userApproved: true, vvpCancellation.Token);
+    Check(cancelledVvp.Status == ToolRunStatus.Cancelled,
+        "vvp version action cancellation propagates through the shared approval bridge");
+}
+var vvpShortLimit = new Dictionary<string, ApprovedToolExecutionLimits>(ExternalToolExecutionLimitDefaults.Create(), StringComparer.Ordinal)
+{
+    ["vvp"] = new(1, 65_536, 1_024, 1_048_576)
+};
+var vvpTimeoutProfile = parsedVvpProfile with { ExecutionLimits = vvpShortLimit };
+var vvpTimeoutHost = ExternalToolHostSession.Create(vvpTimeoutProfile, fixture.WorkRoot,
+    new DelayedToolRunner(TimeSpan.FromMilliseconds(50)));
+var timedOutVvp = await new VvpVersionProbe(vvpTimeoutHost).RunAsync(userApproved: true);
+Check(timedOutVvp.Status == ToolRunStatus.TimedOut,
+    "vvp version action enforces the tighter machine-local timeout limit");
+var vvpCapability = new StudioExternalCapability("vvp", "vvp-version", "fixture-release", "windows", [], []);
+using (var vvpPanel = ApprovedCapabilityPanelSession.CreateFromHostSession(vvpHost,
+    [new ExternalCapabilityBinding(vvpCapability, "version")]))
+{
+    long vvpRevision = vvpPanel.SwitchWorkspace(new ExternalWorkspaceBinding("vvp-fixture", fixture.WorkRoot,
+        new HashSet<string>(StringComparer.Ordinal), new Dictionary<string, string>(StringComparer.Ordinal)));
+    var vvpViews = await vvpPanel.InspectAsync();
+    Check(vvpViews.Single().Availability == ExternalToolAvailability.Available && vvpHostRunner.Count == 1,
+        "vvp catalog inspection verifies its runtime map without starting a process");
+    Check((await vvpPanel.RunApprovedAsync("vvp-version", vvpRevision)).Status == ToolRunStatus.Blocked &&
+          vvpHostRunner.Count == 1,
+        "vvp catalog refuses launch before separate one-use approval");
+    Check(vvpPanel.ApproveOnce("vvp-version", vvpRevision),
+        "vvp catalog requires an explicit one-use Approve gesture");
+    var vvpPanelReceipt = await vvpPanel.RunApprovedAsync("vvp-version", vvpRevision);
+    Check(vvpPanelReceipt.Status == ToolRunStatus.CompletedUnqualified && vvpHostRunner.Count == 2,
+        "vvp catalog routes approved inspection through the shared version probe and approval bridge");
+}
+var vvpDoc = System.Text.Json.JsonDocument.Parse(vvpProfileJson);
+var missingVvpRuntimeProfile = System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema,
+    installationReport = vvpReportPath,
+    tools = vvpDoc.RootElement.GetProperty("tools").EnumerateArray().Select(x => x.Clone()).ToArray()
+});
+var missingVvpRuntimePath = Path.Combine(fixture.WorkRoot, "vvp-missing-runtime-profile.json");
+await File.WriteAllTextAsync(missingVvpRuntimePath, missingVvpRuntimeProfile);
+var missingVvpRuntimeStartup = await ExternalToolStartupSettingsLoader.LoadAsync(fixture.WorkRoot, missingVvpRuntimePath);
+Check(missingVvpRuntimeStartup.NeedsSetup &&
+      missingVvpRuntimeStartup.Problem?.Contains("vvp runtime pins", StringComparison.Ordinal) == true,
+    "startup requires a distinct vvp runtime map when its executable is pinned");
+await File.AppendAllTextAsync(Path.Combine(vvpLib, "libtermcap-0.dll"), "stale runtime bytes");
+var staleVvpStartup = await ExternalToolStartupSettingsLoader.LoadAsync(fixture.WorkRoot, vvpProfilePath);
+Check(staleVvpStartup.NeedsSetup && staleVvpStartup.Problem?.Contains("vvp runtime identity stale", StringComparison.Ordinal) == true,
+    "startup blocks changed vvp dependency bytes despite a matching profile declaration");
+var graphvizTestBin = Path.Combine(fixture.WorkRoot, "graphviz-bin");
+Directory.CreateDirectory(graphvizTestBin);
+var graphvizTestExe = Path.Combine(graphvizTestBin, "dot.exe");
+File.Copy(Environment.ProcessPath ?? throw new InvalidOperationException("Native smoke apphost required."), graphvizTestExe);
+var graphvizFixtureTool = new ExternalToolProfileEntry("graphviz", "graphviz-fixture-1", graphvizTestExe,
+    Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(graphvizTestExe))));
+var graphvizPluginRoot = Path.Combine(fixture.WorkRoot, "graphviz-lib");
+Directory.CreateDirectory(graphvizPluginRoot);
+await File.WriteAllTextAsync(Path.Combine(graphvizPluginRoot, "config6"), "fixture plugin index\n");
+var graphvizSnapshot = await GraphvizRuntimeSnapshot.CaptureAsync(graphvizTestExe, graphvizPluginRoot);
+var graphvizFixtureRuntime = new GraphvizRuntimeProfile(graphvizPluginRoot,
+    graphvizSnapshot.FileSha256, graphvizSnapshot.IdentitySha256);
+var graphvizProfilePath = Path.Combine(fixture.WorkRoot, "graphviz-profile.json");
+await File.WriteAllTextAsync(graphvizProfilePath, System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema,
+    installationReport = Path.Combine(fixture.WorkRoot, "installation-report.json"),
+    tools = new[] { new { id = graphvizFixtureTool.Id, version = graphvizFixtureTool.Version,
+        executable = graphvizFixtureTool.ExecutablePath, sha256 = graphvizFixtureTool.ExecutableSha256 } },
+    graphvizRuntime = new { pluginDirectory = graphvizFixtureRuntime.PluginDirectory,
+        identitySha256 = graphvizFixtureRuntime.IdentitySha256, fileSha256 = graphvizFixtureRuntime.FileSha256 }
+}));
+var parsedGraphvizProfile = await ExternalToolProfileReader.ReadAsync(graphvizProfilePath);
+Check(parsedGraphvizProfile.GraphvizRuntime?.IdentitySha256 == graphvizFixtureRuntime.IdentitySha256 &&
+      parsedGraphvizProfile.GraphvizRuntime.FileSha256.Count == graphvizFixtureRuntime.FileSha256.Count,
+    "Graphviz profile parser validates and loads the bounded runtime map");
+await File.WriteAllTextAsync(inventoryPath, System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = "circuitweave.install-report/v1",
+    entries = new { graphviz = new { kind = "binary-archive", version = graphvizFixtureTool.Version,
+        executable = graphvizFixtureTool.ExecutablePath } }
+}));
+var graphvizStartup = await ExternalToolStartupSettingsLoader.LoadAsync(fixture.WorkRoot, graphvizProfilePath);
+Check(graphvizStartup.Problem is null && graphvizStartup.Profile?.GraphvizRuntime?.IdentitySha256 == graphvizFixtureRuntime.IdentitySha256,
+    "startup accepts current Graphviz executable and runtime pins without launching it");
+string graphvizConfigPath = Path.Combine(graphvizPluginRoot, "config6");
+await File.AppendAllTextAsync(graphvizConfigPath, "stale\n");
+var staleGraphvizStartup = await ExternalToolStartupSettingsLoader.LoadAsync(fixture.WorkRoot, graphvizProfilePath);
+Check(staleGraphvizStartup.NeedsSetup && staleGraphvizStartup.Problem?.Contains("Graphviz runtime", StringComparison.Ordinal) == true,
+    "startup detects stale Graphviz plugin/config bytes");
+await File.WriteAllTextAsync(graphvizConfigPath, "fixture plugin index\n");
+ExternalToolProfile sharedHostProfile = new("test-installation-report",
+    [graphvizFixtureTool, circtFixtureTool], CirctRuntime: circtFixtureRuntime,
+    GraphvizRuntime: graphvizFixtureRuntime,
+    ExecutionLimits: ExternalToolExecutionLimitDefaults.Create());
+var sharedHostRunner = new FixedOutputToolRunner("CIRCT firtool-1.163.0\n");
+ExternalToolHostSession sharedHost = ExternalToolHostSession.Create(sharedHostProfile,
+    fixture.WorkRoot, sharedHostRunner);
+Check(sharedHost.Registry.ProviderIds.OrderBy(x => x, StringComparer.Ordinal)
+        .SequenceEqual(new[] { "circt", "graphviz" }) && sharedHost.Bridge is not null,
+    "trusted host session composes Graphviz and CIRCT in one registry and one bridge");
+Check(sharedHost.Registry.TryGet("graphviz", out var registeredGraphviz) &&
+      registeredGraphviz.Actions["version"].ExactArguments.SequenceEqual(["-V"]) &&
+      registeredGraphviz.Actions["render"].ExactArguments.SequenceEqual(["-Tsvg"]) &&
+      registeredGraphviz.Environment.TryGetValue("GVBINDIR", out string? trustedGraphvizBindir) &&
+      trustedGraphvizBindir == graphvizPluginRoot &&
+      sharedHost.Registry.TryGet("circt", out var registeredCirct) &&
+      registeredCirct.Actions["version"].ExactArguments.SequenceEqual(["--version"]),
+    "shared host session exposes only fixed Graphviz and CIRCT argv");
+var noGraphvizHost = ExternalToolHostSession.Create(sharedHostProfile with
+    { Tools = [circtFixtureTool], GraphvizRuntime = null }, fixture.WorkRoot, new FixedOutputToolRunner(""));
+Check(!noGraphvizHost.Registry.TryGet("graphviz", out _),
+    "Graphviz provider is absent when no trusted profile pin is configured");
+Check(noGraphvizHost.GraphvizConfigurationProblem?.Contains("not configured", StringComparison.OrdinalIgnoreCase) == true,
+    "shared host session explains that Graphviz has no trusted profile pin");
+var missingGraphvizRuntimeHost = ExternalToolHostSession.Create(sharedHostProfile with
+    { GraphvizRuntime = null }, fixture.WorkRoot, new FixedOutputToolRunner(""));
+Check(!missingGraphvizRuntimeHost.Registry.TryGet("graphviz", out _) &&
+      missingGraphvizRuntimeHost.GraphvizConfigurationProblem?.Contains("runtime", StringComparison.OrdinalIgnoreCase) == true,
+    "Graphviz executable pin without trusted runtime map is fail-closed");
+var incompleteCirctHost = ExternalToolHostSession.Create(sharedHostProfile with
+    { CirctRuntime = null }, fixture.WorkRoot, new FixedOutputToolRunner(""));
+Check(!incompleteCirctHost.Registry.TryGet("circt", out _) &&
+      incompleteCirctHost.CirctConfigurationProblem?.Contains("runtime", StringComparison.OrdinalIgnoreCase) == true,
+    "CIRCT pin without runtime is omitted and reported as incomplete");
+var deniedCirctRunner = new FixedOutputToolRunner("CIRCT firtool-1.163.0\n");
+var deniedCirctHost = ExternalToolHostSession.Create(sharedHostProfile, fixture.WorkRoot, deniedCirctRunner);
+var deniedCirctProbe = await new CirctVersionProbe(deniedCirctHost).RunAsync(userApproved: false);
+Check(deniedCirctProbe.Status == ToolRunStatus.Blocked && deniedCirctRunner.Count == 0,
+    "CIRCT version probe requires explicit consent before process runner");
+var positiveCirctRunner = new FixedOutputToolRunner("CIRCT firtool-1.163.0\n");
+var positiveCirctHost = ExternalToolHostSession.Create(sharedHostProfile, fixture.WorkRoot, positiveCirctRunner);
+var positiveCirctProbe = await new CirctVersionProbe(positiveCirctHost).RunAsync(userApproved: true);
+Check(positiveCirctProbe.MatchesExpected && positiveCirctProbe.Status == ToolRunStatus.CompletedUnqualified &&
+      positiveCirctRunner.LastArguments.SequenceEqual(["--version"]) && positiveCirctRunner.LastInput is null &&
+      positiveCirctRunner.LastOutputLimit == 16 * 1024 && positiveCirctRunner.LastInputLimit == 1024,
+    "CIRCT version probe uses the shared bridge, fixed argv, bounded streams and returns unqualified output");
+var wrongRuntimeRunner = new FixedOutputToolRunner("CIRCT firtool-1.163.0\n");
+var wrongRuntimeHost = ExternalToolHostSession.Create(sharedHostProfile with
+    { CirctRuntime = circtFixtureRuntime with { IdentitySha256 = new string('0', 64) } },
+    fixture.WorkRoot, wrongRuntimeRunner);
+var wrongRuntimeProbe = await new CirctVersionProbe(wrongRuntimeHost).RunAsync(userApproved: true);
+Check(wrongRuntimeProbe.Status == ToolRunStatus.Blocked &&
+      wrongRuntimeHost.Registry.TryGet("circt", out _) &&
+      wrongRuntimeRunner.Count == 0,
+    "CIRCT runtime identity mismatch blocks before process invocation");
+var wrongCirctRunner = new FixedOutputToolRunner("CIRCT unrelated build\n");
+var wrongCirctProbe = await new CirctVersionProbe(
+    ExternalToolHostSession.Create(sharedHostProfile, fixture.WorkRoot, wrongCirctRunner))
+    .RunAsync(userApproved: true);
+Check(!wrongCirctProbe.MatchesExpected && wrongCirctProbe.Status == ToolRunStatus.Blocked,
+    "CIRCT version probe rejects output that differs from the pinned label");
+var embeddedCirctRunner = new FixedOutputToolRunner("Wrapper says CIRCT firtool-1.163.0-compatible\n");
+var embeddedCirctProbe = await new CirctVersionProbe(
+    ExternalToolHostSession.Create(sharedHostProfile, fixture.WorkRoot, embeddedCirctRunner))
+    .RunAsync(userApproved: true);
+Check(!embeddedCirctProbe.MatchesExpected && embeddedCirctProbe.Status == ToolRunStatus.Blocked,
+    "CIRCT version probe requires an exact version line");
+using (var circtCancellation = new CancellationTokenSource())
+{
+    var cancelRunner = new CancellingToolRunner(circtCancellation);
+    var cancelSession = ExternalToolHostSession.Create(sharedHostProfile, fixture.WorkRoot, cancelRunner);
+    CirctVersionProbeReceipt cancelledProbe = await new CirctVersionProbe(cancelSession)
+        .RunAsync(userApproved: true, circtCancellation.Token);
+    Check(cancelRunner.Count == 1 && cancelledProbe.Status == ToolRunStatus.Cancelled,
+        "CIRCT cancellation reaches the shared bridge runner");
+}
+var circtPanelEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+var circtPanelRunner = new StubRunner(async (_, token) =>
+{
+    circtPanelEntered.TrySetResult();
+    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+    return new ToolProcessResult(0, Encoding.UTF8.GetBytes("late CIRCT output"), [], false);
+});
+using (var circtPanel = ApprovedCapabilityPanelSession.CreateFromHostSession(
+    ExternalToolHostSession.Create(sharedHostProfile, fixture.WorkRoot, circtPanelRunner),
+    [new ExternalCapabilityBinding(new StudioExternalCapability("circt", "circt-version",
+        circtFixtureTool.Version, "windows", ["fir"], ["version"]), "version")]))
+{
+    long circtPanelRevision = circtPanel.SwitchWorkspace(new ExternalWorkspaceBinding(
+        "circt-cancel|snapshot-1", fixture.WorkRoot,
+        new HashSet<string>(StringComparer.Ordinal), new Dictionary<string, string>(StringComparer.Ordinal)));
+    var inspectedCirct = (await circtPanel.InspectAsync()).Single();
+    bool approvedCirct = circtPanel.ApproveOnce("circt-version", inspectedCirct.Revision);
+    Task<ToolExecutionReceipt> pendingCirct = circtPanel.RunApprovedAsync("circt-version", circtPanelRevision);
+    await circtPanelEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    circtPanel.Cancel();
+    ToolExecutionReceipt cancelledCirctPanel = await pendingCirct;
+    Check(inspectedCirct.Availability == ExternalToolAvailability.Available && approvedCirct &&
+          circtPanelRunner.SawCancellation && cancelledCirctPanel.Status == ToolRunStatus.Cancelled &&
+          cancelledCirctPanel.ActionId == "version" &&
+          cancelledCirctPanel.CapturedStdout.Length == 0 && cancelledCirctPanel.ArtifactSha256 is null,
+        "CIRCT panel reports explicit cancellation and suppresses late output/evidence");
+}
+if (OperatingSystem.IsWindows() && Environment.Is64BitProcess)
+{
+    var yosysBin = Path.Combine(fixture.WorkRoot, "yosys-bin");
+    var yosysLib = Path.Combine(fixture.WorkRoot, "yosys-lib");
+    Directory.CreateDirectory(yosysBin);
+    Directory.CreateDirectory(yosysLib);
+    var yosysFixtureExe = Path.Combine(yosysBin, "yosys.exe");
+    File.Copy(Environment.ProcessPath ?? throw new InvalidOperationException("Native smoke apphost required."), yosysFixtureExe);
+    var systemDll = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "kernel32.dll");
+    foreach (string dll in new[] { "libgcc_s_seh-1.dll", "libwinpthread-1.dll", "libstdc++-6.dll", "libffi-8.dll",
+                 "libreadline8.dll", "libtermcap-0.dll", "tcl86.dll", "zlib1.dll" })
+        File.Copy(systemDll, Path.Combine(yosysLib, dll));
+    var yosysSnapshot = await YosysWindowsInstallation.CaptureAsync(yosysFixtureExe, yosysLib);
+    var yosysRuntime = new YosysRuntimeProfile(yosysLib, yosysSnapshot.FileSha256,
+        yosysSnapshot.IdentitySha256, "0.70+368");
+    var yosysEntry = new ExternalToolProfileEntry("oss-cad-suite", "2026-11-10", yosysFixtureExe,
+        yosysSnapshot.FileSha256["yosys.exe"]);
+    var yosysFixtureProfile = sharedHostProfile with { Tools = [graphvizFixtureTool, circtFixtureTool, yosysEntry], YosysRuntime = yosysRuntime };
+    var deniedYosysRunner = new FixedOutputToolRunner("Yosys 0.70+368 (fixture)\n");
+    var deniedYosys = await new YosysVersionProbe(ExternalToolHostSession.Create(yosysFixtureProfile,
+        fixture.WorkRoot, deniedYosysRunner)).RunAsync(userApproved: false);
+    Check(deniedYosys.Status == ToolRunStatus.Blocked && deniedYosysRunner.Count == 0,
+        "Yosys fixed version action refuses without explicit user approval");
+    var positiveYosysRunner = new FixedOutputToolRunner("Yosys 0.70+368 (fixture)\n");
+    var positiveYosysHost = ExternalToolHostSession.Create(yosysFixtureProfile, fixture.WorkRoot, positiveYosysRunner);
+    var positiveYosys = await new YosysVersionProbe(positiveYosysHost).RunAsync(userApproved: true);
+    Check(positiveYosys.MatchesExpected && positiveYosys.Status == ToolRunStatus.CompletedUnqualified &&
+          positiveYosysRunner.LastArguments.SequenceEqual(["-V"]) && positiveYosysRunner.LastInput is null &&
+          positiveYosysRunner.LastOutputLimit == 16 * 1024,
+        "Yosys version probe uses exact -V, bounded bridge output and remains unqualified");
+    var yosysCapability = new StudioExternalCapability("yosys", "yosys-version", "0.70+368",
+        "windows", ["sv"], ["version"]);
+    using (var yosysPanel = ApprovedCapabilityPanelSession.CreateFromHostSession(positiveYosysHost,
+               [new ExternalCapabilityBinding(yosysCapability, "version")]))
+    {
+        yosysPanel.SwitchWorkspace(new ExternalWorkspaceBinding("yosys-panel", fixture.WorkRoot,
+            new HashSet<string>(StringComparer.Ordinal), new Dictionary<string, string>(StringComparer.Ordinal)));
+        var inspectedYosys = (await yosysPanel.InspectAsync()).Single();
+        bool approved = yosysPanel.ApproveOnce(yosysCapability.CapabilityId, inspectedYosys.Revision);
+        ToolExecutionReceipt panelYosys = await yosysPanel.RunApprovedAsync(yosysCapability.CapabilityId,
+            inspectedYosys.Revision);
+        Check(inspectedYosys.Availability == ExternalToolAvailability.Available && approved &&
+              panelYosys.Status == ToolRunStatus.CompletedUnqualified && positiveYosysRunner.Count == 2 &&
+              positiveYosysRunner.LastArguments.SequenceEqual(["-V"]),
+            "Yosys panel uses the shared inspect, one-use approval and fixed-version probe route");
+    }
+    var wrongYosysRuntime = ExternalToolHostSession.Create(yosysFixtureProfile with
+        { YosysRuntime = yosysRuntime with { IdentitySha256 = new string('0', 64) } }, fixture.WorkRoot,
+        new FixedOutputToolRunner("Yosys 0.70+368\n"));
+    var wrongYosysProbe = await new YosysVersionProbe(wrongYosysRuntime).RunAsync(userApproved: true);
+    Check(wrongYosysProbe.Status == ToolRunStatus.Blocked && wrongYosysRuntime.Registry.TryGet("yosys", out _),
+        "Yosys runtime aggregate mismatch fails closed");
+    var wrongYosysOutput = await new YosysVersionProbe(ExternalToolHostSession.Create(yosysFixtureProfile,
+        fixture.WorkRoot, new FixedOutputToolRunner("Wrapper: Yosys 0.70+368-compatible\n")))
+        .RunAsync(userApproved: true);
+    Check(wrongYosysOutput.Status == ToolRunStatus.Blocked && !wrongYosysOutput.MatchesExpected,
+        "Yosys version probe rejects embedded or compatible-looking version text");
+    var mutatedDll = Path.Combine(yosysLib, "zlib1.dll");
+    var mutatingYosysRunner = new MutatingFixedOutputToolRunner(
+        "Yosys 0.70+368 (fixture)\n", mutatedDll);
+    var changedDuringYosys = await new YosysVersionProbe(ExternalToolHostSession.Create(
+        yosysFixtureProfile, fixture.WorkRoot, mutatingYosysRunner)).RunAsync(userApproved: true);
+    Check(changedDuringYosys.Status == ToolRunStatus.Blocked && !changedDuringYosys.MatchesExpected,
+        "Yosys runtime mutation during fixed version action blocks the receipt");
+    File.Copy(systemDll, mutatedDll, overwrite: true);
+    using (var yosysCancellation = new CancellationTokenSource())
+    {
+        var cancellingYosysRunner = new CancellingToolRunner(yosysCancellation);
+        var cancelledYosys = await new YosysVersionProbe(ExternalToolHostSession.Create(
+            yosysFixtureProfile, fixture.WorkRoot, cancellingYosysRunner))
+            .RunAsync(userApproved: true, yosysCancellation.Token);
+        Check(cancelledYosys.Status == ToolRunStatus.Cancelled && cancellingYosysRunner.Count == 1,
+            "Yosys version action cancellation reaches the shared bridge runner");
+    }
+    var incompleteYosys = ExternalToolHostSession.Create(yosysFixtureProfile with { YosysRuntime = null },
+        fixture.WorkRoot, new FixedOutputToolRunner(""));
+    Check(!incompleteYosys.Registry.TryGet("yosys", out _) &&
+          incompleteYosys.YosysConfigurationProblem?.Contains("runtime", StringComparison.OrdinalIgnoreCase) == true,
+        "Yosys profile pin without the fixed runtime map is omitted and explained");
+
+    string slangFixtureRoot = Path.Combine(fixture.WorkRoot, "slang-host-fixture");
+    Directory.CreateDirectory(slangFixtureRoot);
+    string slangFixtureExe = Path.Combine(slangFixtureRoot, "slang-server.exe");
+    File.Copy(Environment.ProcessPath ?? throw new InvalidOperationException("Native smoke apphost required."), slangFixtureExe);
+    var slangEntry = new ExternalToolProfileEntry("slang-server", "v0.3.1", slangFixtureExe,
+        Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(slangFixtureExe))));
+    var slangProfile = sharedHostProfile with { Tools = [graphvizFixtureTool, circtFixtureTool, slangEntry] };
+    var deniedSlangRunner = new FixedOutputToolRunner("slang-server version 0.3.1+2ad996f\n");
+    var deniedSlangHost = ExternalToolHostSession.Create(slangProfile, fixture.WorkRoot, deniedSlangRunner);
+    var deniedSlang = await new SlangVersionProbe(deniedSlangHost).RunAsync(userApproved: false);
+    Check(deniedSlang.Status == ToolRunStatus.Blocked && deniedSlangRunner.Count == 0 &&
+          deniedSlangHost.Registry.TryGet("slang-server", out var registeredSlang) &&
+          registeredSlang.Actions.Count == 1 && registeredSlang.Actions["version"].ExactArguments.SequenceEqual(["--version"]),
+        "Slang host registration contains only the explicit fixed version action");
+    var positiveSlangRunner = new FixedOutputToolRunner("slang-server version 0.3.1+2ad996f\n");
+    var positiveSlangHost = ExternalToolHostSession.Create(slangProfile, fixture.WorkRoot, positiveSlangRunner);
+    var positiveSlang = await new SlangVersionProbe(positiveSlangHost).RunAsync(userApproved: true);
+    Check(positiveSlang.MatchesExpected && positiveSlang.Status == ToolRunStatus.CompletedUnqualified &&
+          positiveSlang.ObservedVersion == "0.3.1+2ad996f" &&
+          positiveSlangRunner.LastArguments.SequenceEqual(["--version"]) && positiveSlangRunner.LastInput is null &&
+          positiveSlangRunner.LastOutputLimit == 16 * 1024,
+        "Slang version probe accepts exact release core with bounded build metadata through shared bridge");
+    var wrongSlangOutput = await new SlangVersionProbe(ExternalToolHostSession.Create(slangProfile,
+        fixture.WorkRoot, new FixedOutputToolRunner("slang-server version 0.3.10+2ad996f\n")))
+        .RunAsync(userApproved: true);
+    Check(wrongSlangOutput.Status == ToolRunStatus.Blocked && !wrongSlangOutput.MatchesExpected,
+        "Slang version probe rejects a different release core despite matching prefix");
+    using (var slangCancellation = new CancellationTokenSource())
+    {
+        var cancellingSlangRunner = new CancellingToolRunner(slangCancellation);
+        var cancelledSlang = await new SlangVersionProbe(ExternalToolHostSession.Create(slangProfile,
+            fixture.WorkRoot, cancellingSlangRunner)).RunAsync(userApproved: true, slangCancellation.Token);
+        Check(cancelledSlang.Status == ToolRunStatus.Cancelled && cancellingSlangRunner.Count == 1,
+            "Slang version probe cancellation reaches the shared runner");
+    }
+    var shortSlangLimits = ExternalToolExecutionLimitDefaults.Create().ToDictionary(x => x.Key, x => x.Value,
+        StringComparer.OrdinalIgnoreCase);
+    shortSlangLimits["slang-server"] = new ApprovedToolExecutionLimits(1000, 16 * 1024, 1024, 1024);
+    var timeoutSlangRunner = new StubRunner(async (_, token) =>
+    {
+        await Task.Delay(Timeout.InfiniteTimeSpan, token);
+        return new ToolProcessResult(0, [], [], false);
+    });
+    var timedOutSlang = await new SlangVersionProbe(ExternalToolHostSession.Create(
+        slangProfile with { ExecutionLimits = shortSlangLimits }, fixture.WorkRoot, timeoutSlangRunner))
+        .RunAsync(userApproved: true);
+    Check(timedOutSlang.Status == ToolRunStatus.TimedOut,
+        "Slang fixed version probe observes the machine-local timeout cap (" + timedOutSlang.Status + ")");
+    using (var slangPanel = ApprovedCapabilityPanelSession.CreateFromHostSession(positiveSlangHost,
+               [new ExternalCapabilityBinding(new StudioExternalCapability("slang-server", "slang-version",
+                   "v0.3.1", "windows", ["sv"], ["version"]), "version")]))
+    {
+        slangPanel.SwitchWorkspace(new ExternalWorkspaceBinding("slang-panel", fixture.WorkRoot,
+            new HashSet<string>(StringComparer.Ordinal), new Dictionary<string, string>(StringComparer.Ordinal)));
+        var inspectedSlang = (await slangPanel.InspectAsync()).Single();
+        bool approved = slangPanel.ApproveOnce("slang-version", inspectedSlang.Revision);
+        ToolExecutionReceipt panelSlang = await slangPanel.RunApprovedAsync("slang-version", inspectedSlang.Revision);
+        Check(inspectedSlang.Availability == ExternalToolAvailability.Available && approved &&
+              panelSlang.Status == ToolRunStatus.CompletedUnqualified && positiveSlangRunner.Count == 2 &&
+              positiveSlangRunner.LastArguments.SequenceEqual(["--version"]),
+            "Slang version catalog uses shared inspect, one-use approval and fixed probe route");
+    }
+    string veribleBin = Directory.CreateDirectory(Path.Combine(fixture.WorkRoot, "verible-version-fixture")).FullName;
+    string veribleLintExe = Path.Combine(veribleBin, "verible-verilog-lint.exe");
+    string veribleFormatExe = Path.Combine(veribleBin, "verible-verilog-format.exe");
+    File.Copy(Environment.ProcessPath ?? throw new InvalidOperationException("Native smoke apphost required."), veribleLintExe);
+    File.Copy(Environment.ProcessPath ?? throw new InvalidOperationException("Native smoke apphost required."), veribleFormatExe);
+    string veribleVersion = "v0.0-4298-g085eef05";
+    var veribleLintEntry = new ExternalToolProfileEntry("verible", veribleVersion, veribleLintExe,
+        Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(veribleLintExe))));
+    var veribleFormatEntry = new ExternalToolProfileEntry("verible-format", veribleVersion, veribleFormatExe,
+        Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(veribleFormatExe))));
+    var veriblePanelRunner = new FixedOutputToolRunner("Version\t" + veribleVersion + "\n");
+    var veribleHost = ExternalToolHostSession.Create(sharedHostProfile with
+    {
+        Tools = [graphvizFixtureTool, circtFixtureTool, veribleLintEntry, veribleFormatEntry]
+    }, fixture.WorkRoot, veriblePanelRunner);
+    using (var veriblePanel = ApprovedCapabilityPanelSession.CreateFromHostSession(veribleHost,
+               [new ExternalCapabilityBinding(new StudioExternalCapability("verible", "verible-version",
+                    veribleVersion, "windows", [], ["version"]), "version"),
+                new ExternalCapabilityBinding(new StudioExternalCapability("verible-format", "verible-format-version",
+                    veribleVersion, "windows", [], ["version"]), "version")]))
+    {
+        veriblePanel.SwitchWorkspace(new ExternalWorkspaceBinding("verible-version-panel", fixture.WorkRoot,
+            new HashSet<string>(StringComparer.Ordinal), new Dictionary<string, string>(StringComparer.Ordinal)));
+        ExternalToolView inspectedLint = await veriblePanel.InspectCapabilityAsync("verible-version");
+        bool lintApproved = veriblePanel.ApproveOnce("verible-version", inspectedLint.Revision);
+        ToolExecutionReceipt lintVersion = await veriblePanel.RunApprovedAsync("verible-version", inspectedLint.Revision);
+        ExternalToolView inspectedFormat = await veriblePanel.InspectCapabilityAsync("verible-format-version");
+        bool formatApproved = veriblePanel.ApproveOnce("verible-format-version", inspectedFormat.Revision);
+        ToolExecutionReceipt formatVersion = await veriblePanel.RunApprovedAsync(
+            "verible-format-version", inspectedFormat.Revision);
+        Check(inspectedLint.Availability == ExternalToolAvailability.Available && lintApproved &&
+              lintVersion.Status == ToolRunStatus.CompletedUnqualified &&
+              inspectedFormat.Availability == ExternalToolAvailability.Available && formatApproved &&
+              formatVersion.Status == ToolRunStatus.CompletedUnqualified && veriblePanelRunner.Count == 2 &&
+              veriblePanelRunner.LastArguments.SequenceEqual(["--version"]),
+            "Verible lint/formatter catalog actions share selected-capability inspect, one-use approval and version routing");
+    }
+    var noSlangHost = ExternalToolHostSession.Create(sharedHostProfile with { Tools = [graphvizFixtureTool] },
+        fixture.WorkRoot, new FixedOutputToolRunner(""));
+    Check(!noSlangHost.Registry.TryGet("slang-server", out _) &&
+          noSlangHost.SlangConfigurationProblem?.Contains("not configured", StringComparison.OrdinalIgnoreCase) == true,
+        "Slang absent profile pin is reported without inferring an installation");
+
+    var gtkRoot = Path.Combine(fixture.WorkRoot, "gtkwave-host-fixture");
+    var gtkBin = Directory.CreateDirectory(Path.Combine(gtkRoot, "bin"));
+    var gtkHostLib = Directory.CreateDirectory(Path.Combine(gtkRoot, "lib"));
+    var gtkHostExe = Path.Combine(gtkBin.FullName, "gtkwave.exe");
+    File.Copy(Environment.ProcessPath ?? throw new InvalidOperationException("Native smoke apphost required."), gtkHostExe);
+    File.Copy(systemDll, Path.Combine(gtkBin.FullName, "gtk-runtime.dll"));
+    File.Copy(systemDll, Path.Combine(gtkHostLib.FullName, "gtk-support.dll"));
+    var gtkSnapshot = await GtkWaveRuntimeSnapshot.CaptureAsync(gtkHostExe, gtkHostLib.FullName);
+    var gtkVersion = "4.0.0-prealpha";
+    var gtkRuntime = new GtkWaveRuntimeProfile(gtkHostLib.FullName, gtkSnapshot.FileSha256, gtkSnapshot.IdentitySha256);
+    var gtkTool = new ExternalToolProfileEntry("gtkwave", gtkVersion, gtkHostExe,
+        gtkSnapshot.FileSha256["bin/gtkwave.exe"]);
+    var tracePath = Path.Combine(fixture.WorkRoot, "host-session.vcd");
+    const string traceBytes = "$date test $end\n$enddefinitions $end\n#0\n";
+    await File.WriteAllTextAsync(tracePath, traceBytes, new UTF8Encoding(false));
+    string traceHash = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(tracePath)));
+    var gtkPreview = new ViewerLaunchPreview("gtk-fixture", ViewerKind.GtkWave, gtkHostExe,
+        gtkTool.ExecutableSha256.ToLowerInvariant(), Path.GetFullPath(tracePath), new FileInfo(tracePath).Length,
+        "VCD", "Read-only candidate waveform handoff; NOT RUN / UNQUALIFIED RTL verification.")
+        { WaveformSha256 = traceHash };
+    var tokenClock = new ManualTimeProvider(DateTimeOffset.UtcNow);
+    var tokenStore = new GtkWavePreviewTokenStore(tokenClock);
+    string consumableToken = tokenStore.Register(gtkPreview, gtkHostExe, gtkTool.ExecutableSha256);
+    bool firstConsume = tokenStore.TryConsume(consumableToken, out ViewerLaunchPreview? consumedPreview);
+    Check(firstConsume && consumedPreview == gtkPreview &&
+          !tokenStore.TryConsume(consumableToken, out _),
+        "GTKWave preview token resolves its captured preview once and rejects replay");
+    string expiredToken = tokenStore.Register(gtkPreview, gtkHostExe, gtkTool.ExecutableSha256);
+    tokenClock.Advance(TimeSpan.FromMinutes(2));
+    Check(!tokenStore.TryConsume(expiredToken, out _),
+        "GTKWave preview token expires and is rejected at resolution");
+    var capacityStore = new GtkWavePreviewTokenStore();
+    int acceptedTokens = 0;
+    Parallel.For(0, 64, _ =>
+    {
+        try { capacityStore.Register(gtkPreview, gtkHostExe, gtkTool.ExecutableSha256); Interlocked.Increment(ref acceptedTokens); }
+        catch (InvalidOperationException) { }
+    });
+    Check(acceptedTokens == 32, "GTKWave concurrent preview token registration stays within its 32-entry cap");
+    var gtkHostProfile = new ExternalToolProfile("test-installation-report", [gtkTool],
+        GtkWaveRuntime: gtkRuntime, ExecutionLimits: ExternalToolExecutionLimitDefaults.Create());
+    var noLaunchGtkRunner = new GtkWaveHostFakeRunner("GTKWave Analyzer v" + gtkVersion + "\n");
+    var noLaunchGtkHost = ExternalToolHostSession.Create(gtkHostProfile, fixture.WorkRoot, noLaunchGtkRunner);
+    var noConsentGtk = await new GtkWaveApprovedHandoff().OpenAsync(noLaunchGtkHost, gtkPreview, userApproved: false);
+    Check(noConsentGtk.Status == ViewerStatus.Blocked && noLaunchGtkRunner.Count == 0 &&
+          noLaunchGtkHost.Registry.TryGet("gtkwave", out var sharedGtkProvider) &&
+          sharedGtkProvider.Actions["open"].ArgumentPolicy == ApprovedToolArgumentPolicy.GtkWavePreviewToken,
+        "GTKWave host session registers a closed token action and handoff starts no process without consent");
+    var noRuntimeGtkHost = ExternalToolHostSession.Create(gtkHostProfile with { GtkWaveRuntime = null },
+        fixture.WorkRoot, new GtkWaveHostFakeRunner("unused"));
+    Check(!noRuntimeGtkHost.Registry.TryGet("gtkwave", out _) &&
+          noRuntimeGtkHost.GtkWaveConfigurationProblem?.Contains("runtime", StringComparison.OrdinalIgnoreCase) == true,
+        "GTKWave executable pin without a runtime map is omitted and explained");
+    var staleGtkHost = ExternalToolHostSession.Create(gtkHostProfile with
+        { GtkWaveRuntime = gtkRuntime with { IdentitySha256 = new string('0', 64) } }, fixture.WorkRoot);
+    var staleGtkOpen = await new GtkWaveApprovedHandoff().OpenAsync(staleGtkHost, gtkPreview, userApproved: true);
+    Check(staleGtkOpen.Status == ViewerStatus.Blocked,
+        "GTKWave shared default runner blocks stale aggregate runtime identity before invocation");
+    var sharedGtkRunner = new GtkWaveHostFakeRunner("GTKWave Analyzer v" + gtkVersion + "\n");
+    var sharedGtkHost = ExternalToolHostSession.Create(gtkHostProfile, fixture.WorkRoot, sharedGtkRunner);
+    var sharedGtkOpen = await new GtkWaveApprovedHandoff().OpenAsync(sharedGtkHost, gtkPreview, userApproved: true);
+    Console.WriteLine($"GTKWave shared-host fixture: {sharedGtkOpen.Status} · {sharedGtkOpen.Diagnostic} · calls={sharedGtkRunner.Count}");
+    Check(sharedGtkOpen.Status == ViewerStatus.Launched && sharedGtkRunner.Count == 2 &&
+          sharedGtkRunner.Arguments[0].SequenceEqual(["--version"]) &&
+          sharedGtkRunner.Arguments[1].Count == 2 && sharedGtkRunner.Arguments[1][0] == "--open-token" &&
+          System.Text.RegularExpressions.Regex.IsMatch(sharedGtkRunner.Arguments[1][1], "\\A[0-9A-F]{64}\\z") &&
+          !sharedGtkRunner.Arguments[1][1].Contains(Path.GetFileName(tracePath), StringComparison.Ordinal),
+        "GTKWave version and digest-bound preview actions use the passed shared host bridge with opaque token argv");
+    var mismatchedGtkRunner = new GtkWaveHostFakeRunner("GTKWave Analyzer v0.0\n");
+    var mismatchedGtkHost = ExternalToolHostSession.Create(gtkHostProfile, fixture.WorkRoot, mismatchedGtkRunner);
+    Check((await new GtkWaveApprovedHandoff().OpenAsync(mismatchedGtkHost, gtkPreview, userApproved: true)).Status == ViewerStatus.Blocked &&
+          mismatchedGtkRunner.Count == 1,
+        "GTKWave shared-host handoff refuses a version mismatch before opening the trace");
+}
+await circtSnapshot.RequireCurrentAsync();
+using (var cancelledCirctSnapshot = new CancellationTokenSource())
+{
+    cancelledCirctSnapshot.Cancel();
+    try { await CirctRuntimeSnapshot.CaptureAsync(circtTestExe, circtTestBin, cancelledCirctSnapshot.Token); Check(false, "CIRCT runtime snapshot cancellation"); }
+    catch (OperationCanceledException) { Check(true, "CIRCT runtime snapshot cancellation"); }
+}
+File.Copy(circtTestDll, Path.Combine(circtTestBin, "added.dll"));
+try { await circtSnapshot.RequireCurrentAsync(); Check(false, "CIRCT runtime inventory addition marked stale"); }
+catch (InvalidDataException) { Check(true, "CIRCT runtime inventory addition marked stale"); }
+File.Delete(Path.Combine(circtTestBin, "added.dll"));
+await File.AppendAllTextAsync(circtTestDll, "changed");
+try { await circtSnapshot.RequireCurrentAsync(); Check(false, "CIRCT runtime changed bytes marked stale"); }
+catch (InvalidDataException) { Check(true, "CIRCT runtime changed bytes marked stale"); }
+var circtProfileJson = System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema,
+    installationReport = inventoryPath,
+    tools = new[] { new { id = "circt", version = "fixture-1", executable = circtTestExe,
+        sha256 = circtSnapshot.FileSha256["circt-opt.exe"] } },
+    circtRuntime = new { libraryDirectory = circtTestBin, identitySha256 = circtSnapshot.IdentitySha256,
+        fileSha256 = circtSnapshot.FileSha256 }
+});
+await File.WriteAllTextAsync(profilePath, circtProfileJson);
+var circtProfile = await ExternalToolProfileReader.ReadAsync(profilePath);
+Check(circtProfile.CirctRuntime?.FileSha256.Count == 2 &&
+      circtProfile.ExecutionLimits?["circt"].MaximumInputBytes == 1024,
+    "typed CIRCT runtime pins and default execution limits load from local profile");
+var badCirctIdentity = circtProfileJson.Replace(circtSnapshot.IdentitySha256, new string('0', 64), StringComparison.Ordinal);
+await File.WriteAllTextAsync(profilePath, badCirctIdentity);
+try { await ExternalToolProfileReader.ReadAsync(profilePath); Check(false, "CIRCT runtime aggregate identity mismatch rejected"); }
+catch (InvalidDataException) { Check(true, "CIRCT runtime aggregate identity mismatch rejected"); }
+string inventoryHash = new string('a', 64);
+await File.WriteAllTextAsync(inventoryPath, "{\"entries\":{\"source\":{\"kind\":\"git-source\",\"status\":\"source-only\",\"path\":\"//untrusted.invalid/source\"},\"server\":{\"executable\":\"not-a-real-program\",\"version\":\"1\",\"sha256\":\"" + inventoryHash + "\",\"executableSha256\":\"" + inventoryHash + "\"}}}");
+var inventory = await InstallationReportReader.ReadAsync(inventoryPath);
+Check(inventory.Count == 2 && inventory[0].Status == "source-only" && inventory[1].DeclaredExecutable == "not-a-real-program" &&
+      inventory[1].ArchiveSha256 == inventoryHash && inventory[1].ExecutableSha256 == inventoryHash,
+    "installation inventory labels archive and extracted executable digests as untrusted declarations");
+await File.WriteAllTextAsync(inventoryPath, "{\"entries\":{\"инструмент\":{\"version\":\"версия 1\",\"directRequirements\":[\"обычная зависимость\"]}}}");
+inventory = await InstallationReportReader.ReadAsync(inventoryPath);
+Check(inventory.Single().Version == "версия 1", "installation inventory accepts ordinary Unicode");
+foreach (var unsafeInventory in new[]
+{
+    "{\"entries\":{\"tool\\u202Eexe\":{}}}",
+    "{\"entries\":{\"tool\":{\"version\":\"1\\u202Eexe\"}}}",
+    "{\"entries\":{\"tool\":{\"path\":\"ok\\nforged\"}}}",
+    "{\"entries\":{\"tool\":{\"directRequirements\":[\"ok\\u2028forged\"]}}}"
+})
+{
+    await File.WriteAllTextAsync(inventoryPath, unsafeInventory);
+    try { await InstallationReportReader.ReadAsync(inventoryPath); Check(false, "unsafe installation display metadata rejected"); }
+    catch (InvalidDataException) { Check(true, "unsafe installation display metadata rejected"); }
+}
+await File.WriteAllTextAsync(inventoryPath, "{\"entries\":{\"server\":{\"sha256\":\"bad\"}}}");
+try { await InstallationReportReader.ReadAsync(inventoryPath); Check(false, "malformed inventory digest rejected"); }
+catch (InvalidDataException) { Check(true, "malformed inventory digest rejected"); }
+await File.WriteAllTextAsync(inventoryPath, "{\"entries\":{\"x\":{},\"X\":{}}}");
+try { await InstallationReportReader.ReadAsync(inventoryPath); Check(false, "duplicate inventory entries rejected"); }
+catch (InvalidDataException) { Check(true, "duplicate inventory entries rejected"); }
+await File.WriteAllTextAsync(inventoryPath, new string('x', InstallationReportReader.MaximumBytes + 1));
+try { await InstallationReportReader.ReadAsync(inventoryPath); Check(false, "oversized inventory rejected"); }
+catch (InvalidDataException) { Check(true, "oversized inventory rejected"); }
+using (var cancelledInventory = new CancellationTokenSource())
+{
+    cancelledInventory.Cancel();
+    await File.WriteAllTextAsync(inventoryPath, "{\"entries\":{}}");
+    try { await InstallationReportReader.ReadAsync(inventoryPath, cancelledInventory.Token); Check(false, "cancelled inventory rejected"); }
+    catch (OperationCanceledException) { Check(true, "cancelled inventory rejected"); }
+}
+var fakeInspectionPath = Path.Combine(fixture.WorkRoot, "fake-inspection.exe");
+var suiteRootHint = Path.Combine(fixture.WorkRoot, "suite");
+var yosysHint = Path.Combine(suiteRootHint, "bin", "yosys.exe");
+Check(InstallationReportReader.SuiteLibraryCandidate(yosysHint) == Path.Combine(suiteRootHint, "lib") &&
+      InstallationReportReader.SuiteLibraryCandidate(Path.Combine(suiteRootHint, "bin", "gtkwave.exe")) == Path.Combine(suiteRootHint, "lib") &&
+      InstallationReportReader.SuiteLibraryCandidate("relative/yosys.exe") is null &&
+      InstallationReportReader.SuiteLibraryCandidate(Path.Combine(suiteRootHint, "other", "yosys.exe")) is null &&
+      InstallationReportReader.SuiteLibraryCandidate(Path.Combine(suiteRootHint, "bin", "other.exe")) is null,
+    "suite library suggestion is a path-only convention for the selected binaries");
+await File.WriteAllBytesAsync(fakeInspectionPath, [0x4d, 0x5a, 0, 0]);
+var observedFake = await DeclaredExecutableInspector.InspectAsync(fakeInspectionPath);
+Check(!observedFake.WindowsX64Pe && observedFake.Sha256 == Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(fakeInspectionPath))), "malformed PE inspected but not identified as x64 PE");
+var observedProfile = new ExternalToolProfileEntry("slang-server", "1", observedFake.Path, observedFake.Sha256);
+Check(ExternalToolProfileReader.MatchesObservation(observedProfile, "slang-server", observedFake) &&
+      !ExternalToolProfileReader.MatchesObservation(observedProfile, "verible", observedFake) &&
+      !ExternalToolProfileReader.MatchesObservation(observedProfile with { ExecutableSha256 = new string('0', 64) }, "slang-server", observedFake) &&
+      !ExternalToolProfileReader.MatchesObservation(observedProfile with { ExecutablePath = observedFake.Path + ".other" }, "slang-server", observedFake) &&
+      !ExternalToolProfileReader.MatchesObservation(observedProfile with { ExecutableSha256 = "bad" }, "slang-server", observedFake),
+    "profile setup requires matching ID, observed path and executable pin");
+Check((await DeclaredExecutableInspector.InspectPinnedAsync(fakeInspectionPath, observedFake.Sha256.ToLowerInvariant())).Sha256 == observedFake.Sha256,
+    "configured pin matches captured bytes without launching");
+try { await DeclaredExecutableInspector.InspectPinnedAsync(fakeInspectionPath, new string('0', 64)); Check(false, "wrong configured pin rejected"); }
+catch (InvalidDataException) { Check(true, "wrong configured pin rejected"); }
+try { await DeclaredExecutableInspector.InspectPinnedAsync(fakeInspectionPath, "bad"); Check(false, "malformed configured pin rejected"); }
+catch (ArgumentException) { Check(true, "malformed configured pin rejected"); }
+try { await DeclaredExecutableInspector.InspectAsync(Path.Combine(fixture.WorkRoot, "missing.exe")); Check(false, "missing executable rejected"); }
+catch (IOException) { Check(true, "missing executable rejected"); }
+using (var cancelledInspection = new CancellationTokenSource())
+{
+    cancelledInspection.Cancel();
+    try { await DeclaredExecutableInspector.InspectAsync(fakeInspectionPath, cancelledInspection.Token); Check(false, "cancelled executable inspection rejected"); }
+    catch (OperationCanceledException) { Check(true, "cancelled executable inspection rejected"); }
+}
+if (args.Length == 3 && args[0] == "--python-eda-report")
+{
+    var declarations = await InstallationReportReader.ReadAsync(Path.GetFullPath(args[1]));
+    var pythonEdaDeclaration = declarations.SingleOrDefault(x => x.Id == "python-eda");
+    var snapshot = await PythonRuntimeSnapshot.CaptureVenvAsync(Path.GetFullPath(args[2]));
+    var inspection = await PythonEdaPackageInspector.InspectAsync(pythonEdaDeclaration, snapshot);
+    Check(inspection.State == PythonEdaPackageSetState.DeclaredPackagesMatchObserved && inspection.Requirements.Count > 0 &&
+          inspection.Requirements.All(x => x.Matches) && !inspection.GrantsLaunchCapability,
+        "declared Python EDA development package pins match the explicitly selected venv snapshot");
+    foreach (var requirement in inspection.Requirements)
+        Console.WriteLine($"Development package: {requirement.Name} {requirement.ObservedVersion} · declaration matched");
+    Console.WriteLine($"Python EDA package status: {inspection.State}; runtime SHA-256 {inspection.RuntimeSnapshotSha256}; no execution authorization.");
+}
+else if (args.Length == 3 && args[0] == "--python-inventory")
+{
+    var observed = await PythonRuntimeSnapshot.CaptureAsync(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
+    Check(observed.FileSha256.Count > 2, "explicit local Python trees inventoried without execution");
+    var realPackages = await PythonPackageInventory.ReadAsync(observed);
+    Check(realPackages.Any(p => p.Name.Equals("fusesoc", StringComparison.OrdinalIgnoreCase)) &&
+          realPackages.Any(p => p.Name.Equals("edalize", StringComparison.OrdinalIgnoreCase)) &&
+          realPackages.Any(p => p.Name.Equals("peakrdl", StringComparison.OrdinalIgnoreCase)), "installed EDA package metadata observed");
+    foreach (var package in realPackages.Where(p => p.Name.Equals("fusesoc", StringComparison.OrdinalIgnoreCase) || p.Name.Equals("edalize", StringComparison.OrdinalIgnoreCase) || p.Name.Equals("peakrdl", StringComparison.OrdinalIgnoreCase)))
+        Console.WriteLine($"Declared package: {package.Name} {package.Version}");
+    Console.WriteLine($"Python inventory: {observed.FileSha256.Count} files; SHA-256 {observed.IdentitySha256}; no execution authorization.");
+}
+else if (args.Length == 2 && args[0] == "--installation-report")
+{
+    var actual = await InstallationReportReader.ReadAsync(Path.GetFullPath(args[1]));
+    Check(actual.Any(x => x.Id == "slang-server" && x.DeclaredExecutable.EndsWith("slang-server.exe", StringComparison.OrdinalIgnoreCase)) &&
+          actual.Any(x => x.Id == "bender" && x.Status == "source-only"), "real installation report contains server and source-only Bender declarations");
+    if (OperatingSystem.IsWindows())
+    {
+        var iverilog = actual.SingleOrDefault(x => x.Id == "iverilog");
+        if (iverilog is not null)
+        {
+            var observedIverilog = await DeclaredExecutableInspector.InspectAsync(iverilog.DeclaredExecutable);
+            Check(iverilog.Kind == "binary-archive" && iverilog.Status == "extracted" &&
+                  iverilog.PackageId == "oss-cad-suite" && iverilog.Version == "2026-11-10" &&
+                  observedIverilog.WindowsX64Pe &&
+                  observedIverilog.Sha256.Equals(iverilog.ExecutableSha256, StringComparison.OrdinalIgnoreCase),
+                "real Icarus inventory resolves to matching native PE bytes through passive inspection only");
+            Console.WriteLine("Icarus compiler inventory SHA-256: " + observedIverilog.Sha256 + " · NO EXECUTABLE ACTION.");
+        }
+        else Console.WriteLine("SKIP: installation report has no Icarus compiler declaration; no file was selected or launched.");
+
+        foreach (string toolId in new[] { "sby", "eqy", "mcy" })
+        {
+            InstalledToolDeclaration? formalTool = actual.SingleOrDefault(x => x.Id == toolId);
+            if (formalTool is null) continue; // The separate final installation copy may be older.
+            string actualHash;
+            await using (var input = File.OpenRead(formalTool.DeclaredExecutable))
+                actualHash = Convert.ToHexString(await SHA256.HashDataAsync(input));
+            Check(formalTool.Kind == "binary-archive" && formalTool.Status == "extracted" &&
+                  formalTool.PackageId == "oss-cad-suite" && formalTool.Version == "2026-11-10" &&
+                  actualHash.Equals(formalTool.ExecutableSha256, StringComparison.OrdinalIgnoreCase),
+                $"real {toolId} inventory declaration matches the OSS CAD Suite package and current file bytes without launch");
+        }
+        var suite = actual.Single(x => x.Id == "oss-cad-suite");
+        var gtkPath = InstallationReportReader.SuiteGtkWaveCandidate(suite) ?? throw new Exception("GTKWave candidate missing.");
+        var gtk = await DeclaredExecutableInspector.InspectAsync(gtkPath);
+        Check(gtk.WindowsX64Pe && Path.GetFileName(gtk.Path) == "gtkwave.exe", "real suite GTKWave candidate is inspected explicitly");
+        Check(InstallationReportReader.SuiteGtkWaveCandidate(suite with { DeclaredExecutable = "relative/yosys.exe" }) is null &&
+              InstallationReportReader.SuiteGtkWaveCandidate(suite with { Id = "other" }) is null,
+            "GTKWave candidate rejected for relative or unrelated declaration");
+        var server = actual.Single(x => x.Id == "slang-server");
+        var binary = await DeclaredExecutableInspector.InspectAsync(server.DeclaredExecutable);
+        Check(binary.WindowsX64Pe && binary.Sha256 == Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(server.DeclaredExecutable))),
+            "real declared slang-server is an x64 PE and observed file SHA-256 matches");
+        var verilator = actual.SingleOrDefault(x => x.Id == "verilator");
+        if (verilator is not null)
+        {
+            Check(verilator.PackageId == "oss-cad-suite" && verilator.Version == "2026-11-10" &&
+                  verilator.ExecutableSha256.Length == 64,
+                "Verilator inventory preserves parent package identity, package release and separate executable digest");
+            var observedVerilator = await DeclaredExecutableInspector.InspectAsync(verilator.DeclaredExecutable);
+            Check(observedVerilator.WindowsX64Pe &&
+                  observedVerilator.Path.Equals(verilator.DeclaredExecutable, StringComparison.OrdinalIgnoreCase) &&
+                  observedVerilator.Sha256.Equals(verilator.ExecutableSha256, StringComparison.OrdinalIgnoreCase),
+                "real Verilator declaration resolves to the expected native executable bytes without launching it");
+            Console.WriteLine("Verilator report-selected bytes SHA-256: " + observedVerilator.Sha256 + " · NOT RUN.");
+        }
+        else Console.WriteLine("SKIP: installation report has no Verilator declaration; no file was selected or launched.");
+    }
+}
+else if (args.Length != 0) throw new ArgumentException("Use --installation-report <path>, --python-inventory <base> <venv>, --python-eda-report <report> <venv>, --probe-circt <profile>, --probe-circt-firtool <profile>, --probe-yosys <profile>, --probe-vvp <profile>, or --probe-slang-version <profile>.");
+await VerilatorRuntimeSmoke.RunAsync();
+Console.WriteLine($"S17 positive/negative smoke complete: {assertions} assertions. No EDA binaries required.");
+
+static string HexSha(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
+sealed class ManualTimeProvider(DateTimeOffset initial) : TimeProvider
+{
+    private DateTimeOffset _now = initial;
+    public override DateTimeOffset GetUtcNow() => _now;
+    public void Advance(TimeSpan delta) => _now += delta;
+}
+
+sealed class StubRunner(Func<ToolLaunchSpec, CancellationToken, Task<ToolProcessResult>> run) : IToolProcessRunner
+{
+    public int Count { get; private set; }
+    public bool SawCancellation { get; private set; }
+    public ToolLaunchSpec? Last { get; private set; }
+    public async Task<ToolProcessResult> RunAsync(ToolLaunchSpec spec, CancellationToken ct)
+    {
+        Count++;
+        Last = spec;
+        try { return await run(spec, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            SawCancellation = true;
+            throw;
+        }
+    }
+}
+
+sealed class StubDuplexRunner : IConfinedDuplexToolRunner
+{
+    public int Count { get; private set; }
+    public bool WaitForCancellation { get; set; }
+    public bool SawCancellation { get; private set; }
+
+    public async Task RunAsync(ToolLaunchSpec launch, Func<Stream, Stream, CancellationToken, Task> session,
+        CancellationToken cancellationToken)
+    {
+        Count++;
+        if (WaitForCancellation)
+        {
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken); }
+            catch (OperationCanceledException) { SawCancellation = true; throw; }
+        }
+        using var output = new MemoryStream();
+        using var input = new MemoryStream();
+        await session(output, input, cancellationToken);
+    }
+}
+
+sealed class FailingDuplexRunner(Exception failure) : IConfinedDuplexToolRunner
+{
+    public int Count { get; private set; }
+    public Task RunAsync(ToolLaunchSpec launch, Func<Stream, Stream, CancellationToken, Task> session,
+        CancellationToken cancellationToken)
+    {
+        Count++;
+        return Task.FromException(failure);
+    }
+}
+
+sealed class FixedOutputToolRunner(string output) : IToolProcessRunner
+{
+    public int Count { get; private set; }
+    public IReadOnlyList<string> LastArguments { get; private set; } = Array.Empty<string>();
+    public byte[]? LastInput { get; private set; }
+    public int LastOutputLimit { get; private set; }
+    public int LastInputLimit { get; private set; }
+
+    public Task<ToolProcessResult> RunAsync(ToolLaunchSpec launch, CancellationToken cancellationToken)
+    {
+        Count++;
+        LastArguments = launch.Arguments;
+        LastInput = launch.StandardInput;
+        LastOutputLimit = launch.MaximumOutputBytesPerStream;
+        LastInputLimit = launch.MaximumInputBytes;
+        return Task.FromResult(new ToolProcessResult(0, Encoding.UTF8.GetBytes(output), [], false));
+    }
+}
+
+sealed class MutatingFixedOutputToolRunner(string output, string fileToMutate) : IToolProcessRunner
+{
+    public Task<ToolProcessResult> RunAsync(ToolLaunchSpec launch, CancellationToken cancellationToken)
+    {
+        File.AppendAllText(fileToMutate, "mutation");
+        return Task.FromResult(new ToolProcessResult(0, Encoding.UTF8.GetBytes(output), [], false));
+    }
+}
+
+sealed class DelayedToolRunner(TimeSpan delay, string output = "Icarus Verilog runtime version " + VvpVersionProbe.CandidateVersion + "\n") : IToolProcessRunner
+{
+    public async Task<ToolProcessResult> RunAsync(ToolLaunchSpec launch, CancellationToken cancellationToken)
+    {
+        await Task.Delay(delay, cancellationToken);
+        return new ToolProcessResult(0, Encoding.UTF8.GetBytes(output), [], false);
+    }
+}
+
+sealed class GtkWaveHostFakeRunner(string versionOutput) : IToolProcessRunner
+{
+    public int Count { get; private set; }
+    public List<IReadOnlyList<string>> Arguments { get; } = [];
+
+    public Task<ToolProcessResult> RunAsync(ToolLaunchSpec launch, CancellationToken cancellationToken)
+    {
+        Count++;
+        Arguments.Add(launch.Arguments.ToArray());
+        if (launch.Arguments.SequenceEqual(["--version"]))
+            return Task.FromResult(new ToolProcessResult(0, Encoding.UTF8.GetBytes(versionOutput), [], false));
+        if (launch.Arguments.Count == 2 && launch.Arguments[0] == "--open-token" &&
+            System.Text.RegularExpressions.Regex.IsMatch(launch.Arguments[1], "\\A[0-9A-F]{64}\\z"))
+            return Task.FromResult(new ToolProcessResult(0, Encoding.UTF8.GetBytes("viewer started"), [], false,
+                StartedAndRunning: true));
+        throw new InvalidDataException("GTKWave fake runner received unexpected argv.");
+    }
+}
+
+sealed class CancellingToolRunner(CancellationTokenSource cancellation) : IToolProcessRunner
+{
+    public int Count { get; private set; }
+
+    public async Task<ToolProcessResult> RunAsync(ToolLaunchSpec launch, CancellationToken cancellationToken)
+    {
+        Count++;
+        cancellation.Cancel();
+        await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        throw new InvalidOperationException("Cancelled test runner unexpectedly returned.");
+    }
+}
+
+sealed class ToolFixture : IDisposable
+{
+    public string Root { get; } = Path.Combine(Path.GetTempPath(), "cw-s17-" + Guid.NewGuid().ToString("N"));
+    public string InstallRoot { get; }
+    public string WorkRoot { get; }
+    public string Executable { get; }
+    public string FileSha { get; }
+
+    public ToolFixture()
+    {
+        InstallRoot = Path.Combine(Root, "trusted-binaries");
+        WorkRoot = Path.Combine(Root, "work");
+        Directory.CreateDirectory(InstallRoot);
+        Directory.CreateDirectory(WorkRoot);
+        Executable = Path.Combine(InstallRoot, OperatingSystem.IsWindows() ? "fake-tool.exe" : "fake-tool");
+        byte[] binary = OperatingSystem.IsWindows()
+            ? [(byte)'M', (byte)'Z', 0, 0, 1, 2, 3, 4]
+            : [0x7f, (byte)'E', (byte)'L', (byte)'F', 1, 2, 3, 4];
+        File.WriteAllBytes(Executable, binary);
+        FileSha = Convert.ToHexString(SHA256.HashData(binary));
+    }
+
+    public ApprovedToolProvider Provider(ApprovedToolAction action,
+        IReadOnlyDictionary<string, string>? environment = null) =>
+        new("fake", "1.2.3", FileSha, InstallRoot, Executable, WorkRoot, [action],
+            environment ?? new Dictionary<string, string> { ["LANG"] = "C" });
+
+    public StudioToolRequest Request(IReadOnlyList<string> arguments) =>
+        new("fake", arguments, WorkRoot, TimeSpan.FromMilliseconds(250));
+
+    public void Dispose()
+    {
+        try { Directory.Delete(Root, recursive: true); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+}

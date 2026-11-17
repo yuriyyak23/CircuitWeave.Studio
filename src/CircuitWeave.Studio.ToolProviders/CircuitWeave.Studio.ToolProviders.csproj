@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
+    <ProjectReference Include="../CircuitWeave.Studio.RtlSource/CircuitWeave.Studio.RtlSource.csproj" />
+    <ProjectReference Include="../CircuitWeave.Studio.WaveformViewers/CircuitWeave.Studio.WaveformViewers.csproj" />
+    <ProjectReference Include="../CircuitWeave.Studio.Export/CircuitWeave.Studio.Export.csproj" />
+  </ItemGroup>
+</Project>

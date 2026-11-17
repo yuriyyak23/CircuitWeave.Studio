@@ -1,0 +1,350 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text.Json;
+using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.Model;
+
+static void Check(bool ok, string what)
+{
+    if (!ok) throw new InvalidOperationException("S03 smoke: " + what);
+}
+
+static async Task Eventually(Func<bool> condition, string what)
+{
+    var deadline = DateTime.UtcNow.AddSeconds(8);
+    while (DateTime.UtcNow < deadline)
+    {
+        if (condition()) return;
+        await Task.Delay(30);
+    }
+    Check(false, what);
+}
+
+const string Hwir = """
+    {"schemaVersion":"hwir/v0.1","topModule":"top","modules":[
+      {"id":"top","name":"top","ports":[],"nodes":[],"instances":[]}
+    ]}
+    """;
+
+var workspace = Path.Combine(Path.GetTempPath(), "cwstudio-s03-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(workspace);
+var manifestPath = Path.Combine(workspace, "studio.project.json");
+var loader = new StudioWorkspaceLoader();
+if (args.Length != 0 && (args.Length != 2 || args[0] != "--mlir-file"))
+    throw new ArgumentException("Use --mlir-file <explicit local MLIR artifact>.");
+var externalMlir = args.Length == 2 ? await File.ReadAllBytesAsync(Path.GetFullPath(args[1])) : null;
+if (externalMlir is { Length: > 1_000_000 }) throw new ArgumentException("MLIR fixture exceeds preview limit.");
+
+async Task<(StudioProjectManifest Manifest, string HwirPath, string RtlPath)> Bundle(
+    string id, char directoryId)
+{
+    var snapshot = Path.Combine(workspace, "snapshots", new string(directoryId, 64));
+    Directory.CreateDirectory(snapshot);
+    var hwir = Path.Combine(snapshot, "hwir-preview.json");
+    var rtl = Path.Combine(snapshot, "candidate.sv");
+    var mlir = Path.Combine(snapshot, "candidate.mlir");
+    var invalidMlir = Path.Combine(snapshot, "invalid.mlir");
+    await File.WriteAllTextAsync(hwir, Hwir);
+    await File.WriteAllTextAsync(rtl, "module top; endmodule\n// " + id + "\n");
+    await File.WriteAllTextAsync(mlir, "module { hw.module @top() {} }\n");
+    await File.WriteAllBytesAsync(invalidMlir, [0xff]);
+    async Task<StudioArtifactReference> Artifact(
+        string name, StudioArtifactKind kind, string file)
+    {
+        var bytes = await File.ReadAllBytesAsync(file);
+        var relative = Path.GetRelativePath(workspace, file).Replace('\\', '/');
+        return new(name, kind, relative,
+            Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), bytes.LongLength);
+    }
+    var artifacts = new List<StudioArtifactReference>
+    {
+        await Artifact("hwir", StudioArtifactKind.HardwareIr, hwir),
+        await Artifact("rtl", StudioArtifactKind.SystemVerilog, rtl),
+        await Artifact("mlir", StudioArtifactKind.Mlir, mlir),
+        await Artifact("mlir-invalid", StudioArtifactKind.Mlir, invalidMlir)
+    };
+    if (externalMlir is not null)
+    {
+        var externalPath = Path.Combine(snapshot, "external.mlir");
+        await File.WriteAllBytesAsync(externalPath, externalMlir);
+        artifacts.Add(await Artifact("mlir-external", StudioArtifactKind.Mlir, externalPath));
+    }
+    return (new StudioProjectManifest(StudioContractVersions.Project, id, id, artifacts, "hwir"),
+        hwir, rtl);
+}
+
+async Task Publish(StudioProjectManifest manifest)
+{
+    var stagedPointer = Path.Combine(workspace, "manifest.next-" + Guid.NewGuid().ToString("N"));
+    await File.WriteAllTextAsync(stagedPointer, JsonSerializer.Serialize(manifest, StudioJson.Options));
+    File.Move(stagedPointer, manifestPath, overwrite: true); // manifest published LAST
+}
+
+try
+{
+    var first = await Bundle("first", 'a');
+    await Publish(first.Manifest);
+    var imported = await loader.OpenAsync(manifestPath);
+    Check(imported.Success && imported.Value is not null, "original import remains valid");
+    var firstSession = imported.Value!;
+    Check(firstSession.Project.ProjectId == "first" &&
+          firstSession.ProjectPath == manifestPath &&
+          firstSession.Artifacts.All(a => a.HasDeclaredDigest) &&
+          firstSession.Graph.Trust == StudioDocumentTrust.StructuralOnly &&
+          firstSession.RtlText!.Contains("module top", StringComparison.Ordinal) &&
+          firstSession.Diagnostics.Any(d => d.Contains("not RTL equivalence", StringComparison.Ordinal)),
+        "source API and candidate-only trust preserved");
+    Check(firstSession.Artifacts is not List<StudioArtifactInspection>,
+        "published inspection list is not mutable List");
+    Check(firstSession.MlirPreviews?.Count == (externalMlir is null ? 2 : 3) &&
+          firstSession.MlirPreviews[0].Text!.Contains("hw.module", StringComparison.Ordinal) &&
+          firstSession.MlirPreviews[0].HasDeclaredDigest && firstSession.MlirPreviews[1].HasDeclaredDigest &&
+          firstSession.MlirPreviews[1].Text is null &&
+          firstSession.MlirPreviews[1].UnavailableReason!.Contains("UTF-8", StringComparison.Ordinal),
+        "verified MLIR previews show text and reject invalid UTF-8 without rejecting workspace");
+    if (externalMlir is not null)
+    {
+        var actual = firstSession.MlirPreviews!.Single(x => x.ArtifactId == "mlir-external");
+        Check(actual.Text is not null && System.Text.Encoding.UTF8.GetBytes(actual.Text).SequenceEqual(externalMlir) &&
+              actual.Sha256.Equals(Convert.ToHexString(SHA256.HashData(externalMlir)), StringComparison.OrdinalIgnoreCase),
+            "explicit MLIR output survives hash-checked workspace import");
+        Console.WriteLine("PASS explicit local MLIR imported as candidate text; CIRCT was not launched by Studio.");
+    }
+    var mlirPath = Path.Combine(Path.GetDirectoryName(first.HwirPath)!, "candidate.mlir");
+    var originalMlir = await File.ReadAllBytesAsync(mlirPath);
+    await File.WriteAllTextAsync(mlirPath, "modified MLIR");
+    var changedMlir = await loader.OpenAsync(manifestPath);
+    Check(!changedMlir.Success, "changed MLIR fails artifact integrity check");
+    await File.WriteAllBytesAsync(mlirPath, originalMlir);
+
+    var updates = new ConcurrentQueue<StudioWorkspaceReloadEventArgs>();
+    using (var coordinator = new StudioWorkspaceReloadCoordinator(
+               manifestPath, loader.OpenAsync, TimeSpan.FromMilliseconds(130)))
+    {
+        coordinator.StateChanged += (_, e) => updates.Enqueue(e);
+        await coordinator.ReloadAsync();
+        await Eventually(() => coordinator.CurrentSession?.Project.ProjectId == "first",
+            "first publish visible");
+        var old = coordinator.CurrentSession!;
+
+        // Publisher-like staging writes must NOT publish until atomic pointer rename.
+        var second = await Bundle("second", 'b');
+        await File.WriteAllTextAsync(Path.Combine(workspace, "unrelated.tmp"), "staging");
+        await Task.Delay(350);
+        Check(ReferenceEquals(coordinator.CurrentSession, old),
+            "staging/unrelated writes ignored");
+        await Publish(second.Manifest);
+        await Eventually(() => coordinator.CurrentSession?.Project.ProjectId == "second",
+            "manifest rename publishes second snapshot");
+        Check(!ReferenceEquals(coordinator.CurrentSession, old), "atomic session swap");
+
+        // Multiple manifests in a burst coalesce to the final generation.
+        var third = await Bundle("third", 'c');
+        var fourth = await Bundle("fourth", 'd');
+        var fifth = await Bundle("fifth", 'e');
+        await Publish(third.Manifest);
+        await Publish(fourth.Manifest);
+        await Publish(fifth.Manifest);
+        await Eventually(() => coordinator.CurrentSession?.Project.ProjectId == "fifth",
+            "last manifest wins on burst");
+        await Task.Delay(400);
+        Check(coordinator.CurrentSession?.Project.ProjectId == "fifth",
+            "no stale post-burst overwrite");
+        var stable = coordinator.CurrentSession!;
+        var publishedBefore = updates.Count(e => e.Phase == StudioWorkspaceReloadPhase.Published);
+        await File.WriteAllTextAsync(Path.Combine(workspace, "noise.json"), "1");
+        await File.AppendAllTextAsync(Path.Combine(workspace, "noise.json"), "2");
+        await Task.Delay(300);
+        Check(updates.Count(e => e.Phase == StudioWorkspaceReloadPhase.Published) ==
+              publishedBefore, "artifact notifications do not cause a reload cycle");
+
+        // Bad byte digest: preserve the previously validated session.
+        var tampered = await Bundle("tampered", '6');
+        await File.AppendAllTextAsync(tampered.RtlPath, "// modified after digest\n");
+        await Publish(tampered.Manifest);
+        await coordinator.ReloadAsync();
+        Check(ReferenceEquals(coordinator.CurrentSession, stable) &&
+              updates.Any(e => e.Phase == StudioWorkspaceReloadPhase.Rejected &&
+                  e.Diagnostic?.Contains("SHA-256", StringComparison.Ordinal) == true),
+            "hash mismatch rejects without partial replacement");
+
+        // Incomplete folder and old manifest do not replace the snapshot.
+        var missing = await Bundle("missing", '7');
+        File.Delete(missing.HwirPath);
+        await Publish(missing.Manifest);
+        await coordinator.ReloadAsync();
+        Check(ReferenceEquals(coordinator.CurrentSession, stable),
+            "manifest referencing incomplete folder rejected");
+        var stale = await Bundle("stale", '8');
+        await Publish(stale.Manifest);
+        File.Delete(stale.RtlPath);
+        await coordinator.ReloadAsync();
+        Check(ReferenceEquals(coordinator.CurrentSession, stable),
+            "deleted referenced artifact rejected");
+
+        // Directory link even when it resolves to an otherwise-valid inside snapshot.
+        var link = Path.Combine(workspace, "snapshots", new string('f', 64));
+        var linked = false;
+        try
+        {
+            Directory.CreateSymbolicLink(link, Path.GetDirectoryName(first.HwirPath)!);
+            linked = true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            PlatformNotSupportedException) { /* Windows without symlink privilege */ }
+        if (linked)
+        {
+            var path = "snapshots/" + new string('f', 64) + "/hwir-preview.json";
+            var evil = first.Manifest with
+            {
+                ProjectId = "reparse",
+                Artifacts = first.Manifest.Artifacts.Select(a =>
+                    a.Id == "hwir" ? a with { RelativePath = path } : a).ToArray()
+            };
+            await Publish(evil);
+            await coordinator.ReloadAsync();
+            Check(ReferenceEquals(coordinator.CurrentSession, stable),
+                "reparse link rejected before reading");
+        }
+
+        // Scan succeeded, then an artifact was unlinked before the next Read.
+        var raced = await Bundle("lost-after-scan", '9');
+        var checkedPath = new WorkspaceArtifactLocator().ResolveExistingPath(
+            workspace, raced.Manifest.Artifacts[0]);
+        Check(File.Exists(checkedPath), "pre-read scan located artifact");
+        File.Delete(checkedPath);
+        await Publish(raced.Manifest);
+        await coordinator.ReloadAsync();
+        Check(ReferenceEquals(coordinator.CurrentSession, stable),
+            "file disappearing between scan and read never replaces snapshot");
+
+        // Two different artifact IDs naming one path must be rejected before capture,
+    // even when both digests and lengths are individually correct.
+    var alias = await Bundle("alias", '1');
+    var aliasedManifest = alias.Manifest with
+    {
+        Artifacts = alias.Manifest.Artifacts.Concat(
+            [alias.Manifest.Artifacts[0] with { Id = "same-file-other-id" }]).ToArray()
+    };
+    await Publish(aliasedManifest);
+    var aliasImport = await loader.OpenAsync(manifestPath);
+    Check(!aliasImport.Success &&
+          aliasImport.Error?.Contains("collid", StringComparison.OrdinalIgnoreCase) == true,
+        "manifest artifact path alias rejected before snapshot capture");
+    await coordinator.ReloadAsync();
+    Check(ReferenceEquals(coordinator.CurrentSession, stable),
+        "path alias rejection retains previous session");
+
+    // Recovery from all failures: no sticky rejected state.
+        var recovered = await Bundle("recovered", '0');
+        await Publish(recovered.Manifest);
+        await coordinator.ReloadAsync();
+        Check(coordinator.CurrentSession?.Project.ProjectId == "recovered",
+            "valid snapshot replaces prior one after rejections");
+        Check(updates.Where(e => e.Phase == StudioWorkspaceReloadPhase.Published)
+              .All(e => e.CurrentSession!.Graph.Trust == StudioDocumentTrust.StructuralOnly),
+            "no publish promotes proof");
+    }
+
+    // Adversarial noncooperative loaders: cancellation and generation are checked
+    // even when an outdated operation completes successfully OUT OF ORDER.
+    var slow = new TaskCompletionSource<StudioLoadResult<StudioWorkspaceSession>>(
+        TaskCreationOptions.RunContinuationsAsynchronously);
+    var fast = new TaskCompletionSource<StudioLoadResult<StudioWorkspaceSession>>(
+        TaskCreationOptions.RunContinuationsAsynchronously);
+    var call = 0;
+    using (var concurrent = new StudioWorkspaceReloadCoordinator(
+        manifestPath,
+        (_, _) => Interlocked.Increment(ref call) == 1 ? slow.Task : fast.Task,
+        TimeSpan.FromSeconds(1)))
+    {
+        var observed = new ConcurrentQueue<StudioWorkspaceReloadEventArgs>();
+        concurrent.StateChanged += (_, e) => observed.Enqueue(e);
+        var pendingOld = concurrent.ReloadAsync();
+        var pendingNew = concurrent.ReloadAsync();
+        fast.SetResult(new(firstSession with { Project = firstSession.Project with
+            { ProjectId = "last" } }, null));
+        await pendingNew;
+        slow.SetResult(new(firstSession, null));
+        await pendingOld;
+        Check(concurrent.CurrentSession?.Project.ProjectId == "last" &&
+              observed.Count(e => e.Phase == StudioWorkspaceReloadPhase.Published) == 1,
+            "old and canceled result cannot overwrite last generation");
+    }
+
+    var delayed = new TaskCompletionSource<StudioLoadResult<StudioWorkspaceSession>>(
+        TaskCreationOptions.RunContinuationsAsynchronously);
+    using (var canceled = new StudioWorkspaceReloadCoordinator(
+               manifestPath, (_, _) => delayed.Task, TimeSpan.FromSeconds(1)))
+    {
+        using var cancellation = new CancellationTokenSource();
+        var task = canceled.ReloadAsync(cancellation.Token);
+        cancellation.Cancel();
+        delayed.SetResult(new(firstSession, null));
+        await task;
+        Check(canceled.CurrentSession is null, "external cancellation drops successful late load");
+    }
+
+    // A reentrant observer that starts a new load cannot cause later observers to
+    // see the obsolete Loading event or a stale successful publication.
+    var entered = 0;
+    var seen = new List<long>();
+    using (var reentrant = new StudioWorkspaceReloadCoordinator(
+               manifestPath, (_, _) => Task.FromResult(
+                   new StudioLoadResult<StudioWorkspaceSession>(firstSession, null)),
+               TimeSpan.FromSeconds(5)))
+    {
+        reentrant.StateChanged += (_, e) =>
+        {
+            if (e.Phase == StudioWorkspaceReloadPhase.Loading &&
+                Interlocked.Increment(ref entered) == 1)
+                _ = reentrant.ReloadAsync();
+        };
+        reentrant.StateChanged += (_, e) =>
+        {
+            seen.Add(e.Generation);
+        };
+        await reentrant.ReloadAsync();
+        Check(seen.SequenceEqual(seen.Order()) &&
+              seen.All(g => g == reentrant.Generation) &&
+              reentrant.CurrentSession is not null,
+            "reentrant event dispatch cannot publish an obsolete generation");
+    }
+
+    // A failing watcher subscriber must not prevent subsequent observers or
+    // poison future FS events, even under manifest pointer rename bursts.
+    var delivered = 0;
+    using (var watcher = new StudioProjectWatcher(manifestPath, TimeSpan.FromMilliseconds(10)))
+    {
+        watcher.ArtifactsChanged += (_, _) => throw new InvalidOperationException("broken UI");
+        watcher.ArtifactsChanged += (_, _) => Interlocked.Increment(ref delivered);
+        for (var i = 0; i < 30; i++) await Publish(first.Manifest);
+        await Eventually(() => Volatile.Read(ref delivered) > 0,
+            "watcher notifies healthy subscriber after burst");
+    }
+
+    var late = new TaskCompletionSource<StudioLoadResult<StudioWorkspaceSession>>(
+        TaskCreationOptions.RunContinuationsAsynchronously);
+    var disposed = new StudioWorkspaceReloadCoordinator(
+        manifestPath, (_, _) => late.Task, TimeSpan.FromSeconds(1));
+    var afterDispose = new ConcurrentQueue<StudioWorkspaceReloadEventArgs>();
+    disposed.StateChanged += (_, e) => afterDispose.Enqueue(e);
+    var running = disposed.ReloadAsync();
+    disposed.Dispose();
+    late.SetResult(new(firstSession, null));
+    await running;
+    Check(disposed.CurrentSession is null &&
+          !afterDispose.Any(e => e.Phase == StudioWorkspaceReloadPhase.Published),
+        "dispose prevents late publication");
+    bool throws = false;
+    try { await disposed.ReloadAsync(); }
+    catch (ObjectDisposedException) { throws = true; }
+    Check(throws, "reload after disposal refused");
+}
+finally
+{
+    Directory.Delete(workspace, recursive: true);
+}
+
+Console.WriteLine("Studio S03 workspace reload smoke PASS (read-only, no RTL verification).");

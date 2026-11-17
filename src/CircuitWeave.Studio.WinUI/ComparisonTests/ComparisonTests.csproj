@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Components/Comparison/ComparisonProjection.cs" Link="ComparisonProjection.cs" />
+    <ProjectReference Include="../../CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
+    <ProjectReference Include="../../CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
+  </ItemGroup>
+</Project>

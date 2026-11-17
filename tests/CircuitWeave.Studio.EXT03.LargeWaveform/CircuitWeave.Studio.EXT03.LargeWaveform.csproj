@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/CircuitWeave.Studio.ToolProviders/CircuitWeave.Studio.ToolProviders.csproj" />
+    <ProjectReference Include="../../src/CircuitWeave.Studio.Traces/CircuitWeave.Studio.Traces.csproj" />
+  </ItemGroup>
+</Project>

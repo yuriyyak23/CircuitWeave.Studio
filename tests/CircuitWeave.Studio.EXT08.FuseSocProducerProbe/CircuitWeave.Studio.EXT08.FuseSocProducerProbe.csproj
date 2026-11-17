@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <CircuitWeaveProducerRoot Condition="'$(CircuitWeaveProducerRoot)' == ''">../../eng/interop-fixtures/_producer</CircuitWeaveProducerRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(CircuitWeaveProducerRoot)/src/CircuitWeave.IP/CircuitWeave.IP.csproj" />
+  </ItemGroup>
+</Project>

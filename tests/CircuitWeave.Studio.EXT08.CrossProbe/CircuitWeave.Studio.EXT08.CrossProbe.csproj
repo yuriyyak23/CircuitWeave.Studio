@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
+    <ProjectReference Include="../../src/CircuitWeave.Studio.SourceNavigation/CircuitWeave.Studio.SourceNavigation.csproj" />
+    <ProjectReference Include="../../src/CircuitWeave.Studio.GraphNavigation/CircuitWeave.Studio.GraphNavigation.csproj" />
+    <ProjectReference Include="../../src/CircuitWeave.Studio.SnapshotIndex/CircuitWeave.Studio.SnapshotIndex.csproj" />
+    <Content Include="fixtures/source-map-v1.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

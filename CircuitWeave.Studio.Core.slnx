@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
+    <Project Path="src/CircuitWeave.Studio.Model/CircuitWeave.Studio.Model.csproj" />
+    <Project Path="src/CircuitWeave.Studio.Export/CircuitWeave.Studio.Export.csproj" />
+    <Project Path="src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
+    <Project Path="src/CircuitWeave.Studio.Traces/CircuitWeave.Studio.Traces.csproj" />
+    <Project Path="src/CircuitWeave.Studio.Presentation/CircuitWeave.Studio.Presentation.csproj" />
+    <Project Path="src/CircuitWeave.Studio.RtlSource/CircuitWeave.Studio.RtlSource.csproj" />
+    <Project Path="src/CircuitWeave.Studio.ToolProviders/CircuitWeave.Studio.ToolProviders.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/CircuitWeave.Studio.Smoke/CircuitWeave.Studio.Smoke.csproj" />
+  </Folder>
+</Solution>

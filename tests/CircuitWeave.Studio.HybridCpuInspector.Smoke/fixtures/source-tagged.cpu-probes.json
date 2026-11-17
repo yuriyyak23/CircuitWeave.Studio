@@ -1,0 +1,550 @@
+{
+  "schemaVersion": "cwstudio.cpu-probes/v1",
+  "snapshotId": "fixture-snapshot",
+  "artifactId": "cpu-probes",
+  "probeSetId": "fixture-probes-v1",
+  "disposition": "candidateUnqualified",
+  "contexts": [
+    {
+      "contextId": 0,
+      "sourceTag": "ctx:0"
+    },
+    {
+      "contextId": 1,
+      "sourceTag": "ctx:1"
+    },
+    {
+      "contextId": 2,
+      "sourceTag": "ctx:2"
+    },
+    {
+      "contextId": 3,
+      "sourceTag": "ctx:3"
+    }
+  ],
+  "lanes": [
+    {
+      "laneId": 0,
+      "laneType": "ALU",
+      "hardPinned": false,
+      "sourceTag": "lane:0"
+    },
+    {
+      "laneId": 1,
+      "laneType": "ALU",
+      "hardPinned": false,
+      "sourceTag": "lane:1"
+    },
+    {
+      "laneId": 2,
+      "laneType": "ALU",
+      "hardPinned": false,
+      "sourceTag": "lane:2"
+    },
+    {
+      "laneId": 3,
+      "laneType": "ALU",
+      "hardPinned": false,
+      "sourceTag": "lane:3"
+    },
+    {
+      "laneId": 4,
+      "laneType": "LSU",
+      "hardPinned": false,
+      "sourceTag": "lane:4"
+    },
+    {
+      "laneId": 5,
+      "laneType": "LSU",
+      "hardPinned": false,
+      "sourceTag": "lane:5"
+    },
+    {
+      "laneId": 6,
+      "laneType": "DMA/MatrixTile",
+      "hardPinned": true,
+      "sourceTag": "lane:6"
+    },
+    {
+      "laneId": 7,
+      "laneType": "Branch/System",
+      "hardPinned": false,
+      "sourceTag": "lane:7"
+    }
+  ],
+  "probes": [
+    {
+      "origin": "probe",
+      "sourceTag": "evt:0",
+      "signalId": "hybridcpu/smt0/lane0/issue",
+      "contextId": 0,
+      "laneId": 0,
+      "laneType": "ALU",
+      "cycle": 100,
+      "timestamp": 1000,
+      "kind": "issue",
+      "operation": "probe-op-0"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:1",
+      "signalId": "hybridcpu/smt0/lane1/issue",
+      "contextId": 0,
+      "laneId": 1,
+      "laneType": "ALU",
+      "cycle": 101,
+      "timestamp": 1010,
+      "kind": "issue",
+      "operation": "probe-op-1"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:2",
+      "signalId": "hybridcpu/smt0/lane2/issue",
+      "contextId": 0,
+      "laneId": 2,
+      "laneType": "ALU",
+      "cycle": 102,
+      "timestamp": 1020,
+      "kind": "issue",
+      "operation": "probe-op-2"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:3",
+      "signalId": "hybridcpu/smt0/lane3/issue",
+      "contextId": 0,
+      "laneId": 3,
+      "laneType": "ALU",
+      "cycle": 103,
+      "timestamp": 1030,
+      "kind": "issue",
+      "operation": "probe-op-3"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:4",
+      "signalId": "hybridcpu/smt0/lane4/issue",
+      "contextId": 0,
+      "laneId": 4,
+      "laneType": "LSU",
+      "cycle": 104,
+      "timestamp": 1040,
+      "kind": "issue",
+      "operation": "probe-op-4"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:5",
+      "signalId": "hybridcpu/smt0/lane5/issue",
+      "contextId": 0,
+      "laneId": 5,
+      "laneType": "LSU",
+      "cycle": 105,
+      "timestamp": 1050,
+      "kind": "issue",
+      "operation": "probe-op-5"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:6",
+      "signalId": "hybridcpu/smt0/lane6/issue",
+      "contextId": 0,
+      "laneId": 6,
+      "laneType": "DMA/MatrixTile",
+      "cycle": 106,
+      "timestamp": 1060,
+      "kind": "issue",
+      "operation": "probe-op-6"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:7",
+      "signalId": "hybridcpu/smt0/lane7/issue",
+      "contextId": 0,
+      "laneId": 7,
+      "laneType": "Branch/System",
+      "cycle": 107,
+      "timestamp": 1070,
+      "kind": "issue",
+      "operation": "probe-op-7"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:8",
+      "signalId": "hybridcpu/smt1/lane0/issue",
+      "contextId": 1,
+      "laneId": 0,
+      "laneType": "ALU",
+      "cycle": 108,
+      "timestamp": 1080,
+      "kind": "issue",
+      "operation": "probe-op-8"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:9",
+      "signalId": "hybridcpu/smt1/lane1/issue",
+      "contextId": 1,
+      "laneId": 1,
+      "laneType": "ALU",
+      "cycle": 109,
+      "timestamp": 1090,
+      "kind": "issue",
+      "operation": "probe-op-9"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:10",
+      "signalId": "hybridcpu/smt1/lane2/issue",
+      "contextId": 1,
+      "laneId": 2,
+      "laneType": "ALU",
+      "cycle": 110,
+      "timestamp": 1100,
+      "kind": "issue",
+      "operation": "probe-op-10"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:11",
+      "signalId": "hybridcpu/smt1/lane3/issue",
+      "contextId": 1,
+      "laneId": 3,
+      "laneType": "ALU",
+      "cycle": 111,
+      "timestamp": 1110,
+      "kind": "issue",
+      "operation": "probe-op-11"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:12",
+      "signalId": "hybridcpu/smt1/lane4/issue",
+      "contextId": 1,
+      "laneId": 4,
+      "laneType": "LSU",
+      "cycle": 112,
+      "timestamp": 1120,
+      "kind": "issue",
+      "operation": "probe-op-12"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:13",
+      "signalId": "hybridcpu/smt1/lane5/issue",
+      "contextId": 1,
+      "laneId": 5,
+      "laneType": "LSU",
+      "cycle": 113,
+      "timestamp": 1130,
+      "kind": "issue",
+      "operation": "probe-op-13"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:14",
+      "signalId": "hybridcpu/smt1/lane6/issue",
+      "contextId": 1,
+      "laneId": 6,
+      "laneType": "DMA/MatrixTile",
+      "cycle": 114,
+      "timestamp": 1140,
+      "kind": "issue",
+      "operation": "probe-op-14"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:15",
+      "signalId": "hybridcpu/smt1/lane7/issue",
+      "contextId": 1,
+      "laneId": 7,
+      "laneType": "Branch/System",
+      "cycle": 115,
+      "timestamp": 1150,
+      "kind": "issue",
+      "operation": "probe-op-15"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:16",
+      "signalId": "hybridcpu/smt2/lane0/issue",
+      "contextId": 2,
+      "laneId": 0,
+      "laneType": "ALU",
+      "cycle": 116,
+      "timestamp": 1160,
+      "kind": "issue",
+      "operation": "probe-op-16"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:17",
+      "signalId": "hybridcpu/smt2/lane1/issue",
+      "contextId": 2,
+      "laneId": 1,
+      "laneType": "ALU",
+      "cycle": 117,
+      "timestamp": 1170,
+      "kind": "issue",
+      "operation": "probe-op-17"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:18",
+      "signalId": "hybridcpu/smt2/lane2/issue",
+      "contextId": 2,
+      "laneId": 2,
+      "laneType": "ALU",
+      "cycle": 118,
+      "timestamp": 1180,
+      "kind": "issue",
+      "operation": "probe-op-18"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:19",
+      "signalId": "hybridcpu/smt2/lane3/issue",
+      "contextId": 2,
+      "laneId": 3,
+      "laneType": "ALU",
+      "cycle": 119,
+      "timestamp": 1190,
+      "kind": "issue",
+      "operation": "probe-op-19"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:20",
+      "signalId": "hybridcpu/smt2/lane4/issue",
+      "contextId": 2,
+      "laneId": 4,
+      "laneType": "LSU",
+      "cycle": 120,
+      "timestamp": 1200,
+      "kind": "issue",
+      "operation": "probe-op-20"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:21",
+      "signalId": "hybridcpu/smt2/lane5/issue",
+      "contextId": 2,
+      "laneId": 5,
+      "laneType": "LSU",
+      "cycle": 121,
+      "timestamp": 1210,
+      "kind": "issue",
+      "operation": "probe-op-21"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:22",
+      "signalId": "hybridcpu/smt2/lane6/issue",
+      "contextId": 2,
+      "laneId": 6,
+      "laneType": "DMA/MatrixTile",
+      "cycle": 122,
+      "timestamp": 1220,
+      "kind": "issue",
+      "operation": "probe-op-22"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:23",
+      "signalId": "hybridcpu/smt2/lane7/issue",
+      "contextId": 2,
+      "laneId": 7,
+      "laneType": "Branch/System",
+      "cycle": 123,
+      "timestamp": 1230,
+      "kind": "issue",
+      "operation": "probe-op-23"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:24",
+      "signalId": "hybridcpu/smt3/lane0/issue",
+      "contextId": 3,
+      "laneId": 0,
+      "laneType": "ALU",
+      "cycle": 124,
+      "timestamp": 1240,
+      "kind": "issue",
+      "operation": "probe-op-24"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:25",
+      "signalId": "hybridcpu/smt3/lane1/issue",
+      "contextId": 3,
+      "laneId": 1,
+      "laneType": "ALU",
+      "cycle": 125,
+      "timestamp": 1250,
+      "kind": "issue",
+      "operation": "probe-op-25"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:26",
+      "signalId": "hybridcpu/smt3/lane2/issue",
+      "contextId": 3,
+      "laneId": 2,
+      "laneType": "ALU",
+      "cycle": 126,
+      "timestamp": 1260,
+      "kind": "issue",
+      "operation": "probe-op-26"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:27",
+      "signalId": "hybridcpu/smt3/lane3/issue",
+      "contextId": 3,
+      "laneId": 3,
+      "laneType": "ALU",
+      "cycle": 127,
+      "timestamp": 1270,
+      "kind": "issue",
+      "operation": "probe-op-27"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:28",
+      "signalId": "hybridcpu/smt3/lane4/issue",
+      "contextId": 3,
+      "laneId": 4,
+      "laneType": "LSU",
+      "cycle": 128,
+      "timestamp": 1280,
+      "kind": "issue",
+      "operation": "probe-op-28"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:29",
+      "signalId": "hybridcpu/smt3/lane5/issue",
+      "contextId": 3,
+      "laneId": 5,
+      "laneType": "LSU",
+      "cycle": 129,
+      "timestamp": 1290,
+      "kind": "issue",
+      "operation": "probe-op-29"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:30",
+      "signalId": "hybridcpu/smt3/lane6/issue",
+      "contextId": 3,
+      "laneId": 6,
+      "laneType": "DMA/MatrixTile",
+      "cycle": 130,
+      "timestamp": 1300,
+      "kind": "issue",
+      "operation": "probe-op-30"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:31",
+      "signalId": "hybridcpu/smt3/lane7/issue",
+      "contextId": 3,
+      "laneId": 7,
+      "laneType": "Branch/System",
+      "cycle": 131,
+      "timestamp": 1310,
+      "kind": "issue",
+      "operation": "probe-op-31"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:32",
+      "signalId": "hybridcpu/smt0/lane0/scheduler",
+      "contextId": 0,
+      "laneId": 0,
+      "laneType": "ALU",
+      "cycle": 132,
+      "timestamp": 1320,
+      "kind": "scheduler",
+      "state": "selected"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:33",
+      "signalId": "hybridcpu/smt0/lane0/srf",
+      "contextId": 0,
+      "laneId": 0,
+      "laneType": "ALU",
+      "cycle": 133,
+      "timestamp": 1330,
+      "kind": "srf",
+      "registerName": "r3",
+      "registerValue": "0x12"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:34",
+      "signalId": "hybridcpu/smt1/lane4/lsu",
+      "contextId": 1,
+      "laneId": 4,
+      "laneType": "LSU",
+      "cycle": 134,
+      "timestamp": 1340,
+      "kind": "lsu",
+      "state": "queued",
+      "operation": "load"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:35",
+      "signalId": "hybridcpu/smt2/lane6/dmaMatrixTile",
+      "contextId": 2,
+      "laneId": 6,
+      "laneType": "DMA/MatrixTile",
+      "cycle": 135,
+      "timestamp": 1350,
+      "kind": "dmaMatrixTile",
+      "state": "ready",
+      "operation": "tile-input"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:36",
+      "signalId": "hybridcpu/smt3/lane7/branchSystem",
+      "contextId": 3,
+      "laneId": 7,
+      "laneType": "Branch/System",
+      "cycle": 136,
+      "timestamp": 1360,
+      "kind": "branchSystem",
+      "operation": "branch-not-taken"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:37",
+      "signalId": "hybridcpu/smt0/lane7/trap",
+      "contextId": 0,
+      "laneId": 7,
+      "laneType": "Branch/System",
+      "cycle": 137,
+      "timestamp": 1370,
+      "kind": "trap",
+      "trapCode": "interrupt-pending"
+    },
+    {
+      "origin": "probe",
+      "sourceTag": "evt:38",
+      "signalId": "hybridcpu/smt1/lane5/retire",
+      "contextId": 1,
+      "laneId": 5,
+      "laneType": "LSU",
+      "cycle": 138,
+      "timestamp": 1380,
+      "kind": "retire",
+      "retireSequence": 0,
+      "registerName": "r1",
+      "registerValue": "0x2"
+    }
+  ]
+}

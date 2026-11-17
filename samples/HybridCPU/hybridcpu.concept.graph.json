@@ -1,0 +1,161 @@
+{
+  "schemaVersion": "cwstudio.graph/v1",
+  "snapshotId": "sample-hybridcpu-concept",
+  "topModuleId": "hybridcpu",
+  "title": "HybridCPU-v2 conceptual topology (not generated RTL)",
+  "trust": "untrusted",
+  "notice": "Illustrative only. Source mapping, RTL synthesis and verification not executed.",
+  "nodes": [
+    {
+      "id": "hybridcpu",
+      "displayName": "HybridCPU-v2",
+      "kind": "module"
+    },
+    {
+      "id": "execution",
+      "displayName": "Execution",
+      "kind": "module",
+      "moduleId": "hybridcpu"
+    },
+    {
+      "id": "scheduler",
+      "displayName": "MicroOpScheduler",
+      "kind": "instance",
+      "moduleId": "hybridcpu"
+    },
+    {
+      "id": "srf",
+      "displayName": "StreamRegisterFile",
+      "kind": "memory",
+      "moduleId": "hybridcpu"
+    },
+    {
+      "id": "smt",
+      "displayName": "SMT contexts ×4",
+      "kind": "register",
+      "moduleId": "hybridcpu"
+    },
+    {
+      "id": "lane0",
+      "displayName": "Lane 0: ALU",
+      "kind": "instance",
+      "moduleId": "execution"
+    },
+    {
+      "id": "lane1",
+      "displayName": "Lane 1: ALU",
+      "kind": "instance",
+      "moduleId": "execution"
+    },
+    {
+      "id": "lane2",
+      "displayName": "Lane 2: ALU",
+      "kind": "instance",
+      "moduleId": "execution"
+    },
+    {
+      "id": "lane3",
+      "displayName": "Lane 3: ALU",
+      "kind": "instance",
+      "moduleId": "execution"
+    },
+    {
+      "id": "lane4",
+      "displayName": "Lane 4: LSU",
+      "kind": "instance",
+      "moduleId": "execution"
+    },
+    {
+      "id": "lane5",
+      "displayName": "Lane 5: LSU",
+      "kind": "instance",
+      "moduleId": "execution"
+    },
+    {
+      "id": "lane6",
+      "displayName": "Lane 6: DMA/MatrixTile HardPinned",
+      "kind": "instance",
+      "moduleId": "execution"
+    },
+    {
+      "id": "lane7",
+      "displayName": "Lane 7: Branch/System",
+      "kind": "instance",
+      "moduleId": "execution"
+    }
+  ],
+  "edges": [
+    {
+      "id": "root0",
+      "fromId": "hybridcpu",
+      "toId": "execution",
+      "kind": "instantiates"
+    },
+    {
+      "id": "root1",
+      "fromId": "hybridcpu",
+      "toId": "scheduler",
+      "kind": "instantiates"
+    },
+    {
+      "id": "root2",
+      "fromId": "hybridcpu",
+      "toId": "srf",
+      "kind": "instantiates"
+    },
+    {
+      "id": "root3",
+      "fromId": "hybridcpu",
+      "toId": "smt",
+      "kind": "instantiates"
+    },
+    {
+      "id": "exec0",
+      "fromId": "execution",
+      "toId": "lane0",
+      "kind": "instantiates"
+    },
+    {
+      "id": "exec1",
+      "fromId": "execution",
+      "toId": "lane1",
+      "kind": "instantiates"
+    },
+    {
+      "id": "exec2",
+      "fromId": "execution",
+      "toId": "lane2",
+      "kind": "instantiates"
+    },
+    {
+      "id": "exec3",
+      "fromId": "execution",
+      "toId": "lane3",
+      "kind": "instantiates"
+    },
+    {
+      "id": "exec4",
+      "fromId": "execution",
+      "toId": "lane4",
+      "kind": "instantiates"
+    },
+    {
+      "id": "exec5",
+      "fromId": "execution",
+      "toId": "lane5",
+      "kind": "instantiates"
+    },
+    {
+      "id": "exec6",
+      "fromId": "execution",
+      "toId": "lane6",
+      "kind": "instantiates"
+    },
+    {
+      "id": "exec7",
+      "fromId": "execution",
+      "toId": "lane7",
+      "kind": "instantiates"
+    }
+  ]
+}

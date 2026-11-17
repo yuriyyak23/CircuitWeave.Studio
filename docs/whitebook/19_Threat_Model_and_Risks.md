@@ -1,0 +1,17 @@
+# Угрозы, риски и вопросы
+
+**Статус:** Whitebook v0.1 / design contract, не подтверждение готовой реализации.
+
+## Назначение
+
+Недоверенные проекты могут включать HTML/SVG, path traversal, zip archives, огромные graphs, ложные verified bits, чужие source repos, внешние tool invocations и malicious VCD. Полноценная Studio должна работать в принципе «data-only unless user explicitly starts trusted tool». Производственные секреты/учётные данные не должны попадать в проектные artifacts или логи.
+
+## Встраивание и реализация
+
+Риски: preview API Reactor, неопределённые зависимости WinAppSDK при .NET11, отсутствие реального CircuitWeave RTL, несовпадение названий сигналов после synthesis, gate equivalence при оптимизациях, стоимость rendering. Митигации: adapter isolation, exact schema + evidence, separate Windows CI, fallback textual view, qualified tool profiles, performance budgets.
+
+## Ограничения и приёмка
+
+Открытые вопросы: точный SignalMap v1, семантические CPU probes, trace timestamps/contexts, безопасный WebView2 origin, поддержка FST random access, plugin package signing.
+
+[Общий Whitebook](README.md) · [Roadmap](../roadmap/README.md)

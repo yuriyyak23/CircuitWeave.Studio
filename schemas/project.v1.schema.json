@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yuriyyak23/CircuitWeave-Studio/schemas/project.v1.schema.json",
+  "title": "CircuitWeave Studio Project v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "title",
+    "artifacts"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "cwstudio.project/v1"
+    },
+    "projectId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "defaultGraphArtifactId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "artifacts": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "relativePath"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "hardwareIr",
+              "hardwareBindings",
+              "mlir",
+              "systemVerilog",
+              "yosysNetlist",
+              "svgDiagram",
+              "dotGraph",
+              "vcdWaveform",
+              "fstWaveform",
+              "retireTrace",
+              "verificationReport",
+              "sourceMap",
+              "sourceInventory",
+              "bridgeProvenance",
+              "toolchainLock"
+            ]
+          },
+          "relativePath": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "byteLength": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 9223372036854775807
+          },
+          "mediaType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 256
+          }
+        }
+      }
+    }
+  },
+  "description": "Project paths, byte digests, uniqueness and referential integrity are additionally checked by Studio; a SHA-256 digest attests bytes, not hardware proof."
+}

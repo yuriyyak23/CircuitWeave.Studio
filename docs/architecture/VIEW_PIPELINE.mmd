@@ -1,0 +1,15 @@
+flowchart TD
+  Open[Load project metadata] --> Validate{Schema and path valid?}
+  Validate -->|No| Refuse[Show diagnostics without action]
+  Validate -->|Yes| Type{Artifact type?}
+  Type -->|HWIR| Hwir[Read structural HWIR]
+  Type -->|Graph| Graph[Read Studio graph]
+  Type -->|VCD| Vcd[Read signal declarations]
+  Type -->|RTL| Rtl[Future qualified schematic provider]
+  Hwir --> Snapshot[Immutable graph snapshot]
+  Graph --> Snapshot
+  Snapshot --> Dot[Deterministic DOT]
+  Snapshot --> Reactor[Reactor panels]
+  Dot --> Svg[Future Graphviz SVG in restricted WebView2]
+  Vcd --> Reactor
+  Rtl --> Reactor
