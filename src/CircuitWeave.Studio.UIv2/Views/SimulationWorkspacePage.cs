@@ -412,8 +412,9 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             {
                 string name = active.HierarchicalName;
                 ulong tick = at;
-                VcdIndexedCarryIn result = await PinnedVcdSummary.ReadCursorAsync(
-                    checkedIndex, name, tick, op.Token);
+                VcdIndexedCarryIn result = await Task.Run(() =>
+                    PinnedVcdSummary.ReadCursorAsync(
+                        checkedIndex, name, tick, op.Token), op.Token);
                 if (op.IsCancellationRequested ||
                     Interlocked.Read(ref _probeTicket) != ticket ||
                     !ReferenceEquals(Props.Session, session) ||
