@@ -21,7 +21,7 @@ serially against the actual repository; they do not represent separate agent run
 | `StudioArtifactInspection` | `Artifact(Id, Kind, RelativePath, Sha256?, ByteLength?)`, `AbsolutePath`, `ActualSha256`, `ActualSize`, `HasDeclaredDigest` | A declared hash is optional for some artifacts; compare requires *both* declared SHA and length |
 | `src/CircuitWeave.Studio.BindingsExplorer/BindingsWorkspaceReader.cs` | Explicit `bindingArtifactId`/`lockArtifactId`, strict UTF-8, bounded 4 MiB path-safe read, rehash and length recheck, cancellation; no external file/process | Handle-pinned, race-proof reader of the loader's private immutable capture |
 | `BindingsManifestInspector`, `BindingsModels` | Strict `hwbindings/v0.2` and `hwbindings.lock/v0.1`, canonical/lock digest checks, source pins, duplicate and invalid schema refusal | Typed v0.3 ports, clock edge/reset polarity, protocol channels, IP license/dependency/evidence claims |
-| `AcceptedBindingsReader` and `BindingMatrixProjection` | One auto-unambiguous v0.2 manifest + 0/1 lock, up to 2,000 projection rows, preserved unqualified status | Previously no separately selected A/B lock diff |
+| `AcceptedBindingsReader` and `BindingMatrixProjection` | One auto-unambiguous v0.2 manifest + 0/1 lock, up to 2,000 rows in the original slice (4,096 in stage II), preserved unqualified status | Previously no separately selected A/B lock diff |
 
 The existing `StudioRoot` load gate retains the prior accepted snapshot after
 refused re-open; document revision/row selection remain keyed by exact
@@ -158,3 +158,18 @@ stale-selection refusal; p50/p95 per action and RSS for 2,000 rows; process
 start audit for all passive S02 routes; real accepted HybridCPU artifact SHA
 and manifest version. If a CI workflow fails with no step log, root cause
 remains **Unknown**, not a compiler diagnostic.
+
+## PR #14 Actions observed after opening Draft
+
+- [UIv2 Windows build and smoke — run 44144646869](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44144646869):
+  **job failure**, job 134256351607. The API returned `steps=[]`; job logs
+  returned HTTP 404 `BlobNotFound`.
+- [External tools no-EDA validation — run 44144646539](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44144646539):
+  **job failure**, job 134256350638. The API returned `steps=[]`; job logs
+  returned HTTP 404 `BlobNotFound`.
+
+These job-level failures do **not** prove compilation, smoke or EDA actually
+ran. Build cause: **Unknown / blocked by unavailable step diagnostics**.
+Portable smoke: **NotRun / not evidenced**. Windows GUI: **NotRun**.
+External process instrumentation: **NotRun**. Re-run with a provisioned runner
+and attach actual steps/logs; do not label this a compiler error without one.
