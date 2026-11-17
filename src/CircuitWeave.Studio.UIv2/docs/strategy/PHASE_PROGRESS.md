@@ -73,8 +73,10 @@ identity. Report status remains UNQUALIFIED / NOT PROOF/SIGNOFF.
 
 **Checks:** 3 targeted TEST-ONLY smoke assertions were added to the existing
 UIv2 Smoke harness (unrelated graphs, canceled secondary retention, redacted
-unqualified summary). Build/smoke result is **NotRun** until GitHub Actions
-actually executes corresponding job steps. Native Windows UIA/Narrator,
+unqualified summary). **GitHub Actions Infrastructure/Unknown**: UIv2 Windows
+run 44202598874 and external-tools run 44202598962 each reported failure,
+but their job-step lists were empty and job logs returned 404 BlobNotFound.
+Thus restore/build/smoke are **NotRun**; no compiler or test failure identified. Native Windows UIA/Narrator,
 keyboard/focus, High Contrast, DPI and child-process observation are
 **deferred / NotRun**. UXV2-REVIEW persistent notes/orphan handling and
 Save-Picker new-file-only export are **Blocked for separate P2 work**.
