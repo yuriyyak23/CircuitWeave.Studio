@@ -8,14 +8,14 @@ using CircuitWeave.Studio.Presentation.External.Physical;
 
 namespace CircuitWeave.Studio.UIv2.Physical;
 
-public enum PhysicalImplementationKind { Asic, Fpga }
+internal enum PhysicalImplementationKind { Asic, Fpga }
 
 /// <summary>
 /// Host-owned context, selected independently of the report and manifest text.
 /// A caller MUST obtain these pins from a reviewed, accepted producer/host contract.
 /// UIv2 has no producer of this record: matching a report name or its bytes is not enough.
 /// </summary>
-public sealed record PhysicalPinnedRun(
+internal sealed record PhysicalPinnedRun(
     StudioWorkspaceSession AcceptedSession, long Revision,
     string ReportArtifactId, string NetlistArtifactId, string NetlistSha256,
     string SnapshotSha256, string TargetId, PhysicalImplementationKind Implementation,
@@ -25,14 +25,14 @@ public sealed record PhysicalPinnedRun(
     string? DeviceSha256 = null);
 
 /// <summary>Only a PhysicalReportView constructed by EXT13's validating reader may enter here.</summary>
-public sealed record PhysicalBoundReport(PhysicalReportView View, PhysicalPinnedRun Pins);
+internal sealed record PhysicalBoundReport(PhysicalReportView View, PhysicalPinnedRun Pins);
 
-public sealed record PhysicalObservedMetric(string Name, double Value, string Unit)
+internal sealed record PhysicalObservedMetric(string Name, double Value, string Unit)
 {
     public string DisplayValue => Value.ToString("G17", CultureInfo.InvariantCulture);
 }
 
-public sealed record PhysicalObservedRun(
+internal sealed record PhysicalObservedRun(
     string ReportArtifactId, string ReportSha256, string Format, string Tool,
     string ToolVersion, string ReportProducedUtc, PhysicalPinnedRun Pins,
     IReadOnlyList<PhysicalObservedMetric> Metrics, string Body)
@@ -40,7 +40,7 @@ public sealed record PhysicalObservedRun(
     public string Key => ReportArtifactId + "|" + ReportSha256 + "|" + Pins.RunId;
 }
 
-public sealed record PhysicalObservationData(
+internal sealed record PhysicalObservationData(
     IReadOnlyList<PhysicalObservedRun> Reports, IReadOnlyList<string> Rejections,
     bool TooManyBindings)
 {
@@ -48,14 +48,14 @@ public sealed record PhysicalObservationData(
     public bool CanClaimSignoff => false;
 }
 
-public sealed record PhysicalRunComparison(bool Comparable, string Reason,
+internal sealed record PhysicalRunComparison(bool Comparable, string Reason,
     string Metric, double? Left, double? Right, double? Delta, string? Unit);
 
 /// <summary>
 /// Manifest/epoch integrity is rechecked for each projection. Neither this class
 /// nor EXT13 is a producer or verification authority. No filesystem or UI work.
 /// </summary>
-public static class PhysicalObservationProjection
+internal static class PhysicalObservationProjection
 {
     public const int MaxBindings = 128;
     public const int MaxMetricsPerReport = 8;
