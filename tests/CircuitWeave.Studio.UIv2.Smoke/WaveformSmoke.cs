@@ -356,6 +356,15 @@ internal static class WaveformSmoke
             catch (InvalidDataException) { changed = true; }
             check(changed, "S06 stale indexed bytes refuse atomic multirow batch");
 
+            bool staleCursorRefused = false;
+            try { _ = await PinnedVcdSummary.ReadCursorAsync(pinned, "top.a", 20); }
+            catch (InvalidDataException) { staleCursorRefused = true; }
+            check(staleCursorRefused, "S06 exact cursor also refuses stale SHA after mutation");
+            bool badIdentityRefused = false;
+            try { _ = await PinnedVcdSummary.ReadCursorAsync(pinned, "TOP.A", 20); }
+            catch (InvalidDataException) { badIdentityRefused = true; }
+            check(badIdentityRefused, "S06 cursor never resolves signal by case or approximate name");
+
             string hugePath = Path.GetFullPath(Path.Combine(directory, "max-tick.vcd"));
             await File.WriteAllTextAsync(hugePath,
                 header + "#18446744073709551615\n1!\n", Encoding.ASCII);
