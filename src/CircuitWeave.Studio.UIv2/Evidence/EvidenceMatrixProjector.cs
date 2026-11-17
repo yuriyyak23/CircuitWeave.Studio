@@ -19,7 +19,8 @@ public sealed record EvidenceRowIdentity(
             ViewKind != "VerificationReport") return false;
         var matches = session.Artifacts.Where(a =>
             string.Equals(a.Artifact.Id, ArtifactId, StringComparison.Ordinal)).Take(2).ToArray();
-        return matches.Length == 1 && EvidenceMatrixProjector.IsPinned(matches[0]) &&
+        return matches.Length == 1 && EvidenceMatrixProjector.IsManifestMember(session, matches[0]) &&
+            EvidenceMatrixProjector.IsPinned(matches[0]) &&
             string.Equals(matches[0].ActualSha256, Sha256, StringComparison.OrdinalIgnoreCase);
     }
 }
@@ -72,6 +73,12 @@ public static class EvidenceMatrixProjector
         item.ActualSize > 0 && item.Artifact.ByteLength == item.ActualSize &&
         string.Equals(item.Artifact.Sha256, item.ActualSha256, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Ensures a selected inspection still belongs to one exact manifest entry.</summary>
+    public static bool IsManifestMember(StudioWorkspaceSession session, StudioArtifactInspection item) =>
+        session.Project.Artifacts.Count(a =>
+            string.Equals(a.Id, item.Artifact.Id, StringComparison.Ordinal) &&
+            a == item.Artifact) == 1;
+
     private static bool IsSha(string? value) => value is { Length: 64 } &&
         value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F');
 
@@ -113,10 +120,10 @@ public static class EvidenceMatrixProjector
             var receipt = Unique(session, candidate.ArtifactId);
             var report = Unique(session, candidate.ReportArtifactId);
             bool goodReceipt = receipt?.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance &&
-                IsPinned(receipt) && string.Equals(receipt.ActualSha256, candidate.ReceiptSha256,
+                IsManifestMember(session, receipt) && IsPinned(receipt) && string.Equals(receipt.ActualSha256, candidate.ReceiptSha256,
                     StringComparison.OrdinalIgnoreCase);
             bool goodReport = report?.Artifact.Kind == StudioArtifactKind.VerificationReport &&
-                IsPinned(report) && string.Equals(report.ActualSha256, candidate.ReportSha256,
+                IsManifestMember(session, report) && IsPinned(report) && string.Equals(report.ActualSha256, candidate.ReportSha256,
                     StringComparison.OrdinalIgnoreCase);
             bool admitted = goodReceipt && goodReport;
             var artifactState = stale ? EvidenceArtifactState.Stale :
@@ -150,7 +157,7 @@ public static class EvidenceMatrixProjector
         foreach (var report in reported.OrderBy(x => x.Artifact.Id, StringComparer.Ordinal))
         {
             if (referenced.Contains(report.Artifact.Id)) continue;
-            bool pinned = IsPinned(report);
+            bool pinned = IsManifestMember(session, report) && IsPinned(report);
             bool physical = report.Artifact.MediaType?.StartsWith("opensta/",
                 StringComparison.OrdinalIgnoreCase) == true ||
                 report.Artifact.MediaType?.StartsWith("openroad/",
