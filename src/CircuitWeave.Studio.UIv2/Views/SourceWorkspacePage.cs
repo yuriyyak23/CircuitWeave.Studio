@@ -22,20 +22,36 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
 {
     public override Element Render()
     {
-        (string? symbolSearch, Action<string>? setSymbolSearch) = UseState("");
-        (HashSet<string>? collapsed, Action<HashSet<string>>? setCollapsed) = UseState(new HashSet<string>(StringComparer.Ordinal));
-        (string? selectedKey, Action<string?>? setSelectedKey) = UseState<string?>(null);
-        (string? codeSearch, Action<string>? setCodeSearch) = UseState("");
-        (string? goToLine, Action<string>? setGoToLine) = UseState("");
-        (int firstLine, Action<int>? setFirstLine) = UseState(1);
-        (int activeLine, Action<int>? setActiveLine) = UseState(1);
-        (int activeColumn, Action<int>? setActiveColumn) = UseState(0);
-        (double fontSize, Action<double>? setFontSize) = UseState(13.0);
-        (bool groupFiles, Action<bool>? setGroupFiles) = UseState(false);
-        (bool blockingOnly, Action<bool>? setBlockingOnly) = UseState(false);
-        (bool compareOpen, Action<bool>? setCompareOpen) = UseState(false);
-        (bool hitsOpen, Action<bool>? setHitsOpen) = UseState(false);
-        (string? notice, Action<string>? setNotice) = UseState("");
+        // The stage TabView currently unmounts inactive pages. All user navigation
+        // stays in the shell and is keyed by the ACCEPTED project/revision.
+        SourceEditorUiState editor = Props.EditorState.IsCurrent(
+            Props.Session?.Project.ProjectId, Props.Revision)
+            ? Props.EditorState
+            : SourceEditorUiState.Initial(Props.Session?.Project.ProjectId, Props.Revision);
+        string symbolSearch = editor.SymbolQuery;
+        IReadOnlySet<string> collapsed = editor.Collapsed ?? new HashSet<string>(StringComparer.Ordinal);
+        string? selectedKey = editor.SelectedKey;
+        string codeSearch = editor.CodeQuery;
+        string goToLine = editor.GoToText;
+        int firstLine = editor.FirstLine;
+        int activeLine = editor.ActiveLine;
+        int activeColumn = editor.ActiveColumn;
+        double fontSize = editor.FontSize;
+        bool groupFiles = editor.GroupFiles;
+        bool blockingOnly = editor.BlockingOnly;
+        bool compareOpen = editor.CompareOpen;
+        bool hitsOpen = editor.HitsOpen;
+        string notice = editor.Notice;
+
+        void Save(SourceEditorUiState next) => Props.SaveEditorState(next);
+        void setSymbolSearch(string value) => Save(editor with { SymbolQuery = value });
+        void setGoToLine(string value) => Save(editor with { GoToText = value });
+        void setFontSize(double value) => Save(editor with { FontSize = value });
+        void setGroupFiles(bool value) => Save(editor with { GroupFiles = value });
+        void setBlockingOnly(bool value) => Save(editor with { BlockingOnly = value });
+        void setCompareOpen(bool value) => Save(editor with { CompareOpen = value });
+        void setHitsOpen(bool value) => Save(editor with { HitsOpen = value });
+        void setNotice(string value) => Save(editor with { Notice = value });
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
 
         SourceWorkspaceIndex index = UseMemo(() => SourceWorkspaceIndex.Create(
@@ -91,7 +107,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             ? SourceComparisonResult.Compare(Props.Pinned, currentPin) : null,
             new object[] { compareOpen, Props.Pinned!, currentPin! });
 
-        void GoTo(int line, int column = 0)
+        void GoTo(int line, int column = 0, bool hideHits = false)
         {
             if (document is null) return;
             if (line < 1 || line > document.Lines.Count)
@@ -99,23 +115,22 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 setNotice("Line is outside the bounded accepted text projection.");
                 return;
             }
-            setFirstLine(Math.Max(1, line - 3));
-            setActiveLine(line);
-            setActiveColumn(column);
-            setNotice("Decoded captured-source coordinate " + line + ":" +
-                Math.Max(1, column) + " · local view only.");
+            Save(editor.GoTo(line, column) with
+            {
+                HitsOpen = hideHits ? false : editor.HitsOpen,
+                Notice = "Decoded captured-source coordinate " + line + ":" +
+                    Math.Max(1, column) + " · local view only."
+            });
         }
 
         void Select(SourceOutlineEntry entry)
         {
-            setSelectedKey(entry.Key);
-            setFirstLine(Math.Max(1, entry.Line ?? 1));
-            setActiveLine(entry.Line ?? 1);
-            setActiveColumn(entry.Column ?? 0);
-            setGoToLine("");
-            setNotice(index.IsAmbiguous(entry)
-                ? "Duplicate exact symbol/location identity. Source opening is blocked."
-                : "Selected exact published assembly/type/member/location.");
+            Save(editor.Select(entry) with
+            {
+                Notice = index.IsAmbiguous(entry)
+                    ? "Duplicate exact symbol/location identity. Source opening is blocked."
+                    : "Selected exact published assembly/type/member/location."
+            });
             Props.ShowSourceDetails(SourceWorkspaceSelection.Capture(
                 Props.Session, Props.Revision, entry));
         }
@@ -124,7 +139,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         {
             HashSet<string> next = new HashSet<string>(collapsed, StringComparer.Ordinal);
             if (!next.Add(key)) next.Remove(key);
-            setCollapsed(next);
+            Save(editor with { Collapsed = next });
         }
 
         void Find(bool backward)
@@ -266,9 +281,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             HStack(6,
                 TextBox(codeSearch, value =>
                 {
-                    setCodeSearch(value.Length > 128 ? value[..128] : value);
-                    setHitsOpen(false);
-                    setActiveColumn(0);
+                    Save(editor.ForQuery(value));
                 }, placeholderText: "Find text · Ctrl+F / F3")
                     .Width(190).Ref(searchRef)
                     .AutomationName("Find literal text in captured C# editor"),
@@ -369,7 +382,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                         columns: [GridSize.Star()],
                         rows: [GridSize.Star()],
                         Border(VirtualList(
-                            itemCount: hitsOpen ? Math.Min(60, hits.Count) : visible.Count,
+                            itemCount: hitsOpen ? hits.Count : visible.Count,
                             renderItem: i =>
                             {
                                 if (hitsOpen)
@@ -379,8 +392,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                                         UiSafetyPolicy.Preview(hit.Preview, 135),
                                         () =>
                                         {
-                                            GoTo(hit.Line, hit.Column);
-                                            setHitsOpen(false);
+                                            GoTo(hit.Line, hit.Column, hideHits: true);
                                         }).AutomationName("Go to source search hit " +
                                             hit.Line + ":" + hit.Column);
                                 }
@@ -403,7 +415,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                                 ).Padding(1);
                             },
                             getItemKey: i => hitsOpen
-                                ? "hit:" + hits[i].Line + ":" + hits[i].Column
+                                ? "hit:" + i + ":" + hits[i].Line + ":" + hits[i].Column
                                 : "line:" + visible[i].Number,
                             itemHeight: Math.Max(28, fontSize + 14))
                             .AutomationName(hitsOpen ? "Search results" :
