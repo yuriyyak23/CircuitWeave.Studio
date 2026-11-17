@@ -362,6 +362,8 @@ using (var cancelled = new CancellationTokenSource())
     catch (OperationCanceledException) { Check(true, "S03 cancelled projection"); }
 }
 
+checks += S03DirectedLayoutSmoke.Run();
+
 // 10k-node benchmark runs ONLY when the smoke executable is actually executed.
 // No p95 host measurement is asserted by adding this source to a PR.
 var scaleNodes = new List<StudioGraphNode> { top };
@@ -380,8 +382,8 @@ for (int iteration = 0; iteration < 8; iteration++)
 {
     var watch = Stopwatch.StartNew();
     largeIndex = HwirGraphProjection.Index.Create(scaleGraph);
-    var sample = largeIndex.Project("n00001", null,
-        HwirGraphProjection.GroupBy.Module, new HashSet<string>(), 2, true, false);
+    var sample = HwirDirectedLayout.Arrange(largeIndex.Project("n00001", null,
+        HwirGraphProjection.GroupBy.Module, new HashSet<string>(), 2, true, false));
     watch.Stop();
     times.Add(watch.Elapsed.TotalMilliseconds);
     Check(sample.Nodes.Count <= HwirGraphProjection.MaxVisibleNodes &&
