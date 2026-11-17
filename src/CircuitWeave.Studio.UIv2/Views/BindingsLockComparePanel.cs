@@ -196,14 +196,20 @@ internal sealed class BindingsLockComparePanel : Component<BindingsCompareProps>
                         Border(ScrollView(VStack(3,
                             HStack(8,
                                 TextBlock("Change").Bold().Width(75),
-                                TextBlock("Exact binding ID").Bold().Width(300),
-                                TextBlock("Changed authoring pins").Bold().Width(240)
+                                TextBlock("Exact binding ID").Bold().Width(210),
+                                TextBlock("A target").Bold().Width(105),
+                                TextBlock("B target").Bold().Width(105),
+                                TextBlock("Changed pins").Bold().Width(170)
                             ).Padding(6),
                             ForEach(visible, diff =>
                                 Button(HStack(8,
                                     TextBlock(diff.Change.ToString()).Width(75),
-                                    TextBlock(UiSafetyPolicy.Preview(diff.BindingId, 105)).Width(300),
-                                    TextBlock(UiSafetyPolicy.Preview(diff.Fields, 65)).Width(240)
+                                    TextBlock(UiSafetyPolicy.Preview(diff.BindingId, 85)).Width(210),
+                                    TextBlock(UiSafetyPolicy.Preview(
+                                        diff.AuthoredManifestA?.Target ?? "Not in manifest", 42)).Width(105),
+                                    TextBlock(UiSafetyPolicy.Preview(
+                                        diff.AuthoredManifestB?.Target ?? "Not in manifest", 42)).Width(105),
+                                    TextBlock(UiSafetyPolicy.Preview(diff.Fields, 65)).Width(170)
                                 ), () => setSelectedId(diff.BindingId))
                                     .AutomationName("Inspect lock difference " +
                                         UiSafetyPolicy.Preview(diff.BindingId, 100))
@@ -224,7 +230,26 @@ internal sealed class BindingsLockComparePanel : Component<BindingsCompareProps>
                                     Field("A: semantic", selected.Before?.SemanticContractDigest),
                                     Field("B: semantic", selected.After?.SemanticContractDigest),
                                     Field("A: implementation", selected.Before?.ImplementationDigest),
-                                    Field("B: implementation", selected.After?.ImplementationDigest)),
+                                    Field("B: implementation", selected.After?.ImplementationDigest),
+                                    TextBlock("Accepted authoring manifest context · exact ID only").Bold().FontSize(11),
+                                    Field("A manifest source", selected.AuthoredManifestA?.Source ??
+                                        "No exact A manifest row"),
+                                    Field("B manifest source", selected.AuthoredManifestB?.Source ??
+                                        "No exact B manifest row"),
+                                    Field("A target / width", selected.AuthoredManifestA is null ? "N/A" :
+                                        selected.AuthoredManifestA.Target + " / " + selected.AuthoredManifestA.Width),
+                                    Field("B target / width", selected.AuthoredManifestB is null ? "N/A" :
+                                        selected.AuthoredManifestB.Target + " / " + selected.AuthoredManifestB.Width),
+                                    Field("A provider", selected.AuthoredManifestA?.Provider ?? "N/A"),
+                                    Field("B provider", selected.AuthoredManifestB?.Provider ?? "N/A"),
+                                    Field("A clock/reset", selected.AuthoredManifestA?.ClockReset ?? "N/A"),
+                                    Field("B clock/reset", selected.AuthoredManifestB?.ClockReset ?? "N/A"),
+                                    Field("A latency/protocol", selected.AuthoredManifestA?.Timing ?? "N/A"),
+                                    Field("B latency/protocol", selected.AuthoredManifestB?.Timing ?? "N/A"),
+                                    TextBlock("These are independent authored side facts, NOT a verified " +
+                                        "compatibility check or a source→HWIR relation.").FontSize(11)),
+                            Field("Manifest A SHA-256", comparison.ManifestShaA),
+                            Field("Manifest B SHA-256", comparison.ManifestShaB),
                             Field("Lock A SHA-256", comparison.LockShaA),
                             Field("Lock B SHA-256", comparison.LockShaB),
                             TextBlock("Independent IP qualification: NotRun / Unqualified").FontSize(11)
