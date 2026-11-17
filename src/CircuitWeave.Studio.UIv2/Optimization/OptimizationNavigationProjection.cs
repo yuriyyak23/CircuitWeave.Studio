@@ -84,7 +84,8 @@ public static class OptimizationNavigationProjection
             !OptimizationPreviewProjector.IsSha256(diff.RightKey.Sha256) ||
             diff.LeftKey.ViewKind != OptimizationViewerKey.MlirText ||
             diff.RightKey.ViewKind != OptimizationViewerKey.MlirText ||
-            diff.Rows.Count is 0 or > (2 * OptimizationPreviewProjector.PageLines))
+            diff.Rows.Count == 0 ||
+            diff.Rows.Count > 2 * OptimizationPreviewProjector.PageLines)
             return false;
 
         // Refuse malformed/oversize display rows even when this helper is
