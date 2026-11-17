@@ -64,6 +64,9 @@ Scope: `src/CircuitWeave.Studio.UIv2`, with a project reference to the *existing
   free-text block reason is not promoted to authoritative diagnostics.
 - Exact source-to-HWIR navigation needs a separately published relation
   with both-side digests; stage shortcuts are not cross-probe.
+- The shared TabView remains **one tab per stage**; exact artifact-level tabs
+  and same-revision two-document comparison are future shared shell work.
+  This slice binds row selection to exact project/revision/artifact/digest.
 - Two-lock compare requires independently accepted, explicitly selected
   lock sides. Automatic selection is currently refused for multiple locks.
   A read-only diff view is a follow-up; no implicit lock joining.
