@@ -663,6 +663,23 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             }
             if (e.OriginalSource is Microsoft.UI.Xaml.Controls.TextBox ||
                 view is null || mode != 0 || view.Nodes.Count == 0) return;
+            if (e.Key is VirtualKey.PageDown or VirtualKey.PageUp)
+            {
+                int lastWindow = Math.Max(0, (view.MatchedNodes - 1) /
+                    HwirGraphProjection.MaxVisibleNodes);
+                int currentWindow = view.WindowStart /
+                    HwirGraphProjection.MaxVisibleNodes;
+                int requested = Math.Clamp(currentWindow +
+                    (e.Key == VirtualKey.PageDown ? 1 : -1), 0, lastWindow);
+                if (requested != currentWindow)
+                {
+                    setGraphWindow(requested);
+                    setAutoFit(true);
+                    setSelectedEdgeId(null);
+                }
+                e.Handled = true;
+                return;
+            }
             if (e.Key is not (VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down))
                 return;
             HwirGraphProjection.PlacedNode current = view.Nodes.FirstOrDefault(n => n.Node.Id == Props.SelectedId)
@@ -722,7 +739,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                         setAutoFit(true); setSelectedEdgeId(null);
                     })
                         .IsEnabled(view is not null && view.WindowStart > 0)
-                        .AutomationName("Previous bounded HWIR graph window"),
+                        .AutomationName("Previous bounded HWIR graph window, Page Up"),
                     TextBlock(view is null ? "Window pending" :
                         $"Window {view.WindowStart / HwirGraphProjection.MaxVisibleNodes + 1}" +
                         $"/{Math.Max(1, (view.MatchedNodes + HwirGraphProjection.MaxVisibleNodes - 1) / HwirGraphProjection.MaxVisibleNodes)}")
@@ -736,7 +753,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                     })
                         .IsEnabled(view is not null &&
                             view.WindowStart + view.Nodes.Count < view.MatchedNodes)
-                        .AutomationName("Next bounded HWIR graph window")),
+                        .AutomationName("Next bounded HWIR graph window, Page Down")),
                 TextBlock(view is not null && Props.SelectedId is not null &&
                     !view.Nodes.Any(n => n.Node.Id == Props.SelectedId)
                     ? "Selected node is outside this window; use Find or Local to inspect it."
