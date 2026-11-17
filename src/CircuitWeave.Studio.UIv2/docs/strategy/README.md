@@ -33,6 +33,7 @@ Pipeline — ориентир для пользователя. Из него н�
 - [Publication and trust semantics](DATA-AND-TRUST.md) — контракт данных, статусы, блокировки, инструменты.
 - [Delivery sequence and dependencies](DELIVERY-PLAN.md) — PR-пакеты, границы и порядок.
 - [Acceptance and negative QA matrix](ACCEPTANCE.md) — измеримые критерии.
+- [S06: фактический прогресс и отрицательные проверки](../implementation/S06_STAGE_IV_EDGE_NAVIGATION.md) — S06-A/B после слияний #18/#24, индексированный Prev/Next в Draft, S06-C/D blocked, S06-E частично; без ложных PASS.
 
 ## Основание
 
