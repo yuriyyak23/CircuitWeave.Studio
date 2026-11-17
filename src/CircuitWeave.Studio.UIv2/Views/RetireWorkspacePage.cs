@@ -280,7 +280,7 @@ internal sealed class CpuInspectorPage : Component<SessionPageProps>
                 {
                     RetireObservationSnapshot captured;
                     try { captured = RetireObservationProjection.Capture(
-                        session.Graph, session.RetireTraces, stop.Token); }
+                        session.Graph, null, stop.Token); }
                     catch (OperationCanceledException) { return; }
                     if (stop.IsCancellationRequested) return;
                     ReactorApp.UIDispatcher?.TryEnqueue(() =>
