@@ -29,10 +29,10 @@ internal static class BindingMatrixChecks
         var implementation = new BindingImplementationIntent("provider", "Component",
             "candidate", "1.0", "top");
         var policy = new BindingPolicyIntent("sv", "target", ["independent"]);
-        var lock = new BindingLockDetails(d, d, d, "proposed");
+        var lockDetails = new BindingLockDetails(d, d, d, "proposed");
         var entry = new BindingInspectorEntry("bind-1", 1, "proposed", null,
             source, hardware, implementation, policy, 0, d,
-            BindingLockMatch.ManifestMatched, lock);
+            BindingLockMatch.ManifestMatched, lockDetails);
         var report = new BindingsInspection(BindingsInspectionAvailability.Available,
             [entry], d, d, d, d, [], true, true)
         {
