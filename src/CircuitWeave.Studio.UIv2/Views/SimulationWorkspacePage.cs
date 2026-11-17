@@ -819,7 +819,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         {
             elements.Add(Line(mark.X, 16, mark.X, 32)
                 .Stroke(Pen("TextFillColorPrimaryBrush")));
-            elements.Add(TextBlock(UiSafetyPolicy.Preview(mark.Label, 18)).FontSize(10)
+            elements.Add(TextBlock(mark.VisibleLabel).FontSize(10)
                 .AutomationName("Exact VCD time " + mark.Label).Set(c =>
                     Microsoft.UI.Xaml.Controls.Canvas.SetLeft(
                         (Microsoft.UI.Xaml.UIElement)c, mark.LabelLeft)));
