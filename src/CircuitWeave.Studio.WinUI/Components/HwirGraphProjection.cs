@@ -18,6 +18,11 @@ internal static class HwirGraphProjection
     internal enum FocusDirection { Both, Incoming, Outgoing }
 
     internal sealed record Issue(int Ordinal, string EdgeId, string FromId, string ToId, string Reason);
+    // Search returns exact published IDs, never an unqualified name-based
+    // relationship or an ambiguous duplicated identity.
+    internal sealed record SearchHit(
+        StudioGraphNode? Node, int Position, int Count, bool Wrapped, bool ExactId);
+
     internal sealed record PlacedNode(StudioGraphNode Node, string Group, double X, double Y);
     internal sealed record PlacedEdge(StudioGraphEdge Edge, PlacedNode From, PlacedNode To);
     internal sealed record Slice(
@@ -171,6 +176,73 @@ internal static class HwirGraphProjection
                 _uniqueNodes.FirstOrDefault(n => n.Id.Contains(text, StringComparison.OrdinalIgnoreCase) ||
                     n.DisplayName.Contains(text, StringComparison.OrdinalIgnoreCase) ||
                     n.Kind.ToString().Contains(text, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
+        /// Bounded-memory, cancellable navigation across the already admitted
+        /// unique-ID index. Exact case-sensitive ID wins. Partial ID, display
+        /// name and node kind matches are browsed in stable ordinal ID order.
+        /// A duplicate published ID is never searchable because Index.Create
+        /// quarantined it before building _uniqueNodes.
+        /// </summary>
+        public SearchHit FindMatch(string? query, string? afterId = null,
+            bool reverse = false, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(query))
+                return new(null, 0, 0, false, false);
+
+            string needle = query.Trim();
+            if (_byId.TryGetValue(needle, out StudioGraphNode? exact))
+                return new(exact, 1, 1, false, true);
+
+            StudioGraphNode? first = null, last = null, following = null;
+            int count = 0, followingPosition = 0;
+            int scanned = 0;
+            foreach (StudioGraphNode node in _uniqueNodes)
+            {
+                if ((scanned++ & 255) == 0)
+                    cancellationToken.ThrowIfCancellationRequested();
+                if (!node.Id.Contains(needle, StringComparison.OrdinalIgnoreCase) &&
+                    !node.DisplayName.Contains(needle, StringComparison.OrdinalIgnoreCase) &&
+                    !node.Kind.ToString().Contains(needle, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                count++;
+                first ??= node;
+                last = node;
+                if (afterId is null)
+                {
+                    // Find begins at the first match, Previous begins at last.
+                    if (!reverse && following is null)
+                    {
+                        following = node;
+                        followingPosition = count;
+                    }
+                    else if (reverse)
+                    {
+                        following = node;
+                        followingPosition = count;
+                    }
+                }
+                else
+                {
+                    int order = string.CompareOrdinal(node.Id, afterId);
+                    if ((!reverse && order > 0 && following is null) ||
+                        (reverse && order < 0))
+                    {
+                        following = node;
+                        followingPosition = count;
+                    }
+                }
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (count == 0) return new(null, 0, 0, false, false);
+            if (following is not null)
+                return new(following, followingPosition, count, false, false);
+            // Wrap is explicit; never manufacture a matching node.
+            return reverse
+                ? new(last, count, count, afterId is not null, false)
+                : new(first, 1, count, afterId is not null, false);
         }
 
         public (int Incoming, int Outgoing) Fan(string? id)
