@@ -70,8 +70,8 @@ var inventory = new StudioSourceInventory("demo", "test-only", hashA,
         new StudioCapturedSourceFile(fileA, hashA, 53),
         new StudioCapturedSourceFile(fileB, hashB, 53)
     ]);
-var textA = "class Add {\\n  int Sum(int x) => x;\\n  long Sum(long x) => x;\\n}";
-var textB = "class Add {\\n  int Sum(int x) => x+1;\\n  long Sum(long x) => x+1;\\n}";
+var textA = "class Add {\n  int Sum(int x) => x;\n  long Sum(long x) => x;\n}";
+var textB = "class Add {\n  int Sum(int x) => x+1;\n  long Sum(long x) => x+1;\n}";
 var captured = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     { [fileA] = textA, [fileB] = textB };
 var sourceIndex = SourceWorkspaceIndex.Create(inventory, captured);
