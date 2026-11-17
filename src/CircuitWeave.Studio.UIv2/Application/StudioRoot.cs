@@ -61,7 +61,7 @@ internal sealed class StudioRoot : Component
 
         void SelectBinding(BindingRowSelection selection)
         {
-            if (!_suspendSelection && !stale &&
+            if (!_suspendSelection && !stale && !bindingChoiceBusy &&
                 ReferenceEquals(workspace, _acceptedSelectionSession) &&
                 docs.Revision == _acceptedSelectionRevision &&
                 selection.Resolve(bindings, docs.Revision) is not null &&
