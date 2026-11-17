@@ -61,7 +61,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 ? firstLine : selected.Line ?? 1);
         var preview = document?.Window(start) ?? [];
         SourceWorkspaceSelection? selection = selected is null ? null
-            : new(Props.Session.Project.ProjectId, Props.Revision, selected);
+            : SourceWorkspaceSelection.Capture(Props.Session, Props.Revision, selected);
         string jumpBlock = SourceHwirJump.BlockReason(Props.Session, selection, Props.Revision, Props.Stale);
 
         void Select(SourceOutlineEntry entry)
@@ -71,7 +71,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             setFirstLine(entry.Line ?? 1);
             setCodeSearch("");
             setGoToLine("");
-            Props.ShowSourceDetails(new(Props.Session.Project.ProjectId, Props.Revision, entry));
+            Props.ShowSourceDetails(SourceWorkspaceSelection.Capture(Props.Session, Props.Revision, entry));
         }
 
         Element outline = VStack(7,
