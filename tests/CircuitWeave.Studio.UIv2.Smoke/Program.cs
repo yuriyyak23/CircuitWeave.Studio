@@ -23,6 +23,21 @@ void Check(bool ok, string name)
 checks += SourceEditorS01Checks.Run();
 checks += SourceStageThreeChecks.Run();
 checks += OverviewCapabilitiesSmoke.Run();
+// UXV2-QA: TEST-ONLY CI observations; not a claim that these steps ran.
+// A workflow conclusion alone cannot convert missing/skipped smoke to PASS.
+var syntheticCiPass = CiEvidenceGate.Assess("success",
+    [new CiQaStep(CiEvidenceGate.BuildStep, "success"),
+     new CiQaStep(CiEvidenceGate.SmokeStep, "success")], jobLogsReadable: true);
+var ciWithoutSteps = CiEvidenceGate.Assess("failure", [], jobLogsReadable: false);
+var ciWithoutSmoke = CiEvidenceGate.Assess("success",
+    [new CiQaStep(CiEvidenceGate.BuildStep, "success"),
+     new CiQaStep(CiEvidenceGate.SmokeStep, "skipped")], jobLogsReadable: true);
+Check(syntheticCiPass.CanClaimPass &&
+      !ciWithoutSteps.CanClaimPass &&
+      ciWithoutSteps.Overall == CiQaOutcome.InfrastructureUnknown &&
+      !ciWithoutSmoke.CanClaimPass &&
+      ciWithoutSmoke.Smoke == CiQaOutcome.NotRun,
+    "UXV2-QA no CI PASS from absent job steps/logs or skipped smoke");
 Check(StageCatalog.All.Count == 8, "stage count");
 Check(StageCatalog.All.Select(s => s.View).Distinct().Count() == 8, "unique routes");
 Check(StageCatalog.All.Select(s => s.Id).SequenceEqual(Enum.GetValues<StageId>()), "stage order");
