@@ -74,3 +74,14 @@ Also execute existing WorkspaceReload/WorkspaceSecurity regressions and manually
 ## Bounded source model performance follow-up
 
 SourceWorkspaceIndex now caches **at most four** decoded SourceDocumentModel instances per accepted index, keyed by exact file path and original-file SHA, with LRU eviction. Selecting several methods/overloads within one captured file reuses the same bounded line index and decoded display hash; cache never reads files or crosses accepted index/session boundaries. Its membership check for source entries uses a prebuilt HashSet instead of linear scan on every opening. These are CPU/memory-bounded projections, not measured p95. SourceStageThreeChecks includes same-file reference sharing, LRU eviction across six distinct synthetic files and unchanged digest semantics. Windows memory, responsiveness and end-to-end performance remain **NotRun**.
+
+
+## Post-PR integration audit / CI status
+
+Post-PR first head 29384c844e8010d8630a3863b8dc1d4953b40406 triggered:
+- UIv2 Windows build and smoke: https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44154238802 — GitHub conclusion failure
+- External tools no-EDA validation: https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44154238912 — GitHub conclusion failure
+
+Jobs 134290526211 and 134290526737 report zero steps; GitHub decoded log endpoint returned HTTP 404 BlobNotFound for both. There are **no actual compiler or smoke diagnostic lines** to analyze. Therefore workflow failure is observed, but root cause is **Unknown/Blocked by missing job evidence**, not compiler FAIL or test PASS. Do not infer success of tests; re-run/inspect the jobs on a Windows host. Newer branch commits must also be checked independently.
+
+A further source-index lifetime correction introduced SourceWorkspaceIndex.ForAcceptedSession: ConditionalWeakTable keyed by the **accepted StudioWorkspaceSession object identity**, not project ID or title, retains one immutable bounded 25k-entry index plus four-document LRU between TabView unmount/remount. New accepted session instances cannot alias the old cache, and weak keys allow garbage collection. Fixture-only smoke covers same-object reuse and new-object separation. This improves worst-case repeated parsing but is **not a measured p95**.
