@@ -122,6 +122,20 @@ internal static class BindingMatrixChecks
                 .All(x => x.ReasonOrigin.Contains("Producer-authored", StringComparison.Ordinal)),
             "S02 producer free text is not independently validated");
 
+        // Same displayed provider ID is not a proof of unique IP provider identity.
+        var providerCollision = Load(report with { Bindings =
+        [
+            entry,
+            entry with
+            {
+                BindingId = "bind-2",
+                Implementation = implementation with { ProviderVersion = "different-version" }
+            }
+        ] });
+        check(BindingMatrixProjection.Count(providerCollision.Rows, "", "All", "candidate") == 2 &&
+            BindingMatrixProjection.Count(providerCollision.Rows, "", "Qualified") == 0,
+            "S02 provider display-name collision is not independently qualified");
+
         BindingLockComparisonChecks.Run(check, matrix, report);
 
     }
