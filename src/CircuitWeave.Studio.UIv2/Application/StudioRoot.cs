@@ -477,8 +477,9 @@ internal sealed class StudioRoot : Component
         Element explorer = Component<ProjectExplorerPanel, ProjectExplorerProps>(new(
             workspace, Open, SelectNode, selectedNode));
         Element inspector = Component<ObjectInspectorPanel, ObjectInspectorProps>(new(
-            workspace, selectedNode, selectedSource, docs.Revision, docs.Active,
-            bindings, selectedBinding, stale));
+            workspace, docs.ActiveArtifact is null ? selectedNode : null,
+            docs.ActiveArtifact is null ? selectedSource : null, docs.Revision, docs.Active,
+            bindings, docs.ActiveArtifact is null ? selectedBinding : null, stale));
         Element paletteContent = palette == ShellPaletteMode.Closed
             ? Empty()
             : Component<ShellPalettePanel, ShellPaletteProps>(new(
