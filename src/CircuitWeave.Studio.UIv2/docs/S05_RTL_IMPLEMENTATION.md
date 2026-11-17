@@ -53,3 +53,13 @@ dotnet run --project src/CircuitWeave.Studio.UIv2 -- --project C:\\path\\to\\stu
 ```
 
 The repository CI workflow also builds the root `CircuitWeave.Studio.UIv2.slnx`. Native tests must use a genuinely admitted publication; synthetic fixtures in Smoke are **test-only**, not independent hardware evidence.
+
+
+## Functional phase II follow-up
+
+The next additive S05 implementation and evidence ledger is documented in
+[S05_RTL_PHASE_II.md](S05_RTL_PHASE_II.md). It adds a native read-only selectable
+RTL code surface, separately digest-bound inspection of already published Yosys
+netlist JSON, and bounded textual two-document diff. This does **not** close
+upstream RTL structure/coordinate or exact cross-probe gaps, complete cross-revision
+shell tabs, or certify Windows GUI acceptance.
