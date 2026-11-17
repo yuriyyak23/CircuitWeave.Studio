@@ -30,7 +30,7 @@ internal static class VerificationProjection
     public static Ux09Projection Build(StudioWorkspaceSession session, string? warning)
     {
         ArgumentNullException.ThrowIfNull(session);
-        var problems = new List<Ux09Problem>(Math.Min(ProblemPreviewBudget,
+        List<Ux09Problem> problems = new List<Ux09Problem>(Math.Min(ProblemPreviewBudget,
             session.Diagnostics.Count + (session.BuildState?.Stages?.Count ?? 0) + 2));
         void Add(Ux09Problem row)
         {
@@ -60,7 +60,7 @@ internal static class VerificationProjection
         // failure classification for raw text.
         for (int i = 0; i < stages.Length; i++)
         {
-            var stage = stages[i];
+            StudioPublishedStage stage = stages[i];
             string severity = stage.Status switch
             {
                 "refused" => "Refused · producer",
@@ -81,7 +81,7 @@ internal static class VerificationProjection
                 session.ProjectPath, "Studio importer", null,
                 session.Diagnostics[i] ?? "", "Import", true));
 
-        var reports = session.Artifacts
+        StudioArtifactInspection[] reports = session.Artifacts
             .Where(x => x.Artifact.Kind == StudioArtifactKind.VerificationReport)
             .OrderBy(x => x.Artifact.Id, StringComparer.Ordinal)
             .ToArray();
@@ -109,10 +109,10 @@ internal static class VerificationProjection
     /// <summary>Confirms only that the build-stage sidecar references this admitted HWIR's bytes.</summary>
     public static bool IsCurrentHwirStageSource(StudioWorkspaceSession session)
     {
-        var state = session.BuildState;
+        StudioPublishedBuildState? state = session.BuildState;
         if (state is null || !string.Equals(state.ProjectId, session.Project.ProjectId,
             StringComparison.Ordinal)) return false;
-        var current = session.Artifacts.Where(a =>
+        StudioArtifactInspection[] current = session.Artifacts.Where(a =>
             a.Artifact.Kind == StudioArtifactKind.HardwareIr &&
             (session.Project.DefaultGraphArtifactId is null ||
              string.Equals(a.Artifact.Id, session.Project.DefaultGraphArtifactId,
@@ -165,7 +165,7 @@ internal static class VerificationProjection
             session.SourceMap.Mappings.Count(m => m.Source == location) != 1)
             return false;
 
-        var files = session.SourceInventory.CapturedSourceFiles.Where(f =>
+        StudioCapturedSourceFile[] files = session.SourceInventory.CapturedSourceFiles.Where(f =>
             f.Path.Replace('\\', '/').EndsWith("/" + path, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(f.Sha256, digest, StringComparison.OrdinalIgnoreCase)).ToArray();
         return files.Length == 1 && session.CapturedSourceTexts.ContainsKey(files[0].Path) &&
@@ -175,7 +175,7 @@ internal static class VerificationProjection
     /// <summary>User-initiated clipboard text, never a signature, proof, new file or attestation.</summary>
     public static string ExportUnqualifiedSummary(StudioWorkspaceSession session, Ux09Projection projection)
     {
-        var output = new StringBuilder();
+        StringBuilder output = new StringBuilder();
         output.AppendLine("UNQUALIFIED — UI-DERIVED SUMMARY — NOT AN ATTESTATION");
         output.AppendLine("Observed is not proved. PASS, return code 0 or completed stage cannot confer verification.");
         output.AppendLine("Independent proof: Unknown / Unverifiable in current Studio API");
@@ -189,7 +189,7 @@ internal static class VerificationProjection
             projection.TotalProblemRecords +
             (projection.IncompleteProblemsPreview ? " · INCOMPLETE" : ""));
         output.AppendLine("Raw report references (not proof endorsements):");
-        foreach (var artifact in projection.Reports.Take(ExportEvidenceBudget))
+        foreach (StudioArtifactInspection? artifact in projection.Reports.Take(ExportEvidenceBudget))
             output.AppendLine(artifact.Artifact.Id + " | " + artifact.Artifact.RelativePath +
                 " | SHA-256 " + artifact.ActualSha256 + " | " + DigestStatus(artifact));
         if (projection.Reports.Count > ExportEvidenceBudget)

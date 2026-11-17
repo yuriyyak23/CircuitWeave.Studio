@@ -32,15 +32,15 @@ public sealed class YosysStructuralRun
             if (!Regex.IsMatch(expectedVersion ?? "", @"\A[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\z", RegexOptions.CultureInvariant) ||
                 !Regex.IsMatch(top ?? "", @"\A[A-Za-z_][A-Za-z0-9_]{0,127}\z", RegexOptions.CultureInvariant))
                 throw new InvalidDataException("Enter a pinned version and a simple top module name.");
-            var source = SafeToolPaths.RequireCanonicalAbsolute(sourcePath);
+            string source = SafeToolPaths.RequireCanonicalAbsolute(sourcePath);
             if (!string.Equals(Path.GetExtension(source), ".sv", StringComparison.OrdinalIgnoreCase) &&
                 !string.Equals(Path.GetExtension(source), ".v", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Select a local .sv or .v source.");
-            var bytes = await ReadSourceAsync(source, cancellationToken);
+            byte[] bytes = await ReadSourceAsync(source, cancellationToken);
             _ = Utf8.GetString(bytes);
-            var sourceDigest = SHA256.HashData(bytes);
+            byte[] sourceDigest = SHA256.HashData(bytes);
             await installation.RequireCurrentAsync(cancellationToken);
-            var temp = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
+            string temp = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
             SafeToolPaths.CheckComponentsNoLinks(temp, directory: true);
             stage = Directory.CreateTempSubdirectory("cw-yosys-");
             stagedSource = Path.Combine(stage.FullName, "input.sv");
@@ -48,9 +48,9 @@ public sealed class YosysStructuralRun
             AppContainerInputTreeManifest sourceTree = new AppContainerInputTreeManifest(
                 new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 { ["input.sv"] = Convert.ToHexString(sourceDigest) }, [""]);
-            var marker = WindowsYosysAppContainerRunner.IdentityArgument(installation);
+            string marker = WindowsYosysAppContainerRunner.IdentityArgument(installation);
             ApprovedToolAction version = new ApprovedToolAction("version", "yosys-structural", [marker, "-V"], Budget, 4096);
-            var script = "read_verilog -sv input.sv; hierarchy -top " + top + "; proc; opt; write_json";
+            string script = "read_verilog -sv input.sv; hierarchy -top " + top + "; proc; opt; write_json";
             ApprovedToolAction structural = new ApprovedToolAction("netlist", "yosys-structural",
                 [marker, "-Q", "-T", "-q", "-p", script], Budget, 1024 * 1024);
             ApprovedToolProvider provider = new ApprovedToolProvider("yosys", expectedVersion!, installation.FileSha256["yosys.exe"],
@@ -60,7 +60,7 @@ public sealed class YosysStructuralRun
                 new WindowsYosysAppContainerRunner(installation), executionLimits: executionLimits);
             ToolExecutionReceipt probe = await ExecuteAsync(version);
             if (probe.Status != ToolRunStatus.CompletedUnqualified) return new(probe.Status, YosysFailureMessage.Format(probe));
-            var line = probe.CapturedStdout.Trim();
+            string line = probe.CapturedStdout.Trim();
             if (!(line == "Yosys " + expectedVersion || line.StartsWith("Yosys " + expectedVersion + " ", StringComparison.Ordinal)))
                 return new(ToolRunStatus.Blocked, "Unexpected Yosys version: " + line);
             await RequireSourceAsync();
@@ -78,8 +78,8 @@ public sealed class YosysStructuralRun
             }
             async Task RequireSourceAsync()
             {
-                var current = await ReadSourceAsync(source, cancellationToken);
-                var staged = await ReadSourceAsync(stagedSource, cancellationToken);
+                byte[] current = await ReadSourceAsync(source, cancellationToken);
+                byte[] staged = await ReadSourceAsync(stagedSource, cancellationToken);
                 if (!CryptographicOperations.FixedTimeEquals(sourceDigest, SHA256.HashData(current)) ||
                     !CryptographicOperations.FixedTimeEquals(sourceDigest, SHA256.HashData(staged)) ||
                     Directory.EnumerateFileSystemEntries(stage.FullName).Count() != 1)
@@ -112,7 +112,7 @@ public sealed class YosysStructuralRun
         SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
         await using FileStream file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous);
         if (file.Length is < 1 or > 1024 * 1024) throw new InvalidDataException("Source must be 1 byte to 1 MiB.");
-        var bytes = new byte[(int)file.Length];
+        byte[] bytes = new byte[(int)file.Length];
         await file.ReadExactlyAsync(bytes, token);
         if (file.ReadByte() != -1) throw new InvalidDataException("Source changed while reading.");
         return bytes;

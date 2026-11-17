@@ -1,4 +1,5 @@
 using Microsoft.UI.Reactor;
+using Microsoft.UI.Xaml;
 using Microsoft.Windows.Storage.Pickers;
 
 namespace CircuitWeave.Studio.UIv2.Services;
@@ -7,9 +8,9 @@ internal static class ProjectPicker
 {
     public static async Task<string?> PickAsync()
     {
-        var window = ReactorApp.PrimaryWindow?.NativeWindow ??
+        Window window = ReactorApp.PrimaryWindow?.NativeWindow ??
                      throw new InvalidOperationException("UIv2 main window is not ready.");
-        var picker = new FileOpenPicker(window.AppWindow.Id);
+        FileOpenPicker picker = new FileOpenPicker(window.AppWindow.Id);
         picker.FileTypeFilter.Add(".json");
         string? path = (await picker.PickSingleFileAsync())?.Path;
         if (path is null) return null;

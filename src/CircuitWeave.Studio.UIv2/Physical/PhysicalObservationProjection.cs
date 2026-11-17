@@ -70,14 +70,14 @@ internal static class PhysicalObservationProjection
         if (bindings.Count > MaxBindings)
             return new([], ["Blocked: host report selection exceeds 128 bindings."], true);
 
-        var accepted = new List<PhysicalObservedRun>();
-        var rejected = new List<string>();
-        var usedReportIds = new HashSet<string>(StringComparer.Ordinal);
-        var usedReportDigests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var binding in bindings)
+        List<PhysicalObservedRun> accepted = new List<PhysicalObservedRun>();
+        List<string> rejected = new List<string>();
+        HashSet<string> usedReportIds = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> usedReportDigests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (PhysicalBoundReport binding in bindings)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var reason = Validate(session, revision, binding, out var report);
+            string? reason = Validate(session, revision, binding, out PhysicalObservedRun? report);
             if (reason is not null)
             {
                 rejected.Add(reason);
@@ -108,8 +108,8 @@ internal static class PhysicalObservationProjection
             new(false, reason, metric, null, null, null, null);
         if (left is null || right is null)
             return Blocked("Select two separately admitted physical reports.");
-        var a = left.Pins;
-        var b = right.Pins;
+        PhysicalPinnedRun a = left.Pins;
+        PhysicalPinnedRun b = right.Pins;
         if (Same(left.ReportSha256, right.ReportSha256) || a.RunId == b.RunId)
             return Blocked("Comparison requires distinct report digests and run IDs.");
         if (left.Format != right.Format || left.Tool != right.Tool ||
@@ -125,8 +125,8 @@ internal static class PhysicalObservationProjection
             !Same(a.TechnologySha256, b.TechnologySha256) ||
             !Same(a.DeviceSha256, b.DeviceSha256))
             return Blocked("Incompatible target, tool, corner, mode, unit, SDC, library, snapshot or netlist. No normalization.");
-        var l = left.Metrics.SingleOrDefault(x => x.Name == metric);
-        var r = right.Metrics.SingleOrDefault(x => x.Name == metric);
+        PhysicalObservedMetric? l = left.Metrics.SingleOrDefault(x => x.Name == metric);
+        PhysicalObservedMetric? r = right.Metrics.SingleOrDefault(x => x.Name == metric);
         if (l is null || r is null || l.Unit != r.Unit ||
             !double.IsFinite(l.Value) || !double.IsFinite(r.Value))
             return Blocked("Metric is absent or its dimension/units differ.");
@@ -143,9 +143,9 @@ internal static class PhysicalObservationProjection
         result = null;
         if (binding?.View is null || binding.Pins is null)
             return "Blocked: no EXT13-validated report and independently pinned host context.";
-        var p = binding.Pins;
-        var view = binding.View;
-        var id = view.Identity;
+        PhysicalPinnedRun p = binding.Pins;
+        PhysicalReportView view = binding.View;
+        PhysicalReportIdentity id = view.Identity;
         if (!ReferenceEquals(p.AcceptedSession, session) || p.Revision != revision)
             return "Blocked: physical selection belongs to another accepted session or revision.";
         if (!IsId(p.ReportArtifactId) || !IsId(p.NetlistArtifactId) ||
@@ -186,7 +186,7 @@ internal static class PhysicalObservationProjection
 
         // Resolve two independently inspected manifest entries by exact ID, kind,
         // digest and byte length. Do NOT match by filename, label or media type alone.
-        var reportMatches = session.Artifacts.Where(x =>
+        StudioArtifactInspection[] reportMatches = session.Artifacts.Where(x =>
             x.Artifact.Id == p.ReportArtifactId &&
             x.Artifact.Kind == StudioArtifactKind.VerificationReport &&
             x.Artifact.MediaType == id.Format && Integrity(x) &&
@@ -197,7 +197,7 @@ internal static class PhysicalObservationProjection
                 (x.Artifact.Kind == StudioArtifactKind.VerificationReport &&
                  Same(x.ActualSha256, id.ReportSha256))) != 1)
             return "Blocked: missing, ambiguous or wrong-SHA/size physical report manifest entry.";
-        var netlistMatches = session.Artifacts.Where(x =>
+        StudioArtifactInspection[] netlistMatches = session.Artifacts.Where(x =>
             x.Artifact.Id == p.NetlistArtifactId &&
             x.Artifact.Kind == StudioArtifactKind.YosysNetlist &&
             Integrity(x) && Same(x.ActualSha256, p.NetlistSha256))
@@ -208,8 +208,8 @@ internal static class PhysicalObservationProjection
                  Same(x.ActualSha256, p.NetlistSha256))) != 1)
             return "Blocked: no unique current netlist digest/binding.";
 
-        var metrics = new List<PhysicalObservedMetric>();
-        foreach (var metric in view.Metrics)
+        List<PhysicalObservedMetric> metrics = new List<PhysicalObservedMetric>();
+        foreach (PhysicalMetric metric in view.Metrics)
         {
             if (metrics.Count >= MaxMetricsPerReport ||
                 !double.IsFinite(metric.Value) || metric.Tool != id.Tool ||

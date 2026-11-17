@@ -214,7 +214,7 @@ internal sealed class WorkbenchContent : Component<WorkbenchContentProps>
                             bool expanded = expandedSourceGroups.Contains(group.Key);
                             return Card(VStack(6,
                                 Button((expanded ? "Expanded: " : "Collapsed: ") + group.Key + $"  ·  {group.Count()} связей",
-                                    () => { var next = new HashSet<string>(expandedSourceGroups, StringComparer.Ordinal); if (!next.Add(group.Key)) next.Remove(group.Key); setExpandedSourceGroups?.Invoke(next); })
+                                    () => { HashSet<string> next = new HashSet<string>(expandedSourceGroups, StringComparer.Ordinal); if (!next.Add(group.Key)) next.Remove(group.Key); setExpandedSourceGroups?.Invoke(next); })
                                     .AutomationName("Переключить группу source map " + group.Key),
                                 expanded ? VStack(5, ForEach(group, mapping => Card(VStack(3,
                                     BodyStrong(mapping.Source.Symbol ?? mapping.GraphNodeId),
@@ -233,7 +233,7 @@ internal sealed class WorkbenchContent : Component<WorkbenchContentProps>
                             bool expanded = expandedSourceGroups.Contains(groupKey);
                             return Card(VStack(5,
                                 Button((expanded ? "Expanded: " : "Collapsed: ") + group.Key + $"  ·  {group.Count()} типов",
-                                    () => { var next = new HashSet<string>(expandedSourceGroups, StringComparer.Ordinal); if (!next.Add(groupKey)) next.Remove(groupKey); setExpandedSourceGroups?.Invoke(next); })
+                                    () => { HashSet<string> next = new HashSet<string>(expandedSourceGroups, StringComparer.Ordinal); if (!next.Add(groupKey)) next.Remove(groupKey); setExpandedSourceGroups?.Invoke(next); })
                                     .AutomationName("Toggle source inventory group " + group.Key),
                                 expanded ? VStack(4, ForEach(group.Take(200), symbol => Card(VStack(3,
                                     BodyStrong(symbol.Kind + " · " + symbol.Symbol),
@@ -251,7 +251,7 @@ internal sealed class WorkbenchContent : Component<WorkbenchContentProps>
                         new(workspace, Props.SnapshotRevision, Props.SnapshotWarning is not null,
                             Props.HighContrast, () => setCodeLegacy(true), Props.Appearance))
                         .WithKey("ux05-workspace:" + Props.SnapshotRevision + ":" + workspace.Project.ProjectId);
-                var selectedRtl = SystemVerilogCodeView.SelectModule(workspace?.RtlText, graph, selected);
+                (string Text, string Status) selectedRtl = SystemVerilogCodeView.SelectModule(workspace?.RtlText, graph, selected);
                 return VStack(12,
                     Button("Open UX05 read-only code viewer", () => setCodeLegacy(false))
                         .AutomationName("Switch to UX05 code viewer"),
@@ -293,7 +293,7 @@ internal sealed class WorkbenchContent : Component<WorkbenchContentProps>
                 int transitionCount = workspace?.Timeline?.Transitions.Count ?? 0;
                 int transitionLast = Math.Max(0, (transitionCount - 1) / wavePageSize);
                 int currentTransition = Math.Clamp(transitionPage, 0, transitionLast);
-                var selectedWave = ReferenceEquals(selectedWaveWorkspace, workspace) &&
+                    StudioSignalDescription? selectedWave = ReferenceEquals(selectedWaveWorkspace, workspace) &&
                     selectedWaveKey is not null
                     ? workspace?.Signals?.Signals.FirstOrDefault(signal =>
                         string.Equals(signal.HierarchicalName + "\0" + signal.VcdCode,

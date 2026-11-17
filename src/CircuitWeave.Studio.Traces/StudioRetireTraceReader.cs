@@ -58,15 +58,15 @@ public sealed class StudioCandidateRetireTraceReader : IRetireTraceReader
             if (input.Length == 0 || input.Length > MaxBytes)
                 return new(null, "Opened retire trace is empty or exceeds 16 MiB.");
             BoundedJsonlLineReader reader = new BoundedJsonlLineReader(input);
-            var headerLine = await reader.ReadLineAsync(cancellationToken);
+            string? headerLine = await reader.ReadLineAsync(cancellationToken);
             if (headerLine is null)
                 return new(null, "Retire trace header missing.");
             using JsonDocument headerJson = JsonDocument.Parse(headerLine!);
             JsonElement header = headerJson.RootElement;
             if (!HasOnlyFields(header, HeaderFields) ||
-                !HasText(header, "schemaVersion", out var schema) || schema != Schema ||
-                !HasText(header, "sourceKind", out var source) || source is not ("golden" or "rtl") ||
-                !HasText(header, "disposition", out var disposition) ||
+                !HasText(header, "schemaVersion", out string? schema) || schema != Schema ||
+                !HasText(header, "sourceKind", out string? source) || source is not ("golden" or "rtl") ||
+                !HasText(header, "disposition", out string? disposition) ||
                 disposition != "candidateUnqualified")
                 return new(null, "Unknown candidate retire trace schema, origin or disposition.");
 
@@ -97,24 +97,24 @@ public sealed class StudioCandidateRetireTraceReader : IRetireTraceReader
                 if (!HasOnlyFields(obj, EventFields) ||
                     !obj.TryGetProperty("sequence", out JsonElement number) ||
                     number.ValueKind != JsonValueKind.Number ||
-                    !number.TryGetInt64(out var sequence) ||
+                    !number.TryGetInt64(out long sequence) ||
                     sequence < 0 || sequence <= previous ||
                     !obj.TryGetProperty("contextId", out JsonElement context) ||
                     context.ValueKind != JsonValueKind.Number ||
-                    !context.TryGetInt32(out var contextId) || contextId is < 0 or > 1023 ||
-                    !TryUnsigned(obj, "pc", out var pc) ||
-                    !TryUnsigned(obj, "instruction", out var instruction) ||
-                    !HasText(obj, "slotClass", out var slotClass) ||
-                    !HasText(obj, "registerWrite", out var registerWrite) ||
-                    !HasText(obj, "memoryEffects", out var memoryEffects) ||
-                    !HasText(obj, "trap", out var trap))
+                    !context.TryGetInt32(out int contextId) || contextId is < 0 or > 1023 ||
+                    !TryUnsigned(obj, "pc", out ulong pc) ||
+                    !TryUnsigned(obj, "instruction", out ulong instruction) ||
+                    !HasText(obj, "slotClass", out string? slotClass) ||
+                    !HasText(obj, "registerWrite", out string? registerWrite) ||
+                    !HasText(obj, "memoryEffects", out string? memoryEffects) ||
+                    !HasText(obj, "trap", out string? trap))
                     return new(null, "Invalid, duplicate, unknown or nonmonotonic retire event.");
 
                 long? cycle = null;
                 if (obj.TryGetProperty("cycle", out JsonElement c) && c.ValueKind != JsonValueKind.Null)
                 {
                     if (c.ValueKind != JsonValueKind.Number ||
-                        !c.TryGetInt64(out var value) || value < 0)
+                        !c.TryGetInt64(out long value) || value < 0)
                         return new(null, "Invalid retire cycle.");
                     cycle = value;
                 }
@@ -175,7 +175,7 @@ public sealed class StudioCandidateRetireTraceReader : IRetireTraceReader
                         return _lineLength == 0 ? null : FinishLine();
                 }
 
-                var next = _chunk[_position++];
+                byte next = _chunk[_position++];
                 if (++_consumedBytes > MaxBytes)
                     throw new InvalidDataException("Retire trace exceeds 16 MiB during reading.");
 
@@ -206,7 +206,7 @@ public sealed class StudioCandidateRetireTraceReader : IRetireTraceReader
 
             // Strict decoder rejects invalid UTF-8, including fractured multibyte
             // sequences. No replacement-character coercion is permitted.
-            var result = StrictUtf8.GetString(_line, 0, _lineLength);
+            string result = StrictUtf8.GetString(_line, 0, _lineLength);
             _lineLength = 0;
             return result;
         }
@@ -227,7 +227,7 @@ public sealed class StudioCandidateRetireTraceReader : IRetireTraceReader
         value = "";
         if (!obj.TryGetProperty(key, out JsonElement property) ||
             property.ValueKind != JsonValueKind.String) return false;
-        var text = property.GetString();
+        string? text = property.GetString();
         if (text is null || text.Length > MaxText) return false;
         value = text;
         return true;

@@ -95,13 +95,13 @@ internal sealed class TraceabilityProjection
             IsSha(hwirArtifacts[0].ActualSha256) &&
             string.Equals(hwirArtifacts[0].ActualSha256, hwirArtifacts[0].Artifact.Sha256,
                 StringComparison.OrdinalIgnoreCase) ? hwirArtifacts[0].ActualSha256 : null;
-        var nodes = session.Graph.Nodes.GroupBy(n => n.Id, StringComparer.Ordinal)
+        Dictionary<string, StudioGraphNode[]> nodes = session.Graph.Nodes.GroupBy(n => n.Id, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.Ordinal);
-        var mappings = map?.Mappings ?? Array.Empty<StudioImportedSourceMapping>();
-        var counts = mappings.Where(x => x is not null).GroupBy(x => x.GraphNodeId,
+        IReadOnlyList<StudioImportedSourceMapping> mappings = map?.Mappings ?? Array.Empty<StudioImportedSourceMapping>();
+        Dictionary<string, int> counts = mappings.Where(x => x is not null).GroupBy(x => x.GraphNodeId,
             StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         // Same published source location with contradictory identity digests is ambiguous.
-        var locationDigests = mappings.Where(x => x is not null && x.Source is not null)
+        Dictionary<(string Assembly, string Repository, string Commit, string File, int? Line, int? Column, string? Symbol), int> locationDigests = mappings.Where(x => x is not null && x.Source is not null)
             .GroupBy(SourceLocationKey)
             .ToDictionary(g => g.Key, g => g.Select(x => x.SourceIdentityDigest)
                 .Distinct(StringComparer.Ordinal).Count());
@@ -185,10 +185,10 @@ internal sealed class TraceabilityProjection
             new(row.GraphNodeId, row.Mapping?.SourceIdentityDigest, row.Mapping?.Source,
                 row.Mapping?.Assembly, row.Mapping?.HwirNodeId, row.Mapping?.RtlSignal,
                 row.Status);
-        var oldKeys = baseline.Rows.Select(Fingerprint).ToHashSet();
-        var newKeys = current.Rows.Select(Fingerprint).ToHashSet();
-        var added = newKeys.Except(oldKeys).OrderBy(x => x.GraphNodeId, StringComparer.Ordinal).ToArray();
-        var removed = oldKeys.Except(newKeys).OrderBy(x => x.GraphNodeId, StringComparer.Ordinal).ToArray();
+        HashSet<MappingIdentity> oldKeys = baseline.Rows.Select(Fingerprint).ToHashSet();
+        HashSet<MappingIdentity> newKeys = current.Rows.Select(Fingerprint).ToHashSet();
+        MappingIdentity[] added = newKeys.Except(oldKeys).OrderBy(x => x.GraphNodeId, StringComparer.Ordinal).ToArray();
+        MappingIdentity[] removed = oldKeys.Except(newKeys).OrderBy(x => x.GraphNodeId, StringComparer.Ordinal).ToArray();
         return new(added.Length, removed.Length,
             Array.AsReadOnly(added.Take(16).Select(x => x.ToString()).ToArray()),
             Array.AsReadOnly(removed.Take(16).Select(x => x.ToString()).ToArray()),

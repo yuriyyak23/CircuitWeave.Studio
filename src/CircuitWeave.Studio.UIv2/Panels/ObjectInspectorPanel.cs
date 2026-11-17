@@ -9,6 +9,7 @@ using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
 using static Microsoft.UI.Reactor.Factories;
+using CircuitWeave.Studio.BindingsExplorer;
 
 namespace CircuitWeave.Studio.UIv2.Panels;
 
@@ -23,16 +24,16 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
     {
         // Memoized for the accepted session and exact selected ID: no whole graph
         // scans on unrelated UI renders, no filesystem reads or guessed relations.
-        var facts = UseMemo(() =>
+        (StudioGraphNode? Node, bool Ambiguous, StudioGraphEdge[] Edges, StudioImportedSourceMapping[] Mappings) facts = UseMemo(() =>
         {
-            var graph = Props.Session?.Graph;
-            var matches = graph?.Nodes.Where(n => n.Id == Props.NodeId).Take(2).ToArray()
+            StudioGraphSnapshot? graph = Props.Session?.Graph;
+            StudioGraphNode[] matches = graph?.Nodes.Where(n => n.Id == Props.NodeId).Take(2).ToArray()
                 ?? Array.Empty<StudioGraphNode>();
             StudioGraphNode? node = matches.Length == 1 ? matches[0] : null;
-            var incident = node is null ? Array.Empty<StudioGraphEdge>()
+            StudioGraphEdge[] incident = node is null ? Array.Empty<StudioGraphEdge>()
                 : graph!.Edges.Where(e => e.FromId == node.Id || e.ToId == node.Id)
                     .Take(17).ToArray();
-            var mappings = node is null ? Array.Empty<StudioImportedSourceMapping>()
+            StudioImportedSourceMapping[] mappings = node is null ? Array.Empty<StudioImportedSourceMapping>()
                 : Props.Session?.SourceMap?.Mappings.Where(m => m.GraphNodeId == node.Id)
                     .Take(2).ToArray() ?? Array.Empty<StudioImportedSourceMapping>();
             return (Node: node, Ambiguous: matches.Length > 1,
@@ -43,7 +44,7 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
         {
             BindingMatrixRow? row = Props.Stale ? null :
                 Props.SelectedBinding?.Resolve(Props.Bindings, Props.Revision);
-            var entry = row?.Entry;
+            BindingInspectorEntry? entry = row?.Entry;
             return VStack(6,
                 TextBlock("BINDING INSPECTOR").Bold().FontSize(13).Padding(12),
                 row is null || entry is null
@@ -101,7 +102,7 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
             );
         }
 
-        var chosen = Props.Source;
+        SourceWorkspaceSelection? chosen = Props.Source;
         if (Props.Active == WorkbenchView.Sources)
         {
             if (Props.Session is null || chosen is null ||
@@ -111,10 +112,10 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                     TextBlock("Choose a source entry and select Details. No source admission is inferred.")
                         .Padding(10));
 
-            var item = chosen.Entry;
+            SourceOutlineEntry item = chosen.Entry;
             string dependencyKey = item.Assembly + "|" + item.TypeSymbol + "|" + (item.MemberId ?? "");
-            var dependencies = item.IsMember && Props.Session.SourceDependencies is not null &&
-                Props.Session.SourceDependencies.TryGetValue(dependencyKey, out var observed)
+            IReadOnlyList<StudioObservedDependency>? dependencies = item.IsMember && Props.Session.SourceDependencies is not null &&
+                Props.Session.SourceDependencies.TryGetValue(dependencyKey, out IReadOnlyList<StudioObservedDependency>? observed)
                 ? observed : null;
             return VStack(8,
                 TextBlock("SOURCE INSPECTOR").Bold().FontSize(13).Padding(12),
@@ -151,9 +152,9 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
             );
         }
 
-        var node = facts.Node;
-        var map = facts.Mappings.Length == 1 ? facts.Mappings[0] : null;
-        var graphSnapshot = Props.Session?.Graph;
+        StudioGraphNode? node = facts.Node;
+        StudioImportedSourceMapping? map = facts.Mappings.Length == 1 ? facts.Mappings[0] : null;
+        StudioGraphSnapshot? graphSnapshot = Props.Session?.Graph;
         string selected = UiSafetyPolicy.Preview(Props.NodeId, 130);
         return VStack(8,
             TextBlock("INSPECTOR · HWIR").Bold().FontSize(13).Padding(10),

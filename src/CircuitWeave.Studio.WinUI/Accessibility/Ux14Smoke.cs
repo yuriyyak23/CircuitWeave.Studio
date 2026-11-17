@@ -46,9 +46,9 @@ internal static class Ux14Smoke
               "legacy history travels only inside accepted revision");
         Ux14History current = Ux14History.Empty(4).Push("Architecture", "HWIR Graph", 4)
             .Push("HWIR Graph", "Verification", 4);
-        var (back, destination) = current.Travel("Verification", 4, true);
+        (Ux14History? back, string? destination) = current.Travel("Verification", 4, true);
         Check(destination == "HWIR Graph", "back selects real view");
-        var (forward, restored) = back.Travel("HWIR Graph", 4, false);
+        (Ux14History? forward, string? restored) = back.Travel("HWIR Graph", 4, false);
         Check(restored == "Verification", "forward restores real view");
         Check(forward.Travel("Verification", 5, true).Destination is null,
               "snapshot revision invalidates navigation history");

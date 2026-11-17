@@ -15,7 +15,7 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
 {
     public override Element Render()
     {
-        var tabs = Props.Workspace.Tabs.Select(view =>
+        TabViewItemData[] tabs = Props.Workspace.Tabs.Select(view =>
             Tab(StageCatalog.Label(view),
                 view == Props.Workspace.Active
                     ? Props.ActiveContent

@@ -156,7 +156,7 @@ public sealed class SmtRankTailReceiptReader
             token.ThrowIfCancellationRequested();
             if (!seen.Add(file.Name)) throw new InvalidDataException("Duplicate SMT rank-tail file hash declaration.");
             string hash = ValidateHash(file.Value, file.Name);
-            if (expected.TryGetValue(file.Name, out var link))
+            if (expected.TryGetValue(file.Name, out (string Id, StudioArtifactKind Kind) link))
             {
                 RequireArtifact(inspections, link.Id, link.Kind, hash);
                 bound++;

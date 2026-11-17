@@ -28,7 +28,7 @@ public sealed class StudioProjectWatcher : IDisposable
         _manifestPath = Path.GetFullPath(projectPath);
         if (Path.GetFileName(_manifestPath) != "studio.project.json")
             throw new ArgumentException("Only studio.project.json can be watched.", nameof(projectPath));
-        var folder = Path.GetDirectoryName(_manifestPath)
+        string folder = Path.GetDirectoryName(_manifestPath)
                      ?? throw new ArgumentException("Project path has no directory.", nameof(projectPath));
         _watcher = new FileSystemWatcher(folder)
         {
@@ -104,7 +104,7 @@ public sealed class StudioProjectWatcher : IDisposable
             await Task.Delay(_debounce, token).ConfigureAwait(false);
             // A publisher writes staging files first and renames this pointer last.
             // A direct write is not considered ready until two bounded reads agree.
-            for (var attempt = 0; attempt < 5; attempt++)
+            for (int attempt = 0; attempt < 5; attempt++)
             {
                 token.ThrowIfCancellationRequested();
                 byte[]? first = null;

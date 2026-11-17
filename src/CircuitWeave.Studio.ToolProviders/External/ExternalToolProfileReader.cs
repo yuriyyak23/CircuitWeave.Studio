@@ -80,14 +80,14 @@ public static class ExternalToolProfileReader
     public static async Task<ExternalToolProfile> ReadAsync(string profilePath,
         CancellationToken token = default)
     {
-        var path = SafeToolPaths.RequireCanonicalAbsolute(profilePath);
+        string path = SafeToolPaths.RequireCanonicalAbsolute(profilePath);
         if (OperatingSystem.IsWindows() && new DriveInfo(Path.GetPathRoot(path)!).DriveType == DriveType.Network)
             throw new IOException("Network drives are not supported.");
         SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
         await using FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
             65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
         if (stream.Length is < 1 or > MaximumBytes) throw new InvalidDataException("Tool profile exceeds the allowed size.");
-        var bytes = new byte[(int)stream.Length];
+        byte[] bytes = new byte[(int)stream.Length];
         await stream.ReadExactlyAsync(bytes, token);
         if (stream.ReadByte() != -1) throw new InvalidDataException("Tool profile changed while reading.");
         using JsonDocument json = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 12 });
@@ -128,10 +128,10 @@ public static class ExternalToolProfileReader
                     value.GetString() is not { Length: > 0 and <= 4096 } text) throw new InvalidDataException("Invalid tool profile field: " + name);
                 return text;
             }
-            var id = Required("id");
-            var version = Required("version");
-            var executable = SafeToolPaths.RequireCanonicalAbsolute(Required("executable"));
-            var sha256 = Required("sha256");
+            string id = Required("id");
+            string version = Required("version");
+            string executable = SafeToolPaths.RequireCanonicalAbsolute(Required("executable"));
+            string sha256 = Required("sha256");
             if (!System.Text.RegularExpressions.Regex.IsMatch(id, "\\A[A-Za-z][A-Za-z0-9._-]{0,63}\\z") ||
                 !System.Text.RegularExpressions.Regex.IsMatch(version, "\\A[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\\z") ||
                 !System.Text.RegularExpressions.Regex.IsMatch(sha256, "\\A[0-9a-fA-F]{64}\\z") || !ids.Add(id))
@@ -164,8 +164,8 @@ public static class ExternalToolProfileReader
                 !runtime.TryGetProperty("fileSha256", out JsonElement filesElement) || filesElement.ValueKind != JsonValueKind.Object ||
                 filesElement.EnumerateObject().Count() is < 2 or > 1025)
                 throw new InvalidDataException("Invalid GTKWave runtime profile fields.");
-            var library = SafeToolPaths.RequireCanonicalAbsolute(libraryElement.GetString()!);
-            var identity = identityElement.GetString()!;
+            string library = SafeToolPaths.RequireCanonicalAbsolute(libraryElement.GetString()!);
+            string identity = identityElement.GetString()!;
             if (!System.Text.RegularExpressions.Regex.IsMatch(identity, "\\A[0-9a-fA-F]{64}\\z"))
                 throw new InvalidDataException("Invalid GTKWave runtime identity hash.");
             SortedDictionary<string, string> files = new SortedDictionary<string, string>(StringComparer.Ordinal);
@@ -179,12 +179,12 @@ public static class ExternalToolProfileReader
                     throw new InvalidDataException("Invalid GTKWave runtime DLL pin.");
             }
             ExternalToolProfileEntry? executablePin = result.SingleOrDefault(x => x.Id.Equals("gtkwave", StringComparison.OrdinalIgnoreCase));
-            if (executablePin is null || !files.TryGetValue("bin/gtkwave.exe", out var executableHash) ||
+            if (executablePin is null || !files.TryGetValue("bin/gtkwave.exe", out string? executableHash) ||
                 !string.Equals(Path.GetFileName(executablePin.ExecutablePath), "gtkwave.exe", StringComparison.OrdinalIgnoreCase) ||
                 !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(executablePin.ExecutableSha256), Convert.FromHexString(executableHash)))
                 throw new InvalidDataException("GTKWave runtime must match a gtkwave executable pin.");
-            var canonical = string.Join('\n', files.Select(x => x.Key + ":" + x.Value)) + "\n";
-            var expectedIdentity = SHA256.HashData(Encoding.UTF8.GetBytes(canonical));
+            string canonical = string.Join('\n', files.Select(x => x.Key + ":" + x.Value)) + "\n";
+            byte[] expectedIdentity = SHA256.HashData(Encoding.UTF8.GetBytes(canonical));
             if (!CryptographicOperations.FixedTimeEquals(expectedIdentity, Convert.FromHexString(identity)))
                 throw new InvalidDataException("GTKWave runtime identity does not match its file hashes.");
             gtkWaveRuntime = new GtkWaveRuntimeProfile(library, files, identity.ToUpperInvariant());
@@ -200,8 +200,8 @@ public static class ExternalToolProfileReader
                 !yosys.TryGetProperty("fileSha256", out JsonElement filesElement) || filesElement.ValueKind != JsonValueKind.Object ||
                 filesElement.EnumerateObject().Count() != 9)
                 throw new InvalidDataException("Invalid Yosys runtime profile fields.");
-            var library = SafeToolPaths.RequireCanonicalAbsolute(libraryElement.GetString()!);
-            var identity = identityElement.GetString()!;
+            string library = SafeToolPaths.RequireCanonicalAbsolute(libraryElement.GetString()!);
+            string identity = identityElement.GetString()!;
             if (!System.Text.RegularExpressions.Regex.IsMatch(identity, "\\A[0-9a-fA-F]{64}\\z"))
                 throw new InvalidDataException("Invalid Yosys runtime identity hash.");
             HashSet<string> allowedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -219,11 +219,11 @@ public static class ExternalToolProfileReader
                     throw new InvalidDataException("Invalid Yosys runtime file pin.");
             }
             ExternalToolProfileEntry? yosysPin = result.SingleOrDefault(x => x.Id.Equals("oss-cad-suite", StringComparison.OrdinalIgnoreCase));
-            if (yosysPin is null || !files.TryGetValue("yosys.exe", out var exeHash) ||
+            if (yosysPin is null || !files.TryGetValue("yosys.exe", out string? exeHash) ||
                 !string.Equals(Path.GetFileName(yosysPin.ExecutablePath), "yosys.exe", StringComparison.OrdinalIgnoreCase) ||
                 !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(yosysPin.ExecutableSha256), Convert.FromHexString(exeHash)))
                 throw new InvalidDataException("Yosys runtime must match the oss-cad-suite executable pin.");
-            var canonical = string.Join('\n', files.Select(x => x.Key + ":" + x.Value)) + "\n";
+            string canonical = string.Join('\n', files.Select(x => x.Key + ":" + x.Value)) + "\n";
             if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.ASCII.GetBytes(canonical)),
                     Convert.FromHexString(identity)))
                 throw new InvalidDataException("Yosys runtime identity does not match its file hashes.");
@@ -540,7 +540,7 @@ public static class ExternalToolProfileReader
                         throw new InvalidDataException("Invalid external-tool execution limit: " + tool.Name + "." + name);
                     return number;
                 }
-                var parsed = new ApprovedToolExecutionLimits(
+                ApprovedToolExecutionLimits parsed = new ApprovedToolExecutionLimits(
                     RequiredInt("maximumDurationMilliseconds", 1, 300_000),
                     RequiredInt("maximumOutputBytesPerStream", 1, 8 * 1024 * 1024),
                     RequiredInt("maximumInputBytes", 1, 112 * 1024 * 1024),
@@ -579,8 +579,8 @@ public static class ExternalToolProfileReader
         // These keys are also staging paths. Keep prefixes canonical because the runner
         // routes only the exact lowercase layout captured from the suite.
         if (key.Length is < 8 or > 140 || !(key.StartsWith("bin/", StringComparison.Ordinal) || key.StartsWith("lib/", StringComparison.Ordinal))) return false;
-        var name = key[4..];
-        var parts = name.Split('/');
+        string name = key[4..];
+        string[] parts = name.Split('/');
         return parts.All(part => part.Length is > 0 and <= 128 && part is not "." and not ".." &&
                    part.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '+')) &&
             name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);

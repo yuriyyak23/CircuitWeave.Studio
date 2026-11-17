@@ -39,9 +39,9 @@ internal static class RtlSyntaxLexer
         TimeSpan budget, CancellationToken cancellationToken)
     {
         List<RtlSourceToken> tokens = new List<RtlSourceToken>();
-        var index = 0;
-        var steps = 0;
-        var shortened = false;
+        int index = 0;
+        int steps = 0;
+        bool shortened = false;
         while (index < source.Length)
         {
             if ((steps++ & 1023) == 0)
@@ -59,8 +59,8 @@ internal static class RtlSyntaxLexer
                 break;
             }
 
-            var start = index;
-            var current = source[index];
+            int start = index;
+            char current = source[index];
             if (char.IsWhiteSpace(current))
             {
                 index++;
@@ -78,7 +78,7 @@ internal static class RtlSyntaxLexer
             else if (current == '/' && index + 1 < source.Length &&
                      source[index + 1] == '*')
             {
-                var end = source.IndexOf("*/", index + 2, StringComparison.Ordinal);
+                int end = source.IndexOf("*/", index + 2, StringComparison.Ordinal);
                 index = end < 0 ? source.Length : end + 2;
                 kind = RtlTokenKind.BlockComment;
                 if (end < 0)
@@ -89,7 +89,7 @@ internal static class RtlSyntaxLexer
             else if (current == '"')
             {
                 index++;
-                var closed = false;
+                bool closed = false;
                 while (index < source.Length)
                 {
                     if (source[index] is '\r' or '\n') break;
@@ -154,7 +154,7 @@ internal static class RtlSyntaxLexer
                 index++;
                 while (index < source.Length && IsIdentifierPart(source[index]))
                     index++;
-                var identifier = source[start..index];
+                string identifier = source[start..index];
                 if (Keywords.Contains(identifier))
                 {
                     kind = RtlTokenKind.Keyword;
@@ -176,8 +176,8 @@ internal static class RtlSyntaxLexer
         Stack<(string Name, int StartLine)> stack = new Stack<(string Name, int StartLine)>();
         // Without running the producer's preprocessor, neither branch of an
         // ifdef/ifndef is known to be active. Do not invent boundaries from it.
-        var conditionalDepth = 0;
-        for (var i = 0; i < tokens.Count; i++)
+        int conditionalDepth = 0;
+        for (int i = 0; i < tokens.Count; i++)
         {
             if ((i & 1023) == 0)
             {
@@ -234,7 +234,7 @@ internal static class RtlSyntaxLexer
             visibleTokens.Add(current);
             if (word.SequenceEqual("module") || word.SequenceEqual("macromodule"))
             {
-                var next = i + 1;
+                int next = i + 1;
                 while (next < tokens.Count && tokens[next].Kind is
                     RtlTokenKind.LineComment or RtlTokenKind.BlockComment)
                     next++;
@@ -290,9 +290,9 @@ internal static class RtlSyntaxLexer
 
     private static ReadOnlySpan<char> DirectiveName(string source, RtlSourceToken token)
     {
-        var start = token.Offset + 1;
-        var end = start;
-        var boundary = token.Offset + token.Length;
+        int start = token.Offset + 1;
+        int end = start;
+        int boundary = token.Offset + token.Length;
         while (end < boundary && IsIdentifierPart(source[end])) end++;
         return source.AsSpan(start, end - start);
     }
@@ -302,7 +302,7 @@ internal static class RtlSyntaxLexer
     {
         while (true)
         {
-            var end = cursor;
+            int end = cursor;
             while (end < source.Length && source[end] is not ('\r' or '\n'))
             {
                 if ((end & 4095) == 0)
@@ -330,11 +330,11 @@ internal static class RtlSyntaxLexer
 
     private static int LineOf(RtlSourceLine[] lines, int offset)
     {
-        var low = 0;
-        var high = lines.Length - 1;
+        int low = 0;
+        int high = lines.Length - 1;
         while (low <= high)
         {
-            var middle = low + (high - low) / 2;
+            int middle = low + (high - low) / 2;
             if (lines[middle].Offset <= offset) low = middle + 1;
             else high = middle - 1;
         }

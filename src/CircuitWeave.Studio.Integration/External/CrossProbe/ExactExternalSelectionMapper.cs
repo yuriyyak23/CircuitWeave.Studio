@@ -49,7 +49,7 @@ public sealed class ExactExternalSelectionMapper : IExternalSelectionMapper
         void BoundAnchor(ExternalSelectionAnchor? anchor)
         {
             if (anchor is null) return;
-            foreach (var field in new[] { anchor.SnapshotDigest, anchor.ArtifactDigest,
+            foreach (string? field in new[] { anchor.SnapshotDigest, anchor.ArtifactDigest,
                 anchor.RepresentationKind, anchor.SelectionId, anchor.SemanticScopeDigest })
             {
                 if (field?.Length > 1024)

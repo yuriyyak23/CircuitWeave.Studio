@@ -16,16 +16,16 @@ internal static class Ux16Smoke
                 if (!value) throw new InvalidDataException("UX16 self-test: " + message);
             }
 
-            var empty = new OnboardingFacts(false, false, false, false, false,
+            OnboardingFacts empty = new OnboardingFacts(false, false, false, false, false,
                 false, false, false, false, false, 0, 0);
-            var emptyTasks = OnboardingAssessment.Tasks(empty);
+            IReadOnlyList<GuidedTask> emptyTasks = OnboardingAssessment.Tasks(empty);
             Require(emptyTasks.Count == 5 && emptyTasks.All(x => !x.CanOpen),
                 "NoProject cannot navigate to unsupported published artifacts");
             Require(emptyTasks.Last().Status.StartsWith("Blocked", StringComparison.Ordinal),
                 "physical route must remain blocked");
 
-            var sourceOnly = empty with { Project = true, Source = true };
-            var sourceTasks = OnboardingAssessment.Tasks(sourceOnly);
+            OnboardingFacts sourceOnly = empty with { Project = true, Source = true };
+            IReadOnlyList<GuidedTask> sourceTasks = OnboardingAssessment.Tasks(sourceOnly);
             Require(!sourceTasks.Single(x => x.Id == "source").CanOpen &&
                 sourceTasks.Single(x => x.Id == "source").Reason.Contains("inventory"),
                 "source-only must use bounded inline inventory, never a missing source-map tab");
@@ -33,34 +33,34 @@ internal static class Ux16Smoke
                 !sourceTasks.Single(x => x.Id == "waveform").CanOpen,
                 "source inventory must not invent hardware or waveform artifacts");
 
-            var installed = empty with { ToolPins = true, RuntimeDeclarations = true };
+            OnboardingFacts installed = empty with { ToolPins = true, RuntimeDeclarations = true };
             Require(OnboardingAssessment.Tasks(installed).All(x => !x.CanOpen),
                 "configured tool pins must never grant a workflow");
             Require(OnboardingAssessment.Prerequisites(installed)
                     .Any(x => x.Contains("NOT GRANTED", StringComparison.Ordinal)),
                 "tool permission is independent of pins/runtime");
 
-            var real = new OnboardingFacts(true, false, true, true, true,
+            OnboardingFacts real = new OnboardingFacts(true, false, true, true, true,
                 true, true, true, true, true, 9, 180);
-            var activeTasks = OnboardingAssessment.Tasks(real);
+            IReadOnlyList<GuidedTask> activeTasks = OnboardingAssessment.Tasks(real);
             Require(activeTasks.Count(x => x.CanOpen) == 4 &&
                 !activeTasks.Single(x => x.Id == "physical").CanOpen,
                 "published structural/RTL/VCD/diagnostic facts cannot enable physical GUI");
-            var publishedCandidate = real with { PhysicalCandidateCount = 1 };
-            var candidateTask = OnboardingAssessment.Tasks(publishedCandidate)
+            OnboardingFacts publishedCandidate = real with { PhysicalCandidateCount = 1 };
+            GuidedTask candidateTask = OnboardingAssessment.Tasks(publishedCandidate)
                 .Single(t => t.Id == "physical");
             Require(candidateTask.CanOpen && candidateTask.TargetPanel == "Physical" &&
                 candidateTask.Status.Contains("UNQUALIFIED", StringComparison.Ordinal) &&
                 candidateTask.Reason.Contains("NOT parsed", StringComparison.Ordinal),
                 "published digest candidate permits only passive, unqualified physical inventory");
-            var absentProject = empty with { PhysicalCandidateCount = 1 };
+            OnboardingFacts absentProject = empty with { PhysicalCandidateCount = 1 };
             Require(!OnboardingAssessment.Tasks(absentProject).Single(t => t.Id == "physical").CanOpen,
                 "unbound physical candidate cannot become a project observation");
-            var blockedTools = real with { ToolSetupBlocked = true };
+            OnboardingFacts blockedTools = real with { ToolSetupBlocked = true };
             Require(OnboardingAssessment.Prerequisites(blockedTools)
                 .Any(t => t.Contains("Tools setup: BLOCKED", StringComparison.Ordinal)),
                 "startup tool validation error must be displayed as blocked");
-            var stale = publishedCandidate with { Stale = true };
+            OnboardingFacts stale = publishedCandidate with { Stale = true };
             Require(OnboardingAssessment.Tasks(stale).All(x => !x.CanOpen),
                 "stale snapshot must not retain enabled navigation buttons");
             Require(OnboardingAssessment.Tasks(stale).Any(x => x.Status.Contains("Stale")),

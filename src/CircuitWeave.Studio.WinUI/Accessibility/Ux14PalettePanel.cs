@@ -33,7 +33,7 @@ internal sealed class Ux14PalettePanel : Component<Ux14PaletteProps>
     public override Element Render()
     {
         (string query, Action<string> setQuery) = UseState("");
-        var (searchRef, requestFocus) = this.UseElementFocus();
+        (Microsoft.UI.Reactor.Input.ElementRef? searchRef, Action? requestFocus) = this.UseElementFocus();
         UseEffect(() =>
         {
             setQuery("");

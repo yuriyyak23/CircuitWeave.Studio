@@ -24,7 +24,7 @@ public sealed class PythonRuntimeSnapshot
         BaseDirectory = baseDirectory;
         VenvDirectory = venvDirectory;
         FileSha256 = new ReadOnlyDictionary<string, string>(hashes);
-        var canonical = string.Join('\n', hashes.OrderBy(x => x.Key, StringComparer.Ordinal)
+        string canonical = string.Join('\n', hashes.OrderBy(x => x.Key, StringComparer.Ordinal)
             .Select(x => x.Key + ":" + x.Value)) + "\n";
         IdentitySha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
@@ -32,8 +32,8 @@ public sealed class PythonRuntimeSnapshot
     public static async Task<PythonRuntimeSnapshot> CaptureAsync(string baseDirectory, string venvDirectory,
         CancellationToken token = default)
     {
-        var baseRoot = SafeToolPaths.RequireCanonicalAbsolute(baseDirectory);
-        var venvRoot = SafeToolPaths.RequireCanonicalAbsolute(venvDirectory);
+        string baseRoot = SafeToolPaths.RequireCanonicalAbsolute(baseDirectory);
+        string venvRoot = SafeToolPaths.RequireCanonicalAbsolute(venvDirectory);
         SafeToolPaths.CheckComponentsNoLinks(baseRoot, directory: true);
         SafeToolPaths.CheckComponentsNoLinks(venvRoot, directory: true);
         if (SafeToolPaths.IsWithin(baseRoot, venvRoot) || SafeToolPaths.IsWithin(venvRoot, baseRoot) ||
@@ -46,7 +46,7 @@ public sealed class PythonRuntimeSnapshot
     public static async Task<PythonRuntimeSnapshot> CaptureVenvAsync(string venvDirectory,
         CancellationToken token = default)
     {
-        var venvRoot = SafeToolPaths.RequireCanonicalAbsolute(venvDirectory);
+        string venvRoot = SafeToolPaths.RequireCanonicalAbsolute(venvDirectory);
         SafeToolPaths.CheckComponentsNoLinks(venvRoot, directory: true);
         return await CaptureCoreAsync(null, venvRoot, token).ConfigureAwait(false);
     }
@@ -56,7 +56,7 @@ public sealed class PythonRuntimeSnapshot
     {
         List<(string Key, string Path)> entries = new List<(string Key, string Path)>();
         HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var count = 0;
+        int count = 0;
         IEnumerable<(string Label, string Root)> roots = baseRoot is null
             ? [("venv", venvRoot)]
             : [("python", baseRoot), ("venv", venvRoot)];
@@ -66,18 +66,18 @@ public sealed class PythonRuntimeSnapshot
             while (pending.Count != 0)
             {
                 token.ThrowIfCancellationRequested();
-                var directory = pending.Pop();
+                string directory = pending.Pop();
                 SafeToolPaths.CheckComponentsNoLinks(directory, directory: true);
-                foreach (var item in Directory.EnumerateFileSystemEntries(directory))
+                foreach (string item in Directory.EnumerateFileSystemEntries(directory))
                 {
                     token.ThrowIfCancellationRequested();
                     if (++count > MaxEntries) throw new InvalidDataException("Python runtime entry limit exceeded.");
                     FileAttributes attributes = File.GetAttributes(item);
                     if ((attributes & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("Runtime links are not allowed.");
-                    var relative = Path.GetRelativePath(root, item).Replace('\\', '/');
+                    string relative = Path.GetRelativePath(root, item).Replace('\\', '/');
                     if (relative.Length > 1024 || relative.Any(c => char.IsControl(c) || c == ':'))
                         throw new InvalidDataException("Unsupported runtime path.");
-                    var key = label + "/" + relative;
+                    string key = label + "/" + relative;
                     if (!seen.Add(key)) throw new InvalidDataException("Case-aliased runtime entries are not allowed.");
                     if ((attributes & FileAttributes.Directory) != 0) pending.Push(item);
                     else entries.Add((key, item));
@@ -93,15 +93,15 @@ public sealed class PythonRuntimeSnapshot
             SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
             await using FileStream file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536,
                 FileOptions.Asynchronous | FileOptions.SequentialScan);
-            var length = file.Length;
+            long length = file.Length;
             if (length > MaxFileBytes || (total = checked(total + length)) > MaxBytes)
                 throw new InvalidDataException("Python runtime byte limit exceeded.");
             using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            var buffer = new byte[65536];
+            byte[] buffer = new byte[65536];
             long remaining = length;
             while (remaining > 0)
             {
-                var read = await file.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), token);
+                int read = await file.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), token);
                 if (read == 0) throw new InvalidDataException("Runtime file shrank while hashing.");
                 hash.AppendData(buffer, 0, read);
                 remaining -= read;
@@ -126,11 +126,11 @@ public sealed class PythonRuntimeSnapshot
         PythonRuntimeSnapshot current = await CaptureCurrentModeAsync(token);
         List<PythonRuntimeDifference> examples = new List<PythonRuntimeDifference>();
         int added = 0, removed = 0, changed = 0;
-        foreach (var key in FileSha256.Keys.Union(current.FileSha256.Keys, StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal))
+        foreach (string? key in FileSha256.Keys.Union(current.FileSha256.Keys, StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal))
         {
             token.ThrowIfCancellationRequested();
-            var before = FileSha256.TryGetValue(key, out var oldHash);
-            var after = current.FileSha256.TryGetValue(key, out var newHash);
+            bool before = FileSha256.TryGetValue(key, out string? oldHash);
+            bool after = current.FileSha256.TryGetValue(key, out string? newHash);
             string? change = !before ? "added" : !after ? "removed" : oldHash != newHash ? "changed" : null;
             if (change is null) continue;
             if (change == "added") added++; else if (change == "removed") removed++; else changed++;

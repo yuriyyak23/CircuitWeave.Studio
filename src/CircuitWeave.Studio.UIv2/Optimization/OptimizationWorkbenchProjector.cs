@@ -35,15 +35,15 @@ public static class OptimizationWorkbenchProjector
         ArgumentNullException.ThrowIfNull(documents);
         if (string.IsNullOrWhiteSpace(query) ||
             query.Length > OptimizationPreviewProjector.MaxSearchLength) return [];
-        var hits = new List<OptimizationGlobalHit>();
-        foreach (var doc in documents.Take(OptimizationPreviewProjector.MaxArtifacts))
+        List<OptimizationGlobalHit> hits = new List<OptimizationGlobalHit>();
+        foreach (OptimizationPreviewDocument? doc in documents.Take(OptimizationPreviewProjector.MaxArtifacts))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!doc.HasText || !OptimizationPreviewProjector.IsSha256(doc.Key.Sha256))
                 continue;
             int local = 0, markerIndex = 0;
             string group = "No lexical module marker";
-            foreach (var line in doc.Lines)
+            foreach (OptimizationTextLine line in doc.Lines)
             {
                 if (local >= MaxHitsPerArtifact) break;
                 if ((line.Number & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
@@ -86,8 +86,8 @@ public static class OptimizationWorkbenchProjector
 
         // Dynamic programming is limited to one displayed page per side (42x42),
         // so comparing million-byte previews does not allocate an unbounded diff.
-        var a = OptimizationPreviewProjector.Page(left, leftPage);
-        var b = OptimizationPreviewProjector.Page(right, rightPage);
+        IReadOnlyList<OptimizationTextLine> a = OptimizationPreviewProjector.Page(left, leftPage);
+        IReadOnlyList<OptimizationTextLine> b = OptimizationPreviewProjector.Page(right, rightPage);
         int[,] lcs = new int[a.Count + 1, b.Count + 1];
         for (int i = a.Count - 1; i >= 0; i--)
             for (int j = b.Count - 1; j >= 0; j--)
@@ -99,7 +99,7 @@ public static class OptimizationWorkbenchProjector
                     : Math.Max(lcs[i + 1, j], lcs[i, j + 1]);
             }
 
-        var rows = new List<OptimizationDiffRow>(a.Count + b.Count);
+        List<OptimizationDiffRow> rows = new List<OptimizationDiffRow>(a.Count + b.Count);
         int x = 0, y = 0;
         while (x < a.Count || y < b.Count)
         {
@@ -135,16 +135,16 @@ public static class OptimizationWorkbenchProjector
             last > doc.Lines.Count || last - first + 1 > MaxCopyLines ||
             !OptimizationPreviewProjector.IsSha256(doc.Key.Sha256))
             return false;
-        var lines = doc.Lines.Skip(first - 1).Take(last - first + 1).ToArray();
+        OptimizationTextLine[] lines = doc.Lines.Skip(first - 1).Take(last - first + 1).ToArray();
         if (lines.Length > 1 && lines.Any(l => l.Partial)) return false;
-        var builder = new StringBuilder();
+        StringBuilder builder = new StringBuilder();
         builder.AppendLine("// UI-DERIVED READ-ONLY MLIR DISPLAY; NOT original bytes or verification");
         builder.AppendLine("// Project: " + doc.Key.ProjectId + " | revision: " + doc.Key.AcceptedRevision);
         builder.AppendLine("// Artifact: " + doc.Key.ArtifactId + " | inspected SHA-256: " + doc.Key.Sha256);
         builder.AppendLine("// Status: inspected artifact / execution NotRun / evidence Unqualified");
         builder.AppendLine("// Lines: " + first + "-" + last +
             (lines.Any(l => l.Partial) ? " / PARTIAL PREFIX ONLY" : ""));
-        foreach (var line in lines)
+        foreach (OptimizationTextLine? line in lines)
             builder.AppendLine("L" + line.Number + " @" + line.Offset + ": " +
                 line.Text + (line.Partial ? " [PARTIAL]" : ""));
         result = builder.ToString();
@@ -172,7 +172,7 @@ public sealed record OptimizationDocumentTabs(
         IReadOnlyList<OptimizationPreviewDocument> documents)
     {
         if (!Admitted(key, documents)) return this;
-        var open = Open.Where(k => Admitted(k, documents)).Distinct().ToList();
+        List<OptimizationViewerKey> open = Open.Where(k => Admitted(k, documents)).Distinct().ToList();
         if (!open.Contains(key))
         {
             if (open.Count == MaxOpen) open.RemoveAt(0);
@@ -193,9 +193,9 @@ public sealed record OptimizationDocumentTabs(
     public OptimizationDocumentTabs Close(OptimizationViewerKey key,
         IReadOnlyList<OptimizationPreviewDocument> documents)
     {
-        var open = Open.Where(k => k != key && Admitted(k, documents)).ToArray();
-        var active = Active == key ? open.LastOrDefault() : Active;
-        var comparison = Comparison == key || Comparison == active ||
+        OptimizationViewerKey[] open = Open.Where(k => k != key && Admitted(k, documents)).ToArray();
+        OptimizationViewerKey? active = Active == key ? open.LastOrDefault() : Active;
+        OptimizationViewerKey? comparison = Comparison == key || Comparison == active ||
             Comparison is { } peer && !Admitted(peer, documents) ? null : Comparison;
         return new(open, active, comparison);
     }

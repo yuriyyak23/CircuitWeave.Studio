@@ -72,7 +72,7 @@ public sealed class PinnedHdlWorkspace
             trustedIsolatedRoot.StartsWith("//", StringComparison.Ordinal) ||
             !Path.IsPathFullyQualified(trustedIsolatedRoot))
             throw new ArgumentException("Only an explicitly selected local absolute staging root is allowed.");
-        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(trustedIsolatedRoot));
+        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(trustedIsolatedRoot));
         if (root != Path.TrimEndingDirectorySeparator(trustedIsolatedRoot) ||
             root == Path.GetPathRoot(root))
             throw new ArgumentException("The isolated staging root must be canonical and not a volume root.");
@@ -81,7 +81,7 @@ public sealed class PinnedHdlWorkspace
         if (inputs.Length is < 1 or > MaximumFiles || inputs.Any(f => f is null))
             throw new ArgumentException($"Expected 1..{MaximumFiles} pinned files.");
         List<HdlPinnedFile> files = new List<HdlPinnedFile>(inputs.Length);
-        var total = 0;
+        int total = 0;
         foreach (HdlPinnedText? input in inputs)
         {
             if (!SafeRelative(input.RelativePath, directory: false) ||
@@ -94,7 +94,7 @@ public sealed class PinnedHdlWorkspace
             total = checked(total + bytes.Length);
             if (bytes.Length > MaximumFileBytes || total > MaximumTotalBytes)
                 throw new ArgumentException("Pinned source byte limit exceeded.");
-            var path = Path.GetFullPath(Path.Combine(root,
+            string path = Path.GetFullPath(Path.Combine(root,
                 input.RelativePath.Replace('/', Path.DirectorySeparatorChar)));
             if (!path.StartsWith(root + Path.DirectorySeparatorChar,
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
@@ -110,7 +110,7 @@ public sealed class PinnedHdlWorkspace
         if (files.Select(f => f.FileUri).Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Count)
             throw new ArgumentException("Aliased local file URI.");
 
-        var includes = includeDirectories.ToArray();
+        string[] includes = includeDirectories.ToArray();
         if (includes.Length > 32 || includes.Any(d => !SafeRelative(d, directory: true)) ||
             includes.Distinct(StringComparer.OrdinalIgnoreCase).Count() != includes.Length)
             throw new ArgumentException("Unsafe/duplicate include directory.");
@@ -128,19 +128,19 @@ public sealed class PinnedHdlWorkspace
 
         // No shell, nested -f/-F, env expansion, workspace script, or source-provided flags.
         StringBuilder fileList = new StringBuilder();
-        foreach (var d in includes) fileList.Append("-I").Append(d).Append('\n');
+        foreach (string? d in includes) fileList.Append("-I").Append(d).Append('\n');
         foreach ((string? key, string? value) in defs)
             fileList.Append("-D").Append(key).Append('=').Append(value).Append('\n');
         fileList.Append("--top ").Append(topModule).Append('\n');
         foreach (HdlPinnedFile file in files) fileList.Append(file.RelativePath).Append('\n');
 
-        var canonical = JsonSerializer.SerializeToUtf8Bytes(new
+        byte[] canonical = JsonSerializer.SerializeToUtf8Bytes(new
         {
             sourceSet = sourceSetSha256.ToLowerInvariant(), top = topModule,
             files = files.Select(f => new { f.RelativePath, f.Sha256, f.DocumentVersion }).ToArray(),
             includes, defines = defs.ToArray()
         });
-        var digest = Convert.ToHexString(SHA256.HashData(canonical)).ToLowerInvariant();
+        string digest = Convert.ToHexString(SHA256.HashData(canonical)).ToLowerInvariant();
         HdlSourceSnapshot source = new HdlSourceSnapshot(digest, sourceSetSha256.ToLowerInvariant(), topModule,
             Array.AsReadOnly(files.Select(f => f.RelativePath).ToArray()),
             Array.AsReadOnly(includes),
@@ -148,7 +148,7 @@ public sealed class PinnedHdlWorkspace
         // These files are inert DATA for an approved host to write to an isolated, non-writable
         // staging root. slang-server can read other configs and invoke command-backed builds
         // outside this adapter; never launch from this configuration without OS confinement.
-        var config = JsonSerializer.Serialize(new
+        string config = JsonSerializer.Serialize(new
         {
             flags = "-f ext01.f",
             build = "ext01.f",
@@ -204,7 +204,7 @@ public sealed class PinnedHdlWorkspace
             !source.SourceFiles.SequenceEqual(Source.SourceFiles, StringComparer.Ordinal) ||
             !source.IncludeDirectories.SequenceEqual(Source.IncludeDirectories, StringComparer.Ordinal) ||
             source.Defines.Count != Source.Defines.Count ||
-            source.Defines.Any(kv => !Source.Defines.TryGetValue(kv.Key, out var v) || v != kv.Value))
+            source.Defines.Any(kv => !Source.Defines.TryGetValue(kv.Key, out string? v) || v != kv.Value))
             throw new InvalidDataException("Requested compilation context is stale or changed.");
     }
 
@@ -226,10 +226,10 @@ public sealed class PinnedHdlWorkspace
 
     private static void CheckPosition(HdlPinnedFile file, int line, int column)
     {
-        var lines = file.Utf8Text.Split('\n');
+        string[] lines = file.Utf8Text.Split('\n');
         if (line < 0 || line >= lines.Length)
             throw new InvalidDataException("LSP line outside pinned bytes.");
-        var current = lines[line].TrimEnd('\r');
+        string current = lines[line].TrimEnd('\r');
         if (column < 0 || column > current.Length ||
             (column < current.Length && char.IsLowSurrogate(current[column])))
             throw new InvalidDataException("LSP UTF-16 column outside pinned bytes.");
@@ -242,7 +242,7 @@ public sealed class PinnedHdlWorkspace
     // also be refused on Linux so an approved snapshot is safe on Windows.
     private static bool IsReservedDevice(string segment)
     {
-        var stem = segment.Split('.')[0].ToUpperInvariant();
+        string stem = segment.Split('.')[0].ToUpperInvariant();
         if (stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$")
             return true;
         return stem.Length == 4 &&
@@ -257,7 +257,7 @@ public sealed class PinnedHdlWorkspace
             value[0] is '/' or '\\' || value.Contains(':') || value.Contains('%') ||
             value.Any(char.IsControl))
             return false;
-        var parts = value.Split('/');
+        string[] parts = value.Split('/');
         if (parts.Any(p => p.Length is < 1 or > 128 || p is "." or ".." ||
             p[0] is '-' or '.' ||
             p.Equals(".git", StringComparison.OrdinalIgnoreCase) ||

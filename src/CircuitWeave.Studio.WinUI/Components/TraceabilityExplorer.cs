@@ -3,6 +3,7 @@ using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.WinUI.Accessibility;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using Windows.ApplicationModel.DataTransfer;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.WinUI.Components;
@@ -191,7 +192,7 @@ internal sealed class TraceabilityCoveragePanel : Component<TraceabilityCoverage
 {
     public override Element Render()
     {
-        var index = Props.Index;
+        TraceabilityProjection index = Props.Index;
         int ambiguous = index.Rows.Count(r => r.Status == TraceabilityRelationStatus.Ambiguous);
         int unmapped = index.Rows.Count(r => r.Status == TraceabilityRelationStatus.Unmapped);
         return Card(VStack(6,
@@ -285,7 +286,7 @@ internal sealed class TraceabilityDetailPanel : Component<TraceabilityDetailProp
         {
             try
             {
-                var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                DataPackage package = new Windows.ApplicationModel.DataTransfer.DataPackage();
                 package.SetText(provenance);
                 Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
                 setClipboardStatus("Provenance copied by explicit user action (not hardware evidence).");

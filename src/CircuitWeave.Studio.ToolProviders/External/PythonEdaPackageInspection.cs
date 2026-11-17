@@ -67,7 +67,7 @@ public static class PythonEdaPackageInspector
                 Convert.FromHexString(declaration.ExecutableSha256)))
             return Result(PythonEdaPackageSetState.DeclarationMismatch, [], snapshot);
 
-        if (!TryParseRequirements(declaration.Requirements, out var requirements))
+        if (!TryParseRequirements(declaration.Requirements, out List<(string Name, string Version)>? requirements))
             return Result(PythonEdaPackageSetState.DeclarationMismatch, [], snapshot);
 
         await snapshot.RequireCurrentAsync(token).ConfigureAwait(false);
@@ -84,7 +84,7 @@ public static class PythonEdaPackageInspector
         await snapshot.RequireCurrentAsync(token).ConfigureAwait(false);
 
         List<PythonEdaPackageRequirement> comparisons = new(requirements.Count);
-        foreach (var requirement in requirements)
+        foreach ((string Name, string Version) requirement in requirements)
         {
             token.ThrowIfCancellationRequested();
             observed.TryGetValue(NormalizeName(requirement.Name), out PythonPackageObservation? package);

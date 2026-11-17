@@ -51,7 +51,7 @@ public sealed class LegacyVectorPodCsrReceiptReader
             using JsonDocument s = Parse(simulationBytes);
             using JsonDocument v = Parse(verificationBytes);
             if (c.RootElement.ValueKind != JsonValueKind.Object || s.RootElement.ValueKind != JsonValueKind.Object || v.RootElement.ValueKind != JsonValueKind.Object ||
-                !c.RootElement.TryGetProperty("schema", out var cs) || !s.RootElement.TryGetProperty("schema", out var ss) || !v.RootElement.TryGetProperty("schema", out var vs) ||
+                !c.RootElement.TryGetProperty("schema", out JsonElement cs) || !s.RootElement.TryGetProperty("schema", out JsonElement ss) || !v.RootElement.TryGetProperty("schema", out JsonElement vs) ||
                 cs.ValueKind != JsonValueKind.String || ss.ValueKind != JsonValueKind.String || vs.ValueKind != JsonValueKind.String || cs.GetString() != CandidateSchema)
                 return false;
             return (ss.GetString() == SimulationSchema && vs.GetString() == VerificationSchema) ||
@@ -109,7 +109,7 @@ public sealed class LegacyVectorPodCsrReceiptReader
         _ = Text(simulation, "circtOpt", 128); _ = Hash(simulation, "circtOptSha256"); _ = Text(simulation, "iverilog", 128);
         _ = Hash(simulation, "iverilogSha256"); _ = Hash(simulation, "vvpSha256");
         ValidateModuleOrigins(Required(candidate, "modules"), Required(simulation, "readWriteModuleOrigins"), token);
-        foreach (var link in SimulationOutputs) RequireLink(artifacts, link.Id, link.Kind, Hash(simulation, link.Field));
+        foreach ((string Field, string Id, StudioArtifactKind Kind) link in SimulationOutputs) RequireLink(artifacts, link.Id, link.Kind, Hash(simulation, link.Field));
         ValidateVerificationOutputs(artifacts, Required(verification, "outputs"));
         ValidateDigests(artifacts, Required(verification, "digests"));
         return new(Digest(candidateBytes.Span), Digest(simulationBytes.Span), Digest(verificationBytes.Span), vectors,
@@ -167,7 +167,7 @@ public sealed class LegacyVectorPodCsrReceiptReader
     private static void ValidateVerificationOutputs(IReadOnlyList<StudioArtifactInspection> artifacts, JsonElement outputs)
     {
         Exact(outputs, Outputs.Select(x => x.Name).ToArray());
-        foreach (var item in Outputs)
+        foreach ((string Name, string Id, StudioArtifactKind Kind) item in Outputs)
         {
             JsonElement entry = Required(outputs, item.Name); Exact(entry, "sha256", "bytes");
             StudioArtifactInspection pin = One(artifacts, item.Id, item.Kind);
@@ -197,7 +197,7 @@ public sealed class LegacyVectorPodCsrReceiptReader
             ("vector-pod-csr-captured-sources.json", "captured-sources", StudioArtifactKind.CapturedSources)
         ];
         Exact(outputs, all.Select(x => x.Name).ToArray());
-        foreach (var item in all)
+        foreach ((string Name, string Id, StudioArtifactKind Kind) item in all)
         {
             JsonElement entry = Required(outputs, item.Name); Exact(entry, "sha256", "bytes");
             StudioArtifactInspection pin = One(artifacts, item.Id, item.Kind);
@@ -274,20 +274,20 @@ public sealed class LegacyVectorPodCsrReceiptReader
             throw new InvalidDataException("Legacy VectorPod CSR artifact link mismatch: " + id);
     }
     private static StudioArtifactInspection One(IReadOnlyList<StudioArtifactInspection> a, string id, StudioArtifactKind kind)
-    { var found = a.Where(x => x.Artifact.Id == id).ToArray(); if (found.Length != 1 || found[0].Artifact.Kind != kind) throw new InvalidDataException("Missing or ambiguous legacy artifact: " + id); return found[0]; }
+    { StudioArtifactInspection[] found = a.Where(x => x.Artifact.Id == id).ToArray(); if (found.Length != 1 || found[0].Artifact.Kind != kind) throw new InvalidDataException("Missing or ambiguous legacy artifact: " + id); return found[0]; }
     private static JsonDocument Parse(ReadOnlyMemory<byte> bytes)
-    { if (bytes.Length is 0 or > MaxBytes) throw new InvalidDataException("Legacy VectorPod CSR receipt exceeds size limit."); var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = MaxDepth, CommentHandling = JsonCommentHandling.Disallow }); try { Duplicates(doc.RootElement); return doc; } catch { doc.Dispose(); throw; } }
+    { if (bytes.Length is 0 or > MaxBytes) throw new InvalidDataException("Legacy VectorPod CSR receipt exceeds size limit."); JsonDocument doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = MaxDepth, CommentHandling = JsonCommentHandling.Disallow }); try { Duplicates(doc.RootElement); return doc; } catch { doc.Dispose(); throw; } }
     private static void Duplicates(JsonElement e)
-    { if (e.ValueKind == JsonValueKind.Object) { HashSet<string> s = new(StringComparer.Ordinal); foreach (var p in e.EnumerateObject()) { if (!s.Add(p.Name)) throw new InvalidDataException("Duplicate legacy receipt property."); Duplicates(p.Value); } } else if (e.ValueKind == JsonValueKind.Array) foreach (var v in e.EnumerateArray()) Duplicates(v); }
+    { if (e.ValueKind == JsonValueKind.Object) { HashSet<string> s = new(StringComparer.Ordinal); foreach (JsonProperty p in e.EnumerateObject()) { if (!s.Add(p.Name)) throw new InvalidDataException("Duplicate legacy receipt property."); Duplicates(p.Value); } } else if (e.ValueKind == JsonValueKind.Array) foreach (JsonElement v in e.EnumerateArray()) Duplicates(v); }
     private static void Exact(JsonElement e, params string[] names)
     { if (e.ValueKind != JsonValueKind.Object || e.EnumerateObject().Count() != names.Length || names.Any(n => !e.TryGetProperty(n, out _))) throw new InvalidDataException("Legacy receipt has unknown, missing or invalid properties."); }
-    private static JsonElement Required(JsonElement e, string name) { if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(name, out var v)) throw new InvalidDataException("Missing legacy receipt field: " + name); return v; }
-    private static string Text(JsonElement e, string name, int max) { var v = Required(e, name); if (v.ValueKind != JsonValueKind.String || v.GetString() is not { Length: > 0 } s || s.Length > max) throw new InvalidDataException("Invalid legacy receipt text: " + name); return s; }
+    private static JsonElement Required(JsonElement e, string name) { if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(name, out JsonElement v)) throw new InvalidDataException("Missing legacy receipt field: " + name); return v; }
+    private static string Text(JsonElement e, string name, int max) { JsonElement v = Required(e, name); if (v.ValueKind != JsonValueKind.String || v.GetString() is not { Length: > 0 } s || s.Length > max) throw new InvalidDataException("Invalid legacy receipt text: " + name); return s; }
     private static string Hash(JsonElement e, string name) { string v = Text(e, name, 64); if (v.Length != 64 || v.Any(c => !Uri.IsHexDigit(c))) throw new InvalidDataException("Invalid legacy SHA-256: " + name); return v; }
     private static string Commit(JsonElement e, string name) { string v = Text(e, name, 40); if (v.Length != 40 || v.Any(c => !Uri.IsHexDigit(c))) throw new InvalidDataException("Invalid legacy commit: " + name); return v; }
-    private static int Count(JsonElement e, string name, int max) { var v = Required(e, name); if (!v.TryGetInt32(out int n) || n < 0 || n > max) throw new InvalidDataException("Invalid legacy receipt count: " + name); return n; }
+    private static int Count(JsonElement e, string name, int max) { JsonElement v = Required(e, name); if (!v.TryGetInt32(out int n) || n < 0 || n > max) throw new InvalidDataException("Invalid legacy receipt count: " + name); return n; }
     private static int PositiveCount(JsonElement e, string name, int max) { int n = Count(e, name, max); if (n == 0) throw new InvalidDataException("Invalid legacy receipt count: " + name); return n; }
-    private static bool Bool(JsonElement e, string name) { var v = Required(e, name); return v.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => throw new InvalidDataException("Invalid legacy receipt Boolean: " + name) }; }
+    private static bool Bool(JsonElement e, string name) { JsonElement v = Required(e, name); return v.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => throw new InvalidDataException("Invalid legacy receipt Boolean: " + name) }; }
     private static string Digest(ReadOnlySpan<byte> bytes) => Convert.ToHexString(SHA256.HashData(bytes));
     private static bool SameHash(string? a, string? b) { if (a is not { Length: 64 } || b is not { Length: 64 }) return false; try { return CryptographicOperations.FixedTimeEquals(Convert.FromHexString(a), Convert.FromHexString(b)); } catch (FormatException) { return false; } }
 }

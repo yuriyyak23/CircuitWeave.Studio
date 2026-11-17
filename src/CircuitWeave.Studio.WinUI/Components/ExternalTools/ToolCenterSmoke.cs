@@ -23,9 +23,9 @@ internal static class ToolCenterSmoke
             output.WriteLine((condition ? "PASS " : "FAIL ") + description);
             if (!condition) failures++;
         }
-        var sampleOrigin = WaveformPreviewOriginProjection.Describe(null, isDemonstrationSample: true);
-        var localWaveOrigin = WaveformPreviewOriginProjection.Describe(null, isDemonstrationSample: false);
-        var publishedWaveOrigin = WaveformPreviewOriginProjection.Describe(
+        WaveformPreviewOriginDisclosure sampleOrigin = WaveformPreviewOriginProjection.Describe(null, isDemonstrationSample: true);
+        WaveformPreviewOriginDisclosure localWaveOrigin = WaveformPreviewOriginProjection.Describe(null, isDemonstrationSample: false);
+        WaveformPreviewOriginDisclosure publishedWaveOrigin = WaveformPreviewOriginProjection.Describe(
             new StudioWaveformArtifactSelection(@"C:\published\studio.project.json", "project-demo",
                 new StudioArtifactReference("trace-vcd", StudioArtifactKind.VcdWaveform, "traces/demo.vcd"),
                 @"C:\published\traces\demo.vcd", new string('A', 64), 1024),
@@ -67,7 +67,7 @@ internal static class ToolCenterSmoke
               ToolCenterProjection.HostInspectBlockReason(true, true, true, false, false, null, true, false)
                   ?.Contains("pinned profile", StringComparison.Ordinal) == true,
             "passive host inspection reports disabled reasons for selection/capability/workspace/busy/profile and enables eligible pins");
-        var firstRunSettings = new ExternalToolStartupSettings("", "", null,
+        ExternalToolStartupSettings firstRunSettings = new ExternalToolStartupSettings("", "", null,
             Array.Empty<InstalledToolDeclaration>(), null, true, "", Array.Empty<DownloadedExternalArtifact>(), null);
         string firstRunGuidance = ToolCenterProjection.SetupGuidance(firstRunSettings);
         Check(firstRunGuidance.Contains("No executable pins", StringComparison.Ordinal) &&
@@ -118,7 +118,7 @@ internal static class ToolCenterSmoke
             NativeFormalFileCapture captured = NativeFormalFileCapture.LoadAsync(
                 formalFixture, ["status"]).GetAwaiter().GetResult();
             FormalReportInspection report = captured.InspectWithoutScope("sby");
-            var currentSelection = new FormalReportFileSelection("status", captured, report,
+            FormalReportFileSelection currentSelection = new FormalReportFileSelection("status", captured, report,
                 "Existing capture", Changed: false);
             FormalReportFileSelection cancelledSelection = FormalReportFileSelection.ApplyPickerResult(
                 currentSelection, formalFixture, Array.Empty<string>());
@@ -174,7 +174,7 @@ internal static class ToolCenterSmoke
               FormalReportPanelAutomationNames.Preview.Distinct(StringComparer.Ordinal).Count() ==
                   FormalReportPanelAutomationNames.Preview.Length,
             "formal reader status and captured preview file, range and text have unique AutomationNames");
-        var exitCleanup = new ToolCenterSessionExitCleanup();
+        ToolCenterSessionExitCleanup exitCleanup = new ToolCenterSessionExitCleanup();
         int sessionCancelCalls = 0;
         exitCleanup.Track(null); // The panel may mount before its host session exists.
         exitCleanup.Track(() => sessionCancelCalls++); // InspectHostAsync creates it later.
@@ -184,10 +184,10 @@ internal static class ToolCenterSmoke
         ToolCenterItem Find(IReadOnlyList<ToolCenterItem> items, string id) =>
             items.Single(x => x.Definition.Id == id);
 
-        var timelineVcd = new StudioArtifactInspection(
+        StudioArtifactInspection timelineVcd = new StudioArtifactInspection(
             new StudioArtifactReference("trace-primary", StudioArtifactKind.VcdWaveform, "traces/trace.vcd"),
             @"C:\published\traces\trace.vcd", new string('C', 64), true, 2048);
-        var duplicateTimelineVcd = timelineVcd with
+        StudioArtifactInspection duplicateTimelineVcd = timelineVcd with
         {
             Artifact = new StudioArtifactReference("trace-duplicate", StudioArtifactKind.VcdWaveform,
                 "other/trace.vcd"),
@@ -212,13 +212,13 @@ internal static class ToolCenterSmoke
               ToolCenterProjection.HostCapability("bender") is null &&
               ToolCenterProjection.HostCapability("edalize") is null,
             "Bender and Edalize route only to their inert bounded declaration previews");
-        var pulpSources = new ExternalToolStartupSettings("", "", null,
+        ExternalToolStartupSettings pulpSources = new ExternalToolStartupSettings("", "", null,
             [new InstalledToolDeclaration("pulp-axi", "git-source", "source", "2026-11-10",
                  @"C:\inventory\sources\pulp-axi", "", "", new string('A', 64), new string('B', 64), ""),
              new InstalledToolDeclaration("pulp-common-cells", "git-source", "source", "2026-11-10",
                  @"C:\inventory\sources\pulp-common-cells", "", "", new string('A', 64), new string('B', 64), "")],
             null, false, "", [], null);
-        var pulpRows = ToolCenterProjection.Build(pulpSources);
+        IReadOnlyList<ToolCenterItem> pulpRows = ToolCenterProjection.Build(pulpSources);
         Check(new[] { "pulp-axi", "pulp-common-cells" }.All(id =>
                   Find(pulpRows, id).Stage == ToolCenterStage.SourceCheckout &&
                   Find(pulpRows, id).Definition.LegacyPanel == "bender" &&
@@ -248,13 +248,13 @@ internal static class ToolCenterSmoke
               ToolCenterProjection.FormalToolForWorkflow("formal-eqy") == "eqy" &&
               ToolCenterProjection.FormalToolForWorkflow("formal-mcy") == "mcy",
             "formal catalog routes preselect the matching bounded report-reader profile");
-        var installedFormalInventory = new ExternalToolStartupSettings("", "", null,
+        ExternalToolStartupSettings installedFormalInventory = new ExternalToolStartupSettings("", "", null,
             new[] { "sby", "eqy", "mcy" }.Select(id => new InstalledToolDeclaration(id,
                 "binary-archive", "extracted", "2026-11-10", @"C:\inventory\packages",
                 $@"C:\inventory\packages\oss-cad-suite\oss-cad-suite\bin\{id}.exe", "",
                 new string('A', 64), new string('B', 64), "oss-cad-suite")).ToArray(),
             null, false, "", [], null);
-        var installedFormalRows = ToolCenterProjection.Build(installedFormalInventory);
+        IReadOnlyList<ToolCenterItem> installedFormalRows = ToolCenterProjection.Build(installedFormalInventory);
         Check(new[] { "sby", "eqy", "mcy" }.All(id =>
                   Find(installedFormalRows, id).Stage == ToolCenterStage.ReportedInstallation &&
                   Find(installedFormalRows, id).Definition.LegacyPanel is not null &&
@@ -288,11 +288,11 @@ internal static class ToolCenterSmoke
             "every fixed-version catalog route has one unique host capability and no catalog route is omitted");
 
         const string iverilogPath = @"C:\inventory\packages\oss-cad-suite\oss-cad-suite\bin\iverilog.exe";
-        var iverilogInventory = new ExternalToolStartupSettings("", "", null,
+        ExternalToolStartupSettings iverilogInventory = new ExternalToolStartupSettings("", "", null,
             new[] { new InstalledToolDeclaration("iverilog", "binary-archive", "extracted", "2026-11-10",
                 @"C:\inventory\packages", iverilogPath, "", new string('A', 64), new string('B', 64),
                 "oss-cad-suite") }, null, false, "", [], null);
-        var observedIverilog = new DeclaredExecutableObservation(iverilogPath, 4096, new string('B', 64), true);
+        DeclaredExecutableObservation observedIverilog = new DeclaredExecutableObservation(iverilogPath, 4096, new string('B', 64), true);
         Check(Find(ToolCenterProjection.Build(iverilogInventory, null, "iverilog", observedIverilog), "iverilog").Stage ==
                   ToolCenterStage.ObservedUnpinned &&
               ToolCenterProjection.HostCapability("iverilog") == ("iverilog", "iverilog-version") &&
@@ -305,11 +305,11 @@ internal static class ToolCenterSmoke
                   observedIverilog with { WindowsX64Pe = false }), "iverilog").Stage == ToolCenterStage.Blocked,
             "Icarus passive inspection rejects an unrelated executable path and non-native file bytes");
 
-        var verilatorInventory = new ExternalToolStartupSettings("", "", null,
+        ExternalToolStartupSettings verilatorInventory = new ExternalToolStartupSettings("", "", null,
             [new InstalledToolDeclaration("verilator", "binary-archive", "extracted",
                 "2026-11-10", "C:\\inventory\\packages", "C:\\inventory\\packages\\oss-cad-suite\\oss-cad-suite\\bin\\verilator_bin.exe",
                 "", new string('A', 64), new string('B', 64), "oss-cad-suite")], null, false, "", [], null);
-        var declaredVerilator = Find(ToolCenterProjection.Build(verilatorInventory), "verilator");
+        ToolCenterItem declaredVerilator = Find(ToolCenterProjection.Build(verilatorInventory), "verilator");
         Check(declaredVerilator.Stage == ToolCenterStage.ReportedInstallation &&
               declaredVerilator.Pin is null &&
               ToolCenterProjection.HostCapability("verilator") == ("verilator", "verilator-version") &&
@@ -321,8 +321,8 @@ internal static class ToolCenterSmoke
               declaredVerilator.Definition.Constraints.Contains("Compilation and simulation remain Blocked", StringComparison.Ordinal),
             "Verilator report exposes metadata and the fixed version-only route while compilation and simulation remain Blocked");
         const string verilatorPath = @"C:\inventory\packages\oss-cad-suite\oss-cad-suite\bin\verilator_bin.exe";
-        var verilatorObservation = new DeclaredExecutableObservation(verilatorPath, 4096, new string('B', 64), true);
-        var observedVerilator = Find(ToolCenterProjection.Build(verilatorInventory, null,
+        DeclaredExecutableObservation verilatorObservation = new DeclaredExecutableObservation(verilatorPath, 4096, new string('B', 64), true);
+        ToolCenterItem observedVerilator = Find(ToolCenterProjection.Build(verilatorInventory, null,
             "verilator", verilatorObservation), "verilator");
         Check(observedVerilator.Stage == ToolCenterStage.ObservedUnpinned && observedVerilator.Pin is null &&
               ToolCenterProjection.HostCapability("verilator") == ("verilator", "verilator-version") &&
@@ -335,21 +335,21 @@ internal static class ToolCenterSmoke
                   verilatorObservation with { WindowsX64Pe = false }), "verilator").Stage ==
                   ToolCenterStage.Blocked,
             "Verilator inspection rejects an unrelated path and non-native executable bytes");
-        var failedVerilatorInventory = verilatorInventory with
+        ExternalToolStartupSettings failedVerilatorInventory = verilatorInventory with
         {
             Declarations = [verilatorInventory.Declarations[0] with { Status = "blocked" }]
         };
         Check(Find(ToolCenterProjection.Build(failedVerilatorInventory, null,
                   "verilator", verilatorObservation), "verilator").Stage == ToolCenterStage.Blocked,
             "blocked Verilator installation declaration cannot be promoted by passive byte inspection");
-        var catalogOnly = new ExternalToolStartupSettings("", "", null, [], null, false, "",
+        ExternalToolStartupSettings catalogOnly = new ExternalToolStartupSettings("", "", null, [], null, false, "",
             [new DownloadedExternalArtifact("surelog", "baseline", "windows",
                 "source", "error", "", "", "", "", 0, false, "P2", "source", "",
                 "Source metadata only", "private failure detail", "untrusted reason"),
              new DownloadedExternalArtifact("hоst", "baseline", "windows", "binary", "planned",
                 "", "", "", "", 0, false)], null);
-        var catalogOnlyRows = ToolCenterProjection.Build(catalogOnly);
-        var surelog = Find(catalogOnlyRows, "surelog");
+        IReadOnlyList<ToolCenterItem> catalogOnlyRows = ToolCenterProjection.Build(catalogOnly);
+        ToolCenterItem surelog = Find(catalogOnlyRows, "surelog");
         Check(surelog.Stage == ToolCenterStage.DownloadMetadata && surelog.Definition.Title == "Surelog" &&
               surelog.Definition.Group == "HDL" && surelog.Pin is null &&
               ToolCenterProjection.HostCapability("surelog") is null &&
@@ -360,7 +360,7 @@ internal static class ToolCenterSmoke
               Find(catalogOnlyRows, "hоst").Definition.Title.Contains('?') &&
               ToolCenterProjection.HostCapability("hоst") is null,
             "non-ASCII catalog IDs are neutralized in generated titles and cannot map to a capability");
-        var ambiguousCatalog = new ExternalToolStartupSettings("", "", null, [], null, false, "",
+        ExternalToolStartupSettings ambiguousCatalog = new ExternalToolStartupSettings("", "", null, [], null, false, "",
             [new DownloadedExternalArtifact("GTKWAVE", "baseline", "linux", "source", "planned",
                 "attacker-version", "unrelated.tar", "", "", 0, false),
              new DownloadedExternalArtifact("gtkwave", "viewers", "windows", "binary", "planned",
@@ -369,8 +369,8 @@ internal static class ToolCenterSmoke
                 "one", "a.tar", "", "", 0, false),
              new DownloadedExternalArtifact("ODD-TOOL", "pdk", "all", "binary", "planned",
                 "two", "b.zip", "", "", 0, false)], null);
-        var ambiguousRows = ToolCenterProjection.Build(ambiguousCatalog);
-        var ambiguousGtkWave = Find(ambiguousRows, "gtkwave");
+        IReadOnlyList<ToolCenterItem> ambiguousRows = ToolCenterProjection.Build(ambiguousCatalog);
+        ToolCenterItem ambiguousGtkWave = Find(ambiguousRows, "gtkwave");
         Check(ambiguousGtkWave.Download is null &&
               ambiguousGtkWave.Stage == ToolCenterStage.Unsupported &&
               ToolCenterProjection.HostCapability("gtkwave") is null,
@@ -378,15 +378,15 @@ internal static class ToolCenterSmoke
         Check(!ambiguousRows.Any(row => string.Equals(row.Definition.Id, "odd-tool",
                   StringComparison.OrdinalIgnoreCase)),
             "case-colliding unknown downloader IDs are omitted instead of selecting metadata by report order");
-        var pdks = new ExternalToolStartupSettings("", "", null, [], null, false, "",
+        ExternalToolStartupSettings pdks = new ExternalToolStartupSettings("", "", null, [], null, false, "",
             [new DownloadedExternalArtifact("sky130", "pdk", "linux",
                 "source", "error", "", "", "", "", 0, false)], null);
-        var sky130 = Find(ToolCenterProjection.Build(pdks), "sky130");
+        ToolCenterItem sky130 = Find(ToolCenterProjection.Build(pdks), "sky130");
         Check(sky130.Definition.Group == "PDK" &&
               ToolCenterProjection.Matches(sky130, "sky130", "PDK") &&
               ToolCenterProjection.Matches(sky130, "sky130", "All"),
             "catalog PDK tools can be found through their own area filter and the complete inventory");
-        var catalogGroups = new Dictionary<string, string>(StringComparer.Ordinal)
+        Dictionary<string, string> catalogGroups = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["analog"] = "Analog", ["asic"] = "Physical", ["baseline"] = "HDL",
             ["fpga"] = "FPGA", ["multiphysics"] = "Multiphysics", ["pdk"] = "PDK",
@@ -395,17 +395,17 @@ internal static class ToolCenterSmoke
         foreach ((string catalogGroup, string area) in catalogGroups)
         {
             string id = "catalog-" + catalogGroup;
-            var areaStartup = new ExternalToolStartupSettings("", "", null, [], null, false, "",
+            ExternalToolStartupSettings areaStartup = new ExternalToolStartupSettings("", "", null, [], null, false, "",
                 [new DownloadedExternalArtifact(id, catalogGroup, "all", "source", "planned",
                     "", "", "", "", 0, false)], null);
-            var item = Find(ToolCenterProjection.Build(areaStartup), id);
+            ToolCenterItem item = Find(ToolCenterProjection.Build(areaStartup), id);
             Check(item.Definition.Group == area && ToolCenterProjection.Matches(item, id, area) &&
                   item.Stage == ToolCenterStage.DownloadMetadata &&
                   ToolCenterProjection.HostCapability(id) is null,
                 $"catalog group {catalogGroup} maps to browseable {area} metadata without an executable capability");
         }
 
-        var expectedCapabilities = new Dictionary<string, (string ProviderId, string CapabilityId)>
+        Dictionary<string, (string ProviderId, string CapabilityId)> expectedCapabilities = new Dictionary<string, (string ProviderId, string CapabilityId)>
         {
             ["graphviz"] = ("graphviz", "graphviz-version"),
             ["circt"] = ("circt", "circt-version"),
@@ -435,11 +435,11 @@ internal static class ToolCenterSmoke
 
         const string executable = @"C:\tools\verible-verilog-lint.exe";
         string digest = new('A', 64);
-        var profile = new ExternalToolProfile(@"C:\tools\installation-report.json",
+        ExternalToolProfile profile = new ExternalToolProfile(@"C:\tools\installation-report.json",
             [new ExternalToolProfileEntry("verible", "v1", executable, digest)]);
-        var startup = new ExternalToolStartupSettings(@"C:\tools\external-tools.local.json",
+        ExternalToolStartupSettings startup = new ExternalToolStartupSettings(@"C:\tools\external-tools.local.json",
             @"C:\tools\installation-report.json", profile, [], null, false, "", [], null);
-        var sourceInventory = startup with
+        ExternalToolStartupSettings sourceInventory = startup with
         {
             Declarations =
             [
@@ -452,7 +452,7 @@ internal static class ToolCenterSmoke
         Check(new[] { "rohd-schematic-viewer", "rohd-wave-viewer", "wavecrux", "wellen" }.All(id =>
                   Find(ToolCenterProjection.Build(sourceInventory), id).Stage == ToolCenterStage.SourceCheckout),
             "declared ROHD/WaveCrux/wellen sources remain source checkouts rather than installed applications");
-        var devOnlyPython = startup with
+        ExternalToolStartupSettings devOnlyPython = startup with
         {
             Profile = null,
             Declarations = [new InstalledToolDeclaration("python-eda", "venv", "installed-dev-only",
@@ -461,13 +461,13 @@ internal static class ToolCenterSmoke
         Check(Find(ToolCenterProjection.Build(devOnlyPython), "python-eda").Stage ==
                   ToolCenterStage.ReportedInstallation,
             "development Python EDA declaration remains report metadata, not a runnable pin");
-        var pinned = ToolCenterProjection.Build(startup);
+        IReadOnlyList<ToolCenterItem> pinned = ToolCenterProjection.Build(startup);
         Check(Find(pinned, "verible").Stage == ToolCenterStage.Configured,
             "profile pin alone is not an installed/qualified runtime");
         Check(Find(ToolCenterProjection.Build(startup, "Old snapshot"), "verible")
                   .Reason.Contains("stale", StringComparison.OrdinalIgnoreCase),
             "stale accepted revision remains explicitly stale");
-        var observation = new DeclaredExecutableObservation(executable, 40000, digest, true);
+        DeclaredExecutableObservation observation = new DeclaredExecutableObservation(executable, 40000, digest, true);
         Check(Find(ToolCenterProjection.Build(startup, null, "verible", observation),
                   "verible").Stage == ToolCenterStage.InspectedBinary,
             "exact inspected PE and local pin allow only unqualified binary stage");
@@ -477,15 +477,15 @@ internal static class ToolCenterSmoke
         Check(Find(ToolCenterProjection.Build(startup, null, "verible",
                   observation with { WindowsX64Pe = false }), "verible").Stage ==
                   ToolCenterStage.Blocked, "non-native executable blocks");
-        var broken = startup with { Problem = "Stale or corrupt profile" };
+        ExternalToolStartupSettings broken = startup with { Problem = "Stale or corrupt profile" };
         Check(Find(ToolCenterProjection.Build(broken, null, "verible", observation),
                   "verible").Stage == ToolCenterStage.Blocked,
             "corrupt/stale settings dominate the observation");
 
-        var downloads = new DownloadedExternalArtifact("graphviz", "viewers", "win-x64",
+        DownloadedExternalArtifact downloads = new DownloadedExternalArtifact("graphviz", "viewers", "win-x64",
             "binary", "downloaded", "1", "graphviz.zip", @"C:\cache\graphviz.zip",
             digest, 50000, true);
-        var metadata = startup with { Profile = null, DownloadedArtifacts = [downloads] };
+        ExternalToolStartupSettings metadata = startup with { Profile = null, DownloadedArtifacts = [downloads] };
         Check(Find(ToolCenterProjection.Build(metadata), "graphviz").Stage ==
                   ToolCenterStage.DownloadMetadata,
             "verified downloader hash still is not an installed runtime");
@@ -494,16 +494,16 @@ internal static class ToolCenterSmoke
                   StringComparison.Ordinal) &&
               Find(ToolCenterProjection.Build(metadata), "graphviz").Stage == ToolCenterStage.DownloadMetadata,
             "download version is disclosed separately while remaining non-actionable metadata");
-        var source = new InstalledToolDeclaration("fusesoc", "source", "source-only",
+        InstalledToolDeclaration source = new InstalledToolDeclaration("fusesoc", "source", "source-only",
             "1", @"C:\source", "", "Python");
-        var sourceOnly = startup with { Profile = null, Declarations = [source] };
+        ExternalToolStartupSettings sourceOnly = startup with { Profile = null, Declarations = [source] };
         Check(Find(ToolCenterProjection.Build(sourceOnly), "fusesoc").Stage ==
                   ToolCenterStage.SourceCheckout, "source checkout cannot become runnable tool");
         Check(Find(ToolCenterProjection.Build(sourceOnly, null, "fusesoc",
                   new DeclaredExecutableObservation(@"C:\source\not-a-provider.exe", 4096, digest, true)),
                   "fusesoc").Stage == ToolCenterStage.SourceCheckout,
             "even an observed PE cannot promote source-only checkout");
-        var failedReport = startup with
+        ExternalToolStartupSettings failedReport = startup with
         {
             Profile = null,
             Declarations = [new InstalledToolDeclaration("verible", "binary-archive",
@@ -512,7 +512,7 @@ internal static class ToolCenterSmoke
         Check(Find(ToolCenterProjection.Build(failedReport, null, "verible", observation),
                   "verible").Stage == ToolCenterStage.Blocked,
             "failed report cannot be promoted by an unrelated PE observation");
-        var extra = startup with
+        ExternalToolStartupSettings extra = startup with
         {
             Profile = null,
             Declarations = [new InstalledToolDeclaration("unknown-native", "binary-archive",
@@ -536,7 +536,7 @@ internal static class ToolCenterSmoke
         Check(ToolCenterProjection.Build(extra).Count(x =>
             ToolCenterProjection.Matches(x, "netlist", "CSR")) == 0,
             "area filter excludes unrelated operations");
-        var runtime = startup with
+        ExternalToolStartupSettings runtime = startup with
         {
             Profile = profile with
             {
@@ -552,7 +552,7 @@ internal static class ToolCenterSmoke
             "opening Tool Center never routes through an execution handler");
         int selectedCards = 0, openedReadOnly = 0, inspectedFiles = 0, inspectedHosts = 0,
             approvals = 0, launches = 0;
-        var intentHandlers = new ToolCenterUiIntentHandlers(
+        ToolCenterUiIntentHandlers intentHandlers = new ToolCenterUiIntentHandlers(
             SelectCard: () => selectedCards++, OpenReadOnlyWorkflow: () => openedReadOnly++,
             InspectFile: () => inspectedFiles++, InspectHost: () => inspectedHosts++,
             Approve: () => approvals++, Run: () => launches++);
@@ -606,16 +606,16 @@ internal static class ToolCenterSmoke
               ToolCenterRuntimePinPaginationAccessibility.Summary(0, 0, 0) ==
                   "Pinned dependency inventory: 0 files; page 1 of 1; inventory only, no semantic proof",
             "Tool Center dependency pagination announces inventory count/page and keeps empty pages explicit");
-        var graphviz = new ExternalToolProfileEntry("graphviz", "12.0", @"C:\graphviz\bin\dot.exe", digest);
-        var graphvizProfile = profile with
+        ExternalToolProfileEntry graphviz = new ExternalToolProfileEntry("graphviz", "12.0", @"C:\graphviz\bin\dot.exe", digest);
+        ExternalToolProfile graphvizProfile = profile with
         {
             Tools = [graphviz],
             GraphvizRuntime = new GraphvizRuntimeProfile(@"C:\graphviz\lib\graphviz",
                 new Dictionary<string, string> { ["bin/dot.exe"] = digest }, digest)
         };
-        var graphvizStartup = startup with { Profile = graphvizProfile };
-        var graphvizRows = ToolCenterProjection.Build(graphvizStartup);
-        var hostRow = new ExternalToolView(ToolCenterProjection.HostCapability("graphviz")!.Value.CapabilityId, "graphviz",
+        ExternalToolStartupSettings graphvizStartup = startup with { Profile = graphvizProfile };
+        IReadOnlyList<ToolCenterItem> graphvizRows = ToolCenterProjection.Build(graphvizStartup);
+        ExternalToolView hostRow = new ExternalToolView(ToolCenterProjection.HostCapability("graphviz")!.Value.CapabilityId, "graphviz",
             "Graphviz -V", ExternalToolAvailability.Available, ExternalToolConsent.None,
             graphviz.Version, digest, false, 1, "Host-only pinned bytes and runtime matched");
         Check(Find(graphvizRows, "graphviz").Stage == ToolCenterStage.Configured,
@@ -644,15 +644,15 @@ internal static class ToolCenterSmoke
                   hostRow, true), "graphviz").Stage == ToolCenterStage.Blocked,
             "host result cannot bypass stale or corrupt startup profile");
 
-        var circtPin = new ExternalToolProfileEntry("circt", "1.163.0", @"C:\circt\bin\circt-opt.exe", digest);
-        var circtProfile = profile with
+        ExternalToolProfileEntry circtPin = new ExternalToolProfileEntry("circt", "1.163.0", @"C:\circt\bin\circt-opt.exe", digest);
+        ExternalToolProfile circtProfile = profile with
         {
             Tools = [circtPin],
             CirctRuntime = new CirctRuntimeProfile(@"C:\circt\bin",
                 new Dictionary<string, string> { ["circt-opt.exe"] = digest }, digest)
         };
-        var circtStartup = startup with { Profile = circtProfile };
-        var circtHostRow = new ExternalToolView("circt-version", "circt", "CIRCT --version",
+        ExternalToolStartupSettings circtStartup = startup with { Profile = circtProfile };
+        ExternalToolView circtHostRow = new ExternalToolView("circt-version", "circt", "CIRCT --version",
             ExternalToolAvailability.Available, ExternalToolConsent.None, circtPin.Version,
             digest, false, 1, "Host runtime matched");
         Check(Find(ToolCenterProjection.WithHostInspection(ToolCenterProjection.Build(circtStartup),
@@ -662,10 +662,10 @@ internal static class ToolCenterSmoke
                   circtHostRow, true, graphvizStartup), "graphviz").Stage == ToolCenterStage.Configured,
             "a different mapped provider cannot promote the selected inventory row");
 
-        var vvpRuntime = new VvpRuntimeProfile(@"C:\oss\bin", @"C:\oss\lib",
+        VvpRuntimeProfile vvpRuntime = new VvpRuntimeProfile(@"C:\oss\bin", @"C:\oss\lib",
             new Dictionary<string, string> { ["bin/vvp.exe"] = digest }, digest, "14.0");
-        var vvpPin = new ExternalToolProfileEntry("vvp", "2026-11-10", @"C:\oss\bin\vvp.exe", digest);
-        var vvpStartup = startup with { Profile = profile with { Tools = [vvpPin], VvpRuntime = vvpRuntime } };
+        ExternalToolProfileEntry vvpPin = new ExternalToolProfileEntry("vvp", "2026-11-10", @"C:\oss\bin\vvp.exe", digest);
+        ExternalToolStartupSettings vvpStartup = startup with { Profile = profile with { Tools = [vvpPin], VvpRuntime = vvpRuntime } };
         Check(ToolCenterProjection.RuntimePins(vvpStartup, "vvp").Single().Key == "bin/vvp.exe" &&
               ToolCenterProjection.RuntimeIdentity(vvpStartup, "vvp") == (@"C:\oss\lib", digest),
             "vvp runtime identity and sorted file pins are available to the catalog projection");
@@ -811,33 +811,33 @@ internal static class ToolCenterSmoke
                 "Graphviz export policy accepts only the selected SVG format");
         }
         finally { Directory.Delete(exportFixture, recursive: true); }
-        var dispatchReceipt = new StudioImmediateDispatchReceipt(new('A', 64), 359_488,
+        StudioImmediateDispatchReceipt dispatchReceipt = new StudioImmediateDispatchReceipt(new('A', 64), 359_488,
             new('B', 64), new('C', 64), new('D', 64), "unattested-candidate",
             "UNQUALIFIED; no Golden equivalence; no formal proof", "immediate-dispatch-high-multiply-v1");
-        var dispatchProject = new StudioProjectManifest(StudioContractVersions.Project,
+        StudioProjectManifest dispatchProject = new StudioProjectManifest(StudioContractVersions.Project,
             ImmediateDispatchReceiptReader.SupportedProjectId, "Dispatch fixture", [], "hwir");
-        var dispatchGraph = new StudioGraphSnapshot(StudioContractVersions.Graph, "snapshot-1",
+        StudioGraphSnapshot dispatchGraph = new StudioGraphSnapshot(StudioContractVersions.Graph, "snapshot-1",
             "top", "Dispatch fixture", [], [], Trust: StudioDocumentTrust.StructuralOnly);
-        var dispatchWorkspace = new StudioWorkspaceSession(
+        StudioWorkspaceSession dispatchWorkspace = new StudioWorkspaceSession(
             Path.Combine(Path.GetTempPath(), "dispatch-fixture", "cwstudio.project.json"),
             dispatchProject, dispatchGraph, [], null, null, null, null, [],
             ImmediateDispatchReceipt: dispatchReceipt);
-        var powerProject = dispatchProject with
+        StudioProjectManifest powerProject = dispatchProject with
         {
             ProjectId = CsrCandidateRunReceiptReader.IsSupportedProject("hybridcpu-power-control-csr")
                 ? "hybridcpu-power-control-csr" : "unsupported"
         };
-        var runGraph = new StudioGraphSnapshot(StudioContractVersions.Graph, "run-hwir-snapshot",
+        StudioGraphSnapshot runGraph = new StudioGraphSnapshot(StudioContractVersions.Graph, "run-hwir-snapshot",
             "power_top", "Producer run HWIR", [new StudioGraphNode("n1", "top \u202Einstance\u0001",
                 StudioGraphNodeKind.Module)], [new StudioGraphEdge("e1", "n1", "n1",
                 StudioGraphEdgeKind.Instantiates)], Trust: StudioDocumentTrust.StructuralOnly);
-        var runHwirWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession runHwirWorkspace = dispatchWorkspace with
         {
             Project = powerProject,
             CsrCandidateRunHwir = new StudioCsrCandidateRunHwir("power-control-run-hwir",
                 new('9', 64), runGraph, true)
         };
-        var runHwirView = CsrAccessReceiptPanel.ProjectRunHwir(runHwirWorkspace);
+        CsrAccessReceiptPanel.RunHwirView? runHwirView = CsrAccessReceiptPanel.ProjectRunHwir(runHwirWorkspace);
         Check(runHwirView is { ArtifactId: "power-control-run-hwir", NodeCount: 1,
                   EdgeCount: 1, TopModuleMatches: true },
             "power-control producer run-HWIR remains separately projected from exact workspace snapshot");
@@ -861,8 +861,8 @@ internal static class ToolCenterSmoke
         Check(ProducerRunReceiptProjection.Build(dispatchWorkspace with
                   { Project = dispatchProject with { ProjectId = "unrecognized-project" } }, null).Count == 0,
             "receipt summary projection requires the exact supported producer project ID");
-        var schedulerProject = dispatchProject with { ProjectId = SchedulerRunEvidenceReceiptReader.SupportedProjectId };
-        var schedulerWorkspace = dispatchWorkspace with
+        StudioProjectManifest schedulerProject = dispatchProject with { ProjectId = SchedulerRunEvidenceReceiptReader.SupportedProjectId };
+        StudioWorkspaceSession schedulerWorkspace = dispatchWorkspace with
         {
             Project = schedulerProject,
             SchedulerRunEvidenceReceipt = new StudioSchedulerRunEvidenceReceipt(new('E', 64), "PASS", "PASS", 521,
@@ -871,9 +871,9 @@ internal static class ToolCenterSmoke
         Check(ProducerRunReceiptProjection.Build(schedulerWorkspace, null).Single().Details.Any(line =>
                 line.Contains("compile.log is unbound", StringComparison.Ordinal)),
             "scheduler receipt presentation preserves the unbound compile.log caveat");
-        var cycleCounterProject = dispatchProject with
+        StudioProjectManifest cycleCounterProject = dispatchProject with
             { ProjectId = SchedulerCycleCounterReceiptReader.SupportedProjectId };
-        var cycleCounterWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession cycleCounterWorkspace = dispatchWorkspace with
         {
             Project = cycleCounterProject,
             SchedulerCycleCounterReceipt = new StudioSchedulerCycleCounterReceipt(new('A', 64),
@@ -886,9 +886,9 @@ internal static class ToolCenterSmoke
         Check(cycleCounterRows.Single().Details.Any(line => line.Contains("not independently authenticated", StringComparison.Ordinal)) &&
               cycleCounterRows.Single().Details.Any(line => line.Contains("Formal NotRun", StringComparison.Ordinal)),
             "scheduler cycle-counter summary labels source claims and leaves formal status unqualified");
-        var stageflowProject = dispatchProject with
+        StudioProjectManifest stageflowProject = dispatchProject with
             { ProjectId = StageflowCsrSemanticsReceiptReader.SupportedProjectId };
-        var stageflowWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession stageflowWorkspace = dispatchWorkspace with
         {
             Project = stageflowProject,
             StageflowCsrSemanticsReceipt = new StudioStageflowCsrSemanticsReceipt(new('A', 64), "passed",
@@ -903,8 +903,8 @@ internal static class ToolCenterSmoke
         Check(ProducerRunReceiptProjection.Build(stageflowWorkspace, "stale snapshot").Single().Title
                   .Contains("STALE", StringComparison.Ordinal),
             "stale StageFlow workspace suppresses captured receipt presentation");
-        var smtProject = dispatchProject with { ProjectId = SmtRankTailReceiptReader.SupportedProjectId };
-        var smtWorkspace = dispatchWorkspace with
+        StudioProjectManifest smtProject = dispatchProject with { ProjectId = SmtRankTailReceiptReader.SupportedProjectId };
+        StudioWorkspaceSession smtWorkspace = dispatchWorkspace with
         {
             Project = smtProject,
             SmtRankTailReceipts = new StudioSmtRankTailReceiptSummary(new('F', 64), new('1', 64),
@@ -913,8 +913,8 @@ internal static class ToolCenterSmoke
         Check(ProducerRunReceiptProjection.Build(smtWorkspace, null).Single().Details.Any(line =>
                 line.Contains("no C#↔HWIR↔RTL", StringComparison.Ordinal)),
             "SMT rank-tail UI explicitly rejects equivalence interpretation");
-        var smtCollectedProject = dispatchProject with { ProjectId = SmtRankCollectedCrosscheckReader.SupportedProjectId };
-        var smtCollectedWorkspace = dispatchWorkspace with
+        StudioProjectManifest smtCollectedProject = dispatchProject with { ProjectId = SmtRankCollectedCrosscheckReader.SupportedProjectId };
+        StudioWorkspaceSession smtCollectedWorkspace = dispatchWorkspace with
         {
             Project = smtCollectedProject,
             SmtRankCollectedCrosscheck = new StudioSmtRankCollectedCrosscheck(new('A', 64), 4761,
@@ -929,8 +929,8 @@ internal static class ToolCenterSmoke
         Check(ProducerRunReceiptProjection.Build(smtCollectedWorkspace with { SmtRankCollectedCrosscheck = null }, null)
                 .Single().Title.Contains("unavailable", StringComparison.OrdinalIgnoreCase),
             "missing SMT rank-collected cross-check summary remains an unavailable read-only fallback");
-        var storageEventProject = dispatchProject with { ProjectId = CsrStorageEventCrosscheckReader.SupportedProjectId };
-        var storageEventWorkspace = dispatchWorkspace with
+        StudioProjectManifest storageEventProject = dispatchProject with { ProjectId = CsrStorageEventCrosscheckReader.SupportedProjectId };
+        StudioWorkspaceSession storageEventWorkspace = dispatchWorkspace with
         {
             Project = storageEventProject,
             CsrStorageEventCrosscheck = new StudioCsrStorageEventCrosscheck(new('B', 64), "passed",
@@ -952,9 +952,9 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(storageEventWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale CSR storage-event cross-check is not presented as current evidence");
-        var pipelineMemoryProject = dispatchProject with
+        StudioProjectManifest pipelineMemoryProject = dispatchProject with
             { ProjectId = PipelineMemoryStepReceiptReader.SupportedProjectId };
-        var pipelineMemoryWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession pipelineMemoryWorkspace = dispatchWorkspace with
         {
             Project = pipelineMemoryProject,
             PipelineMemoryStepReceipts = new StudioPipelineMemoryStepReceipts(
@@ -979,9 +979,9 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(pipelineMemoryWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale pipeline memory-step receipt summary is suppressed");
-        var assistRankedProject = dispatchProject with
+        StudioProjectManifest assistRankedProject = dispatchProject with
             { ProjectId = AssistRankedCandidateChainReader.SupportedProjectId };
-        var assistRankedWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession assistRankedWorkspace = dispatchWorkspace with
         {
             Project = assistRankedProject,
             AssistRankedCandidateChain = new StudioAssistRankedCandidateChain(
@@ -1010,7 +1010,7 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(assistRankedWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale assist-ranked receipt summary is suppressed");
-        var assistReservationWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession assistReservationWorkspace = dispatchWorkspace with
         {
             Project = dispatchProject with { ProjectId = AssistReservationReader.SupportedProjectId },
             AssistReservation = new StudioAssistReservationSummary(
@@ -1038,7 +1038,7 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(assistReservationWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale assist-reservation receipt summary is suppressed");
-        var assistAttemptChainWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession assistAttemptChainWorkspace = dispatchWorkspace with
         {
             Project = dispatchProject with { ProjectId = AssistAttemptChainReader.SupportedProjectId },
             AssistAttemptChain = new StudioAssistAttemptChainSummary(
@@ -1063,7 +1063,7 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(assistAttemptChainWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale assist-attempt-chain summary is suppressed");
-        var stageBLaneWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession stageBLaneWorkspace = dispatchWorkspace with
         {
             Project = dispatchProject with { ProjectId = StageBLaneReader.SupportedProjectId },
             StageBLane = new StudioStageBLaneSummary(
@@ -1089,7 +1089,7 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(stageBLaneWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale stage-B lane summary is suppressed");
-        var smtAssistWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession smtAssistWorkspace = dispatchWorkspace with
         {
             Project = dispatchProject with { ProjectId = SmtAssistRankReachabilityReader.SupportedProjectId },
             SmtAssistRankReachability = new StudioSmtAssistRankReachabilitySummary(
@@ -1113,7 +1113,7 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(smtAssistWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale SMT Assist crosscheck is suppressed");
-        var consumedSlotsWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession consumedSlotsWorkspace = dispatchWorkspace with
         {
             Project = dispatchProject with { ProjectId = ConsumedDecodedBundleSlotsReader.SupportedProjectId },
             ConsumedDecodedBundleSlots = new StudioConsumedDecodedBundleSlotsSummary(
@@ -1143,7 +1143,7 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(consumedSlotsWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale consumed-slots receipt is suppressed");
-        var pageFaultWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession pageFaultWorkspace = dispatchWorkspace with
         {
             Project = dispatchProject with { ProjectId = PageFaultDeliveryRtlReceiptReader.SupportedProjectId },
             PageFaultDeliveryRtlReceipt = new StudioPageFaultDeliveryRtlReceipt(
@@ -1173,7 +1173,7 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(pageFaultWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale page-fault delivery receipt is suppressed");
-        var stageAwareWinnerWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession stageAwareWinnerWorkspace = dispatchWorkspace with
         {
             Project = dispatchProject with { ProjectId = StageAwareFaultWinnerRtlReceiptReader.SupportedProjectId },
             StageAwareFaultWinnerRtlReceipt = new StudioStageAwareFaultWinnerRtlReceipt(
@@ -1203,7 +1203,7 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(stageAwareWinnerWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale stage-aware winner receipt is suppressed");
-        var trapEntryWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession trapEntryWorkspace = dispatchWorkspace with
         {
             Project = dispatchProject with { ProjectId = TrapEntryRetireRtlReceiptReader.SupportedProjectId },
             TrapEntryRetireRtlReceipt = new StudioTrapEntryRetireRtlReceipt(
@@ -1233,7 +1233,7 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(trapEntryWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale trap-entry/retire receipt is suppressed");
-        var schedulerTdmWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession schedulerTdmWorkspace = dispatchWorkspace with
         {
             Project = dispatchProject with { ProjectId = SchedulerTdmPhaseReceiptReader.SupportedProjectId },
             SchedulerTdmPhaseReceipt = new StudioSchedulerTdmPhaseReceipt(
@@ -1260,7 +1260,7 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(schedulerTdmWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale scheduler TDM receipt is suppressed");
-        var legacyRankWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession legacyRankWorkspace = dispatchWorkspace with
         {
             Project = dispatchProject with { ProjectId = SchedulerTdmLegacyRankReceiptReader.SupportedProjectId },
             SchedulerTdmLegacyRankReceipt = new StudioSchedulerTdmLegacyRankReceipt(
@@ -1294,7 +1294,7 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(legacyRankWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale scheduler TDM legacy-rank receipt is suppressed");
-        var smtLegalityWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession smtLegalityWorkspace = dispatchWorkspace with
         {
             Project = dispatchProject with { ProjectId = SmtLegalityGuardPlaneCrosscheckReader.SupportedProjectId },
             SmtLegalityGuardPlaneCrosscheck = new StudioSmtLegalityGuardPlaneCrosscheck(
@@ -1321,7 +1321,7 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(smtLegalityWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale SMT legality guard-plane crosscheck is suppressed");
-        var smtDuplicateRetryWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession smtDuplicateRetryWorkspace = dispatchWorkspace with
         {
             Project = dispatchProject with { ProjectId = SmtDuplicateRetryCrosscheckReader.SupportedProjectId },
             SmtDuplicateRetryCrosscheck = new StudioSmtDuplicateRetryCrosscheck(
@@ -1348,7 +1348,7 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(smtDuplicateRetryWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale SMT duplicate-retry crosscheck is suppressed");
-        var smtNominationRepeatWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession smtNominationRepeatWorkspace = dispatchWorkspace with
         {
             Project = dispatchProject with { ProjectId = SmtNominationRepeatCandidateReader.SupportedProjectId },
             SmtNominationRepeatCandidate = new StudioSmtNominationRepeatCandidate(
@@ -1374,7 +1374,7 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(smtNominationRepeatWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale SMT nomination-repeat candidate is suppressed");
-        var typedSlotReceiptWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession typedSlotReceiptWorkspace = dispatchWorkspace with
         {
             Project = dispatchProject with { ProjectId = TypedSlotFactsRunReceiptReader.SupportedProjectId },
             FormalRunCandidates = Array.Empty<StudioFormalRunCandidate>(),
@@ -1401,7 +1401,7 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(typedSlotReceiptWorkspace, "stale snapshot").Single()
                 .Title.Contains("STALE", StringComparison.Ordinal),
             "missing or stale typed-slot receipt is suppressed");
-        var composedPageFaultWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession composedPageFaultWorkspace = dispatchWorkspace with
         {
             Project = dispatchProject with { ProjectId = PageFaultComposedRtlReceiptReader.SupportedProjectId },
             PageFaultComposedRtlReceipt = new StudioPageFaultComposedRtlReceipt(
@@ -1444,7 +1444,7 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(composedPageFaultWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale composed page-fault receipt is suppressed");
-        var vectorSegmentWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession vectorSegmentWorkspace = dispatchWorkspace with
         {
             Project = dispatchProject with { ProjectId = VectorSegmentReadRtlReceiptReader.SupportedProjectId },
             VectorSegmentReadRtlReceipt = new StudioVectorSegmentReadRtlReceipt(
@@ -1472,7 +1472,7 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(vectorSegmentWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale vector-segment receipt is suppressed");
-        var receiptA11yRow = assistRankedRows[0];
+        ProducerRunReceiptRow receiptA11yRow = assistRankedRows[0];
         Check(ProducerRunReceiptAccessibility.ExpanderName(1) ==
                   "Captured producer run receipts, data only, unqualified, 1 summaries" &&
               ProducerRunReceiptAccessibility.RowName(receiptA11yRow).Contains("Assist-ranked RTL differential receipt", StringComparison.Ordinal) &&
@@ -1480,7 +1480,7 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptAccessibility.RowName(receiptA11yRow).EndsWith(receiptA11yRow.Details.Count + " details", StringComparison.Ordinal) &&
               !ProducerRunReceiptAccessibility.RowName(receiptA11yRow).Contains("C:\\", StringComparison.Ordinal),
             "producer receipt expander and summaries expose bounded, path-free accessible names");
-        var formalCandidateWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession formalCandidateWorkspace = dispatchWorkspace with
         {
             FormalRunCandidates = [new StudioFormalRunCandidate("ext14-formal-sby-scope_1",
                 new('C', 64), "sby", "1.0", "scope_1", "PASS", "ext14-004",
@@ -1495,8 +1495,8 @@ internal static class ToolCenterSmoke
         Check(ProducerRunReceiptProjection.Build(formalCandidateWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "stale formal candidate summary is suppressed");
-        var vectorProject = dispatchProject with { ProjectId = VectorPodCsrReceiptReader.SupportedProjectId };
-        var vectorWorkspace = dispatchWorkspace with
+        StudioProjectManifest vectorProject = dispatchProject with { ProjectId = VectorPodCsrReceiptReader.SupportedProjectId };
+        StudioWorkspaceSession vectorWorkspace = dispatchWorkspace with
         {
             Project = vectorProject,
             VectorPodCsrReceipts = new StudioVectorPodCsrReceiptSummary(vectorProject.ProjectId, "csr-v3",
@@ -1507,7 +1507,7 @@ internal static class ToolCenterSmoke
         Check(vectorRows.Single().Details.Any(line => line.Contains("not independently authenticated", StringComparison.Ordinal)) &&
               vectorRows.Single().Details.Any(line => line.Contains("Formal NotRun", StringComparison.Ordinal)),
             "VectorPod UI labels producer claims unauthenticated and leaves formal NotRun");
-        var legacyVectorWorkspace = dispatchWorkspace with
+        StudioWorkspaceSession legacyVectorWorkspace = dispatchWorkspace with
         {
             Project = vectorProject,
             LegacyVectorPodCsrReceipts = new StudioLegacyVectorPodCsrReceiptSummary(
@@ -1531,7 +1531,7 @@ internal static class ToolCenterSmoke
         using (CancellationTokenSource veribleRecheck = new())
         using (CancellationTokenSource unrelatedVeribleOperation = new())
         {
-            var cancellation = new VeriblePanelCancellationState();
+            VeriblePanelCancellationState cancellation = new VeriblePanelCancellationState();
             cancellation.Request(veribleRecheck, VeriblePanelOperation.LintRecheck);
             bool unrelatedConsumed = cancellation.TryTakeCompletion(unrelatedVeribleOperation, out _);
             bool explicitCompleted = cancellation.TryTakeCompletion(veribleRecheck, out string recheckCompletion);
@@ -1578,7 +1578,7 @@ internal static class ToolCenterSmoke
         using (CancellationTokenSource pythonRecheck = new())
         using (CancellationTokenSource unrelatedPythonOperation = new())
         {
-            var cancellation = new PythonRuntimePanelCancellationState();
+            PythonRuntimePanelCancellationState cancellation = new PythonRuntimePanelCancellationState();
             cancellation.Request(pythonRecheck, PythonRuntimePanelOperation.Recheck);
             bool unrelatedConsumed = cancellation.TryTakeCompletion(unrelatedPythonOperation, out _);
             bool explicitCompleted = cancellation.TryTakeCompletion(pythonRecheck, out string recheckCompletion);
@@ -1645,7 +1645,7 @@ internal static class ToolCenterSmoke
             "CSR receipt availability, qualification, producer status and bounded run-HWIR sections have unique AutomationNames");
         try
         {
-            using var forbidden = ToolCenterHostSession.Create(null, "NO PROJECT");
+            using ToolCenterHostSession forbidden = ToolCenterHostSession.Create(null, "NO PROJECT");
             Check(false, "host cannot initialize from missing profile or missing workspace");
         }
         catch (InvalidOperationException)

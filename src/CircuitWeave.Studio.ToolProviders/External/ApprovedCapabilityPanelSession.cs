@@ -320,7 +320,7 @@ public sealed class ApprovedCapabilityPanelSession : IStudioExternalCapabilityVi
                             "Pinned native executable not installed at configured absolute path");
                     else
                     {
-                        var digest = await SafeToolPaths.HashNativeExecutableAsync(provider.AbsoluteExecutablePath, token);
+                        string digest = await SafeToolPaths.HashNativeExecutableAsync(provider.AbsoluteExecutablePath, token);
                         if (!digest.Equals(provider.ExecutableSha256, StringComparison.OrdinalIgnoreCase))
                             (availability, diagnostic) = (ExternalToolAvailability.Blocked,
                                 "Executable SHA-256 pin mismatch");
@@ -786,7 +786,7 @@ public sealed class ApprovedCapabilityPanelSession : IStudioExternalCapabilityVi
         (binding.RequiredWorkspaceCapability is null ||
          workspace.Capabilities.Contains(binding.RequiredWorkspaceCapability)) &&
         (binding.RequiredArtifactRole is null ||
-         workspace.ArtifactVersions.TryGetValue(binding.RequiredArtifactRole, out var version) &&
+         workspace.ArtifactVersions.TryGetValue(binding.RequiredArtifactRole, out string? version) &&
          string.Equals(version, binding.RequiredFormatVersion, StringComparison.Ordinal));
 
     private static ToolExecutionReceipt Denied(string id, string reason) =>

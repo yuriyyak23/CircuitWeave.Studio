@@ -26,7 +26,7 @@ internal static class TraceabilitySourceDocument
         // Match only the same unique safe path already admitted by the source
         // excerpt resolver. Case aliases and duplicate captures are not selectable.
         string suffix = "/" + source.RelativePath.Replace('\\', '/');
-        var matches = files.Where(f => f.Path.Replace('\\', '/')
+        StudioCapturedSourceFile[] matches = files.Where(f => f.Path.Replace('\\', '/')
             .EndsWith(suffix, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
         if (matches.Length != 1 ||
             !captured.TryGetValue(matches[0].Path, out string? text) ||
@@ -35,7 +35,7 @@ internal static class TraceabilitySourceDocument
             !matches[0].Sha256.All(char.IsAsciiHexDigit))
             return null;
 
-        var preview = CodeDocumentModel.Create(text);
+        CodeDocumentModel preview = CodeDocumentModel.Create(text);
         if (source.Line > preview.Lines.Count)
         {
             reason = "NotAvailable: published line lies beyond the bounded decoded preview. " +

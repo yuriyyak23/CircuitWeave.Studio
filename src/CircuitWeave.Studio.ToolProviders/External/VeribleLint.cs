@@ -58,25 +58,25 @@ public sealed class VeribleLint
         int line, int column, CancellationToken token = default)
     {
         if (!PinnedHdlWorkspace.IsDigest(expectedSha256)) throw new ArgumentException("A captured source digest is required.");
-        var canonical = SafeToolPaths.RequireCanonicalAbsolute(sourcePath);
+        string canonical = SafeToolPaths.RequireCanonicalAbsolute(sourcePath);
         SourceProbe probe = new SourceProbe(canonical);
         HdlSourceObservation observation = await probe.ReadCurrentAsync(StagedName, token);
         if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(observation.Bytes), Convert.FromHexString(expectedSha256)))
             throw new InvalidDataException("STALE: source changed after lint.");
-        var lines = Utf8.GetString(observation.Bytes).Split('\n');
+        string[] lines = Utf8.GetString(observation.Bytes).Split('\n');
         if (line < 1 || line > lines.Length || column < 1) throw new InvalidDataException("Invalid source position.");
-        var focus = lines[line - 1].TrimEnd('\r');
-        var offset = column - 1;
+        string focus = lines[line - 1].TrimEnd('\r');
+        int offset = column - 1;
         if (offset > focus.Length || (offset < focus.Length && char.IsLowSurrogate(focus[offset])))
             throw new InvalidDataException("Invalid UTF-16 source position.");
         List<SlangSourceLine> result = new List<SlangSourceLine>();
-        for (var n = Math.Max(1, line - 3); n <= Math.Min(lines.Length, line + 3); n++)
+        for (int n = Math.Max(1, line - 3); n <= Math.Min(lines.Length, line + 3); n++)
         {
             token.ThrowIfCancellationRequested();
-            var text = lines[n - 1].TrimEnd('\r');
-            var start = n == line ? Math.Clamp(offset - 256, 0, Math.Max(0, text.Length - 512)) : 0;
+            string text = lines[n - 1].TrimEnd('\r');
+            int start = n == line ? Math.Clamp(offset - 256, 0, Math.Max(0, text.Length - 512)) : 0;
             if (start > 0 && char.IsLowSurrogate(text[start])) start--;
-            var end = Math.Min(text.Length, start + 512);
+            int end = Math.Min(text.Length, start + 512);
             if (end < text.Length && char.IsLowSurrogate(text[end])) end--;
             result.Add(new(n, (start > 0 ? "…" : "") + text[start..end] + (end < text.Length ? "…" : "")));
         }
@@ -90,7 +90,7 @@ public sealed class VeribleLint
             throw new InvalidDataException("This Verible adapter requires Windows x64.");
         if (!PinnedHdlWorkspace.IsDigest(pin.Sha256) || string.IsNullOrEmpty(pin.Version))
             throw new InvalidDataException("Enter the expected version and executable SHA-256.");
-        var path = SafeToolPaths.RequireCanonicalAbsolute(pin.Path);
+        string path = SafeToolPaths.RequireCanonicalAbsolute(pin.Path);
         if (!string.Equals(Path.GetFileName(path), executableName,
                 StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Select " + executableName + ".");
@@ -105,7 +105,7 @@ public sealed class VeribleLint
                 headers.CorHeader is not null)
                 throw new InvalidDataException("Expected a native Windows x64 executable.");
         }
-        var actual = await SafeToolPaths.HashNativeExecutableAsync(path, token);
+        string actual = await SafeToolPaths.HashNativeExecutableAsync(path, token);
         if (!actual.Equals(pin.Sha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Executable SHA-256 differs from the configured pin.");
     }
@@ -125,12 +125,12 @@ public sealed class VeribleLint
             await CheckPinAsync(pin, token);
             SourceProbe probe = new SourceProbe(sourcePath);
             HdlSourceObservation original = await probe.ReadCurrentAsync(StagedName, token);
-            var sourceHash = Convert.ToHexString(SHA256.HashData(original.Bytes));
-            var sourceText = Utf8.GetString(original.Bytes);
+            string sourceHash = Convert.ToHexString(SHA256.HashData(original.Bytes));
+            string sourceText = Utf8.GetString(original.Bytes);
             if (string.IsNullOrWhiteSpace(sourceText))
                 throw new InvalidDataException("Select a nonempty UTF-8 SystemVerilog source file.");
 
-            var temp = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
+            string temp = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
             SafeToolPaths.CheckComponentsNoLinks(temp, directory: true);
             staging = Directory.CreateTempSubdirectory("cw-verible-");
             PinnedHdlWorkspace workspace = PinnedHdlWorkspace.Create(staging.FullName, sourceHash, "input",
@@ -172,7 +172,7 @@ public sealed class VeribleLint
             ToolExecutionReceipt version = await ExecuteAsync(VersionAction);
             if (version.Status != ToolRunStatus.CompletedUnqualified)
                 return new(version.Status, version.Diagnostic);
-            var versionLine = version.CapturedStdout.Split('\n', 2)[0].TrimEnd('\r');
+            string versionLine = version.CapturedStdout.Split('\n', 2)[0].TrimEnd('\r');
             if (versionLine != "Version\t" + pin.Version || version.CapturedStderr.Length != 0)
                 return new(ToolRunStatus.Blocked,
                     $"Unexpected Verible version. Expected {pin.Version}, received '{versionLine}'.");
@@ -181,11 +181,11 @@ public sealed class VeribleLint
             ToolExecutionReceipt lint = await ExecuteAsync(LintAction);
             if (lint.Status != ToolRunStatus.CompletedUnqualified)
                 return new(lint.Status, lint.Diagnostic);
-            var rules = Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(
+            string rules = Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(
                 string.Join('\0', LintAction.ExactArguments))));
             // This release prints syntax findings on stdout and style findings on stderr.
             // Both streams must pass the same pinned-location parser.
-            var diagnosticText = string.Join('\n', lint.CapturedStdout, lint.CapturedStderr);
+            string diagnosticText = string.Join('\n', lint.CapturedStdout, lint.CapturedStderr);
             VeribleCapturedReport report = new VeribleCapturedReport(diagnosticText, pin.Version,
                 lint.ExecutableSha256!, rules, lint.ExitCode, lint.OutputTruncated)
                 { SnapshotDigest = workspace.Source.SnapshotDigest };
@@ -237,7 +237,7 @@ public sealed class VeribleLint
                 65536, FileOptions.Asynchronous);
             if (stream.Length > PinnedHdlWorkspace.MaximumFileBytes)
                 throw new InvalidDataException("SystemVerilog source exceeds 1 MiB.");
-            var bytes = new byte[(int)stream.Length];
+            byte[] bytes = new byte[(int)stream.Length];
             await stream.ReadExactlyAsync(bytes, token);
             if (stream.ReadByte() != -1)
                 throw new InvalidDataException("Source grew while being read.");

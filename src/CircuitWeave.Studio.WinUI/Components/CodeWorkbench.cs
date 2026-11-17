@@ -43,7 +43,7 @@ internal sealed class CodeWorkbench : Component<CodeWorkbenchProps>
             a.Title + (a.DecodedText is null ? " · UNAVAILABLE" : "")).ToArray();
         string[] comparisons = new[] { "No comparison" }.Concat(choices).ToArray();
 
-        var localPositions = CodeViewerCatalog.Positions(Props.Workspace, item, Props.Stale);
+        IReadOnlyList<CodePublishedPosition> localPositions = CodeViewerCatalog.Positions(Props.Workspace, item, Props.Stale);
         Element viewer = Component<CodeDocumentView, CodeDocumentViewProps>(
             new(item, localPositions, other, Props.Revision, Props.Stale, Props.HighContrast,
                 Props.Appearance?.CodeFont ?? StudioDesignTokens.CodeFont,

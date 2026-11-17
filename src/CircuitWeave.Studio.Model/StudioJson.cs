@@ -50,11 +50,11 @@ public static class StudioJson
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var project = typeof(T) == typeof(StudioProjectManifest);
+        bool project = typeof(T) == typeof(StudioProjectManifest);
         if (!project && typeof(T) != typeof(StudioGraphSnapshot))
             throw new NotSupportedException("Strict Studio JSON admission supports only project/v1 and graph/v1.");
 
-        var limit = project ? MaxProjectBytes : MaxGraphBytes;
+        int limit = project ? MaxProjectBytes : MaxGraphBytes;
         if (utf8.Length == 0 || utf8.Length > limit)
             throw new JsonException($"Studio JSON must contain 1..{limit} bytes.");
         if (utf8.Span.StartsWith(new byte[] { 0xEF, 0xBB, 0xBF }))
@@ -93,7 +93,7 @@ public static class StudioJson
             CommentHandling = JsonCommentHandling.Disallow
         });
         Stack<HashSet<string>> objects = new Stack<HashSet<string>>();
-        var tokens = 0;
+        int tokens = 0;
         while (reader.Read())
         {
             if (++tokens > MaxTokens) throw new JsonException("JSON token budget exceeded.");
@@ -107,7 +107,7 @@ public static class StudioJson
                     objects.Pop();
                     break;
                 case JsonTokenType.PropertyName:
-                    var key = reader.GetString()!;
+                    string key = reader.GetString()!;
                     CheckText(key, 256, false, "JSON property name");
                     if (objects.Count == 0 || !objects.Peek().Add(key))
                         throw new JsonException("Duplicate decoded JSON property: " + key);
@@ -129,7 +129,7 @@ public static class StudioJson
         RequiredString(root, "title", 4096);
         NullableString(root, "defaultGraphArtifactId", 256);
         JsonElement artifacts = Array(root, "artifacts", 10_000);
-        var artifactCount = 0;
+        int artifactCount = 0;
         foreach (JsonElement artifact in artifacts.EnumerateArray())
         {
             if ((++artifactCount & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
@@ -138,10 +138,10 @@ public static class StudioJson
             RequiredString(artifact, "id", 256);
             RequiredString(artifact, "kind", 64);
             CheckEnum<StudioArtifactKind>(artifact.GetProperty("kind"));
-            var path = RequiredString(artifact, "relativePath", 4096);
+            string path = RequiredString(artifact, "relativePath", 4096);
             if (!IsSafeRelativePath(path))
                 throw new JsonException("Artifact path must be a simple relative local path.");
-            var sha = NullableString(artifact, "sha256", 64);
+            string? sha = NullableString(artifact, "sha256", 64);
             if (sha is not null && (sha.Length != 64 ||
                 sha.Any(c => c is not (>= '0' and <= '9' or >= 'a' and <= 'f'))))
                 throw new JsonException("Artifact sha256 must be 64 lowercase hex characters.");
@@ -172,13 +172,13 @@ public static class StudioJson
             JsonElement provenance = root.GetProperty("provenance");
             Fields(provenance, [], ["sourceDigest", "bindingsLockDigest", "hwirDigest",
                 "rtlDigest", "toolchainDigest", "verificationDigest"], "provenance");
-            foreach (var field in new[] { "sourceDigest", "bindingsLockDigest", "hwirDigest",
+            foreach (string? field in new[] { "sourceDigest", "bindingsLockDigest", "hwirDigest",
                          "rtlDigest", "toolchainDigest", "verificationDigest" })
                 NullableString(provenance, field, 256);
         }
 
         JsonElement nodes = Array(root, "nodes", 500_000);
-        var nodeCount = 0;
+        int nodeCount = 0;
         foreach (JsonElement node in nodes.EnumerateArray())
         {
             if ((++nodeCount & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
@@ -213,7 +213,7 @@ public static class StudioJson
             }
         }
         JsonElement edges = Array(root, "edges", 1_500_000);
-        var edgeCount = 0;
+        int edgeCount = 0;
         foreach (JsonElement edge in edges.EnumerateArray())
         {
             if ((++edgeCount & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
@@ -235,7 +235,7 @@ public static class StudioJson
             if (!required.Contains(field.Name, StringComparer.Ordinal) &&
                 !optional.Contains(field.Name, StringComparer.Ordinal))
                 throw new JsonException("Unknown " + type + " property: " + field.Name);
-        foreach (var name in required)
+        foreach (string name in required)
             if (!value.TryGetProperty(name, out _))
                 throw new JsonException("Missing " + type + " property: " + name);
     }
@@ -264,7 +264,7 @@ public static class StudioJson
     {
         if (value.ValueKind != JsonValueKind.String)
             throw new JsonException(name + " must be a JSON string.");
-        var s = value.GetString()!;
+        string s = value.GetString()!;
         CheckText(s, max, !allowEmpty, name);
         return s;
     }
@@ -280,7 +280,7 @@ public static class StudioJson
     {
         if (!obj.TryGetProperty(name, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
             return;
-        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out var number) ||
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out long number) ||
             number < min || number > max)
             throw new JsonException(name + " must be a bounded integer.");
     }
@@ -305,9 +305,9 @@ public static class StudioJson
     // producer descriptions containing tabs and newlines.
     internal static bool HasUnsafeUnicode(string value)
     {
-        for (var i = 0; i < value.Length; i++)
+        for (int i = 0; i < value.Length; i++)
         {
-            var c = value[i];
+            char c = value[i];
             if (char.IsHighSurrogate(c))
             {
                 if (i + 1 >= value.Length || !char.IsLowSurrogate(value[i + 1]))
@@ -370,7 +370,7 @@ internal sealed class ExactCamelCaseEnumConverter<TEnum> : JsonConverter<TEnum> 
 
     public override void Write(Utf8JsonWriter writer, TEnum value, JsonSerializerOptions options)
     {
-        var name = JsonNamingPolicy.CamelCase.ConvertName(value.ToString());
+        string name = JsonNamingPolicy.CamelCase.ConvertName(value.ToString());
         if (!Values.ContainsKey(name))
             throw new JsonException("Undefined enum value cannot be serialized.");
         writer.WriteStringValue(name);

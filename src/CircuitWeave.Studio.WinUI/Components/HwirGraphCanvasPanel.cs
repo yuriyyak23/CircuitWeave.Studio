@@ -2,7 +2,9 @@ using CircuitWeave.Studio.Contracts;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
+using Microsoft.UI.Reactor.Input;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System.Numerics;
@@ -43,7 +45,7 @@ internal sealed class HwirGraphCanvasPanel : Component<HwirGraphPanelProps>
         (HwirGraphIndexLoad? loaded, Action<HwirGraphIndexLoad?> setLoaded) =
             UseState<HwirGraphIndexLoad?>(null);
         // Stable Reactor ref: never cache a possibly-recycled native WinUI element.
-        var captureCanvas = this.UseElementRef<Microsoft.UI.Xaml.Controls.Canvas>();
+        ElementRef<Canvas> captureCanvas = this.UseElementRef<Microsoft.UI.Xaml.Controls.Canvas>();
 
         StudioGraphSnapshot graph = Props.Graph;
         // Local graph preferences are not evidence; when the accepted immutable
@@ -89,7 +91,7 @@ internal sealed class HwirGraphCanvasPanel : Component<HwirGraphPanelProps>
 
         HwirGraphProjection.Index? activeIndex = ReferenceEquals(loaded?.Graph, graph)
             ? loaded?.Index : null;
-        var groupBy = (HwirGraphProjection.GroupBy)Math.Clamp(grouping, 0, 2);
+        HwirGraphProjection.GroupBy groupBy = (HwirGraphProjection.GroupBy)Math.Clamp(grouping, 0, 2);
         int outlineTotal = activeIndex?.GroupCount(groupBy) ?? 0;
         int outlineLastPage = Math.Max(0, (outlineTotal - 1) / 24);
         int currentOutlinePage = Math.Clamp(outlinePage, 0, outlineLastPage);
@@ -234,7 +236,7 @@ internal sealed class HwirGraphCanvasPanel : Component<HwirGraphPanelProps>
         {
             // Explicit user gesture only. A native render of the already-bounded
             // UI canvas is captured into clipboard; no file or artifact writes.
-            var native = captureCanvas.Current;
+            Canvas? native = captureCanvas.Current;
             if (native is null || mode != 0)
             {
                 setNotice("Canvas is not mounted; select Graph before copying its PNG.");
@@ -244,7 +246,7 @@ internal sealed class HwirGraphCanvasPanel : Component<HwirGraphPanelProps>
             {
                 RenderTargetBitmap bitmap = new();
                 await bitmap.RenderAsync(native);
-                var pixels = await bitmap.GetPixelsAsync();
+                IBuffer pixels = await bitmap.GetPixelsAsync();
                 if (bitmap.PixelWidth <= 0 || bitmap.PixelHeight <= 0)
                     throw new InvalidOperationException("Rendered canvas is empty.");
                 if (!ReferenceEquals(Props.Graph, graph) ||
@@ -278,7 +280,7 @@ internal sealed class HwirGraphCanvasPanel : Component<HwirGraphPanelProps>
             SolidColorBrush incoming = new(Microsoft.UI.Colors.DarkOrange);
             SolidColorBrush outgoing = new(Microsoft.UI.Colors.DodgerBlue);
             List<Element> elements = new();
-            foreach (var edge in view.Edges)
+            foreach (HwirGraphProjection.PlacedEdge edge in view.Edges)
             {
                 bool isIn = selected is not null && edge.Edge.ToId == selected.Id;
                 bool isOut = selected is not null && edge.Edge.FromId == selected.Id;
@@ -290,7 +292,7 @@ internal sealed class HwirGraphCanvasPanel : Component<HwirGraphPanelProps>
                 // A self-loop is an actual published edge. Render its own three
                 // segments rather than silently omit the connection.
                 // These three segments all reference the SAME published edge ID.
-                var stroke = isIn ? incoming : isOut ? outgoing : normal;
+                SolidColorBrush stroke = isIn ? incoming : isOut ? outgoing : normal;
                 double thickness = isIn || isOut ? 2.8 : 1.2;
                 if (edge.From.Node.Id == edge.To.Node.Id)
                 {
@@ -309,7 +311,7 @@ internal sealed class HwirGraphCanvasPanel : Component<HwirGraphPanelProps>
                         .StrokeThickness(thickness).WithKey("edge:" + edge.Edge.Id));
                 }
             }
-            foreach (var node in view.Nodes)
+            foreach (HwirGraphProjection.PlacedNode node in view.Nodes)
             {
                 string kind = node.Node.Kind.ToString();
                 string width = string.IsNullOrWhiteSpace(node.Node.Width) ? "" : " · " + node.Node.Width;
@@ -377,7 +379,7 @@ internal sealed class HwirGraphCanvasPanel : Component<HwirGraphPanelProps>
         Element RenderMinimap(HwirGraphProjection.Slice view)
         {
             List<Element> dots = new();
-            foreach (var node in view.Nodes)
+            foreach (HwirGraphProjection.PlacedNode node in view.Nodes)
             {
                 dots.Add(TextBlock(selected?.Id == node.Node.Id ? "◆" : "·")
                     .Canvas(Math.Min(212, node.X / 4.1), Math.Min(111, node.Y / 11))

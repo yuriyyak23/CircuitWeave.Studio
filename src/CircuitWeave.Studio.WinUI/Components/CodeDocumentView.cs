@@ -77,7 +77,7 @@ internal static class CodeLineView
                 search = pos + Math.Max(1, query.Length);
             }
         }
-        var inlines = new List<RichTextInline>();
+        List<RichTextInline> inlines = new List<RichTextInline>();
         for (int start = 0; start < value.Length;)
         {
             byte current = kind[start];
@@ -194,7 +194,7 @@ internal sealed class CodeDocumentView : Component<CodeDocumentViewProps>
             string selected = model.CopyDisplayedLines(start, end);
             try
             {
-                var package = new DataPackage();
+                DataPackage package = new DataPackage();
                 package.SetText(selected);
                 Clipboard.SetContent(package);
                 setStatus("Copied displayed decoded lines " + start + "–" + end +

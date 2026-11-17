@@ -33,7 +33,7 @@ internal sealed class WaveformTimelineProjection
         if (timeline is null)
             return new(timeline, new Dictionary<string, StudioVcdTransition[]>(StringComparer.Ordinal));
         // A code, not a similar hierarchical name, identifies VCD aliases.
-        var grouped = timeline.Transitions
+        Dictionary<string, StudioVcdTransition[]> grouped = timeline.Transitions
             .GroupBy(t => t.VcdCode, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.OrderBy(t => t.Timestamp).ToArray(),
                 StringComparer.Ordinal);
@@ -41,7 +41,7 @@ internal sealed class WaveformTimelineProjection
     }
 
     public IReadOnlyList<StudioVcdTransition> ForCode(string code) =>
-        _byCode.TryGetValue(code, out var transitions)
+        _byCode.TryGetValue(code, out StudioVcdTransition[]? transitions)
             ? transitions : Array.Empty<StudioVcdTransition>();
 
     private static int LowerBound(IReadOnlyList<StudioVcdTransition> data, ulong timestamp)
@@ -70,14 +70,14 @@ internal sealed class WaveformTimelineProjection
 
     public StudioVcdTransition? AtOrBefore(string code, ulong timestamp)
     {
-        var data = ForCode(code);
+        IReadOnlyList<StudioVcdTransition> data = ForCode(code);
         int next = UpperBound(data, timestamp);
         return next == 0 ? null : data[next - 1];
     }
 
     public StudioVcdTransition? Adjacent(string code, ulong timestamp, bool next)
     {
-        var data = ForCode(code);
+        IReadOnlyList<StudioVcdTransition> data = ForCode(code);
         int at = LowerBound(data, timestamp);
         if (next)
         {
@@ -90,7 +90,7 @@ internal sealed class WaveformTimelineProjection
     public WaveformVisibleRow Slice(StudioSignalDescription signal, ulong start, ulong end)
     {
         if (start > end) throw new ArgumentOutOfRangeException(nameof(start));
-        var data = ForCode(signal.VcdCode);
+        IReadOnlyList<StudioVcdTransition> data = ForCode(signal.VcdCode);
         int first = LowerBound(data, start);
         int after = UpperBound(data, end);
         int count = after - first;
@@ -98,8 +98,8 @@ internal sealed class WaveformTimelineProjection
         if (count > MaxEdgesPerRow)
             return new(signal, Array.Empty<WaveformSpan>(), Array.Empty<StudioVcdTransition>(),
                 true, count, prior?.Value);
-        var spans = new List<WaveformSpan>(count + 1);
-        var changes = new List<StudioVcdTransition>(count);
+        List<WaveformSpan> spans = new List<WaveformSpan>(count + 1);
+        List<StudioVcdTransition> changes = new List<StudioVcdTransition>(count);
         ulong from = start;
         string? value = prior?.Value;
         for (int i = first; i < after; i++)
@@ -148,7 +148,7 @@ internal sealed class WaveformTimelineProjection
         string[] words = input.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         if (words.Length == 1)
         {
-            if (!ulong.TryParse(words[0], NumberStyles.None, CultureInfo.InvariantCulture, out var raw))
+            if (!ulong.TryParse(words[0], NumberStyles.None, CultureInfo.InvariantCulture, out ulong raw))
                 return false;
             if (raw > maxTick) { reason = "Tick exceeds the admitted preview boundary."; return false; }
             tick = raw;
@@ -178,12 +178,12 @@ internal sealed class WaveformTimelineProjection
             return false;
         string digits = point < 0 ? amount : amount.Remove(point, 1);
         if (digits.Length == 0 || digits.Any(c => c < '0' || c > '9') ||
-            !BigInteger.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var value))
+            !BigInteger.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out BigInteger value))
             return false;
         int decimals = point < 0 ? 0 : amount.Length - point - 1;
         BigInteger denominator = BigInteger.Pow(10, decimals) * scale.FemtosecondsPerTick;
         BigInteger numerator = value * factor;
-        BigInteger proposed = BigInteger.DivRem(numerator, denominator, out var remainder);
+        BigInteger proposed = BigInteger.DivRem(numerator, denominator, out BigInteger remainder);
         if (!remainder.IsZero)
         {
             reason = "Physical time does not align with an integral VCD tick.";
@@ -259,7 +259,7 @@ internal sealed class WaveformTimelineProjection
         ulong? cursor = null, ulong? markerA = null, ulong? markerB = null)
     {
         int height = 104 + rows.Count * RowHeight + 54;
-        var s = new StringBuilder(12_000);
+        StringBuilder s = new StringBuilder(12_000);
         s.Append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1050\" height=\"")
             .Append(height).Append("\" viewBox=\"0 0 1050 ").Append(height)
             .Append("\"><title>Read-only CircuitWeave VCD waveform viewport</title>")
@@ -294,7 +294,7 @@ internal sealed class WaveformTimelineProjection
         }
         for (int i = 0; i < rows.Count; i++)
         {
-            var row = rows[i]; int y = 92 + i * RowHeight;
+            WaveformVisibleRow row = rows[i]; int y = 92 + i * RowHeight;
             s.Append("<text x=\"12\" y=\"").Append(y + 13).Append("\">")
                 .Append(Xml(row.Signal.HierarchicalName[..Math.Min(34, row.Signal.HierarchicalName.Length)]))
                 .Append("</text>");
@@ -304,7 +304,7 @@ internal sealed class WaveformTimelineProjection
                     .Append("\">Dense range: zoom in; values not reconstructed</text>");
                 continue;
             }
-            foreach (var span in row.Spans)
+            foreach (WaveformSpan span in row.Spans)
             {
                 double x1 = 268 + X(span.Start, start, end), x2 = 268 + X(span.End, start, end);
                 string logic = Logic(span.Value, row.Signal.Width);
@@ -317,7 +317,7 @@ internal sealed class WaveformTimelineProjection
                         .Append("\">").Append(logic == "BUS" ? Xml(span.Value is null ? "?" :
                             span.Value[..Math.Min(16, span.Value.Length)]) : logic).Append("</text>");
             }
-            foreach (var change in row.Changes)
+            foreach (StudioVcdTransition change in row.Changes)
             {
                 double x = 268 + X(change.Timestamp, start, end);
                 s.Append("<line x1=\"").Append(F(x)).Append("\" x2=\"").Append(F(x))

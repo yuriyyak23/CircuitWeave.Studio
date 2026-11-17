@@ -139,12 +139,12 @@ internal static class HwirGraphProjection
             foreach (StudioGraphEdge edge in validEdges)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!incident.TryGetValue(edge.FromId, out var from))
+                if (!incident.TryGetValue(edge.FromId, out List<StudioGraphEdge>? from))
                     incident[edge.FromId] = from = new List<StudioGraphEdge>();
                 from.Add(edge);
                 if (edge.ToId != edge.FromId)
                 {
-                    if (!incident.TryGetValue(edge.ToId, out var to))
+                    if (!incident.TryGetValue(edge.ToId, out List<StudioGraphEdge>? to))
                         incident[edge.ToId] = to = new List<StudioGraphEdge>();
                     to.Add(edge);
                 }
@@ -156,7 +156,7 @@ internal static class HwirGraphProjection
         }
 
         public StudioGraphNode? Find(string? id) =>
-            id is not null && _byId.TryGetValue(id, out var node) ? node : null;
+            id is not null && _byId.TryGetValue(id, out StudioGraphNode? node) ? node : null;
 
         public StudioGraphNode? Search(string query)
         {
@@ -170,7 +170,7 @@ internal static class HwirGraphProjection
 
         public (int Incoming, int Outgoing) Fan(string? id)
         {
-            if (id is null || !_incident.TryGetValue(id, out var edges)) return (0, 0);
+            if (id is null || !_incident.TryGetValue(id, out List<StudioGraphEdge>? edges)) return (0, 0);
             return (edges.Count(e => e.ToId == id), edges.Count(e => e.FromId == id));
         }
 
@@ -209,9 +209,9 @@ internal static class HwirGraphProjection
                     while (queue.Count > 0)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        var (id, level) = queue.Dequeue();
+                        (string? id, int level) = queue.Dequeue();
                         if (level >= Math.Clamp(depth, 0, 3) ||
-                            !_incident.TryGetValue(id, out var edges)) continue;
+                            !_incident.TryGetValue(id, out List<StudioGraphEdge>? edges)) continue;
                         foreach (StudioGraphEdge e in edges)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
@@ -261,8 +261,8 @@ internal static class HwirGraphProjection
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (edgeKindFilter is not null && edge.Kind != edgeKindFilter) continue;
-                if (!positions.TryGetValue(edge.FromId, out var from) ||
-                    !positions.TryGetValue(edge.ToId, out var to)) continue;
+                if (!positions.TryGetValue(edge.FromId, out PlacedNode? from) ||
+                    !positions.TryGetValue(edge.ToId, out PlacedNode? to)) continue;
                 if (selectedEdgesOnly && (selectedId is null ||
                     (edge.FromId != selectedId && edge.ToId != selectedId))) continue;
                 matchedEdges++;
@@ -276,21 +276,21 @@ internal static class HwirGraphProjection
         // Count unique published incident edges. A self-loop must not be counted
         // twice when deciding whether an inspector preview was truncated.
         public int IncidentEdgeCount(string? id) =>
-            id is not null && _incident.TryGetValue(id, out var edges) ? edges.Count : 0;
+            id is not null && _incident.TryGetValue(id, out List<StudioGraphEdge>? edges) ? edges.Count : 0;
 
         public IReadOnlyList<StudioGraphEdge> SelectedEdges(string? id, int limit = 16) =>
-            id is not null && _incident.TryGetValue(id, out var edges)
+            id is not null && _incident.TryGetValue(id, out List<StudioGraphEdge>? edges)
                 ? edges.Take(Math.Clamp(limit, 0, 128)).ToArray()
                 : Array.Empty<StudioGraphEdge>();
 
         // Complete navigable outline is indexed off-thread. Paging materializes
         // at most 24 rows in the UI, including when there are >256 distinct groups.
         public int GroupCount(GroupBy grouping) =>
-            _outlines.TryGetValue(grouping, out var rows) ? rows.Length : 0;
+            _outlines.TryGetValue(grouping, out (string Group, int Count)[]? rows) ? rows.Length : 0;
 
         public IReadOnlyList<(string Group, int Count)> GroupOutline(GroupBy grouping,
             int skip = 0, int take = 24) =>
-            _outlines.TryGetValue(grouping, out var rows)
+            _outlines.TryGetValue(grouping, out (string Group, int Count)[]? rows)
                 ? rows.Skip(Math.Clamp(skip, 0, rows.Length))
                     .Take(Math.Clamp(take, 0, 24)).ToArray()
                 : Array.Empty<(string Group, int Count)>();

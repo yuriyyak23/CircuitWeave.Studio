@@ -7,7 +7,10 @@ using CircuitWeave.Studio.WinUI.Components;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
+using Microsoft.UI.Reactor.Input;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
 using Windows.System;
 using Windows.UI.Core;
 using static Microsoft.UI.Reactor.Factories;
@@ -37,36 +40,36 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
 
     public override Element Render()
     {
-        var (mode, setMode) = UseState(0); // Graph / Hierarchy / Table
-        var (grouping, setGrouping) = UseState(0); // Module / Kind / Instance
-        var (search, setSearch) = UseState("");
-        var (groupFilter, setGroupFilter) = UseState<string?>(null);
-        var (collapsed, setCollapsed) =
+        (int mode, Action<int>? setMode) = UseState(0); // Graph / Hierarchy / Table
+        (int grouping, Action<int>? setGrouping) = UseState(0); // Module / Kind / Instance
+        (string? search, Action<string>? setSearch) = UseState("");
+        (string? groupFilter, Action<string?>? setGroupFilter) = UseState<string?>(null);
+        (IReadOnlySet<string>? collapsed, Action<IReadOnlySet<string>>? setCollapsed) =
             UseState<IReadOnlySet<string>>(new HashSet<string>(StringComparer.Ordinal));
-        var (focus, setFocus) = UseState(false);
-        var (depth, setDepth) = UseState(1);
-        var (typedFilter, setTypedFilter) = UseState(0); // All / Ports / Clock / Reset
-        var (selectedEdgesOnly, setSelectedEdgesOnly) = UseState(false);
-        var (focusDirection, setFocusDirection) = UseState(0);
-        var (showFilters, setShowFilters) = UseState(false);
-        var (inspectorOpen, setInspectorOpen) = UseState(false);
-        var (selectedEdgeId, setSelectedEdgeId) = UseState<string?>(null);
-        var (autoFit, setAutoFit) = UseState(true);
-        var (viewportWidth, setViewportWidth) = UseState(InitialViewportWidth);
-        var (viewportHeight, setViewportHeight) = UseState(InitialViewportHeight);
-        var (zoom, setZoom) = UseState(1.0);
-        var (panX, setPanX) = UseState(0d);
-        var (panY, setPanY) = UseState(0d);
-        var (outlinePage, setOutlinePage) = UseState(0);
-        var (tablePage, setTablePage) = UseState(0);
-        var (edgePage, setEdgePage) = UseState(0);
-        var (notice, setNotice) = UseState("");
-        var (indexed, setIndexed) = UseState<S03IndexResult?>(null);
-        var (projected, setProjected) = UseState<S03ProjectionResult?>(null);
-        var surfaceRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.Canvas>();
-        var searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
+        (bool focus, Action<bool>? setFocus) = UseState(false);
+        (int depth, Action<int>? setDepth) = UseState(1);
+        (int typedFilter, Action<int>? setTypedFilter) = UseState(0); // All / Ports / Clock / Reset
+        (bool selectedEdgesOnly, Action<bool>? setSelectedEdgesOnly) = UseState(false);
+        (int focusDirection, Action<int>? setFocusDirection) = UseState(0);
+        (bool showFilters, Action<bool>? setShowFilters) = UseState(false);
+        (bool inspectorOpen, Action<bool>? setInspectorOpen) = UseState(false);
+        (string? selectedEdgeId, Action<string?>? setSelectedEdgeId) = UseState<string?>(null);
+        (bool autoFit, Action<bool>? setAutoFit) = UseState(true);
+        (double viewportWidth, Action<double>? setViewportWidth) = UseState(InitialViewportWidth);
+        (double viewportHeight, Action<double>? setViewportHeight) = UseState(InitialViewportHeight);
+        (double zoom, Action<double>? setZoom) = UseState(1.0);
+        (double panX, Action<double>? setPanX) = UseState(0d);
+        (double panY, Action<double>? setPanY) = UseState(0d);
+        (int outlinePage, Action<int>? setOutlinePage) = UseState(0);
+        (int tablePage, Action<int>? setTablePage) = UseState(0);
+        (int edgePage, Action<int>? setEdgePage) = UseState(0);
+        (string? notice, Action<string>? setNotice) = UseState("");
+        (S03IndexResult? indexed, Action<S03IndexResult?>? setIndexed) = UseState<S03IndexResult?>(null);
+        (S03ProjectionResult? projected, Action<S03ProjectionResult?>? setProjected) = UseState<S03ProjectionResult?>(null);
+        ElementRef<Canvas> surfaceRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.Canvas>();
+        ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
 
-        var (capture, captureReason) = UseMemo(
+        (HwirGraphCapture? capture, string? captureReason) = UseMemo(
             () => HwirGraphCapture.Inspect(Props.Session, Props.Revision),
             new object[] { Props.Session!, Props.Revision });
 
@@ -95,7 +98,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
 
         HwirGraphProjection.Index? index =
             ReferenceEquals(indexed?.Capture, capture) ? indexed?.Index : null;
-        var group = (HwirGraphProjection.GroupBy)Math.Clamp(grouping, 0, 2);
+        HwirGraphProjection.GroupBy group = (HwirGraphProjection.GroupBy)Math.Clamp(grouping, 0, 2);
         S03ProjectionRequest? request = UseMemo(
             () => index is null ? null :
                 // Search is an action, not a filter that can hide the selected
@@ -156,7 +159,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
         {
             if (view is not null && autoFit && mode == 0)
             {
-                var fit = HwirDirectedLayout.Fit(view, viewportWidth, viewportHeight);
+                HwirDirectedLayout.Viewport fit = HwirDirectedLayout.Fit(view, viewportWidth, viewportHeight);
                 setZoom(fit.Zoom);
                 setPanX(fit.PanX);
                 setPanY(fit.PanY);
@@ -175,7 +178,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
         void Fit()
         {
             if (view is null) return;
-            var fit = HwirDirectedLayout.Fit(view, viewportWidth, viewportHeight);
+            HwirDirectedLayout.Viewport fit = HwirDirectedLayout.Fit(view, viewportWidth, viewportHeight);
             setAutoFit(true);
             setZoom(fit.Zoom);
             setPanX(fit.PanX);
@@ -184,7 +187,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
 
         void FindNode()
         {
-            var hit = index?.Search(search);
+            StudioGraphNode? hit = index?.Search(search);
             if (hit is null) { setNotice("No exact published node matching search."); return; }
             setSearch(hit.Id);
             setMode(0);
@@ -211,24 +214,24 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             SolidColorBrush normal = new(Microsoft.UI.Colors.Gray);
             SolidColorBrush into = new(Microsoft.UI.Colors.DarkOrange);
             SolidColorBrush outOf = new(Microsoft.UI.Colors.DodgerBlue);
-            foreach (var link in slice.Edges)
+            foreach (HwirGraphProjection.PlacedEdge link in slice.Edges)
             {
                 bool input = link.Edge.ToId == Props.SelectedId;
                 bool output = link.Edge.FromId == Props.SelectedId;
-                var stroke = input ? into : output ? outOf : normal;
+                SolidColorBrush stroke = input ? into : output ? outOf : normal;
                 double thick = input || output || selectedEdgeId == link.Edge.Id ? 2.8 : 1.5;
-                var route = HwirDirectedLayout.Route(link);
+                IReadOnlyList<HwirDirectedLayout.Point> route = HwirDirectedLayout.Route(link);
                 for (int part = 1; part < route.Count; part++)
                 {
-                    var a = route[part - 1];
-                    var b = route[part];
+                    HwirDirectedLayout.Point a = route[part - 1];
+                    HwirDirectedLayout.Point b = route[part];
                     shapes.Add(Line(a.X * zoom + panX, a.Y * zoom + panY,
                         b.X * zoom + panX, b.Y * zoom + panY)
                         .Stroke(stroke).StrokeThickness(thick)
                         .WithKey("edge:" + link.Edge.Id + ":" + part));
                 }
-                var tip = route[^1];
-                var beforeTip = route[^2];
+                HwirDirectedLayout.Point tip = route[^1];
+                HwirDirectedLayout.Point beforeTip = route[^2];
                 double angle = Math.Atan2(tip.Y - beforeTip.Y, tip.X - beforeTip.X);
                 for (int wing = -1; wing <= 1; wing += 2)
                     shapes.Add(Line(tip.X * zoom + panX, tip.Y * zoom + panY,
@@ -238,7 +241,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                         .WithKey("arrow:" + link.Edge.Id + ":" + wing));
                 // Explicit hit target: this button selects the *published* edge,
                 // not a new junction at a line crossing.
-                var hit = route[route.Count / 2];
+                HwirDirectedLayout.Point hit = route[route.Count / 2];
                 shapes.Add(Button("›", () =>
                     {
                         setSelectedEdgeId(link.Edge.Id);
@@ -252,9 +255,9 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                         UiSafetyPolicy.Preview(link.Edge.Id, 100))
                     .WithKey("edge-hit:" + link.Edge.Id));
             }
-            foreach (var placed in slice.Nodes)
+            foreach (HwirGraphProjection.PlacedNode placed in slice.Nodes)
             {
-                var node = placed.Node;
+                StudioGraphNode node = placed.Node;
                 string label = UiSafetyPolicy.Preview(node.DisplayName, 26).Replace('\n', ' ');
                 string prefix = node.Kind switch
                 {
@@ -292,8 +295,8 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 .FontSize(11).Canvas(12, Math.Max(10, viewportHeight - 26))
                 .WithKey("watermark"));
 
-            var selectedNode = index?.Find(Props.SelectedId);
-            var selectedEdge = selectedEdgeId is null ? null :
+            StudioGraphNode? selectedNode = index?.Find(Props.SelectedId);
+            StudioGraphEdge? selectedEdge = selectedEdgeId is null ? null :
                 slice.Edges.FirstOrDefault(e => e.Edge.Id == selectedEdgeId)?.Edge;
             Element details;
             if (selectedEdge is not null)
@@ -310,7 +313,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                         () => { Select(selectedEdge.ToId); setSelectedEdgeId(null); }));
             else if (selectedNode is not null)
             {
-                var incidents = index!.SelectedEdges(selectedNode.Id, 8);
+                IReadOnlyList<StudioGraphEdge> incidents = index!.SelectedEdges(selectedNode.Id, 8);
                 details = VStack(7,
                     TextBlock("Node · " + selectedNode.Kind).Bold(),
                     TextBlock("ID: " + selectedNode.Id)
@@ -374,8 +377,8 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                         if (surfaceRef.Current is not { } surface) return;
                         int delta = e.GetCurrentPoint(surface).Properties.MouseWheelDelta;
                         if (delta == 0) return;
-                        var pointer = e.GetCurrentPoint(surface).Position;
-                        var next = HwirDirectedLayout.ZoomAt(
+                        Point pointer = e.GetCurrentPoint(surface).Position;
+                        HwirDirectedLayout.Viewport next = HwirDirectedLayout.ZoomAt(
                             new(zoom, panX, panY), pointer.X, pointer.Y,
                             delta > 0 ? 1.12 : 1 / 1.12);
                         setAutoFit(false);
@@ -412,8 +415,8 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             int count = index.GroupCount(group);
             int last = Math.Max(0, (count - 1) / 24);
             int page = Math.Clamp(outlinePage, 0, last);
-            var outline = index.GroupOutline(group, page * 24, 24);
-            var members = view?.Nodes.Take(24).ToArray() ??
+            IReadOnlyList<(string Group, int Count)> outline = index.GroupOutline(group, page * 24, 24);
+            HwirGraphProjection.PlacedNode[] members = view?.Nodes.Take(24).ToArray() ??
                 Array.Empty<HwirGraphProjection.PlacedNode>();
             return Grid(
                 columns: [GridSize.Px(285), GridSize.Star()],
@@ -491,10 +494,10 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
         {
             int last = Math.Max(0, (slice.Nodes.Count - 1) / 20);
             int current = Math.Clamp(tablePage, 0, last);
-            var rows = slice.Nodes.Skip(current * 20).Take(20).ToArray();
+            HwirGraphProjection.PlacedNode[] rows = slice.Nodes.Skip(current * 20).Take(20).ToArray();
             int edgeLast = Math.Max(0, (slice.Edges.Count - 1) / 12);
             int currentEdge = Math.Clamp(edgePage, 0, edgeLast);
-            var edgeRows = slice.Edges.Skip(currentEdge * 12).Take(12).ToArray();
+            HwirGraphProjection.PlacedEdge[] edgeRows = slice.Edges.Skip(currentEdge * 12).Take(12).ToArray();
             return Grid(
                 columns: [GridSize.Star()],
                 rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto, GridSize.Star()],
@@ -583,14 +586,14 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             Button("−", () =>
             {
                 setAutoFit(false);
-                var next = HwirDirectedLayout.ZoomAt(new(zoom, panX, panY),
+                HwirDirectedLayout.Viewport next = HwirDirectedLayout.ZoomAt(new(zoom, panX, panY),
                     viewportWidth / 2, viewportHeight / 2, 1 / 1.12);
                 setZoom(next.Zoom); setPanX(next.PanX); setPanY(next.PanY);
             }).AutomationName("Zoom out HWIR"),
             Button("+", () =>
             {
                 setAutoFit(false);
-                var next = HwirDirectedLayout.ZoomAt(new(zoom, panX, panY),
+                HwirDirectedLayout.Viewport next = HwirDirectedLayout.ZoomAt(new(zoom, panX, panY),
                     viewportWidth / 2, viewportHeight / 2, 1.12);
                 setZoom(next.Zoom); setPanX(next.PanX); setPanY(next.PanY);
             }).AutomationName("Zoom in HWIR"),
@@ -647,11 +650,11 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 view is null || mode != 0 || view.Nodes.Count == 0) return;
             if (e.Key is not (VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down))
                 return;
-            var current = view.Nodes.FirstOrDefault(n => n.Node.Id == Props.SelectedId)
+            HwirGraphProjection.PlacedNode current = view.Nodes.FirstOrDefault(n => n.Node.Id == Props.SelectedId)
                 ?? view.Nodes[0];
             // Directional spatial navigation follows the new signal-flow layout,
             // never the former arbitrary four-column array index.
-            var next = view.Nodes.Where(n => n.Node.Id != current.Node.Id)
+            HwirGraphProjection.PlacedNode? next = view.Nodes.Where(n => n.Node.Id != current.Node.Id)
                 .Where(n => e.Key switch
                 {
                     VirtualKey.Left => n.X < current.X - 1,

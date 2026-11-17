@@ -23,13 +23,13 @@ public static class DeclaredExecutableInspector
     public static async Task<DeclaredExecutableObservation> InspectAsync(string selectedPath, CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
-        var path = SafeToolPaths.RequireCanonicalAbsolute(selectedPath);
+        string path = SafeToolPaths.RequireCanonicalAbsolute(selectedPath);
         if (OperatingSystem.IsWindows() && new DriveInfo(Path.GetPathRoot(path)!).DriveType == DriveType.Network)
             throw new IOException("Network drives are not supported.");
         SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
         await using FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
             65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
-        var length = stream.Length;
+        long length = stream.Length;
         if (length < 1 || length > MaximumBytes) throw new InvalidDataException("Executable size outside allowed bounds.");
         bool x64 = false;
         try
@@ -40,7 +40,7 @@ public static class DeclaredExecutableInspector
         }
         catch (BadImageFormatException) { }
         stream.Position = 0;
-        var digest = await SHA256.HashDataAsync(stream, token);
+        byte[] digest = await SHA256.HashDataAsync(stream, token);
         if (stream.Length != length) throw new InvalidDataException("STALE: executable changed while reading.");
         SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
         return new(path, length, Convert.ToHexString(digest), x64);

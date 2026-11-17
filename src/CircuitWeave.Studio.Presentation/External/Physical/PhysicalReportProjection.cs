@@ -98,7 +98,7 @@ public static class PhysicalReportProjection
                 current.SelectedReportProducedUtc.Offset == TimeSpan.Zero &&
                 identity.ProducedUtc == current.SelectedReportProducedUtc,
             "Missing or mismatched selected report UTC timestamp");
-        var format = identity.Tool switch
+        string? format = identity.Tool switch
         {
             PhysicalTool.OpenSta => "opensta/wns-tns-text/v1",
             PhysicalTool.OpenRoad => "openroad/placement-text/v1",
@@ -125,21 +125,21 @@ public static class PhysicalReportProjection
             "Empty, oversized or mismatched report length");
         // Take one defensive copy before hashing and parsing: caller-owned ReadOnlyMemory
         // may wrap a mutable array. Never check one byte sequence and show another.
-        var bytes = reportBytes.ToArray();
-        var actual = SHA256.HashData(bytes);
+        byte[] bytes = reportBytes.ToArray();
+        byte[] actual = SHA256.HashData(bytes);
         Require(CryptographicOperations.FixedTimeEquals(actual,
             Convert.FromHexString(identity.ReportSha256)), "Report bytes do not match SHA-256");
         // Plain ASCII deliberately excludes escape sequences, bidi controls and embedded HTML rendering.
         // Text is only placed into a native read-only text control by the host.
-        for (var index = 0; index < bytes.Length; index++)
+        for (int index = 0; index < bytes.Length; index++)
         {
-            var b = bytes[index];
+            byte b = bytes[index];
             Require(b is 9 or 10 or 13 || b is >= 32 and <= 126,
                 "Unsafe report text encoding");
             Require(b != 13 || index + 1 < bytes.Length && bytes[index + 1] == 10,
                 "Carriage return must be followed by line feed");
         }
-        var body = Encoding.ASCII.GetString(bytes);
+        string body = Encoding.ASCII.GetString(bytes);
         Require(body.Split('\n').Length <= 4096 &&
                 body.Split('\n').All(x => x.Length <= 4096), "Unbounded report lines");
 
@@ -157,15 +157,15 @@ public static class PhysicalReportProjection
             // Do not guess units: OpenSTA time units depend on the liberty/SDC configuration.
             // Permit a single optional terminal LF/CRLF, not arbitrary blank
             // lines or log trailers that could disguise a truncated report.
-            var normalized = body.EndsWith("\r\n", StringComparison.Ordinal)
+            string normalized = body.EndsWith("\r\n", StringComparison.Ordinal)
                 ? body[..^2]
                 : body.EndsWith("\n", StringComparison.Ordinal) ? body[..^1] : body;
-            var lines = normalized.Split('\n');
+            string[] lines = normalized.Split('\n');
             Require(lines.Length == 2, "Unsupported OpenSTA timing report layout");
-            var values = new double[2];
-            for (var i = 0; i < 2; i++)
+            double[] values = new double[2];
+            for (int i = 0; i < 2; i++)
             {
-                var label = i == 0 ? "wns" : "tns";
+                string label = i == 0 ? "wns" : "tns";
                 Match match = Regex.Match(lines[i].TrimEnd('\r'),
                     @"\A" + label + @"[ \t]+(" + Number + @")\z",
                     RegexOptions.CultureInvariant);
@@ -180,8 +180,8 @@ public static class PhysicalReportProjection
         else if (identity.Tool == PhysicalTool.OpenRoad)
         {
             // Optional conservative extraction from report_design_area; other logs stay text only.
-            var foundAreaLine = false;
-            foreach (var line in body.Split('\n'))
+            bool foundAreaLine = false;
+            foreach (string line in body.Split('\n'))
             {
                 Match match = OpenRoadArea.Match(line.TrimEnd('\r'));
                 if (!match.Success) continue;
@@ -191,9 +191,9 @@ public static class PhysicalReportProjection
                 Require(!foundAreaLine, "Ambiguous repeated OpenROAD design area");
                 foundAreaLine = true;
                 if (double.TryParse(match.Groups["area"].Value, NumberStyles.Float,
-                        CultureInfo.InvariantCulture, out var area) &&
+                        CultureInfo.InvariantCulture, out double area) &&
                     double.TryParse(match.Groups["util"].Value, NumberStyles.Float,
-                        CultureInfo.InvariantCulture, out var util) &&
+                        CultureInfo.InvariantCulture, out double util) &&
                     double.IsFinite(area) && double.IsFinite(util) && util is >= 0 and <= 100)
                 {
                     Add("design-area", area, "um^2");

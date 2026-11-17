@@ -85,7 +85,7 @@ internal sealed class StudioWorkbench : Component
         (bool russian, Action<bool>? setRussian) = UseState(false);
         (Ux14History routeHistory, Action<Ux14History>? setRouteHistory) =
             UseState(Ux14History.Empty(0));
-        var (shellButtonRef, focusShellButton) = this.UseElementFocus();
+        (Microsoft.UI.Reactor.Input.ElementRef? shellButtonRef, Action? focusShellButton) = this.UseElementFocus();
         (StudioAppearance appearance, Action<StudioAppearance>? setAppearance) =
             UseState(StudioLaunchArguments.Appearance);
         (bool ux00Pilot, Action<bool>? setUx00Pilot) = UseState(true);
@@ -444,7 +444,7 @@ internal sealed class StudioWorkbench : Component
             setComparisonStatus("Validating second publication; current pair retained.");
             try
             {
-                var loaded = await new StudioWorkspaceLoader().OpenAsync(comparisonCandidate, ticket.Token);
+                StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(comparisonCandidate, ticket.Token);
                 if (!_comparisonLoads.IsCurrent(ticket)) return;
                 if (!loaded.Success || loaded.Value is null)
                 {
@@ -503,7 +503,7 @@ internal sealed class StudioWorkbench : Component
             if (pair is not { Primary: { } left, Comparison: { } right, Report: { } report }) return;
             try
             {
-                var data = new DataPackage();
+                DataPackage data = new DataPackage();
                 // A stale captured side is allowed only as an explicitly labeled
                 // historical summary; it is never silently represented as current.
                 data.SetText(report.ExportSummary(left, right,
@@ -640,7 +640,7 @@ internal sealed class StudioWorkbench : Component
         {
             if (!CurrentEpoch()) return;
             if (ux02Pilot) { BackForward(!backwards); return; }
-            var (next, destination) = routeHistory.Travel(
+            (Ux14History? next, string? destination) = routeHistory.Travel(
                 navigation.ActiveTab, navigation.SnapshotRevision, backwards);
             if (destination is null) return;
             setRouteHistory(next);
@@ -775,7 +775,7 @@ internal sealed class StudioWorkbench : Component
                     setToolPanel("template-preview");
                 });
             };
-            var wizard = ReactorApp.OpenWindow(new WindowSpec
+            ReactorWindow wizard = ReactorApp.OpenWindow(new WindowSpec
             {
                 Title = "CircuitWeave · Импорт исходников",
                 Width = 980,
@@ -859,13 +859,13 @@ internal sealed class StudioWorkbench : Component
         UseEffect(() =>
         {
             int active = 1;
-            var watchers = new List<StudioProjectWatcher>();
-            foreach (var captured in new[] { pair.Primary, pair.Comparison })
+            List<StudioProjectWatcher> watchers = new List<StudioProjectWatcher>();
+            foreach (StudioWorkspaceSession? captured in new[] { pair.Primary, pair.Comparison })
             {
                 if (captured is null) continue;
                 try
                 {
-                    var watcher = new StudioProjectWatcher(captured.ProjectPath);
+                    StudioProjectWatcher watcher = new StudioProjectWatcher(captured.ProjectPath);
                     void MarkStale(string message) =>
                         ReactorApp.UIDispatcher?.TryEnqueue(() =>
                         {
@@ -886,7 +886,7 @@ internal sealed class StudioWorkbench : Component
             return () =>
             {
                 Interlocked.Exchange(ref active, 0);
-                foreach (var watcher in watchers) watcher.Dispose();
+                foreach (StudioProjectWatcher watcher in watchers) watcher.Dispose();
             };
         }, pair.Revision);
 
@@ -1360,8 +1360,8 @@ internal sealed class StudioWorkbench : Component
             };
         }
 
-        var selectedNode = graph.Nodes.FirstOrDefault(n => n.Id == navigation.SelectedNodeId);
-        var moduleNode = selectedNode is null ? null :
+        StudioGraphNode? selectedNode = graph.Nodes.FirstOrDefault(n => n.Id == navigation.SelectedNodeId);
+        StudioGraphNode? moduleNode = selectedNode is null ? null :
             selectedNode.Kind == StudioGraphNodeKind.Module ? selectedNode :
             graph.Nodes.FirstOrDefault(n =>
                 n.Id == selectedNode.ModuleId && n.Kind == StudioGraphNodeKind.Module);

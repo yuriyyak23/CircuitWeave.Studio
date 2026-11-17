@@ -71,13 +71,13 @@ internal sealed class ToolCenterHostSession : IDisposable
         {
             RequireNoLinks(work, directoryExpected: true);
             host = ExternalToolHostSession.Create(profile, work);
-            var bindings = new List<ExternalCapabilityBinding>();
+            List<ExternalCapabilityBinding> bindings = new List<ExternalCapabilityBinding>();
             foreach (string toolId in ToolCenterProjection.HostVersionToolIds)
             {
                 if (ToolCenterProjection.HostCapability(toolId) is not { } route) continue;
                 string version = host.Registry.TryGet(route.ProviderId, out ApprovedToolProvider? provider)
                     ? provider.VersionPin : string.Empty;
-                var capability = new StudioExternalCapability(route.ProviderId, route.CapabilityId,
+                StudioExternalCapability capability = new StudioExternalCapability(route.ProviderId, route.CapabilityId,
                     version, "windows", Array.Empty<string>(), ["version"]);
                 bindings.Add(new ExternalCapabilityBinding(capability, "version"));
             }

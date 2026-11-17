@@ -75,7 +75,7 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
             RedirectStandardError = true
         };
         // ArgumentList performs OS-specific quoting; never build a shell command string.
-        foreach (var arg in launch.Arguments)
+        foreach (string arg in launch.Arguments)
             start.ArgumentList.Add(arg);
         start.Environment.Clear();
         foreach ((string? key, string? value) in launch.Environment)
@@ -158,7 +158,7 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
 
         public async Task DrainAsync(Stream stream, CancellationToken cancellationToken)
         {
-            var buffer = new byte[8192];
+            byte[] buffer = new byte[8192];
             while (true)
             {
                 int read = await stream.ReadAsync(buffer, cancellationToken);

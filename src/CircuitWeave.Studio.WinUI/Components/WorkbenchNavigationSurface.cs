@@ -16,7 +16,7 @@ internal static class WorkbenchPaletteCommands
     internal static (string Label, string Code)[] Search(
         IReadOnlyList<string> viewNames, string query)
     {
-        var commands = viewNames.Select(name => ("Open view: " + name, name)).Concat(new[]
+        IEnumerable<(string, string)> commands = viewNames.Select(name => ("Open view: " + name, name)).Concat(new[]
         {
             (ToolCenterLabel, ToolCenterCode),
             ("Back in navigation", "@back"), ("Forward in navigation", "@forward"),
@@ -84,15 +84,15 @@ internal sealed class WorkbenchNavigationSurface : Component<WorkbenchNavigation
     {
         bool paletteOpen = Props.PaletteOpen;
         Action<bool> setPaletteOpen = Props.SetPaletteOpen;
-        var (query, setQuery) = UseState("");
-        var (highlight, setHighlight) = UseState(0);
-        var (showArtifacts, setShowArtifacts) = UseState(false);
-        var d = Props.Documents;
-        var current = d.Active;
+        (string? query, Action<string>? setQuery) = UseState("");
+        (int highlight, Action<int>? setHighlight) = UseState(0);
+        (bool showArtifacts, Action<bool>? setShowArtifacts) = UseState(false);
+        WorkbenchDocuments d = Props.Documents;
+        WorkbenchDocumentKey current = d.Active;
         string V(string name) => Ux14ShellText.Panel(name, Props.Russian);
         string L(string en, string ru) => Ux14ShellText.Label(en, ru, Props.Russian);
-        var names = WorkbenchNavigation.AvailablePanels;
-        var commands = WorkbenchPaletteCommands.Search(names, query);
+        IReadOnlyList<string> names = WorkbenchNavigation.AvailablePanels;
+        (string Label, string Code)[] commands = WorkbenchPaletteCommands.Search(names, query);
         int safeHighlight = commands.Length == 0 ? 0 : Math.Clamp(highlight, 0, commands.Length - 1);
 
         void Execute(string code)
@@ -177,7 +177,7 @@ internal sealed class WorkbenchNavigationSurface : Component<WorkbenchNavigation
             }
         }
 
-        var tabItems = d.Tabs.Select(tab => Tab(
+        TabViewItemData[] tabItems = d.Tabs.Select(tab => Tab(
             (tab.Pinned ? L("Pinned · ", "Закреплено · ") : "") + V(tab.Key.ViewKind) +
             (tab.Key.ArtifactId is null ? "" : " · " + tab.Key.ArtifactId),
             tab.Key == current
@@ -232,7 +232,7 @@ internal sealed class WorkbenchNavigationSurface : Component<WorkbenchNavigation
         }).VAlign(Microsoft.UI.Xaml.VerticalAlignment.Stretch)
             .AutomationName("Published document tabs");
 
-        var trail = new[]
+        BreadcrumbBarItemData[] trail = new[]
         {
             Breadcrumb(L("Project: ", "Проект: ") + Props.ProjectTitle, "project"),
             Breadcrumb(L("Module: ", "Модуль: ") + (Props.ModuleLabel ?? "Unmapped"), "module"),
@@ -315,14 +315,14 @@ internal sealed class WorkbenchNavigationSurface : Component<WorkbenchNavigation
                         .WithKey(key.UiKey))
             ).Padding(8)).Background(Theme.CardBackground) : Empty();
 
-        var inner = Grid(
+        GridElement inner = Grid(
             columns: [GridSize.Star()],
             rows: [GridSize.Px(88), GridSize.Auto, GridSize.Star()],
             VStack(4, breadcrumb, ScrollView(actions)).Grid(row: 0, column: 0),
             VStack(4, palette, artifacts, bookmarks, secondaryPicker).Grid(row: 1, column: 0),
             tabs.Grid(row: 2, column: 0));
 
-        var navItems = new[]
+        NavigationViewItemData[] navItems = new[]
         {
             NavItem(L("Structure", "Структура"), tag: "group-structure") with
             {

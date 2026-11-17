@@ -28,7 +28,7 @@ internal sealed record Ux13Projection(
         long revision, string tab, int partition, StudioGraphSnapshot graph,
         StudioWorkspaceSession workspace, CancellationToken cancellationToken)
     {
-        var rows = new List<Ux13Row>();
+        List<Ux13Row> rows = new List<Ux13Row>();
         int total = 0;
         string scope = "Imported snapshot · UI-only, UNQUALIFIED";
         bool producerTruncated = false;
@@ -109,7 +109,7 @@ internal sealed record Ux13Projection(
                     if (workspace.Signals is { } signals)
                     {
                         int i = 0;
-                        foreach (var signal in signals.Signals)
+                        foreach (StudioSignalDescription signal in signals.Signals)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             Add("signal:" + i++ + ":" + signal.VcdCode, signal.HierarchicalName,
@@ -139,7 +139,7 @@ internal sealed record Ux13Projection(
                 int i = 0;
                 foreach (StudioRetireTraceDocument trace in workspace.RetireTraces ?? [])
                 {
-                    foreach (var ev in trace.Events)
+                    foreach (StudioRetireEvent ev in trace.Events)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         Add("retire:" + i++, trace.SourceKind + " · #" + ev.Sequence,
@@ -179,7 +179,7 @@ internal sealed record Ux13Projection(
         string needle = (query ?? "").Trim();
         if (needle.Length > 128) needle = needle[..128];
         needle = needle.ToUpperInvariant();
-        var result = new List<Ux13Row>();
+        List<Ux13Row> result = new List<Ux13Row>();
         foreach (Ux13Row row in source.Rows)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -288,29 +288,29 @@ internal static class Ux13ProjectionSmoke
 {
     public static string Run()
     {
-        using var gate = new Ux13RevisionGate();
+        using Ux13RevisionGate gate = new Ux13RevisionGate();
         Ux13Ticket old = gate.Begin(4);
         Ux13Ticket newer = gate.Begin(5);
         if (gate.IsCurrent(old) || !gate.IsCurrent(newer))
             throw new InvalidOperationException("Stale revision gate failed.");
         foreach (int count in new[] { 10, 100, 884, 10_000 })
         {
-            var cases = Enumerable.Range(0, count)
+            Ux13Row[] cases = Enumerable.Range(0, count)
                 .Select(i => new Ux13Row("id:" + i, "Object " + i, "StructuralOnly", null))
                 .ToArray();
-            var probe = new Ux13Projection(5, "Architecture", 0, "Synthetic UI test only",
+            Ux13Projection probe = new Ux13Projection(5, "Architecture", 0, "Synthetic UI test only",
                 cases.Length, false, cases);
-            var hit = Ux13Projection.Filter(probe, "Object " + (count - 1) + " StructuralOnly",
+            IReadOnlyList<Ux13Row> hit = Ux13Projection.Filter(probe, "Object " + (count - 1) + " StructuralOnly",
                 false, CancellationToken.None);
             if (hit.Count != 1 || hit[0].Key != "id:" + (count - 1))
                 throw new InvalidOperationException("UI search failed at size " + count);
         }
-        var rows = Enumerable.Range(0, 10_000)
+        Ux13Row[] rows = Enumerable.Range(0, 10_000)
             .Select(i => new Ux13Row("id:" + i, "Object " + i, "StructuralOnly", null))
             .ToArray();
-        var index = new Ux13Projection(5, "Architecture", 0, "Synthetic UI test only",
+        Ux13Projection index = new Ux13Projection(5, "Architecture", 0, "Synthetic UI test only",
             rows.Length, false, rows);
-        var store = new Ux13ViewStateStore();
+        Ux13ViewStateStore store = new Ux13ViewStateStore();
         store.Read(5, "Architecture");
         store.Save(new(5, "Architecture", "Object", true, 0, 884, "id:884"));
         if (store.Read(5, "Architecture").FirstVisibleIndex != 884 ||

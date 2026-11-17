@@ -27,7 +27,7 @@ internal static class Ux14ExactDefinition
 
         // Match the single admitted, digest-checked published source-map.
         // No source-map digest means no exact keyboard jump.
-        var sourceMaps = accepted.Artifacts.Where(a => a.Artifact.Kind == StudioArtifactKind.SourceMap)
+        StudioArtifactInspection[] sourceMaps = accepted.Artifacts.Where(a => a.Artifact.Kind == StudioArtifactKind.SourceMap)
             .Take(2).ToArray();
         if (sourceMaps.Length != 1 || !sourceMaps[0].HasDeclaredDigest ||
             !string.Equals(sourceMaps[0].ActualSha256, projection.SourceMapSha256,
@@ -38,7 +38,7 @@ internal static class Ux14ExactDefinition
 
         // Exactly one admitted row; a declared source line is necessary for
         // "definition". A published display name alone is never a target.
-        var matching = projection.Rows.Where(r =>
+        TraceabilityRelationRow[] matching = projection.Rows.Where(r =>
                 r.Status == TraceabilityRelationStatus.ExactPublished &&
                 string.Equals(r.GraphNodeId, selectedNodeId, StringComparison.Ordinal) &&
                 r.Mapping?.Source.Line is > 0 &&

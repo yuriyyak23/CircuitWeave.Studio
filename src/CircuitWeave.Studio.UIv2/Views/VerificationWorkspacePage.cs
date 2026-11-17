@@ -22,17 +22,17 @@ internal sealed class VerificationWorkspacePage : Component<SessionPageProps>
 
     public override Element Render()
     {
-        var (method, setMethod) = UseState("All");
-        var (status, setStatus) = UseState("All");
-        var (query, setQuery) = UseState("");
-        var (sort, setSort) = UseState("Claim");
-        var (page, setPage) = UseState(0);
-        var (selected, setSelected) = UseState("");
-        var (mode, setMode) = UseState("Matrix");
-        var (loaded, setLoaded) = UseState<S07LoadedReport?>(null);
-        var (busy, setBusy) = UseState(false);
-        var (notice, setNotice) = UseState("");
-        var (baseline, setBaseline) = UseState<EvidenceMatrixSnapshot?>(null);
+        (string? method, Action<string>? setMethod) = UseState("All");
+        (string? status, Action<string>? setStatus) = UseState("All");
+        (string? query, Action<string>? setQuery) = UseState("");
+        (string? sort, Action<string>? setSort) = UseState("Claim");
+        (int page, Action<int>? setPage) = UseState(0);
+        (string? selected, Action<string>? setSelected) = UseState("");
+        (string? mode, Action<string>? setMode) = UseState("Matrix");
+        (S07LoadedReport? loaded, Action<S07LoadedReport?>? setLoaded) = UseState<S07LoadedReport?>(null);
+        (bool busy, Action<bool>? setBusy) = UseState(false);
+        (string? notice, Action<string>? setNotice) = UseState("");
+        (EvidenceMatrixSnapshot? baseline, Action<EvidenceMatrixSnapshot?>? setBaseline) = UseState<EvidenceMatrixSnapshot?>(null);
 
         StudioWorkspaceSession? session = Props.Session;
         long revision = Props.Revision;
@@ -94,7 +94,7 @@ internal sealed class VerificationWorkspacePage : Component<SessionPageProps>
         {
             if (!canRead || current?.Identity is not { } identity || session is null) return;
             _readOperation?.Cancel();
-            var stop = new CancellationTokenSource();
+            CancellationTokenSource stop = new CancellationTokenSource();
             _readOperation = stop;
             setBusy(true);
             setNotice("Reading selected bounded report; no tools are executed.");

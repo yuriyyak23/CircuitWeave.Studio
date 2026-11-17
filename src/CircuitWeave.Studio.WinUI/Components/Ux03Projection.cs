@@ -56,7 +56,7 @@ internal sealed class Ux03Projection
             workspace.SourceMap is { } sourceMap &&
             string.Equals(sourceMap.SnapshotId, workspace.Project.ProjectId, StringComparison.Ordinal))
         {
-            foreach (var group in sourceMap.Mappings.GroupBy(m => m.GraphNodeId, StringComparer.Ordinal))
+            foreach (IGrouping<string, StudioImportedSourceMapping> group in sourceMap.Mappings.GroupBy(m => m.GraphNodeId, StringComparer.Ordinal))
                 if (group.Count() == 1 && nodes.ContainsKey(group.Key) &&
                     !string.IsNullOrWhiteSpace(group.First().SourceIdentityDigest))
                     _canonicalOrigins.Add(group.Key, group.Single());
@@ -78,8 +78,8 @@ internal sealed class Ux03Projection
     internal IEnumerable<StudioGraphNode> Nodes => _nodes.Values;
     internal bool Contains(string? id) => id is not null && _nodes.ContainsKey(id);
     internal StudioGraphNode? Get(string? id) =>
-        id is not null && _nodes.TryGetValue(id, out var node) ? node : null;
-    internal int ChildCount(string id) => _children.TryGetValue(id, out var children) ? children.Length : 0;
+        id is not null && _nodes.TryGetValue(id, out StudioGraphNode? node) ? node : null;
+    internal int ChildCount(string id) => _children.TryGetValue(id, out StudioGraphNode[]? children) ? children.Length : 0;
     internal string? Parent(string id) => _parents.GetValueOrDefault(id);
     internal string? Top => Get(Graph.TopModuleId) is { Kind: StudioGraphNodeKind.Module }
         ? Graph.TopModuleId : null;
@@ -96,11 +96,11 @@ internal sealed class Ux03Projection
     private static Ux03Projection BuildCore(StudioGraphSnapshot graph, StudioWorkspaceSession? workspace)
     {
         ArgumentNullException.ThrowIfNull(graph);
-        var groups = graph.Nodes.GroupBy(n => n.Id, StringComparer.Ordinal).ToArray();
-        var nodes = groups.Where(g => g.Key is { Length: > 0 } && g.Count() == 1)
+        IGrouping<string, StudioGraphNode>[] groups = graph.Nodes.GroupBy(n => n.Id, StringComparer.Ordinal).ToArray();
+        Dictionary<string, StudioGraphNode> nodes = groups.Where(g => g.Key is { Length: > 0 } && g.Count() == 1)
             .ToDictionary(g => g.Key, g => g.Single(), StringComparer.Ordinal);
-        var parent = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var node in nodes.Values)
+        Dictionary<string, string> parent = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (StudioGraphNode? node in nodes.Values)
         {
             // A declared ModuleId points to a unique, actually present module; no heuristic links.
             if (node.ModuleId is not { Length: > 0 } candidate) continue;
@@ -110,16 +110,16 @@ internal sealed class Ux03Projection
             string canonical = candidate.StartsWith("module:", StringComparison.Ordinal)
                 ? candidate : "module:" + candidate;
             string resolved = nodes.ContainsKey(candidate) ? candidate : canonical;
-            if (resolved != node.Id && nodes.TryGetValue(resolved, out var container) &&
+            if (resolved != node.Id && nodes.TryGetValue(resolved, out StudioGraphNode? container) &&
                 container.Kind == StudioGraphNodeKind.Module)
                 parent.Add(node.Id, resolved);
         }
         // Corrupt parent cycles have no canonical ancestry. Break their links, not invent a root.
-        foreach (var id in parent.Keys.ToArray())
+        foreach (string? id in parent.Keys.ToArray())
         {
-            var visited = new HashSet<string>(StringComparer.Ordinal) { id };
-            var current = id;
-            while (parent.TryGetValue(current, out var next))
+            HashSet<string> visited = new HashSet<string>(StringComparer.Ordinal) { id };
+            string current = id;
+            while (parent.TryGetValue(current, out string? next))
             {
                 if (!visited.Add(next))
                 {
@@ -129,12 +129,12 @@ internal sealed class Ux03Projection
                 current = next;
             }
         }
-        var children = parent.GroupBy(p => p.Value, StringComparer.Ordinal).ToDictionary(
+        Dictionary<string, StudioGraphNode[]> children = parent.GroupBy(p => p.Value, StringComparer.Ordinal).ToDictionary(
             g => g.Key,
             g => g.Select(p => nodes[p.Key]).OrderBy(n => n.DisplayName, StringComparer.Ordinal)
                 .ThenBy(n => n.Id, StringComparer.Ordinal).ToArray(),
             StringComparer.Ordinal);
-        var roots = nodes.Values.Where(n => !parent.ContainsKey(n.Id))
+        StudioGraphNode[] roots = nodes.Values.Where(n => !parent.ContainsKey(n.Id))
             .OrderBy(n => n.Id == graph.TopModuleId ? 0 : 1)
             .ThenBy(n => n.DisplayName, StringComparer.Ordinal)
             .ThenBy(n => n.Id, StringComparer.Ordinal).ToArray();
@@ -153,14 +153,14 @@ internal sealed class Ux03Projection
         bool TextMatch(StudioGraphNode n) => string.IsNullOrWhiteSpace(search) ||
             n.Id.Contains(search, StringComparison.OrdinalIgnoreCase) ||
             n.DisplayName.Contains(search, StringComparison.OrdinalIgnoreCase);
-        var rows = new List<Ux03Row>(Math.Min(maxRows, 256));
+        List<Ux03Row> rows = new List<Ux03Row>(Math.Min(maxRows, 256));
         if (!string.IsNullOrWhiteSpace(search) || kind is not (null or "All"))
         {
             // Reveal exact ID first; a substring query must not hide it behind the 4096 cap.
-            if (search is { Length: > 0 } && _nodes.TryGetValue(search, out var exact) && TypeMatch(exact))
+            if (search is { Length: > 0 } && _nodes.TryGetValue(search, out StudioGraphNode? exact) && TypeMatch(exact))
                 rows.Add(new(exact, 0, ChildCount(exact.Id), true));
             // Search is an explicit result view, not a guessed new tree topology.
-            foreach (var n in _ordered)
+            foreach (StudioGraphNode n in _ordered)
             {
                 if (n.Id != search && TypeMatch(n) && TextMatch(n))
                     rows.Add(new(n, 0, ChildCount(n.Id), true));
@@ -169,26 +169,26 @@ internal sealed class Ux03Projection
             return rows;
         }
 
-        var stack = new Stack<(StudioGraphNode Node, int Depth)>();
-        for (var i = _roots.Length - 1; i >= 0; i--) stack.Push((_roots[i], 0));
-        var visited = new HashSet<string>(StringComparer.Ordinal);
+        Stack<(StudioGraphNode Node, int Depth)> stack = new Stack<(StudioGraphNode Node, int Depth)>();
+        for (int i = _roots.Length - 1; i >= 0; i--) stack.Push((_roots[i], 0));
+        HashSet<string> visited = new HashSet<string>(StringComparer.Ordinal);
         while (stack.Count > 0 && rows.Count < maxRows)
         {
-            var (node, depth) = stack.Pop();
+            (StudioGraphNode? node, int depth) = stack.Pop();
             if (!visited.Add(node.Id)) continue;
-            var count = ChildCount(node.Id);
+            int count = ChildCount(node.Id);
             rows.Add(new(node, depth, count, false));
-            if (expanded.Contains(node.Id) && depth < 32 && _children.TryGetValue(node.Id, out var children))
-                for (var i = children.Length - 1; i >= 0; i--) stack.Push((children[i], depth + 1));
+            if (expanded.Contains(node.Id) && depth < 32 && _children.TryGetValue(node.Id, out StudioGraphNode[]? children))
+                for (int i = children.Length - 1; i >= 0; i--) stack.Push((children[i], depth + 1));
         }
         return rows;
     }
 
     internal IReadOnlyList<string> Ancestors(string id)
     {
-        var result = new List<string>();
-        var visited = new HashSet<string>(StringComparer.Ordinal) { id };
-        while (_parents.TryGetValue(id, out var parent) && visited.Add(parent))
+        List<string> result = new List<string>();
+        HashSet<string> visited = new HashSet<string>(StringComparer.Ordinal) { id };
+        while (_parents.TryGetValue(id, out string? parent) && visited.Add(parent))
         {
             result.Add(parent);
             id = parent;
@@ -198,7 +198,7 @@ internal sealed class Ux03Projection
     }
 
     internal IReadOnlyList<StudioGraphEdge> StructuralEdges(string id) =>
-        _structuralEdges.TryGetValue(id, out var edges) ? edges : Array.Empty<StudioGraphEdge>();
+        _structuralEdges.TryGetValue(id, out StudioGraphEdge[]? edges) ? edges : Array.Empty<StudioGraphEdge>();
 
     /// <summary>
     /// A canonical-source association is allowed only for the very same accepted loader
@@ -238,8 +238,8 @@ internal sealed class Ux03Projection
         // A capped UI-derived JSON document, *not* a copy of published JSON bytes.
         // Represent each entry independently: shortening two long source keys must
         // never silently merge distinct imported values into one dictionary key.
-        var properties = node.Properties;
-        var fields = (properties ?? new Dictionary<string, string>())
+        IReadOnlyDictionary<string, string>? properties = node.Properties;
+        List<Ux03JsonProperty> fields = (properties ?? new Dictionary<string, string>())
             .Take(16)
             .Select(p => new Ux03JsonProperty(
                 WorkbenchPreview.Text(p.Key, 96), WorkbenchPreview.Text(p.Value, 256)))

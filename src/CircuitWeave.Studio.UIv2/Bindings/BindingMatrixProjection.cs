@@ -187,8 +187,8 @@ public static class BindingMatrixProjection
         string? sort, int page, string? provider = null, bool descending = false)
     {
         ArgumentNullException.ThrowIfNull(rows);
-        var filtered = Matches(rows, query, status, provider);
-        var ordered = sort switch
+        IEnumerable<BindingMatrixRow> filtered = Matches(rows, query, status, provider);
+        IOrderedEnumerable<BindingMatrixRow> ordered = sort switch
         {
             "Provider" => descending
                 ? filtered.OrderByDescending(r => r.ProviderId, StringComparer.Ordinal)

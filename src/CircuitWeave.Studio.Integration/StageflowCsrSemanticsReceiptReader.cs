@@ -93,7 +93,7 @@ public sealed class StageflowCsrSemanticsReceiptReader
         JsonElement files = index.GetProperty("files");
         if (files.ValueKind != JsonValueKind.Array || files.GetArrayLength() != 7)
             throw new InvalidDataException("StageFlow CSR capture index must contain exactly seven file entries.");
-        var indexedSources = new Dictionary<string, (string AbsolutePath, string Sha, int Length)>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, (string AbsolutePath, string Sha, int Length)> indexedSources = new Dictionary<string, (string AbsolutePath, string Sha, int Length)>(StringComparer.OrdinalIgnoreCase);
         foreach (JsonElement file in files.EnumerateArray())
         {
             Exact(file, "path", "relativePath", "sha256", "length");
@@ -138,7 +138,7 @@ public sealed class StageflowCsrSemanticsReceiptReader
         JsonElement captured = inventory.GetProperty("capturedSourceFiles");
         if (captured.ValueKind != JsonValueKind.Array || captured.GetArrayLength() != indexedSources.Count)
             throw new InvalidDataException("StageFlow CSR inventory source-file list does not match its capture index.");
-        var seenInventoryPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seenInventoryPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int matchedInventorySources = 0;
         foreach (JsonElement file in captured.EnumerateArray())
         {

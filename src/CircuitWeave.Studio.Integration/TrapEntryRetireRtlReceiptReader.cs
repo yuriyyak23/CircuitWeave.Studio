@@ -128,8 +128,8 @@ public sealed class TrapEntryRetireRtlReceiptReader
 
     private static void Exact(JsonElement obj, params string[] names)
     {
-        var expected = new HashSet<string>(names, StringComparer.Ordinal);
-        var actual = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> expected = new HashSet<string>(names, StringComparer.Ordinal);
+        HashSet<string> actual = new HashSet<string>(StringComparer.Ordinal);
         foreach (JsonProperty property in obj.EnumerateObject())
             if (!expected.Contains(property.Name) || !actual.Add(property.Name))
                 throw new InvalidDataException("Unknown or duplicate trap-entry receipt field.");

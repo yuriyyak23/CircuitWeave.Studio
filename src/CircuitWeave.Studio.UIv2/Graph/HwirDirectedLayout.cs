@@ -26,10 +26,10 @@ internal static class HwirDirectedLayout
         token.ThrowIfCancellationRequested();
         if (slice.Nodes.Count == 0) return slice;
         // Only the already bounded slice participates. Stable IDs, not display names.
-        var structural = slice.Nodes.Where(n => n.Node.Kind is
+        HwirGraphProjection.PlacedNode[] structural = slice.Nodes.Where(n => n.Node.Kind is
             StudioGraphNodeKind.Module or StudioGraphNodeKind.Instance)
             .OrderBy(n => n.Node.Id, StringComparer.Ordinal).ToArray();
-        var signal = slice.Nodes.Where(n => n.Node.Kind is not
+        HwirGraphProjection.PlacedNode[] signal = slice.Nodes.Where(n => n.Node.Kind is not
             (StudioGraphNodeKind.Module or StudioGraphNodeKind.Instance))
             .OrderBy(n => n.Node.Id, StringComparer.Ordinal).ToArray();
         Dictionary<string, int> columns = signal.ToDictionary(
@@ -38,13 +38,13 @@ internal static class HwirDirectedLayout
             StringComparer.Ordinal);
         // Repeated bounded relaxation is deterministic even with cycles.
         // Structural Instantiates edges are not signal-flow dependencies.
-        var flow = slice.Edges.Where(e => e.Edge.Kind != StudioGraphEdgeKind.Instantiates)
+        HwirGraphProjection.PlacedEdge[] flow = slice.Edges.Where(e => e.Edge.Kind != StudioGraphEdgeKind.Instantiates)
             .OrderBy(e => e.Edge.Id, StringComparer.Ordinal).ToArray();
         for (int pass = 0; pass < MaxColumn; pass++)
         {
             token.ThrowIfCancellationRequested();
             bool changed = false;
-            foreach (var edge in flow)
+            foreach (HwirGraphProjection.PlacedEdge? edge in flow)
             {
                 token.ThrowIfCancellationRequested();
                 if (!columns.TryGetValue(edge.Edge.FromId, out int from) ||
@@ -59,11 +59,11 @@ internal static class HwirDirectedLayout
         }
         int nonOutputMax = signal.Where(n => n.Node.Kind != StudioGraphNodeKind.OutputPort)
             .Select(n => columns[n.Node.Id]).DefaultIfEmpty(0).Max();
-        foreach (var output in signal.Where(n => n.Node.Kind == StudioGraphNodeKind.OutputPort))
+        foreach (HwirGraphProjection.PlacedNode? output in signal.Where(n => n.Node.Kind == StudioGraphNodeKind.OutputPort))
             columns[output.Node.Id] = Math.Max(columns[output.Node.Id],
                 Math.Min(MaxColumn, nonOutputMax + 1));
 
-        var buckets = signal.GroupBy(n => columns[n.Node.Id]).OrderBy(g => g.Key).ToArray();
+        IGrouping<int, HwirGraphProjection.PlacedNode>[] buckets = signal.GroupBy(n => columns[n.Node.Id]).OrderBy(g => g.Key).ToArray();
         int largest = buckets.Select(g => g.Count()).DefaultIfEmpty(1).Max();
         double signalTop = structural.Length == 0 ? 36 :
             36 + Math.Ceiling(structural.Length / 8.0) * RowPitch + 35;
@@ -73,7 +73,7 @@ internal static class HwirDirectedLayout
         for (int i = 0; i < structural.Length; i++)
         {
             token.ThrowIfCancellationRequested();
-            var original = structural[i];
+            HwirGraphProjection.PlacedNode original = structural[i];
             byId.Add(original.Node.Id, original with
             {
                 X = 36 + (i % 8) * ColumnPitch,
@@ -81,14 +81,14 @@ internal static class HwirDirectedLayout
             });
         }
 
-        foreach (var layer in buckets)
+        foreach (IGrouping<int, HwirGraphProjection.PlacedNode>? layer in buckets)
         {
             token.ThrowIfCancellationRequested();
             // Place siblings near their already placed actual drivers. There are
             // no hypothetical edges and every tie is resolved by exact node ID.
-            var ordered = layer.OrderBy(n =>
+            HwirGraphProjection.PlacedNode[] ordered = layer.OrderBy(n =>
             {
-                var drivers = flow.Where(e => e.Edge.ToId == n.Node.Id &&
+                double[] drivers = flow.Where(e => e.Edge.ToId == n.Node.Id &&
                     byId.ContainsKey(e.Edge.FromId))
                     .Select(e => byId[e.Edge.FromId].Y).ToArray();
                 return drivers.Length == 0 ? double.MaxValue : drivers.Average();
@@ -96,7 +96,7 @@ internal static class HwirDirectedLayout
             double padding = (largest - ordered.Length) * RowPitch / 2;
             for (int row = 0; row < ordered.Length; row++)
             {
-                var original = ordered[row];
+                HwirGraphProjection.PlacedNode original = ordered[row];
                 byId.Add(original.Node.Id, original with
                 {
                     X = 36 + layer.Key * ColumnPitch,
@@ -106,8 +106,8 @@ internal static class HwirDirectedLayout
         }
         // Preserve original published identities, directions, kind, truncation
         // flags and ordering. Only coordinates change.
-        var placed = slice.Nodes.Select(n => byId[n.Node.Id]).ToArray();
-        var edges = slice.Edges.Select(e => new HwirGraphProjection.PlacedEdge(
+        HwirGraphProjection.PlacedNode[] placed = slice.Nodes.Select(n => byId[n.Node.Id]).ToArray();
+        HwirGraphProjection.PlacedEdge[] edges = slice.Edges.Select(e => new HwirGraphProjection.PlacedEdge(
             e.Edge, byId[e.Edge.FromId], byId[e.Edge.ToId])).ToArray();
         return new(placed, edges, slice.MatchedNodes, slice.MatchedEdges,
             slice.Truncated, slice.FocusTruncated);
@@ -119,8 +119,8 @@ internal static class HwirDirectedLayout
     /// </summary>
     internal static IReadOnlyList<Point> Route(HwirGraphProjection.PlacedEdge edge)
     {
-        var a = edge.From;
-        var b = edge.To;
+        HwirGraphProjection.PlacedNode a = edge.From;
+        HwirGraphProjection.PlacedNode b = edge.To;
         if (a.Node.Id == b.Node.Id)
         {
             double right = a.X + NodeWidth;

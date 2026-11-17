@@ -163,7 +163,7 @@ internal sealed class PinnedExternalToolProcessRunner : IToolProcessRunner
         string stage = Directory.CreateTempSubdirectory("cw-yosys-").FullName;
         try
         {
-            var manifest = new AppContainerInputTreeManifest(
+            AppContainerInputTreeManifest manifest = new AppContainerInputTreeManifest(
                 new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), [""]);
             ToolLaunchSpec confinedLaunch = new ToolLaunchSpec(executable, stage,
                 [WindowsYosysAppContainerRunner.IdentityArgument(installation), "-V"],

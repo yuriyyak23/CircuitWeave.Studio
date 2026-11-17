@@ -3,6 +3,7 @@ using CircuitWeave.Studio.WinUI.Components.ImportWizard;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml;
+using Windows.Storage;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
 using static Microsoft.UI.Reactor.Factories;
@@ -22,7 +23,7 @@ internal sealed class ImportWizardWindow : Component
     {
         // The picker HWND belongs to THIS Reactor window. The static OwnerWindow
         // field is retained solely for the pre-UX12 legacy fallback.
-        var wizardHost = UseWindow();
+        ReactorWindow? wizardHost = UseWindow();
         (int step, Action<int>? setStep) = UseState(0);
         (string? path, Action<string>? setPath) = UseState("");
         (string? destination, Action<string>? setDestination) = UseState<string?>(null);
@@ -52,11 +53,11 @@ internal sealed class ImportWizardWindow : Component
             setBusy(true);
             try
             {
-                var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+                FolderPicker picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
                 picker.FileTypeFilter.Add("*");
                 Window owner = wizardHost?.NativeWindow ?? throw new InvalidOperationException("Окно мастера импорта недоступно.");
                 InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
-                var selected = await picker.PickSingleFolderAsync();
+                StorageFolder? selected = await picker.PickSingleFolderAsync();
                 if (selected is null)
                 { setStatus("Выбор папки отменён. Текущее назначение не изменено."); return; }
                 if (!ImportWizardWorkflow.TryValidateDestination(selected.Path, out string chosenDirectory, out string reason))
@@ -83,11 +84,11 @@ internal sealed class ImportWizardWindow : Component
             if (_pickerOpen || _operationRunning) return;
             if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) { setStatus("Папка не найдена или не выбрана."); return; }
             _operationRunning = true;
-            _operation?.Cancel(); _operation?.Dispose(); _operation = new(); var token = _operation.Token;
+            _operation?.Cancel(); _operation?.Dispose(); _operation = new(); CancellationToken token = _operation.Token;
             setBusy(true); setProgress(0); setStatus("Поиск .cs-файлов…");
             try
             {
-                var found = await Task.Run(() => SourceAnalyzer.FindFiles(path, token), token);
+                IReadOnlyList<string> found = await Task.Run(() => SourceAnalyzer.FindFiles(path, token), token);
                 setFiles(ImportWizardWorkflow.MergeScannedFiles(files, found));
                 setApproved(false);
                 setPlan(Array.Empty<ImportPlannedArtifact>());
@@ -107,14 +108,14 @@ internal sealed class ImportWizardWindow : Component
             setBusy(true);
             try
             {
-                var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary, ViewMode = PickerViewMode.List };
+                FileOpenPicker picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary, ViewMode = PickerViewMode.List };
                 picker.FileTypeFilter.Add(".cs");
                 Window owner = wizardHost?.NativeWindow ?? throw new InvalidOperationException("Окно мастера импорта недоступно.");
                 InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
-                var selected = await picker.PickMultipleFilesAsync();
+                IReadOnlyList<StorageFile>? selected = await picker.PickMultipleFilesAsync();
                 if (selected is null || selected.Count == 0)
                 { setStatus("Выбор файлов отменён. Текущий список не изменён."); return; }
-                var merged = files.Concat(selected.Select(x => new SourceFile(x.Path, true)))
+                SourceFile[] merged = files.Concat(selected.Select(x => new SourceFile(x.Path, true)))
                     .GroupBy(x => x.Path, StringComparer.OrdinalIgnoreCase).Select(g => g.Last()).ToArray();
                 setFiles(merged);
                 setApproved(false);
@@ -131,17 +132,17 @@ internal sealed class ImportWizardWindow : Component
             string[] selected = files.Where(f => f.Selected).Select(f => f.Path).ToArray();
             if (selected.Length == 0) { setStatus("Отметьте хотя бы один файл."); return; }
             _operationRunning = true;
-            _operation?.Cancel(); _operation?.Dispose(); _operation = new(); var token = _operation.Token;
+            _operation?.Cancel(); _operation?.Dispose(); _operation = new(); CancellationToken token = _operation.Token;
             setBusy(true); setProgress(0); setStatus("Разбор синтаксических деревьев C#…");
-            var reporter = new Progress<int>(setProgress);
+            Progress<int> reporter = new Progress<int>(setProgress);
             try
             {
-                var analyzed = await SourceAnalyzer.AnalyzeAsync(selected, token, reporter);
+                (IReadOnlyList<SourceFile> Files, IReadOnlyList<SourceType> Types) analyzed = await SourceAnalyzer.AnalyzeAsync(selected, token, reporter);
                 setFiles(files.Where(f => !f.Selected).Concat(analyzed.Files).ToArray());
                 setAnalyzedSelection(selected);
                 setApproved(false);
                 setPlan(Array.Empty<ImportPlannedArtifact>());
-                var priorTypes = types.GroupBy(ImportWizardWorkflow.SourceKey, StringComparer.Ordinal)
+                Dictionary<string, bool> priorTypes = types.GroupBy(ImportWizardWorkflow.SourceKey, StringComparer.Ordinal)
                     .ToDictionary(g => g.Key, g => g.First().Selected, StringComparer.Ordinal);
                 setTypes(analyzed.Types.Select(t => priorTypes.TryGetValue(ImportWizardWorkflow.SourceKey(t), out bool wasSelected)
                     ? t with { Selected = wasSelected } : t).ToArray());
@@ -175,7 +176,7 @@ internal sealed class ImportWizardWindow : Component
             _operationRunning = true;
             _operation?.Cancel(); _operation?.Dispose(); _operation = new CancellationTokenSource();
             CancellationToken token = _operation.Token;
-            var completed = new List<ImportWriteResult>();
+            List<ImportWriteResult> completed = new List<ImportWriteResult>();
             IProgress<int> reporter = new Progress<int>(setProgress);
             setBusy(true); setProgress(0); setStatus("Проверка исходного C# непосредственно перед созданием файлов…");
             bool commitStarted = false;
@@ -199,8 +200,8 @@ internal sealed class ImportWizardWindow : Component
                     {
                         token.ThrowIfCancellationRequested();
                         // Keep the original CreateNew + Move(overwrite:false) behavior.
-                        var written = new List<string>();
-                        var failures = new List<string>();
+                        List<string> written = new List<string>();
+                        List<string> failures = new List<string>();
                         await ImportArtifactWriter.WriteNewFileAsync(artifact.Path,
                             ImportWizardWorkflow.ContentFor(artifact, files, chosen),
                             token, written, failures);
@@ -283,7 +284,7 @@ internal sealed class ImportWizardWindow : Component
                 else
                 {
                     SourceType[] chosen = types.Where(t => t.Selected).ToArray();
-                    var newPlan = await Task.Run(() =>
+                    IReadOnlyList<ImportPlannedArtifact> newPlan = await Task.Run(() =>
                     {
                         token.ThrowIfCancellationRequested();
                         IReadOnlyList<ImportPlannedArtifact> prepared = ImportWizardWorkflow.Plan(output, chosen);
@@ -308,7 +309,7 @@ internal sealed class ImportWizardWindow : Component
             try
             {
                 string folder = Path.GetDirectoryName(written)!;
-                var storage = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(folder);
+                StorageFolder storage = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(folder);
                 bool opened = await Windows.System.Launcher.LaunchFolderAsync(storage);
                 if (!opened) setStatus("Windows не смогла открыть папку. Файлы остаются на диске: " + folder);
             }
@@ -316,7 +317,7 @@ internal sealed class ImportWizardWindow : Component
                 or System.Runtime.InteropServices.COMException or System.Security.SecurityException)
             { setStatus("Не удалось показать папку: " + ex.Message); }
         }
-        var filteredFiles = files.Where(f => f.Path.Contains(query, StringComparison.OrdinalIgnoreCase)
+        SourceFile[] filteredFiles = files.Where(f => f.Path.Contains(query, StringComparison.OrdinalIgnoreCase)
             && (!failedOnly || f.Error is not null)).ToArray();
         SourceType[] selectedTypes = types.Where(t => t.Selected).ToArray();
         SourceType? inspected = types.FirstOrDefault(t => ImportWizardWorkflow.SourceKey(t) == previewType);
@@ -389,8 +390,8 @@ internal static class ImportArtifactWriter
         string temporary = Path.Combine(directory, "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
-            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            await using (var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(false)))
+            await using (FileStream stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            await using (StreamWriter writer = new StreamWriter(stream, new System.Text.UTF8Encoding(false)))
             { await writer.WriteAsync(content.AsMemory(), token); await writer.FlushAsync(token); }
             token.ThrowIfCancellationRequested();
             File.Move(temporary, target, overwrite: false);
@@ -494,11 +495,11 @@ internal static class WizardTypesStep
         Action<string?>? selectPreview, Action next, Action back)
     {
         SourceType[] visible = types.Where(t => !warningsOnly || t.Warnings.Count > 0).ToArray();
-        var issues = types.SelectMany(t => t.Warnings.Select((w, i) =>
+        (string Key, string Message)[] issues = types.SelectMany(t => t.Warnings.Select((w, i) =>
             (Key: ImportWizardWorkflow.SourceKey(t) + "|" + i, Message: t.Name + " · " + w))).ToArray();
-        var kinds = types.GroupBy(t => t.Kind).OrderBy(x => x.Key, StringComparer.Ordinal)
+        string[] kinds = types.GroupBy(t => t.Kind).OrderBy(x => x.Key, StringComparer.Ordinal)
             .Select(x => x.Key + ": " + x.Count()).ToArray();
-        var categories = ImportWizardWorkflow.WarningSummary(types);
+        IReadOnlyList<(string Kind, int Count)> categories = ImportWizardWorkflow.WarningSummary(types);
         return VStack(7,
             TextBlock("2 · Типы и source warnings").Bold().FontSize(23),
             TextBlock("Обнаруженные типы: " + types.Count + " · " + (kinds.Length == 0 ? "пусто" : string.Join("; ", kinds))

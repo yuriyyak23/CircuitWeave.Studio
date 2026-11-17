@@ -105,7 +105,7 @@ internal sealed class WindowsGtkWaveJobProcess : IDisposable
             IntPtr env = Marshal.StringToHGlobalUni(block);
             try
             {
-                var info = new Native.ProcessInformation();
+                Native.ProcessInformation info = new Native.ProcessInformation();
                 if (!Native.CreateProcess(executable, new StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero,
                         true, 0x00080000 | 0x00000004 | 0x00000400, env, workingDirectory,
                         ref startup, out info))

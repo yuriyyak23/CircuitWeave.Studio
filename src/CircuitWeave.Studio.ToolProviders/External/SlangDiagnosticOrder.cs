@@ -7,10 +7,10 @@ public sealed class SlangDiagnosticOrder
 
     public bool TryAccept(long sequence)
     {
-        var observed = Volatile.Read(ref last);
+        long observed = Volatile.Read(ref last);
         while (sequence > observed)
         {
-            var previous = Interlocked.CompareExchange(ref last, sequence, observed);
+            long previous = Interlocked.CompareExchange(ref last, sequence, observed);
             if (previous == observed) return true;
             observed = previous;
         }

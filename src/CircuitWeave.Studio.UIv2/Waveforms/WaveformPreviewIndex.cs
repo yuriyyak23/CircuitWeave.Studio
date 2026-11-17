@@ -73,7 +73,7 @@ public sealed class WaveformPreviewIndex
     }
 
     public StudioSignalDescription? FindSignal(string name) =>
-        _byName.TryGetValue(name, out var signal) ? signal : null;
+        _byName.TryGetValue(name, out StudioSignalDescription? signal) ? signal : null;
 
     public StudioVcdTimeline Source { get; }
     public ulong PreviewEnd { get; }
@@ -84,12 +84,12 @@ public sealed class WaveformPreviewIndex
         ArgumentNullException.ThrowIfNull(source);
         if (source.Transitions.Count > VcdTimelineReader.MaxPreviewTransitions)
             throw new InvalidDataException("Published preview exceeds reader bound.");
-        var widths = new Dictionary<string, int>(StringComparer.Ordinal);
-        var byName = new Dictionary<string, StudioSignalDescription>(StringComparer.Ordinal);
+        Dictionary<string, int> widths = new Dictionary<string, int>(StringComparer.Ordinal);
+        Dictionary<string, StudioSignalDescription> byName = new Dictionary<string, StudioSignalDescription>(StringComparer.Ordinal);
         foreach (StudioSignalDescription declaration in source.Catalog.Signals)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (widths.TryGetValue(declaration.VcdCode, out var existing) &&
+            if (widths.TryGetValue(declaration.VcdCode, out int existing) &&
                 existing != declaration.Width)
                 throw new InvalidDataException("Conflicting width for aliased VCD code.");
             widths[declaration.VcdCode] = declaration.Width;
@@ -97,7 +97,7 @@ public sealed class WaveformPreviewIndex
                 throw new InvalidDataException("Duplicate exact VCD signal identity.");
         }
 
-        var grouped = new Dictionary<string, List<StudioVcdTransition>>(StringComparer.Ordinal);
+        Dictionary<string, List<StudioVcdTransition>> grouped = new Dictionary<string, List<StudioVcdTransition>>(StringComparer.Ordinal);
         ulong previous = 0;
         bool hasPrevious = false;
         foreach (StudioVcdTransition change in source.Transitions)
@@ -111,7 +111,7 @@ public sealed class WaveformPreviewIndex
                 throw new InvalidDataException("VCD preview transition disagrees with admitted catalog.");
             previous = change.Timestamp;
             hasPrevious = true;
-            if (!grouped.TryGetValue(change.VcdCode, out var list))
+            if (!grouped.TryGetValue(change.VcdCode, out List<StudioVcdTransition>? list))
                 grouped.Add(change.VcdCode, list = new List<StudioVcdTransition>());
             list.Add(change);
         }
@@ -124,7 +124,7 @@ public sealed class WaveformPreviewIndex
     }
 
     private StudioVcdTransition[] Get(string code) =>
-        _byCode.TryGetValue(code, out var rows) ? rows : [];
+        _byCode.TryGetValue(code, out StudioVcdTransition[]? rows) ? rows : [];
 
     private static int Lower(StudioVcdTransition[] data, ulong timestamp)
     {
@@ -175,8 +175,8 @@ public sealed class WaveformPreviewIndex
         if (count > MaxVisibleTransitionsPerRow)
             return new(signal, [], [], true, count, before);
 
-        var spans = new List<WaveformSegment>(count + 1);
-        var changes = new List<StudioVcdTransition>(count);
+        List<WaveformSegment> spans = new List<WaveformSegment>(count + 1);
+        List<StudioVcdTransition> changes = new List<StudioVcdTransition>(count);
         ulong from = window.Start;
         string? value = before;
         for (int i = first; i < beyond; i++)

@@ -89,8 +89,8 @@ public sealed class WellenIpcQueryBackend : IExternalWaveformQueryBackend, IDisp
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_broken)
                 throw new InvalidOperationException("The IPC session was invalidated; replace the approved child.");
-            var requestId = Guid.NewGuid().ToString("N");
-            var payload = JsonSerializer.SerializeToUtf8Bytes(new
+            string requestId = Guid.NewGuid().ToString("N");
+            byte[] payload = JsonSerializer.SerializeToUtf8Bytes(new
             {
                 protocol_version = ProtocolVersion,
                 request_id = requestId,
@@ -105,17 +105,17 @@ public sealed class WellenIpcQueryBackend : IExternalWaveformQueryBackend, IDisp
                 throw new ArgumentException("Request exceeds the bounded IPC frame size.");
             // Once a write begins, any interruption poisons this request/response stream.
             _broken = true;
-            var header = new byte[4];
+            byte[] header = new byte[4];
             BinaryPrimitives.WriteUInt32LittleEndian(header, (uint)payload.Length);
             await _writer.WriteAsync(header, cancellationToken).ConfigureAwait(false);
             await _writer.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
             await _writer.FlushAsync(cancellationToken).ConfigureAwait(false);
-            var frameHeader = new byte[4];
+            byte[] frameHeader = new byte[4];
             await _reader.ReadExactlyAsync(frameHeader.AsMemory(), cancellationToken).ConfigureAwait(false);
             uint length = BinaryPrimitives.ReadUInt32LittleEndian(frameHeader);
             if (length is 0 or > MaxFrameBytes)
                 throw new InvalidDataException("Oversized or empty wellen IPC response.");
-            var response = new byte[(int)length];
+            byte[] response = new byte[(int)length];
             await _reader.ReadExactlyAsync(response.AsMemory(), cancellationToken).ConfigureAwait(false);
             ExternalWaveformPage page = ParseResponse(response, request, requestId);
             _broken = false;
@@ -143,7 +143,7 @@ public sealed class WellenIpcQueryBackend : IExternalWaveformQueryBackend, IDisp
             request.SignalIds is null || request.SignalIds.Count is < 1 or > MaxSignals)
             throw new ArgumentException("Invalid bounded tick window, transition count or signal count.");
         HashSet<string> unique = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var name in request.SignalIds)
+        foreach (string name in request.SignalIds)
         {
             if (string.IsNullOrWhiteSpace(name) || name.Length > 256 ||
                 HasUnsafeDisplayCharacters(name) || !unique.Add(name))
@@ -188,17 +188,17 @@ public sealed class WellenIpcQueryBackend : IExternalWaveformQueryBackend, IDisp
             RequiredString(root, "waveform_sha256") != _artifactSha256 ||
             RequiredString(root, "reader_version") != PinnedReaderVersion)
             throw new InvalidDataException("Unbound wellen response/version/identity.");
-        var status = RequiredString(root, "status");
+            string status = RequiredString(root, "status");
         if (status == "error")
         {
-            var error = RequiredString(root, "error");
+                string error = RequiredString(root, "error");
             // Native diagnostics are untrusted display text. Refuse invisible
             // direction controls and line breaks before any truncation can hide them.
             foreach (Rune rune in error.EnumerateRunes())
                 if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format or
                     UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)
                     throw new InvalidDataException("Native waveform query refused: unsafe diagnostic text.");
-            var length = Math.Min(256, error.Length);
+                int length = Math.Min(256, error.Length);
             if (length < error.Length && length > 0 && char.IsHighSurrogate(error[length - 1])) length--;
             throw new InvalidDataException("Native waveform query refused: " + error[..length]);
         }
@@ -218,7 +218,7 @@ public sealed class WellenIpcQueryBackend : IExternalWaveformQueryBackend, IDisp
             !factor.TryGetUInt32(out uint magnitude) || magnitude == 0 ||
             !AllowedTimeUnits.Contains(RequiredString(scale, "unit")))
             throw new InvalidDataException("Invalid or unknown wellen timescale.");
-        var unit = RequiredString(scale, "unit");
+            string unit = RequiredString(scale, "unit");
         if (!root.TryGetProperty("transitions", out JsonElement array) ||
             array.ValueKind != JsonValueKind.Array ||
             array.GetArrayLength() > request.MaximumTransitions)

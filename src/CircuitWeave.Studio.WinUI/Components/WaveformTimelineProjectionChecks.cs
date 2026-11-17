@@ -13,12 +13,12 @@ internal static class WaveformTimelineProjectionChecks
     {
         try
         {
-            var one = new StudioSignalDescription("top.u.clk", "!", 1, "wire");
-            var alias = new StudioSignalDescription("top.alias", "!", 1, "reg");
-            var bus = new StudioSignalDescription("top.data", "#", 4, "wire");
-            var catalog = new StudioSignalCatalog("test", "fixture.vcd",
+            StudioSignalDescription one = new StudioSignalDescription("top.u.clk", "!", 1, "wire");
+            StudioSignalDescription alias = new StudioSignalDescription("top.alias", "!", 1, "reg");
+            StudioSignalDescription bus = new StudioSignalDescription("top.data", "#", 4, "wire");
+            StudioSignalCatalog catalog = new StudioSignalCatalog("test", "fixture.vcd",
                 new[] { one, alias, bus }, true);
-            var samples = new StudioVcdTransition[]
+            StudioVcdTransition[] samples = new StudioVcdTransition[]
             {
                 new(0, one.HierarchicalName, "!", "0"),
                 new(10, one.HierarchicalName, "!", "1"),
@@ -27,7 +27,7 @@ internal static class WaveformTimelineProjectionChecks
                 new(40, bus.HierarchicalName, "#", "1010"),
                 new(50, one.HierarchicalName, "!", "0")
             };
-            var timeline = new StudioVcdTimeline("test", catalog, samples, 80);
+            StudioVcdTimeline timeline = new StudioVcdTimeline("test", catalog, samples, 80);
             WaveformTimelineProjection p = WaveformTimelineProjection.Create(timeline);
             static void Check(bool condition, string message)
             {
@@ -49,7 +49,7 @@ internal static class WaveformTimelineProjectionChecks
                 "no numeric reinterpretation of X/Z");
             Check(WaveformTimelineProjection.Display("1010", 4, "hex") == "0xA" &&
                 WaveformTimelineProjection.Display("1010", 4, "dec") == "10", "exact bus decoding");
-            var scale = new VcdTimescale(10, "ns", 10_000_000);
+            VcdTimescale scale = new VcdTimescale(10, "ns", 10_000_000);
             Check(WaveformTimelineProjection.Delta(ulong.MaxValue, 0, scale) ==
                 "184467440737095516150 ns (18446744073709551615 ticks)", "no overflow/rounding");
             Check(WaveformTimelineProjection.SelectSignals(catalog, "alias", null, 0).Count == 1,
@@ -79,22 +79,22 @@ internal static class WaveformTimelineProjectionChecks
             Check(WaveformSignalHierarchy.Parent("top.u") == "top", "parent scope navigation");
             Check(tree.AliasNotice("!").Contains("top.alias", StringComparison.Ordinal),
                 "shared VCD code alias displayed");
-            var ambiguous = WaveformSignalHierarchy.Build(new StudioSignalCatalog("test", "same.vcd",
+            WaveformSignalHierarchy ambiguous = WaveformSignalHierarchy.Build(new StudioSignalCatalog("test", "same.vcd",
                 new[] { one, one }, true));
             Check(!ambiguous.UniqueSignals.ContainsKey(one.HierarchicalName),
                 "duplicate flattened signal names fail closed");
-            var denseSamples = Enumerable.Range(0, 100_000)
+            StudioVcdTransition[] denseSamples = Enumerable.Range(0, 100_000)
                 .Select(i => new StudioVcdTransition((ulong)i, one.HierarchicalName, "!", (i & 1) == 0 ? "0" : "1"))
                 .ToArray();
-            var dense = WaveformTimelineProjection.Create(
+            WaveformTimelineProjection dense = WaveformTimelineProjection.Create(
                 new StudioVcdTimeline("test", catalog, denseSamples, 100_000));
-            var row = dense.Slice(one, 0, 100_000);
+            WaveformVisibleRow row = dense.Slice(one, 0, 100_000);
             Check(row.Dense && row.Spans.Count == 0 && row.Changes.Count == 0,
                 "100k events must not produce XAML lines");
-            var simultaneous = Enumerable.Range(0, 100_000)
+            StudioVcdTransition[] simultaneous = Enumerable.Range(0, 100_000)
                 .Select(i => new StudioVcdTransition(5, one.HierarchicalName, "!", (i & 1) == 0 ? "0" : "1"))
                 .ToArray();
-            var sameTick = WaveformTimelineProjection.Create(
+            WaveformTimelineProjection sameTick = WaveformTimelineProjection.Create(
                 new StudioVcdTimeline("test", catalog, simultaneous, 5));
             Check(sameTick.AtOrBefore("!", 5)?.Value == "1" &&
                 sameTick.Adjacent("!", 5, true) is null &&

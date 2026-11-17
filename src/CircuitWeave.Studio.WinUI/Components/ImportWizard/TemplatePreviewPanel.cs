@@ -1,5 +1,6 @@
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using System.Text.Json;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.WinUI.Components;
@@ -53,7 +54,7 @@ internal sealed class TemplatePreviewPanel : Component<TemplatePreviewPanelProps
         UseEffect(() =>
         {
             setSourcePath(Props.Path);
-            var operation = new CancellationTokenSource();
+            CancellationTokenSource operation = new CancellationTokenSource();
             if (!TryBegin(operation))
             {
                 operation.Dispose();
@@ -93,7 +94,7 @@ internal sealed class TemplatePreviewPanel : Component<TemplatePreviewPanelProps
         async Task OpenTemplateAsync()
         {
             if (_operationRunning) return;
-            var operation = new CancellationTokenSource();
+            CancellationTokenSource operation = new CancellationTokenSource();
             if (!TryBegin(operation)) { operation.Dispose(); return; }
             try
             {
@@ -130,7 +131,7 @@ internal sealed class TemplatePreviewPanel : Component<TemplatePreviewPanelProps
         async Task SaveAsync()
         {
             if (_operationRunning) return;
-            var operation = new CancellationTokenSource();
+            CancellationTokenSource operation = new CancellationTokenSource();
             if (!TryBegin(operation)) { operation.Dispose(); return; }
             try
             {
@@ -138,7 +139,7 @@ internal sealed class TemplatePreviewPanel : Component<TemplatePreviewPanelProps
                 setMessage("Сохранение новой версии модели…");
                 if (!IsSafeLocalTemplatePath(sourcePath))
                 { setMessage("Сохранение доступно только для шаблона на локальном fixed drive без reparse-пути."); return; }
-                using var json = System.Text.Json.JsonDocument.Parse(text);
+                using JsonDocument json = System.Text.Json.JsonDocument.Parse(text);
                 string candidate = sourcePath;
                 if (editedPath is not null) candidate = editedPath;
                 else if (File.Exists(candidate))
@@ -159,7 +160,7 @@ internal sealed class TemplatePreviewPanel : Component<TemplatePreviewPanelProps
                     await File.WriteAllTextAsync(candidate, serialized, new System.Text.UTF8Encoding(false));
                 else
                 {
-                    await using var output = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    await using FileStream output = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                     await output.WriteAsync(System.Text.Encoding.UTF8.GetBytes(serialized));
                 }
                 if (Owns(operation))

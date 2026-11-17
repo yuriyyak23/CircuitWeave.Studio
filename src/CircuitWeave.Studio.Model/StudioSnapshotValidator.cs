@@ -56,7 +56,7 @@ public static class StudioSnapshotValidator
         }
 
         Dictionary<string, StudioGraphNode> nodes = new Dictionary<string, StudioGraphNode>(StringComparer.Ordinal);
-        var nodeCount = 0;
+        int nodeCount = 0;
         foreach (StudioGraphNode? node in snapshot.Nodes)
         {
             if ((++nodeCount & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
@@ -93,12 +93,12 @@ public static class StudioSnapshotValidator
             Error("Top module must not have a parent.");
 
         Dictionary<string, string> parents = new Dictionary<string, string>(StringComparer.Ordinal);
-        var ownerCount = 0;
+        int ownerCount = 0;
         foreach (StudioGraphNode node in nodes.Values)
         {
             if ((++ownerCount & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
             if (node.ModuleId is null) continue;
-            StudioGraphNode? owner = ResolveModule(nodes, node.ModuleId, out var ambiguous);
+            StudioGraphNode? owner = ResolveModule(nodes, node.ModuleId, out bool ambiguous);
             if (ambiguous)
                 Error("Ambiguous ModuleId alias: " + node.Id);
             else if (owner is null || owner.Kind != StudioGraphNodeKind.Module ||
@@ -111,15 +111,15 @@ public static class StudioSnapshotValidator
         // A module containment cycle breaks hierarchical navigation. Check it
         // iteratively so adversarial inputs cannot exhaust the C# call stack.
         HashSet<string> visited = new HashSet<string>(StringComparer.Ordinal);
-        var chainCount = 0;
-        foreach (var id in parents.Keys)
+        int chainCount = 0;
+        foreach (string id in parents.Keys)
         {
             if ((++chainCount & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
             if (visited.Contains(id)) continue;
             HashSet<string> chain = new HashSet<string>(StringComparer.Ordinal);
-            var cursor = id;
-            var traversed = 0;
-            while (parents.TryGetValue(cursor, out var parent) && !visited.Contains(cursor))
+            string cursor = id;
+            int traversed = 0;
+            while (parents.TryGetValue(cursor, out string? parent) && !visited.Contains(cursor))
             {
                 if ((++traversed & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
                 if (!chain.Add(cursor))
@@ -133,7 +133,7 @@ public static class StudioSnapshotValidator
         }
 
         HashSet<string> edgeIds = new HashSet<string>(StringComparer.Ordinal);
-        var edgeCount = 0;
+        int edgeCount = 0;
         foreach (StudioGraphEdge? edge in snapshot.Edges)
         {
             if ((++edgeCount & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
@@ -193,7 +193,7 @@ public static class StudioSnapshotValidator
         // be strictly positive and bounded; do not evaluate expressions.
         if (width.All(c => c is >= '0' and <= '9'))
             return long.TryParse(width, NumberStyles.None, CultureInfo.InvariantCulture,
-                out var number) && number is >= 1 and <= 1_048_576;
+                out long number) && number is >= 1 and <= 1_048_576;
         return true;
     }
 

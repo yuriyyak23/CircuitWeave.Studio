@@ -22,9 +22,9 @@ public static class InstallationReportReader
                 !string.Equals(Path.GetFullPath(executable), executable, StringComparison.OrdinalIgnoreCase) ||
                 !(Path.GetFileName(executable).Equals("yosys.exe", StringComparison.OrdinalIgnoreCase) ||
                   Path.GetFileName(executable).Equals("gtkwave.exe", StringComparison.OrdinalIgnoreCase))) return null;
-            var bin = Path.GetDirectoryName(executable);
+            string? bin = Path.GetDirectoryName(executable);
             if (bin is null || !string.Equals(Path.GetFileName(bin), "bin", StringComparison.OrdinalIgnoreCase)) return null;
-            var suite = Path.GetDirectoryName(bin);
+            string? suite = Path.GetDirectoryName(bin);
             return suite is null ? null : Path.Combine(suite, "lib");
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException) { return null; }
@@ -38,7 +38,7 @@ public static class InstallationReportReader
             if (entry.Id != "oss-cad-suite" ||
                 !string.Equals(Path.GetFileName(entry.DeclaredExecutable), "yosys.exe", StringComparison.OrdinalIgnoreCase) ||
                 !Path.IsPathFullyQualified(entry.DeclaredExecutable)) return null;
-            var directory = Path.GetDirectoryName(entry.DeclaredExecutable);
+            string? directory = Path.GetDirectoryName(entry.DeclaredExecutable);
             return directory is null ? null : Path.Combine(directory, "gtkwave.exe");
         }
         catch (ArgumentException) { return null; }
@@ -46,14 +46,14 @@ public static class InstallationReportReader
 
     public static async Task<IReadOnlyList<InstalledToolDeclaration>> ReadAsync(string reportPath, CancellationToken token = default)
     {
-        var path = SafeToolPaths.RequireCanonicalAbsolute(reportPath);
+        string path = SafeToolPaths.RequireCanonicalAbsolute(reportPath);
         if (OperatingSystem.IsWindows() && new DriveInfo(Path.GetPathRoot(path)!).DriveType == DriveType.Network)
             throw new IOException("Network drives are not supported.");
         SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
         await using FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
             65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
         if (stream.Length is < 1 or > MaximumBytes) throw new InvalidDataException("Installation report exceeds the allowed size.");
-        var bytes = new byte[(int)stream.Length];
+        byte[] bytes = new byte[(int)stream.Length];
         await stream.ReadExactlyAsync(bytes, token);
         if (stream.ReadByte() != -1) throw new InvalidDataException("Installation report changed during reading.");
         using JsonDocument json = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 16 });
@@ -78,7 +78,7 @@ public static class InstallationReportReader
                     throw new InvalidDataException("Invalid installation report field: " + key);
                 return value;
             }
-            var requirements = "";
+            string requirements = "";
             if (entry.Value.TryGetProperty("directRequirements", out JsonElement requirementsElement))
             {
                 if (requirementsElement.ValueKind != JsonValueKind.Array || requirementsElement.GetArrayLength() > 64)

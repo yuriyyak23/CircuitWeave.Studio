@@ -71,7 +71,7 @@ internal sealed class ToolApprovalGate(ApprovedToolRegistry registry, TimeProvid
             !ApprovedStudioToolExecutor.ValidRequest(request, provider, action))
             throw new UnauthorizedAccessException("Unapproved tool action or parameters");
 
-        var key = ToolInvocationDigest.ForRequest(request);
+        string key = ToolInvocationDigest.ForRequest(request);
         DateTimeOffset now = timeProvider.GetUtcNow();
         PendingApproval approval = new PendingApproval(actionId, now.AddSeconds(60));
         // Expired grants must never authorize a run, but must not permanently prevent a new
@@ -159,8 +159,8 @@ public sealed class ApprovedStudioToolExecutor : IStudioToolExecutor
         CancellationToken cancellationToken)
     {
         request = ToolInvocationDigest.Snapshot(request);
-        var id = request?.ToolId ?? "";
-        var actionId = "";
+        string id = request?.ToolId ?? "";
+        string? actionId = "";
         if (request is null || !_gate.Consume(request, out actionId) ||
             !_registry.TryGet(id, out ApprovedToolProvider? provider) ||
             !provider.Actions.TryGetValue(actionId, out ApprovedToolAction? action) ||
@@ -185,14 +185,14 @@ public sealed class ApprovedStudioToolExecutor : IStudioToolExecutor
             token.ThrowIfCancellationRequested();
             SafeToolPaths.CheckComponentsNoLinks(provider.TrustedInstallRoot, directory: true);
             SafeToolPaths.CheckComponentsNoLinks(provider.TrustedWorkingRoot, directory: true);
-            var workingDirectory = SafeToolPaths.RequireCanonicalAbsolute(request.Workspace);
+            string workingDirectory = SafeToolPaths.RequireCanonicalAbsolute(request.Workspace);
             SafeToolPaths.CheckComponentsNoLinks(workingDirectory, directory: true);
-            var hash = await SafeToolPaths.HashNativeExecutableAsync(provider.AbsoluteExecutablePath, token);
+            string hash = await SafeToolPaths.HashNativeExecutableAsync(provider.AbsoluteExecutablePath, token);
             token.ThrowIfCancellationRequested();
             if (!hash.Equals(provider.ExecutableSha256, StringComparison.OrdinalIgnoreCase))
                 return Denied(id, actionId, "Blocked: executable SHA-256 pin mismatch");
 
-            var outputPath = action.OutputFileName is null ? null : Path.Combine(workingDirectory, action.OutputFileName);
+            string? outputPath = action.OutputFileName is null ? null : Path.Combine(workingDirectory, action.OutputFileName);
             if (outputPath is not null && PathEntryExists(outputPath))
                 return Denied(id, actionId, "Blocked: output path already exists (stale/link prevention)");
 
@@ -203,7 +203,7 @@ public sealed class ApprovedStudioToolExecutor : IStudioToolExecutor
             ToolLaunchSpec launch = new ToolLaunchSpec(provider.AbsoluteExecutablePath, workingDirectory,
                 request.Arguments, provider.Environment, limits.MaximumOutputBytesPerStream, hash,
                 limits.MaximumInputBytes, inputTree, request.StandardInput);
-            var invocationHash = ToolInvocationDigest.ForInvocation(provider, action, request, limits);
+            string invocationHash = ToolInvocationDigest.ForInvocation(provider, action, request, limits);
             // File outputs also need an active size watchdog: checking only after exit
             // allows an indefinitely running provider to fill the working volume.
             // Polling limits exposure; an OS-level disk quota remains necessary for hard bounds.
@@ -304,8 +304,8 @@ public sealed class ApprovedStudioToolExecutor : IStudioToolExecutor
         CancellationToken cancellationToken)
     {
         request = ToolInvocationDigest.Snapshot(request);
-        var id = request?.ToolId ?? "";
-        var actionId = "";
+        string id = request?.ToolId ?? "";
+        string? actionId = "";
         if (request is null || !_gate.Consume(request, out actionId) ||
             !_registry.TryGet(id, out ApprovedToolProvider? provider) ||
             !provider.Actions.TryGetValue(actionId, out ApprovedToolAction? action) ||
@@ -324,9 +324,9 @@ public sealed class ApprovedStudioToolExecutor : IStudioToolExecutor
             token.ThrowIfCancellationRequested();
             SafeToolPaths.CheckComponentsNoLinks(provider.TrustedInstallRoot, directory: true);
             SafeToolPaths.CheckComponentsNoLinks(provider.TrustedWorkingRoot, directory: true);
-            var workingDirectory = SafeToolPaths.RequireCanonicalAbsolute(request.Workspace);
+            string workingDirectory = SafeToolPaths.RequireCanonicalAbsolute(request.Workspace);
             SafeToolPaths.CheckComponentsNoLinks(workingDirectory, directory: true);
-            var hash = await SafeToolPaths.HashNativeExecutableAsync(provider.AbsoluteExecutablePath, token);
+            string hash = await SafeToolPaths.HashNativeExecutableAsync(provider.AbsoluteExecutablePath, token);
             if (!hash.Equals(provider.ExecutableSha256, StringComparison.OrdinalIgnoreCase))
                 return Denied(id, actionId, "Blocked: executable SHA-256 pin mismatch");
             SafeToolPaths.CheckComponentsNoLinks(provider.AbsoluteExecutablePath, directory: false);
@@ -334,7 +334,7 @@ public sealed class ApprovedStudioToolExecutor : IStudioToolExecutor
             ToolLaunchSpec launch = new ToolLaunchSpec(provider.AbsoluteExecutablePath, workingDirectory,
                 request.Arguments, provider.Environment, limits.MaximumOutputBytesPerStream, hash,
                 limits.MaximumInputBytes, inputTree);
-            var invocationHash = ToolInvocationDigest.ForInvocation(provider, action, request, limits);
+            string invocationHash = ToolInvocationDigest.ForInvocation(provider, action, request, limits);
             await _duplexRunner.RunAsync(launch, session, token);
             token.ThrowIfCancellationRequested();
             return new(id, actionId, ToolRunStatus.CompletedUnqualified, 0, hash, invocationHash,
@@ -355,7 +355,7 @@ public sealed class ApprovedStudioToolExecutor : IStudioToolExecutor
                                    ArgumentException or InvalidOperationException or NotSupportedException or
                                    System.ComponentModel.Win32Exception or System.Runtime.InteropServices.COMException)
         {
-            var detail = ex.Message.Length <= 512 ? ex.Message : ex.Message[..512];
+            string detail = ex.Message.Length <= 512 ? ex.Message : ex.Message[..512];
             return Denied(id, actionId, "Blocked: duplex session failed (" +
                 ex.GetType().Name + "): " + detail);
         }
@@ -370,7 +370,7 @@ public sealed class ApprovedStudioToolExecutor : IStudioToolExecutor
             (action.MaximumInputBytes <= 0 || input.Length > action.MaximumInputBytes)) return false;
         try
         {
-            var workspace = SafeToolPaths.RequireCanonicalAbsolute(request.Workspace);
+            string workspace = SafeToolPaths.RequireCanonicalAbsolute(request.Workspace);
             return SafeToolPaths.IsWithin(provider.TrustedWorkingRoot, workspace);
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
@@ -461,9 +461,9 @@ internal static class ToolInvocationDigest
     private static string Hash(IEnumerable<string> values)
     {
         using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach (var value in values)
+        foreach (string value in values)
         {
-            var bytes = Encoding.UTF8.GetBytes(value);
+            byte[] bytes = Encoding.UTF8.GetBytes(value);
             hash.AppendData(BitConverter.GetBytes(System.Net.IPAddress.HostToNetworkOrder(bytes.Length)));
             hash.AppendData(bytes);
         }

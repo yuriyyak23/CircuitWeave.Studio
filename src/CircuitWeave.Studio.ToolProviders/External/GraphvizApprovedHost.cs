@@ -40,9 +40,9 @@ public sealed class GraphvizApprovedHost(ExternalToolHostSession session)
 
             TimeSpan timeout = version.MaximumDuration < render.MaximumDuration
                 ? version.MaximumDuration : render.MaximumDuration;
-            var approval = new GraphvizToolApproval(provider.AbsoluteExecutablePath,
+            GraphvizToolApproval approval = new GraphvizToolApproval(provider.AbsoluteExecutablePath,
                 provider.ExecutableSha256, exactVersionOutput, timeout);
-            var runner = new GraphvizBridgeRunner(session, provider, session.GraphvizRuntime, version, render);
+            GraphvizBridgeRunner runner = new GraphvizBridgeRunner(session, provider, session.GraphvizRuntime, version, render);
             return await new PinnedGraphvizLayoutProvider(runner)
                 .RenderAsync(graph, approval, cancellationToken);
         }

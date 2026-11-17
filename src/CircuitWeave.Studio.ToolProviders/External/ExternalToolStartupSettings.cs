@@ -114,14 +114,14 @@ public static class ExternalToolStartupSettingsLoader
                 ExternalToolSetupDiagnostics.DescribeSettingsFailure(ex), false, "",
                 Array.Empty<DownloadedExternalArtifact>(), null);
         }
-        var created = false;
+        bool created = false;
         string? problem = null;
         if (!File.Exists(profilePath) && createMissingProfile)
         {
             try
             {
-                var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-                var expectedReport = Path.Combine(desktop, "CircuitWeave ExTool", "installation-report.json");
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                string expectedReport = Path.Combine(desktop, "CircuitWeave ExTool", "installation-report.json");
                 string profileDirectory = Path.GetDirectoryName(profilePath)!;
                 if (profilePathOverride is null)
                 {
@@ -154,8 +154,8 @@ public static class ExternalToolStartupSettingsLoader
                     tools = Array.Empty<object>(),
                     executionLimits = ExternalToolExecutionLimitDefaults.CreateJsonShape()
                 };
-                var bytes = JsonSerializer.SerializeToUtf8Bytes(scaffold, new JsonSerializerOptions { WriteIndented = true });
-                var tempPath = profilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(scaffold, new JsonSerializerOptions { WriteIndented = true });
+                string tempPath = profilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 try
                 {
                     await using (FileStream file = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,

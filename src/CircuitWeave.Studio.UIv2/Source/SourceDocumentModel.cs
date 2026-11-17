@@ -127,7 +127,7 @@ public sealed class SourceDocumentModel
     {
         if (string.IsNullOrEmpty(text) || text.Length > 128) return [];
         List<SourceSearchHit> result = [];
-        foreach (var line in _lines)
+        foreach (SourceCodeLine line in _lines)
         {
             token.ThrowIfCancellationRequested();
             int from = 0;
@@ -183,7 +183,7 @@ public sealed class SourceDocumentModel
         if (from < 1 || through < from || through > _lines.Length ||
             through - from >= PageLines)
         { reason = "Select at most 120 existing displayed lines."; return false; }
-        var section = _lines.Skip(from - 1).Take(through - from + 1).ToArray();
+        SourceCodeLine[] section = _lines.Skip(from - 1).Take(through - from + 1).ToArray();
         if (section.Length > 1 && section.Any(x => x.Partial))
         { reason = "A partial line hides a suffix. Copy it alone, not as a contiguous range."; return false; }
         long size = section.Sum(x => (long)x.Text.Length + (x.Partial ? 0 : x.Eol.Length));

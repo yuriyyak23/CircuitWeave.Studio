@@ -3,6 +3,7 @@ using Microsoft.UI.Reactor;
 using CircuitWeave.Studio.WinUI.DesignSystem;
 using Microsoft.UI.Reactor.Core;
 using static Microsoft.UI.Reactor.Factories;
+using CircuitWeave.Studio.Contracts;
 
 namespace CircuitWeave.Studio.WinUI.Components;
 
@@ -11,12 +12,12 @@ internal static partial class SystemVerilogCodeView
     public static (string Text, string Status) SelectModule(string? source, CircuitWeave.Studio.Contracts.StudioGraphSnapshot graph, string? selectedId)
     {
         if (source is null) return ("Preview unavailable.", "RTL preview unavailable.");
-        var node = graph.Nodes.FirstOrDefault(n => n.Id == selectedId);
-        var module = node?.Kind == CircuitWeave.Studio.Contracts.StudioGraphNodeKind.Module ? node :
+        StudioGraphNode? node = graph.Nodes.FirstOrDefault(n => n.Id == selectedId);
+        StudioGraphNode? module = node?.Kind == CircuitWeave.Studio.Contracts.StudioGraphNodeKind.Module ? node :
             graph.Nodes.FirstOrDefault(n => n.Kind == CircuitWeave.Studio.Contracts.StudioGraphNodeKind.Module && n.Id == node?.ModuleId);
         if (module is null) return (source, "Containing module is not identified; showing the published RTL file.");
-        var tokens = Regex.Matches(source, @"//[^\r\n]*|/\*[\s\S]*?\*/|""(?:\\.|[^""\\])*""|\b(?:module|endmodule)\b|[a-zA-Z_][a-zA-Z0-9_$]*", RegexOptions.CultureInvariant).Cast<Match>().ToArray();
-        var matches = new List<(int Start, int End)>();
+        Match[] tokens = Regex.Matches(source, @"//[^\r\n]*|/\*[\s\S]*?\*/|""(?:\\.|[^""\\])*""|\b(?:module|endmodule)\b|[a-zA-Z_][a-zA-Z0-9_$]*", RegexOptions.CultureInvariant).Cast<Match>().ToArray();
+        List<(int Start, int End)> matches = new List<(int Start, int End)>();
         for (int i = 0; i + 1 < tokens.Length; i++)
         {
             if (tokens[i].Value != "module" || tokens[i + 1].Value != module.DisplayName) continue;
@@ -25,7 +26,7 @@ internal static partial class SystemVerilogCodeView
             if (end < tokens.Length) matches.Add((tokens[i].Index, tokens[end].Index + tokens[end].Length));
         }
         if (matches.Count != 1) return (source, "Module " + module.DisplayName + " was not uniquely found; showing the published RTL file.");
-        var span = matches[0];
+        (int Start, int End) span = matches[0];
         return (source[span.Start..span.End], "Selected module: " + module.DisplayName + " · matched by name; mapping is unqualified.");
     }
     private static readonly Regex Tokens = new(
@@ -36,7 +37,7 @@ internal static partial class SystemVerilogCodeView
         string? codeFont = null, int codeSize = 13)
     {
         string text = source ?? "Preview unavailable.";
-        var inlines = new List<RichTextInline>();
+        List<RichTextInline> inlines = new List<RichTextInline>();
         int position = 0;
         foreach (Match match in Tokens.Matches(text))
         {

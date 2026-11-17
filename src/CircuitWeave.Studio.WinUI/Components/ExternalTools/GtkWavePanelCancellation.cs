@@ -117,7 +117,7 @@ internal static class GtkWavePanelCancellationSmoke
 {
     internal static int Run(TextWriter output)
     {
-        var packSelection = new GtkWavePackSelectionRevision();
+        GtkWavePackSelectionRevision packSelection = new GtkWavePackSelectionRevision();
         long capturedPackSelection = packSelection.Current;
         if (!packSelection.IsCurrent(capturedPackSelection) ||
             packSelection.Advance() == capturedPackSelection ||
@@ -128,7 +128,7 @@ internal static class GtkWavePanelCancellationSmoke
         {
             using CancellationTokenSource operation = new();
             using CancellationTokenSource unrelated = new();
-            var state = new GtkWavePanelCancellationState();
+            GtkWavePanelCancellationState state = new GtkWavePanelCancellationState();
             state.Request(operation, kind);
 
             if (state.TryTakeCompletion(unrelated, out _))

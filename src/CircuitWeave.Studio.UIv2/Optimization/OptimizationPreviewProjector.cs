@@ -75,16 +75,16 @@ public static class OptimizationPreviewProjector
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(artifacts);
-        var source = artifacts.Take(MaxArtifacts).ToArray();
-        var captured = (previews ?? []).Take(MaxArtifacts + 1).ToArray();
-        var counts = source.GroupBy(a => a.ArtifactId ?? "", StringComparer.Ordinal)
+        OptimizationArtifactCapture[] source = artifacts.Take(MaxArtifacts).ToArray();
+        OptimizationPreviewCapture[] captured = (previews ?? []).Take(MaxArtifacts + 1).ToArray();
+        Dictionary<string, int> counts = source.GroupBy(a => a.ArtifactId ?? "", StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
-        var result = new List<OptimizationPreviewDocument>(source.Length);
+        List<OptimizationPreviewDocument> result = new List<OptimizationPreviewDocument>(source.Length);
 
-        foreach (var artifact in source)
+        foreach (OptimizationArtifactCapture? artifact in source)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var key = new OptimizationViewerKey(projectId, acceptedRevision,
+            OptimizationViewerKey key = new OptimizationViewerKey(projectId, acceptedRevision,
                 artifact.ArtifactId, artifact.ActualSha256, OptimizationViewerKey.MlirText);
             OptimizationPreviewDocument Refuse(string reason) =>
                 new(key, artifact.AbsolutePath, artifact.ActualSize, artifact.HasDeclaredDigest,
@@ -114,7 +114,7 @@ public static class OptimizationPreviewProjector
                 continue;
             }
 
-            var matches = captured.Where(p =>
+            OptimizationPreviewCapture[] matches = captured.Where(p =>
                 string.Equals(p.ArtifactId, artifact.ArtifactId, StringComparison.Ordinal))
                 .Take(2).ToArray();
             if (matches.Length != 1)
@@ -125,7 +125,7 @@ public static class OptimizationPreviewProjector
                 continue;
             }
 
-            var preview = matches[0];
+            OptimizationPreviewCapture preview = matches[0];
             if (!SameDigest(preview.Sha256, artifact.ActualSha256) ||
                 preview.Size != artifact.ActualSize ||
                 preview.HasDeclaredDigest != artifact.HasDeclaredDigest ||
@@ -168,8 +168,8 @@ public static class OptimizationPreviewProjector
             char.IsHighSurrogate(text[limit - 1]) && char.IsLowSurrogate(text[limit]))
             limit--;
 
-        var lines = new List<OptimizationTextLine>();
-        var markers = new List<OptimizationLexicalMarker>();
+        List<OptimizationTextLine> lines = new List<OptimizationTextLine>();
+        List<OptimizationLexicalMarker> markers = new List<OptimizationLexicalMarker>();
         int cursor = 0;
         bool clippedLine = false;
         while (cursor < limit && lines.Count < MaxLines)
@@ -227,7 +227,7 @@ public static class OptimizationPreviewProjector
         OptimizationPreviewDocument document, int page)
     {
         int start = Math.Clamp(page, 0, PageCount(document) - 1) * PageLines;
-        var result = new List<OptimizationTextLine>(PageLines);
+        List<OptimizationTextLine> result = new List<OptimizationTextLine>(PageLines);
         for (int i = start; i < Math.Min(document.Lines.Count, start + PageLines); i++)
             result.Add(document.Lines[i]);
         return result.AsReadOnly();
@@ -238,8 +238,8 @@ public static class OptimizationPreviewProjector
     {
         if (!document.HasText || string.IsNullOrWhiteSpace(query) ||
             query.Length > MaxSearchLength) return [];
-        var hits = new List<OptimizationTextHit>();
-        foreach (var line in document.Lines)
+        List<OptimizationTextHit> hits = new List<OptimizationTextHit>();
+        foreach (OptimizationTextLine line in document.Lines)
         {
             int from = 0;
             while (from < line.Text.Length && hits.Count < MaxHits)

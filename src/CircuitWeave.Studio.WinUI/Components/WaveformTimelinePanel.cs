@@ -5,6 +5,7 @@ using CircuitWeave.Studio.Traces.VcdIndex;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.Windows.Storage.Pickers;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.WinUI.Components;
@@ -48,7 +49,7 @@ internal sealed class WaveformTimelinePanel : Component<WaveformTimelinePanelPro
         WaveformSignalHierarchy? hierarchy = projectionCurrent ? prepared!.Hierarchy : null;
         UseEffect(() =>
         {
-            var cancellation = new CancellationTokenSource();
+            CancellationTokenSource cancellation = new CancellationTokenSource();
             setPrepared?.Invoke(null);
             async Task PrepareAsync()
             {
@@ -150,10 +151,10 @@ internal sealed class WaveformTimelinePanel : Component<WaveformTimelinePanelPro
         int leftScopePage = current ? scopePage : 0;
 
         StudioSignalDescription? chosen = activeName is not null &&
-            signalLookup.TryGetValue(activeName, out var found) ? found :
+            signalLookup.TryGetValue(activeName, out StudioSignalDescription? found) ? found :
             signalLookup.Values.FirstOrDefault();
-        var drawn = activePins
-            .Select(name => signalLookup.TryGetValue(name, out var signal) ? signal : null)
+        List<StudioSignalDescription> drawn = activePins
+            .Select(name => signalLookup.TryGetValue(name, out StudioSignalDescription? signal) ? signal : null)
             .OfType<StudioSignalDescription>().Take(WaveformTimelineProjection.VisibleRows).ToList();
         if (chosen is not null && drawn.All(s => s.HierarchicalName != chosen.HierarchicalName))
         {
@@ -205,7 +206,7 @@ internal sealed class WaveformTimelinePanel : Component<WaveformTimelinePanelPro
             if (indexed && forward && checkedIndex is not null && timeCursor < last)
             {
                 if (_indexOperation is not null || Props.SnapshotWarning is not null) return;
-                using var operation = new CancellationTokenSource();
+                using CancellationTokenSource operation = new CancellationTokenSource();
                 _indexOperation = operation;
                 setBusy?.Invoke(true);
                 try
@@ -262,7 +263,7 @@ internal sealed class WaveformTimelinePanel : Component<WaveformTimelinePanelPro
                 setDiagnostic?.Invoke("Blocked · no unambiguous current VCD artifact or snapshot is stale.");
                 return;
             }
-            using var op = new CancellationTokenSource();
+            using CancellationTokenSource op = new CancellationTokenSource();
             _indexOperation = op;
             setBusy?.Invoke(true);
             try
@@ -307,7 +308,7 @@ internal sealed class WaveformTimelinePanel : Component<WaveformTimelinePanelPro
                 setDiagnostic?.Invoke("Blocked · select a signal and an SHA-checked current indexed VCD first.");
                 return;
             }
-            using var operation = new CancellationTokenSource();
+            using CancellationTokenSource operation = new CancellationTokenSource();
             _indexOperation = operation;
             setBusy?.Invoke(true);
             setIndexedPage?.Invoke(null);
@@ -325,7 +326,7 @@ internal sealed class WaveformTimelinePanel : Component<WaveformTimelinePanelPro
                 bool complete = result.NextCursor is null;
                 // This is a window-only observation. Values before its first
                 // transition are Unknown, not extrapolated from an earlier page.
-                var window = new StudioVcdTimeline(StudioVcdTimelineReaderSchema,
+                StudioVcdTimeline window = new StudioVcdTimeline(StudioVcdTimelineReaderSchema,
                     checkedIndex.Index.Catalog, result.Transitions,
                     checkedIndex.Index.LastTimestamp, !complete);
                 WaveformTimelineProjection model = WaveformTimelineProjection.Create(window);
@@ -369,14 +370,14 @@ internal sealed class WaveformTimelinePanel : Component<WaveformTimelinePanelPro
             {
                 Microsoft.UI.Xaml.Window window = ReactorApp.PrimaryWindow?.NativeWindow
                     ?? throw new InvalidOperationException("Studio window is not initialized.");
-                var picker = new Microsoft.Windows.Storage.Pickers.FileSavePicker(window.AppWindow.Id)
+                FileSavePicker picker = new Microsoft.Windows.Storage.Pickers.FileSavePicker(window.AppWindow.Id)
                 {
                     SuggestedFileName = "circuitweave-waveform-viewport",
                     DefaultFileExtension = ".svg",
                     ShowOverwritePrompt = true
                 };
                 picker.FileTypeChoices.Add("SVG image", new List<string> { ".svg" });
-                var file = await picker.PickSaveFileAsync();
+                PickFileResult? file = await picker.PickSaveFileAsync();
                 if (file is null) { setDiagnostic?.Invoke("SVG export cancelled · published artifacts unchanged."); return; }
                 if (!ReferenceEquals(workspace, Props.Workspace) || Props.SnapshotRevision != revision ||
                     Props.SnapshotWarning is not null)
@@ -397,7 +398,7 @@ internal sealed class WaveformTimelinePanel : Component<WaveformTimelinePanelPro
                 string svg = WaveformTimelineProjection.Svg(rows, start, end, scale,
                     exportNotice, timeCursor, activeA, activeB);
                 // CreateNew is intentional: a picker choice never authorizes overwriting an existing file.
-                await using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                await using FileStream output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                     4096, FileOptions.Asynchronous);
                 byte[] bytes = System.Text.Encoding.UTF8.GetBytes(svg);
                 await output.WriteAsync(bytes);
@@ -636,7 +637,7 @@ internal sealed class WaveformTimelinePanel : Component<WaveformTimelinePanelPro
 
     private static Element Ruler(ulong start, ulong end, ulong cursor, ulong? a, ulong? b)
     {
-        var elements = new List<Element>();
+        List<Element> elements = new List<Element>();
         for (int i = 0; i <= 4; i++)
         {
             ulong tick = (ulong)((System.Numerics.BigInteger)start +
@@ -658,13 +659,13 @@ internal sealed class WaveformTimelinePanel : Component<WaveformTimelinePanelPro
     private static Element DrawRow(WaveformVisibleRow row, ulong start, ulong end,
         ulong cursor, ulong? a, ulong? b)
     {
-        var elements = new List<Element>();
+        List<Element> elements = new List<Element>();
         if (row.Dense)
             elements.Add(TextBlock("Dense: " + row.VisibleTransitions + " observed changes; zoom in / table fallback")
                 .FontSize(12));
         else
         {
-            foreach (var span in row.Spans)
+            foreach (WaveformSpan span in row.Spans)
             {
                 double x1 = WaveformTimelineProjection.X(span.Start, start, end);
                 double x2 = WaveformTimelineProjection.X(span.End, start, end);
@@ -676,7 +677,7 @@ internal sealed class WaveformTimelinePanel : Component<WaveformTimelinePanelPro
                     elements.Add(TextBlock(logic).FontSize(11).Set(c =>
                         Microsoft.UI.Xaml.Controls.Canvas.SetLeft((Microsoft.UI.Xaml.UIElement)c, x1 + 3)));
             }
-            foreach (var change in row.Changes)
+            foreach (StudioVcdTransition change in row.Changes)
             {
                 double x = WaveformTimelineProjection.X(change.Timestamp, start, end);
                 elements.Add(Line(x, 3, x, 29).Stroke(Pen("SystemAccentColorBrush"))

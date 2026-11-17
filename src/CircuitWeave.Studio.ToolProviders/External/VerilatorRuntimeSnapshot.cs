@@ -48,7 +48,7 @@ public sealed class VerilatorRuntimeSnapshot
 
         SafeToolPaths.CheckComponentsNoLinks(bin, directory: true);
         SafeToolPaths.CheckComponentsNoLinks(library, directory: true);
-        var paths = new List<(string Key, string Path, bool Executable)>
+        List<(string Key, string Path, bool Executable)> paths = new List<(string Key, string Path, bool Executable)>
         {
             ("bin/verilator_bin.exe", executable, true)
         };
@@ -81,7 +81,7 @@ public sealed class VerilatorRuntimeSnapshot
 
         SafeToolPaths.CheckComponentsNoLinks(bin, directory: true);
         SafeToolPaths.CheckComponentsNoLinks(library, directory: true);
-        foreach (var file in paths) SafeToolPaths.CheckComponentsNoLinks(file.Path, directory: false);
+        foreach ((string Key, string Path, bool Executable) file in paths) SafeToolPaths.CheckComponentsNoLinks(file.Path, directory: false);
         return new(executable, bin, library, hashes, ComputeIdentity(hashes));
     }
 

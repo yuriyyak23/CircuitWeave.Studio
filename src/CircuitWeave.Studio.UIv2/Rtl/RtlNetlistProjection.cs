@@ -39,16 +39,16 @@ public static class RtlNetlistProjection
         StudioWorkspaceSession? session, long revision)
     {
         if (session is null || revision < 1) return [];
-        var matches = session.Artifacts
+        StudioArtifactInspection[] matches = session.Artifacts
             .Where(a => a.Artifact.Kind == StudioArtifactKind.YosysNetlist)
             .Take(MaxNetlists + 1).ToArray();
         if (matches.Length > MaxNetlists) return []; // no arbitrary prefix
-        var result = new List<RtlNetlistArtifact>(matches.Length);
-        foreach (var inspected in matches)
+        List<RtlNetlistArtifact> result = new List<RtlNetlistArtifact>(matches.Length);
+        foreach (StudioArtifactInspection? inspected in matches)
         {
-            var artifact = inspected.Artifact;
+            StudioArtifactReference artifact = inspected.Artifact;
             string digest = inspected.ActualSha256 ?? "";
-            var identity = new RtlDocumentIdentity(
+            RtlDocumentIdentity identity = new RtlDocumentIdentity(
                 session.Project.ProjectId, revision, artifact.Id, digest, true, "Netlist");
             string? reason = null;
             if (session.Artifacts.Count(a =>
@@ -74,7 +74,7 @@ public static class RtlNetlistProjection
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(selected);
-        var current = Enumerate(session, revision).SingleOrDefault(x =>
+        RtlNetlistArtifact? current = Enumerate(session, revision).SingleOrDefault(x =>
             x.Identity == selected.Identity && x.AbsolutePath == selected.AbsolutePath &&
             x.ByteLength == selected.ByteLength && x.IsAvailable);
         if (current is null)

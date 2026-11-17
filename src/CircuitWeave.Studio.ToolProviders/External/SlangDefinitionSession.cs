@@ -32,7 +32,7 @@ public sealed class SlangDefinitionSession(
         ArgumentNullException.ThrowIfNull(request);
         PinnedHdlWorkspace workspace = stage.Workspace;
         IHdlCurrentSourceProbe sourceProbe = stage.SourceProbe;
-        var requestRoot = new Uri(Path.TrimEndingDirectorySeparator(request.Workspace) +
+        string requestRoot = new Uri(Path.TrimEndingDirectorySeparator(request.Workspace) +
             Path.DirectorySeparatorChar).AbsoluteUri;
         if (!string.Equals(requestRoot, workspace.RootUri, StringComparison.Ordinal))
         {

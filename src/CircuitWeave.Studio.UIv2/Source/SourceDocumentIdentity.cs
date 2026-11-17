@@ -26,17 +26,17 @@ public sealed record SourceDocumentIdentity(
             entry.File is null || entry.FileSha256 is null || revision < 0) return null;
 
         static bool Digest(string? d) => d is { Length: 64 } && d.All(char.IsAsciiHexDigit);
-        var inventoryArtifacts = session.Artifacts.Where(a =>
+        StudioArtifactInspection[] inventoryArtifacts = session.Artifacts.Where(a =>
             a.Artifact.Kind == StudioArtifactKind.SourceInventory).Take(2).ToArray();
-        var captureArtifacts = session.Artifacts.Where(a =>
+        StudioArtifactInspection[] captureArtifacts = session.Artifacts.Where(a =>
             a.Artifact.Kind == StudioArtifactKind.CapturedSources).Take(2).ToArray();
         if (inventoryArtifacts.Length != 1 || captureArtifacts.Length != 1) return null;
-        var inventory = inventoryArtifacts[0]; var capture = captureArtifacts[0];
+        StudioArtifactInspection inventory = inventoryArtifacts[0]; StudioArtifactInspection capture = captureArtifacts[0];
         if (!Valid(inventory) || !Valid(capture)) return null;
 
         // A dictionary with an ignore-case comparer must not silently bridge two
         // differently spelled paths; require one EXACT producer-declared key.
-        var matches = sourceFiles.Where(f => string.Equals(f.Path, entry.File,
+        StudioCapturedSourceFile[] matches = sourceFiles.Where(f => string.Equals(f.Path, entry.File,
             StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
         if (matches.Length != 1 || matches[0].Path != entry.File ||
             !Digest(matches[0].Sha256) || matches[0].Length is < 0 or > 2 * 1024 * 1024 ||
@@ -48,7 +48,7 @@ public sealed record SourceDocumentIdentity(
             return null;
 
         // Verify that the typed entry is really declared by the present inventory.
-        var types = session.SourceInventory.Symbols.Where(s =>
+        StudioSourceInventorySymbol[] types = session.SourceInventory.Symbols.Where(s =>
             s.Assembly == entry.Assembly && s.Symbol == entry.TypeSymbol).Take(2).ToArray();
         if (types.Length != 1) return null;
         bool declared = entry.MemberId is null

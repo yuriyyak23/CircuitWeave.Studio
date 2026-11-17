@@ -49,7 +49,7 @@ public static class PhysicalGuiHandoff
             return Task.FromResult(Blocked("Explicit GUI launch consent denied"));
         // Make one immutable argv snapshot before checks; host collections might be
         // mutable. The registry still validates precisely these same arguments.
-        var arguments = hostProfile.ExactArguments?.ToArray();
+        string[]? arguments = hostProfile.ExactArguments?.ToArray();
         if (selectedReport.Identity.TargetId != explicitlyConfirmedTargetId ||
             selectedReport.Identity.TargetId != hostProfile.TargetId ||
             selectedReport.Identity.SnapshotSha256 != hostProfile.SnapshotSha256 ||

@@ -28,7 +28,7 @@ public sealed class YosysWindowsInstallation
         LibraryDirectory = directory;
         FileSha256 = new ReadOnlyDictionary<string, string>(hashes);
         // Filenames are fixed ASCII and hashes are fixed uppercase hexadecimal.
-        var identity = string.Join('\n', hashes.OrderBy(x => x.Key, StringComparer.Ordinal)
+        string identity = string.Join('\n', hashes.OrderBy(x => x.Key, StringComparer.Ordinal)
             .Select(x => x.Key + ":" + x.Value)) + "\n";
         IdentitySha256 = Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(identity)));
     }
@@ -36,8 +36,8 @@ public sealed class YosysWindowsInstallation
     public static async Task<YosysWindowsInstallation> CaptureAsync(string executablePath,
         string libraryDirectory, CancellationToken cancellationToken = default)
     {
-        var executable = SafeToolPaths.RequireCanonicalAbsolute(executablePath);
-        var directory = SafeToolPaths.RequireCanonicalAbsolute(libraryDirectory);
+        string executable = SafeToolPaths.RequireCanonicalAbsolute(executablePath);
+        string directory = SafeToolPaths.RequireCanonicalAbsolute(libraryDirectory);
         if (!string.Equals(Path.GetFileName(executable), "yosys.exe", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Expected yosys.exe.", nameof(executablePath));
         SafeToolPaths.CheckComponentsNoLinks(directory, directory: true);
@@ -45,7 +45,7 @@ public sealed class YosysWindowsInstallation
         {
             ["yosys.exe"] = await HashPeX64Async(executable, false, cancellationToken)
         };
-        foreach (var name in LibraryNames)
+        foreach (string name in LibraryNames)
             hashes.Add(name, await HashPeX64Async(Path.Combine(directory, name), true, cancellationToken));
         return new YosysWindowsInstallation(executable, directory, hashes);
     }

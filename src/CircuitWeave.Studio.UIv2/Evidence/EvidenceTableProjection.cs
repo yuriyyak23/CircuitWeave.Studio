@@ -63,16 +63,16 @@ public static class EvidenceTableProjection
             EvidenceMatrixRow row) =>
             (row.Identity!.ProjectId, row.Identity.ArtifactId,
                 row.Identity.Sha256.ToLowerInvariant(), row.Identity.ViewKind);
-        var a = left.Rows.Where(r => r.Identity is not null)
+        Dictionary<(string ProjectId, string ArtifactId, string Digest, string ViewKind), EvidenceMatrixRow> a = left.Rows.Where(r => r.Identity is not null)
             .GroupBy(Key).Where(g => g.Count() == 1)
             .ToDictionary(g => g.Key, g => g.First());
-        var b = right.Rows.Where(r => r.Identity is not null)
+        Dictionary<(string ProjectId, string ArtifactId, string Digest, string ViewKind), EvidenceMatrixRow> b = right.Rows.Where(r => r.Identity is not null)
             .GroupBy(Key).Where(g => g.Count() == 1)
             .ToDictionary(g => g.Key, g => g.First());
         int exact = sameProject ? a.Keys.Intersect(b.Keys).Count() : 0;
-        var changes = new List<EvidenceReportDelta>();
+        List<EvidenceReportDelta> changes = new List<EvidenceReportDelta>();
         if (sameProject)
-            foreach (var (key, before) in a)
+            foreach (((string ProjectId, string ArtifactId, string Digest, string ViewKind) key, EvidenceMatrixRow? before) in a)
             {
                 if (!b.TryGetValue(key, out EvidenceMatrixRow? after)) continue;
                 if (before.Method == after.Method && before.Scope == after.Scope &&

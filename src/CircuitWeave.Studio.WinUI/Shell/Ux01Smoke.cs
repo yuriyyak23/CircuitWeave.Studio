@@ -21,7 +21,7 @@ internal static class Ux01Smoke
 
         foreach (ShellPreset preset in Enum.GetValues<ShellPreset>())
         {
-            var result = ShellLayoutState.Default.Apply(preset);
+            ShellLayoutState result = ShellLayoutState.Default.Apply(preset);
             Check(result.ExplorerWidth is >= ShellLayoutState.MinSide and <= ShellLayoutState.MaxSide &&
                   result.InspectorWidth is >= ShellLayoutState.MinSide and <= ShellLayoutState.MaxSide,
                   "finite side bounds " + preset);
@@ -29,10 +29,10 @@ internal static class Ux01Smoke
                   "fullscreen is UI-only focus " + preset);
         }
 
-        var before = ShellLayoutState.Default
+        ShellLayoutState before = ShellLayoutState.Default
             .ResizeExplorer(320)
             .ResizeInspector(300) with { BottomVisible = true };
-        var focus = before.EnterFocus();
+        ShellLayoutState focus = before.EnterFocus();
         Check(focus.Focused && focus.Restore() == before, "focus/restore exact pane state");
         Check(before.Apply(ShellPreset.Waveform).Restore() == before,
             "preset/restore exact prior state");
@@ -53,7 +53,7 @@ internal static class Ux01Smoke
               ShellLayoutStore.Parse("{\"Version\":1,\"Preset\":\"0\",\"Explorer\":true,\"Inspector\":true,\"Bottom\":false,\"ExplorerWidth\":200,\"InspectorWidth\":240,\"BottomHeight\":100}") == ShellLayoutState.Default,
               "corrupt, wrong version, numeric preset and fullscreen fail closed");
         const string valid = "{\"Version\":1,\"Preset\":\"Debug\",\"Explorer\":true,\"Inspector\":false,\"Bottom\":true,\"ExplorerWidth\":999,\"InspectorWidth\":1,\"BottomHeight\":80}";
-        var parsed = ShellLayoutStore.Parse(valid);
+        ShellLayoutState parsed = ShellLayoutStore.Parse(valid);
         Check(ShellLayoutStore.Parse(valid[..^1] + ",\"Executable\":\"tool.exe\"}") ==
                   ShellLayoutState.Default &&
               ShellLayoutStore.Parse(valid.Replace("\"BottomHeight\":80", "\"BottomHeightOther\":80")) ==
@@ -65,38 +65,38 @@ internal static class Ux01Smoke
               parsed.InspectorWidth == ShellLayoutState.MinSide && parsed.BottomVisible,
               "bounded versioned layout preference; no widget identifiers");
 
-        var original = WorkbenchNavigation.Initial.ReconcileSnapshot("workspace|digest-A", ["node-A"], "node-A");
-        var accepted = original.ReconcileSnapshot("workspace|digest-B", ["node-B"], "node-B");
-        var lateClick = accepted.SelectNode("node-A", ["node-A"], original.SnapshotRevision);
+        WorkbenchNavigation original = WorkbenchNavigation.Initial.ReconcileSnapshot("workspace|digest-A", ["node-A"], "node-A");
+        WorkbenchNavigation accepted = original.ReconcileSnapshot("workspace|digest-B", ["node-B"], "node-B");
+        WorkbenchNavigation lateClick = accepted.SelectNode("node-A", ["node-A"], original.SnapshotRevision);
         Check(lateClick == accepted && accepted.SelectedNodeId == "node-B",
             "stale selection cannot cross admitted snapshot revision");
-        var reused = original.ReconcileSnapshot("workspace|digest-B",
+        WorkbenchNavigation reused = original.ReconcileSnapshot("workspace|digest-B",
             ["node-A", "node-B"], "node-A");
         Check(reused.SelectNode("node-B", ["node-A", "node-B"],
                 original.SnapshotRevision) == reused &&
               reused.SelectedNodeId == "node-A",
             "stale click to an existing ID is rejected after snapshot revision change");
-        var sameWorkspace = original.ReconcileSnapshot("workspace|digest-A", ["node-A"], "node-A");
+        WorkbenchNavigation sameWorkspace = original.ReconcileSnapshot("workspace|digest-A", ["node-A"], "node-A");
         Check(sameWorkspace.SelectedNodeId == "node-A", "same-workspace selection reconciles");
-        var unmapped = accepted.SelectNode("node-UNKNOWN", ["node-B"], accepted.SnapshotRevision);
+        WorkbenchNavigation unmapped = accepted.SelectNode("node-UNKNOWN", ["node-B"], accepted.SnapshotRevision);
         Check(unmapped == accepted, "unknown exact relation cannot select");
         Check(StudioStatusSemantics.FromReceipt("Blocked") == StudioDisplayStatus.Blocked &&
               StudioStatusSemantics.FromReceipt("Stale") == StudioDisplayStatus.Stale &&
               !StudioStatusSemantics.ImpliesIndependentVerification(StudioDisplayStatus.StructuralOnly),
               "blocked/stale/structural are never hardware proof");
 
-        using (var gate = new WorkbenchLoadGate())
+        using (WorkbenchLoadGate gate = new WorkbenchLoadGate())
         {
-            var manual = gate.Begin();
+            WorkbenchLoadTicket manual = gate.Begin();
             Check(gate.TryBeginAutomatic() is null && gate.IsCurrent(manual),
                 "watcher cannot preempt manual load");
             Check(gate.Cancel() && !gate.IsCurrent(manual) && manual.Token.IsCancellationRequested,
                 "cancel invalidates ticket without replacing accepted workspace");
             gate.Complete(manual);
-            var automatic = gate.TryBeginAutomatic();
+            WorkbenchLoadTicket? automatic = gate.TryBeginAutomatic();
             Check(automatic is not null && gate.IsCurrent(automatic),
                 "automatic reload is admitted only without manual owner");
-            var secondManual = gate.Begin();
+            WorkbenchLoadTicket secondManual = gate.Begin();
             Check(!gate.IsCurrent(automatic!) && gate.IsCurrent(secondManual),
                 "manual request supersedes watcher");
             gate.Complete(automatic!);

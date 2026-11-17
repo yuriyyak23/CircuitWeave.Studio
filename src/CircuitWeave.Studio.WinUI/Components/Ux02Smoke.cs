@@ -31,7 +31,7 @@ internal static class Ux02Smoke
               initial.Navigate(initial.View("unsupported")) == initial,
               "view names are closed catalog, not commands");
 
-        var toolCommands = WorkbenchPaletteCommands.Search(
+        (string Label, string Code)[] toolCommands = WorkbenchPaletteCommands.Search(
             WorkbenchNavigation.AvailablePanels, "Tools");
         bool toolCommandFound = toolCommands.Any(c =>
             c.Code == WorkbenchPaletteCommands.ToolCenterCode &&
@@ -52,10 +52,10 @@ internal static class Ux02Smoke
         Check(all.Tabs.Count == 13 && all.Tabs.All(t => t.Key.IsCurrent(snapshotA, 1)),
             "13 independently keyed tabs open");
 
-        var hw = all.View("HWIR Graph");
-        var artifactA = new WorkbenchDocumentKey("HWIR Graph", snapshotA, 1,
+        WorkbenchDocumentKey hw = all.View("HWIR Graph");
+        WorkbenchDocumentKey artifactA = new WorkbenchDocumentKey("HWIR Graph", snapshotA, 1,
             "hwir-one", artifactDigest);
-        var artifactB = new WorkbenchDocumentKey("HWIR Graph", snapshotA, 1,
+        WorkbenchDocumentKey artifactB = new WorkbenchDocumentKey("HWIR Graph", snapshotA, 1,
             "hwir-two", artifactDigest);
         all = all.Navigate(artifactA).Navigate(artifactB);
         Check(all.Tabs.Count == WorkbenchNavigation.AvailablePanels.Count + 2 &&
@@ -80,7 +80,7 @@ internal static class Ux02Smoke
             "two view identities can coexist in split layout");
         all = all.ToggleSplit();
         Check(!all.IsSplit && all.Secondary is null, "split teardown is reversible");
-        var rightIsolated = all.ToggleSplit()
+        WorkbenchDocuments rightIsolated = all.ToggleSplit()
             .SelectSecondary("right-node", ["right-node", "left-node"], 1);
         Check(rightIsolated.SecondarySelectionId == "right-node" &&
               rightIsolated.Active == all.Active &&
@@ -89,23 +89,23 @@ internal static class Ux02Smoke
         Check(rightIsolated.Reconcile(snapshotA, 2).SecondarySelectionId is null &&
               rightIsolated.Reconcile(snapshotB, 2).SecondarySelectionId is null,
             "secondary node identity cannot survive watcher or project changes");
-        var selectedAsRight = rightIsolated.Activate(rightIsolated.Secondary!);
+        WorkbenchDocuments selectedAsRight = rightIsolated.Activate(rightIsolated.Secondary!);
         Check(!selectedAsRight.IsSplit ||
               selectedAsRight.Secondary != selectedAsRight.Active,
             "promoting secondary tab never renders duplicate panes for one active identity");
-        var ordered = all.MoveToIndex(artifactB, 0);
+        WorkbenchDocuments ordered = all.MoveToIndex(artifactB, 0);
         Check(ordered.Tabs[0].Key == artifactB &&
               ordered.Active == artifactB &&
               ordered.Tabs.Select(t => t.Key).Distinct().Count() == all.Tabs.Count,
             "native drag reorders by stable key without changing active identity");
 
 
-        var route = initial.Navigate(initial.View("HWIR Graph"))
+        WorkbenchDocuments route = initial.Navigate(initial.View("HWIR Graph"))
             .Navigate(initial.View("Source Map"));
-        var selected = route.Activate(route.View("HWIR Graph"));
+        WorkbenchDocuments selected = route.Activate(route.View("HWIR Graph"));
         Check(selected.Back.Count == route.Back.Count && selected.Active.ViewKind == "HWIR Graph",
             "tab activation is independent of route history");
-        var prior = selected.GoBack();
+        WorkbenchDocuments prior = selected.GoBack();
         Check(prior.Active.ViewKind == "Architecture", "Back skips identical active route");
         Check(prior.GoForward().Active.ViewKind == "HWIR Graph",
             "Forward recovers route without creating a proof link");
@@ -113,13 +113,13 @@ internal static class Ux02Smoke
               route.CycleMru(reverse: true).Active.ViewKind == "Architecture",
             "Ctrl+Tab and Ctrl+Shift+Tab cycle MRU in opposite directions");
 
-        var favorite = route.ToggleFavorite(route.View("HWIR Graph"));
+        WorkbenchDocuments favorite = route.ToggleFavorite(route.View("HWIR Graph"));
         Check(favorite.Favorites.Count == 1 &&
               favorite.ToggleFavorite(route.View("HWIR Graph")).Favorites.Count == 0,
             "favorites toggle without mutating published data");
 
-        var objectFavoriteKey = route.View("Architecture") with { SelectionId = "exact-graph-node" };
-        var objectFavorites = route.ToggleFavorite(objectFavoriteKey);
+        WorkbenchDocumentKey objectFavoriteKey = route.View("Architecture") with { SelectionId = "exact-graph-node" };
+        WorkbenchDocuments objectFavorites = route.ToggleFavorite(objectFavoriteKey);
         Check(objectFavorites.Favorites.Contains(objectFavoriteKey) &&
               objectFavorites.Reconcile(snapshotB, 2).Favorites.Count == 0,
             "object favorites are scoped to exact workspace/revision, not node display name");
@@ -137,25 +137,25 @@ internal static class Ux02Smoke
                 ?.Favorites.Count == 0,
             "same display label but different graph-node ID cannot restore favorite");
 
-        var staleKey = new WorkbenchDocumentKey("HWIR Graph", snapshotA, 1, "x", artifactDigest);
-        var refreshed = all.Reconcile(snapshotA, 2);
+        WorkbenchDocumentKey staleKey = new WorkbenchDocumentKey("HWIR Graph", snapshotA, 1, "x", artifactDigest);
+        WorkbenchDocuments refreshed = all.Reconcile(snapshotA, 2);
         Check(refreshed.Tabs.All(t => t.Key.ArtifactId is null &&
              t.Key.SnapshotRevision == 2) &&
              refreshed.Back.Count == 0 && refreshed.Forward.Count == 0 &&
              refreshed.Favorites.Count == 0 && refreshed.Secondary is null &&
              refreshed.Navigate(staleKey) == refreshed,
              "watcher revision switch clears artifact selection/history across epochs");
-        var swapped = all.Reconcile(snapshotB, 2);
+        WorkbenchDocuments swapped = all.Reconcile(snapshotB, 2);
         Check(swapped.Tabs.Count == 1 && swapped.Active.ViewKind == "Architecture" &&
               swapped.Activate(staleKey) == swapped,
               "different project digest drops all selection and artifact keys");
 
-        var empty = initial.Close(initial.Active);
+        WorkbenchDocuments empty = initial.Close(initial.Active);
         Check(empty.Tabs.Count == 1 && empty.Active.ViewKind == "Architecture",
             "closing last document retains safe Architecture fallback");
 
-        var serialized = WorkbenchLayoutStore.Serialize(favorite);
-        var restored = WorkbenchLayoutStore.Parse(serialized, snapshotA, 1,
+        string serialized = WorkbenchLayoutStore.Serialize(favorite);
+        WorkbenchDocuments? restored = WorkbenchLayoutStore.Parse(serialized, snapshotA, 1,
             new Dictionary<string, WorkbenchInspectedArtifact>());
         Check(restored is not null && restored.Active.ViewKind == favorite.Active.ViewKind &&
               restored.Favorites.Count == 1 && restored.Favorites[0].ViewKind == "HWIR Graph" &&
@@ -170,7 +170,7 @@ internal static class Ux02Smoke
             new Dictionary<string, WorkbenchInspectedArtifact>()) is null,
             "unknown schema version refused");
 
-        var savedArtifactFavorite = route.ToggleFavorite(artifactA);
+        WorkbenchDocuments savedArtifactFavorite = route.ToggleFavorite(artifactA);
         Check(WorkbenchLayoutStore.Parse(WorkbenchLayoutStore.Serialize(savedArtifactFavorite),
             snapshotA, 1,
             new Dictionary<string, WorkbenchInspectedArtifact>
@@ -184,9 +184,9 @@ internal static class Ux02Smoke
                 ?.Favorites.Count == 0,
             "incompatible artifact kind drops saved favorite without opening file");
 
-        var withArtifact = initial.Navigate(artifactA);
-        var artifactJson = WorkbenchLayoutStore.Serialize(withArtifact);
-        var admitted = new Dictionary<string, WorkbenchInspectedArtifact>
+        WorkbenchDocuments withArtifact = initial.Navigate(artifactA);
+        string artifactJson = WorkbenchLayoutStore.Serialize(withArtifact);
+        Dictionary<string, WorkbenchInspectedArtifact> admitted = new Dictionary<string, WorkbenchInspectedArtifact>
         {
             ["hwir-one"] = new(StudioArtifactKind.HardwareIr, artifactDigest)
         };
@@ -216,15 +216,15 @@ internal static class Ux02Smoke
                   snapshotA, 1, admitted) is null,
             "corrupt/oversized preferences fail closed");
 
-        var inspectedSv = new StudioArtifactInspection(
+        StudioArtifactInspection inspectedSv = new StudioArtifactInspection(
             new StudioArtifactReference("sv-a", StudioArtifactKind.SystemVerilog,
                 "captured/a.sv", artifactDigest), "inspected/a.sv",
             artifactDigest, true, 32);
-        var inspectedOther = new StudioArtifactInspection(
+        StudioArtifactInspection inspectedOther = new StudioArtifactInspection(
             new StudioArtifactReference("sv-b", StudioArtifactKind.SystemVerilog,
                 "captured/b.sv", artifactDigest), "inspected/b.sv",
             artifactDigest, true, 32);
-        var session = new StudioWorkspaceSession(
+        StudioWorkspaceSession session = new StudioWorkspaceSession(
             "accepted/project.json",
             new StudioProjectManifest(StudioContractVersions.Project, "p", "Published",
                 [inspectedSv.Artifact, inspectedOther.Artifact]),
@@ -233,13 +233,13 @@ internal static class Ux02Smoke
             [inspectedSv, inspectedOther], null, null, null, null, [],
             RtlPreviews: [new StudioRtlPreview("sv-a", "inspected/a.sv",
                 artifactDigest, true, 32, "module exact; endmodule", null)]);
-        var svKey = new WorkbenchDocumentKey("SystemVerilog", snapshotA, 1,
+        WorkbenchDocumentKey svKey = new WorkbenchDocumentKey("SystemVerilog", snapshotA, 1,
             "sv-a", artifactDigest);
-        var matched = WorkbenchArtifactDocumentProjection.Describe(session, svKey, false);
+        WorkbenchArtifactDisplay matched = WorkbenchArtifactDocumentProjection.Describe(session, svKey, false);
         Check(matched.Admitted && matched.Preview == "module exact; endmodule" &&
               matched.Status == "StructuralOnly",
             "artifact tab shows only exact inspected decoded RTL preview");
-        var unrelated = WorkbenchArtifactDocumentProjection.Describe(session,
+        WorkbenchArtifactDisplay unrelated = WorkbenchArtifactDocumentProjection.Describe(session,
             svKey with { ArtifactId = "sv-b" }, false);
         Check(unrelated.Admitted && unrelated.Preview is null &&
               unrelated.Status.Contains("NoData", StringComparison.Ordinal),
@@ -251,7 +251,7 @@ internal static class Ux02Smoke
               !WorkbenchArtifactDocumentProjection.Describe(session, svKey, true).Admitted,
             "wrong bytes/kind/stale session refuse per-artifact content");
 
-        using var doc = JsonDocument.Parse(serialized);
+        using JsonDocument doc = JsonDocument.Parse(serialized);
         Check(!serialized.Contains("Process.Start", StringComparison.Ordinal) &&
               !serialized.Contains("http:", StringComparison.Ordinal) &&
               doc.RootElement.GetProperty("tabs").EnumerateArray()

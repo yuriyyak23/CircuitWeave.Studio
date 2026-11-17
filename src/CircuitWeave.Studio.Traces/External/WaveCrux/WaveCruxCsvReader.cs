@@ -29,7 +29,7 @@ internal static class WaveCruxCsvReader
         if (csv.Length == 0 || csv[0] == '\uFEFF' || csv.Contains('\0') ||
             !csv.EndsWith('\n'))
             throw new InvalidDataException("CSV must be UTF-8, NUL-free, and line terminated.");
-        var lines = csv.Split('\n');
+        string[] lines = csv.Split('\n');
         if (lines.Length is < 2 or > MaxRows + 2 || lines[^1] != "")
             throw new InvalidDataException("Invalid or oversized CSV row count.");
 
@@ -42,21 +42,21 @@ internal static class WaveCruxCsvReader
         List<WaveCruxCsvRow> result = new List<WaveCruxCsvRow>(lines.Length - 2);
         for (int i = 1; i < lines.Length - 1; i++)
         {
-            var raw = StripCr(lines[i]);
+            string raw = StripCr(lines[i]);
             List<string> parts = ParseLine(raw);
             if (parts.Count != header.Count)
                 throw new InvalidDataException("WaveCrux CSV column count mismatch.");
             if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture,
-                    out var rowId) || rowId < 0 ||
+                    out int rowId) || rowId < 0 ||
                 !ulong.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture,
-                    out var start) ||
+                    out ulong start) ||
                 !ulong.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture,
-                    out var end) ||
+                    out ulong end) ||
                 parts[4].Length is < 1 or > 256 ||
                 parts[5] is not ("true" or "false"))
                 throw new InvalidDataException("Invalid transaction row number, time or error field.");
             Dictionary<string, string> fields = new Dictionary<string, string>(StringComparer.Ordinal);
-            for (var column = FixedColumns.Length; column < header.Count; column++)
+            for (int column = FixedColumns.Length; column < header.Count; column++)
             {
                 fields.Add(header[column], parts[column]);
             }
@@ -86,10 +86,10 @@ internal static class WaveCruxCsvReader
             if (pos < line.Length && line[pos] == '"')
             {
                 pos++;
-                var closed = false;
+                bool closed = false;
                 while (pos < line.Length)
                 {
-                    var current = line[pos++];
+                    char current = line[pos++];
                     if (current != '"')
                     {
                         value.Append(current);

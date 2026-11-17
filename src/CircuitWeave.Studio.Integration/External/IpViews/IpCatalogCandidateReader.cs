@@ -145,12 +145,12 @@ public static class IpCatalogCandidateReader
     {
         Fields(item, "coreId", "producer", "kind", "revision", "spdx", "noticePath",
             "qualification", "files", "dependencies", "parameters", "bus", "csr");
-        var id = Text(item, "coreId");
+        string id = Text(item, "coreId");
         if (id.Length > 160 || !id.All(c => IsWord(c) || c is ':' or '.' or '-' or '/'))
             throw Fail("Invalid stable core ID.");
-        var producer = Text(item, "producer");
-        var kind = Text(item, "kind");
-        var expected = producer switch
+        string producer = Text(item, "producer");
+        string kind = Text(item, "kind");
+        string expected = producer switch
         {
             "FuseSoC" or "Bender" => "Fileset",
             "PeakRDL" or "RgGen" => "RegisterMap",
@@ -158,12 +158,12 @@ public static class IpCatalogCandidateReader
             _ => throw Fail("Unrecognized IP producer.")
         };
         if (kind != expected) throw Fail("IP producer/kind mismatch.");
-        var revision = Text(item, "revision");
+        string revision = Text(item, "revision");
         if (!Revision(revision)) throw Fail("Core revision must be a pinned 40-digit commit.");
-        var spdx = Text(item, "spdx");
+        string spdx = Text(item, "spdx");
         if (!Spdx(spdx)) throw Fail("Missing, ambiguous or unsupported SPDX identifier.");
-        var noticePath = SafePath(Text(item, "noticePath"), false);
-        var qualification = Text(item, "qualification");
+        string noticePath = SafePath(Text(item, "noticePath"), false);
+        string qualification = Text(item, "qualification");
         if (qualification is not ("Unqualified" or "Blocked"))
             throw Fail("Fixture cannot claim qualification or verification.");
 
@@ -172,12 +172,12 @@ public static class IpCatalogCandidateReader
         foreach (JsonElement file in Array(Prop(item, "files"), 4096))
         {
             Fields(file, "path", "role", "sha256");
-            var path = SafePath(Text(file, "path"), true);
+            string path = SafePath(Text(file, "path"), true);
             if (!paths.Add(path)) throw Fail("Duplicate or case-aliased file path.");
-            var role = Text(file, "role");
+            string role = Text(file, "role");
             if (role is not ("rtl" or "include" or "data" or "registerSpec"))
                 throw Fail("Executable/script file roles are forbidden.");
-            var sha = Text(file, "sha256");
+            string sha = Text(file, "sha256");
             if (!Digest(sha)) throw Fail("Unpinned source file.");
             files.Add(new(path, role, sha));
         }
@@ -186,13 +186,13 @@ public static class IpCatalogCandidateReader
         foreach (JsonElement dep in Array(Prop(item, "dependencies"), 512))
         {
             Fields(dep, "coreId", "revision", "contentDigest");
-            var depId = Text(dep, "coreId");
+            string depId = Text(dep, "coreId");
             if (depId.Length > 160 ||
                 !depId.All(c => IsWord(c) || c is ':' or '.' or '-' or '/'))
                 throw Fail("Invalid dependency ID.");
             if (!seenDeps.Add(depId)) throw Fail("Duplicate locked dependency.");
-            var lockRevision = Text(dep, "revision");
-            var contentDigest = Text(dep, "contentDigest");
+            string lockRevision = Text(dep, "revision");
+            string contentDigest = Text(dep, "contentDigest");
             if (!Revision(lockRevision) || !Digest(contentDigest))
                 throw Fail("Dependency lacks an immutable revision/content digest.");
             dependencies.Add(new(depId, lockRevision, contentDigest));
@@ -202,7 +202,7 @@ public static class IpCatalogCandidateReader
         foreach (JsonElement parameter in Array(Prop(item, "parameters"), 512))
         {
             Fields(parameter, "name", "value");
-            var name = Symbol(Text(parameter, "name"));
+            string name = Symbol(Text(parameter, "name"));
             if (!paramNames.Add(name)) throw Fail("Duplicate parameter.");
             parameters.Add(new(name, Text(parameter, "value")));
         }
@@ -216,8 +216,8 @@ public static class IpCatalogCandidateReader
             throw Fail("AXI IP lacks bus clock/reset and memory metadata.");
         if (csr is not null && bus is not null)
         {
-            var busEnd = End(bus.MemoryBase, bus.MemorySize);
-            var csrEnd = End(csr.BaseAddress, csr.SizeBytes);
+            ulong busEnd = End(bus.MemoryBase, bus.MemorySize);
+            ulong csrEnd = End(csr.BaseAddress, csr.SizeBytes);
             if (csr.BaseAddress < bus.MemoryBase || csrEnd > busEnd)
                 throw Fail("CSR address range exceeds declared bus memory bounds.");
         }
@@ -232,17 +232,17 @@ public static class IpCatalogCandidateReader
     {
         Fields(bus, "protocol", "memoryBase", "memorySize", "latencyCycles",
             "clock", "reset", "resetPolarity");
-        var protocol = Text(bus, "protocol");
+        string protocol = Text(bus, "protocol");
         if (protocol is not ("AXI4" or "AXI4-Lite" or "APB" or "Wishbone"))
             throw Fail("Unknown bus protocol.");
-        var start = Unsigned(bus, "memoryBase");
-        var size = Unsigned(bus, "memorySize");
+        ulong start = Unsigned(bus, "memoryBase");
+        ulong size = Unsigned(bus, "memorySize");
         End(start, size);
         JsonElement latency = Prop(bus, "latencyCycles");
         if (latency.ValueKind != JsonValueKind.Number ||
-            !latency.TryGetInt32(out var cycles) || cycles < 0 || cycles > 1000000)
+            !latency.TryGetInt32(out int cycles) || cycles < 0 || cycles > 1000000)
             throw Fail("Invalid bounded bus latency.");
-        var polarity = Text(bus, "resetPolarity");
+        string polarity = Text(bus, "resetPolarity");
         if (polarity is not ("active-low" or "active-high"))
             throw Fail("Invalid reset polarity.");
         return new(protocol, start, size, cycles,
@@ -252,8 +252,8 @@ public static class IpCatalogCandidateReader
     private static IpCsrView ReadCsr(JsonElement csr)
     {
         Fields(csr, "baseAddress", "sizeBytes", "registers");
-        var start = Unsigned(csr, "baseAddress");
-        var size = Unsigned(csr, "sizeBytes");
+        ulong start = Unsigned(csr, "baseAddress");
+        ulong size = Unsigned(csr, "sizeBytes");
         End(start, size);
         List<IpRegisterView> registers = new List<IpRegisterView>();
         HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -261,24 +261,24 @@ public static class IpCatalogCandidateReader
         foreach (JsonElement reg in Array(Prop(csr, "registers"), 8192))
         {
             Fields(reg, "name", "offsetBytes", "widthBits", "access", "resetValue");
-            var name = Symbol(Text(reg, "name"));
+            string name = Symbol(Text(reg, "name"));
             if (!names.Add(name)) throw Fail("Duplicate register name.");
-            var offset = Unsigned(reg, "offsetBytes");
+            ulong offset = Unsigned(reg, "offsetBytes");
             JsonElement width = Prop(reg, "widthBits");
             if (width.ValueKind != JsonValueKind.Number ||
-                !width.TryGetInt32(out var bits) || bits is not (8 or 16 or 32 or 64))
+                !width.TryGetInt32(out int bits) || bits is not (8 or 16 or 32 or 64))
                 throw Fail("Unsupported CSR register width.");
-            var bytes = (ulong)(bits / 8);
+            ulong bytes = (ulong)(bits / 8);
             if (offset > size || bytes > size - offset ||
                 // A relative offset can be aligned while the actual address
                 // is misaligned if baseAddress is not aligned.
                 (start + offset) % bytes != 0)
                 throw Fail("CSR register out of bounds or misaligned.");
             ranges.Add((offset, End(offset, bytes)));
-            var access = Text(reg, "access");
+            string access = Text(reg, "access");
             if (access is not ("RO" or "RW" or "WO" or "W1C"))
                 throw Fail("Unknown CSR access mode.");
-            var reset = Unsigned(reg, "resetValue");
+            ulong reset = Unsigned(reg, "resetValue");
             if (bits < 64 && reset >= (1UL << bits))
                 throw Fail("CSR reset value exceeds register width.");
             registers.Add(new(name, offset, bits, access, reset));
@@ -286,7 +286,7 @@ public static class IpCatalogCandidateReader
         // Sorting once is O(n log n), unlike per-register Any() (O(n²));
         // essential for hostile but within-budget 8192-register candidates.
         ranges.Sort(static (a, b) => a.Start.CompareTo(b.Start));
-        for (var i = 1; i < ranges.Count; i++)
+        for (int i = 1; i < ranges.Count; i++)
             if (ranges[i].Start < ranges[i - 1].End)
                 throw Fail("Overlapping CSR register addresses.");
         return new(start, size,
@@ -304,7 +304,7 @@ public static class IpCatalogCandidateReader
     private static ulong Unsigned(JsonElement item, string property)
     {
         JsonElement value = Prop(item, property);
-        if (value.ValueKind != JsonValueKind.Number || !value.TryGetUInt64(out var number))
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetUInt64(out ulong number))
             throw Fail("Expected unsigned integer: " + property);
         return number;
     }
@@ -326,7 +326,7 @@ public static class IpCatalogCandidateReader
             throw Fail("Untrusted path (must be portable relative data-only path).");
         if (artifact)
         {
-            var extension = Path.GetExtension(path);
+            string extension = Path.GetExtension(path);
             if (extension is not (".sv" or ".v" or ".svh" or ".vh" or ".rdl" or
                 ".json" or ".yaml" or ".yml" or ".mem" or ".hex" or ".txt"))
                 throw Fail("Scripts, binaries and other unreviewed file types are refused.");
@@ -341,7 +341,7 @@ public static class IpCatalogCandidateReader
     // as DOS devices (including e.g. CON.sv or LPT1.rdl).
     private static bool IsWindowsDeviceName(string segment)
     {
-        var stem = segment.Split('.')[0];
+        string stem = segment.Split('.')[0];
         return stem.Equals("CON", StringComparison.OrdinalIgnoreCase) ||
             stem.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
             stem.Equals("AUX", StringComparison.OrdinalIgnoreCase) ||

@@ -1,3 +1,4 @@
+using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Bindings;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Pages;
@@ -15,17 +16,17 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
 {
     public override Element Render()
     {
-        var (mode, setMode) = UseState(0);
-        var (query, setQuery) = UseState("");
-        var (provider, setProvider) = UseState("");
-        var (filter, setFilter) = UseState("All");
-        var (sort, setSort) = UseState("Source");
-        var (descending, setDescending) = UseState(false);
-        var (dense, setDense) = UseState(true);
-        var (page, setPage) = UseState(0);
+        (int mode, Action<int>? setMode) = UseState(0);
+        (string? query, Action<string>? setQuery) = UseState("");
+        (string? provider, Action<string>? setProvider) = UseState("");
+        (string? filter, Action<string>? setFilter) = UseState("All");
+        (string? sort, Action<string>? setSort) = UseState("Source");
+        (bool descending, Action<bool>? setDescending) = UseState(false);
+        (bool dense, Action<bool>? setDense) = UseState(true);
+        (int page, Action<int>? setPage) = UseState(0);
 
-        var snapshot = Props.Matrix;
-        var session = Props.Session;
+        BindingMatrixSnapshot? snapshot = Props.Matrix;
+        StudioWorkspaceSession? session = Props.Session;
         if (session is null)
             return VStack(8,
                 WorkspaceChrome.Header("Bindings & IP", "Read-only contract inspection", false),
@@ -54,7 +55,7 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
 
         if (snapshot is null || snapshot.Availability != BindingMatrixAvailability.Inspected)
         {
-            var accepted = session.Artifacts.Where(a =>
+            StudioArtifactInspection[] accepted = session.Artifacts.Where(a =>
                 a.Artifact.Kind == CircuitWeave.Studio.Contracts.StudioArtifactKind.HardwareBindings)
                 .Take(16).ToArray();
             return VStack(8,
@@ -77,12 +78,12 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                     .AutomationName("Open read only Tool Center"));
         }
 
-        var rows = snapshot.Rows;
+        IReadOnlyList<BindingMatrixRow> rows = snapshot.Rows;
         int matches = BindingMatrixProjection.Count(rows, query, filter, provider);
         int pages = Math.Max(1, (matches + BindingMatrixProjection.PageSize - 1) /
             BindingMatrixProjection.PageSize);
         int currentPage = Math.Clamp(page, 0, pages - 1);
-        var visible = BindingMatrixProjection.Filter(
+        IReadOnlyList<BindingMatrixRow> visible = BindingMatrixProjection.Filter(
             rows, query, filter, sort, currentPage, provider, descending);
         BindingMatrixRow? selected = Props.Selected?.Resolve(snapshot, Props.Revision);
 

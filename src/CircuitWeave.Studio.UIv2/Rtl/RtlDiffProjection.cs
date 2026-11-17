@@ -29,21 +29,21 @@ public static class RtlDiffProjection
             !ValidIdentity(left) || !ValidIdentity(right) ||
             left.Identity == right.Identity)
             throw new InvalidDataException("Two distinct exact read-only RTL previews are required.");
-        var a = RtlTextProjection.Create(left.Text);
-        var b = RtlTextProjection.Create(right.Text);
-        var ls = a.Lines.Take(MaxLinesPerSide).ToArray();
-        var rs = b.Lines.Take(MaxLinesPerSide).ToArray();
+        RtlTextProjection a = RtlTextProjection.Create(left.Text);
+        RtlTextProjection b = RtlTextProjection.Create(right.Text);
+        RtlDisplayLine[] ls = a.Lines.Take(MaxLinesPerSide).ToArray();
+        RtlDisplayLine[] rs = b.Lines.Take(MaxLinesPerSide).ToArray();
         bool partial = a.Partial || b.Partial ||
             a.Lines.Count > MaxLinesPerSide || b.Lines.Count > MaxLinesPerSide;
         // 321x321 cells at most. Only complete displayed lines are matchable.
-        var dp = new int[ls.Length + 1, rs.Length + 1];
+        int[,] dp = new int[ls.Length + 1, rs.Length + 1];
         for (int i = ls.Length - 1; i >= 0; i--)
             for (int j = rs.Length - 1; j >= 0; j--)
                 dp[i, j] = Equal(ls[i], rs[j])
                     ? 1 + dp[i + 1, j + 1]
                     : Math.Max(dp[i + 1, j], dp[i, j + 1]);
 
-        var rows = new List<RtlDiffRow>(ls.Length + rs.Length);
+        List<RtlDiffRow> rows = new List<RtlDiffRow>(ls.Length + rs.Length);
         int x = 0, y = 0;
         while (x < ls.Length || y < rs.Length)
         {
@@ -68,7 +68,7 @@ public static class RtlDiffProjection
 
     private static bool ValidIdentity(RtlArtifactDocument document)
     {
-        var id = document.Identity;
+        RtlDocumentIdentity id = document.Identity;
         return id.ReadOnly && id.Revision > 0 && document.Size > 0 &&
             id.ViewKind == "Code" &&
             !string.IsNullOrWhiteSpace(id.ProjectId) &&

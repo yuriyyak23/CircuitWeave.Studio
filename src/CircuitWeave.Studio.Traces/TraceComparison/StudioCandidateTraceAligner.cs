@@ -80,7 +80,7 @@ public sealed class StudioCandidateTraceAligner
     {
         ArgumentNullException.ThrowIfNull(golden);
         ArgumentNullException.ThrowIfNull(rtl);
-        var count = (options ?? new StudioTraceAlignmentOptions()).ContextCount;
+        int count = (options ?? new StudioTraceAlignmentOptions()).ContextCount;
         if (count is < 1 or > 1024)
             throw new ArgumentOutOfRangeException(nameof(options), "ContextCount must be 1..1024.");
         if (golden.Count > MaxEvents || rtl.Count > MaxEvents)
@@ -135,7 +135,7 @@ public sealed class StudioCandidateTraceAligner
 
         if (gi != golden.Count || ri != rtl.Count)
         {
-            var sequence = gi < golden.Count ? golden[gi].Sequence : rtl[ri].Sequence;
+            long sequence = gi < golden.Count ? golden[gi].Sequence : rtl[ri].Sequence;
             return Issue(StudioTraceDifferenceKind.EventCountMismatch, sequence, gi, ri,
                 "Candidate trace event counts differ; trailing event has no counterpart.");
         }
@@ -152,8 +152,8 @@ public sealed class StudioCandidateTraceAligner
         {
             cancellationToken.ThrowIfCancellationRequested();
             StudioRetireEvent? ev = events[i];
-            var gi = isGolden ? i : (int?)null;
-            var ri = isGolden ? (int?)null : i;
+            int? gi = isGolden ? i : (int?)null;
+            int? ri = isGolden ? (int?)null : i;
             if (ev is null || ev.Sequence < 0 || ev.Cycle is < 0 ||
                 !IsCanonicalUnsigned64(ev.Pc) || !IsCanonicalUnsigned64(ev.Instruction) ||
                 ev.SlotClass is null || ev.RegisterWrite is null ||
@@ -186,7 +186,7 @@ public sealed class StudioCandidateTraceAligner
         if (value is null || value.Length is < 3 or > 18 ||
             !value.StartsWith("0x", StringComparison.Ordinal) ||
             !ulong.TryParse(value.AsSpan(2), NumberStyles.AllowHexSpecifier,
-                CultureInfo.InvariantCulture, out var number))
+                CultureInfo.InvariantCulture, out ulong number))
             return false;
         return value.Equals("0x" + number.ToString("x", CultureInfo.InvariantCulture),
             StringComparison.Ordinal);

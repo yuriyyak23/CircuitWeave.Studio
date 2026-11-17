@@ -8,6 +8,8 @@ using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using static Microsoft.UI.Reactor.Factories;
+using Microsoft.Windows.Storage.Pickers;
+using System.Text;
 
 namespace CircuitWeave.Studio.WinUI.Components.ExternalTools;
 
@@ -75,7 +77,7 @@ internal static class ToolCenterStatusAccessibility
             ? text[..pathMarker.Index] + "[path and remaining diagnostic omitted]"
             : text;
         string bounded = ToolCenterProjection.SafeToolOutput(pathRedacted, 256);
-        var oneLine = new System.Text.StringBuilder(bounded.Length);
+        StringBuilder oneLine = new System.Text.StringBuilder(bounded.Length);
         bool pendingSpace = false;
         foreach (char character in bounded)
         {
@@ -194,14 +196,14 @@ internal sealed class ToolCenterPanel : Component<ToolCenterPanelProps>
         _sessionExitCleanup.Track(_hostSessionForCleanup is { } cleanupSession
             ? cleanupSession.Cancel : null);
         (string query, Action<string> setQuery) = UseState("");
-        var (searchRef, _) = this.UseElementFocus();
+        (Microsoft.UI.Reactor.Input.ElementRef? searchRef, Action _) = this.UseElementFocus();
         (string group, Action<string> setGroup) = UseState("All");
         (string stageFilter, Action<string> setStageFilter) = UseState("All");
         (string? selectedId, Action<string?> setSelectedId) = UseState<string?>(null);
         (bool advanced, Action<bool> setAdvanced) = UseState(false);
         (int page, Action<int> setPage) = UseState(0);
-        var (previousPageRef, focusPreviousPage) = this.UseElementFocus();
-        var (nextPageRef, focusNextPage) = this.UseElementFocus();
+        (Microsoft.UI.Reactor.Input.ElementRef? previousPageRef, Action? focusPreviousPage) = this.UseElementFocus();
+        (Microsoft.UI.Reactor.Input.ElementRef? nextPageRef, Action? focusNextPage) = this.UseElementFocus();
         (int runtimePage, Action<int> setRuntimePage) = UseState(0);
         (bool inspecting, Action<bool> setInspecting) = UseState(false);
         (string inspectionMessage, Action<string> setInspectionMessage) = UseState(
@@ -309,7 +311,7 @@ internal sealed class ToolCenterPanel : Component<ToolCenterPanelProps>
                 setInspectionMessage("BLOCKED: no selected executable path; download metadata is not executable.");
                 return;
             }
-            var run = new CancellationTokenSource();
+            CancellationTokenSource run = new CancellationTokenSource();
             _inspection = run;
             // Any new binary inspection invalidates the previously inspected host status.
             if (hostView?.Consent == ExternalToolConsent.ApprovedOnce)
@@ -372,7 +374,7 @@ internal sealed class ToolCenterPanel : Component<ToolCenterPanelProps>
                 setHostMessage("NOT AVAILABLE: this entry has no generic version action; use its dedicated workflow or read-only inspection.");
                 return;
             }
-            var run = new CancellationTokenSource();
+            CancellationTokenSource run = new CancellationTokenSource();
             _hostOperation = run;
             setHostBusy(true);
             setHostView(null);
@@ -454,7 +456,7 @@ internal sealed class ToolCenterPanel : Component<ToolCenterPanelProps>
                 hostView.Revision != Props.HostSession.Revision ||
                 Props.HostSession.AcceptedIdentity != Props.SnapshotIdentity) return;
             ToolCenterHostSession current = Props.HostSession;
-            var run = new CancellationTokenSource();
+            CancellationTokenSource run = new CancellationTokenSource();
             _hostOperation = run;
             setHostBusy(true);
             setHostView(null); // one-use intent is consumed, never replayable from UI
@@ -501,7 +503,7 @@ internal sealed class ToolCenterPanel : Component<ToolCenterPanelProps>
                 detail?.Definition.Id != "graphviz") return;
             ToolCenterHostSession current = Props.HostSession;
             StudioGraphSnapshot acceptedGraph = Props.Graph;
-            var run = new CancellationTokenSource();
+            CancellationTokenSource run = new CancellationTokenSource();
             _hostOperation = run;
             setHostBusy(true);
             setGraphvizCandidate(null);
@@ -557,14 +559,14 @@ internal sealed class ToolCenterPanel : Component<ToolCenterPanelProps>
             {
                 Microsoft.UI.Xaml.Window window = ReactorApp.PrimaryWindow?.NativeWindow
                     ?? throw new InvalidOperationException("Studio window is not initialized.");
-                var picker = new Microsoft.Windows.Storage.Pickers.FileSavePicker(window.AppWindow.Id)
+                FileSavePicker picker = new Microsoft.Windows.Storage.Pickers.FileSavePicker(window.AppWindow.Id)
                 {
                     SuggestedFileName = "circuitweave-graphviz-candidate",
                     DefaultFileExtension = ".svg",
                     ShowOverwritePrompt = false
                 };
                 picker.FileTypeChoices.Add("Sanitized SVG candidate", new List<string> { ".svg" });
-                var file = await picker.PickSaveFileAsync();
+                PickFileResult? file = await picker.PickSaveFileAsync();
                 if (file is null) { setHostMessage("SVG candidate export cancelled · no file written."); return; }
                 if (Props.SnapshotWarning is not null || Props.WorkspaceLoading || !Props.HasAcceptedWorkspace ||
                     Props.HostSession?.AcceptedIdentity != Props.SnapshotIdentity ||
@@ -574,7 +576,7 @@ internal sealed class ToolCenterPanel : Component<ToolCenterPanelProps>
                 string path = Path.GetFullPath(file.Path);
                 if (!GraphvizCandidateExportPolicy.IsSafeDestination(path, Props.ProjectPath))
                     throw new InvalidDataException("Choose an SVG destination outside the published project directory.");
-                await using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                await using FileStream output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                     4096, FileOptions.Asynchronous);
                 byte[] bytes = System.Text.Encoding.UTF8.GetBytes(safeSvg.Markup);
                 await output.WriteAsync(bytes);

@@ -59,7 +59,7 @@ public sealed class PinnedGraphvizLayoutProvider
             return Blocked("Blocked: no explicitly approved pinned Graphviz provider.", layout);
 
         using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var slotHeld = false;
+        bool slotHeld = false;
         try
         {
             ValidateApproval(approval);
@@ -67,14 +67,14 @@ public sealed class PinnedGraphvizLayoutProvider
             deadline.CancelAfter(approval.Timeout);
             await ProcessSlots.WaitAsync(deadline.Token);
             slotHeld = true;
-            var executable = approval.AbsoluteExecutablePath;
+            string executable = approval.AbsoluteExecutablePath;
             if (!await MatchesApprovalAsync(approval, deadline.Token))
                 return Blocked("Blocked: executable is not a pinned native binary.", layout);
 
             ProcessOutput versionResult = await RunAsync(executable, "-V", null, 16 * 1024, deadline.Token);
             if (versionResult.ExitCode != 0)
                 return Blocked("Blocked: Graphviz version query failed.", layout);
-            var version = StrictUtf8.GetString(
+            string version = StrictUtf8.GetString(
                 versionResult.Stderr.Length == 0 ? versionResult.Stdout : versionResult.Stderr).Trim();
             if (!version.Equals(approval.ExactVersionOutput, StringComparison.Ordinal))
                 return Blocked("Blocked: Graphviz version mismatch.", layout);
@@ -89,13 +89,13 @@ public sealed class PinnedGraphvizLayoutProvider
                 SvgDisplaySanitizer.MaximumSvgBytes, deadline.Token);
             if (output.ExitCode != 0)
                 return Blocked("Blocked: Graphviz exited with code " + output.ExitCode + ".", layout);
-            var candidate = StrictUtf8.GetString(output.Stdout);
-            var digest = Convert.ToHexString(SHA256.HashData(output.Stdout)).ToLowerInvariant();
-            if (!GraphvizSvgPreamble.TryRemoveKnownDoctype(candidate, out var normalized) ||
+            string candidate = StrictUtf8.GetString(output.Stdout);
+            string digest = Convert.ToHexString(SHA256.HashData(output.Stdout)).ToLowerInvariant();
+            if (!GraphvizSvgPreamble.TryRemoveKnownDoctype(candidate, out string? normalized) ||
                 normalized is null)
                 return Blocked("Blocked: unrecognized or unsafe SVG doctype.", layout, digest);
             // Even a recognized Graphviz prologue is never parsed as DTD.
-            if (!SvgDisplaySanitizer.TryCreate(normalized, out SafeSvgDocument? safe, out var message))
+            if (!SvgDisplaySanitizer.TryCreate(normalized, out SafeSvgDocument? safe, out string? message))
                 return Blocked(message, layout, digest);
             ValidateApproval(approval);
             if (!await MatchesApprovalAsync(approval, deadline.Token))
@@ -134,7 +134,7 @@ public sealed class PinnedGraphvizLayoutProvider
     {
         ArgumentNullException.ThrowIfNull(layout);
         ArgumentNullException.ThrowIfNull(approval);
-        var keyMaterial = string.Join("\n", "cwstudio.s07.graphviz-svg/v2",
+        string keyMaterial = string.Join("\n", "cwstudio.s07.graphviz-svg/v2",
             layout.CacheIdentity, approval.ExecutableSha256.ToLowerInvariant(),
             approval.ExactVersionOutput, "-Tsvg", SvgDisplaySanitizer.PolicyVersion);
         return Convert.ToHexString(
@@ -149,12 +149,12 @@ public sealed class PinnedGraphvizLayoutProvider
             81920, FileOptions.SequentialScan);
         if (stream.Length is < 4 or > MaximumExecutableBytes)
             return false;
-        var header = new byte[4];
+        byte[] header = new byte[4];
         await stream.ReadExactlyAsync(header, cancellationToken);
         if (!IsNativeBinary(header))
             return false;
         stream.Position = 0;
-        var actual = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken));
+        string actual = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken));
         return actual.Equals(approval.ExecutableSha256, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -165,7 +165,7 @@ public sealed class PinnedGraphvizLayoutProvider
 
     private static void ValidateApproval(GraphvizToolApproval approval)
     {
-        var path = approval.AbsoluteExecutablePath;
+        string path = approval.AbsoluteExecutablePath;
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) ||
             path != Path.GetFullPath(path) || !File.Exists(path))
             throw new InvalidDataException("Executable path must be existing, absolute and canonical.");
@@ -183,7 +183,7 @@ public sealed class PinnedGraphvizLayoutProvider
         FileInfo file = new FileInfo(path);
         if ((file.Attributes & FileAttributes.ReparsePoint) != 0 || file.LinkTarget is not null)
             throw new InvalidDataException("Reparse-point executable is forbidden.");
-        var parent = Path.GetDirectoryName(path);
+        string? parent = Path.GetDirectoryName(path);
         while (!string.IsNullOrEmpty(parent))
         {
             DirectoryInfo directory = new DirectoryInfo(parent);
@@ -191,7 +191,7 @@ public sealed class PinnedGraphvizLayoutProvider
                 (directory.Attributes & FileAttributes.ReparsePoint) != 0 ||
                 directory.LinkTarget is not null)
                 throw new InvalidDataException("Reparse-point directory is forbidden.");
-            var next = Path.GetDirectoryName(parent);
+            string? next = Path.GetDirectoryName(parent);
             if (next == parent) break;
             parent = next;
         }
@@ -212,8 +212,8 @@ public sealed class PinnedGraphvizLayoutProvider
     {
         if (_processRunner is not null)
         {
-            var inputBytes = input is null ? null : StrictUtf8.GetBytes(input);
-            var result = await _processRunner.RunAsync(new GraphvizProcessRequest(executable,
+            byte[]? inputBytes = input is null ? null : StrictUtf8.GetBytes(input);
+            GraphvizProcessResult result = await _processRunner.RunAsync(new GraphvizProcessRequest(executable,
                 Path.GetTempPath(), singleArgument, inputBytes, maximumOutputBytes), cancellationToken);
             if (result.OutputTruncated || result.StandardOutput.Length > maximumOutputBytes || result.StandardError.Length > 16 * 1024)
                 throw new InvalidDataException("Graphviz output exceeded its byte budget.");
@@ -231,7 +231,7 @@ public sealed class PinnedGraphvizLayoutProvider
         // No argv or executable path is ever supplied by the snapshot or manifest.
         start.ArgumentList.Add(singleArgument);
         start.Environment.Clear();
-        foreach (var name in new[] { "DOTNET_ROOT", "DOTNET_ROOT_X64", "SYSTEMROOT", "WINDIR" })
+        foreach (string? name in new[] { "DOTNET_ROOT", "DOTNET_ROOT_X64", "SYSTEMROOT", "WINDIR" })
             if (Environment.GetEnvironmentVariable(name) is { Length: > 0 } value)
                 start.Environment[name] = value;
 
@@ -275,10 +275,10 @@ public sealed class PinnedGraphvizLayoutProvider
         Stream stream, int maximum, CancellationToken cancellationToken)
     {
         using MemoryStream output = new MemoryStream();
-        var buffer = new byte[8192];
+        byte[] buffer = new byte[8192];
         while (true)
         {
-            var count = await stream.ReadAsync(buffer, cancellationToken);
+            int count = await stream.ReadAsync(buffer, cancellationToken);
             if (count == 0) break;
             if (output.Length + count > maximum)
                 throw new InvalidDataException("Provider output exceeded its byte budget.");

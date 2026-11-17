@@ -27,7 +27,7 @@ public static class EvidenceReportReader
             .Take(2).ToArray();
         if (matches.Length != 1 || matches[0].Artifact.Kind != StudioArtifactKind.VerificationReport)
             throw new InvalidDataException("Report does not have one accepted verification artifact identity.");
-        var item = matches[0];
+        StudioArtifactInspection item = matches[0];
         if (!EvidenceMatrixProjector.IsManifestMember(session, item) ||
             !EvidenceMatrixProjector.IsPinned(item) || item.ActualSize > MaxReportBytes)
             throw new InvalidDataException("Report SHA-256/size is mismatched or exceeds the bounded reader limit.");
@@ -50,7 +50,7 @@ public static class EvidenceReportReader
         string expected = Path.GetFullPath(Path.Combine(root,
             relative.Replace('/', Path.DirectorySeparatorChar)));
         string actual = Path.GetFullPath(item.AbsolutePath);
-        var comparison = OperatingSystem.IsWindows() ?
+        StringComparison comparison = OperatingSystem.IsWindows() ?
             StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         if (!string.Equals(expected, actual, comparison) ||
             !Path.IsPathFullyQualified(actual))

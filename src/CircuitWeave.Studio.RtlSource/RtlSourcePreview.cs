@@ -78,11 +78,11 @@ public sealed class RtlSourceDocument
         foreach (RtlSourceLine line in Lines)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var from = 0;
+            int from = 0;
             while (from <= line.Text.Length - query.Length)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var offset = line.Text.IndexOf(query, from, StringComparison.OrdinalIgnoreCase);
+                int offset = line.Text.IndexOf(query, from, StringComparison.OrdinalIgnoreCase);
                 if (offset < 0) break;
                 found.Add(new RtlSearchHit(line.Number, offset + 1, line.Text));
                 if (found.Count == maxResults) return found.AsReadOnly();
@@ -131,15 +131,15 @@ public sealed class RtlSourcePreview
                 (verifiedImmutableStream.Position != 0 ||
                  verifiedImmutableStream.Length != artifact.ByteLength!.Value))
                 return new(null, "Validated stream position/length does not match artifact.");
-            var limit = artifact.ByteLength!.Value <= MaxPreviewBytes
+            int limit = artifact.ByteLength!.Value <= MaxPreviewBytes
                 ? checked((int)artifact.ByteLength.Value + 1) : MaxPreviewBytes;
             using MemoryStream buffer = new MemoryStream(Math.Min(limit, MaxPreviewBytes));
-            var block = new byte[16 * 1024];
+            byte[] block = new byte[16 * 1024];
             while (buffer.Length < limit)
             {
                 deadline.Token.ThrowIfCancellationRequested();
-                var length = Math.Min(block.Length, limit - (int)buffer.Length);
-                var read = await verifiedImmutableStream.ReadAsync(
+                int length = Math.Min(block.Length, limit - (int)buffer.Length);
+                int read = await verifiedImmutableStream.ReadAsync(
                     block.AsMemory(0, length), deadline.Token).ConfigureAwait(false);
                 if (read == 0) break;
                 buffer.Write(block, 0, read);
@@ -153,9 +153,9 @@ public sealed class RtlSourcePreview
                 buffer.Length != MaxPreviewBytes)
                 return new(null, "Validated stream ended before the preview byte bound.");
 
-            var truncated = artifact.ByteLength > MaxPreviewBytes;
+            bool truncated = artifact.ByteLength > MaxPreviewBytes;
             Span<byte> bytes = buffer.GetBuffer().AsSpan(0, (int)buffer.Length);
-            var text = DecodeUtf8(bytes, truncated);
+            string text = DecodeUtf8(bytes, truncated);
             List<RtlSourceDiagnostic> diagnostics = new List<RtlSourceDiagnostic>();
             if (truncated)
                 diagnostics.Add(new("RTL_BYTES_TRUNCATED", "Preview limited to 2 MiB; rest of artifact was not inspected."));
@@ -186,10 +186,10 @@ public sealed class RtlSourcePreview
 
     private static string DecodeUtf8(ReadOnlySpan<byte> bytes, bool truncated)
     {
-        var position = 0;
+        int position = 0;
         while (position < bytes.Length)
         {
-            OperationStatus status = Rune.DecodeFromUtf8(bytes[position..], out _, out var consumed);
+            OperationStatus status = Rune.DecodeFromUtf8(bytes[position..], out _, out int consumed);
             if (status == OperationStatus.Done)
             {
                 position += consumed;
@@ -199,7 +199,7 @@ public sealed class RtlSourcePreview
                 break; // An incomplete terminal code point only, not arbitrary malformed input.
             throw new InvalidDataException("Invalid UTF-8 (no replacement characters permitted).");
         }
-        var result = Encoding.UTF8.GetString(bytes[..position]);
+        string result = Encoding.UTF8.GetString(bytes[..position]);
         return result.Length > 0 && result[0] == '\uFEFF' ? result[1..] : result;
     }
 
@@ -207,7 +207,7 @@ public sealed class RtlSourcePreview
         List<RtlSourceDiagnostic> diagnostics, CancellationToken cancellationToken)
     {
         List<RtlSourceLine> lines = new List<RtlSourceLine>(Math.Min(MaxLines, 256));
-        var offset = 0;
+        int offset = 0;
         while (offset <= text.Length)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -218,7 +218,7 @@ public sealed class RtlSourcePreview
                 diagnostics.Add(new("RTL_LINES_TRUNCATED", "Preview limited to 20,000 lines."));
                 break;
             }
-            var end = offset;
+            int end = offset;
             while (end < text.Length && text[end] is not ('\r' or '\n'))
                 end++;
             lines.Add(new RtlSourceLine(lines.Count + 1, offset, end - offset,
@@ -240,7 +240,7 @@ public sealed class RtlSourcePreview
             artifact.ByteLength is null or < 0 or > MaxDeclaredBytes)
             return false;
 
-        var path = artifact.RelativePath;
+        string path = artifact.RelativePath;
         if (string.IsNullOrWhiteSpace(path) || path.Length > 512 ||
             path.StartsWith('/') || path.Contains('\\') || path.Contains(':') ||
             path.Contains("//") ||

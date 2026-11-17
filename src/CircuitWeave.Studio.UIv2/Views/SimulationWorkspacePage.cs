@@ -67,7 +67,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         long revision = Props.Revision;
         UseEffect(() =>
         {
-            var cancellation = new CancellationTokenSource();
+            CancellationTokenSource cancellation = new CancellationTokenSource();
             setPrepared(null);
             setError(null);
             setQuery("");
@@ -97,10 +97,10 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 {
                     try
                     {
-                        var preparedModels = await Task.Run(() =>
+                        (WaveformPreviewIndex Preview, WaveformSignalHierarchy Hierarchy) preparedModels = await Task.Run(() =>
                         {
-                            var preview = WaveformPreviewIndex.Create(timeline, cancellation.Token);
-                            var hierarchy = WaveformSignalHierarchy.Build(timeline.Catalog);
+                            WaveformPreviewIndex preview = WaveformPreviewIndex.Create(timeline, cancellation.Token);
+                            WaveformSignalHierarchy hierarchy = WaveformSignalHierarchy.Build(timeline.Catalog);
                             return (Preview: preview, Hierarchy: hierarchy);
                         }, cancellation.Token);
                         if (!cancellation.IsCancellationRequested &&
@@ -179,7 +179,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         // All disk reads, SHA hashing and projection are outside Reactor Render.
         UseEffect(() =>
         {
-            var op = new CancellationTokenSource();
+            CancellationTokenSource op = new CancellationTokenSource();
             long ticket = Interlocked.Increment(ref _viewportTicket);
             setViewport(null);
             if (checkedIndex is not null && current && session is not null && rowNames.Length > 0)
@@ -190,7 +190,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                     {
                         VcdViewportSnapshot batch = await PinnedVcdSummary.ReadViewportAsync(
                             checkedIndex, rowNames, visible.Start, visible.End, op.Token);
-                        var projected = await Task.Run(() =>
+                        IReadOnlyList<WaveformIndexedRow> projected = await Task.Run(() =>
                             WaveformIndexedViewport.Project(batch, op.Token), op.Token);
                         if (!op.IsCancellationRequested && ticket == Interlocked.Read(ref _viewportTicket) &&
                             ReferenceEquals(Props.Session, session) && Props.Revision == revision &&
@@ -229,7 +229,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
 
         void MovePin(string name, bool upward)
         {
-            var reordered = pinNames.ToArray();
+            string[] reordered = pinNames.ToArray();
             int i = Array.IndexOf(reordered, name);
             int j = upward ? i - 1 : i + 1;
             if (i < 0 || j < 0 || j >= reordered.Length) return;
@@ -274,7 +274,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 : previewPlots.FirstOrDefault(p => p.Signal.HierarchicalName == active.HierarchicalName)?.Changes ?? [];
             ulong? nearest = null;
             ulong best = ulong.MaxValue;
-            foreach (var eventTick in observed.Select(t => t.Timestamp))
+            foreach (ulong eventTick in observed.Select(t => t.Timestamp))
             {
                 ulong difference = eventTick >= tick ? eventTick - tick : tick - eventTick;
                 if (nearest is null || difference < best)
@@ -302,13 +302,13 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 setDiagnostic("Blocked: exact unique admitted VCD artifact and current snapshot required.");
                 return;
             }
-            var op = new CancellationTokenSource();
+            CancellationTokenSource op = new CancellationTokenSource();
             _indexOperation = op;
             setBusy(true);
             setDiagnostic("Checking captured VCD digest and building bounded index...");
             try
             {
-                var captured = StudioWaveformArtifactSelection.Capture(session, artifact);
+                StudioWaveformArtifactSelection captured = StudioWaveformArtifactSelection.Capture(session, artifact);
                 PinnedVcdIndex built = await Task.Run(
                     () => captured.CaptureVcdIndexAsync(session, op.Token), op.Token);
                 if (!op.IsCancellationRequested && ReferenceEquals(Props.Session, session) &&
@@ -347,7 +347,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             if (!current || checkedIndex is null || session is null || active is null ||
                 _indexOperation is not null)
             { setDiagnostic("Blocked: first load an exact SHA-checked VCD index."); return; }
-            var op = new CancellationTokenSource();
+            CancellationTokenSource op = new CancellationTokenSource();
             _indexOperation = op;
             setBusy(true);
             setExactPage(null);
@@ -624,7 +624,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     private static Element DrawRuler(WaveformTickWindow window, ulong cursor, ulong? a,
         ulong? b, VcdTimescale? timebase)
     {
-        var elements = new List<Element>(18);
+        List<Element> elements = new List<Element>(18);
         for (int i = 0; i <= 4; i++)
         {
             ulong tick = window.Start + (ulong)((decimal)window.Span * i / 4);
@@ -644,7 +644,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     private static Element DrawWaveform(WaveformPreviewRow row, WaveformTickWindow window,
         ulong cursor, ulong? a, ulong? b, string? indexedStatus)
     {
-        var elements = new List<Element>();
+        List<Element> elements = new List<Element>();
         if (row.Dense)
             elements.Add(TextBlock(indexedStatus ?? ("DENSE: " + row.ObservedTransitions +
                 " transitions. Zoom in; no edge decimation.")).FontSize(11));
@@ -695,7 +695,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             indexed?.ObservedPage ??
             previews.FirstOrDefault(p => p.Signal.HierarchicalName == active?.HierarchicalName)?.Changes ??
             [];
-        var cells = events.Take(100).Select((transition, ordinal) =>
+        (StudioVcdTransition Transition, int Ordinal)[] cells = events.Take(100).Select((transition, ordinal) =>
             (Transition: transition, Ordinal: ordinal)).ToArray();
         return Border(ScrollView(VStack(3,
             TextBlock(active is null ? "Select a signal for exact transitions." :

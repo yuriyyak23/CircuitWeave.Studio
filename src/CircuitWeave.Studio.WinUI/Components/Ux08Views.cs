@@ -126,8 +126,8 @@ internal sealed class Ux08RetireExplorer : Component<Ux08RetireProps>
         {
             _searchCts?.Cancel();
             _searchCts?.Dispose();
-            var sourceSnapshot = data;
-            var cts = new CancellationTokenSource();
+            Ux08Snapshot sourceSnapshot = data;
+            CancellationTokenSource cts = new CancellationTokenSource();
             _searchCts = cts;
             long generation = Interlocked.Increment(ref _searchGeneration);
             int? ctx = context == 0 ? null :

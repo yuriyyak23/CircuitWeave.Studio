@@ -122,7 +122,7 @@ public sealed class IverilogRuntimeSnapshot
         SafeToolPaths.CheckComponentsNoLinks(bin, directory: true);
         SafeToolPaths.CheckComponentsNoLinks(library, directory: true);
         SafeToolPaths.CheckComponentsNoLinks(ivl, directory: true);
-        foreach (var file in files) SafeToolPaths.CheckComponentsNoLinks(file.Path, directory: false);
+        foreach ((string Key, string Path, bool Executable, bool NativeDll) file in files) SafeToolPaths.CheckComponentsNoLinks(file.Path, directory: false);
         return new(executable, suite,
             new ReadOnlyDictionary<string, string>(frozen), ComputeIdentity(frozen));
     }

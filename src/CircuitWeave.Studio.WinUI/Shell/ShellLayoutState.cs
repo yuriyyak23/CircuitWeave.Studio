@@ -122,7 +122,7 @@ internal static class ShellLayoutStore
             Payload? data = JsonSerializer.Deserialize<Payload>(json);
             if (data is null || data.Version != 1 ||
                 !Enum.GetNames<ShellPreset>().Contains(data.Preset, StringComparer.Ordinal) ||
-                !Enum.TryParse<ShellPreset>(data.Preset, false, out var preset) ||
+                !Enum.TryParse<ShellPreset>(data.Preset, false, out ShellPreset preset) ||
                 !Enum.IsDefined(preset) || preset == ShellPreset.Fullscreen ||
                 !double.IsFinite(data.ExplorerWidth) ||
                 !double.IsFinite(data.InspectorWidth) ||
@@ -164,7 +164,7 @@ internal static class ShellLayoutStore
     {
         // A focused view must never be auto-restored from disk: reopening a
         // workspace must not trigger an action or hide the system navigation.
-        var persisted = (state.Focused ? state.Restore() : state) with { RestorePoint = null };
+        ShellLayoutState persisted = (state.Focused ? state.Restore() : state) with { RestorePoint = null };
         if (!persisted.IsValid)
         {
             error = "Invalid UI-only layout";

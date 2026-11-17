@@ -51,7 +51,7 @@ public sealed record WorkbenchDocuments(
 
     public static WorkbenchDocuments Empty(string? workspace, long revision)
     {
-        var key = new WorkbenchDocumentKey("Architecture", workspace, revision);
+        WorkbenchDocumentKey key = new WorkbenchDocumentKey("Architecture", workspace, revision);
         return new(workspace, revision, [new(key)], key, null, false,
             [], [], [key], [], []);
     }
@@ -66,14 +66,14 @@ public sealed record WorkbenchDocuments(
         // A view-only tab can be safely re-opened for an identical stamp.
         if (!string.Equals(WorkspaceIdentity, workspace, StringComparison.Ordinal))
             return Empty(workspace, revision);
-        var safe = Tabs.Where(t => t.Key.ArtifactId is null)
+        WorkbenchDocument[] safe = Tabs.Where(t => t.Key.ArtifactId is null)
             .Select(t => new WorkbenchDocument(
                 new(t.Key.ViewKind, workspace, revision), t.Pinned))
             .GroupBy(t => t.Key.ViewKind, StringComparer.Ordinal)
             .Select(g => g.First()).Take(MaxTabs).ToArray();
         if (safe.Length == 0) return Empty(workspace, revision);
         string preferred = Active.ArtifactId is null ? Active.ViewKind : "Architecture";
-        var selected = safe.FirstOrDefault(t => t.Key.ViewKind == preferred)?.Key ?? safe[0].Key;
+        WorkbenchDocumentKey selected = safe.FirstOrDefault(t => t.Key.ViewKind == preferred)?.Key ?? safe[0].Key;
         return new(workspace, revision, safe, selected, null, false,
             [], [], [selected], [], []);
     }
@@ -91,7 +91,7 @@ public sealed record WorkbenchDocuments(
         if (!CanOpen(key)) return this;
         bool exists = Tabs.Any(t => t.Key == key);
         if (!exists && Tabs.Count >= MaxTabs) return this;
-        var tabs = exists ? Tabs : Tabs.Append(new WorkbenchDocument(key)).ToArray();
+        IReadOnlyList<WorkbenchDocument> tabs = exists ? Tabs : Tabs.Append(new WorkbenchDocument(key)).ToArray();
         if (Active == key) return this with { Tabs = tabs };
         return (this with
         {
@@ -106,12 +106,12 @@ public sealed record WorkbenchDocuments(
 
     public WorkbenchDocuments Close(WorkbenchDocumentKey key)
     {
-        var target = Tabs.FirstOrDefault(t => t.Key == key);
+        WorkbenchDocument? target = Tabs.FirstOrDefault(t => t.Key == key);
         if (target is null || target.Pinned) return this;
         int index = Tabs.ToList().FindIndex(t => t.Key == key);
-        var tabs = Tabs.Where(t => t.Key != key).ToArray();
+        WorkbenchDocument[] tabs = Tabs.Where(t => t.Key != key).ToArray();
         if (tabs.Length == 0) tabs = [new(View("Architecture"))];
-        var active = Active == key ? tabs[Math.Min(index, tabs.Length - 1)].Key : Active;
+        WorkbenchDocumentKey active = Active == key ? tabs[Math.Min(index, tabs.Length - 1)].Key : Active;
         return (this with
         {
             Tabs = tabs,
@@ -140,7 +140,7 @@ public sealed record WorkbenchDocuments(
     {
         int start = Tabs.ToList().FindIndex(t => t.Key == key);
         if (start < 0 || index < 0 || index >= Tabs.Count || start == index) return this;
-        var tabs = Tabs.ToList();
+        List<WorkbenchDocument> tabs = Tabs.ToList();
         WorkbenchDocument item = tabs[start];
         tabs.RemoveAt(start);
         tabs.Insert(index, item);
@@ -151,7 +151,7 @@ public sealed record WorkbenchDocuments(
     {
         if (IsSplit) return this with
             { IsSplit = false, Secondary = null, SecondarySelectionId = null };
-        var other = Tabs.FirstOrDefault(t => t.Key != Active);
+        WorkbenchDocument? other = Tabs.FirstOrDefault(t => t.Key != Active);
         return other is null ? this : this with
             { Secondary = other.Key, IsSplit = true, SecondarySelectionId = null };
     }
@@ -177,7 +177,7 @@ public sealed record WorkbenchDocuments(
         if (!IsSplit) return this;
         if (Secondary is { } right && right != Active &&
             Tabs.Any(t => t.Key == right)) return this;
-        var replacement = Tabs.FirstOrDefault(t => t.Key != Active);
+        WorkbenchDocument? replacement = Tabs.FirstOrDefault(t => t.Key != Active);
         return replacement is null
             ? this with { IsSplit = false, Secondary = null, SecondarySelectionId = null }
             : this with { Secondary = replacement.Key, SecondarySelectionId = null };
@@ -185,7 +185,7 @@ public sealed record WorkbenchDocuments(
 
     public WorkbenchDocuments CycleMru(bool reverse = false)
     {
-        var keys = Mru.Where(k => Tabs.Any(t => t.Key == k)).Distinct().ToArray();
+        WorkbenchDocumentKey[] keys = Mru.Where(k => Tabs.Any(t => t.Key == k)).Distinct().ToArray();
         if (keys.Length < 2) return this;
         int pos = Array.IndexOf(keys, Active);
         int next = reverse ? (pos - 1 + keys.Length) % keys.Length : (pos + 1) % keys.Length;
@@ -196,10 +196,10 @@ public sealed record WorkbenchDocuments(
     {
         // Switching an existing tab is NOT a navigation transition; skip a
         // historical route that has become active through independent tab UX.
-        var available = Back.Where(k => k != Active && CanOpen(k) &&
+        WorkbenchDocumentKey[] available = Back.Where(k => k != Active && CanOpen(k) &&
             Tabs.Any(t => t.Key == k)).ToArray();
         if (available.Length == 0) return this with { Back = [] };
-        var key = available[^1];
+        WorkbenchDocumentKey key = available[^1];
         return Activate(key) with
         {
             Back = available.Take(available.Length - 1).ToArray(),
@@ -209,10 +209,10 @@ public sealed record WorkbenchDocuments(
 
     public WorkbenchDocuments GoForward()
     {
-        var available = Forward.Where(k => k != Active && CanOpen(k) &&
+        WorkbenchDocumentKey[] available = Forward.Where(k => k != Active && CanOpen(k) &&
             Tabs.Any(t => t.Key == k)).ToArray();
         if (available.Length == 0) return this with { Forward = [] };
-        var key = available[^1];
+        WorkbenchDocumentKey key = available[^1];
         return Activate(key) with
         {
             Forward = available.Take(available.Length - 1).ToArray(),

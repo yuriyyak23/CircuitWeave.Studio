@@ -50,7 +50,7 @@ internal sealed class WaveformSignalHierarchy
                 unique.Remove(signal.HierarchicalName);
                 duplicates.Add(signal.HierarchicalName);
             }
-            if (!aliases.TryGetValue(signal.VcdCode, out var names))
+            if (!aliases.TryGetValue(signal.VcdCode, out List<string>? names))
             {
                 names = new List<string>();
                 aliases.Add(signal.VcdCode, names);
@@ -72,7 +72,7 @@ internal sealed class WaveformSignalHierarchy
                     break; // keep the already admitted prefix tree, not fake depth
                 }
                 paths.Add(current);
-                if (!children.TryGetValue(parent, out var entries))
+                if (!children.TryGetValue(parent, out HashSet<string>? entries))
                 {
                     entries = new HashSet<string>(StringComparer.Ordinal);
                     children.Add(parent, entries);

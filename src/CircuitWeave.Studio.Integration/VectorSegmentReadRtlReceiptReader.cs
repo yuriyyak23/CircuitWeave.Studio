@@ -74,7 +74,7 @@ public sealed class VectorSegmentReadRtlReceiptReader
             !project.Artifacts.Select(a => a.Id).ToHashSet(StringComparer.Ordinal).SetEquals(ProfileIds))
             throw new InvalidDataException("Unsupported vector-segment RTL receipt manifest profile.");
         foreach (StudioArtifactReference artifact in project.Artifacts)
-            if (!ProfileArtifacts.TryGetValue(artifact.Id, out var expected) || artifact.Kind != expected.Kind ||
+            if (!ProfileArtifacts.TryGetValue(artifact.Id, out (StudioArtifactKind Kind, string File) expected) || artifact.Kind != expected.Kind ||
                 artifact.RelativePath.Replace('\\', '/') != "snapshots/" + Snapshot + "/" + expected.File)
                 throw new InvalidDataException("Vector-segment RTL receipt profile references another snapshot.");
         if (project.Artifacts.Count != inspections.Count || inspections.Any(i => !project.Artifacts.Contains(i.Artifact)) ||

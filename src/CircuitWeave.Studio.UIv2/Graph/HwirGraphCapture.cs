@@ -57,7 +57,7 @@ public sealed record HwirGraphCapture(
 
     public bool IsCurrent(StudioWorkspaceSession? session, long revision)
     {
-        var (current, _) = Inspect(session, revision);
+        (HwirGraphCapture? current, string _) = Inspect(session, revision);
         return current is not null &&
             ReferenceEquals(current.Graph, Graph) &&
             current.Revision == Revision &&

@@ -26,12 +26,12 @@ internal sealed class HwirGraphPanel : Component<HwirGraphPanelProps>
         int currentNodePage = Math.Clamp(nodePage, 0, lastNodePage);
         StudioGraphNode[] pageNodes = nodes.Skip(currentNodePage * nodePageSize).Take(nodePageSize).ToArray();
         int selectedIndex = Array.FindIndex(pageNodes, n => n.Id == Props.SelectedNodeId);
-        var byId = graph.Nodes.GroupBy(n => n.Id).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        Dictionary<string, StudioGraphNode> byId = graph.Nodes.GroupBy(n => n.Id).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         StudioGraphEdge[] edges = graph.Edges.Where(e => scope == 0 || (selected is not null &&
             (e.FromId == selected.Id || e.ToId == selected.Id))).ToArray();
         int lastEdgePage = Math.Max(0, (edges.Length - 1) / edgePageSize);
         int currentEdgePage = Math.Clamp(edgePage, 0, lastEdgePage);
-        string Name(string id) => byId.TryGetValue(id, out var node) ? node.DisplayName : id;
+        string Name(string id) => byId.TryGetValue(id, out StudioGraphNode? node) ? node.DisplayName : id;
 
         return VStack(StudioDesignTokens.SectionGap(Props.Density),
             Props.Ux00Pilot ? StudioVisuals.Status(StudioDisplayStatus.StructuralOnly) : Empty(),

@@ -15,18 +15,18 @@ public static class SourceMappedNodes
         int parameters = member.Id.IndexOf('(');
         if (parameters < 3) return Array.Empty<StudioGraphNode>();
         string symbol = member.Id[2..parameters];
-        var candidates = inventory.Symbols.SelectMany(t => (t.Members ?? Array.Empty<StudioSourceInventoryMember>())
+        (StudioSourceInventorySymbol Type, StudioSourceInventoryMember Member, StudioSourceInventoryMemberLocation Location)[] candidates = inventory.Symbols.SelectMany(t => (t.Members ?? Array.Empty<StudioSourceInventoryMember>())
             .Where(m => m.Id.StartsWith("M:" + symbol + "(", StringComparison.Ordinal))
             .SelectMany(m => m.Locations.Select(l => (Type: t, Member: m, Location: l)))).ToArray();
-        var nodeIds = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var mapping in map.Mappings)
+        HashSet<string> nodeIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (StudioImportedSourceMapping mapping in map.Mappings)
         {
-            var source = mapping.Source;
+            StudioSourceLocation source = mapping.Source;
             if (source.Symbol != symbol || source.Line is null ||
                 Path.IsPathRooted(source.RelativePath) || source.RelativePath.Contains(':') ||
                 source.RelativePath.Replace('\\', '/').Split('/').Any(part => part is "" or "." or "..")) continue;
             string suffix = "/" + source.RelativePath.Replace('\\', '/');
-            var matches = candidates.Where(c => c.Location.Line == source.Line && c.Location.File.Replace('\\', '/').EndsWith(suffix, StringComparison.OrdinalIgnoreCase)).ToArray();
+            (StudioSourceInventorySymbol Type, StudioSourceInventoryMember Member, StudioSourceInventoryMemberLocation Location)[] matches = candidates.Where(c => c.Location.Line == source.Line && c.Location.File.Replace('\\', '/').EndsWith(suffix, StringComparison.OrdinalIgnoreCase)).ToArray();
             if (matches.Length == 1 && matches[0].Type.Assembly == type.Assembly && matches[0].Type.Symbol == type.Symbol && matches[0].Member.Id == member.Id)
                 nodeIds.Add(mapping.GraphNodeId);
         }

@@ -61,7 +61,7 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
             throw new InvalidDataException("BLOCKED: " + SlangExecutionPolicy.SourceExecutionBlockedReason);
 
         SafeToolPaths.CheckComponentsNoLinks(launch.WorkingDirectory, directory: true);
-        var tempRoot = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
+        string tempRoot = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
         SafeToolPaths.CheckComponentsNoLinks(tempRoot, directory: true);
         if (!string.Equals(Path.GetDirectoryName(launch.WorkingDirectory), tempRoot,
                 StringComparison.OrdinalIgnoreCase) ||
@@ -70,10 +70,10 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
         AppContainerInputTreeManifest inputTree = launch.AppContainerInputTree ??
             throw new InvalidDataException("The broker requires host-created source-stage pins.");
         DirectoryInfo install = Directory.CreateTempSubdirectory("cw-slang-bin-");
-        var copiedExe = Path.Combine(install.FullName, "slang-server.exe");
-        var profileName = "CircuitWeave.Slang." + Guid.NewGuid().ToString("N");
+        string copiedExe = Path.Combine(install.FullName, "slang-server.exe");
+        string profileName = "CircuitWeave.Slang." + Guid.NewGuid().ToString("N");
         IntPtr sid = IntPtr.Zero;
-        var profileCreated = false;
+        bool profileCreated = false;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -82,11 +82,11 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
             await using (FileStream target = new FileStream(copiedExe, FileMode.CreateNew,
                 FileAccess.Write, FileShare.None, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan))
                 await source.CopyToAsync(target, cancellationToken);
-            var copiedHash = await SafeToolPaths.HashNativeExecutableAsync(copiedExe, cancellationToken);
+            string copiedHash = await SafeToolPaths.HashNativeExecutableAsync(copiedExe, cancellationToken);
             if (!copiedHash.Equals(launch.ExecutableSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The staged slang-server executable does not match its pin.");
 
-            var hr = Native.CreateAppContainerProfile(profileName, profileName,
+            int hr = Native.CreateAppContainerProfile(profileName, profileName,
                 "CircuitWeave temporary language server", IntPtr.Zero, 0, out sid);
             if (hr != 0) Marshal.ThrowExceptionForHR(hr);
             profileCreated = true;
@@ -109,7 +109,7 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
             {
                 if (profileCreated)
                 {
-                    var hr = Native.DeleteAppContainerProfile(profileName);
+                    int hr = Native.DeleteAppContainerProfile(profileName);
                     if (hr != 0) Marshal.ThrowExceptionForHR(hr);
                 }
             }
@@ -132,8 +132,8 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
             throw new InvalidOperationException("The current Windows user SID is unavailable.");
         Stack<string> pending = new Stack<string>();
         pending.Push(root);
-        var count = 0;
-        while (pending.TryPop(out var path))
+        int count = 0;
+        while (pending.TryPop(out string? path))
         {
             SafeToolPaths.CheckComponentsNoLinks(path, directory: true);
             DirectorySecurity acl = new DirectorySecurity();
@@ -144,7 +144,7 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
             acl.AddAccessRule(new FileSystemAccessRule(containerSid, FileSystemRights.ReadAndExecute,
                 inheritance, PropagationFlags.None, AccessControlType.Allow));
             new DirectoryInfo(path).SetAccessControl(acl);
-            foreach (var entry in Directory.EnumerateFileSystemEntries(path))
+            foreach (string entry in Directory.EnumerateFileSystemEntries(path))
             {
                 if (++count > 1024) throw new InvalidDataException("AppContainer input tree is too large.");
                 FileAttributes attributes = File.GetAttributes(entry);
@@ -198,9 +198,9 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
             ["TEMP"] = launch.WorkingDirectory,
             ["TMP"] = launch.WorkingDirectory
         };
-        var environment = string.Join('\0', env.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
+        string environment = string.Join('\0', env.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
             .Select(x => x.Key + "=" + x.Value)) + "\0\0";
-        var environmentPtr = Marshal.StringToHGlobalUni(environment);
+        nint environmentPtr = Marshal.StringToHGlobalUni(environment);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -326,11 +326,11 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
 
     private static async Task DrainAsync(Stream stream, int limit, CancellationToken token)
     {
-        var buffer = new byte[4096];
-        var count = 0;
+        byte[] buffer = new byte[4096];
+        int count = 0;
         while (true)
         {
-            var read = await stream.ReadAsync(buffer, token);
+            int read = await stream.ReadAsync(buffer, token);
             if (read == 0) return;
             count = checked(count + read);
             if (count > limit) throw new InvalidDataException("slang-server stderr exceeded its limit.");
@@ -383,9 +383,9 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
                 env.Add(key, value);
             }
         }
-        var environment = string.Join('\0', env.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
+        string environment = string.Join('\0', env.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
             .Select(x => x.Key + "=" + x.Value)) + "\0\0";
-        var environmentPtr = Marshal.StringToHGlobalUni(environment);
+        nint environmentPtr = Marshal.StringToHGlobalUni(environment);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -456,10 +456,10 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
         CancellationTokenSource quota, CancellationToken token)
     {
         using MemoryStream captured = new MemoryStream();
-        var buffer = new byte[4096];
+        byte[] buffer = new byte[4096];
         while (true)
         {
-            var read = await stream.ReadAsync(buffer, token);
+            int read = await stream.ReadAsync(buffer, token);
             if (read == 0) return captured.ToArray();
             if (captured.Length + read > limit)
             {
@@ -514,7 +514,7 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
             throw new Win32Exception(Marshal.GetLastWin32Error(), "OpenProcessToken failed");
         using (token)
         {
-            var value = Marshal.AllocHGlobal(IntPtr.Size);
+            nint value = Marshal.AllocHGlobal(IntPtr.Size);
             try
             {
                 if (!Native.GetTokenInformation(token, 29, value, sizeof(int), out _))
@@ -532,10 +532,10 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
                     if (testOnlyExpectedPackageAccess is uint expected && granted != expected)
                         throw new InvalidDataException($"Unexpected test token package ACL grants: 0x{granted:X}; expected 0x{expected:X}.");
                 }
-                Native.GetTokenInformation(token, 31, IntPtr.Zero, 0, out var required);
+                Native.GetTokenInformation(token, 31, IntPtr.Zero, 0, out int required);
                 if (required < IntPtr.Size || required > 4096)
                     throw new InvalidDataException("Invalid AppContainer SID token size.");
-                var sidInformation = Marshal.AllocHGlobal(required);
+                nint sidInformation = Marshal.AllocHGlobal(required);
                 try
                 {
                     if (!Native.GetTokenInformation(token, 31, sidInformation, required, out _))
@@ -553,9 +553,9 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
     {
         // Synthetic in-memory descriptor: no filesystem ACL is modified.
         RawSecurityDescriptor descriptor = new RawSecurityDescriptor("O:SYG:SYD:(A;;0x7;;;WD)(A;;0x2;;;S-1-15-2-1)(A;;0x4;;;S-1-15-2-2)");
-        var bytes = new byte[descriptor.BinaryLength]; descriptor.GetBinaryForm(bytes, 0);
-        var sd = Marshal.AllocHGlobal(bytes.Length);
-        var privileges = Marshal.AllocHGlobal(1024);
+        byte[] bytes = new byte[descriptor.BinaryLength]; descriptor.GetBinaryForm(bytes, 0);
+        nint sd = Marshal.AllocHGlobal(bytes.Length);
+        nint privileges = Marshal.AllocHGlobal(1024);
         try
         {
             Marshal.Copy(bytes, 0, sd, bytes.Length);
@@ -566,7 +566,7 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
                 Native.GenericMapping mapping = new Native.GenericMapping { GenericRead = 1, GenericWrite = 2, GenericExecute = 4, GenericAll = 7 };
                 uint size = 1024;
                 if (!Native.AccessCheck(sd, impersonation, 0x02000000, ref mapping, privileges, ref size,
-                        out var granted, out var allowed))
+                        out uint granted, out bool allowed))
                     throw new Win32Exception(Marshal.GetLastWin32Error(), "Test AccessCheck failed");
                 Console.WriteLine($"Test token synthetic package ACL: allowed={allowed}, granted=0x{granted:X}");
                 if (!allowed) throw new InvalidDataException("Test token was denied synthetic package ACL read.");
@@ -579,22 +579,22 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
     private static void PrintTestPackageGroups(SafeFileHandle token, int infoClass, string label,
         IntPtr expectedAppContainerSid)
     {
-        Native.GetTokenInformation(token, infoClass, IntPtr.Zero, 0, out var required);
+        Native.GetTokenInformation(token, infoClass, IntPtr.Zero, 0, out int required);
         if (required is < 8 or > 65536) throw new InvalidDataException("Invalid token group size.");
-        var buffer = Marshal.AllocHGlobal(required);
+        nint buffer = Marshal.AllocHGlobal(required);
         try
         {
             if (!Native.GetTokenInformation(token, infoClass, buffer, required, out _))
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "Token group query failed");
-            var count = Marshal.ReadInt32(buffer);
-            var stride = IntPtr.Size == 8 ? 16 : 8;
-            var offset = IntPtr.Size == 8 ? 8 : 4;
+            int count = Marshal.ReadInt32(buffer);
+            int stride = IntPtr.Size == 8 ? 16 : 8;
+            int offset = IntPtr.Size == 8 ? 8 : 4;
             if (count < 0 || count > (required - offset) / stride) throw new InvalidDataException("Invalid token groups.");
             List<string> observations = new List<string>();
-            for (var i = 0; i < count; i++)
+            for (int i = 0; i < count; i++)
             {
-                var item = IntPtr.Add(buffer, offset + i * stride);
-                var sid = new SecurityIdentifier(Marshal.ReadIntPtr(item)).Value;
+                nint item = IntPtr.Add(buffer, offset + i * stride);
+                string sid = new SecurityIdentifier(Marshal.ReadIntPtr(item)).Value;
                 if (sid is "S-1-15-2-1" or "S-1-15-2-2" ||
                     new SecurityIdentifier(sid).Equals(new SecurityIdentifier(expectedAppContainerSid)))
                     observations.Add(sid + "=0x" + Marshal.ReadInt32(item, IntPtr.Size).ToString("X"));
@@ -638,7 +638,7 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
             SafeFileHandle job, bool testOnlyLessPrivileged = false)
         {
             nuint size = 0;
-            var count = testOnlyLessPrivileged ? 5 : 4;
+            int count = testOnlyLessPrivileged ? 5 : 4;
             Native.InitializeProcThreadAttributeList(IntPtr.Zero, count, 0, ref size);
             Pointer = Marshal.AllocHGlobal(checked((int)size));
             try
@@ -646,30 +646,30 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
                 if (!Native.InitializeProcThreadAttributeList(Pointer, count, 0, ref size))
                     throw new Win32Exception(Marshal.GetLastWin32Error(), "Attribute list initialization failed");
                 _initialized = true;
-                var caps = Allocate(Marshal.SizeOf<Native.SecurityCapabilities>());
+                nint caps = Allocate(Marshal.SizeOf<Native.SecurityCapabilities>());
                 Marshal.StructureToPtr(new Native.SecurityCapabilities { AppContainerSid = sid }, caps, false);
                 Update(0x20009, caps, Marshal.SizeOf<Native.SecurityCapabilities>());
-                var handles = Allocate(IntPtr.Size * 3);
+                nint handles = Allocate(IntPtr.Size * 3);
                 Marshal.WriteIntPtr(handles, 0, input.DangerousGetHandle());
                 Marshal.WriteIntPtr(handles, IntPtr.Size, output.DangerousGetHandle());
                 Marshal.WriteIntPtr(handles, IntPtr.Size * 2, error.DangerousGetHandle());
                 Update(0x20002, handles, IntPtr.Size * 3);
-                var jobs = Allocate(IntPtr.Size);
+                nint jobs = Allocate(IntPtr.Size);
                 Marshal.WriteIntPtr(jobs, job.DangerousGetHandle());
                 Update(0x2000d, jobs, IntPtr.Size); // PROC_THREAD_ATTRIBUTE_JOB_LIST
-                var childPolicy = Allocate(sizeof(int));
+                nint childPolicy = Allocate(sizeof(int));
                 Marshal.WriteInt32(childPolicy, 1);
                 Update(0x2000e, childPolicy, sizeof(int));
                 if (testOnlyLessPrivileged)
                 {
-                    var policy = Allocate(sizeof(int));
+                    nint policy = Allocate(sizeof(int));
                     Marshal.WriteInt32(policy, 1); // PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT
                     Update(0x2000f, policy, sizeof(int));
                 }
             }
             catch { Dispose(); throw; }
         }
-        private IntPtr Allocate(int size) { var ptr = Marshal.AllocHGlobal(size); _values.Add(ptr); return ptr; }
+        private IntPtr Allocate(int size) { nint ptr = Marshal.AllocHGlobal(size); _values.Add(ptr); return ptr; }
         private void Update(int attribute, IntPtr value, int size)
         {
             if (!Native.UpdateProcThreadAttribute(Pointer, 0, (nuint)attribute, value,
@@ -684,7 +684,7 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
                 Marshal.FreeHGlobal(Pointer);
                 Pointer = IntPtr.Zero;
             }
-            foreach (var value in _values) Marshal.FreeHGlobal(value);
+            foreach (nint value in _values) Marshal.FreeHGlobal(value);
             _values.Clear();
         }
     }

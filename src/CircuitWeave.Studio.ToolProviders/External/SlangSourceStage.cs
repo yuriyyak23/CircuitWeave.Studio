@@ -67,9 +67,9 @@ public sealed class SlangSourceStage : IDisposable
         if (relativeFiles.Count is < 1 or > PinnedHdlWorkspace.MaximumFiles ||
             includeDirectories.Count > 32 || defines.Count > 64)
             throw new ArgumentException("Invalid source selection or context limits.");
-        var source = SafeToolPaths.RequireCanonicalAbsolute(sourceRoot);
+        string source = SafeToolPaths.RequireCanonicalAbsolute(sourceRoot);
         SafeToolPaths.CheckComponentsNoLinks(source, directory: true);
-        var temp = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
+        string temp = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
         SafeToolPaths.CheckComponentsNoLinks(temp, directory: true);
         DirectoryInfo directory = Directory.CreateTempSubdirectory(prefix);
         SlangSourceStage stage = new SlangSourceStage(directory.FullName);
@@ -82,14 +82,14 @@ public sealed class SlangSourceStage : IDisposable
             LocalSourceProbe probe = new LocalSourceProbe(source, relativeFiles);
             List<HdlPinnedText> inputs = new List<HdlPinnedText>(relativeFiles.Count);
             using IncrementalHash sourceHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            var total = 0;
-            foreach (var relative in relativeFiles)
+            int total = 0;
+            foreach (string relative in relativeFiles)
             {
                 HdlSourceObservation observation = await probe.ReadCurrentAsync(relative, cancellationToken);
                 total = checked(total + observation.Bytes.Length);
                 if (total > 8 * 1024 * 1024)
                     throw new InvalidDataException("Selected HDL sources exceed 8 MiB.");
-                var pathBytes = Utf8.GetBytes(relative);
+                byte[] pathBytes = Utf8.GetBytes(relative);
                 sourceHash.AppendData(BitConverter.GetBytes(System.Net.IPAddress.HostToNetworkOrder(pathBytes.Length)));
                 sourceHash.AppendData(pathBytes);
                 sourceHash.AppendData(SHA256.HashData(observation.Bytes));
@@ -103,11 +103,11 @@ public sealed class SlangSourceStage : IDisposable
             foreach (HdlPinnedFile file in stage.Workspace.Files)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var target = Path.Combine(stage.Root, file.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+                string target = Path.Combine(stage.Root, file.RelativePath.Replace('/', Path.DirectorySeparatorChar));
                 stage.EnsureDirectory(Path.GetDirectoryName(target)!);
                 await stage.WriteNewAsync(target, Utf8.GetBytes(file.Utf8Text), cancellationToken);
             }
-            foreach (var include in includeDirectories)
+            foreach (string include in includeDirectories)
                 stage.EnsureDirectory(Path.Combine(stage.Root, include.Replace('/', Path.DirectorySeparatorChar)));
             stage.EnsureDirectory(Path.Combine(stage.Root, ".slang"));
             await stage.WriteNewAsync(Path.Combine(stage.Root, "ext01.f"),
@@ -141,11 +141,11 @@ public sealed class SlangSourceStage : IDisposable
             OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         Stack<string> pending = new Stack<string>();
         pending.Push(Root);
-        var entries = 0;
-        while (pending.TryPop(out var directory))
+        int entries = 0;
+        while (pending.TryPop(out string? directory))
         {
             SafeToolPaths.CheckComponentsNoLinks(directory, directory: true);
-            foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
+            foreach (string entry in Directory.EnumerateFileSystemEntries(directory))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (++entries > 1024)
@@ -160,13 +160,13 @@ public sealed class SlangSourceStage : IDisposable
                     pending.Push(entry);
                     continue;
                 }
-                if (!expectedFiles.Remove(entry, out var expected))
+                if (!expectedFiles.Remove(entry, out byte[]? expected))
                     throw new InvalidDataException("Unexpected staging file.");
                 await using FileStream file = new FileStream(entry, FileMode.Open, FileAccess.Read,
                     FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
                 if (file.Length != expected.Length)
                     throw new InvalidDataException("Staged file length changed.");
-                var actualHash = await SHA256.HashDataAsync(file, cancellationToken);
+                byte[] actualHash = await SHA256.HashDataAsync(file, cancellationToken);
                 if (!CryptographicOperations.FixedTimeEquals(actualHash, SHA256.HashData(expected)))
                     throw new InvalidDataException("Staged file contents changed.");
             }
@@ -205,13 +205,13 @@ public sealed class SlangSourceStage : IDisposable
         try
         {
             SafeToolPaths.CheckComponentsNoLinks(Root, directory: true);
-            foreach (var file in _files)
+            foreach (string file in _files)
             {
-                var parent = Path.GetDirectoryName(file)!;
+                string parent = Path.GetDirectoryName(file)!;
                 SafeToolPaths.CheckComponentsNoLinks(parent, directory: true);
                 File.Delete(file);
             }
-            foreach (var directory in _directories.AsEnumerable().Reverse())
+            foreach (string? directory in _directories.AsEnumerable().Reverse())
             {
                 SafeToolPaths.CheckComponentsNoLinks(directory, directory: true);
                 Directory.Delete(directory);
@@ -236,7 +236,7 @@ public sealed class SlangSourceStage : IDisposable
         {
             if (!_files.Contains(relativePath))
                 throw new InvalidDataException("Source is outside the selected file set.");
-            var path = SafeToolPaths.RequireCanonicalAbsolute(Path.Combine(_root,
+            string path = SafeToolPaths.RequireCanonicalAbsolute(Path.Combine(_root,
                 relativePath.Replace('/', Path.DirectorySeparatorChar)));
             if (!SafeToolPaths.IsWithin(_root, path))
                 throw new InvalidDataException("Source escapes the selected root.");
@@ -245,7 +245,7 @@ public sealed class SlangSourceStage : IDisposable
                 FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
             if (file.Length > PinnedHdlWorkspace.MaximumFileBytes)
                 throw new InvalidDataException("Selected HDL source exceeds 1 MiB.");
-            var bytes = new byte[(int)file.Length];
+            byte[] bytes = new byte[(int)file.Length];
             await file.ReadExactlyAsync(bytes, token);
             if (file.ReadByte() != -1)
                 throw new InvalidDataException("Selected HDL source changed during read.");

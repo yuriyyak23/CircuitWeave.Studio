@@ -47,7 +47,7 @@ public sealed class SlangPersistentSession : IAsyncDisposable
         SlangPersistentSession session = new SlangPersistentSession();
         try
         {
-            var root = new Uri(Path.TrimEndingDirectorySeparator(request.Workspace) + Path.DirectorySeparatorChar).AbsoluteUri;
+            string root = new Uri(Path.TrimEndingDirectorySeparator(request.Workspace) + Path.DirectorySeparatorChar).AbsoluteUri;
             if (!string.Equals(root, stage.Workspace.RootUri, StringComparison.Ordinal))
                 throw new ArgumentException("Session stage does not match the approved workspace.");
             await stage.RequireCurrentAsync(token);
@@ -166,7 +166,7 @@ public sealed class SlangPersistentSession : IAsyncDisposable
                         ToolExecutionReceipt observed = new ToolExecutionReceipt(request.ToolId, "query", ToolRunStatus.CompletedUnqualified,
                             0, executableSha256, null, null, null, null, false,
                             "UNQUALIFIED: observation from an active confined session; verification NOT RUN");
-                        var sequence = ++diagnosticSequence;
+                        long sequence = ++diagnosticSequence;
                         this.diagnostics.Writer.TryWrite(new(sequence, diagnostics));
                         query.Result.TrySetResult(new SlangNavigationResult(observed, locations, diagnostics)
                             { DiagnosticSequence = sequence });

@@ -236,15 +236,15 @@ internal static class ToolCenterProjection
         string? snapshotWarning = null, string? inspectedId = null,
         DeclaredExecutableObservation? inspection = null)
     {
-        var profile = startup?.Profile;
-        var pins = profile?.Tools ?? [];
-        var declared = startup?.Declarations ?? [];
+        ExternalToolProfile? profile = startup?.Profile;
+        IReadOnlyList<ExternalToolProfileEntry> pins = profile?.Tools ?? [];
+        IReadOnlyList<InstalledToolDeclaration> declared = startup?.Declarations ?? [];
         // Downloader metadata is untrusted display data. A case-insensitive collision
         // must not make the catalog join depend on source ordering or impersonate a
         // canonical known tool ID (for example, `GTKWAVE` claiming to be GTKWave).
-        var rawDownloads = startup?.DownloadedArtifacts ?? [];
-        var knownIds = Known.Select(item => item.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var downloads = rawDownloads
+        IReadOnlyList<DownloadedExternalArtifact> rawDownloads = startup?.DownloadedArtifacts ?? [];
+        HashSet<string> knownIds = Known.Select(item => item.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        DownloadedExternalArtifact[] downloads = rawDownloads
             .GroupBy(x => x.Id, StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() == 1)
             .Select(group => group.Single())
@@ -252,26 +252,26 @@ internal static class ToolCenterProjection
                 Known.Any(known => string.Equals(known.Id, item.Id, StringComparison.Ordinal)))
             .ToArray();
         // Inventory input is bounded by the upstream readers; do not infer new capabilities for extra IDs.
-        var definitions = new List<ToolCenterDefinition>(Known);
-        var known = new HashSet<string>(Known.Select(x => x.Id), StringComparer.OrdinalIgnoreCase);
+        List<ToolCenterDefinition> definitions = new List<ToolCenterDefinition>(Known);
+        HashSet<string> known = new HashSet<string>(Known.Select(x => x.Id), StringComparer.OrdinalIgnoreCase);
         foreach (string id in pins.Select(x => x.Id).Concat(declared.Select(x => x.Id))
                      .Concat(downloads.Select(x => x.Id)).Distinct(StringComparer.OrdinalIgnoreCase).Take(256))
         {
             if (string.IsNullOrWhiteSpace(id) || !known.Add(id)) continue;
-            var download = downloads.FirstOrDefault(x => string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase));
+            DownloadedExternalArtifact? download = downloads.FirstOrDefault(x => string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase));
             string group = download is not null ? CatalogGroup(download.Group) : "Unsupported";
             definitions.Add(new(id, DisplayCatalogId(id), group, "External tool inventory",
                 "Review declared installation / download metadata", "Untrusted inventory only; no WinUI host capability or executable action is advertised.", null,
                 "docs/architecture/EXTERNAL_TOOL_SETUP.md", "No executable action"));
         }
 
-        var items = new List<ToolCenterItem>(definitions.Count);
+        List<ToolCenterItem> items = new List<ToolCenterItem>(definitions.Count);
         foreach (ToolCenterDefinition definition in definitions)
         {
-            var pin = pins.FirstOrDefault(x => string.Equals(x.Id, definition.Id, StringComparison.OrdinalIgnoreCase));
-            var declaration = declared.FirstOrDefault(x => string.Equals(x.Id, definition.Id, StringComparison.OrdinalIgnoreCase));
-            var download = downloads.FirstOrDefault(x => string.Equals(x.Id, definition.Id, StringComparison.OrdinalIgnoreCase));
-            var sourceOnly = declaration is not null &&
+            ExternalToolProfileEntry? pin = pins.FirstOrDefault(x => string.Equals(x.Id, definition.Id, StringComparison.OrdinalIgnoreCase));
+            InstalledToolDeclaration? declaration = declared.FirstOrDefault(x => string.Equals(x.Id, definition.Id, StringComparison.OrdinalIgnoreCase));
+            DownloadedExternalArtifact? download = downloads.FirstOrDefault(x => string.Equals(x.Id, definition.Id, StringComparison.OrdinalIgnoreCase));
+            bool sourceOnly = declaration is not null &&
                 (declaration.Kind.Contains("source", StringComparison.OrdinalIgnoreCase) ||
                  declaration.Status.Contains("source", StringComparison.OrdinalIgnoreCase));
             ToolCenterStage stage;
@@ -474,7 +474,7 @@ internal static class ToolCenterProjection
     internal static string SafeToolOutput(string? output, int limit = 512)
     {
         if (string.IsNullOrEmpty(output)) return "(empty)";
-        var clipped = output.Take(limit + 16).Select(ch =>
+        char[] clipped = output.Take(limit + 16).Select(ch =>
             (char.IsControl(ch) && ch is not ('\n' or '\r' or '\t')) ||
             char.IsSurrogate(ch) ||
             System.Globalization.CharUnicodeInfo.GetUnicodeCategory(ch) is

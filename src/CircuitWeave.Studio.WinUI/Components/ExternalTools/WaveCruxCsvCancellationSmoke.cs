@@ -59,7 +59,7 @@ internal static class WaveCruxCsvCancellationSmoke
     {
         using CancellationTokenSource cancelled = new();
         using CancellationTokenSource unrelated = new();
-        var state = new WaveCruxCsvCancellationState();
+        WaveCruxCsvCancellationState state = new WaveCruxCsvCancellationState();
 
         foreach (WaveCruxCsvOperation kind in Enum.GetValues<WaveCruxCsvOperation>())
         {

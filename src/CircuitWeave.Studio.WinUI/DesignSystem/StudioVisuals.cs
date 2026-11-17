@@ -126,7 +126,7 @@ internal static class StudioVisuals
 
     public static Element SelectedNodeAction(string name, bool selected, Action activate)
     {
-        var action = Button((selected ? "Selected · " : "") + name, activate)
+        ButtonElement action = Button((selected ? "Selected · " : "") + name, activate)
             .MinHeight(StudioDesignTokens.MinimumTouchTarget)
             .AutomationName((selected ? "Selected node. " : "Select node. ") + name)
             .ToolTip("Navigation within the accepted snapshot; not a verification result.");

@@ -86,7 +86,7 @@ public sealed class SchedulerTdmLegacyRankReceiptReader
             : firstPath.StartsWith("snapshots/" + PortStateSnapshot + "/", StringComparison.Ordinal)
                 ? PortStateSnapshot : throw new InvalidDataException("Unsupported scheduler TDM legacy-rank snapshot.");
         foreach (StudioArtifactReference artifact in project.Artifacts)
-            if (!Profile.TryGetValue(artifact.Id, out var expected) || artifact.Kind != expected.Kind ||
+            if (!Profile.TryGetValue(artifact.Id, out (StudioArtifactKind Kind, string File) expected) || artifact.Kind != expected.Kind ||
                 artifact.RelativePath.Replace('\\', '/') != "snapshots/" + snapshot + "/" + expected.File ||
                 artifact.ByteLength != (snapshot == LegacyRankSnapshot ? LegacyRankSizes[artifact.Id] : PortStateSizes[artifact.Id]))
                 throw new InvalidDataException("Scheduler TDM legacy-rank profile references an unexpected path or artifact type.");

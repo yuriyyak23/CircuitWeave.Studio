@@ -46,7 +46,7 @@ public sealed class DeterministicGraphLayout
         {
             if (raw is null) return null;
             if (modules.ContainsKey(raw)) return raw;
-            var importedId = "module:" + raw; // hwir/v0.1 importer uses a bare module ID.
+            string importedId = "module:" + raw; // hwir/v0.1 importer uses a bare module ID.
             if (modules.ContainsKey(importedId)) return importedId;
             throw new InvalidDataException("A graph node refers to an unknown module.");
         }
@@ -59,7 +59,7 @@ public sealed class DeterministicGraphLayout
                 throw new InvalidDataException("Node label exceeds the input budget.");
             if (node.Kind == StudioGraphNodeKind.Module)
             {
-                var parent = ResolveModule(node.ModuleId);
+                string? parent = ResolveModule(node.ModuleId);
                 if (parent is not null)
                 {
                     if (parent == node.Id)
@@ -70,7 +70,7 @@ public sealed class DeterministicGraphLayout
             }
             else
             {
-                var parent = ResolveModule(node.ModuleId);
+                string? parent = ResolveModule(node.ModuleId);
                 if (parent is null) ungrouped.Add(node);
                 else children[parent].Add(node);
             }
@@ -103,9 +103,9 @@ public sealed class DeterministicGraphLayout
             if (depth > MaximumDepth || !visiting.Add(id))
                 throw new InvalidDataException("Module hierarchy is cyclic or too deep.");
             StudioGraphNode node = modules[id];
-            var pad = (depth + 1) * 2;
+            int pad = (depth + 1) * 2;
             // Cluster identifiers are hashes, never untrusted labels or paths.
-            var cluster = Digest("cluster:" + id);
+            string cluster = Digest("cluster:" + id);
             sb.Append(' ', pad).Append("subgraph cluster_").Append(cluster).Append(" {\n");
             sb.Append(' ', pad + 2).Append("label=")
               .Append(Quote(BoundedLabel(node.DisplayName))).Append(";\n");
@@ -124,14 +124,14 @@ public sealed class DeterministicGraphLayout
                 }
                 else EmitNode(child, pad + 2);
             }
-            foreach (var nested in moduleChildren[id].OrderBy(x => x, StringComparer.Ordinal))
+            foreach (string? nested in moduleChildren[id].OrderBy(x => x, StringComparer.Ordinal))
                 EmitModule(nested, depth + 1);
             sb.Append(' ', pad).Append("}\n");
             visiting.Remove(id);
             emitted.Add(id);
         }
 
-        foreach (var moduleId in modules.Keys.OrderBy(x => x, StringComparer.Ordinal))
+        foreach (string? moduleId in modules.Keys.OrderBy(x => x, StringComparer.Ordinal))
             if (!moduleParents.ContainsKey(moduleId))
                 EmitModule(moduleId, 0);
         if (emitted.Count != modules.Count)
@@ -150,7 +150,7 @@ public sealed class DeterministicGraphLayout
               .Append("];\n");
         }
         sb.Append("}\n");
-        var dot = sb.ToString();
+        string dot = sb.ToString();
         if (Encoding.UTF8.GetByteCount(dot) > MaximumDotBytes)
             throw new InvalidDataException("DOT exceeds the S07 output budget.");
         return new GraphLayoutDocument(
@@ -167,7 +167,7 @@ public sealed class DeterministicGraphLayout
     private static string BoundedLabel(string value)
     {
         StringBuilder result = new StringBuilder();
-        var runes = 0;
+        int runes = 0;
         foreach (Rune rune in value.EnumerateRunes())
         {
             if (runes++ == MaximumLabelRunes)
@@ -183,7 +183,7 @@ public sealed class DeterministicGraphLayout
     private static string Quote(string value)
     {
         StringBuilder sb = new StringBuilder(value.Length + 2).Append('"');
-        foreach (var ch in value)
+        foreach (char ch in value)
         {
             switch (ch)
             {

@@ -5,6 +5,7 @@ using Microsoft.UI.Reactor;
 using CircuitWeave.Studio.WinUI.DesignSystem;
 using Microsoft.UI.Reactor.Core;
 using static Microsoft.UI.Reactor.Factories;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace CircuitWeave.Studio.WinUI.Components.ExternalTools;
 
@@ -236,7 +237,7 @@ internal sealed class FormalReportPanel : Component<FormalReportPanelProps>
         {
             try
             {
-                var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                DataPackage data = new Windows.ApplicationModel.DataTransfer.DataPackage();
                 data.SetText(exact);
                 Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
                 setMessage("Exact report reason copied · UNQUALIFIED / not evidence.");

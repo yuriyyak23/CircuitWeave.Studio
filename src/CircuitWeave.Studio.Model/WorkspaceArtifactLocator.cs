@@ -13,18 +13,18 @@ public sealed class WorkspaceArtifactLocator : IStudioArtifactLocator
     public string ResolveExistingPath(string projectDirectory, StudioArtifactReference artifact)
     {
         ArgumentNullException.ThrowIfNull(artifact);
-        var root = ArtifactPathPolicy.GetWorkspaceRoot(projectDirectory);
-        var segments = ArtifactPathPolicy.ParseRelativePath(artifact.RelativePath);
-        var path = Path.GetFullPath(Path.Combine(root, Path.Combine(segments)));
-        var prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
+        string root = ArtifactPathPolicy.GetWorkspaceRoot(projectDirectory);
+        string[] segments = ArtifactPathPolicy.ParseRelativePath(artifact.RelativePath);
+        string path = Path.GetFullPath(Path.Combine(root, Path.Combine(segments)));
+        string prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
         StringComparison comparison = OperatingSystem.IsWindows()
             ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
         if (!path.StartsWith(prefix, comparison) || !File.Exists(path))
             throw new InvalidDataException("Artifact path escapes workspace or does not exist.");
 
-        var current = root;
-        foreach (var segment in segments)
+        string current = root;
+        foreach (string segment in segments)
         {
             // Refuse Windows case aliases; otherwise two manifests can name the same file
             // differently. Linux is case-sensitive and uses the exact segment with openat2.

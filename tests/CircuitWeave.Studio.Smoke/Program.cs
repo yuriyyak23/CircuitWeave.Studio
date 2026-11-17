@@ -28,7 +28,7 @@ if (args.Length == 1 && args[0] == "--workspace-copy-budget-smoke")
     using (MemoryStream emptyInput = new MemoryStream())
     using (MemoryStream emptyOutput = new MemoryStream())
     {
-        var empty = await StudioWorkspaceLoader.CopyAndHashContentAsync(emptyInput, emptyOutput,
+        (string Hash, long Length) empty = await StudioWorkspaceLoader.CopyAndHashContentAsync(emptyInput, emptyOutput,
             0, CancellationToken.None, "aggregate limit exceeded");
         Check(empty.Length == 0 && emptyOutput.Length == 0 && empty.Hash ==
             Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Array.Empty<byte>())).ToLowerInvariant(),
@@ -54,7 +54,7 @@ if (args.Length == 1 && args[0] == "--workspace-copy-budget-smoke")
     using (MemoryStream exactInput = new MemoryStream(exactBytes, writable: false))
     using (MemoryStream exactOutput = new MemoryStream())
     {
-        var captured = await StudioWorkspaceLoader.CopyAndHashContentAsync(exactInput, exactOutput,
+        (string Hash, long Length) captured = await StudioWorkspaceLoader.CopyAndHashContentAsync(exactInput, exactOutput,
             copyLimit, CancellationToken.None, "aggregate limit exceeded");
         Check(captured.Length == copyLimit && exactOutput.Length == copyLimit &&
             captured.Hash == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(exactBytes)).ToLowerInvariant(),
@@ -112,16 +112,16 @@ if (args.Length == 1 && args[0] == "--workspace-copy-budget-smoke")
 }
 if (args.Length == 2 && args[0] is "--collected-admission-source" or "--ranked-admission-source" or "--fairness-admission-source" or "--nomination-admission-source" or "--nomination-repeat-source")
 {
-    var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value is not null && loaded.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly &&
         loaded.Value.Graph.Nodes.Count(n => n.Kind == StudioGraphNodeKind.Module) == (args[0] is "--fairness-admission-source" or "--nomination-admission-source" or "--nomination-repeat-source" ? 17 : args[0] == "--ranked-admission-source" ? 15 : 13) && loaded.Value.Graph.Nodes.Count > 3000 &&
         loaded.Value.SourceInventory is not null && loaded.Value.Artifacts.Any(a => a.Artifact.Id == "captured-sources"), "collected admission publication: " + loaded.Error);
-    var session = loaded.Value!;
-    foreach (var (id, symbol) in new[] {
+    StudioWorkspaceSession session = loaded.Value!;
+    foreach ((string? id, string? symbol) in new[] {
         ("instance:smt_collected_scored_admission_projection:scored_admission", "PackBundleIntraCoreSmt"),
         ("instance:smt_scored_ordered_admission_projection:score0", "GetBankPressureScore") })
     {
-        var origin = InstanceTargetSource.Resolve(session.Graph, session.SourceMap, id);
+        StudioSourceLocation? origin = InstanceTargetSource.Resolve(session.Graph, session.SourceMap, id);
         Check(origin?.Symbol?.EndsWith("." + symbol, StringComparison.Ordinal) == true &&
             CapturedNodeSource.Excerpt(session, origin)?.Contains(symbol, StringComparison.Ordinal) == true,
             "instance target captured source " + id);
@@ -130,102 +130,102 @@ if (args.Length == 2 && args[0] is "--collected-admission-source" or "--ranked-a
     }
     if(args[0] is "--ranked-admission-source" or "--fairness-admission-source" or "--nomination-admission-source" or "--nomination-repeat-source")
     {
-        var origin=InstanceTargetSource.Resolve(session.Graph,session.SourceMap,"instance:smt_ranked_collected_admission_projection:ranking");
+        StudioSourceLocation? origin =InstanceTargetSource.Resolve(session.Graph,session.SourceMap,"instance:smt_ranked_collected_admission_projection:ranking");
         Check(origin?.Symbol?.EndsWith(".GetCreditRankedOrder",StringComparison.Ordinal)==true && CapturedNodeSource.Excerpt(session,origin)?.Contains("GetCreditRankedOrder",StringComparison.Ordinal)==true,"ranking instance captured source");
     }
     if(args[0] is "--fairness-admission-source" or "--nomination-admission-source" or "--nomination-repeat-source")
     {
-        var instanceId=args[0] is "--nomination-admission-source" or "--nomination-repeat-source" ? "instance:smt_nomination_fairness_admission_projection:fairness_update" : "instance:smt_fairness_ranked_admission_projection:fairness_update";
-        var origin=InstanceTargetSource.Resolve(session.Graph,session.SourceMap,instanceId);
+        string instanceId =args[0] is "--nomination-admission-source" or "--nomination-repeat-source" ? "instance:smt_nomination_fairness_admission_projection:fairness_update" : "instance:smt_fairness_ranked_admission_projection:fairness_update";
+        StudioSourceLocation? origin =InstanceTargetSource.Resolve(session.Graph,session.SourceMap,instanceId);
         Check(origin?.Symbol?.EndsWith(".AccumulateFairnessCredits",StringComparison.Ordinal)==true && CapturedNodeSource.Excerpt(session,origin)?.Contains("AccumulateFairnessCredits",StringComparison.Ordinal)==true,"fairness instance captured source");
     }
     Console.WriteLine("Collected admission hierarchy and captured instance sources loaded; hardware remains unqualified."); return;
 }
 if (args.Length == 2 && args[0] == "--admission-decision")
 {
-    var loaded=await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded =await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success&&loaded.Value is not null&&loaded.Value.Graph.Trust==StudioDocumentTrust.StructuralOnly&&loaded.Value.Graph.Nodes.Count(n=>n.Kind==StudioGraphNodeKind.Module)==7&&loaded.Value.Graph.Nodes.Count(n=>n.Kind==StudioGraphNodeKind.Instance)==6&&loaded.Value.Artifacts.Any(a=>a.Artifact.Id=="windows-candidate-rtl")&&loaded.Value.Artifacts.Any(a=>a.Artifact.Id=="windows-candidate-waveform")&&loaded.Value.Signals?.Signals.Any(s=>s.HierarchicalName.EndsWith(".stage_b_evaluated",StringComparison.Ordinal))==true,"admission decision hierarchy load: "+loaded.Error);
-    var origin=loaded.Value!.SourceMap!.Mappings.Single(m=>m.GraphNodeId=="module:smt_candidate_admission_projection").Source;
+    StudioSourceLocation origin =loaded.Value!.SourceMap!.Mappings.Single(m=>m.GraphNodeId=="module:smt_candidate_admission_projection").Source;
     Check(loaded.Value.Graph.Nodes.Any(n=>n.DisplayName=="next_occupancy")&&loaded.Value.Graph.Nodes.Any(n=>n.DisplayName=="next_occupied2"),"admission occupancy next values are visible");
     Check(origin.Symbol=="YAKSys_Hybrid_CPU.Core.MicroOpScheduler.PackBundleIntraCoreSmt"&&CapturedNodeSource.Excerpt(loaded.Value,origin)?.Contains("PackBundleIntraCoreSmt",StringComparison.Ordinal)==true,"SMT admission source resolves");
-    var child=InstanceTargetSource.Resolve(loaded.Value.Graph,loaded.Value.SourceMap,"instance:smt_candidate_admission_projection:stage_b");Check(child?.Symbol=="YAKSys_Hybrid_CPU.Core.MicroOpScheduler.TryMaterializeLane","Stage B source resolves");
-    var type=loaded.Value.SourceInventory!.Symbols.Single(s=>s.Symbol=="global::YAKSys_Hybrid_CPU.Core.MicroOpScheduler");var member=type.Members!.Single(m=>m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.MicroOpScheduler.PackBundleIntraCoreSmt(",StringComparison.Ordinal));
+    StudioSourceLocation? child =InstanceTargetSource.Resolve(loaded.Value.Graph,loaded.Value.SourceMap,"instance:smt_candidate_admission_projection:stage_b");Check(child?.Symbol=="YAKSys_Hybrid_CPU.Core.MicroOpScheduler.TryMaterializeLane","Stage B source resolves");
+    StudioSourceInventorySymbol type =loaded.Value.SourceInventory!.Symbols.Single(s=>s.Symbol=="global::YAKSys_Hybrid_CPU.Core.MicroOpScheduler"); StudioSourceInventoryMember member =type.Members!.Single(m=>m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.MicroOpScheduler.PackBundleIntraCoreSmt(",StringComparison.Ordinal));
     Check(member.ProducerStageStatus?.Simulation.Contains("12000",StringComparison.Ordinal)==true&&member.ProducerStageStatus.IndependentVerification.Contains("unqualified",StringComparison.Ordinal),"admission status remains bounded");
     Console.WriteLine("Single-candidate A/B hierarchy and source loaded; SMT state remains unqualified.");return;
 }
 if (args.Length == 2 && args[0] == "--stage-a-capacity")
 {
-    var loaded=await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded =await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success&&loaded.Value is not null&&loaded.Value.Graph.Trust==StudioDocumentTrust.StructuralOnly&&
         loaded.Value.Graph.Nodes.Count(n=>n.Kind==StudioGraphNodeKind.Module)==3&&loaded.Value.Graph.Nodes.Count(n=>n.Kind==StudioGraphNodeKind.Instance)==2&&
         loaded.Value.Artifacts.Any(a=>a.Artifact.Id=="windows-candidate-rtl")&&loaded.Value.Artifacts.Any(a=>a.Artifact.Id=="windows-candidate-waveform")&&
         loaded.Value.Signals?.Signals.Any(s=>s.HierarchicalName.EndsWith(".reject_reason",StringComparison.Ordinal))==true,"Stage A capacity hierarchy load: "+loaded.Error);
-    var source=InstanceTargetSource.Resolve(loaded.Value!.Graph,loaded.Value.SourceMap,"instance:stage_a_capacity_projection:capacity");
+    StudioSourceLocation? source =InstanceTargetSource.Resolve(loaded.Value!.Graph,loaded.Value.SourceMap,"instance:stage_a_capacity_projection:capacity");
     Check(source?.Symbol=="YAKSys_Hybrid_CPU.Core.SlotClassCapacityState.HasFreeCapacity"&&CapturedNodeSource.Excerpt(loaded.Value,source)?.Contains("HasFreeCapacity",StringComparison.Ordinal)==true,"capacity instance source resolves");
-    var type=loaded.Value.SourceInventory!.Symbols.Single(s=>s.Symbol=="global::YAKSys_Hybrid_CPU.Core.SlotClassCapacityState");var member=type.Members!.Single(m=>m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.SlotClassCapacityState.HasFreeCapacity(",StringComparison.Ordinal));
+    StudioSourceInventorySymbol type =loaded.Value.SourceInventory!.Symbols.Single(s=>s.Symbol=="global::YAKSys_Hybrid_CPU.Core.SlotClassCapacityState"); StudioSourceInventoryMember member =type.Members!.Single(m=>m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.SlotClassCapacityState.HasFreeCapacity(",StringComparison.Ordinal));
     Check(member.ProducerStageStatus?.Simulation.Contains("20000",StringComparison.Ordinal)==true&&member.ProducerStageStatus.IndependentVerification.Contains("unqualified",StringComparison.Ordinal),"capacity status remains bounded");
     Console.WriteLine("Stage A capacity hierarchy and captured source loaded; scheduler state remains unqualified.");return;
 }
 if (args.Length == 2 && args[0] == "--stage-a-control")
 {
-    var loaded=await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded =await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value is not null && loaded.Value.Graph.Trust==StudioDocumentTrust.StructuralOnly &&
         loaded.Value.Graph.Nodes.Any(n=>n.Id=="module:stage_a_control_projection") && loaded.Value.Artifacts.Any(a=>a.Artifact.Id=="windows-candidate-rtl") &&
         loaded.Value.Artifacts.Any(a=>a.Artifact.Id=="windows-candidate-waveform") && loaded.Value.Signals?.Signals.Any(s=>s.HierarchicalName.EndsWith(".reject_reason",StringComparison.Ordinal))==true,"Stage A candidate and waveform load: "+loaded.Error);
-    var origin=loaded.Value!.SourceMap!.Mappings.Single(m=>m.GraphNodeId=="module:stage_a_control_projection").Source;
+    StudioSourceLocation origin =loaded.Value!.SourceMap!.Mappings.Single(m=>m.GraphNodeId=="module:stage_a_control_projection").Source;
     Check(origin.Symbol=="YAKSys_Hybrid_CPU.Core.MicroOpScheduler.TryClassAdmission" && CapturedNodeSource.Excerpt(loaded.Value,origin)?.Contains("TryClassAdmission",StringComparison.Ordinal)==true,"Stage A source resolves");
-    var type=loaded.Value.SourceInventory!.Symbols.Single(s=>s.Symbol=="global::YAKSys_Hybrid_CPU.Core.MicroOpScheduler");
-    var member=type.Members!.Single(m=>m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.MicroOpScheduler.TryClassAdmission(",StringComparison.Ordinal));
+    StudioSourceInventorySymbol type =loaded.Value.SourceInventory!.Symbols.Single(s=>s.Symbol=="global::YAKSys_Hybrid_CPU.Core.MicroOpScheduler");
+    StudioSourceInventoryMember member =type.Members!.Single(m=>m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.MicroOpScheduler.TryClassAdmission(",StringComparison.Ordinal));
     Check(member.ProducerStageStatus?.Simulation.Contains("12000",StringComparison.Ordinal)==true && member.ProducerStageStatus.IndependentVerification.Contains("unqualified",StringComparison.Ordinal),"Stage A status remains bounded");
     Console.WriteLine("Stage A control and captured source loaded; gate implementations remain external.");return;
 }
 if (args.Length == 2 && args[0] == "--stage-b")
 {
-    var loaded=await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded =await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value is not null && loaded.Value.Graph.Trust==StudioDocumentTrust.StructuralOnly &&
         loaded.Value.Graph.Nodes.Count(n=>n.Kind==StudioGraphNodeKind.Module)==3 && loaded.Value.Graph.Nodes.Count(n=>n.Kind==StudioGraphNodeKind.Instance)==2 &&
         loaded.Value.Artifacts.Any(a=>a.Artifact.Id=="windows-candidate-rtl") && loaded.Value.Artifacts.Any(a=>a.Artifact.Id=="windows-candidate-waveform") &&
         loaded.Value.Signals?.Signals.Any(s=>s.HierarchicalName.EndsWith(".reject_reason",StringComparison.Ordinal))==true,"Stage B hierarchy and waveform load: "+loaded.Error);
-    var origin=loaded.Value!.SourceMap!.Mappings.Single(m=>m.GraphNodeId=="module:stage_b_lane_materialization_projection").Source;
+    StudioSourceLocation origin =loaded.Value!.SourceMap!.Mappings.Single(m=>m.GraphNodeId=="module:stage_b_lane_materialization_projection").Source;
     Check(origin.Symbol=="YAKSys_Hybrid_CPU.Core.MicroOpScheduler.TryMaterializeLane" && CapturedNodeSource.Excerpt(loaded.Value,origin)?.Contains("TryMaterializeLane",StringComparison.Ordinal)==true,"Stage B source resolves");
-    var type=loaded.Value.SourceInventory!.Symbols.Single(s=>s.Symbol=="global::YAKSys_Hybrid_CPU.Core.MicroOpScheduler");
-    var member=type.Members!.Single(m=>m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.MicroOpScheduler.TryMaterializeLane(",StringComparison.Ordinal));
+    StudioSourceInventorySymbol type =loaded.Value.SourceInventory!.Symbols.Single(s=>s.Symbol=="global::YAKSys_Hybrid_CPU.Core.MicroOpScheduler");
+    StudioSourceInventoryMember member =type.Members!.Single(m=>m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.MicroOpScheduler.TryMaterializeLane(",StringComparison.Ordinal));
     Check(member.ProducerStageStatus?.Simulation.Contains("20000",StringComparison.Ordinal)==true && member.ProducerStageStatus.IndependentVerification.Contains("unqualified",StringComparison.Ordinal),"Stage B status remains bounded");
     Console.WriteLine("Stage B hierarchy and captured source loaded; scheduler state remains unqualified.");return;
 }
 if (args.Length == 2 && args[0] == "--lane-chooser")
 {
-    var loaded=await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded =await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value is not null && loaded.Value.Graph.Trust==StudioDocumentTrust.StructuralOnly &&
         loaded.Value.Graph.Nodes.Any(n=>n.Id=="module:replay_lane_chooser_projection") && loaded.Value.Artifacts.Any(a=>a.Artifact.Id=="windows-candidate-rtl") &&
         loaded.Value.Artifacts.Any(a=>a.Artifact.Id=="windows-candidate-waveform") && loaded.Value.Signals?.Signals.Any(s=>s.HierarchicalName.EndsWith(".selected_lane",StringComparison.Ordinal))==true,
         "lane chooser candidate and waveform load: "+loaded.Error);
-    var origin=loaded.Value!.SourceMap!.Mappings.Single(m=>m.GraphNodeId=="module:replay_lane_chooser_projection").Source;
+    StudioSourceLocation origin =loaded.Value!.SourceMap!.Mappings.Single(m=>m.GraphNodeId=="module:replay_lane_chooser_projection").Source;
     Check(origin.Symbol=="YAKSys_Hybrid_CPU.Core.DeterministicLaneChooser.SelectWithReplayHint" && CapturedNodeSource.Excerpt(loaded.Value,origin)?.Contains("SelectWithReplayHint",StringComparison.Ordinal)==true,
         "lane chooser source resolves from captured bytes");
-    var type=loaded.Value.SourceInventory!.Symbols.Single(s=>s.Symbol=="global::YAKSys_Hybrid_CPU.Core.DeterministicLaneChooser");
+    StudioSourceInventorySymbol type =loaded.Value.SourceInventory!.Symbols.Single(s=>s.Symbol=="global::YAKSys_Hybrid_CPU.Core.DeterministicLaneChooser");
     Check(type.ProducerStageStatus?.Simulation.Contains("7168",StringComparison.Ordinal)==true && type.ProducerStageStatus.IndependentVerification.Contains("unqualified",StringComparison.Ordinal),"lane chooser producer status remains bounded");
     Console.WriteLine("Replay lane chooser and captured source loaded; scheduling remains unqualified."); return;
 }
 if (args.Length == 2 && args[0] == "--slot-class-mask")
 {
-    var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value is not null && loaded.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly &&
         loaded.Value.Graph.Nodes.Any(n => n.Id == "module:slot_class_mask_projection") &&
         loaded.Value.Artifacts.Any(a => a.Artifact.Id == "windows-candidate-rtl") && loaded.Value.Artifacts.Any(a => a.Artifact.Id == "windows-candidate-waveform") &&
         loaded.Value.Signals?.Signals.Any(s => s.HierarchicalName.EndsWith(".lane_mask", StringComparison.Ordinal)) == true,
         "slot class mask candidate and waveform load: " + loaded.Error);
-    var origin = loaded.Value!.SourceMap!.Mappings.Single(m => m.GraphNodeId == "module:slot_class_mask_projection").Source;
+    StudioSourceLocation origin = loaded.Value!.SourceMap!.Mappings.Single(m => m.GraphNodeId == "module:slot_class_mask_projection").Source;
     Check(origin.Symbol == "YAKSys_Hybrid_CPU.Core.SlotClassLaneMap.GetLaneMask" && CapturedNodeSource.Excerpt(loaded.Value, origin)?.Contains("GetLaneMask", StringComparison.Ordinal) == true,
         "slot class source resolves from captured bytes");
-    var type = loaded.Value.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.SlotClassLaneMap");
+    StudioSourceInventorySymbol type = loaded.Value.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.SlotClassLaneMap");
     Check(type.ProducerStageStatus?.Simulation.Contains("256", StringComparison.Ordinal) == true && type.ProducerStageStatus.IndependentVerification.Contains("unqualified", StringComparison.Ordinal),
         "slot class producer status remains bounded");
     Console.WriteLine("Slot class mask and captured source loaded; scheduling remains unqualified."); return;
 }
 if (args.Length == 2 && args[0] == "--opcode-bundle")
 {
-    var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value is not null && loaded.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly &&
         loaded.Value.Graph.Nodes.Count(n => n.Kind == StudioGraphNodeKind.Module) == 6 && loaded.Value.Graph.Nodes.Count(n => n.Kind == StudioGraphNodeKind.Instance) == 33 &&
         Enumerable.Range(0, 8).All(i => loaded.Value.Graph.Edges.Any(e => e.FromId == "instance:raw_bundle_projection:slot" + i + "_opcode_lookup" &&
@@ -233,23 +233,23 @@ if (args.Length == 2 && args[0] == "--opcode-bundle")
         loaded.Value.Artifacts.Any(a => a.Artifact.Id == "windows-candidate-rtl") && loaded.Value.Artifacts.Any(a => a.Artifact.Id == "windows-candidate-waveform") &&
         Enumerable.Range(0, 8).All(i => loaded.Value.Signals?.Signals.Any(s => s.HierarchicalName.EndsWith(".slot" + i + "_outcome", StringComparison.Ordinal)) == true),
         "opcode bundle hierarchy and artifacts load: " + loaded.Error);
-    var source = InstanceTargetSource.Resolve(loaded.Value!.Graph, loaded.Value.SourceMap, "instance:raw_bundle_projection:slot0_opcode_lookup");
+    StudioSourceLocation? source = InstanceTargetSource.Resolve(loaded.Value!.Graph, loaded.Value.SourceMap, "instance:raw_bundle_projection:slot0_opcode_lookup");
     Check(source?.Symbol == "YAKSys_Hybrid_CPU.Core.Decoder.OpcodeDescriptorLookup.TryLookup" && CapturedNodeSource.Excerpt(loaded.Value, source)?.Contains("TryLookup", StringComparison.Ordinal) == true,
         "opcode classifier instance source resolves");
-    var lookup = loaded.Value.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.Decoder.OpcodeDescriptorLookup");
+    StudioSourceInventorySymbol lookup = loaded.Value.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.Decoder.OpcodeDescriptorLookup");
     Check(lookup.ProducerStageStatus?.Simulation.Contains("65536", StringComparison.Ordinal) == true && lookup.ProducerStageStatus.IndependentVerification.Contains("unqualified", StringComparison.Ordinal),
         "opcode status remains bounded");
     Console.WriteLine("Eight opcode classifiers and captured source loaded; occupied legality remains unqualified."); return;
 }
 if (args.Length == 2 && args[0] == "--opcode-outcome")
 {
-    var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value is not null && loaded.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly &&
         loaded.Value.Graph.Nodes.Any(n => n.Id == "module:opcode_outcome_projection") &&
         loaded.Value.Artifacts.Any(a => a.Artifact.Id == "windows-candidate-rtl") && loaded.Value.Artifacts.Any(a => a.Artifact.Id == "windows-candidate-waveform") &&
         loaded.Value.SourceInventory?.Symbols.Any(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.Decoder.OpcodeDescriptorLookup") == true,
         "opcode outcome candidate and artifacts load: " + loaded.Error);
-    var origin = loaded.Value!.SourceMap!.Mappings.Single(m => m.GraphNodeId == "module:opcode_outcome_projection").Source;
+    StudioSourceLocation origin = loaded.Value!.SourceMap!.Mappings.Single(m => m.GraphNodeId == "module:opcode_outcome_projection").Source;
     Check(origin.Symbol == "YAKSys_Hybrid_CPU.Core.Decoder.OpcodeDescriptorLookup.TryLookup" &&
         CapturedNodeSource.Excerpt(loaded.Value, origin)?.Contains("TryLookup", StringComparison.Ordinal) == true,
         "opcode lookup source resolves from captured bytes");
@@ -257,13 +257,13 @@ if (args.Length == 2 && args[0] == "--opcode-outcome")
 }
 if (args.Length == 2 && args[0] == "--raw-bundle-source-refusal")
 {
-    var loaded=await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded =await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(!loaded.Success && loaded.Error?.Contains("Raw-bundle provenance source differs",StringComparison.Ordinal)==true,"raw bundle source mismatch refused: "+loaded.Error);
     Console.WriteLine("Invalid raw-bundle source provenance rejected."); return;
 }
 if (args.Length == 2 && args[0] is "--raw-bundle" or "--raw-bundle-rtl" or "--raw-bundle-source")
 {
-    var loaded=await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded =await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value is not null && loaded.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly &&
         (args[0]=="--raw-bundle" ? loaded.Value.Graph.Nodes.Count(n=>n.Kind==StudioGraphNodeKind.Module)==2 && loaded.Value.Graph.Nodes.Count(n=>n.Kind==StudioGraphNodeKind.Instance)==8 :
             (loaded.Value.Graph.Nodes.Count(n=>n.Kind==StudioGraphNodeKind.Module)==4 && loaded.Value.Graph.Nodes.Count(n=>n.Kind==StudioGraphNodeKind.Instance)==24) ||
@@ -275,52 +275,52 @@ if (args.Length == 2 && args[0] is "--raw-bundle" or "--raw-bundle-rtl" or "--ra
         (args[0] is "--raw-bundle-rtl" or "--raw-bundle-source" ? loaded.Value.Artifacts.Any(a=>a.Artifact.Id=="windows-candidate-rtl") && loaded.Value.Artifacts.Any(a=>a.Artifact.Id=="windows-candidate-receipt") && loaded.Value.Artifacts.Any(a=>a.Artifact.Id=="windows-candidate-waveform") && loaded.Value.Signals?.Signals.Any(s=>s.HierarchicalName.EndsWith(".valid",StringComparison.Ordinal))==true : !loaded.Value.Artifacts.Any(a=>a.Artifact.Kind==StudioArtifactKind.SystemVerilog)),"raw bundle hierarchy and source map: "+loaded.Error);
     if(args[0]=="--raw-bundle-source")
     {
-        var bundleType = loaded.Value!.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.Decoder.RawBundleReader");
+        StudioSourceInventorySymbol bundleType = loaded.Value!.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.Decoder.RawBundleReader");
         Check(bundleType.ProducerStageStatus?.Simulation.Contains("768", StringComparison.Ordinal) == true &&
             bundleType.ProducerStageStatus.IndependentVerification.Contains("unqualified", StringComparison.Ordinal),
             "bundle type exposes bounded producer status");
-        var bundleRead = bundleType.Members!.Single(m => m.Id == "M:YAKSys_Hybrid_CPU.Core.Decoder.RawBundleReader.Read(System.ReadOnlySpan{HybridCPU_ISE.Arch.VLIW_Instruction})");
+        StudioSourceInventoryMember bundleRead = bundleType.Members!.Single(m => m.Id == "M:YAKSys_Hybrid_CPU.Core.Decoder.RawBundleReader.Read(System.ReadOnlySpan{HybridCPU_ISE.Arch.VLIW_Instruction})");
         Check(bundleRead.ProducerStageStatus?.Simulation.Contains("768", StringComparison.Ordinal) == true &&
             bundleRead.ProducerStageStatus.IndependentVerification.Contains("unqualified", StringComparison.Ordinal),
             "bundle source inventory exposes bounded producer status");
-        var decoderType = loaded.Value.SourceInventory.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.Decoder.DeclarativeDecoderPipeline");
-        var emptyGuard = decoderType.Members!.Single(m => m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.Decoder.DeclarativeDecoderPipeline.TryDecodeEmptySlot(", StringComparison.Ordinal));
+        StudioSourceInventorySymbol decoderType = loaded.Value.SourceInventory.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.Decoder.DeclarativeDecoderPipeline");
+        StudioSourceInventoryMember emptyGuard = decoderType.Members!.Single(m => m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.Decoder.DeclarativeDecoderPipeline.TryDecodeEmptySlot(", StringComparison.Ordinal));
         Check(emptyGuard.ProducerStageStatus?.Simulation.Contains("Twenty cases", StringComparison.Ordinal) == true &&
             emptyGuard.ProducerStageStatus.IndependentVerification.Contains("unqualified", StringComparison.Ordinal),
             "empty-slot guard exposes bounded producer status");
         Check(SourceMappedNodes.ForMember(loaded.Value, bundleType, bundleRead).Any(n => n.Id == "module:raw_bundle_projection"),
             "source member navigates to mapped bundle module");
-        var ambiguousInventory = loaded.Value.SourceInventory with { Symbols = loaded.Value.SourceInventory.Symbols.Append(bundleType with { Assembly = "DuplicateAssembly" }).ToArray() };
+        StudioSourceInventory ambiguousInventory = loaded.Value.SourceInventory with { Symbols = loaded.Value.SourceInventory.Symbols.Append(bundleType with { Assembly = "DuplicateAssembly" }).ToArray() };
         Check(SourceMappedNodes.ForMember(loaded.Value with { SourceInventory = ambiguousInventory }, bundleType, bundleRead).Count == 0,
             "ambiguous source identity does not navigate to graph");
         Check(loaded.Value!.Signals?.Signals.Any(s=>s.HierarchicalName.Contains(".dut.slot0_zero_carrier.",StringComparison.Ordinal))==true,"nested bundle waveform signals loaded");
-        var parent=loaded.Value!.SourceMap!.Mappings.Single(m=>m.GraphNodeId=="module:raw_bundle_projection").Source;
-        var child=InstanceTargetSource.Resolve(loaded.Value.Graph,loaded.Value.SourceMap,"instance:raw_bundle_projection:slot0_reader");
+        StudioSourceLocation parent =loaded.Value!.SourceMap!.Mappings.Single(m=>m.GraphNodeId=="module:raw_bundle_projection").Source;
+        StudioSourceLocation? child =InstanceTargetSource.Resolve(loaded.Value.Graph,loaded.Value.SourceMap,"instance:raw_bundle_projection:slot0_reader");
         Check(CapturedNodeSource.Excerpt(loaded.Value,parent)?.Contains("RawBundle Read",StringComparison.Ordinal)==true && child?.Symbol=="YAKSys_Hybrid_CPU.Core.Decoder.RawSlotReader.Read" && CapturedNodeSource.Excerpt(loaded.Value,child)?.Contains("RawSlot Read",StringComparison.Ordinal)==true,"bundle parent and child captured source resolve");
-        var classifier=InstanceTargetSource.Resolve(loaded.Value.Graph,loaded.Value.SourceMap,"instance:raw_bundle_projection:slot0_empty_classifier");
+        StudioSourceLocation? classifier =InstanceTargetSource.Resolve(loaded.Value.Graph,loaded.Value.SourceMap,"instance:raw_bundle_projection:slot0_empty_classifier");
         Check(classifier?.Symbol=="YAKSys_Hybrid_CPU.Core.Decoder.DeclarativeDecoderPipeline.TryDecodeBundle" && classifier.Line==1184 &&
             CapturedNodeSource.Excerpt(loaded.Value,classifier)?.Contains("TryDecodeBundle",StringComparison.Ordinal)==true,"overloaded classifier source resolves by mapped coordinate");
-        var zeroCarrier=InstanceTargetSource.Resolve(loaded.Value.Graph,loaded.Value.SourceMap,"instance:raw_bundle_projection:slot0_zero_carrier");
+        StudioSourceLocation? zeroCarrier =InstanceTargetSource.Resolve(loaded.Value.Graph,loaded.Value.SourceMap,"instance:raw_bundle_projection:slot0_zero_carrier");
         Check(zeroCarrier?.Symbol=="YAKSys_Hybrid_CPU.Core.Decoder.DeclarativeDecoderPipeline.TryDecodeEmptySlot" && CapturedNodeSource.Excerpt(loaded.Value,zeroCarrier)?.Contains("TryDecodeEmptySlot",StringComparison.Ordinal)==true,"zero-carrier guard source resolves");
         if (loaded.Value.Graph.Nodes.Any(n => n.Id == "module:empty_slot_prefix_projection"))
         {
             Check(decoderType.ProducerStageStatus?.Simulation.Contains("1028", StringComparison.Ordinal) == true &&
                 decoderType.ProducerStageStatus.IndependentVerification.Contains("unqualified", StringComparison.Ordinal),
                 "prefix producer status remains bounded");
-            var prefixOrigin = InstanceTargetSource.Resolve(loaded.Value.Graph, loaded.Value.SourceMap, "instance:raw_bundle_projection:empty_prefix");
+            StudioSourceLocation? prefixOrigin = InstanceTargetSource.Resolve(loaded.Value.Graph, loaded.Value.SourceMap, "instance:raw_bundle_projection:empty_prefix");
             Check(prefixOrigin?.Symbol == "YAKSys_Hybrid_CPU.Core.Decoder.DeclarativeDecoderPipeline.TryDecodeBundle" &&
                 CapturedNodeSource.Excerpt(loaded.Value, prefixOrigin)?.Contains("TryDecodeBundle", StringComparison.Ordinal) == true,
                 "prefix instance resolves bundle decode source");
         }
-        var wrong=classifier! with { Line=classifier.Line+1 };
-        var alteredMap=loaded.Value.SourceMap with { Mappings=loaded.Value.SourceMap.Mappings.Select(m=>m.Source==classifier ? m with { Source=wrong } : m).ToArray() };
+        StudioSourceLocation wrong =classifier! with { Line=classifier.Line+1 };
+        StudioImportedSourceMap alteredMap =loaded.Value.SourceMap with { Mappings=loaded.Value.SourceMap.Mappings.Select(m=>m.Source==classifier ? m with { Source=wrong } : m).ToArray() };
         Check(CapturedNodeSource.Excerpt(loaded.Value with { SourceMap=alteredMap },wrong) is null,"incorrect mapped overload coordinate refused");
     }
     Console.WriteLine("Eight-slot structural bundle and source map loaded; no decoder proof."); return;
 }
 if (args.Length == 2 && args[0] == "--raw-slot-source-refusal")
 {
-    var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(!loaded.Success && loaded.Error?.Contains("Raw-slot provenance source differs", StringComparison.Ordinal) == true,
         "raw-slot source provenance must match captured bytes: " + loaded.Error);
     Console.WriteLine("Invalid raw-slot source provenance rejected.");
@@ -328,7 +328,7 @@ if (args.Length == 2 && args[0] == "--raw-slot-source-refusal")
 }
 if (args.Length == 2 && args[0] is "--raw-slot" or "--raw-slot-rtl" or "--raw-slot-source")
 {
-    var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value is not null && loaded.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly &&
         loaded.Value.Graph.Nodes.Any(n => n.Id == "module:raw_slot_projection") &&
         loaded.Value.Graph.Edges.Any(e => e.FromId == "port:raw_slot_projection:word0" && e.ToId == "hwir:raw_slot_projection:shifted") &&
@@ -342,7 +342,7 @@ if (args.Length == 2 && args[0] is "--raw-slot" or "--raw-slot-rtl" or "--raw-sl
         "raw-slot candidate graph and source map: " + loaded.Error);
     if (args[0] == "--raw-slot-source")
     {
-        var origin = loaded.Value!.SourceMap!.Mappings.Single(m => m.GraphNodeId == "module:raw_slot_projection").Source;
+        StudioSourceLocation origin = loaded.Value!.SourceMap!.Mappings.Single(m => m.GraphNodeId == "module:raw_slot_projection").Source;
         Check(CapturedNodeSource.Excerpt(loaded.Value, origin)?.Contains("RawSlot Read", StringComparison.Ordinal) == true &&
             loaded.Value.SourceInventory?.Symbols.Any(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.Decoder.RawSlotReader") == true,
             "raw-slot captured source and inventory resolve");
@@ -353,7 +353,7 @@ if (args.Length == 2 && args[0] is "--raw-slot" or "--raw-slot-rtl" or "--raw-sl
 
 if (args.Length == 2 && args[0] == "--scheduler-canonical")
 {
-    var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value?.SchedulerCallProvenance?.CanonicalHwirDigestMatched == true &&
         loaded.Value.Graph.Notice?.Contains("graph imported from digest-matched canonical HWIR", StringComparison.Ordinal) == true &&
         loaded.Value.Graph.Nodes.Any(n => n.Id == "hwir:scheduler_counter_call_prefix:incremented" && n.DisplayName == "add") &&
@@ -365,7 +365,7 @@ if (args.Length == 2 && args[0] == "--scheduler-canonical")
 }
 if (args.Length == 2 && args[0] == "--scheduler-canonical-refusal")
 {
-    var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(!loaded.Success && loaded.Error?.Contains("Scheduler canonical HWIR digest differs", StringComparison.Ordinal) == true,
         "scheduler canonical HWIR mismatch is refused: " + loaded.Error);
     Console.WriteLine("Scheduler canonical HWIR mismatch rejected.");
@@ -373,7 +373,7 @@ if (args.Length == 2 && args[0] == "--scheduler-canonical-refusal")
 }
 if (args.Length == 2 && args[0] == "--scheduler-canonical-map-refusal")
 {
-    var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(!loaded.Success && loaded.Error?.Contains("Scheduler source map differs from canonical HWIR origin", StringComparison.Ordinal) == true,
         "scheduler source map must match canonical origin: " + loaded.Error);
     Console.WriteLine("Scheduler source map conflicting with canonical origin rejected.");
@@ -381,7 +381,7 @@ if (args.Length == 2 && args[0] == "--scheduler-canonical-map-refusal")
 }
 if (args.Length == 2 && args[0] is "--scheduler-prefix" or "--scheduler-prefix-rtl" or "--scheduler-prefix-wave" or "--scheduler-prefix-inventory" or "--scheduler-prefix-full" or "--scheduler-prefix-provenance")
 {
-    var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value is not null && loaded.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly &&
         loaded.Value.Graph.Nodes.Count(n => n.Kind == StudioGraphNodeKind.Module) == 1 &&
         loaded.Value.Graph.Nodes.Any(n => n.Id == "module:scheduler_counter_call_prefix") &&
@@ -400,15 +400,15 @@ if (args.Length == 2 && args[0] is "--scheduler-prefix" or "--scheduler-prefix-r
         Check(loaded.Value!.SourceInventory?.Symbols.Any(x => x.Symbol == "global::YAKSys_Hybrid_CPU.Core.MicroOpScheduler") == true &&
             loaded.Value.CapturedSourceTexts?.Keys.Any(p => p.EndsWith("MicroOpScheduler.SMT.cs", StringComparison.OrdinalIgnoreCase)) == true,
             "scheduler source inventory and captured bytes load");
-        var origin = loaded.Value.SourceMap!.Mappings.Single(m => m.GraphNodeId == "module:scheduler_counter_call_prefix").Source;
+        StudioSourceLocation origin = loaded.Value.SourceMap!.Mappings.Single(m => m.GraphNodeId == "module:scheduler_counter_call_prefix").Source;
         Check(CapturedNodeSource.Excerpt(loaded.Value, origin)?.Contains("PackBundleIntraCoreSmt", StringComparison.Ordinal) == true,
             "scheduler module resolves to captured source excerpt");
         Check(CapturedNodeSource.Excerpt(loaded.Value, origin with { RelativePath = "../MicroOpScheduler.SMT.cs" }) is null &&
             CapturedNodeSource.Excerpt(loaded.Value, origin with { Line = origin.Line + 1 }) is null &&
             CapturedNodeSource.Excerpt(loaded.Value, origin with { Symbol = "YAKSys_Hybrid_CPU.Core.MicroOpScheduler.Missing" }) is null,
             "unmapped or changed scheduler source identity is refused");
-        var forgedOrigin = origin with { Line = origin.Line + 1 };
-        var forgedMap = loaded.Value.SourceMap with { Mappings = loaded.Value.SourceMap.Mappings.Select(m =>
+        StudioSourceLocation forgedOrigin = origin with { Line = origin.Line + 1 };
+        StudioImportedSourceMap forgedMap = loaded.Value.SourceMap with { Mappings = loaded.Value.SourceMap.Mappings.Select(m =>
             m.GraphNodeId == "module:scheduler_counter_call_prefix" ? m with { Source = forgedOrigin } : m).ToArray() };
         Check(CapturedNodeSource.Excerpt(loaded.Value with { SourceMap = forgedMap }, forgedOrigin) is null,
             "mapped but mismatched scheduler coordinate is refused");
@@ -416,12 +416,12 @@ if (args.Length == 2 && args[0] is "--scheduler-prefix" or "--scheduler-prefix-r
     }
     if (args[0] == "--scheduler-prefix-provenance")
     {
-        var provenance = loaded.Value!.Artifacts.SingleOrDefault(a => a.Artifact.Id == "scheduler-call-provenance");
+        StudioArtifactInspection? provenance = loaded.Value!.Artifacts.SingleOrDefault(a => a.Artifact.Id == "scheduler-call-provenance");
         Check(provenance is not null, "scheduler source provenance artifact exists");
         if (provenance is not null)
         {
-            using var proofDoc = JsonDocument.Parse(await File.ReadAllBytesAsync(provenance.AbsolutePath));
-            var proof = proofDoc.RootElement;
+            using JsonDocument proofDoc = JsonDocument.Parse(await File.ReadAllBytesAsync(provenance.AbsolutePath));
+            JsonElement proof = proofDoc.RootElement;
             Check(proof.GetProperty("schema").GetString() == "circuitweave.scheduler-call-provenance/v1" &&
                 proof.GetProperty("sourceCaptureSha256").GetString() == loaded.Value.SourceInventory!.SourceCaptureSha256 &&
                 proof.GetProperty("sources").EnumerateArray().Any(x => x.GetProperty("role").GetString() == "field-declaration" &&
@@ -436,7 +436,7 @@ if (args.Length == 2 && args[0] is "--scheduler-prefix" or "--scheduler-prefix-r
 }
 if (args.Length == 2 && args[0] == "--scheduler-provenance-refusal")
 {
-    var invalidSchedulerProvenance = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> invalidSchedulerProvenance = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(!invalidSchedulerProvenance.Success && invalidSchedulerProvenance.Error?.Contains("Scheduler provenance source differs", StringComparison.Ordinal) == true,
         "scheduler provenance must match captured inventory: " + invalidSchedulerProvenance.Error);
     Console.WriteLine("Invalid scheduler source provenance rejected.");
@@ -454,7 +454,7 @@ if (args.Length == 2 && args[0] == "--legacy")
 
 if (args.Length == 2 && args[0] == "--hierarchy")
 {
-    var loaded = await new HwirGraphImport().ReadAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioGraphSnapshot> loaded = await new HwirGraphImport().ReadAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value is not null &&
         loaded.Value.Edges.Any(e => e.FromId == "port:parent:a" && e.ToId == "instance:parent:unit" && e.Label == "input") &&
         loaded.Value.Edges.Any(e => e.FromId == "instance:parent:unit" && e.ToId == "hwir:parent:wireA" && e.Label == "output") &&
@@ -509,7 +509,7 @@ if (args.Length == 2 && args[0] == "--typed-slot-run-receipt")
 
 if (args.Length == 2 && args[0] == "--multiplyword")
 {
-    var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value?.BridgeProvenance?.SourceKind == "capturedWorkingTree" &&
         loaded.Value.Graph.Nodes.Any(n => n.Id == "module:scalar_mulw") &&
         loaded.Value.SourceMap?.Mappings.Any(m => m.Source.Symbol == "YAKSys_Hybrid_CPU.Core.ScalarAluOps.MultiplyWord") == true &&
@@ -518,7 +518,7 @@ if (args.Length == 2 && args[0] == "--multiplyword")
         loaded.Value.Signals?.Signals.Any(s => s.HierarchicalName.EndsWith(".result", StringComparison.Ordinal)) == true &&
         loaded.Value.Timeline?.Transitions.Count > 0,
         "MultiplyWord source-mapped candidate RTL and waveform load: " + loaded.Error);
-    var source = loaded.Value!.SourceMap!.Mappings.First(m => m.Source.Symbol == "YAKSys_Hybrid_CPU.Core.ScalarAluOps.MultiplyWord").Source;
+    StudioSourceLocation source = loaded.Value!.SourceMap!.Mappings.First(m => m.Source.Symbol == "YAKSys_Hybrid_CPU.Core.ScalarAluOps.MultiplyWord").Source;
     Check(CapturedNodeSource.Excerpt(loaded.Value, source)?.Contains("MultiplyWord", StringComparison.Ordinal) == true,
         "captured MultiplyWord source excerpt resolves");
     Console.WriteLine("MultiplyWord source, bridge, candidate RTL and waveform load PASS; no RTL proof.");
@@ -540,7 +540,7 @@ if (args.Length == 2 && args[0] == "--working")
 
 if (args.Length == 2 && args[0] == "--root-project")
 {
-    var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value?.SourceInventory?.ProducerRootProjectStatus == "matched" &&
         loaded.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly,
         "producer-reported root project capture status: " + loaded.Error);
@@ -550,7 +550,7 @@ if (args.Length == 2 && args[0] == "--root-project")
 
 if (args.Length == 2 && args[0] == "--imports")
 {
-    var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value?.SourceInventory?.ProducerRootProjectStatus == "matched" &&
         loaded.Value.SourceInventory.ProducerCheckedImports == 136 && loaded.Value.SourceInventory.ImportInventorySha256?.Length == 64 &&
         loaded.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly,
@@ -561,7 +561,7 @@ if (args.Length == 2 && args[0] == "--imports")
 
 if (args.Length == 2 && args[0] == "--import-graph")
 {
-    var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value?.SourceInventory?.ProducerCheckedImportProjects == 6 &&
         loaded.Value.SourceInventory.ProducerImportFileOccurrences > loaded.Value.SourceInventory.ProducerCheckedImports &&
         loaded.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly,
@@ -572,15 +572,15 @@ if (args.Length == 2 && args[0] == "--import-graph")
 
 if (args.Length == 2 && args[0] == "--generated")
 {
-    var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value?.SourceInventory?.GeneratedSourceFiles is { Count: 50 } &&
         loaded.Value.SourceInventory.GeneratedSourceProvenance is { Status: "opt-in-unqualified", Sha256.Length: 64, ManifestSha256.Length: 64 } &&
         loaded.Value.CapturedSourceTexts is not null && loaded.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly,
         "generated source identities and text load: " + loaded.Error);
-    var generatedFiles = loaded.Value!.SourceInventory!.GeneratedSourceFiles!;
-    var serializer = loaded.Value.SourceInventory.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.Diagnostics.ProfileSerializerContext");
+    IReadOnlyList<StudioGeneratedSourceFile> generatedFiles = loaded.Value!.SourceInventory!.GeneratedSourceFiles!;
+    StudioSourceInventorySymbol serializer = loaded.Value.SourceInventory.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.Diagnostics.ProfileSerializerContext");
     Check(serializer.Declarations.Any(d => generatedFiles.Any(f => f.Path == d.File) &&
-        loaded.Value.CapturedSourceTexts!.TryGetValue(d.File, out var text) && text.Contains("partial class ProfileSerializerContext", StringComparison.Ordinal)) &&
+        loaded.Value.CapturedSourceTexts!.TryGetValue(d.File, out string? text) && text.Contains("partial class ProfileSerializerContext", StringComparison.Ordinal)) &&
         serializer.Declarations.Any(d => Path.IsPathFullyQualified(d.File)),
         "Roslyn merged original and generated partial declarations with available generated text");
     Console.WriteLine("Generated source bytes and merged partial declarations load as unqualified inventory.");
@@ -589,12 +589,12 @@ if (args.Length == 2 && args[0] == "--generated")
 
 if (args.Length == 2 && args[0] == "--model-bridge")
 {
-    var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value?.SourceInventory?.BridgeModelInventory is
         { Types: 2353, Classes: 1571, Structs: 782, Declarations: 2768, Members: 40818 } &&
         loaded.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly,
         "HardwareBridge source model counts and inventory load: " + loaded.Error);
-    var processor = loaded.Value!.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Processor");
+    StudioSourceInventorySymbol processor = loaded.Value!.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Processor");
     Check(processor.Declarations.Count == 96 && processor.Members?.Count == 87,
         "Processor partial declarations and members survive HWIR bridge and publication");
     Console.WriteLine("HardwareBridge source model inventory loads with matched symbol counts; no CPU HWIR claim.");
@@ -609,7 +609,7 @@ if (args.Length == 2 && args[0] is "--word-dispatch" or "--shift-dispatch" or "-
     bool narrow = address || args[0] is "--narrow-dispatch" or "--narrow-stages";
     bool extensions = narrow || args[0] is "--extension-dispatch" or "--extension-stages";
     bool shifts = extensions || args[0] is "--shift-dispatch" or "--shift-reference-provenance" or "--shift-blockers";
-    var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
     Check(loaded.Success && loaded.Value is not null && loaded.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly &&
         loaded.Value.Graph.Nodes.Count(n => n.Kind == StudioGraphNodeKind.Module) == (immediateMode ? 40 : logic ? 24 : address ? 19 : narrow ? 12 : extensions ? 9 : shifts ? 7 : 4) &&
         loaded.Value.Graph.Nodes.Count(n => n.Kind == StudioGraphNodeKind.Instance) == (immediateMode ? 39 : logic ? 23 : address ? 18 : narrow ? 11 : extensions ? 8 : shifts ? 6 : 3) &&
@@ -628,11 +628,11 @@ if (args.Length == 2 && args[0] is "--word-dispatch" or "--shift-dispatch" or "-
             "current source capture publishes the expected 184 runtime references");
     if (args[0] == "--shift-blockers")
     {
-        var inventory = loaded.Value.SourceInventory;
-        var scheduler = inventory.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.MicroOpScheduler");
-        var processor = inventory.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Processor");
-        var srf = inventory.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Memory.StreamRegisterFile");
-        var counter = scheduler.Members!.Single(m => m.Id == "F:YAKSys_Hybrid_CPU.Core.MicroOpScheduler.GlobalCycleCounter");
+        StudioSourceInventory inventory = loaded.Value.SourceInventory;
+        StudioSourceInventorySymbol scheduler = inventory.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.MicroOpScheduler");
+        StudioSourceInventorySymbol processor = inventory.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Processor");
+        StudioSourceInventorySymbol srf = inventory.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Memory.StreamRegisterFile");
+        StudioSourceInventoryMember counter = scheduler.Members!.Single(m => m.Id == "F:YAKSys_Hybrid_CPU.Core.MicroOpScheduler.GlobalCycleCounter");
         Check(scheduler.BlockingReason?.Contains("arbitration", StringComparison.Ordinal) == true &&
             processor.BlockingReason?.Contains("CPU top blocked", StringComparison.Ordinal) == true &&
             srf.BlockingReason?.Contains("RAM ports", StringComparison.Ordinal) == true &&
@@ -640,26 +640,26 @@ if (args.Length == 2 && args[0] is "--word-dispatch" or "--shift-dispatch" or "-
             counter.BlockingReason.StartsWith("Producer-supplied, unverified", StringComparison.Ordinal),
             "specific source-only blockers retained without qualified hardware claims");
     }
-    foreach (var (instance, method) in new[] { ("add_instance", "AddWord"), ("sub_instance", "SubWord"), ("mul_instance", "MultiplyWord") })
+    foreach ((string? instance, string? method) in new[] { ("add_instance", "AddWord"), ("sub_instance", "SubWord"), ("mul_instance", "MultiplyWord") })
     {
-        var id = "instance:scalar_word_dispatch_partial:" + instance;
-        var target = InstanceTargetSource.Resolve(loaded.Value!.Graph, loaded.Value.SourceMap, id);
+        string id = "instance:scalar_word_dispatch_partial:" + instance;
+        StudioSourceLocation? target = InstanceTargetSource.Resolve(loaded.Value!.Graph, loaded.Value.SourceMap, id);
         Check(target?.Symbol == "YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method &&
             CapturedNodeSource.Excerpt(loaded.Value, target)?.Contains(method, StringComparison.Ordinal) == true,
             "instance target resolves to captured source for " + instance);
     }
     if (shifts)
-        foreach (var (instance, method) in new[] { ("shift_sllw_instance", "ShiftLeftWord"), ("shift_srlw_instance", "ShiftRightLogicalWord"), ("shift_sraw_instance", "ShiftRightArithmeticWord") })
+        foreach ((string? instance, string? method) in new[] { ("shift_sllw_instance", "ShiftLeftWord"), ("shift_srlw_instance", "ShiftRightLogicalWord"), ("shift_sraw_instance", "ShiftRightArithmeticWord") })
         {
-            var target = InstanceTargetSource.Resolve(loaded.Value!.Graph, loaded.Value.SourceMap, "instance:scalar_word_dispatch_partial:" + instance);
+            StudioSourceLocation? target = InstanceTargetSource.Resolve(loaded.Value!.Graph, loaded.Value.SourceMap, "instance:scalar_word_dispatch_partial:" + instance);
             Check(target?.Symbol == "YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method &&
                 CapturedNodeSource.Excerpt(loaded.Value, target)?.Contains(method, StringComparison.Ordinal) == true,
                 "shift instance resolves to captured source for " + instance);
         }
     if (args[0] == "--extension-stages")
     {
-        var symbols = loaded.Value!.SourceInventory!.Symbols;
-        var matches = SourceInventorySearch.Find(symbols, "signextendwordfromscalar");
+        IReadOnlyList<StudioSourceInventorySymbol> symbols = loaded.Value!.SourceInventory!.Symbols;
+        IReadOnlyList<SourceInventorySearch.Match> matches = SourceInventorySearch.Find(symbols, "signextendwordfromscalar");
         Check(matches.Any(m => m.Symbol.Symbol == "global::YAKSys_Hybrid_CPU.Core.ScalarAluOps" && !m.TypeMatches && m.MatchingMembers > 0),
             "global search finds a member case-insensitively");
         Check(SourceInventorySearch.Find(symbols, "global::YAKSys_Hybrid_CPU.Processor").Any(m => m.TypeMatches),
@@ -667,10 +667,10 @@ if (args.Length == 2 && args[0] is "--word-dispatch" or "--shift-dispatch" or "-
         Check(SourceInventorySearch.Find(symbols, "__no_such_source_identity__").Count == 0 &&
             SourceInventorySearch.Find(symbols, " ").Count == symbols.Count,
             "global search handles missing and empty queries without truncation");
-        var many = Enumerable.Range(0, 101).Select(i => new StudioSourceInventorySymbol("global::Fixture.Type" + i, "Fixture", "Class", 1,
+        StudioSourceInventorySymbol[] many = Enumerable.Range(0, 101).Select(i => new StudioSourceInventorySymbol("global::Fixture.Type" + i, "Fixture", "Class", 1,
             Array.Empty<StudioSourceInventoryDeclaration>(), [new StudioSourceInventoryMember("M:Fixture.Type" + i + ".FindMe(System.Int32)", "Method", 0,
                 Array.Empty<StudioSourceInventoryMemberLocation>())])).ToArray();
-        var manyMatches = SourceInventorySearch.Find(many, "findme");
+        IReadOnlyList<SourceInventorySearch.Match> manyMatches = SourceInventorySearch.Find(many, "findme");
         Check(manyMatches.Count == 101 && manyMatches.Skip(50).Take(50).Count() == 50 && manyMatches.Skip(100).Count() == 1,
             "member search preserves results across multiple pages");
         Check(SourceInventorySearch.Find(many, "fixture").Count == 101,
@@ -678,10 +678,10 @@ if (args.Length == 2 && args[0] is "--word-dispatch" or "--shift-dispatch" or "-
     }
     if (args[0] == "--extension-stages")
     {
-        var alu = loaded.Value!.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.ScalarAluOps");
-        foreach (var method in new[] { "SignExtendWordFromScalar", "ZeroExtendWordFromScalar" })
+        StudioSourceInventorySymbol alu = loaded.Value!.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.ScalarAluOps");
+        foreach (string? method in new[] { "SignExtendWordFromScalar", "ZeroExtendWordFromScalar" })
         {
-            var member = alu.Members!.Single(m => m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method + "(", StringComparison.Ordinal));
+            StudioSourceInventoryMember member = alu.Members!.Single(m => m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method + "(", StringComparison.Ordinal));
             Check(member.ProducerStageStatus?.Hwir.Contains("HardwareBridge", StringComparison.Ordinal) == true &&
                 member.ProducerStageStatus.Simulation.Contains("231168", StringComparison.Ordinal) &&
                 member.ProducerStageStatus.IndependentVerification.Contains("no formal", StringComparison.Ordinal),
@@ -689,19 +689,19 @@ if (args.Length == 2 && args[0] is "--word-dispatch" or "--shift-dispatch" or "-
         }
     }
     if (extensions)
-        foreach (var (instance, method) in new[] { ("extension_sext_w_instance", "SignExtendWordFromScalar"), ("extension_zext_w_instance", "ZeroExtendWordFromScalar") })
+        foreach ((string? instance, string? method) in new[] { ("extension_sext_w_instance", "SignExtendWordFromScalar"), ("extension_zext_w_instance", "ZeroExtendWordFromScalar") })
         {
-            var target = InstanceTargetSource.Resolve(loaded.Value!.Graph, loaded.Value.SourceMap, "instance:scalar_word_dispatch_partial:" + instance);
+            StudioSourceLocation? target = InstanceTargetSource.Resolve(loaded.Value!.Graph, loaded.Value.SourceMap, "instance:scalar_word_dispatch_partial:" + instance);
             Check(target?.Symbol == "YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method &&
                 CapturedNodeSource.Excerpt(loaded.Value, target)?.Contains(method, StringComparison.Ordinal) == true,
                 "extension instance resolves to captured source for " + instance);
         }
     if (args[0] == "--narrow-stages")
     {
-        var alu = loaded.Value!.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.ScalarAluOps");
-        foreach (var method in new[] { "SignExtendByteFromScalar", "SignExtendHalfFromScalar", "ZeroExtendHalfFromScalar" })
+        StudioSourceInventorySymbol alu = loaded.Value!.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.ScalarAluOps");
+        foreach (string? method in new[] { "SignExtendByteFromScalar", "SignExtendHalfFromScalar", "ZeroExtendHalfFromScalar" })
         {
-            var member = alu.Members!.Single(m => m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method + "(", StringComparison.Ordinal));
+            StudioSourceInventoryMember member = alu.Members!.Single(m => m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method + "(", StringComparison.Ordinal));
             Check(member.ProducerStageStatus?.Hwir.Contains("HardwareBridge", StringComparison.Ordinal) == true &&
                 member.ProducerStageStatus.Simulation.Contains("144160", StringComparison.Ordinal) &&
                 member.ProducerStageStatus.IndependentVerification.Contains("no formal", StringComparison.Ordinal),
@@ -709,28 +709,28 @@ if (args.Length == 2 && args[0] is "--word-dispatch" or "--shift-dispatch" or "-
         }
     }
     if (narrow)
-        foreach (var (instance, method) in new[] { ("extension_sext_b_instance", "SignExtendByteFromScalar"), ("extension_sext_h_instance", "SignExtendHalfFromScalar"), ("extension_zext_h_instance", "ZeroExtendHalfFromScalar") })
+        foreach ((string? instance, string? method) in new[] { ("extension_sext_b_instance", "SignExtendByteFromScalar"), ("extension_sext_h_instance", "SignExtendHalfFromScalar"), ("extension_zext_h_instance", "ZeroExtendHalfFromScalar") })
         {
-            var target = InstanceTargetSource.Resolve(loaded.Value!.Graph, loaded.Value.SourceMap, "instance:scalar_word_dispatch_partial:" + instance);
+            StudioSourceLocation? target = InstanceTargetSource.Resolve(loaded.Value!.Graph, loaded.Value.SourceMap, "instance:scalar_word_dispatch_partial:" + instance);
             Check(target?.Symbol == "YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method &&
                 CapturedNodeSource.Excerpt(loaded.Value, target)?.Contains(method, StringComparison.Ordinal) == true,
                 "narrow extension instance resolves to captured source for " + instance);
         }
     if (address)
-        foreach (var (instance, method) in new[] { ("address_sh1add_instance", "ShiftLeftOneAdd"), ("address_sh2add_instance", "ShiftLeftTwoAdd"), ("address_sh3add_instance", "ShiftLeftThreeAdd"), ("address_add_uw_instance", "AddUnsignedWord"), ("address_sh1add_uw_instance", "ShiftLeftOneAddUnsignedWord"), ("address_sh2add_uw_instance", "ShiftLeftTwoAddUnsignedWord"), ("address_sh3add_uw_instance", "ShiftLeftThreeAddUnsignedWord") })
+        foreach ((string? instance, string? method) in new[] { ("address_sh1add_instance", "ShiftLeftOneAdd"), ("address_sh2add_instance", "ShiftLeftTwoAdd"), ("address_sh3add_instance", "ShiftLeftThreeAdd"), ("address_add_uw_instance", "AddUnsignedWord"), ("address_sh1add_uw_instance", "ShiftLeftOneAddUnsignedWord"), ("address_sh2add_uw_instance", "ShiftLeftTwoAddUnsignedWord"), ("address_sh3add_uw_instance", "ShiftLeftThreeAddUnsignedWord") })
         {
-            var target = InstanceTargetSource.Resolve(loaded.Value!.Graph, loaded.Value.SourceMap, "instance:scalar_word_dispatch_partial:" + instance);
+            StudioSourceLocation? target = InstanceTargetSource.Resolve(loaded.Value!.Graph, loaded.Value.SourceMap, "instance:scalar_word_dispatch_partial:" + instance);
             Check(target?.Symbol == "YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method &&
                 CapturedNodeSource.Excerpt(loaded.Value, target)?.Contains(method, StringComparison.Ordinal) == true,
                 "address instance resolves to captured source for " + instance);
         }
     if (args[0] is "--address-coordinates" or "--address-stages")
     {
-        var alu = loaded.Value!.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.ScalarAluOps");
-        foreach (var (instance, method) in new[] { ("address_sh1add_instance", "ShiftLeftOneAdd"), ("address_sh2add_instance", "ShiftLeftTwoAdd"), ("address_sh3add_instance", "ShiftLeftThreeAdd"), ("address_add_uw_instance", "AddUnsignedWord"), ("address_sh1add_uw_instance", "ShiftLeftOneAddUnsignedWord"), ("address_sh2add_uw_instance", "ShiftLeftTwoAddUnsignedWord"), ("address_sh3add_uw_instance", "ShiftLeftThreeAddUnsignedWord") })
+        StudioSourceInventorySymbol alu = loaded.Value!.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.ScalarAluOps");
+        foreach ((string? instance, string? method) in new[] { ("address_sh1add_instance", "ShiftLeftOneAdd"), ("address_sh2add_instance", "ShiftLeftTwoAdd"), ("address_sh3add_instance", "ShiftLeftThreeAdd"), ("address_add_uw_instance", "AddUnsignedWord"), ("address_sh1add_uw_instance", "ShiftLeftOneAddUnsignedWord"), ("address_sh2add_uw_instance", "ShiftLeftTwoAddUnsignedWord"), ("address_sh3add_uw_instance", "ShiftLeftThreeAddUnsignedWord") })
         {
-            var target = InstanceTargetSource.Resolve(loaded.Value.Graph, loaded.Value.SourceMap, "instance:scalar_word_dispatch_partial:" + instance)!;
-            var sourceMember = alu.Members!.Single(m => m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method + "(", StringComparison.Ordinal));
+            StudioSourceLocation target = InstanceTargetSource.Resolve(loaded.Value.Graph, loaded.Value.SourceMap, "instance:scalar_word_dispatch_partial:" + instance)!;
+            StudioSourceInventoryMember sourceMember = alu.Members!.Single(m => m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method + "(", StringComparison.Ordinal));
             Check(target.Line is > 0 && target.Column is > 0 && sourceMember.Locations.Any(l => l.Line == target.Line && l.Column == target.Column),
                 "source-map coordinate matches semantic declaration for " + method);
             Check(CapturedNodeSource.Excerpt(loaded.Value, target with { Line = target.Line + 1 }) is null &&
@@ -740,10 +740,10 @@ if (args.Length == 2 && args[0] is "--word-dispatch" or "--shift-dispatch" or "-
     }
     if (args[0] == "--address-stages")
     {
-        var alu = loaded.Value!.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.ScalarAluOps");
-        foreach (var method in new[] { "ShiftLeftOneAdd", "ShiftLeftTwoAdd", "ShiftLeftThreeAdd", "AddUnsignedWord", "ShiftLeftOneAddUnsignedWord", "ShiftLeftTwoAddUnsignedWord", "ShiftLeftThreeAddUnsignedWord" })
+        StudioSourceInventorySymbol alu = loaded.Value!.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.ScalarAluOps");
+        foreach (string? method in new[] { "ShiftLeftOneAdd", "ShiftLeftTwoAdd", "ShiftLeftThreeAdd", "AddUnsignedWord", "ShiftLeftOneAddUnsignedWord", "ShiftLeftTwoAddUnsignedWord", "ShiftLeftThreeAddUnsignedWord" })
         {
-            var member = alu.Members!.Single(m => m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method + "(", StringComparison.Ordinal));
+            StudioSourceInventoryMember member = alu.Members!.Single(m => m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method + "(", StringComparison.Ordinal));
             Check(member.ProducerStageStatus?.Hwir.Contains("HardwareBridge", StringComparison.Ordinal) == true &&
                 member.ProducerStageStatus.Simulation.Contains("203520", StringComparison.Ordinal) &&
                 member.ProducerStageStatus.IndependentVerification.Contains("no formal", StringComparison.Ordinal),
@@ -751,19 +751,19 @@ if (args.Length == 2 && args[0] is "--word-dispatch" or "--shift-dispatch" or "-
         }
     }
     if (logic)
-        foreach (var (instance, method) in new[] { ("logic_czero_eqz_instance", "ConditionalZeroIfEqualZero"), ("logic_czero_nez_instance", "ConditionalZeroIfNotEqualZero"), ("logic_andn_instance", "AndNot64"), ("logic_orn_instance", "OrNot64"), ("logic_xnor_instance", "Xnor64") })
+        foreach ((string? instance, string? method) in new[] { ("logic_czero_eqz_instance", "ConditionalZeroIfEqualZero"), ("logic_czero_nez_instance", "ConditionalZeroIfNotEqualZero"), ("logic_andn_instance", "AndNot64"), ("logic_orn_instance", "OrNot64"), ("logic_xnor_instance", "Xnor64") })
         {
-            var target = InstanceTargetSource.Resolve(loaded.Value!.Graph, loaded.Value.SourceMap, "instance:scalar_word_dispatch_partial:" + instance);
+            StudioSourceLocation? target = InstanceTargetSource.Resolve(loaded.Value!.Graph, loaded.Value.SourceMap, "instance:scalar_word_dispatch_partial:" + instance);
             Check(target?.Symbol == "YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method && target.Line is > 0 && target.Column is > 0 &&
                 CapturedNodeSource.Excerpt(loaded.Value, target)?.Contains(method, StringComparison.Ordinal) == true,
                 "logic instance resolves to captured source for " + instance);
         }
     if (args[0] == "--logic-stages")
     {
-        var alu = loaded.Value!.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.ScalarAluOps");
-        foreach (var method in new[] { "ConditionalZeroIfEqualZero", "ConditionalZeroIfNotEqualZero", "AndNot64", "OrNot64", "Xnor64" })
+        StudioSourceInventorySymbol alu = loaded.Value!.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.ScalarAluOps");
+        foreach (string? method in new[] { "ConditionalZeroIfEqualZero", "ConditionalZeroIfNotEqualZero", "AndNot64", "OrNot64", "Xnor64" })
         {
-            var member = alu.Members!.Single(m => m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method + "(", StringComparison.Ordinal));
+            StudioSourceInventoryMember member = alu.Members!.Single(m => m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method + "(", StringComparison.Ordinal));
             Check(member.ProducerStageStatus?.Hwir.Contains("HardwareBridge", StringComparison.Ordinal) == true &&
                 member.ProducerStageStatus.Simulation.Contains("245920", StringComparison.Ordinal) &&
                 member.ProducerStageStatus.IndependentVerification.Contains("no formal", StringComparison.Ordinal),
@@ -772,14 +772,14 @@ if (args.Length == 2 && args[0] is "--word-dispatch" or "--shift-dispatch" or "-
     }
     if (args[0] is "--source-path" or "--source-path-checked")
     {
-        var inventory = loaded.Value!.SourceInventory!;
+        StudioSourceInventory inventory = loaded.Value!.SourceInventory!;
         Check(inventory.SourceReachability is { TypeCount: 1306, RootSymbol: "global::YAKSys_Hybrid_CPU.Processor" }, "source reachability summary retained");
         if (args[0] == "--source-path-checked") Check(inventory.SourceReachability!.ProducerCheckedEdges,
             "producer reports matching semantic source edges");
-        var byIdentity = inventory.Symbols.ToDictionary(s => (s.Assembly, s.Symbol));
-        var sample = inventory.Symbols.First(s => s.SourceReachability is { Depth: > 1 });
-        var currentSource = sample;
-        var count = 0;
+        Dictionary<(string Assembly, string Symbol), StudioSourceInventorySymbol> byIdentity = inventory.Symbols.ToDictionary(s => (s.Assembly, s.Symbol));
+        StudioSourceInventorySymbol sample = inventory.Symbols.First(s => s.SourceReachability is { Depth: > 1 });
+        StudioSourceInventorySymbol currentSource = sample;
+        int count = 0;
         while (currentSource.SourceReachability is { Depth: > 0 } reach)
         {
             currentSource = byIdentity[(reach.ParentAssembly!, reach.ParentSymbol!)]; count++;
@@ -790,34 +790,34 @@ if (args.Length == 2 && args[0] is "--word-dispatch" or "--shift-dispatch" or "-
     }
     if (immediateMode)
     {
-        var target = InstanceTargetSource.Resolve(loaded.Value!.Graph, loaded.Value.SourceMap, "instance:scalar_word_dispatch_partial:immediate_slli_uw_instance");
+        StudioSourceLocation? target = InstanceTargetSource.Resolve(loaded.Value!.Graph, loaded.Value.SourceMap, "instance:scalar_word_dispatch_partial:immediate_slli_uw_instance");
         Check(target?.Symbol == "YAKSys_Hybrid_CPU.Core.ScalarAluOps.ShiftLeftUnsignedWordImmediate" && target.Line is > 0 && target.Column is > 0 &&
             CapturedNodeSource.Excerpt(loaded.Value, target)?.Contains("ShiftLeftUnsignedWordImmediate", StringComparison.Ordinal) == true &&
             loaded.Value.Graph.Nodes.Any(n => n.Id == "port:scalar_word_dispatch_partial:immediate") &&
             loaded.Value.Graph.Edges.Any(e => e.FromId == "port:scalar_word_dispatch_partial:immediate" && e.ToId == "instance:scalar_word_dispatch_partial:immediate_slli_uw_instance" && e.Label == "immediate"),
             "immediate port and source-mapped instance retained");
-        foreach (var (opcode, method) in new[] { ("slliw", "ShiftLeftWordImmediate"), ("srliw", "ShiftRightLogicalWordImmediate"), ("sraiw", "ShiftRightArithmeticWordImmediate") })
+        foreach ((string? opcode, string? method) in new[] { ("slliw", "ShiftLeftWordImmediate"), ("srliw", "ShiftRightLogicalWordImmediate"), ("sraiw", "ShiftRightArithmeticWordImmediate") })
         {
-            var instance = "instance:scalar_word_dispatch_partial:shift_" + opcode + "_instance";
-            var wordOrigin = InstanceTargetSource.Resolve(loaded.Value.Graph, loaded.Value.SourceMap, instance);
+            string instance = "instance:scalar_word_dispatch_partial:shift_" + opcode + "_instance";
+            StudioSourceLocation? wordOrigin = InstanceTargetSource.Resolve(loaded.Value.Graph, loaded.Value.SourceMap, instance);
             Check(wordOrigin?.Symbol == "YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method &&
                 CapturedNodeSource.Excerpt(loaded.Value, wordOrigin)?.Contains(method, StringComparison.Ordinal) == true &&
                 loaded.Value.Graph.Edges.Any(e => e.FromId == "port:scalar_word_dispatch_partial:immediate" && e.ToId == instance && e.Label == "immediate"),
                 "word-immediate instance and source mapping: " + opcode);
         }
-        foreach (var (opcode, method, input) in new[] { ("bset", "BitSet64", "op2"), ("bseti", "BitSet64", "immediate"), ("bclr", "BitClear64", "op2"), ("bclri", "BitClear64", "immediate"), ("binv", "BitInvert64", "op2"), ("binvi", "BitInvert64", "immediate"), ("bext", "BitExtract64", "op2"), ("bexti", "BitExtract64", "immediate") })
+        foreach ((string? opcode, string? method, string? input) in new[] { ("bset", "BitSet64", "op2"), ("bseti", "BitSet64", "immediate"), ("bclr", "BitClear64", "op2"), ("bclri", "BitClear64", "immediate"), ("binv", "BitInvert64", "op2"), ("binvi", "BitInvert64", "immediate"), ("bext", "BitExtract64", "op2"), ("bexti", "BitExtract64", "immediate") })
         {
-            var instance = "instance:scalar_word_dispatch_partial:bit_" + opcode + "_instance";
-            var bitOrigin = InstanceTargetSource.Resolve(loaded.Value.Graph, loaded.Value.SourceMap, instance);
+            string instance = "instance:scalar_word_dispatch_partial:bit_" + opcode + "_instance";
+            StudioSourceLocation? bitOrigin = InstanceTargetSource.Resolve(loaded.Value.Graph, loaded.Value.SourceMap, instance);
             Check(bitOrigin?.Symbol == "YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method &&
                 CapturedNodeSource.Excerpt(loaded.Value, bitOrigin)?.Contains(method, StringComparison.Ordinal) == true &&
                 loaded.Value.Graph.Edges.Any(e => e.FromId == "port:scalar_word_dispatch_partial:" + input && e.ToId == instance && e.Label == input),
                 "bit instance input and source mapping: " + opcode);
         }
-        foreach (var (opcode, method) in new[] { ("min", "MinSigned64"), ("max", "MaxSigned64"), ("minu", "MinUnsigned64"), ("maxu", "MaxUnsigned64") })
+        foreach ((string? opcode, string? method) in new[] { ("min", "MinSigned64"), ("max", "MaxSigned64"), ("minu", "MinUnsigned64"), ("maxu", "MaxUnsigned64") })
         {
-            var instance = "instance:scalar_word_dispatch_partial:compare_" + opcode + "_instance";
-            var compareOrigin = InstanceTargetSource.Resolve(loaded.Value.Graph, loaded.Value.SourceMap, instance);
+            string instance = "instance:scalar_word_dispatch_partial:compare_" + opcode + "_instance";
+            StudioSourceLocation? compareOrigin = InstanceTargetSource.Resolve(loaded.Value.Graph, loaded.Value.SourceMap, instance);
             Check(compareOrigin?.Symbol == "YAKSys_Hybrid_CPU.Core.ScalarAluOps." + method &&
                 CapturedNodeSource.Excerpt(loaded.Value, compareOrigin)?.Contains(method, StringComparison.Ordinal) == true &&
                 loaded.Value.Graph.Edges.Any(e => e.FromId == "port:scalar_word_dispatch_partial:op2" && e.ToId == instance && e.Label == "op2"),
@@ -826,23 +826,23 @@ if (args.Length == 2 && args[0] is "--word-dispatch" or "--shift-dispatch" or "-
     }
     if (args[0] == "--immediate-stages")
     {
-        var alu = loaded.Value!.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.ScalarAluOps");
-        var member = alu.Members!.Single(m => m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.ScalarAluOps.ShiftLeftUnsignedWordImmediate(", StringComparison.Ordinal));
+        StudioSourceInventorySymbol alu = loaded.Value!.SourceInventory!.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.ScalarAluOps");
+        StudioSourceInventoryMember member = alu.Members!.Single(m => m.Id.StartsWith("M:YAKSys_Hybrid_CPU.Core.ScalarAluOps.ShiftLeftUnsignedWordImmediate(", StringComparison.Ordinal));
         Check(member.ProducerStageStatus?.Hwir.Contains("immediate", StringComparison.Ordinal) == true &&
             member.ProducerStageStatus.Simulation.Contains("2048", StringComparison.Ordinal) &&
             member.ProducerStageStatus.IndependentVerification.Contains("no formal", StringComparison.Ordinal),
             "immediate operation producer stages retained");
     }
-    var ambiguousGraph = loaded.Value!.Graph with { Edges = loaded.Value.Graph.Edges.Concat(new[] {
+    StudioGraphSnapshot ambiguousGraph = loaded.Value!.Graph with { Edges = loaded.Value.Graph.Edges.Concat(new[] {
         new StudioGraphEdge("extra-target", "instance:scalar_word_dispatch_partial:add_instance", "module:scalar_subw", StudioGraphEdgeKind.Instantiates) }).ToArray() };
     Check(InstanceTargetSource.Resolve(ambiguousGraph, loaded.Value.SourceMap,
         "instance:scalar_word_dispatch_partial:add_instance") is null, "ambiguous instance targets are not guessed");
-    var waveform = loaded.Value!.Artifacts.SingleOrDefault(a => a.Artifact.Id == "windows-candidate-waveform");
+    StudioArtifactInspection? waveform = loaded.Value!.Artifacts.SingleOrDefault(a => a.Artifact.Id == "windows-candidate-waveform");
     if (waveform is not null)
     {
         Check(loaded.Value.Artifacts.Any(a => a.Artifact.Id == "windows-candidate-rtl" && a.Artifact.Kind == StudioArtifactKind.SystemVerilog),
             "imported candidate RTL is available");
-        var catalog = await new VcdCatalogReader().ReadHeaderAsync(waveform.AbsolutePath);
+        StudioLoadResult<StudioSignalCatalog> catalog = await new VcdCatalogReader().ReadHeaderAsync(waveform.AbsolutePath);
         Check(catalog.Success && catalog.Value?.Signals.Any(s => s.HierarchicalName.EndsWith(".opcode", StringComparison.Ordinal)) == true &&
             catalog.Value.Signals.Any(s => s.HierarchicalName.EndsWith(".supported", StringComparison.Ordinal)),
             "published candidate waveform exposes dispatcher signals: " + catalog.Error);
@@ -853,12 +853,12 @@ if (args.Length == 2 && args[0] is "--word-dispatch" or "--shift-dispatch" or "-
         Console.WriteLine($"Published waveform preview: {loaded.Value.Timeline!.Transitions.Count} transitions; truncated={loaded.Value.Timeline.Truncated}.");
         if (loaded.Value.Timeline.Truncated)
         {
-            var selection = StudioWaveformArtifactSelection.Capture(loaded.Value, waveform);
-            var index = await selection.CaptureVcdIndexAsync(loaded.Value);
-            var signal = index.Index.Catalog.Signals.Single(s => s.HierarchicalName.EndsWith(".result", StringComparison.Ordinal)).HierarchicalName;
-            var previewEnd = loaded.Value.Timeline.Transitions[^1].Timestamp;
+            StudioWaveformArtifactSelection selection = StudioWaveformArtifactSelection.Capture(loaded.Value, waveform);
+            PinnedVcdIndex index = await selection.CaptureVcdIndexAsync(loaded.Value);
+            string signal = index.Index.Catalog.Signals.Single(s => s.HierarchicalName.EndsWith(".result", StringComparison.Ordinal)).HierarchicalName;
+            ulong previewEnd = loaded.Value.Timeline.Transitions[^1].Timestamp;
             Check(index.Index.LastTimestamp > previewEnd, "published waveform has ticks beyond the bounded preview");
-            var tail = await PinnedVcdSummary.ReadSignalPageAsync(index, signal, previewEnd + 1,
+            VcdRangePage tail = await PinnedVcdSummary.ReadSignalPageAsync(index, signal, previewEnd + 1,
                 index.Index.LastTimestamp, null);
             Check(tail.Transitions.Count > 0 && tail.Transitions.All(t => t.Timestamp > previewEnd),
                 "digest-bound waveform index can query the published trace beyond the preview");
@@ -871,39 +871,39 @@ if (args.Length == 2 && args[0] is "--word-dispatch" or "--shift-dispatch" or "-
 
 if (args.Length == 2 && args[0] == "--source-path-mutation")
 {
-    var originalManifest = Path.GetFullPath(args[1]); var originalRoot = Path.GetDirectoryName(originalManifest)!;
-    var tempRoot = Path.Combine(Path.GetTempPath(), "cw-source-path-mutation-" + Guid.NewGuid().ToString("N"));
+    string originalManifest = Path.GetFullPath(args[1]); string originalRoot = Path.GetDirectoryName(originalManifest)!;
+    string tempRoot = Path.Combine(Path.GetTempPath(), "cw-source-path-mutation-" + Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(tempRoot);
     try
     {
-        var manifest = JsonNode.Parse(await File.ReadAllTextAsync(originalManifest))!;
-        foreach (var artifact in manifest["artifacts"]!.AsArray())
+        JsonNode manifest = JsonNode.Parse(await File.ReadAllTextAsync(originalManifest))!;
+        foreach (JsonNode? artifact in manifest["artifacts"]!.AsArray())
         {
-            var relative = artifact!["relativePath"]!.GetValue<string>();
+            string relative = artifact!["relativePath"]!.GetValue<string>();
             Check(!Path.IsPathRooted(relative) && !relative.Replace('\\', '/').Split('/').Contains(".."), "fixture path stays in workspace");
-            var destination = Path.Combine(tempRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+            string destination = Path.Combine(tempRoot, relative.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             File.Copy(Path.Combine(originalRoot, relative.Replace('/', Path.DirectorySeparatorChar)), destination);
         }
-        var inventoryArtifact = manifest["artifacts"]!.AsArray().Single(a => a!["kind"]!.GetValue<string>() == "sourceInventory")!;
-        var inventoryPath = Path.Combine(tempRoot, inventoryArtifact["relativePath"]!.GetValue<string>().Replace('/', Path.DirectorySeparatorChar));
-        var original = await File.ReadAllTextAsync(inventoryPath);
-        var copiedManifest = Path.Combine(tempRoot, "studio.project.json");
-        foreach (var variant in new[] { "count", "depth", "parent", "member" })
+        JsonNode inventoryArtifact = manifest["artifacts"]!.AsArray().Single(a => a!["kind"]!.GetValue<string>() == "sourceInventory")!;
+        string inventoryPath = Path.Combine(tempRoot, inventoryArtifact["relativePath"]!.GetValue<string>().Replace('/', Path.DirectorySeparatorChar));
+        string original = await File.ReadAllTextAsync(inventoryPath);
+        string copiedManifest = Path.Combine(tempRoot, "studio.project.json");
+        foreach (string? variant in new[] { "count", "depth", "parent", "member" })
         {
-            var inventory = JsonNode.Parse(original)!;
-            var reachable = inventory["symbols"]!.AsArray().First(x => x!["sourceReachability"] is JsonObject path && path["depth"]!.GetValue<int>() > 0)!;
-            var memberEdge = inventory["symbols"]!.AsArray().First(x => x!["sourceReachability"] is JsonObject path && path["fromMember"] is not null)!;
+            JsonNode inventory = JsonNode.Parse(original)!;
+            JsonNode reachable = inventory["symbols"]!.AsArray().First(x => x!["sourceReachability"] is JsonObject path && path["depth"]!.GetValue<int>() > 0)!;
+            JsonNode memberEdge = inventory["symbols"]!.AsArray().First(x => x!["sourceReachability"] is JsonObject path && path["fromMember"] is not null)!;
             if (variant == "count") inventory["sourceReachability"]!["typeCount"] = 1;
             else if (variant == "depth") reachable["sourceReachability"]!["depth"] = 999;
             else if (variant == "parent") reachable["sourceReachability"]!["parentSymbol"] = "global::Missing.Type";
             else memberEdge["sourceReachability"]!["fromMember"] = "M:Missing.Member";
-            var bytes = System.Text.Encoding.UTF8.GetBytes(inventory.ToJsonString());
+            byte[] bytes = System.Text.Encoding.UTF8.GetBytes(inventory.ToJsonString());
             await File.WriteAllBytesAsync(inventoryPath, bytes);
             inventoryArtifact["sha256"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
             inventoryArtifact["byteLength"] = bytes.Length;
             await File.WriteAllTextAsync(copiedManifest, manifest.ToJsonString());
-            var result = await new StudioWorkspaceLoader().OpenAsync(copiedManifest);
+            StudioLoadResult<StudioWorkspaceSession> result = await new StudioWorkspaceLoader().OpenAsync(copiedManifest);
             Check(!result.Success && result.Error?.Contains("reachability", StringComparison.OrdinalIgnoreCase) == true,
                 "invalid source path " + variant + " rejected even with recomputed hash: " + result.Error);
         }
@@ -911,7 +911,7 @@ if (args.Length == 2 && args[0] == "--source-path-mutation")
     }
     finally
     {
-        var tempBase = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        string tempBase = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         Check(Path.GetFullPath(tempRoot).StartsWith(tempBase, StringComparison.OrdinalIgnoreCase), "mutation workspace stays under Temp");
         Directory.Delete(tempRoot, recursive: true);
     }
@@ -920,53 +920,53 @@ if (args.Length == 2 && args[0] == "--source-path-mutation")
 
 if (args.Length == 2 && args[0] == "--generated-mutation")
 {
-    var originalManifest = Path.GetFullPath(args[1]);
-    var originalRoot = Path.GetDirectoryName(originalManifest)!;
-    var tempRoot = Path.Combine(Path.GetTempPath(), "cw-generated-mutation-" + Guid.NewGuid().ToString("N"));
+    string originalManifest = Path.GetFullPath(args[1]);
+    string originalRoot = Path.GetDirectoryName(originalManifest)!;
+    string tempRoot = Path.Combine(Path.GetTempPath(), "cw-generated-mutation-" + Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(tempRoot);
     try
     {
-        var manifest = JsonNode.Parse(await File.ReadAllTextAsync(originalManifest))!;
-        foreach (var artifact in manifest["artifacts"]!.AsArray())
+        JsonNode manifest = JsonNode.Parse(await File.ReadAllTextAsync(originalManifest))!;
+        foreach (JsonNode? artifact in manifest["artifacts"]!.AsArray())
         {
-            var relative = artifact!["relativePath"]!.GetValue<string>();
+            string relative = artifact!["relativePath"]!.GetValue<string>();
             Check(!Path.IsPathRooted(relative) && !relative.Replace('\\', '/').Split('/').Contains(".."), "fixture artifact path stays inside workspace");
-            var destination = Path.Combine(tempRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+            string destination = Path.Combine(tempRoot, relative.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             File.Copy(Path.Combine(originalRoot, relative.Replace('/', Path.DirectorySeparatorChar)), destination);
         }
-        var captured = manifest["artifacts"]!.AsArray().Single(a => a!["kind"]!.GetValue<string>() == "capturedSources")!;
-        var path = Path.Combine(tempRoot, captured["relativePath"]!.GetValue<string>().Replace('/', Path.DirectorySeparatorChar));
-        var originalPayload = await File.ReadAllBytesAsync(path);
-        var bundle = JsonNode.Parse(await File.ReadAllTextAsync(path))!;
-        var bytes = Convert.FromBase64String(bundle["generatedFiles"]![0]!["bytes"]!.GetValue<string>());
+        JsonNode captured = manifest["artifacts"]!.AsArray().Single(a => a!["kind"]!.GetValue<string>() == "capturedSources")!;
+        string path = Path.Combine(tempRoot, captured["relativePath"]!.GetValue<string>().Replace('/', Path.DirectorySeparatorChar));
+        byte[] originalPayload = await File.ReadAllBytesAsync(path);
+        JsonNode bundle = JsonNode.Parse(await File.ReadAllTextAsync(path))!;
+        byte[] bytes = Convert.FromBase64String(bundle["generatedFiles"]![0]!["bytes"]!.GetValue<string>());
         bytes[0] ^= 1;
         bundle["generatedFiles"]![0]!["bytes"] = Convert.ToBase64String(bytes);
-        var payload = System.Text.Encoding.UTF8.GetBytes(bundle.ToJsonString());
+        byte[] payload = System.Text.Encoding.UTF8.GetBytes(bundle.ToJsonString());
         await File.WriteAllBytesAsync(path, payload);
         captured["sha256"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)).ToLowerInvariant();
         captured["byteLength"] = payload.Length;
-        var copiedManifest = Path.Combine(tempRoot, "studio.project.json");
+        string copiedManifest = Path.Combine(tempRoot, "studio.project.json");
         await File.WriteAllTextAsync(copiedManifest, manifest.ToJsonString());
-        var loaded = await new StudioWorkspaceLoader().OpenAsync(copiedManifest);
+        StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(copiedManifest);
         Check(!loaded.Success && loaded.Error?.Contains("Generated source bytes differ", StringComparison.Ordinal) == true,
             "generated bytes must match inventory even if outer artifact hash is recomputed: " + loaded.Error);
         Console.WriteLine("Modified generated source rejected despite recomputed outer artifact hash.");
-        var inventoryArtifact = manifest["artifacts"]!.AsArray().Single(a => a!["kind"]!.GetValue<string>() == "sourceInventory")!;
-        var inventoryPath = Path.Combine(tempRoot, inventoryArtifact["relativePath"]!.GetValue<string>().Replace('/', Path.DirectorySeparatorChar));
-        var inventory = JsonNode.Parse(await File.ReadAllTextAsync(inventoryPath))!;
+        JsonNode inventoryArtifact = manifest["artifacts"]!.AsArray().Single(a => a!["kind"]!.GetValue<string>() == "sourceInventory")!;
+        string inventoryPath = Path.Combine(tempRoot, inventoryArtifact["relativePath"]!.GetValue<string>().Replace('/', Path.DirectorySeparatorChar));
+        JsonNode inventory = JsonNode.Parse(await File.ReadAllTextAsync(inventoryPath))!;
         if (inventory["bridgeModelInventory"] is not null)
         {
             await File.WriteAllBytesAsync(path, originalPayload);
             captured["sha256"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(originalPayload)).ToLowerInvariant();
             captured["byteLength"] = originalPayload.Length;
             inventory["bridgeModelInventory"]!["types"] = 1;
-            var forged = System.Text.Encoding.UTF8.GetBytes(inventory.ToJsonString());
+            byte[] forged = System.Text.Encoding.UTF8.GetBytes(inventory.ToJsonString());
             await File.WriteAllBytesAsync(inventoryPath, forged);
             inventoryArtifact["sha256"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(forged)).ToLowerInvariant();
             inventoryArtifact["byteLength"] = forged.Length;
             await File.WriteAllTextAsync(copiedManifest, manifest.ToJsonString());
-            var badSummary = await new StudioWorkspaceLoader().OpenAsync(copiedManifest);
+            StudioLoadResult<StudioWorkspaceSession> badSummary = await new StudioWorkspaceLoader().OpenAsync(copiedManifest);
             Check(!badSummary.Success && badSummary.Error?.Contains("Bridge model inventory counts differ", StringComparison.Ordinal) == true,
                 "bridge count mismatch must be refused even if outer artifact hash is recomputed: " + badSummary.Error);
             Console.WriteLine("Modified HardwareBridge inventory count rejected.");
@@ -974,7 +974,7 @@ if (args.Length == 2 && args[0] == "--generated-mutation")
     }
     finally
     {
-        var tempBase = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        string tempBase = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         Check(Path.GetFullPath(tempRoot).StartsWith(tempBase, StringComparison.OrdinalIgnoreCase), "temporary mutation workspace stays under Temp");
         Directory.Delete(tempRoot, recursive: true);
     }
@@ -1005,7 +1005,7 @@ if (args.Length == 1)
         !string.IsNullOrWhiteSpace(processor.BlockingReason), "Processor source coverage and blocker survive import");
     if (processor.TypeDependencies is not null)
     {
-        var resolver = new SourceTypeReferenceResolver(real.Value.SourceInventory.Symbols);
+        SourceTypeReferenceResolver resolver = new SourceTypeReferenceResolver(real.Value.SourceInventory.Symbols);
         Check(resolver.Resolve("global::YAKSys_Hybrid_CPU.Core.MicroOpScheduler").Count == 1 &&
             resolver.Resolve("global::YAKSys_Hybrid_CPU.Core.MicroOpScheduler")[0].Assembly == processor.Assembly &&
             resolver.Resolve("global::not.a.source.type").Count == 0 &&
@@ -1013,7 +1013,7 @@ if (args.Length == 1)
             "source references distinguish unique, missing and cross-assembly ambiguous symbols");
         Check(processor.Accessibility == "Public" && processor.TypeDependencies.Contains("global::YAKSys_Hybrid_CPU.Core.MicroOpScheduler"),
             "Processor accessibility and observed type dependency survive import");
-        var attributesType = real.Value.SourceInventory.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.Diagnostics.ProfileSerializerContext");
+        StudioSourceInventorySymbol attributesType = real.Value.SourceInventory.Symbols.Single(s => s.Symbol == "global::YAKSys_Hybrid_CPU.Core.Diagnostics.ProfileSerializerContext");
         Check(attributesType.Attributes?.Any(a => a.Type.Contains("JsonSourceGenerationOptionsAttribute", StringComparison.Ordinal) && a.Text.Contains('\n')) == true &&
             processor.Declarations.Any(d => d.Modifiers?.Contains("partial") == true) &&
             processor.Members?.Any(m => m.Accessibility is not null && m.IsStatic is not null) == true,
@@ -1027,14 +1027,14 @@ if (args.Length == 1)
         "Processor partial declarations preserve their member identities");
     if (real.Value.SourceDependencies is { } sourceDependencies)
     {
-        var key = processor.Assembly + "|" + processor.Symbol + "|" +
+        string key = processor.Assembly + "|" + processor.Symbol + "|" +
             "M:YAKSys_Hybrid_CPU.Processor.AllocateCompatThreadDomains(YAKSys_Hybrid_CPU.ProcessorConfig)";
-        Check(sourceDependencies.TryGetValue(key, out var edges) && edges.Count == 4 &&
+        Check(sourceDependencies.TryGetValue(key, out IReadOnlyList<StudioObservedDependency>? edges) && edges.Count == 4 &&
             edges.Any(e => e.Target.Contains("IOMMU.AllocateDomain", StringComparison.Ordinal) && e.Line == 110),
             "Processor observed dependency target and source coordinate survive import");
-        var edge = edges!.Single(e => e.Target.Contains("IOMMU.AllocateDomain", StringComparison.Ordinal));
-        var resolver = new SourceTypeReferenceResolver(real.Value.SourceInventory.Symbols);
-        var targets = resolver.ResolveMember(edge.Assembly, edge.Target);
+        StudioObservedDependency edge = edges!.Single(e => e.Target.Contains("IOMMU.AllocateDomain", StringComparison.Ordinal));
+        SourceTypeReferenceResolver resolver = new SourceTypeReferenceResolver(real.Value.SourceInventory.Symbols);
+        IReadOnlyList<StudioSourceInventorySymbol> targets = resolver.ResolveMember(edge.Assembly, edge.Target);
         Check(targets.Count == 1 && targets[0].Symbol == "global::YAKSys_Hybrid_CPU.Memory.IOMMU" &&
             resolver.ResolveMember("Different.Assembly, Version=0.0.0.0", edge.Target).Count == 0 &&
             new SourceTypeReferenceResolver(new[] { targets[0], targets[0] }).ResolveMember(edge.Assembly, edge.Target).Count == 2,
@@ -1046,7 +1046,7 @@ if (args.Length == 1)
             real.Value.Signals?.Signals.Any(s => s.HierarchicalName.EndsWith(".result", StringComparison.Ordinal)) == true &&
             real.Value.Timeline?.Transitions.Count > 0 && real.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly,
             "imported candidate RTL and real VCD load without promoting trust");
-        var source = real.Value.SourceMap!.Mappings.First(m => m.Source.Symbol == "YAKSys_Hybrid_CPU.Core.ScalarAluOps.AddWord").Source;
+        StudioSourceLocation source = real.Value.SourceMap!.Mappings.First(m => m.Source.Symbol == "YAKSys_Hybrid_CPU.Core.ScalarAluOps.AddWord").Source;
         Check(CapturedNodeSource.Excerpt(real.Value, source)?.Contains("AddWord", StringComparison.Ordinal) == true &&
             CapturedNodeSource.Excerpt(real.Value, source with { Commit = new string('0', 40) }) is null &&
             CapturedNodeSource.Excerpt(real.Value, source with { Symbol = "YAKSys_Hybrid_CPU.Core.ScalarAluOps.NoSuchMethod" }) is null,
@@ -1056,7 +1056,7 @@ if (args.Length == 1)
         Check(processor.Declarations.All(d => files.Any(f => string.Equals(f.Path, d.File, StringComparison.OrdinalIgnoreCase))) &&
             files.Count > 1000, "captured identities cover Processor parts without claiming current freshness");
     if (real.Value.CapturedSourceTexts is { } texts)
-        Check(processor.Declarations.All(d => texts.TryGetValue(d.File, out var text) && text.Contains("partial struct Processor", StringComparison.Ordinal)) &&
+        Check(processor.Declarations.All(d => texts.TryGetValue(d.File, out string? text) && text.Contains("partial struct Processor", StringComparison.Ordinal)) &&
             texts.Count > 1000, "captured Processor source text is available from validated artifact");
     Console.WriteLine("Real source-only inventory load PASS; no CPU HWIR claim.");
     return;
@@ -1068,7 +1068,7 @@ Check(StudioSnapshotValidator.Validate(graph).Count == 0, "concept graph structu
 Check(graph.Trust == StudioDocumentTrust.Untrusted, "no fraudulent hardware proof");
 
 DotGraphExporter dot = new DotGraphExporter();
-var first = dot.Export(graph);
+string first = dot.Export(graph);
 Check(first == dot.Export(graph) && first.Contains("Lane 6", StringComparison.Ordinal),
     "deterministic DOT with typed lanes");
 
@@ -1077,18 +1077,18 @@ Check(StudioSnapshotValidator.Validate(invalid).Count > 0, "dangling edge refusa
 StudioGraphSnapshot fabricated = graph with { Trust = StudioDocumentTrust.VerifiedEvidence };
 Check(StudioSnapshotValidator.Validate(fabricated).Count > 0, "fabricated verified proof refused");
 
-var root = Path.Combine(Path.GetTempPath(), "cwstudio-smoke-" + Guid.NewGuid().ToString("N"));
+string root = Path.Combine(Path.GetTempPath(), "cwstudio-smoke-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 try
 {
     await File.WriteAllTextAsync(Path.Combine(root, "demo.dot"), first);
-    var jsonGraph = JsonSerializer.Serialize(graph, StudioJson.Options);
+    string jsonGraph = JsonSerializer.Serialize(graph, StudioJson.Options);
     await File.WriteAllTextAsync(Path.Combine(root, "graph.json"), jsonGraph);
     JsonStudioGraphReader reader = new JsonStudioGraphReader();
     StudioLoadResult<StudioGraphSnapshot> loaded = await reader.ReadAsync(Path.Combine(root, "graph.json"));
     Check(loaded.Success && loaded.Value?.Nodes.Count == 13, "graph JSON roundtrip");
 
-    var vcd = "$date now $end\n$scope module top $end\n" +
+    string vcd = "$date now $end\n$scope module top $end\n" +
         "$var wire 1 ! clk $end\n$var wire 64 # result [63:0] $end\n" +
         "$upscope $end\n$enddefinitions $end\n#0\n0!\n";
     await File.WriteAllTextAsync(Path.Combine(root, "trace.vcd"), vcd);
@@ -1107,7 +1107,7 @@ try
 
     // A real, previously validated publication is preferred over synthetic startup
     // contents. CLI arguments win; environment/last-opened are only existing paths.
-    var publishedPath = Path.Combine(root, "studio.project.json");
+    string publishedPath = Path.Combine(root, "studio.project.json");
     Check(StudioStartupProject.Resolve(Array.Empty<string>(), null, null) is null,
         "fresh start requires a real project, never implicit conceptual demo");
     Check(StudioStartupProject.Resolve(new[] { publishedPath }, null, null) ==
@@ -1146,10 +1146,10 @@ try
     }
     Check(StudioStartupProject.Resolve(Array.Empty<string>(), publishedPath, null) ==
             Path.GetFullPath(publishedPath), "explicit environment path autoload");
-    var prefDir = Path.Combine(root, "preferences");
+    string prefDir = Path.Combine(root, "preferences");
     Check(StudioRecentProjectStore.TryRememberValidated(publishedPath, prefDir),
         "remember only successfully opened manifest paths");
-    var recent = StudioRecentProjectStore.Read(prefDir);
+    string? recent = StudioRecentProjectStore.Read(prefDir);
     Check(recent == publishedPath &&
           StudioStartupProject.Resolve(Array.Empty<string>(), null, recent) == publishedPath,
         "relaunch reads the last validated project path without discovery");
@@ -1161,7 +1161,7 @@ try
     Check(StudioStartupProject.Resolve(Array.Empty<string>(),
             Path.Combine(root, "missing", "studio.project.json"), null) is null,
         "missing source never triggers a synthetic fallback");
-    var rejectedArgs = false;
+    bool rejectedArgs = false;
     try { StudioStartupProject.Resolve(new[] { "--project" }, null, null); }
     catch (ArgumentException) { rejectedArgs = true; }
     Check(rejectedArgs, "malformed CLI argument refused");
@@ -1169,13 +1169,13 @@ try
     try { StudioStartupProject.Resolve(new[] { Path.Combine(root, "fake.json") }, null, null); }
     catch (ArgumentException) { rejectedArgs = true; }
     Check(rejectedArgs, "non-studio manifest refused");
-    var rememberedFile = Path.Combine(prefDir, "last-validated-project.txt");
+    string rememberedFile = Path.Combine(prefDir, "last-validated-project.txt");
     File.WriteAllText(rememberedFile, new string('x', 9000));
     Check(StudioRecentProjectStore.Read(prefDir) is null,
         "oversized remembered-project preferences refused");
 
     WorkspaceArtifactLocator locator = new WorkspaceArtifactLocator();
-    var resolved = locator.ResolveExistingPath(root, manifest.Artifacts[0]);
+    string resolved = locator.ResolveExistingPath(root, manifest.Artifacts[0]);
     Check(resolved == Path.Combine(root, "graph.json"), "sandbox-relative artifact path");
     bool escaped = false;
     try
@@ -1186,7 +1186,7 @@ try
     catch (InvalidDataException) { escaped = true; }
     Check(escaped, "path traversal rejected");
 
-    var hwir = """
+    string hwir = """
         {
           "schemaVersion":"hwir/v0.1",
           "topModule":"top",
@@ -1208,7 +1208,7 @@ try
 
     // Real source-derived AddWord-style HWIR wiring must show actual dependencies,
     // not just module->node ownership lines or an invented datapath.
-    var connectedHwir = """
+    string connectedHwir = """
         {
           "schemaVersion":"hwir/v0.1","topModule":"scalar_addw",
           "modules":[{
@@ -1224,7 +1224,7 @@ try
           }]
         }
         """;
-    var connectedPath = Path.Combine(root, "connected.hwir.json");
+    string connectedPath = Path.Combine(root, "connected.hwir.json");
     await File.WriteAllTextAsync(connectedPath, connectedHwir);
     StudioLoadResult<StudioGraphSnapshot> connectedGraph = await new HwirGraphImport().ReadAsync(connectedPath);
     Check(connectedGraph.Success && connectedGraph.Value is not null &&
@@ -1236,7 +1236,7 @@ try
           connectedGraph.Value.Edges.Any(e => e.FromId == "hwir:scalar_addw:out_driver" &&
               e.ToId == "port:scalar_addw:result" && e.Kind == StudioGraphEdgeKind.Drives),
         "actual producer operand and output-drive edges retained structurally");
-    var ghostHwir = connectedHwir.Replace(
+    string ghostHwir = connectedHwir.Replace(
         "\"operands\":[\"op1\",\"op2\"]", "\"operands\":[\"ghost\",\"op2\"]",
         StringComparison.Ordinal);
     Check(ghostHwir != connectedHwir, "broken HWIR fixture really changed");
@@ -1245,7 +1245,7 @@ try
     Check(!ghostGraph.Success && ghostGraph.Error?.Contains("operand") == true,
         "unresolved HWIR input cannot fabricate a diagram connection");
 
-    var hierarchyHwir = """
+    string hierarchyHwir = """
         {"schemaVersion":"hwir/v0.1","topModule":"parent","modules":[
           {"id":"parent","ports":[{"name":"a","direction":"input"},{"name":"result","direction":"output"}],
            "nodes":[],"instances":[{"id":"unit","moduleReference":"child","portConnections":{"input":"a","output":"result"}}]},
@@ -1253,17 +1253,17 @@ try
            "nodes":[{"id":"drive","outputPort":"output","value":"input"}],"instances":[]}]}
         """;
     await File.WriteAllTextAsync(connectedPath, hierarchyHwir);
-    var hierarchyGraph = await new HwirGraphImport().ReadAsync(connectedPath);
+    StudioLoadResult<StudioGraphSnapshot> hierarchyGraph = await new HwirGraphImport().ReadAsync(connectedPath);
     Check(hierarchyGraph.Success && hierarchyGraph.Value is not null &&
         hierarchyGraph.Value.Edges.Any(e => e.FromId == "port:parent:a" && e.ToId == "instance:parent:unit" && e.Label == "input") &&
         hierarchyGraph.Value.Edges.Any(e => e.FromId == "instance:parent:unit" && e.ToId == "port:parent:result" && e.Label == "output") &&
         hierarchyGraph.Value.Edges.Any(e => e.FromId == "hwir:child:drive" && e.ToId == "port:child:output"),
         "actual instance pin directions and child output drive survive import");
     await File.WriteAllTextAsync(connectedPath, hierarchyHwir.Replace("\"input\":\"a\"", "\"input\":\"ghost\"", StringComparison.Ordinal));
-    var badPin = await new HwirGraphImport().ReadAsync(connectedPath);
+    StudioLoadResult<StudioGraphSnapshot> badPin = await new HwirGraphImport().ReadAsync(connectedPath);
     Check(!badPin.Success && badPin.Error?.Contains("pin mapping") == true, "missing instance pin signal is refused");
     await File.WriteAllTextAsync(connectedPath, hierarchyHwir.Replace("\"moduleReference\":\"child\"", "\"moduleReference\":\"missing_child\"", StringComparison.Ordinal));
-    var missingTarget = await new HwirGraphImport().ReadAsync(connectedPath);
+    StudioLoadResult<StudioGraphSnapshot> missingTarget = await new HwirGraphImport().ReadAsync(connectedPath);
     Check(missingTarget.Success && missingTarget.Value?.Nodes.Single(n => n.Id == "instance:parent:unit").Properties is { } targetProperties &&
         targetProperties["targetModule"] == "missing_child" && targetProperties["targetStatus"] == "unresolved" &&
         !missingTarget.Value.Edges.Any(e => e.FromId == "instance:parent:unit" && e.Kind == StudioGraphEdgeKind.Instantiates),
@@ -1271,12 +1271,12 @@ try
 
 
     // Cross-repo contract test: equivalent to CircuitWeave.Visualization.Export bundle shape.
-    var bundleDir = Path.Combine(root, "published");
+    string bundleDir = Path.Combine(root, "published");
     Directory.CreateDirectory(bundleDir);
-    var preview = Path.Combine(bundleDir, "hwir-preview.json");
-    var sourceMap = Path.Combine(bundleDir, "source-map.json");
-    var sv = Path.Combine(bundleDir, "candidate.sv");
-    var vcdPath = Path.Combine(bundleDir, "test.vcd");
+    string preview = Path.Combine(bundleDir, "hwir-preview.json");
+    string sourceMap = Path.Combine(bundleDir, "source-map.json");
+    string sv = Path.Combine(bundleDir, "candidate.sv");
+    string vcdPath = Path.Combine(bundleDir, "test.vcd");
     await File.WriteAllTextAsync(preview, hwir);
     await File.WriteAllTextAsync(vcdPath, vcd);
     await File.WriteAllTextAsync(sv, "module top; endmodule\n");
@@ -1305,8 +1305,8 @@ try
         """);
     async Task<StudioArtifactReference> Item(string name, StudioArtifactKind kind, string filename)
     {
-        var data = await File.ReadAllBytesAsync(Path.Combine(bundleDir, filename));
-        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data))
+        byte[] data = await File.ReadAllBytesAsync(Path.Combine(bundleDir, filename));
+        string sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data))
             .ToLowerInvariant();
         return new(name, kind, filename, sha, data.Length);
     }
@@ -1318,7 +1318,7 @@ try
             await Item("rtl", StudioArtifactKind.SystemVerilog, "candidate.sv"),
             await Item("vcd", StudioArtifactKind.VcdWaveform, "test.vcd")
         ], "hwir");
-    var publishedManifest = Path.Combine(bundleDir, "studio.project.json");
+    string publishedManifest = Path.Combine(bundleDir, "studio.project.json");
     await File.WriteAllTextAsync(publishedManifest,
         JsonSerializer.Serialize(bundleManifest, StudioJson.Options));
     StudioWorkspaceLoader workspaceLoader = new StudioWorkspaceLoader();
@@ -1326,19 +1326,19 @@ try
     Check(loadedWorkspace.Success && loadedWorkspace.Value is not null,
         "published cross-repository manifest + verified integrity imports");
     StudioWorkspaceSession session = loadedWorkspace.Value!;
-    var originalSourceMapBytes = await File.ReadAllBytesAsync(sourceMap);
+    byte[] originalSourceMapBytes = await File.ReadAllBytesAsync(sourceMap);
     try
     {
-        var sourceMapText = System.Text.Encoding.UTF8.GetString(originalSourceMapBytes);
-        foreach (var invalidCoordinate in new[] { "\"line\":0,", "\"column\":-1," })
+        string sourceMapText = System.Text.Encoding.UTF8.GetString(originalSourceMapBytes);
+        foreach (string? invalidCoordinate in new[] { "\"line\":0,", "\"column\":-1," })
         {
-            var changed = sourceMapText.Replace("\"symbol\": \"Alu.AddWord\"", invalidCoordinate + "\"symbol\": \"Alu.AddWord\"", StringComparison.Ordinal);
+            string changed = sourceMapText.Replace("\"symbol\": \"Alu.AddWord\"", invalidCoordinate + "\"symbol\": \"Alu.AddWord\"", StringComparison.Ordinal);
             Check(changed != sourceMapText, "source map coordinate mutant changed fixture");
             await File.WriteAllTextAsync(sourceMap, changed);
-            var newSource = await Item("source", StudioArtifactKind.SourceMap, "source-map.json");
-            var changedManifest = bundleManifest with { Artifacts = bundleManifest.Artifacts.Select(a => a.Id == "source" ? newSource : a).ToArray() };
+            StudioArtifactReference newSource = await Item("source", StudioArtifactKind.SourceMap, "source-map.json");
+            StudioProjectManifest changedManifest = bundleManifest with { Artifacts = bundleManifest.Artifacts.Select(a => a.Id == "source" ? newSource : a).ToArray() };
             await File.WriteAllTextAsync(publishedManifest, JsonSerializer.Serialize(changedManifest, StudioJson.Options));
-            var rejected = await workspaceLoader.OpenAsync(publishedManifest);
+            StudioLoadResult<StudioWorkspaceSession> rejected = await workspaceLoader.OpenAsync(publishedManifest);
             Check(!rejected.Success && rejected.Error?.Contains("coordinates must be positive", StringComparison.Ordinal) == true,
                 "source map refuses nonpositive coordinates with matching artifact hash");
         }
@@ -1356,11 +1356,11 @@ try
         "published waveform selection binds to the exact inspected project snapshot");
     Check((await waveformSelection.CaptureVcdIndexAsync(session)).Index.Catalog.Signals.Count == 2,
         "project waveform index accepts captured bytes");
-    var originalWaveBytes = await File.ReadAllBytesAsync(publishedWaveform.AbsolutePath);
+    byte[] originalWaveBytes = await File.ReadAllBytesAsync(publishedWaveform.AbsolutePath);
     try
     {
         await File.AppendAllTextAsync(publishedWaveform.AbsolutePath, "\n");
-        var staleRefused = false;
+        bool staleRefused = false;
         try { _ = await waveformSelection.CaptureVcdIndexAsync(session); }
         catch (InvalidDataException) { staleRefused = true; }
         Check(staleRefused, "project waveform indexing refuses modified bytes even with a current session");
@@ -1394,8 +1394,8 @@ try
     Check(session.Artifacts.All(a => a.HasDeclaredDigest), "every declared hash checked");
     Check(session.Diagnostics.Any(d => d.Contains("not RTL equivalence", StringComparison.Ordinal)),
         "integrity never mistaken for equivalence");
-    var bridgeFile = Path.Combine(bundleDir, "bridge.json");
-    var bridgeJson = """
+    string bridgeFile = Path.Combine(bundleDir, "bridge.json");
+    string bridgeJson = """
         {"schema":"circuitweave.bridge-hwir-provenance/v1","status":"candidateUnqualified",
          "originalSourceSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
          "metadataSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -1418,8 +1418,8 @@ try
     Check(!(await workspaceLoader.OpenAsync(publishedManifest)).Success, "verified bridge assertion refused");
     await File.WriteAllTextAsync(publishedManifest, JsonSerializer.Serialize(bundleManifest, StudioJson.Options));
 
-    var inventoryFile = Path.Combine(bundleDir, "inventory.json");
-    var sourceInventoryJson = """
+    string inventoryFile = Path.Combine(bundleDir, "inventory.json");
+    string sourceInventoryJson = """
         {"schema":"circuitweave.source-coverage-index/v1","disposition":"incomplete-unqualified",
          "semanticReportSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
          "project":"C:/model/test.csproj","configuration":"Debug","symbols":[
@@ -1455,7 +1455,7 @@ try
     inventoryItem = await Item("inventory", StudioArtifactKind.SourceInventory, "inventory.json");
     inventoryManifest = inventoryManifest with { Artifacts = bundleManifest.Artifacts.Append(inventoryItem).ToArray() };
     await File.WriteAllTextAsync(publishedManifest, JsonSerializer.Serialize(inventoryManifest, StudioJson.Options));
-    var partialInventory = await workspaceLoader.OpenAsync(publishedManifest);
+    StudioLoadResult<StudioWorkspaceSession> partialInventory = await workspaceLoader.OpenAsync(publishedManifest);
     Check(partialInventory.Success && partialInventory.Value?.SourceInventory?.Symbols.Single().Coverage?.Inventory == "partial-semantic" &&
         partialInventory.Value.SourceInventory.Symbols.Single().Declarations.Single().MemberIds!.Single() == "F:Demo.Processor.NotCaptured",
         "explicit partial-semantic coverage preserves an inert declaration-wide member reference");
@@ -1492,14 +1492,14 @@ try
         result.Success && result.Value is { SourceInventory: null } &&
         result.Value.Diagnostics.Any(d => d.Contains(
             "Source inventory/captured-source linkage is unavailable", StringComparison.Ordinal));
-    var referenceClaim = annotated["captureVerification"]!.AsObject();
+    JsonObject referenceClaim = annotated["captureVerification"]!.AsObject();
     referenceClaim["metadataReferenceMode"] = "executing-runtime";
     referenceClaim["metadataReferenceCount"] = 184;
-    var withReferences = await LoadAnnotatedReferenceFixture();
+    StudioLoadResult<StudioWorkspaceSession> withReferences = await LoadAnnotatedReferenceFixture();
     Check(withReferences.Success && withReferences.Value?.SourceInventory?.ProducerMetadataReferenceMode == "executing-runtime" &&
         withReferences.Value.SourceInventory.ProducerMetadataReferenceCount == 184 && withReferences.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly,
         "valid runtime metadata provenance is retained as unqualified producer data");
-    foreach (var (mode, count, label) in new (JsonNode?, JsonNode?, string)[] {
+    foreach ((JsonNode? mode, JsonNode? count, string? label) in new (JsonNode?, JsonNode?, string)[] {
         (null, JsonValue.Create(1), "count without mode"),
         (JsonValue.Create("framework"), JsonValue.Create(1), "unknown mode"),
         (JsonValue.Create("executing-runtime"), null, "missing count"),
@@ -1514,7 +1514,7 @@ try
             "invalid optional reference provenance is omitted safely: " + label);
     }
     referenceClaim.Remove("metadataReferenceMode"); referenceClaim.Remove("metadataReferenceCount");
-    var identityPath = Path.GetFullPath(Path.Combine(bundleDir, "A.cs"));
+    string identityPath = Path.GetFullPath(Path.Combine(bundleDir, "A.cs"));
     JsonObject identity = new System.Text.Json.Nodes.JsonObject { ["path"] = identityPath, ["sha256"] = new string('e', 64), ["length"] = 42 };
     annotated["capturedSourceFiles"] = new System.Text.Json.Nodes.JsonArray(identity);
     await File.WriteAllTextAsync(inventoryFile, annotated.ToJsonString());
@@ -1547,7 +1547,7 @@ try
     StudioProjectManifest both = bundleManifest with { Artifacts = bundleManifest.Artifacts.Append(inventoryItem).Append(bridgeItem).ToArray() };
     await File.WriteAllTextAsync(publishedManifest, JsonSerializer.Serialize(both, StudioJson.Options));
     Check(!(await workspaceLoader.OpenAsync(publishedManifest)).Success, "mismatched captured bridge/inventory refused");
-    var originalMap = await File.ReadAllTextAsync(sourceMap);
+    string originalMap = await File.ReadAllTextAsync(sourceMap);
     await File.WriteAllTextAsync(sourceMap, originalMap.Replace("012345", new string('1', 40), StringComparison.Ordinal));
     StudioArtifactReference workingMap = await Item("source", StudioArtifactKind.SourceMap, "source-map.json");
     capturedBridge["sourceCaptureSha256"] = new string('b', 64);
@@ -1593,7 +1593,7 @@ try
         "tampered RTL fails closed");
     await File.WriteAllTextAsync(sv, "module top; endmodule\n");
 
-    var brokenMap = await File.ReadAllTextAsync(sourceMap);
+    string brokenMap = await File.ReadAllTextAsync(sourceMap);
     await File.WriteAllTextAsync(sourceMap, brokenMap.Replace(
         "published-demo", "different-snapshot", StringComparison.Ordinal));
     // Recalculate its digest: a valid hash cannot cover wrong semantic ownership.
@@ -1616,26 +1616,26 @@ try
 
 
     // CW-STUDIO-06 producer-style immutable snapshot layout + candidate trace/waveform preview.
-    var publishedRoot = Path.Combine(root, "immutable-workspace");
-    var snapshotDigest = new string('b', 64);
-    var snapshotFolder = Path.Combine(publishedRoot, "snapshots", snapshotDigest);
+    string publishedRoot = Path.Combine(root, "immutable-workspace");
+    string snapshotDigest = new string('b', 64);
+    string snapshotFolder = Path.Combine(publishedRoot, "snapshots", snapshotDigest);
     Directory.CreateDirectory(snapshotFolder);
     await File.WriteAllTextAsync(Path.Combine(snapshotFolder, "hwir-preview.json"), hwir);
-    var valueVcd = "$scope module top $end\n$var wire 1 ! clk $end\n" +
+    string valueVcd = "$scope module top $end\n$var wire 1 ! clk $end\n" +
         "$var wire 4 # bus [3:0] $end\n$upscope $end\n$enddefinitions $end\n" +
         "#0\nx!\nb10xz #\n#5\n1!\n#8\nb0010 #\n";
     await File.WriteAllTextAsync(Path.Combine(snapshotFolder, "signals.vcd"), valueVcd);
-    var goldenJsonl = """
+    string goldenJsonl = """
         {"schemaVersion":"cwstudio.retire-trace/v1","sourceKind":"golden","evidenceDigest":null,"disposition":"candidateUnqualified"}
         {"sequence":0,"contextId":0,"pc":18446744073709551615,"instruction":5,"slotClass":"scalar","registerWrite":"r1=5","memoryEffects":"","trap":""}
         {"sequence":1,"contextId":2,"pc":8,"instruction":7,"slotClass":"branch","registerWrite":"","memoryEffects":"","trap":""}
         """ + "\n";
-    var rtlJsonl = goldenJsonl.Replace("\"sourceKind\":\"golden\"", "\"sourceKind\":\"rtl\"")
+    string rtlJsonl = goldenJsonl.Replace("\"sourceKind\":\"golden\"", "\"sourceKind\":\"rtl\"")
         .Replace("\"r1=5\"", "\"r1=6\"");
     await File.WriteAllTextAsync(Path.Combine(snapshotFolder, "golden.jsonl"), goldenJsonl);
     await File.WriteAllTextAsync(Path.Combine(snapshotFolder, "rtl.jsonl"), rtlJsonl);
-    var buildStatePath = Path.Combine(snapshotFolder, "studio-build-state.json");
-    var diagnosticState = JsonSerializer.Serialize(new
+    string buildStatePath = Path.Combine(snapshotFolder, "studio-build-state.json");
+    string diagnosticState = JsonSerializer.Serialize(new
     {
         schemaVersion = "cwstudio.build-state/v1",
         projectId = "published-candidate",
@@ -1661,7 +1661,7 @@ try
     async Task<StudioArtifactReference> Published(
         string id, StudioArtifactKind kind, string filename)
     {
-        var bytes = await File.ReadAllBytesAsync(Path.Combine(snapshotFolder, filename));
+        byte[] bytes = await File.ReadAllBytesAsync(Path.Combine(snapshotFolder, filename));
         return new(id, kind, "snapshots/" + snapshotDigest + "/" + filename,
             Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))
                 .ToLowerInvariant(), bytes.LongLength);
@@ -1674,7 +1674,7 @@ try
             await Published("golden", StudioArtifactKind.RetireTrace, "golden.jsonl"),
             await Published("rtl-trace", StudioArtifactKind.RetireTrace, "rtl.jsonl")
         ], "hwir");
-    var publishedPointer = Path.Combine(publishedRoot, "studio.project.json");
+    string publishedPointer = Path.Combine(publishedRoot, "studio.project.json");
     await File.WriteAllTextAsync(publishedPointer,
         JsonSerializer.Serialize(publishedProject, StudioJson.Options));
     StudioLoadResult<StudioWorkspaceSession> actual = await new StudioWorkspaceLoader().OpenAsync(publishedPointer);
@@ -1725,7 +1725,7 @@ try
         "referenced trace SHA-256 mismatch fails closed");
     await File.WriteAllTextAsync(Path.Combine(snapshotFolder, "rtl.jsonl"), rtlJsonl);
 
-    var badVcd = Path.Combine(root, "bad-signals.vcd");
+    string badVcd = Path.Combine(root, "bad-signals.vcd");
     await File.WriteAllTextAsync(badVcd, valueVcd.Replace("#8", "#3"));
     StudioLoadResult<StudioVcdTimeline> badTimes = await new VcdTimelineReader().ReadAsync(badVcd);
     Check(!badTimes.Success, "non-monotonic VCD time refused");
@@ -1733,7 +1733,7 @@ try
     StudioLoadResult<StudioVcdTimeline> badBits = await new VcdTimelineReader().ReadAsync(badVcd);
     Check(!badBits.Success, "unsupported VCD 5-state bit pattern refused");
 
-    var badTrace = Path.Combine(root, "bad-retire.jsonl");
+    string badTrace = Path.Combine(root, "bad-retire.jsonl");
     await File.WriteAllTextAsync(badTrace, goldenJsonl.Replace(
         "\"candidateUnqualified\"", "\"passed\""));
     StudioLoadResult<StudioRetireTraceDocument> bogusProof = await new StudioCandidateRetireTraceReader().ReadDocumentAsync(badTrace);

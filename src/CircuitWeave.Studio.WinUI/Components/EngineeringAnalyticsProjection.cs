@@ -78,7 +78,7 @@ internal static class EngineeringAnalyticsProjection
                     ambiguous ? "Multiple inspected artifacts; no unique provenance. Explicit selection required." : absent,
                 origin);
         }
-        var availability = new AnalyticsAvailability[]
+        AnalyticsAvailability[] availability = new AnalyticsAvailability[]
         {
             new("Source", source is null ? "NoData" : "Published · structural/unqualified",
                 source is null ? "No uniquely inspected source inventory/captured source artifact." :
@@ -106,7 +106,7 @@ internal static class EngineeringAnalyticsProjection
                     "nodes", graph, "UI-derived count by published StudioGraphNode.Kind")).ToArray();
         cancellationToken.ThrowIfCancellationRequested();
 
-        var widthCounts = new long[8];
+        long[] widthCounts = new long[8];
         int unavailableWidths = 0;
         // Never expose counts calculated from an unbound or bad-digest graph as
         // though they came from the accepted default HWIR artifact.
@@ -150,7 +150,7 @@ internal static class EngineeringAnalyticsProjection
                 .Distinct(StringComparer.Ordinal).Count();
         cancellationToken.ThrowIfCancellationRequested();
 
-        var ticks = new List<AnalyticsDatum>(WaveBins);
+        List<AnalyticsDatum> ticks = new List<AnalyticsDatum>(WaveBins);
         int waveEventsNotBinned = 0;
         bool truncated = session.Timeline?.Truncated ?? false;
         if (wave is not null && session.Timeline is { Transitions.Count: > 0 } timeline)

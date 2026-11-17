@@ -20,17 +20,17 @@ internal sealed class BindingsLockComparePanel : Component<BindingsCompareProps>
 
     public override Element Render()
     {
-        var (manifestA, setManifestA) = UseState(0);
-        var (manifestB, setManifestB) = UseState(0);
-        var (lockA, setLockA) = UseState(0);
-        var (lockB, setLockB) = UseState(1);
-        var (query, setQuery) = UseState("");
-        var (change, setChange) = UseState(0);
-        var (page, setPage) = UseState(0);
-        var (selectedId, setSelectedId) = UseState<string?>(null);
-        var (comparison, setComparison) = UseState<BindingLockComparisonSnapshot?>(null);
-        var (message, setMessage) = UseState("Select two distinct accepted locks, then compare explicitly.");
-        var (busy, setBusy) = UseState(false);
+        (int manifestA, Action<int>? setManifestA) = UseState(0);
+        (int manifestB, Action<int>? setManifestB) = UseState(0);
+        (int lockA, Action<int>? setLockA) = UseState(0);
+        (int lockB, Action<int>? setLockB) = UseState(1);
+        (string? query, Action<string>? setQuery) = UseState("");
+        (int change, Action<int>? setChange) = UseState(0);
+        (int page, Action<int>? setPage) = UseState(0);
+        (string? selectedId, Action<string?>? setSelectedId) = UseState<string?>(null);
+        (BindingLockComparisonSnapshot? comparison, Action<BindingLockComparisonSnapshot?>? setComparison) = UseState<BindingLockComparisonSnapshot?>(null);
+        (string? message, Action<string>? setMessage) = UseState("Select two distinct accepted locks, then compare explicitly.");
+        (bool busy, Action<bool>? setBusy) = UseState(false);
 
         UseEffect(() => () =>
         {
@@ -47,10 +47,10 @@ internal sealed class BindingsLockComparePanel : Component<BindingsCompareProps>
             return TextBlock("STALE · revalidate the publication before comparing lock bytes.");
 
         // Only the loader's accepted artifact inventory is selectable.
-        var manifests = session.Artifacts
+        StudioArtifactInspection[] manifests = session.Artifacts
             .Where(x => x.Artifact.Kind == CircuitWeave.Studio.Contracts.StudioArtifactKind.HardwareBindings)
             .Take(17).ToArray();
-        var locks = session.Artifacts
+        StudioArtifactInspection[] locks = session.Artifacts
             .Where(x => x.Artifact.Kind == CircuitWeave.Studio.Contracts.StudioArtifactKind.ToolchainLock)
             .Take(17).ToArray();
         if (manifests.Length == 0 || locks.Length < 2)
@@ -90,7 +90,7 @@ internal sealed class BindingsLockComparePanel : Component<BindingsCompareProps>
             if (!distinct || busy || session is null || Props.Stale) return;
             ++_request;
             _operation?.Cancel();
-            using var current = new CancellationTokenSource();
+            using CancellationTokenSource current = new CancellationTokenSource();
             _operation = current;
             int request = _request;
             long revision = Props.Revision;
@@ -105,7 +105,7 @@ internal sealed class BindingsLockComparePanel : Component<BindingsCompareProps>
                 current.Token.ThrowIfCancellationRequested();
                 AcceptedLockSide right = await _reader.ReadPinnedSideAsync(
                     session, manifests[mb].Artifact.Id, locks[lb].Artifact.Id, current.Token);
-                var result = await Task.Run(() => BindingLockComparisonProjection.Compare(
+                BindingLockComparisonSnapshot result = await Task.Run(() => BindingLockComparisonProjection.Compare(
                     left.Matrix, left.Inspection, right.Matrix, right.Inspection, current.Token),
                     current.Token);
                 if (request == _request && !current.IsCancellationRequested &&
@@ -145,7 +145,7 @@ internal sealed class BindingsLockComparePanel : Component<BindingsCompareProps>
         int pages = Math.Max(1, (count + BindingLockComparisonProjection.PageSize - 1) /
             BindingLockComparisonProjection.PageSize);
         int currentPage = Math.Clamp(page, 0, pages - 1);
-        var visible = comparison?.Availability == "Inspected"
+        IReadOnlyList<BindingLockDifference> visible = comparison?.Availability == "Inspected"
             ? BindingLockComparisonProjection.Page(comparison, query, kind, currentPage)
             : Array.Empty<BindingLockDifference>();
         BindingLockDifference? selected = comparison?.Changes.SingleOrDefault(x =>

@@ -22,7 +22,7 @@ internal sealed class LegacyImportWizardWindow : Component
 
     public override Element Render()
     {
-        var wizardHost = UseWindow();
+        ReactorWindow? wizardHost = UseWindow();
         (int step, Action<int>? setStep) = UseState(0);
         (string? path, Action<string>? setPath) = UseState("");
         (string? destination, Action<string>? setDestination) = UseState<string?>(null);
@@ -43,11 +43,11 @@ internal sealed class LegacyImportWizardWindow : Component
             setBusy(true);
             try
             {
-                var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+                FolderPicker picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
                 picker.FileTypeFilter.Add("*");
                 Window owner = wizardHost?.NativeWindow ?? throw new InvalidOperationException("Окно мастера импорта недоступно.");
                 InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
-                var selected = await picker.PickSingleFolderAsync();
+                Windows.Storage.StorageFolder? selected = await picker.PickSingleFolderAsync();
                 if (selected is null)
                 { setStatus("Выбор папки отменён. Текущее назначение не изменено."); return; }
                 setDestination(Path.GetFullPath(selected.Path));
@@ -63,11 +63,11 @@ internal sealed class LegacyImportWizardWindow : Component
             if (_pickerOpen || _operationRunning) return;
             if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) { setStatus("Папка не найдена или не выбрана."); return; }
             _operationRunning = true;
-            _operation?.Cancel(); _operation?.Dispose(); _operation = new(); var token = _operation.Token;
+            _operation?.Cancel(); _operation?.Dispose(); _operation = new(); CancellationToken token = _operation.Token;
             setBusy(true); setProgress(0); setStatus("Поиск .cs-файлов…");
             try
             {
-                var found = await Task.Run(() => SourceAnalyzer.FindFiles(path, token), token);
+                IReadOnlyList<string> found = await Task.Run(() => SourceAnalyzer.FindFiles(path, token), token);
                 setFiles(found.Select(x => new SourceFile(x, true)).ToArray());
                 setStatus(found.Count == 0 ? "В папке не найдено файлов .cs." : $"Найдено файлов: {found.Count}. Будут прочитаны только выбранные .cs.");
             }
@@ -83,14 +83,14 @@ internal sealed class LegacyImportWizardWindow : Component
             setBusy(true);
             try
             {
-                var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary, ViewMode = PickerViewMode.List };
+                FileOpenPicker picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary, ViewMode = PickerViewMode.List };
                 picker.FileTypeFilter.Add(".cs");
                 Window owner = wizardHost?.NativeWindow ?? throw new InvalidOperationException("Окно мастера импорта недоступно.");
                 InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(owner));
-                var selected = await picker.PickMultipleFilesAsync();
+                IReadOnlyList<Windows.Storage.StorageFile>? selected = await picker.PickMultipleFilesAsync();
                 if (selected is null)
                 { setStatus("Выбор файлов отменён. Текущий список не изменён."); return; }
-                var merged = files.Concat(selected.Select(x => new SourceFile(x.Path, true)))
+                SourceFile[] merged = files.Concat(selected.Select(x => new SourceFile(x.Path, true)))
                     .GroupBy(x => x.Path, StringComparer.OrdinalIgnoreCase).Select(g => g.Last()).ToArray();
                 setFiles(merged); setStatus($"Выбрано файлов: {merged.Length}. Анализируется только содержимое .cs.");
             }
@@ -104,12 +104,12 @@ internal sealed class LegacyImportWizardWindow : Component
             string[] selected = files.Where(f => f.Selected).Select(f => f.Path).ToArray();
             if (selected.Length == 0) { setStatus("Отметьте хотя бы один файл."); return; }
             _operationRunning = true;
-            _operation?.Cancel(); _operation?.Dispose(); _operation = new(); var token = _operation.Token;
+            _operation?.Cancel(); _operation?.Dispose(); _operation = new(); CancellationToken token = _operation.Token;
             setBusy(true); setProgress(0); setStatus("Разбор синтаксических деревьев C#…");
-            var reporter = new Progress<int>(setProgress);
+            Progress<int> reporter = new Progress<int>(setProgress);
             try
             {
-                var analyzed = await SourceAnalyzer.AnalyzeAsync(selected, token, reporter);
+                (IReadOnlyList<SourceFile> Files, IReadOnlyList<SourceType> Types) analyzed = await SourceAnalyzer.AnalyzeAsync(selected, token, reporter);
                 setFiles(files.Where(f => !f.Selected).Concat(analyzed.Files).ToArray()); setTypes(analyzed.Types);
                 setStatus($"Разобрано файлов: {analyzed.Files.Count(f => f.Error is null)}; ошибок чтения: {analyzed.Files.Count(f => f.Error is not null)}; типов: {analyzed.Types.Count}. Компиляция не запускалась.");
                 setStep(1);
@@ -121,7 +121,7 @@ internal sealed class LegacyImportWizardWindow : Component
         async Task CreateTemplates()
         {
             if (_pickerOpen || _operationRunning) return;
-            var chosen = types.Where(t => t.Selected).ToArray();
+            SourceType[] chosen = types.Where(t => t.Selected).ToArray();
             if (chosen.Length == 0) { setStatus("Выберите хотя бы один тип."); return; }
             if (string.IsNullOrWhiteSpace(destination)) { setStatus("Сначала выберите локальную папку вывода."); return; }
             string outputDirectory;
@@ -141,22 +141,22 @@ internal sealed class LegacyImportWizardWindow : Component
             _operationRunning = true;
             _operation?.Cancel(); _operation?.Dispose(); _operation = new CancellationTokenSource();
             CancellationToken token = _operation.Token;
-            setBusy(true); setProgress(0); var written = new List<string>(); var failures = new List<string>();
+            setBusy(true); setProgress(0); List<string> written = new List<string>(); List<string> failures = new List<string>();
             try
             {
                 await Task.Run(async () =>
                 {
                     Directory.CreateDirectory(outputDirectory);
-                    var report = SourceAnalyzer.BuildReport(files.Where(f => f.Selected).ToArray(), chosen);
+                    string report = SourceAnalyzer.BuildReport(files.Where(f => f.Selected).ToArray(), chosen);
                     await ImportArtifactWriter.WriteNewFileAsync(ImportArtifactWriter.AvailablePath(outputDirectory, "analysis-8080-import.md"), report, token, written, failures);
-                    var model = SourceAnalyzer.BuildHardwareModel(chosen);
+                    object model = SourceAnalyzer.BuildHardwareModel(chosen);
                     string modelTarget = ImportArtifactWriter.AvailablePath(outputDirectory, "hardware-model-8080-agreed.cwtemplate.json");
                     setModelTargetPath(modelTarget);
                     await ImportArtifactWriter.WriteNewFileAsync(modelTarget,
                         JsonSerializer.Serialize(model, new JsonSerializerOptions { WriteIndented = true }), token, written, failures);
                     await ImportArtifactWriter.WriteNewFileAsync(ImportArtifactWriter.AvailablePath(outputDirectory, "interface-decisions-agreed.md"),
                         InterfaceDecisionDocument.Text, token, written, failures);
-                    foreach (var type in chosen)
+                    foreach (SourceType? type in chosen)
                     {
                         token.ThrowIfCancellationRequested();
                         string safeName = string.Concat(type.Name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
@@ -171,7 +171,7 @@ internal sealed class LegacyImportWizardWindow : Component
                             string temporary = Path.Combine(outputDirectory, "." + Guid.NewGuid().ToString("N") + ".tmp");
                             try
                             {
-                                await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                                await using (FileStream stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                                 {
                                     await stream.WriteAsync(bytes, token);
                                     await stream.FlushAsync(token);
@@ -204,7 +204,7 @@ internal sealed class LegacyImportWizardWindow : Component
         void Cancel() { _operation?.Cancel(); setStatus("Операция отменяется… исходники остаются без изменений."); }
         void ToggleFile(string target) => setFiles(files.Select(f => f.Path == target ? f with { Selected = !f.Selected } : f).ToArray());
         void ToggleType(string target) => setTypes(types.Select(t => t.File + "|" + t.Name == target ? t with { Selected = !t.Selected } : t).ToArray());
-        var filteredFiles = files.Where(f => f.Path.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+        SourceFile[] filteredFiles = files.Where(f => f.Path.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
         Element body = step == 0 ? LegacyWizardSourceStep.Render(path, setPath, files, filteredFiles, query, setQuery, busy, progress, status, ScanFolder, PickFiles, ToggleFile, Analyze) :
             step == 1 ? LegacyWizardTypesStep.Render(types, ToggleType, () => setStep(2), () => setStep(0)) :
             step == 2 ? LegacyWizardReadinessStep.Render(types.Where(t => t.Selected).ToArray(), () => setStep(1), () => setStep(3)) :

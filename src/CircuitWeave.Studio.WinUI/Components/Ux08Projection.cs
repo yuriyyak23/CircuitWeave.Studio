@@ -43,11 +43,11 @@ internal static class Ux08Projection
         StudioGraphSnapshot graph = workspace.Graph;
         // Ambiguous repeated IDs cannot establish an exact hierarchy or selectable node.
         // Projection mistakes must not make an otherwise accepted publication unloadable.
-        var names = graph.Nodes.Where(n => n is not null && !string.IsNullOrWhiteSpace(n.Id))
+        Dictionary<string, StudioGraphNode> names = graph.Nodes.Where(n => n is not null && !string.IsNullOrWhiteSpace(n.Id))
             .GroupBy(n => n.Id, StringComparer.Ordinal)
             .Where(g => g.Count() == 1)
             .ToDictionary(g => g.Key, g => g.Single(), StringComparer.Ordinal);
-        var parents = graph.Edges.Where(e => e is not null &&
+        Dictionary<string, string?> parents = graph.Edges.Where(e => e is not null &&
             e.Kind == StudioGraphEdgeKind.Instantiates &&
             !string.IsNullOrWhiteSpace(e.FromId) && !string.IsNullOrWhiteSpace(e.ToId) &&
             names.ContainsKey(e.FromId) && names.ContainsKey(e.ToId))
@@ -56,8 +56,8 @@ internal static class Ux08Projection
                 g => g.Select(e => e.FromId).Distinct(StringComparer.Ordinal).Count() == 1
                     ? g.First().FromId : null, StringComparer.Ordinal);
 
-        var blocks = new List<Ux08Block>();
-        foreach (var node in graph.Nodes)
+        List<Ux08Block> blocks = new List<Ux08Block>();
+        foreach (StudioGraphNode? node in graph.Nodes)
         {
             token.ThrowIfCancellationRequested();
             if (node is null || string.IsNullOrWhiteSpace(node.Id) || !names.ContainsKey(node.Id))
@@ -72,8 +72,8 @@ internal static class Ux08Projection
             }
         }
 
-        var rows = new List<Ux08RetireRow>();
-        var sources = new List<string> { "All source documents" };
+        List<Ux08RetireRow> rows = new List<Ux08RetireRow>();
+        List<string> sources = new List<string> { "All source documents" };
         int rejected = 0;
         bool capped = false;
         IReadOnlyList<StudioRetireTraceDocument> traces = workspace.RetireTraces ?? [];
@@ -81,7 +81,7 @@ internal static class Ux08Projection
         {
             token.ThrowIfCancellationRequested();
             if (i >= MaxTraces) { capped = true; break; }
-            var trace = traces[i];
+            StudioRetireTraceDocument? trace = traces[i];
             if (trace is null || trace.SchemaVersion != StudioCandidateRetireTraceReader.Schema ||
                 trace.SourceKind is not ("golden" or "rtl") ||
                 trace.Disposition != "candidateUnqualified" ||
@@ -98,7 +98,7 @@ internal static class Ux08Projection
             {
                 if ((index & 1023) == 0) token.ThrowIfCancellationRequested();
                 if (rows.Count == MaxRows) { capped = true; break; }
-                var ev = trace.Events[index];
+                StudioRetireEvent ev = trace.Events[index];
                 string key = workspace.Project.ProjectId + "|" + graph.SnapshotId + "|" +
                     revision.ToString(CultureInfo.InvariantCulture) + "|" + i + "|" +
                     index + "|" + ev.Sequence.ToString(CultureInfo.InvariantCulture);
@@ -119,7 +119,7 @@ internal static class Ux08Projection
     private static bool ValidEvents(IReadOnlyList<StudioRetireEvent> events, CancellationToken token)
     {
         long previous = -1;
-        foreach (var ev in events)
+        foreach (StudioRetireEvent? ev in events)
         {
             token.ThrowIfCancellationRequested();
             if (ev is null || ev.Sequence <= previous || ev.Sequence < 0 ||

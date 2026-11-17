@@ -19,7 +19,7 @@ internal static class WindowsPinnedToolAppContainer
             throw new PlatformNotSupportedException("Tool confinement requires Windows x64.");
         if (!string.Equals(Path.GetFileName(launch.ExecutablePath), fileName, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Expected the pinned executable.");
-        var temp = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
+        string temp = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
         SafeToolPaths.CheckComponentsNoLinks(temp, directory: true);
         SafeToolPaths.CheckComponentsNoLinks(launch.WorkingDirectory, directory: true);
         if (!SafeToolPaths.Equal(Path.GetDirectoryName(launch.WorkingDirectory)!, temp) ||
@@ -32,8 +32,8 @@ internal static class WindowsPinnedToolAppContainer
         journal.PlanDirectory("install", installPath, installPins, [""]);
         Directory.CreateDirectory(installPath);
         DirectoryInfo install = new(installPath);
-        var exe = Path.Combine(install.FullName, fileName);
-        var profile = "CircuitWeave.Tool." + journal.RunId;
+        string exe = Path.Combine(install.FullName, fileName);
+        string profile = "CircuitWeave.Tool." + journal.RunId;
         journal.PlanProfile(profile);
         IntPtr sid = IntPtr.Zero;
         DirectoryInfo? privateStage = null;
@@ -44,10 +44,10 @@ internal static class WindowsPinnedToolAppContainer
             await using (FileStream destination = new FileStream(exe, FileMode.CreateNew, FileAccess.Write,
                 FileShare.None, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan))
                 await source.CopyToAsync(destination, cancellationToken);
-            var hash = await SafeToolPaths.HashNativeExecutableAsync(exe, cancellationToken);
+            string hash = await SafeToolPaths.HashNativeExecutableAsync(exe, cancellationToken);
             if (!hash.Equals(launch.ExecutableSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("STALE: executable copy differs from its pin.");
-            var hr = WindowsSlangAppContainerRunner.Native.CreateAppContainerProfile(profile, profile,
+            int hr = WindowsSlangAppContainerRunner.Native.CreateAppContainerProfile(profile, profile,
                 "CircuitWeave temporary tool process", IntPtr.Zero, 0, out sid);
             if (hr != 0) Marshal.ThrowExceptionForHR(hr);
             SecurityIdentifier container = new SecurityIdentifier(sid);

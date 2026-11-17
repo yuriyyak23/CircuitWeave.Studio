@@ -16,7 +16,7 @@ public static class WaveCruxVcdImport
         if (!userApproved) throw new UnauthorizedAccessException("Explicit CSV import action is required.");
         ArgumentNullException.ThrowIfNull(pinned);
         ArgumentNullException.ThrowIfNull(anchorSignalIds);
-        var anchors = anchorSignalIds.ToArray();
+        string[] anchors = anchorSignalIds.ToArray();
         if (anchors.Length is < 1 or > 16 || anchors.Any(string.IsNullOrWhiteSpace) ||
             anchors.Distinct(StringComparer.Ordinal).Count() != anchors.Length)
             throw new InvalidDataException("Select 1–16 distinct exact VCD signal names.");
@@ -26,7 +26,7 @@ public static class WaveCruxVcdImport
         await PinnedVcdSummary.RequireCurrentAsync(pinned.Path, pinned.Sha256, token);
         List<ExternalWaveformTransition> samples = new List<ExternalWaveformTransition>();
         VcdIndexedReader reader = new VcdIndexedReader();
-        foreach (var signal in anchors)
+        foreach (string? signal in anchors)
         {
             VcdRangeCursor? cursor = null;
             do

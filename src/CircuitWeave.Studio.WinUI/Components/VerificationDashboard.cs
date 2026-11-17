@@ -2,6 +2,7 @@
 using CircuitWeave.Studio.Integration;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using Windows.ApplicationModel.DataTransfer;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.WinUI.Components;
@@ -30,7 +31,7 @@ internal sealed class VerificationDashboard : Component<VerificationDashboardPro
         const int reportPageSize = 20;
         int reportLastPage = Math.Max(0, (info.Reports.Count - 1) / reportPageSize);
         int currentReportPage = Math.Clamp(reportPage, 0, reportLastPage);
-        var rows = info.Problems.Where(p =>
+        Ux09Problem[] rows = info.Problems.Where(p =>
             (!problemsOnly || p.IsProblem) &&
             (kind == 0 || p.Category == categories[kind]) &&
             (string.IsNullOrEmpty(search) || (p.Severity + "\n" + p.Source + "\n" +
@@ -41,7 +42,7 @@ internal sealed class VerificationDashboard : Component<VerificationDashboardPro
         {
             try
             {
-                var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                DataPackage package = new Windows.ApplicationModel.DataTransfer.DataPackage();
                 package.SetText(value);
                 Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
                 setCopied?.Invoke(description + " copied · clipboard is not evidence.");

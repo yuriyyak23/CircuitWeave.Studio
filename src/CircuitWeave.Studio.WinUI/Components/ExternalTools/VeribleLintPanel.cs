@@ -4,6 +4,8 @@ using CircuitWeave.Studio.Schematic.External;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using static Microsoft.UI.Reactor.Factories;
+using CircuitWeave.Studio.RtlSource.External;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace CircuitWeave.Studio.WinUI.Components.ExternalTools;
 
@@ -347,7 +349,7 @@ internal sealed class VeribleLintPanel : Component<VeribleLintPanelProps>
         // native text or infer source links and cannot raise verification trust.
         const int findingPageSize = 64;
         const int findingPreviewBudget = 4096;
-        var matchedFindings = (result?.Findings ?? []).Take(findingPreviewBudget)
+        (HdlExternalDiagnostic finding, int index)[] matchedFindings = (result?.Findings ?? []).Take(findingPreviewBudget)
             .Select((finding, index) => (finding, index))
             .Where(row => findingSearch.Length == 0 ||
                 (row.finding.DiagnosticId + "\n" + row.finding.Severity + "\n" +
@@ -361,7 +363,7 @@ internal sealed class VeribleLintPanel : Component<VeribleLintPanelProps>
         {
             try
             {
-                var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                DataPackage data = new Windows.ApplicationModel.DataTransfer.DataPackage();
                 data.SetText(exact);
                 Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
                 setMessage("Exact Verible diagnostic text copied · UNQUALIFIED / not proof.");

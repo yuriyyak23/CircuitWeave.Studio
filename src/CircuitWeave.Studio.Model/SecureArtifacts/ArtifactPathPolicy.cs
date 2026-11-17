@@ -22,7 +22,7 @@ internal static class ArtifactPathPolicy
             throw new ArgumentException("An existing fully-qualified non-device workspace is required.",
                 nameof(projectDirectory));
 
-        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(projectDirectory));
+        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(projectDirectory));
         for (DirectoryInfo? ancestor = new(root); ancestor is not null; ancestor = ancestor.Parent)
         {
             if ((ancestor.Attributes & FileAttributes.ReparsePoint) != 0)
@@ -39,8 +39,8 @@ internal static class ArtifactPathPolicy
 
         // Treat both separator forms as separators, including on Unix. A literal
         // backslash filename is deliberately not addressable via this contract.
-        var segments = relativePath.Split(['/', '\\'], StringSplitOptions.None);
-        foreach (var segment in segments)
+        string[] segments = relativePath.Split(['/', '\\'], StringSplitOptions.None);
+        foreach (string segment in segments)
         {
             if (segment is "" or "." or ".." || segment.Length > 255 ||
                 segment.EndsWith(' ') || segment.EndsWith('.') ||
@@ -58,7 +58,7 @@ internal static class ArtifactPathPolicy
             }
 
             // Windows device aliases also apply to names with extensions.
-            var baseName = segment.Split('.')[0].ToUpperInvariant();
+            string baseName = segment.Split('.')[0].ToUpperInvariant();
             if (baseName is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" ||
                 (baseName.Length == 4 &&
                  (baseName.StartsWith("COM", StringComparison.Ordinal) ||
@@ -86,7 +86,7 @@ internal static class ArtifactPathPolicy
             // Normalization-insensitive filesystems may alias decomposed NFC/NFD
             // spellings even when their raw codepoints differ. Normalization is
             // for duplicate detection only: never rewrite the path that is opened.
-            var normalized = string.Join('/',
+            string normalized = string.Join('/',
                 ParseRelativePath(artifact.RelativePath).Select(s => s.Normalize(NormalizationForm.FormC)));
             if (!paths.Add(normalized))
                 throw new InvalidDataException("Artifact paths collide after normalization.");

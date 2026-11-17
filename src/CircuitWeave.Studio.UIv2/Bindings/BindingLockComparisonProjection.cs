@@ -76,8 +76,8 @@ public static class BindingLockComparisonProjection
                 StringComparison.OrdinalIgnoreCase))
             return Block("S02_COMPARE_BYTES: typed lock report is not bound to accepted SHA-256 bytes.");
 
-        var left = reportA.LockDocument;
-        var right = reportB.LockDocument;
+        BindingsLockDocument? left = reportA.LockDocument;
+        BindingsLockDocument? right = reportB.LockDocument;
         if (left is null || right is null ||
             reportA.ManifestDigest is null || reportB.ManifestDigest is null ||
             !string.Equals(left.ManifestDigest, reportA.ManifestDigest, StringComparison.Ordinal) ||
@@ -91,7 +91,7 @@ public static class BindingLockComparisonProjection
         if (left.Bindings.Count > MaxDiffRows || right.Bindings.Count > MaxDiffRows)
             return Block("S02_COMPARE_BUDGET: lock exceeds bounded comparison budget.");
 
-        var scopes = new List<string>();
+        List<string> scopes = new List<string>();
         if (!string.Equals(left.ManifestDigest, right.ManifestDigest, StringComparison.Ordinal))
             scopes.Add("Manifest canonical digest differs; authoring scope changed.");
         if (!string.Equals(left.ToolchainDigest, right.ToolchainDigest, StringComparison.Ordinal))
@@ -101,19 +101,19 @@ public static class BindingLockComparisonProjection
         if (!string.Equals(left.SourceClosureDigest, right.SourceClosureDigest, StringComparison.Ordinal))
             scopes.Add("Source closure digest differs; exact source mapping is unestablished.");
 
-        var changes = new List<BindingLockDifference>();
-        var allIds = left.Bindings.Keys.Concat(right.Bindings.Keys)
+        List<BindingLockDifference> changes = new List<BindingLockDifference>();
+        IOrderedEnumerable<string> allIds = left.Bindings.Keys.Concat(right.Bindings.Keys)
             .Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal);
         foreach (string id in allIds)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!left.Bindings.TryGetValue(id, out var before))
+            if (!left.Bindings.TryGetValue(id, out BindingLockDetails? before))
                 changes.Add(new(id, BindingLockChange.Added, "Lock B only", null, right.Bindings[id]));
-            else if (!right.Bindings.TryGetValue(id, out var after))
+            else if (!right.Bindings.TryGetValue(id, out BindingLockDetails? after))
                 changes.Add(new(id, BindingLockChange.Removed, "Lock A only", before, null));
             else
             {
-                var fields = new List<string>(4);
+                List<string> fields = new List<string>(4);
                 if (!string.Equals(before.SourceSymbolDigest, after.SourceSymbolDigest, StringComparison.Ordinal))
                     fields.Add("Source pin");
                 if (!string.Equals(before.SemanticContractDigest, after.SemanticContractDigest, StringComparison.Ordinal))

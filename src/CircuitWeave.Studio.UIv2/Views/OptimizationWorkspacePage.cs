@@ -35,15 +35,15 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
 {
     public override Element Render()
     {
-        var (prepared, setPrepared) = UseState<OptimizationPrepared?>(null);
-        var (stored, setState) = UseState(new OptimizationUiState(OptimizationDocumentTabs.Empty));
-        var (searched, setSearched) = UseState<OptimizationSearchBatch?>(null);
+        (OptimizationPrepared? prepared, Action<OptimizationPrepared?>? setPrepared) = UseState<OptimizationPrepared?>(null);
+        (OptimizationUiState? stored, Action<OptimizationUiState>? setState) = UseState(new OptimizationUiState(OptimizationDocumentTabs.Empty));
+        (OptimizationSearchBatch? searched, Action<OptimizationSearchBatch?>? setSearched) = UseState<OptimizationSearchBatch?>(null);
 
         StudioWorkspaceSession? session = Props.Session;
         long revision = Props.Revision;
         UseEffect(() =>
         {
-            var cancellation = new CancellationTokenSource();
+            CancellationTokenSource cancellation = new CancellationTokenSource();
             setPrepared(null);
             setSearched(null);
             setState(new OptimizationUiState(OptimizationDocumentTabs.Empty));
@@ -54,7 +54,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                     OptimizationPrepared result;
                     try
                     {
-                        var captures = OptimizationPreviewProjector.Capture(
+                        IReadOnlyList<OptimizationPreviewDocument> captures = OptimizationPreviewProjector.Capture(
                             session.Project.ProjectId, revision,
                             session.Artifacts.Where(a => a.Artifact.Kind == StudioArtifactKind.Mlir)
                                 .Select(a => new OptimizationArtifactCapture(
@@ -80,7 +80,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                             Props.Revision == revision && !Props.Stale)
                         {
                             setPrepared(result);
-                            var first = result.Documents.FirstOrDefault(d => d.HasText) ??
+                            OptimizationPreviewDocument? first = result.Documents.FirstOrDefault(d => d.HasText) ??
                                 result.Documents.FirstOrDefault();
                             setState(new OptimizationUiState(first is null
                                 ? OptimizationDocumentTabs.Empty
@@ -108,7 +108,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
 
         UseEffect(() =>
         {
-            var cancellation = new CancellationTokenSource();
+            CancellationTokenSource cancellation = new CancellationTokenSource();
             setSearched(null);
             if (stored.AllCaptures && stored.Query.Length > 0 && documents.Count > 0)
             {
@@ -136,7 +136,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
 
         void Select(OptimizationViewerKey key, int line = 1)
         {
-            var tabs = stored.Tabs.Select(key, documents);
+            OptimizationDocumentTabs tabs = stored.Tabs.Select(key, documents);
             if (tabs.Active != key) return;
             setState(stored with
             {
@@ -171,7 +171,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
             }
             try
             {
-                var package = new DataPackage();
+                DataPackage package = new DataPackage();
                 package.SetText(text);
                 Clipboard.SetContent(package);
                 setState(stored with { Notice = "Copied displayed decoded lines with exact artifact SHA and Unqualified status." });
@@ -217,7 +217,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         IReadOnlyList<OptimizationTextHit> localHits = current is not null && !stored.AllCaptures
             ? OptimizationPreviewProjector.Search(current, stored.Query) :
                 Array.Empty<OptimizationTextHit>();
-        var tabKeys = stored.Tabs.Open.Count == 0 && current is not null
+        OptimizationViewerKey[] tabKeys = stored.Tabs.Open.Count == 0 && current is not null
             ? new[] { current.Key }
             : stored.Tabs.Open.Where(k => documents.Any(d => d.Key == k)).ToArray();
         OptimizationTextComparison? diff = stored.Mode == "Compare" &&

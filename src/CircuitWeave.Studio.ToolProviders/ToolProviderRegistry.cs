@@ -101,7 +101,7 @@ public sealed class ApprovedToolAction
         if (!Regex.IsMatch(id ?? "", @"\A[A-Za-z][A-Za-z0-9._-]{0,63}\z", RegexOptions.CultureInvariant) ||
             !Regex.IsMatch(permission ?? "", @"\A[A-Za-z][A-Za-z0-9._-]{0,63}\z", RegexOptions.CultureInvariant))
             throw new ArgumentException("Action and permission IDs must be explicit identifiers");
-        var argv = (exactArguments ?? throw new ArgumentNullException(nameof(exactArguments))).ToArray();
+        string[] argv = (exactArguments ?? throw new ArgumentNullException(nameof(exactArguments))).ToArray();
         if (argv.Length > 64 || argv.Any(a => a is null || a.Length > 4096 || a.Any(char.IsControl)))
             throw new ArgumentException("Invalid literal argv", nameof(exactArguments));
         if (argumentPolicy == ApprovedToolArgumentPolicy.GtkWavePreviewToken &&
@@ -201,7 +201,7 @@ internal static class SafeToolPaths
     {
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
             throw new ArgumentException("Absolute path required");
-        var canonical = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        string canonical = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         if (!string.Equals(Path.TrimEndingDirectorySeparator(path), canonical, Comparison))
             throw new ArgumentException("Non-canonical path not allowed");
         if (OperatingSystem.IsWindows() && (canonical.StartsWith(@"\\", StringComparison.Ordinal) ||
@@ -216,17 +216,17 @@ internal static class SafeToolPaths
 
     internal static bool IsWithin(string root, string path)
     {
-        var relative = Path.GetRelativePath(root, path);
+        string relative = Path.GetRelativePath(root, path);
         return !Path.IsPathRooted(relative) && relative != ".." &&
                !relative.StartsWith(".." + Path.DirectorySeparatorChar, Comparison);
     }
 
     internal static void CheckComponentsNoLinks(string path, bool directory)
     {
-        var full = RequireCanonicalAbsolute(path);
-        var root = Path.GetPathRoot(full) ?? throw new IOException("Missing volume root");
-        var current = root;
-        foreach (var component in full[root.Length..].Split(Path.DirectorySeparatorChar,
+        string full = RequireCanonicalAbsolute(path);
+        string root = Path.GetPathRoot(full) ?? throw new IOException("Missing volume root");
+        string current = root;
+        foreach (string component in full[root.Length..].Split(Path.DirectorySeparatorChar,
                      StringSplitOptions.RemoveEmptyEntries))
         {
             current = Path.Combine(current, component);
@@ -241,8 +241,8 @@ internal static class SafeToolPaths
 
     internal static bool IsForbiddenExecutable(string path)
     {
-        var filename = Path.GetFileName(path);
-        var extension = Path.GetExtension(filename);
+        string filename = Path.GetFileName(path);
+        string extension = Path.GetExtension(filename);
         return new[] { ".bat", ".cmd", ".ps1", ".psm1", ".sh", ".bash", ".zsh", ".fish",
             ".js", ".mjs", ".cjs", ".py", ".pl", ".rb", ".vbs", ".wsf", ".com", ".dll" }
             .Contains(extension, StringComparer.OrdinalIgnoreCase) ||
@@ -258,7 +258,7 @@ internal static class SafeToolPaths
             bufferSize: 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
         if (stream.Length is < 4 or > 256L * 1024 * 1024)
             throw new IOException("Executable size outside policy");
-        var magic = new byte[4];
+        byte[] magic = new byte[4];
         await stream.ReadExactlyAsync(magic, cancellationToken);
         if (OperatingSystem.IsWindows())
         {

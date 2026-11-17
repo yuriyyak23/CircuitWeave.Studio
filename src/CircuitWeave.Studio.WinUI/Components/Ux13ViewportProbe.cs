@@ -27,7 +27,7 @@ internal static class Ux13ViewportProbe
         {
             cancellationToken.ThrowIfCancellationRequested();
             long start = Stopwatch.GetTimestamp();
-            var pending = new TaskCompletionSource<double>(
+            TaskCompletionSource<double> pending = new TaskCompletionSource<double>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             if (ReactorApp.UIDispatcher?.TryEnqueue(() =>
                     pending.TrySetResult(Stopwatch.GetElapsedTime(start).TotalMilliseconds)) != true)
@@ -52,7 +52,7 @@ internal static class Ux13ViewportProbe
         try
         {
         if (repeater?.TryGetElement(index) is not UIElement root) return false;
-        var queue = new Queue<DependencyObject>();
+            Queue<DependencyObject> queue = new Queue<DependencyObject>();
         queue.Enqueue(root);
         int inspected = 0;
         while (queue.Count != 0 && inspected++ < 64)
@@ -85,7 +85,7 @@ internal static class Ux13ViewportProbe
         const int maximumVisits = 20_000; // bounded inspection; excess reported, not hidden
         int visited = 0;
         int realizedDirectChildren = VisualTreeHelper.GetChildrenCount(repeater);
-        var pending = new Stack<DependencyObject>();
+            Stack<DependencyObject> pending = new Stack<DependencyObject>();
         pending.Push(repeater);
         while (pending.Count != 0 && visited < maximumVisits)
         {

@@ -52,30 +52,30 @@ public sealed class VeribleImportedDiagnostics : IExternalHdlDiagnosticSource
             throw new InvalidDataException("Unapproved Verible ruleset digest.");
         await _workspace.RequireCurrentAsync(_probe, cancellationToken);
         List<HdlExternalDiagnostic> results = new List<HdlExternalDiagnostic>();
-        foreach (var line in _report.DiagnosticText.Split('\n'))
+        foreach (string line in _report.DiagnosticText.Split('\n'))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (line.Length == 0) continue;
             Match match = Finding.Match(line.TrimEnd('\r'));
             if (!match.Success || results.Count >= 500 ||
-                !int.TryParse(match.Groups["line"].Value, out var row) ||
-                !int.TryParse(match.Groups["col"].Value, out var col))
+                !int.TryParse(match.Groups["line"].Value, out int row) ||
+                !int.TryParse(match.Groups["col"].Value, out int col))
                 throw new InvalidDataException("Malformed or too many Verible diagnostic lines.");
             HdlPinnedFile file = _workspace.FromPath(match.Groups["path"].Value);
-            var lines = file.Utf8Text.Split('\n');
+            string[] lines = file.Utf8Text.Split('\n');
             if (row < 1 || row > lines.Length || col < 1)
                 throw new InvalidDataException("Verible position outside pinned source.");
-            var text = lines[row - 1].TrimEnd('\r');
-            var column = Utf16Column(text, col);
+            string text = lines[row - 1].TrimEnd('\r');
+            int column = Utf16Column(text, col);
             if (match.Groups["end"].Success)
             {
-                var end = int.Parse(match.Groups["end"].Value, System.Globalization.CultureInfo.InvariantCulture);
+                int end = int.Parse(match.Groups["end"].Value, System.Globalization.CultureInfo.InvariantCulture);
                 if (end < col)
                     throw new InvalidDataException("Reversed Verible range.");
                 _ = Utf16Column(text, end);
             }
             HdlExternalLocation position = _workspace.Map(file.FileUri, row - 1, column);
-            var message = match.Groups["message"].Value;
+            string message = match.Groups["message"].Value;
             Match rule = Rule.Match(message);
             results.Add(new HdlExternalDiagnostic(rule.Success ? rule.Groups[1].Value : "syntax",
                 message.Contains("syntax error", StringComparison.OrdinalIgnoreCase) ?
@@ -89,7 +89,7 @@ public sealed class VeribleImportedDiagnostics : IExternalHdlDiagnosticSource
 
     private static int Utf16Column(string text, int column)
     {
-        var offset = 0;
+        int offset = 0;
         foreach (Rune rune in text.EnumerateRunes())
         {
             if (--column == 0) return offset;

@@ -37,7 +37,7 @@ public sealed class WindowsVvpVersionAppContainerRunner(string executablePath, V
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), [""]);
         Directory.CreateDirectory(stagePath);
 
-        var profileName = "CircuitWeave.Vvp." + journal.RunId;
+        string profileName = "CircuitWeave.Vvp." + journal.RunId;
         journal.PlanProfile(profileName);
         IntPtr sid = IntPtr.Zero;
         try
@@ -62,7 +62,7 @@ public sealed class WindowsVvpVersionAppContainerRunner(string executablePath, V
                     throw new InvalidDataException("STALE: vvp runtime copy differs from its profile pin.");
             }
 
-            var hr = WindowsSlangAppContainerRunner.Native.CreateAppContainerProfile(profileName,
+            int hr = WindowsSlangAppContainerRunner.Native.CreateAppContainerProfile(profileName,
                 profileName, "CircuitWeave temporary vvp version query", IntPtr.Zero, 0, out sid);
             if (hr != 0) Marshal.ThrowExceptionForHR(hr);
             SecurityIdentifier container = new(sid);

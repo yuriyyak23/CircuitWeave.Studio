@@ -10,6 +10,7 @@ using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
 using static Microsoft.UI.Reactor.Factories;
+using CircuitWeave.Studio.Contracts;
 
 namespace CircuitWeave.Studio.UIv2.Application;
 
@@ -28,20 +29,20 @@ internal sealed class StudioRoot : Component
 
     public override Element Render()
     {
-        var (workspace, setWorkspace) = UseState<StudioWorkspaceSession?>(null);
-        var (bindings, setBindings) = UseState<BindingMatrixSnapshot?>(null);
-        var (selectedBinding, setSelectedBinding) = UseState<BindingRowSelection?>(null);
-        var (docs, setDocs) = UseState(DocumentWorkspace.Initial);
-        var (selectedNode, setSelectedNode) = UseState<string?>(null);
-        var (selectedSource, setSelectedSource) = UseState<SourceWorkspaceSelection?>(null);
-        var (pinnedSource, pinSource) = UseState<SourceComparisonPin?>(null);
-        var (showExplorer, setExplorer) = UseState(true);
-        var (showInspector, setInspector) = UseState(false);
-        var (showOutput, setOutput) = UseState(false);
-        var (busy, setBusy) = UseState(false);
-        var (stale, setStale) = UseState(false);
-        var (message, setMessage) = UseState(StartupOptions.Error ?? "Choose a publication to begin.");
-        var (path, setPath) = UseState<string?>(null);
+        (StudioWorkspaceSession? workspace, Action<StudioWorkspaceSession?>? setWorkspace) = UseState<StudioWorkspaceSession?>(null);
+        (BindingMatrixSnapshot? bindings, Action<BindingMatrixSnapshot?>? setBindings) = UseState<BindingMatrixSnapshot?>(null);
+        (BindingRowSelection? selectedBinding, Action<BindingRowSelection?>? setSelectedBinding) = UseState<BindingRowSelection?>(null);
+        (DocumentWorkspace? docs, Action<DocumentWorkspace>? setDocs) = UseState(DocumentWorkspace.Initial);
+        (string? selectedNode, Action<string?>? setSelectedNode) = UseState<string?>(null);
+        (SourceWorkspaceSelection? selectedSource, Action<SourceWorkspaceSelection?>? setSelectedSource) = UseState<SourceWorkspaceSelection?>(null);
+        (SourceComparisonPin? pinnedSource, Action<SourceComparisonPin?>? pinSource) = UseState<SourceComparisonPin?>(null);
+        (bool showExplorer, Action<bool>? setExplorer) = UseState(true);
+        (bool showInspector, Action<bool>? setInspector) = UseState(false);
+        (bool showOutput, Action<bool>? setOutput) = UseState(false);
+        (bool busy, Action<bool>? setBusy) = UseState(false);
+        (bool stale, Action<bool>? setStale) = UseState(false);
+        (string? message, Action<string>? setMessage) = UseState(StartupOptions.Error ?? "Choose a publication to begin.");
+        (string? path, Action<string?>? setPath) = UseState<string?>(null);
 
         void Open(WorkbenchView view) => setDocs(docs.Open(view));
         void SelectNode(string id)
@@ -83,7 +84,7 @@ internal sealed class StudioRoot : Component
             setMessage("Inspecting publication and validating artifact bytes…");
             try
             {
-                var response = await _gateway.OpenAsync(candidate, ticket.token);
+                StudioLoadResult<StudioWorkspaceSession> response = await _gateway.OpenAsync(candidate, ticket.token);
                 if (!_loadGate.IsCurrent(ticket.epoch, ticket.token)) return;
                 if (!response.Success || response.Value is null)
                 {

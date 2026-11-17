@@ -68,7 +68,7 @@ internal sealed class CodeDocumentModel
         // Do not split CRLF; it is one decoded separator.
         if (cap > 0 && cap < decoded.Length && decoded[cap - 1] == '\r' && decoded[cap] == '\n') cap--;
 
-        var lines = new List<CodeLine>(Math.Min(LineLimit, 256));
+        List<CodeLine> lines = new List<CodeLine>(Math.Min(LineLimit, 256));
         int crlf = 0, lf = 0, cr = 0, cursor = 0;
         while (cursor <= cap && lines.Count < LineLimit)
         {
@@ -122,7 +122,7 @@ internal sealed class CodeDocumentModel
     public string CopyDisplayedLines(int first, int last)
     {
         if (first < 1 || last < first || last > _lines.Length) return "";
-        var selected = _lines.Skip(first - 1).Take(last - first + 1).ToArray();
+        CodeLine[] selected = _lines.Skip(first - 1).Take(last - first + 1).ToArray();
         if (selected.Length > 1 && selected.Any(line => line.IsPartial)) return "";
         return string.Concat(selected.Select(line =>
             line.Visible + (line.IsPartial ? "" : line.Eol)));
@@ -133,7 +133,7 @@ internal sealed class CodeDocumentModel
     {
         if (position.Line < 1 || position.Line > _lines.Length || position.Column < 1)
             return false;
-        var line = _lines[position.Line - 1];
+        CodeLine line = _lines[position.Line - 1];
         // The end-of-line insertion point is visible only for a complete line.
         return position.Column <= line.Visible.Length ||
             (!line.IsPartial && position.Column == line.Visible.Length + 1);
@@ -150,8 +150,8 @@ internal sealed class CodeDocumentModel
     {
         if (string.IsNullOrEmpty(query) || query.Length > SearchQueryLimit)
             return Array.Empty<CodeSearchHit>();
-        var hits = new List<CodeSearchHit>();
-        foreach (var line in _lines)
+        List<CodeSearchHit> hits = new List<CodeSearchHit>();
+        foreach (CodeLine line in _lines)
         {
             int from = 0;
             while (from < line.Visible.Length && hits.Count < SearchLimit)
@@ -171,8 +171,8 @@ internal sealed class CodeDocumentModel
     /// <summary>Lexical labels only: neither semantic definitions nor source-map relations.</summary>
     public IReadOnlyList<CodeHeading> LexicalHeadings(string language)
     {
-        var result = new List<CodeHeading>();
-        foreach (var line in _lines)
+        List<CodeHeading> result = new List<CodeHeading>();
+        foreach (CodeLine line in _lines)
         {
             string trimmed = line.Visible.TrimStart();
             string? kind = null;
@@ -234,10 +234,10 @@ internal static class CodeViewerCatalog
     /// <summary>Captures immutable references only; no path reads or digest recomputation.</summary>
     public static IReadOnlyList<CodeArtifact> From(StudioWorkspaceSession session)
     {
-        var files = new List<CodeArtifact>();
+        List<CodeArtifact> files = new List<CodeArtifact>();
         if (session.RtlPreviews is { Count: > 0 })
         {
-            foreach (var rtl in session.RtlPreviews.Take(ArtifactLimit))
+            foreach (StudioRtlPreview? rtl in session.RtlPreviews.Take(ArtifactLimit))
                 files.Add(new CodeArtifact("rtl:" + rtl.ArtifactId + ":" + rtl.Sha256,
                     "SystemVerilog", "RTL · " + rtl.ArtifactId, rtl.AbsolutePath,
                     DisplaySha256(rtl.Sha256), rtl.Size,
@@ -246,9 +246,9 @@ internal static class CodeViewerCatalog
         }
         else if (session.RtlArtifactPath is { } path)
         {
-            var inspected = session.Artifacts.Where(a =>
+            StudioArtifactInspection[] inspected = session.Artifacts.Where(a =>
                 string.Equals(a.AbsolutePath, path, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-            var exact = inspected.Length == 1 ? inspected[0] : null;
+            StudioArtifactInspection? exact = inspected.Length == 1 ? inspected[0] : null;
             files.Add(new CodeArtifact("rtl:legacy:" + path,
                 "SystemVerilog", "RTL · current candidate", path,
                 DisplaySha256(exact?.ActualSha256), exact?.ActualSize,
@@ -256,7 +256,7 @@ internal static class CodeViewerCatalog
                 session.RtlText, session.RtlText is null ? "Published RTL text unavailable" : null,
                 "Accepted workspace RTL projection; SHA only if uniquely inspected"));
         }
-        foreach (var mlir in session.MlirPreviews ?? Array.Empty<StudioMlirPreview>())
+        foreach (StudioMlirPreview mlir in session.MlirPreviews ?? Array.Empty<StudioMlirPreview>())
         {
             if (files.Count >= ArtifactLimit) break;
             files.Add(new CodeArtifact("mlir:" + mlir.ArtifactId + ":" + mlir.Sha256,
@@ -267,14 +267,14 @@ internal static class CodeViewerCatalog
                 "Published MLIR inspection"));
         }
         if (session.CapturedSourceTexts is { } captured)
-            foreach (var pair in captured.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
+            foreach (KeyValuePair<string, string> pair in captured.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
             {
                 if (files.Count >= ArtifactLimit) break;
-                var matches = (session.SourceInventory?.CapturedSourceFiles ??
+                StudioCapturedSourceFile[] matches = (session.SourceInventory?.CapturedSourceFiles ??
                     Array.Empty<StudioCapturedSourceFile>())
                     .Where(f => string.Equals(f.Path, pair.Key, StringComparison.OrdinalIgnoreCase))
                     .Take(2).ToArray();
-                var source = matches.Length == 1 ? matches[0] : null;
+                StudioCapturedSourceFile? source = matches.Length == 1 ? matches[0] : null;
                 files.Add(new CodeArtifact("cs:" + pair.Key + ":" + source?.Sha256,
                     "C#", "C# · " + System.IO.Path.GetFileName(pair.Key),
                     pair.Key, DisplaySha256(source?.Sha256), source?.Length, false,
@@ -287,7 +287,7 @@ internal static class CodeViewerCatalog
     public static IReadOnlyList<CodePublishedPosition> Positions(
         StudioWorkspaceSession session, CodeArtifact artifact, bool stale = false)
     {
-        var capturedTexts = session.CapturedSourceTexts;
+        IReadOnlyDictionary<string, string>? capturedTexts = session.CapturedSourceTexts;
         if (stale || artifact.Language != "C#" || session.SourceInventory is null ||
             capturedTexts is null || !capturedTexts.ContainsKey(artifact.Path) ||
             capturedTexts.Keys.Where(key =>
@@ -297,7 +297,7 @@ internal static class CodeViewerCatalog
             return Array.Empty<CodePublishedPosition>();
         // A producer declaration cannot target a file that is absent or ambiguous
         // in this capture inventory, or whose declared digest differs.
-        var matching = (session.SourceInventory.CapturedSourceFiles ??
+        StudioCapturedSourceFile[] matching = (session.SourceInventory.CapturedSourceFiles ??
             Array.Empty<StudioCapturedSourceFile>())
             .Where(f => string.Equals(f.Path, artifact.Path, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(f.Sha256, artifact.Sha256, StringComparison.OrdinalIgnoreCase))

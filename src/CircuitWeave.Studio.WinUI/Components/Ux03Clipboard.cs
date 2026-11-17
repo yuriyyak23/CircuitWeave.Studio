@@ -8,7 +8,7 @@ internal static class Ux03Clipboard
     internal static void Copy(string? value)
     {
         if (value is null) return;
-        var package = new DataPackage();
+        DataPackage package = new DataPackage();
         package.SetText(value);
         Clipboard.SetContent(package);
     }

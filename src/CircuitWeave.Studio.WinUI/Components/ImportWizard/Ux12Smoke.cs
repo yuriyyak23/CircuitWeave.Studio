@@ -20,9 +20,9 @@ internal static class Ux12Smoke
         try
         {
             Directory.CreateDirectory(directory);
-            var first = new SourceType("Cpu", "Класс", "Example", Path.Combine(directory, "Cpu.cs"),
+            SourceType first = new SourceType("Cpu", "Класс", "Example", Path.Combine(directory, "Cpu.cs"),
                 "class Cpu { int A; }", ["поле int A"], ["int"], ["Manual review required"], true);
-            var second = first with { File = Path.Combine(directory, "Cpu2.cs") };
+            SourceType second = first with { File = Path.Combine(directory, "Cpu2.cs") };
             string collision = Path.Combine(directory, "Cpu.cwtemplate.json");
             File.WriteAllText(collision, "ORIGINAL NEVER OVERWRITE");
             SourceType[] types = [first, second];
@@ -46,9 +46,9 @@ internal static class Ux12Smoke
                     "source origin retained in JSON");
                 Assert(!root.TryGetProperty("verified", out _), "no fabricated Verified evidence");
             }
-            var file = new SourceFile(first.File, true);
-            var written = new List<string>();
-            var failures = new List<string>();
+            SourceFile file = new SourceFile(first.File, true);
+            List<string> written = new List<string>();
+            List<string> failures = new List<string>();
             string target = plan.First(p => p.SourceKey is not null).Path;
             string payload = ImportWizardWorkflow.ContentFor(plan.First(p => p.SourceKey is not null),
                 [file], types);
@@ -61,7 +61,7 @@ internal static class Ux12Smoke
             Assert(written.Count == 1 && failures.Count == 1, "same target skipped, not overwritten");
             Assert(File.ReadAllText(target) == payload, "collision leaves first successful output unchanged");
             Assert(File.ReadAllText(collision) == "ORIGINAL NEVER OVERWRITE", "preexisting file unchanged");
-            using var cancelled = new CancellationTokenSource();
+            using CancellationTokenSource cancelled = new CancellationTokenSource();
             cancelled.Cancel();
             string cancelledTarget = Path.Combine(directory, "cancelled.cwtemplate.json");
             try
@@ -77,7 +77,7 @@ internal static class Ux12Smoke
             // UX12 post-merge: source paths are not sufficient freshness evidence.
             string sourcePath = Path.Combine(directory, "freshness-check.cs");
             File.WriteAllText(sourcePath, "namespace Demo; class C { int A; }");
-            var analyzed = SourceAnalyzer.AnalyzeAsync([sourcePath], CancellationToken.None)
+            (IReadOnlyList<SourceFile> Files, IReadOnlyList<SourceType> Types) analyzed = SourceAnalyzer.AnalyzeAsync([sourcePath], CancellationToken.None)
                 .GetAwaiter().GetResult();
             Assert(analyzed.Files.Count == 1 && analyzed.Files[0].TextSha256 is not null,
                 "Roslyn intake fingerprints the exact decoded text it analyzed");
@@ -103,7 +103,7 @@ internal static class Ux12Smoke
                 [new SourceFile(sourcePath, false)], CancellationToken.None)
                 .GetAwaiter().GetResult() is not null,
                 "empty source selection cannot pass integrity gate");
-            using (var cancelledValidation = new CancellationTokenSource())
+            using (CancellationTokenSource cancelledValidation = new CancellationTokenSource())
             {
                 cancelledValidation.Cancel();
                 try
@@ -115,7 +115,7 @@ internal static class Ux12Smoke
                 catch (OperationCanceledException) { }
                 Assert(true, "source revalidation observes cancellation");
             }
-            var mergedFiles = ImportWizardWorkflow.MergeScannedFiles(
+            IReadOnlyList<SourceFile> mergedFiles = ImportWizardWorkflow.MergeScannedFiles(
                 [new SourceFile(sourcePath, false), new SourceFile("manual.cs", true)],
                 [sourcePath, "new.cs", "new.cs"]);
             Assert(mergedFiles.Count == 3, "rescan merges duplicate paths and manual file picks");

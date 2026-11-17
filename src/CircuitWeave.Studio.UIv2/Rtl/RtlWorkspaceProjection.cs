@@ -22,18 +22,18 @@ public static class RtlWorkspaceProjection
         StudioWorkspaceSession? session, long acceptedRevision)
     {
         if (session is null || acceptedRevision < 1) return [];
-        var inspected = session.Artifacts
+        StudioArtifactInspection[] inspected = session.Artifacts
             .Where(x => x.Artifact.Kind == StudioArtifactKind.SystemVerilog)
             .Take(MaxDocuments + 1).ToArray();
         if (inspected.Length > MaxDocuments)
             return []; // Do not choose an arbitrary prefix when the inventory is over budget.
 
-        var result = new List<RtlArtifactDocument>(inspected.Length);
-        foreach (var item in inspected)
+        List<RtlArtifactDocument> result = new List<RtlArtifactDocument>(inspected.Length);
+        foreach (StudioArtifactInspection? item in inspected)
         {
             string id = item.Artifact.Id;
             string digest = item.ActualSha256 ?? "";
-            var identity = new RtlDocumentIdentity(
+            RtlDocumentIdentity identity = new RtlDocumentIdentity(
                 session.Project.ProjectId, acceptedRevision, id, digest);
 
             string? failure = null;
@@ -47,7 +47,7 @@ public static class RtlWorkspaceProjection
             else if (item.ActualSize <= 0 || item.Artifact.ByteLength != item.ActualSize)
                 failure = "Empty, missing, or mismatched declared artifact size.";
 
-            var previews = session.RtlPreviews?
+            StudioRtlPreview[] previews = session.RtlPreviews?
                 .Where(x => string.Equals(x.ArtifactId, id, StringComparison.Ordinal))
                 .Take(2).ToArray() ?? [];
             if (failure is null && previews.Length != 1)
@@ -114,7 +114,7 @@ public sealed class RtlTextProjection
             char.IsLowSurrogate(text[cap])) cap--;
         if (cap < text.Length && cap > 0 && text[cap - 1] == '\r' && text[cap] == '\n') cap--;
 
-        var lines = new List<RtlDisplayLine>();
+        List<RtlDisplayLine> lines = new List<RtlDisplayLine>();
         int cursor = 0;
         bool partial = cap < text.Length;
         while (cursor < cap && lines.Count < MaxLines)
@@ -151,8 +151,8 @@ public sealed class RtlTextProjection
     {
         if (string.IsNullOrEmpty(query) || query.Length > 128 ||
             query.Contains('\n') || query.Contains('\r')) return [];
-        var results = new List<RtlTextHit>();
-        foreach (var line in _lines)
+        List<RtlTextHit> results = new List<RtlTextHit>();
+        foreach (RtlDisplayLine line in _lines)
         {
             int offset = 0;
             while (offset < line.Text.Length)
@@ -173,8 +173,8 @@ public sealed class RtlTextProjection
     /// </summary>
     public IReadOnlyList<RtlTextMarker> TextMarkers()
     {
-        var marks = new List<RtlTextMarker>(64);
-        foreach (var line in _lines)
+        List<RtlTextMarker> marks = new List<RtlTextMarker>(64);
+        foreach (RtlDisplayLine line in _lines)
         {
             string t = line.Text.TrimStart();
             if (t.StartsWith("module ", StringComparison.Ordinal) ||

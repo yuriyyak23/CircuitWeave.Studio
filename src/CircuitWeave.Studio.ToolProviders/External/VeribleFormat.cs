@@ -43,7 +43,7 @@ public sealed class VeribleFormat
 
     public static async Task RequireCurrentAsync(string sourcePath, string expectedSha256, CancellationToken token)
     {
-        var current = await ReadSourceAsync(SafeToolPaths.RequireCanonicalAbsolute(sourcePath), token);
+        byte[] current = await ReadSourceAsync(SafeToolPaths.RequireCanonicalAbsolute(sourcePath), token);
         if (!Convert.ToHexString(SHA256.HashData(current)).Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("STALE: source changed after formatting.");
     }
@@ -58,15 +58,15 @@ public sealed class VeribleFormat
         try
         {
             await CheckPinAsync(pin, token);
-            var path = SafeToolPaths.RequireCanonicalAbsolute(sourcePath);
+            string path = SafeToolPaths.RequireCanonicalAbsolute(sourcePath);
             if (!Path.GetExtension(path).Equals(".sv", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Select a local .sv file.");
-            var input = await ReadSourceAsync(path, token);
-            var text = Utf8.GetString(input);
+            byte[] input = await ReadSourceAsync(path, token);
+            string text = Utf8.GetString(input);
             if (string.IsNullOrWhiteSpace(text) || text.Contains('\0'))
                 throw new InvalidDataException("Select a nonempty UTF-8 source file.");
-            var inputHash = SHA256.HashData(input);
-            var temp = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
+            byte[] inputHash = SHA256.HashData(input);
+            string temp = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
             SafeToolPaths.CheckComponentsNoLinks(temp, directory: true);
             stage = Directory.CreateTempSubdirectory("cw-verible-format-");
             stagedFile = Path.Combine(stage.FullName, FileName);
@@ -113,8 +113,8 @@ public sealed class VeribleFormat
                 return new(ToolRunStatus.Blocked, "Unexpected formatter version.");
             ToolExecutionReceipt result = await Execute(FormatAction);
             if (result.Status != ToolRunStatus.CompletedUnqualified) return new(result.Status, result.Diagnostic);
-            var current = await ReadSourceAsync(path, token);
-            var stagedCurrent = await ReadSourceAsync(stagedFile, token);
+            byte[] current = await ReadSourceAsync(path, token);
+            byte[] stagedCurrent = await ReadSourceAsync(stagedFile, token);
             if (!CryptographicOperations.FixedTimeEquals(inputHash, SHA256.HashData(current)) ||
                 !CryptographicOperations.FixedTimeEquals(inputHash, SHA256.HashData(stagedCurrent)))
                 return new(ToolRunStatus.Blocked, "STALE: source or staged bytes changed during formatting.");
@@ -148,7 +148,7 @@ public sealed class VeribleFormat
         await using FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
             65536, FileOptions.Asynchronous);
         if (stream.Length > 256 * 1024) throw new InvalidDataException("Source exceeds the 256 KiB preview limit.");
-        var bytes = new byte[(int)stream.Length];
+        byte[] bytes = new byte[(int)stream.Length];
         await stream.ReadExactlyAsync(bytes, token);
         if (stream.ReadByte() != -1) throw new InvalidDataException("Source grew while being read.");
         return bytes;

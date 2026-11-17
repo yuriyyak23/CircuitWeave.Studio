@@ -17,7 +17,7 @@ internal static class ImportWizardWorkflow
     public static IReadOnlyList<SourceFile> MergeScannedFiles(
         IReadOnlyList<SourceFile> existing, IReadOnlyList<string> discovered)
     {
-        var merged = new Dictionary<string, SourceFile>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, SourceFile> merged = new Dictionary<string, SourceFile>(StringComparer.OrdinalIgnoreCase);
         foreach (SourceFile file in existing) merged.TryAdd(file.Path, file);
         foreach (string path in discovered) merged.TryAdd(path, new SourceFile(path, true));
         return merged.Values.OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -89,8 +89,8 @@ internal static class ImportWizardWorkflow
     {
         // Allocate all paths together so duplicate type names and pre-existing files
         // never silently change the preview. A new collision after preview is SKIPPED.
-        var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var nextSuffix = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, int> nextSuffix = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         string Allocate(string name)
         {
             string extension = name.EndsWith(".cwtemplate.json", StringComparison.OrdinalIgnoreCase)
@@ -108,7 +108,7 @@ internal static class ImportWizardWorkflow
             }
         }
 
-        var result = new List<ImportPlannedArtifact>
+        List<ImportPlannedArtifact> result = new List<ImportPlannedArtifact>
         {
             new(Allocate("analysis-8080-import.md"), "Legacy 8080 analysis report (sample-specific)", null, null),
             new(Allocate("hardware-model-8080-agreed.cwtemplate.json"),

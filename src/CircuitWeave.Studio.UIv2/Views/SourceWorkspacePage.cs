@@ -3,7 +3,10 @@ using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Source;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hooks;
+using Microsoft.UI.Reactor.Input;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 using Windows.UI.Core;
@@ -19,23 +22,23 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
 {
     public override Element Render()
     {
-        var (symbolSearch, setSymbolSearch) = UseState("");
-        var (collapsed, setCollapsed) = UseState(new HashSet<string>(StringComparer.Ordinal));
-        var (selectedKey, setSelectedKey) = UseState<string?>(null);
-        var (codeSearch, setCodeSearch) = UseState("");
-        var (goToLine, setGoToLine) = UseState("");
-        var (firstLine, setFirstLine) = UseState(1);
-        var (activeLine, setActiveLine) = UseState(1);
-        var (activeColumn, setActiveColumn) = UseState(0);
-        var (fontSize, setFontSize) = UseState(13.0);
-        var (groupFiles, setGroupFiles) = UseState(false);
-        var (blockingOnly, setBlockingOnly) = UseState(false);
-        var (compareOpen, setCompareOpen) = UseState(false);
-        var (hitsOpen, setHitsOpen) = UseState(false);
-        var (notice, setNotice) = UseState("");
-        var searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
+        (string? symbolSearch, Action<string>? setSymbolSearch) = UseState("");
+        (HashSet<string>? collapsed, Action<HashSet<string>>? setCollapsed) = UseState(new HashSet<string>(StringComparer.Ordinal));
+        (string? selectedKey, Action<string?>? setSelectedKey) = UseState<string?>(null);
+        (string? codeSearch, Action<string>? setCodeSearch) = UseState("");
+        (string? goToLine, Action<string>? setGoToLine) = UseState("");
+        (int firstLine, Action<int>? setFirstLine) = UseState(1);
+        (int activeLine, Action<int>? setActiveLine) = UseState(1);
+        (int activeColumn, Action<int>? setActiveColumn) = UseState(0);
+        (double fontSize, Action<double>? setFontSize) = UseState(13.0);
+        (bool groupFiles, Action<bool>? setGroupFiles) = UseState(false);
+        (bool blockingOnly, Action<bool>? setBlockingOnly) = UseState(false);
+        (bool compareOpen, Action<bool>? setCompareOpen) = UseState(false);
+        (bool hitsOpen, Action<bool>? setHitsOpen) = UseState(false);
+        (string? notice, Action<string>? setNotice) = UseState("");
+        ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
 
-        var index = UseMemo(() => SourceWorkspaceIndex.Create(
+        SourceWorkspaceIndex index = UseMemo(() => SourceWorkspaceIndex.Create(
             Props.Session?.SourceInventory, Props.Session?.CapturedSourceTexts),
             new object[] { Props.Session!, Props.Revision });
 
@@ -55,9 +58,9 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 Button("Open publication…", Props.OpenPublication),
                 Button("Publication details", () => Props.ShowSourceDetails(null))).Padding(16);
 
-        var matches = UseMemo(() => index.Find(symbolSearch, blockingOnly),
+        IReadOnlyList<SourceOutlineEntry> matches = UseMemo(() => index.Find(symbolSearch, blockingOnly),
             new object[] { index, symbolSearch, blockingOnly });
-        var tree = UseMemo(() => index.VisibleTree(symbolSearch, collapsed,
+        IReadOnlyList<SourceTreeRow> tree = UseMemo(() => index.VisibleTree(symbolSearch, collapsed,
             groupFiles, blockingOnly), new object[] { index, symbolSearch, collapsed, groupFiles, blockingOnly });
         SourceOutlineEntry? selected = index.Entries.FirstOrDefault(e => e.Key == selectedKey);
         selected ??= index.Entries.FirstOrDefault(e => e.IsMember &&
@@ -65,26 +68,26 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             index.Entries.FirstOrDefault(e => e.TextState == SourceTextState.Available &&
                 !index.IsAmbiguous(e)) ?? index.Entries.FirstOrDefault();
 
-        var identity = UseMemo(() => SourceDocumentIdentity.Capture(
+        SourceDocumentIdentity? identity = UseMemo(() => SourceDocumentIdentity.Capture(
             Props.Session, Props.Revision, selected),
             new object[] { Props.Session, Props.Revision, selected?.Key ?? "" });
         // Never display captured text without BOTH inspected source containers and a
         // unique exact typed identity, even when a forged dictionary contains text.
-        var document = UseMemo(() => identity is null || selected is null
+        SourceDocumentModel? document = UseMemo(() => identity is null || selected is null
             ? null : index.OpenText(selected),
             new object[] { index, identity! });
         int start = document is null ? 1 : document.ClampLine(
             selectedKey == selected?.Key ? firstLine : selected?.Line ?? 1);
-        var visible = document?.VisibleWindow(start) ?? [];
-        var hits = UseMemo(() => document?.Search(codeSearch) ?? [],
+        IReadOnlyList<SourceCodeLine> visible = document?.VisibleWindow(start) ?? [];
+        IReadOnlyList<SourceSearchHit> hits = UseMemo(() => document?.Search(codeSearch) ?? [],
             new object[] { document!, codeSearch });
-        var selection = selected is null ? null :
+        SourceWorkspaceSelection? selection = selected is null ? null :
             SourceWorkspaceSelection.Capture(Props.Session, Props.Revision, selected);
         string block = SourceHwirJump.BlockReason(Props.Session, selection,
             Props.Revision, Props.Stale);
 
-        var currentPin = SourceComparisonPin.Capture(identity, document);
-        var difference = UseMemo(() => compareOpen
+        SourceComparisonPin? currentPin = SourceComparisonPin.Capture(identity, document);
+        SourceComparisonResult? difference = UseMemo(() => compareOpen
             ? SourceComparisonResult.Compare(Props.Pinned, currentPin) : null,
             new object[] { compareOpen, Props.Pinned!, currentPin! });
 
@@ -119,7 +122,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
 
         void Toggle(string key)
         {
-            var next = new HashSet<string>(collapsed, StringComparer.Ordinal);
+            HashSet<string> next = new HashSet<string>(collapsed, StringComparer.Ordinal);
             if (!next.Add(key)) next.Remove(key);
             setCollapsed(next);
         }
@@ -127,7 +130,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         void Find(bool backward)
         {
             if (document is null || string.IsNullOrEmpty(codeSearch)) return;
-            var result = document.Navigate(codeSearch,
+            SourceSearchHit? result = document.Navigate(codeSearch,
                 selectedKey == selected?.Key ? activeLine : start,
                 selectedKey == selected?.Key ? activeColumn : 0, backward);
             if (result is null) { setNotice("No match in displayed captured prefixes."); return; }
@@ -142,11 +145,11 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 return;
             }
             int end = Math.Min(start + visible.Count - 1, document.Lines.Count);
-            if (!document.TryCopyDisplayed(start, end, out var text, out var reason))
+            if (!document.TryCopyDisplayed(start, end, out string? text, out string? reason))
             { setNotice("Copy blocked: " + reason); return; }
             try
             {
-                var package = new DataPackage();
+                DataPackage package = new DataPackage();
                 package.SetText(text);
                 Clipboard.SetContent(package);
                 setNotice(reason);
@@ -208,8 +211,8 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 itemCount: tree.Count,
                 renderItem: i =>
                 {
-                    var node = tree[i];
-                    var entry = node.Entry;
+                    SourceTreeRow node = tree[i];
+                    SourceOutlineEntry? entry = node.Entry;
                     int depth = node.Level switch
                     {
                         SourceTreeLevel.Assembly => 0,
@@ -337,7 +340,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                     VirtualList(itemCount: difference.Rows.Count,
                         renderItem: i =>
                         {
-                            var line = difference.Rows[i];
+                            SourceDiffRow line = difference.Rows[i];
                             return HStack(6,
                                 TextBlock(line.Kind.ToString()).Width(74).FontSize(11),
                                 TextBlock((line.BeforeLine?.ToString() ?? "—") + " → " +
@@ -371,7 +374,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                             {
                                 if (hitsOpen)
                                 {
-                                    var hit = hits[i];
+                                    SourceSearchHit hit = hits[i];
                                     return Button(hit.Line + ":" + hit.Column + " · " +
                                         UiSafetyPolicy.Preview(hit.Preview, 135),
                                         () =>
@@ -381,7 +384,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                                         }).AutomationName("Go to source search hit " +
                                             hit.Line + ":" + hit.Column);
                                 }
-                                var line = visible[i];
+                                SourceCodeLine line = visible[i];
                                 return HStack(5,
                                     Button(line.Number.ToString().PadLeft(5),
                                         () => GoTo(line.Number))

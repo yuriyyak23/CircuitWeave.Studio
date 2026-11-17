@@ -24,7 +24,7 @@ internal static class WorkbenchLayoutStore
     internal static string SnapshotStamp(StudioWorkspaceSession session)
     {
         ArgumentNullException.ThrowIfNull(session);
-        var values = new List<string> {
+        List<string> values = new List<string> {
             session.ProjectPath, session.Project.ProjectId, session.Graph.SnapshotId,
             session.Graph.TopModuleId,
             session.Graph.Provenance?.HwirDigest ?? "",
@@ -32,7 +32,7 @@ internal static class WorkbenchLayoutStore
         };
         // The digest of every admitted artifact, not the display name, scopes
         // restoration and selection to exactly the inspected publication bytes.
-        foreach (var a in session.Artifacts.OrderBy(a => a.Artifact.Id, StringComparer.Ordinal))
+        foreach (StudioArtifactInspection? a in session.Artifacts.OrderBy(a => a.Artifact.Id, StringComparer.Ordinal))
         {
             values.Add(a.Artifact.Id);
             values.Add(a.ActualSha256);
@@ -95,7 +95,7 @@ internal static class WorkbenchLayoutStore
             if (raw.ValueKind != JsonValueKind.Array ||
                 raw.GetArrayLength() is < 1 or > WorkbenchDocuments.MaxTabs)
                 return null;
-            var tabs = new List<WorkbenchDocument>();
+            List<WorkbenchDocument> tabs = new List<WorkbenchDocument>();
             foreach (JsonElement item in raw.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.Object ||
@@ -111,7 +111,7 @@ internal static class WorkbenchLayoutStore
                      !WorkbenchArtifactViews.IsCompatible(view, admitted.Kind) ||
                      !string.Equals(sha, admitted.Sha256, StringComparison.OrdinalIgnoreCase))))
                     return null;
-                var key = new WorkbenchDocumentKey(view, workspace, revision,
+                WorkbenchDocumentKey key = new WorkbenchDocumentKey(view, workspace, revision,
                     artifact, sha?.ToLowerInvariant());
                 if (!key.IsCurrent(workspace, revision) || tabs.Any(t => t.Key == key))
                     return null;
@@ -127,7 +127,7 @@ internal static class WorkbenchLayoutStore
                 if (values.ValueKind != JsonValueKind.Array ||
                     values.GetArrayLength() > WorkbenchDocuments.MaxFavorites)
                     throw new JsonException("Invalid favorites list size");
-                var found = new List<WorkbenchDocumentKey>();
+                List<WorkbenchDocumentKey> found = new List<WorkbenchDocumentKey>();
                 foreach (JsonElement item in values.EnumerateArray())
                 {
                     string? view;
@@ -152,7 +152,7 @@ internal static class WorkbenchLayoutStore
                             ? null : item.GetProperty("selection").GetString();
                     }
                     else throw new JsonException("Invalid favorite entry");
-                    var key = new WorkbenchDocumentKey(view ?? "", workspace, revision,
+                    WorkbenchDocumentKey key = new WorkbenchDocumentKey(view ?? "", workspace, revision,
                         artifact, sha?.ToLowerInvariant(), selection);
                     if (!key.IsCurrent(workspace, revision))
                         throw new JsonException("Invalid favorite key");
@@ -163,7 +163,7 @@ internal static class WorkbenchLayoutStore
                         (admittedNodeIds is null || !admittedNodeIds.Contains(selection)))
                         continue;
                     if (artifact is not null &&
-                        (!inspectedArtifacts.TryGetValue(artifact, out var inspected) ||
+                        (!inspectedArtifacts.TryGetValue(artifact, out WorkbenchInspectedArtifact? inspected) ||
                          !WorkbenchArtifactViews.IsCompatible(key.ViewKind, inspected.Kind) ||
                          !string.Equals(key.ArtifactSha256, inspected.Sha256,
                              StringComparison.OrdinalIgnoreCase)))
@@ -179,21 +179,21 @@ internal static class WorkbenchLayoutStore
                 if (values.ValueKind != JsonValueKind.Array ||
                     values.GetArrayLength() > WorkbenchDocuments.MaxHistory)
                     throw new JsonException("Invalid recent list size");
-                var found = new List<WorkbenchDocumentKey>();
+                List<WorkbenchDocumentKey> found = new List<WorkbenchDocumentKey>();
                 foreach (JsonElement item in values.EnumerateArray())
                 {
                     if (item.ValueKind != JsonValueKind.String ||
                         item.GetString() is not { } view ||
                         !WorkbenchNavigation.AvailablePanels.Contains(view, StringComparer.Ordinal))
                         throw new JsonException("Invalid recent view ID");
-                    var key = new WorkbenchDocumentKey(view, identity, expectedRevision);
+                    WorkbenchDocumentKey key = new WorkbenchDocumentKey(view, identity, expectedRevision);
                     if (!found.Contains(key)) found.Add(key);
                 }
                 return found.ToArray();
             }
 
-            var favorites = ReadFavorites(root.GetProperty("favorites"));
-            var recent = ReadRecent(root.GetProperty("recent"), workspace, revision);
+            WorkbenchDocumentKey[] favorites = ReadFavorites(root.GetProperty("favorites"));
+            WorkbenchDocumentKey[] recent = ReadRecent(root.GetProperty("recent"), workspace, revision);
             return new(workspace, revision, tabs.ToArray(), tabs[active].Key,
                 secondary >= 0 ? tabs[secondary].Key : null, secondary >= 0,
                 [], [], [tabs[active].Key], recent, favorites);
@@ -224,13 +224,13 @@ internal static class WorkbenchLayoutStore
 
     private static string? ReadBounded(string file)
     {
-        var info = new FileInfo(file);
+        FileInfo info = new FileInfo(file);
         if (!info.Exists || info.Length is <= 0 or > MaxBytes ||
             info.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;
 
         // FileInfo.Length is not a security limit: a concurrent edit can grow
         // a preference after stat. Read at most MaxBytes + 1, then fail closed.
-        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read,
+        using FileStream stream = new FileStream(file, FileMode.Open, FileAccess.Read,
             FileShare.Read, 4096, FileOptions.SequentialScan);
         byte[] data = new byte[MaxBytes + 1];
         int count = 0;
@@ -263,7 +263,7 @@ internal static class WorkbenchLayoutStore
             // A later save always writes the snapshot-specific location.
             string? text = ReadBounded(scoped) ?? ReadBounded(Path.Combine(baseDir, FileName));
             if (text is null) return null;
-            var admitted = session.Artifacts.ToDictionary(a => a.Artifact.Id,
+            Dictionary<string, WorkbenchInspectedArtifact> admitted = session.Artifacts.ToDictionary(a => a.Artifact.Id,
                 a => new WorkbenchInspectedArtifact(a.Artifact.Kind, a.ActualSha256),
                 StringComparer.Ordinal);
             return Parse(text, stamp, revision, admitted,

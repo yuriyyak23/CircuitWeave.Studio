@@ -7,7 +7,9 @@ using CircuitWeave.Studio.UIv2.Safety;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
+using Microsoft.UI.Reactor.Input;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 using Windows.UI.Core;
@@ -35,17 +37,17 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
 
     public override Element Render()
     {
-        var (stored, setState) = UseState(new RtlUiState(null));
-        var (loaded, setLoaded) = UseState<RtlNetlistLoaded?>(null);
-        var (netlistError, setNetlistError) = UseState<string?>(null);
-        var (netlistBusy, setNetlistBusy) = UseState(false);
-        var searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
-        var session = Props.Session;
+        (RtlUiState? stored, Action<RtlUiState>? setState) = UseState(new RtlUiState(null));
+        (RtlNetlistLoaded? loaded, Action<RtlNetlistLoaded?>? setLoaded) = UseState<RtlNetlistLoaded?>(null);
+        (string? netlistError, Action<string?>? setNetlistError) = UseState<string?>(null);
+        (bool netlistBusy, Action<bool>? setNetlistBusy) = UseState(false);
+        ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
+        StudioWorkspaceSession? session = Props.Session;
         long revision = Props.Revision;
 
-        var documents = UseMemo(() =>
+        IReadOnlyList<RtlArtifactDocument> documents = UseMemo(() =>
             RtlWorkspaceProjection.From(session, revision), session, revision);
-        var netlists = UseMemo(() =>
+        IReadOnlyList<RtlNetlistArtifact> netlists = UseMemo(() =>
             RtlNetlistProjection.Enumerate(session, revision), session, revision);
 
         UseEffect(() =>
@@ -61,13 +63,13 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             d => d.Identity == stored.Document) ?? documents.FirstOrDefault();
         RtlUiState state = selected is not null && stored.Document == selected.Identity
             ? stored : new RtlUiState(selected?.Identity);
-        var code = UseMemo(
+        RtlTextProjection? code = UseMemo(
             () => selected?.CanDisplay == true ? RtlTextProjection.Create(selected.Text) : null,
             selected?.Identity, selected?.Text);
         int page = Math.Clamp(state.Page, 0, (code?.Pages ?? 1) - 1);
-        var hits = UseMemo(() => code?.Search(state.Query) ?? [],
+        IReadOnlyList<RtlTextHit> hits = UseMemo(() => code?.Search(state.Query) ?? [],
             code, state.Query);
-        var markers = UseMemo(() => code?.TextMarkers() ?? [], code);
+        IReadOnlyList<RtlTextMarker> markers = UseMemo(() => code?.TextMarkers() ?? [], code);
         RtlArtifactDocument? comparison = documents.FirstOrDefault(
             d => d.Identity == state.CompareDocument && d.CanDisplay && d.Identity != selected?.Identity);
         comparison ??= documents.FirstOrDefault(
@@ -77,11 +79,11 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 ? RtlDiffProjection.Compare(selected, comparison) : null,
             selected?.Identity, comparison?.Identity, state.Mode);
         int diffPage = Math.Clamp(state.DiffPage, 0, (diff?.Pages ?? 1) - 1);
-        var chosenNetlist = netlists.FirstOrDefault(x =>
+        RtlNetlistArtifact? chosenNetlist = netlists.FirstOrDefault(x =>
             x.Identity.ArtifactId == state.NetlistId) ?? netlists.FirstOrDefault();
-        var exactNetlist = loaded is not null && loaded.IsCurrent(session, revision, Props.Stale) &&
+        RtlNetlistLoaded? exactNetlist = loaded is not null && loaded.IsCurrent(session, revision, Props.Stale) &&
             loaded.Artifact.Identity == chosenNetlist?.Identity ? loaded : null;
-        var schematic = exactNetlist?.Snapshot;
+        SchematicSnapshot? schematic = exactNetlist?.Snapshot;
         SchematicModule? module = schematic?.Modules.FirstOrDefault(x => x.Id == state.ModuleId) ??
             schematic?.Modules.FirstOrDefault(x => x.Name == schematic.TopModule);
         SchematicCell? cell = module?.Cells.FirstOrDefault(x => x.Id == state.CellId);
@@ -108,7 +110,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             int next = backward
                 ? (state.SearchIndex <= 0 ? hits.Count - 1 : state.SearchIndex - 1)
                 : (state.SearchIndex + 1) % hits.Count;
-            var hit = hits[next];
+            RtlTextHit hit = hits[next];
             setState(state with
             {
                 SearchIndex = next, SelectedLine = hit.Line,
@@ -123,7 +125,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             if (code is null || selected is null) return;
             try
             {
-                var clipboard = new DataPackage();
+                DataPackage clipboard = new DataPackage();
                 clipboard.SetText("// CANDIDATE / UNQUALIFIED · bounded displayed text only\n" +
                     code.CopyDisplayedPage(page));
                 Clipboard.SetContent(clipboard);
@@ -144,14 +146,14 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 setNetlistError("Blocked: current, unique, inspected netlist is required.");
                 return;
             }
-            var request = new CancellationTokenSource();
+            CancellationTokenSource request = new CancellationTokenSource();
             _netlistRequest = request;
             setNetlistBusy(true);
             setNetlistError(null);
             setLoaded(null);
             try
             {
-                var candidate = chosenNetlist;
+                RtlNetlistArtifact candidate = chosenNetlist;
                 RtlNetlistLoaded result = await Task.Run(
                     () => RtlNetlistProjection.InspectAsync(session, revision, candidate,
                         request.Token), request.Token);
@@ -206,7 +208,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             if (code is null)
                 return WorkspaceChrome.Empty("RTL preview blocked",
                     selected?.UnavailableReason ?? "No exact inspected UTF-8 preview.");
-            var lines = code.Page(page);
+            IReadOnlyList<RtlDisplayLine> lines = code.Page(page);
             string gutter = string.Join("\n", lines.Select(x =>
                 x.Number == state.SelectedLine ? ">" + x.Number.ToString().PadLeft(4) :
                     " " + x.Number.ToString().PadLeft(4)));
@@ -229,7 +231,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 return WorkspaceChrome.Empty("Two exact RTL documents required",
                     "Select two different digest-bound SystemVerilog artifacts from the accepted snapshot. " +
                     "Cross-revision comparison requires separate accepted-document tabs.");
-            var lines = diff.Page(diffPage);
+            IReadOnlyList<RtlDiffRow> lines = diff.Page(diffPage);
             string leftText = string.Join("\n", lines.Select(x =>
                 (x.LeftLine?.ToString().PadLeft(4) ?? "   -") + " " +
                 (x.Kind == "Same text" ? " " : "!") + " " + x.Left));
@@ -261,7 +263,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                     "Choose Inspect netlist to re-read and validate pinned JSON bytes.");
             if (module is null)
                 return WorkspaceChrome.Empty("Netlist Blocked", "No admissible module in parsed snapshot.");
-            var cells = module.Cells.Skip(netlistPage * 30).Take(30).ToArray();
+            SchematicCell[] cells = module.Cells.Skip(netlistPage * 30).Take(30).ToArray();
             return Grid(columns: [GridSize.Px(210), GridSize.Star()],
                 rows: [GridSize.Star()],
                 Border(ScrollView(VStack(6,

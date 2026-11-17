@@ -23,16 +23,16 @@ public static class HybridCpuDemoSnapshot
         Link("top-srf", "hybridcpu", "srf");
         Link("top-smt", "hybridcpu", "smt");
 
-        for (var lane = 0; lane < 8; lane++)
+        for (int lane = 0; lane < 8; lane++)
         {
-            var kind = lane switch
+            string kind = lane switch
             {
                 <= 3 => "ALU",
                 <= 5 => "LSU",
                 6 => "DMA/MatrixTile (HardPinned)",
                 _ => "Branch/System"
             };
-            var id = $"lane{lane}";
+            string id = $"lane{lane}";
             nodes.Add(new(id, $"Lane {lane} — {kind}", StudioGraphNodeKind.Instance, "execution"));
             Link("exec-" + id, "execution", id);
         }

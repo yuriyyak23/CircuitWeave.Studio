@@ -67,7 +67,7 @@ public sealed class SlangLspClient : IExternalHdlLanguageService, IExternalHdlDi
             await _workspace.RequireCurrentAsync(_probe, cancellationToken);
             await EnsureInitializedAsync(cancellationToken);
             var position = new { line = origin.Line - 1, character = origin.Column - 1 };
-            var parameters = method == "textDocument/references"
+            object parameters = method == "textDocument/references"
                 ? (object)new { textDocument = new { uri = file.FileUri }, position,
                     context = new { includeDeclaration = true } }
                 : new { textDocument = new { uri = file.FileUri }, position };
@@ -274,9 +274,9 @@ public sealed class SlangLspClient : IExternalHdlLanguageService, IExternalHdlDi
             (positionEncoding.ValueKind != JsonValueKind.String ||
              positionEncoding.GetString() != "utf-16"))
             throw new InvalidDataException("LSP server did not agree on UTF-16 coordinates.");
-        var supportsSymbols = capabilities.TryGetProperty("documentSymbolProvider", out JsonElement symbols) &&
+        bool supportsSymbols = capabilities.TryGetProperty("documentSymbolProvider", out JsonElement symbols) &&
             (symbols.ValueKind == JsonValueKind.True || symbols.ValueKind == JsonValueKind.Object);
-        var supportsHover = capabilities.TryGetProperty("hoverProvider", out JsonElement hover) &&
+        bool supportsHover = capabilities.TryGetProperty("hoverProvider", out JsonElement hover) &&
             (hover.ValueKind == JsonValueKind.True || hover.ValueKind == JsonValueKind.Object);
         async Task SynchronizeDocumentAsync(HdlPinnedFile file)
         {
@@ -302,10 +302,10 @@ public sealed class SlangLspClient : IExternalHdlLanguageService, IExternalHdlDi
         // The host has already written and verified this immutable stage. Announce
         // those saved bytes only when requested by the host and supported by LSP.
         JsonElement save = default;
-        var supportsSave = capabilities.TryGetProperty("textDocumentSync", out JsonElement sync) &&
+        bool supportsSave = capabilities.TryGetProperty("textDocumentSync", out JsonElement sync) &&
             sync.ValueKind == JsonValueKind.Object && sync.TryGetProperty("save", out save) &&
             (save.ValueKind == JsonValueKind.Object || save.ValueKind == JsonValueKind.True);
-        var includeText = supportsSave && save.ValueKind == JsonValueKind.Object &&
+        bool includeText = supportsSave && save.ValueKind == JsonValueKind.Object &&
             save.TryGetProperty("includeText", out JsonElement include) && include.ValueKind == JsonValueKind.True;
         if (_announceSavedSnapshot && supportsSave)
         {
@@ -333,11 +333,11 @@ public sealed class SlangLspClient : IExternalHdlLanguageService, IExternalHdlDi
     private Task<JsonElement> CallAsync(string method, object parameters, CancellationToken ct, int maxServerFrames = 32) =>
         WithDeadlineAsync(async token =>
         {
-            var id = checked(++_nextId);
+            int id = checked(++_nextId);
             await _wire.SendAsync(new { jsonrpc = "2.0", id, method, @params = parameters }, token);
             // Initialization barriers may receive many file notifications. Both
             // cases remain frame bounded; the confined transport also caps total stdout.
-            for (var count = 0; count < maxServerFrames; count++)
+            for (int count = 0; count < maxServerFrames; count++)
             {
                 using JsonDocument message = await TakeNextMessageAsync(token);
                 JsonElement root = message.RootElement;
@@ -350,7 +350,7 @@ public sealed class SlangLspClient : IExternalHdlLanguageService, IExternalHdlDi
                 }
                 if (!root.TryGetProperty("id", out JsonElement returnedId) ||
                     returnedId.ValueKind != JsonValueKind.Number ||
-                    !returnedId.TryGetInt32(out var responseId) || responseId != id)
+                    !returnedId.TryGetInt32(out int responseId) || responseId != id)
                     throw new InvalidDataException("Out-of-order or invalid LSP response ID.");
                 if (root.TryGetProperty("error", out JsonElement error) &&
                     error.ValueKind != JsonValueKind.Null)
@@ -385,8 +385,8 @@ public sealed class SlangLspClient : IExternalHdlLanguageService, IExternalHdlDi
         {
             if (item.ValueKind != JsonValueKind.Object)
                 throw new InvalidDataException("Invalid location object.");
-            var linked = item.TryGetProperty("targetUri", out JsonElement targetUri);
-            var uri = (linked ? targetUri : item.GetProperty("uri")).GetString() ??
+            bool linked = item.TryGetProperty("targetUri", out JsonElement targetUri);
+            string uri = (linked ? targetUri : item.GetProperty("uri")).GetString() ??
                 throw new InvalidDataException("Missing source URI.");
             JsonElement range = linked ? item.GetProperty("targetSelectionRange") : item.GetProperty("range");
             (HdlExternalLocation? start, HdlExternalLocation? end) = CheckedRange(uri, range);
@@ -420,16 +420,16 @@ public sealed class SlangLspClient : IExternalHdlLanguageService, IExternalHdlDi
 
     private static int Compare(HdlExternalLocation a, HdlExternalLocation b)
     {
-        var line = a.Line.CompareTo(b.Line);
+        int line = a.Line.CompareTo(b.Line);
         return line != 0 ? line : a.Column.CompareTo(b.Column);
     }
 
     private void CaptureDiagnostics(JsonElement incoming)
     {
-        var uri = incoming.GetProperty("uri").GetString() ??
+        string uri = incoming.GetProperty("uri").GetString() ??
             throw new InvalidDataException("Missing diagnostic URI.");
         HdlPinnedFile file = _workspace.FromUri(uri);
-        var hasVersion = incoming.TryGetProperty("version", out JsonElement version) &&
+        bool hasVersion = incoming.TryGetProperty("version", out JsonElement version) &&
             version.ValueKind != JsonValueKind.Null;
         if (!hasVersion && !_acceptVersionlessDiagnostics)
         {
@@ -451,14 +451,14 @@ public sealed class SlangLspClient : IExternalHdlLanguageService, IExternalHdlDi
             if (_diagnostics.Count >= 500)
                 throw new InvalidDataException("Too many accumulated diagnostics.");
             (HdlExternalLocation? loc, HdlExternalLocation? endLoc) = CheckedRange(uri, diagnostic.GetProperty("range"));
-            var message = diagnostic.GetProperty("message").GetString() ?? "";
+            string message = diagnostic.GetProperty("message").GetString() ?? "";
             if (message.Length is < 1 or > 2048)
                 throw new InvalidDataException("Invalid diagnostic message size.");
-            var severity = diagnostic.TryGetProperty("severity", out JsonElement severityElement)
+            int severity = diagnostic.TryGetProperty("severity", out JsonElement severityElement)
                 ? severityElement.GetInt32() : 3;
             if (severity is < 1 or > 4)
                 throw new InvalidDataException("Invalid diagnostic severity.");
-            var code = diagnostic.TryGetProperty("code", out JsonElement codeElement)
+            string code = diagnostic.TryGetProperty("code", out JsonElement codeElement)
                 ? codeElement.ToString() : "slang";
             if (code.Length is < 1 or > 128)
                 throw new InvalidDataException("Invalid diagnostic code.");

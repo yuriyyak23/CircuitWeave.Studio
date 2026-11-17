@@ -98,7 +98,7 @@ public sealed class VcdCatalogReader : IVcdSignalCatalogReader
                     string? name = await NextTokenAsync();
                     if (kind is null || widthText is null || code is null || name is null ||
                         !SupportedKind(kind) || code.Length is < 1 or > 64 || name.Length is < 1 or > 256 ||
-                        !int.TryParse(widthText, NumberStyles.None, CultureInfo.InvariantCulture, out var width) ||
+                        !int.TryParse(widthText, NumberStyles.None, CultureInfo.InvariantCulture, out int width) ||
                         width is < 1 or > 65536)
                         return new(null, "Invalid or unsupported VCD variable declaration.");
 
@@ -152,9 +152,9 @@ public sealed class VcdCatalogReader : IVcdSignalCatalogReader
                 CultureInfo.InvariantCulture, out _);
         if (colon == 0 || colon == indices.Length - 1 ||
             !long.TryParse(indices[..colon], NumberStyles.AllowLeadingSign,
-                CultureInfo.InvariantCulture, out var from) ||
+                CultureInfo.InvariantCulture, out long from) ||
             !long.TryParse(indices[(colon + 1)..], NumberStyles.AllowLeadingSign,
-                CultureInfo.InvariantCulture, out var to))
+                CultureInfo.InvariantCulture, out long to))
             return false;
         return Math.Abs((decimal)from - to) + 1 == width;
     }

@@ -109,12 +109,12 @@ internal static class Ux18SemanticSmoke
                  $"tier {tier} bounded, disjoint, full window coverage");
         }
 
-        using (var gate = new WorkbenchLoadGate())
+        using (WorkbenchLoadGate gate = new WorkbenchLoadGate())
         {
-            var manual = gate.Begin();
+            WorkbenchLoadTicket manual = gate.Begin();
             Test(gate.TryBeginAutomatic() is null && gate.IsCurrent(manual),
                  "watcher cannot preempt manual load");
-            var replacement = gate.Begin();
+            WorkbenchLoadTicket replacement = gate.Begin();
             Test(!gate.IsCurrent(manual) && gate.IsCurrent(replacement),
                  "superseded async callback rejected");
             Test(gate.Cancel() && !gate.IsCurrent(replacement),
@@ -124,7 +124,7 @@ internal static class Ux18SemanticSmoke
                  "window teardown rejects callbacks");
         }
 
-        var nav = WorkbenchNavigation.Initial.ReconcileSnapshot("qa|revision-1", ["same"], "same");
+        WorkbenchNavigation nav = WorkbenchNavigation.Initial.ReconcileSnapshot("qa|revision-1", ["same"], "same");
         long oldRevision = nav.SnapshotRevision;
         nav = nav.ReconcileSnapshot("qa|revision-2", ["same"], "same");
         Test(nav.SelectNode("same", ["same"], oldRevision) == nav,

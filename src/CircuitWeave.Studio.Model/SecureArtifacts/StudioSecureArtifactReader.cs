@@ -52,7 +52,7 @@ public sealed class StudioSecureArtifactReader
 
         if (maxBytes is <= 0 or > HardMaximumBytes)
             throw new ArgumentOutOfRangeException(nameof(maxBytes));
-        var segments = ArtifactPathPolicy.ParseRelativePath(artifact.RelativePath);
+        string[] segments = ArtifactPathPolicy.ParseRelativePath(artifact.RelativePath);
         if (string.IsNullOrEmpty(artifact.Sha256) || artifact.Sha256.Length != 64 ||
             !artifact.Sha256.All(Uri.IsHexDigit) ||
             artifact.ByteLength is < 0 ||
@@ -65,27 +65,27 @@ public sealed class StudioSecureArtifactReader
             throw new PlatformNotSupportedException(
                 "Secure handle-open requires Linux x64 openat2; legacy path resolution is not race-safe.");
 
-        var root = ArtifactPathPolicy.GetWorkspaceRoot(projectDirectory);
+        string root = ArtifactPathPolicy.GetWorkspaceRoot(projectDirectory);
         using SafeFileHandle rootHandle = LinuxOpenAt2.OpenWorkspaceDirectory(root);
         using SafeFileHandle fileHandle = LinuxOpenAt2.OpenRegularFile(rootHandle, string.Join('/', segments));
-        var fd = fileHandle.DangerousGetHandle().ToInt32();
-        var initial = LinuxOpenAt2.GetFileSize(fd);
+        int fd = fileHandle.DangerousGetHandle().ToInt32();
+        long initial = LinuxOpenAt2.GetFileSize(fd);
         if (initial > maxBytes || initial > int.MaxValue)
             throw new InvalidDataException("Artifact exceeds configured byte budget.");
         if (artifact.ByteLength.HasValue && artifact.ByteLength.Value != initial)
             throw new InvalidDataException("Artifact byte length differs from manifest.");
 
         await using FileStream stream = new FileStream(fileHandle, FileAccess.Read, 81920, isAsync: true);
-        var bytes = new byte[(int)initial];
+        byte[] bytes = new byte[(int)initial];
         await stream.ReadExactlyAsync(bytes.AsMemory(), cancellationToken).ConfigureAwait(false);
 
         // Do not accept growth, truncation, or a changed file size after opening.
-        var extra = new byte[1];
+        byte[] extra = new byte[1];
         if (await stream.ReadAsync(extra.AsMemory(), cancellationToken).ConfigureAwait(false) != 0 ||
             LinuxOpenAt2.GetFileSize(fd) != initial)
             throw new InvalidDataException("Artifact changed size during handle-based read.");
 
-        var digest = SHA256.HashData(bytes);
+        byte[] digest = SHA256.HashData(bytes);
         if (!CryptographicOperations.FixedTimeEquals(digest, Convert.FromHexString(artifact.Sha256)))
             throw new InvalidDataException("Artifact SHA-256 mismatch.");
         return new StudioVerifiedArtifact(bytes, Convert.ToHexString(digest).ToLowerInvariant());
@@ -152,16 +152,16 @@ internal static class LinuxOpenAt2
 
     internal static SafeFileHandle OpenWorkspaceDirectory(string root)
     {
-        var flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-        var fd = Open("/", flags);
+        int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+        int fd = Open("/", flags);
         if (fd < 0) throw Refused("open workspace filesystem root");
 
         SafeFileHandle current = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
         try
         {
-            foreach (var segment in root.Split('/', StringSplitOptions.RemoveEmptyEntries))
+            foreach (string segment in root.Split('/', StringSplitOptions.RemoveEmptyEntries))
             {
-                var nextFd = OpenAt(current.DangerousGetHandle().ToInt32(), segment, flags);
+                int nextFd = OpenAt(current.DangerousGetHandle().ToInt32(), segment, flags);
                 if (nextFd < 0) throw Refused("open workspace ancestor");
                 SafeFileHandle next = new SafeFileHandle((IntPtr)nextFd, ownsHandle: true);
                 current.Dispose();
@@ -184,7 +184,7 @@ internal static class LinuxOpenAt2
             Resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS |
                       RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV
         };
-        var fd = OpenAt2Syscall(SYS_OPENAT2_X64,
+        long fd = OpenAt2Syscall(SYS_OPENAT2_X64,
             directory.DangerousGetHandle().ToInt32(), relativePath, ref how,
             (nuint)Marshal.SizeOf<OpenHow>());
         if (fd < 0) throw Refused("open artifact without links/mount traversal");

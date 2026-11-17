@@ -43,7 +43,7 @@ public sealed class SlangLiveWorkspace : IAsyncDisposable
             watcher.Renamed += Renamed;
             watcher.Error += WatcherError;
             // A watcher rooted in the workspace may not observe its own rename.
-            var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(sourceRoot));
+            string? parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(sourceRoot));
             if (!string.IsNullOrEmpty(parent))
             {
                 parentWatcher = new FileSystemWatcher(parent)
@@ -70,7 +70,7 @@ public sealed class SlangLiveWorkspace : IAsyncDisposable
         {
             if (Volatile.Read(ref disposed) != 0 || InvalidationReason is not null || session.Completion.IsCompleted)
                 yield break;
-            var current = true;
+            bool current = true;
             try { await RequireCurrentAsync(token); }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ObjectDisposedException)
             {
@@ -115,7 +115,7 @@ public sealed class SlangLiveWorkspace : IAsyncDisposable
             if (checkResult.Status != ToolRunStatus.CompletedUnqualified || checkResult.CapturedStderr.Length != 0 ||
                 checkResult.CapturedStdout.Trim() != "slang-server version " + provider.VersionPin)
                 throw new InvalidDataException("Server version check failed: " + checkResult.Diagnostic);
-            var rules = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stage.Workspace.ServerConfigurationJson)));
+            string rules = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stage.Workspace.ServerConfigurationJson)));
             StudioToolRequest request = new StudioToolRequest(provider.Id, action.ExactArguments, stage.Root, TimeSpan.FromMinutes(2));
             bridge.ApprovalGate.ApproveOnce(request, action.Id, action.Permission);
             SlangPersistentSession session = await SlangPersistentSession.OpenAsync(bridge.Executor, stage, request,
@@ -173,25 +173,25 @@ public sealed class SlangLiveWorkspace : IAsyncDisposable
             ?? throw new InvalidDataException("Source file is not part of the selected snapshot.");
         if (location.DocumentVersion != file.DocumentVersion || location.Line < 1 || location.Column < 1)
             throw new InvalidDataException("Invalid or stale source position.");
-        var lines = file.Utf8Text.Split('\n');
+        string[] lines = file.Utf8Text.Split('\n');
         if (location.Line > lines.Length) throw new InvalidDataException("Source line is outside the selected snapshot.");
-        var selectedLine = lines[location.Line - 1].TrimEnd('\r');
-        var column = location.Column - 1;
+        string selectedLine = lines[location.Line - 1].TrimEnd('\r');
+        int column = location.Column - 1;
         if (column > selectedLine.Length || (column < selectedLine.Length && char.IsLowSurrogate(selectedLine[column])))
             throw new InvalidDataException("UTF-16 source column is outside the selected snapshot.");
-        var first = Math.Max(1, location.Line - 3);
-        var last = Math.Min(lines.Length, location.Line + 3);
+        int first = Math.Max(1, location.Line - 3);
+        int last = Math.Min(lines.Length, location.Line + 3);
         List<SlangSourceLine> excerpt = new List<SlangSourceLine>(last - first + 1);
-        for (var number = first; number <= last; number++)
+        for (int number = first; number <= last; number++)
         {
             token.ThrowIfCancellationRequested();
-            var text = lines[number - 1].TrimEnd('\r');
+            string text = lines[number - 1].TrimEnd('\r');
             const int maxChars = 512;
-            var start = number == location.Line ? Math.Clamp(column - maxChars / 2, 0, Math.Max(0, text.Length - maxChars)) : 0;
+            int start = number == location.Line ? Math.Clamp(column - maxChars / 2, 0, Math.Max(0, text.Length - maxChars)) : 0;
             if (start > 0 && start < text.Length && char.IsLowSurrogate(text[start])) start--;
-            var end = Math.Min(text.Length, start + maxChars);
+            int end = Math.Min(text.Length, start + maxChars);
             if (end < text.Length && char.IsLowSurrogate(text[end])) end--;
-            var visible = (start > 0 ? "…" : "") + text[start..end] + (end < text.Length ? "…" : "");
+            string visible = (start > 0 ? "…" : "") + text[start..end] + (end < text.Length ? "…" : "");
             excerpt.Add(new(number, visible));
         }
         await RequireCurrentAsync(token);
@@ -222,7 +222,7 @@ public sealed class SlangLiveWorkspace : IAsyncDisposable
 
     private void InvalidateIfSelected(string path)
     {
-        var candidate = Path.TrimEndingDirectorySeparator(path);
+        string candidate = Path.TrimEndingDirectorySeparator(path);
         if (selectedPaths.Contains(candidate) || selectedPaths.Any(file => file.StartsWith(
                 candidate + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
             Invalidate("STALE: a selected source or its containing directory changed.");

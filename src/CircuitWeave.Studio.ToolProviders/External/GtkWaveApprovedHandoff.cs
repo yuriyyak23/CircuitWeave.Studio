@@ -96,18 +96,18 @@ public sealed class GtkWaveApprovedHandoff
     {
         public async Task<ToolProcessResult> RunAsync(ToolLaunchSpec launch, CancellationToken token)
         {
-            var isVersion = launch.Arguments.Count == 1 && launch.Arguments[0] == "--version";
+            bool isVersion = launch.Arguments.Count == 1 && launch.Arguments[0] == "--version";
             ViewerLaunchPreview? preview = null;
-            var isOpen = launch.Arguments.Count == 2 && launch.Arguments[0] == "--open-token" &&
+            bool isOpen = launch.Arguments.Count == 2 && launch.Arguments[0] == "--open-token" &&
                 tokens.TryConsume(launch.Arguments[1], out preview);
             if ((!isVersion && !isOpen) || !SafeToolPaths.Equal(launch.ExecutablePath, runtime.ExecutablePath))
                 throw new InvalidDataException("Unapproved GTKWave action.");
-            var tempRoot = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
+            string tempRoot = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
             SafeToolPaths.CheckComponentsNoLinks(tempRoot, directory: true);
             DirectoryInfo home = Directory.CreateTempSubdirectory("cw-gtkwave-home-");
             string? staged = null;
             WindowsGtkWaveJobProcess? process = null;
-            var handedOff = false;
+            bool handedOff = false;
             bool startupMayHaveLiveProcesses = false;
             try
             {
@@ -116,13 +116,13 @@ public sealed class GtkWaveApprovedHandoff
                     staged = Path.Combine(home.FullName, "waveform" + Path.GetExtension(preview!.WaveformPath).ToLowerInvariant());
                     await StageAsync(preview, staged, token);
                 }
-            var systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ?? throw new InvalidOperationException("SystemRoot unavailable.");
+                string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ?? throw new InvalidOperationException("SystemRoot unavailable.");
             Dictionary<string, string> environment = new(StringComparer.OrdinalIgnoreCase)
             {
                 ["SystemRoot"] = systemRoot,
                 ["PATH"] = Path.GetDirectoryName(runtime.ExecutablePath) + ";" + runtime.LibraryDirectory + ";" + Path.Combine(systemRoot, "System32")
             };
-            foreach (var key in new[] { "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "XDG_CONFIG_HOME" })
+            foreach (string? key in new[] { "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "XDG_CONFIG_HOME" })
                 environment[key] = home.FullName;
                 token.ThrowIfCancellationRequested();
                 try
@@ -152,15 +152,15 @@ public sealed class GtkWaveApprovedHandoff
                     }
                 }
                 await FinishAsync(process, stdout, stderr, token);
-                var outBytes = await stdout;
-                var errBytes = await stderr;
+                byte[] outBytes = await stdout;
+                byte[] errBytes = await stderr;
                 return new ToolProcessResult(process.RootExitCode, outBytes, errBytes, false);
             }
             finally
             {
                 if (!handedOff)
                 {
-                    var safeToClean = process is null && !startupMayHaveLiveProcesses;
+                    bool safeToClean = process is null && !startupMayHaveLiveProcesses;
                     if (process is not null)
                     {
                         try
@@ -192,13 +192,13 @@ public sealed class GtkWaveApprovedHandoff
             SafeToolPaths.CheckComponentsNoLinks(preview.WaveformPath, directory: false);
             await using FileStream source = new FileStream(preview.WaveformPath, FileMode.Open, FileAccess.Read,
                 FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            var length = source.Length;
+            long length = source.Length;
             if (length <= 0 || length > 8L * 1024 * 1024 * 1024)
                 throw new InvalidDataException("Waveform size is outside the allowed limit.");
             await using FileStream destination = new FileStream(staged, FileMode.CreateNew, FileAccess.Write,
                 FileShare.None, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
             using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            var buffer = new byte[65536];
+            byte[] buffer = new byte[65536];
             long total = 0;
             int count;
             while ((count = await source.ReadAsync(buffer, token)) != 0)
@@ -274,10 +274,10 @@ public sealed class GtkWaveApprovedHandoff
     {
         if (limit <= 0) throw new ArgumentOutOfRangeException(nameof(limit));
         using MemoryStream bytes = new MemoryStream();
-        var buffer = new byte[4096];
+        byte[] buffer = new byte[4096];
         while (true)
         {
-            var count = await stream.ReadAsync(buffer);
+            int count = await stream.ReadAsync(buffer);
             if (count == 0) return bytes.ToArray();
             if (bytes.Length + count > limit)
             {

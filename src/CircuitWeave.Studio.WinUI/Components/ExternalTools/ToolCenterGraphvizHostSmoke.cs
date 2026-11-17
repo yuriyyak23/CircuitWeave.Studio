@@ -36,7 +36,7 @@ internal static class ToolCenterGraphvizHostSmoke
         try
         {
             Fixture fixture = CreateFixture(root);
-            var positiveRunner = new FakeRunner(VersionOutput, SafeSvg);
+            FakeRunner positiveRunner = new FakeRunner(VersionOutput, SafeSvg);
             ExternalToolHostSession host = CreateHost(fixture, positiveRunner);
             using ToolCenterHostSession wrapper = ToolCenterHostSession.CreateForTesting(host, fixture.Identity);
             StudioGraphSnapshot graph = Graph();
@@ -78,7 +78,7 @@ internal static class ToolCenterGraphvizHostSmoke
             Check(staleIdentityRejected && positiveRunner.Count == countAfterReady,
                 "Tool Center host wrapper refuses stale accepted-workspace identity before launch");
 
-            var unsafeRunner = new FakeRunner(VersionOutput, UnsafeSvg);
+            FakeRunner unsafeRunner = new FakeRunner(VersionOutput, UnsafeSvg);
             ExternalToolHostSession unsafeHost = CreateHost(fixture, unsafeRunner);
             using (ToolCenterHostSession unsafeWrapper = ToolCenterHostSession.CreateForTesting(unsafeHost, fixture.Identity))
             {
@@ -89,7 +89,7 @@ internal static class ToolCenterGraphvizHostSmoke
                     "Tool Center host wrapper refuses unsafe SVG from the approved render path");
             }
 
-            var timeoutRunner = new FakeRunner(VersionOutput, SafeSvg) { HangOnRender = true };
+            FakeRunner timeoutRunner = new FakeRunner(VersionOutput, SafeSvg) { HangOnRender = true };
             ExternalToolHostSession timeoutHost = CreateHost(fixture, timeoutRunner, ShortGraphvizLimit());
             using (ToolCenterHostSession timeoutWrapper = ToolCenterHostSession.CreateForTesting(timeoutHost, fixture.Identity))
             {
@@ -100,7 +100,7 @@ internal static class ToolCenterGraphvizHostSmoke
                     "Tool Center Graphviz bridge enforces the trusted-profile timeout and returns no candidate");
             }
 
-            var cancelRunner = new FakeRunner(VersionOutput, SafeSvg) { HangOnRender = true };
+            FakeRunner cancelRunner = new FakeRunner(VersionOutput, SafeSvg) { HangOnRender = true };
             ExternalToolHostSession cancelHost = CreateHost(fixture, cancelRunner);
             using (ToolCenterHostSession cancelWrapper = ToolCenterHostSession.CreateForTesting(cancelHost, fixture.Identity))
             using (CancellationTokenSource cancellation = new())
@@ -127,7 +127,7 @@ internal static class ToolCenterGraphvizHostSmoke
             await VerifyGtkWaveHandoffCancellation(root, Check, cancelCallerToken: true);
             await VerifyGtkWaveHandoffCancellation(root, Check, cancelCallerToken: false);
 
-            var staleRunner = new FakeRunner(VersionOutput, SafeSvg);
+            FakeRunner staleRunner = new FakeRunner(VersionOutput, SafeSvg);
             ExternalToolHostSession staleHost = CreateHost(fixture, staleRunner);
             using (ToolCenterHostSession staleWrapper = ToolCenterHostSession.CreateForTesting(staleHost, fixture.Identity))
             {
@@ -165,7 +165,7 @@ internal static class ToolCenterGraphvizHostSmoke
         File.WriteAllText(config, "fixture plugin index\n");
         GraphvizRuntimeSnapshot snapshot = GraphvizRuntimeSnapshot.CaptureAsync(dot, plugin).GetAwaiter().GetResult();
         string sha = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(dot)));
-        var profile = new ExternalToolProfile(Path.Combine(root, "installation-report.json"),
+        ExternalToolProfile profile = new ExternalToolProfile(Path.Combine(root, "installation-report.json"),
             [new ExternalToolProfileEntry("graphviz", Version, dot, sha)],
             GraphvizRuntime: new GraphvizRuntimeProfile(plugin, snapshot.FileSha256, snapshot.IdentitySha256),
             ExecutionLimits: ExternalToolExecutionLimitDefaults.Create());
@@ -221,15 +221,15 @@ internal static class ToolCenterGraphvizHostSmoke
         string canonical = string.Join('\n', filePins.OrderBy(x => x.Key, StringComparer.Ordinal)
             .Select(x => x.Key + ":" + x.Value)) + "\n";
         string identitySha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
-        var runtime = new GtkWaveRuntimeProfile(library, filePins, identitySha);
+        GtkWaveRuntimeProfile runtime = new GtkWaveRuntimeProfile(library, filePins, identitySha);
         string executableSha = filePins["bin/gtkwave.exe"];
         ExternalToolProfile profile = new(Path.Combine(install, "installation-report.json"),
             [new ExternalToolProfileEntry("gtkwave", version, executable, executableSha)],
             GtkWaveRuntime: runtime);
-        var runner = new BlockingGtkWaveRunner(version);
+        BlockingGtkWaveRunner runner = new BlockingGtkWaveRunner(version);
         ExternalToolHostSession host = ExternalToolHostSession.Create(profile, work, runner);
-        var wrapper = ToolCenterHostSession.CreateForTesting(host, "gtk-accepted-revision");
-        var preview = new ViewerLaunchPreview("gtk-test", ViewerKind.GtkWave, executable,
+        ToolCenterHostSession wrapper = ToolCenterHostSession.CreateForTesting(host, "gtk-accepted-revision");
+        ViewerLaunchPreview preview = new ViewerLaunchPreview("gtk-test", ViewerKind.GtkWave, executable,
             executableSha.ToLowerInvariant(), waveform, waveformBytes.Length, "VCD",
             "Read-only candidate waveform handoff; NOT RUN / UNQUALIFIED RTL verification.")
         {

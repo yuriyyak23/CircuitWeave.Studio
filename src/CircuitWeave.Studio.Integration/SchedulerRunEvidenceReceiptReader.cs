@@ -80,7 +80,7 @@ public sealed class SchedulerRunEvidenceReceiptReader
             if (!seen.Add(property.Name)) throw new InvalidDataException("Duplicate scheduler artifact hash declaration.");
             Exact(property.Value, "sha256");
             string hash = Hash(property.Value, "sha256");
-            if (expected.TryGetValue(property.Name, out var link))
+            if (expected.TryGetValue(property.Name, out (string ArtifactId, StudioArtifactKind Kind) link))
             {
                 RequireArtifact(inspections, link.ArtifactId, link.Kind, hash);
                 bound++;

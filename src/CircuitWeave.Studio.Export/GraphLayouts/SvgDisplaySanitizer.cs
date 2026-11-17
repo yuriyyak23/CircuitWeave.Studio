@@ -74,7 +74,7 @@ public static class SvgDisplaySanitizer
                 document.DocumentType is not null)
                 return false;
 
-            var elements = 0;
+            int elements = 0;
             foreach (XElement element in document.Descendants())
             {
                 if (++elements > 250_000 ||
@@ -96,7 +96,7 @@ public static class SvgDisplaySanitizer
                         attribute.Value.Length > 8_192)
                         return false;
 
-                    var value = attribute.Value;
+                    string value = attribute.Value;
                     if (value.Contains("url(", StringComparison.OrdinalIgnoreCase) ||
                         value.Contains("://", StringComparison.OrdinalIgnoreCase) ||
                         value.Contains("javascript:", StringComparison.OrdinalIgnoreCase) ||
@@ -108,7 +108,7 @@ public static class SvgDisplaySanitizer
 
             foreach (XComment? comment in document.DescendantNodes().OfType<XComment>().ToArray())
                 comment.Remove();
-            var cleaned = document.ToString(SaveOptions.DisableFormatting);
+            string cleaned = document.ToString(SaveOptions.DisableFormatting);
             if (Encoding.UTF8.GetByteCount(cleaned) > MaximumSvgBytes)
                 return false;
             safeSvg = new SafeSvgDocument(cleaned);

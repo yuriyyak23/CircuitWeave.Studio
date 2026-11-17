@@ -17,7 +17,7 @@ public sealed record EvidenceRowIdentity(
         if (stale || session is null || Revision != revision ||
             !string.Equals(ProjectId, session.Project.ProjectId, StringComparison.Ordinal) ||
             ViewKind != "VerificationReport") return false;
-        var matches = session.Artifacts.Where(a =>
+        StudioArtifactInspection[] matches = session.Artifacts.Where(a =>
             string.Equals(a.Artifact.Id, ArtifactId, StringComparison.Ordinal)).Take(2).ToArray();
         return matches.Length == 1 && EvidenceMatrixProjector.IsManifestMember(session, matches[0]) &&
             EvidenceMatrixProjector.IsPinned(matches[0]) &&
@@ -87,7 +87,7 @@ public static class EvidenceMatrixProjector
 
     private static StudioArtifactInspection? Unique(StudioWorkspaceSession session, string id)
     {
-        var hits = session.Artifacts.Where(x => x.Artifact.Id == id).Take(2).ToArray();
+        StudioArtifactInspection[] hits = session.Artifacts.Where(x => x.Artifact.Id == id).Take(2).ToArray();
         return hits.Length == 1 ? hits[0] : null;
     }
 
@@ -100,11 +100,11 @@ public static class EvidenceMatrixProjector
                 EvidenceRowStatus.NotRun, "Open a validated studio.project.json.", "None")],
                 1, false, "", revision, stale);
 
-        var rows = new List<EvidenceMatrixRow>();
-        var reported = session.Artifacts.Where(x =>
+        List<EvidenceMatrixRow> rows = new List<EvidenceMatrixRow>();
+        StudioArtifactInspection[] reported = session.Artifacts.Where(x =>
             x.Artifact.Kind == StudioArtifactKind.VerificationReport).ToArray();
-        var candidates = session.FormalRunCandidates?.ToArray() ?? [];
-        var referenced = new HashSet<string>(candidates.Select(x => x.ReportArtifactId),
+        StudioFormalRunCandidate[] candidates = session.FormalRunCandidates?.ToArray() ?? [];
+        HashSet<string> referenced = new HashSet<string>(candidates.Select(x => x.ReportArtifactId),
             StringComparer.Ordinal);
         string projectId = session.Project.ProjectId;
         string source = KnownDigest(session.BuildState?.SourceDigest);
@@ -115,16 +115,16 @@ public static class EvidenceMatrixProjector
             session.BuildState.TargetName + " / " + session.BuildState.TargetFamily +
             " (producer metadata; target digest, clock and mode Unknown)";
 
-        foreach (var entry in candidates.Select((candidate, index) => (candidate, index))
+        foreach ((StudioFormalRunCandidate candidate, int index) entry in candidates.Select((candidate, index) => (candidate, index))
                      .OrderBy(x => x.candidate.ArtifactId, StringComparer.Ordinal))
         {
-            var candidate = entry.candidate;
+            StudioFormalRunCandidate candidate = entry.candidate;
             bool uniqueCandidate = candidates.Count(x =>
                 string.Equals(x.ArtifactId, candidate.ArtifactId, StringComparison.Ordinal)) == 1 &&
                 candidates.Count(x =>
                     string.Equals(x.ReportArtifactId, candidate.ReportArtifactId, StringComparison.Ordinal)) == 1;
-            var receipt = Unique(session, candidate.ArtifactId);
-            var report = Unique(session, candidate.ReportArtifactId);
+            StudioArtifactInspection? receipt = Unique(session, candidate.ArtifactId);
+            StudioArtifactInspection? report = Unique(session, candidate.ReportArtifactId);
             bool goodReceipt = receipt?.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance &&
                 IsManifestMember(session, receipt) && IsPinned(receipt) && string.Equals(receipt.ActualSha256, candidate.ReceiptSha256,
                     StringComparison.OrdinalIgnoreCase);
@@ -132,7 +132,7 @@ public static class EvidenceMatrixProjector
                 IsManifestMember(session, report) && IsPinned(report) && string.Equals(report.ActualSha256, candidate.ReportSha256,
                     StringComparison.OrdinalIgnoreCase);
             bool admitted = uniqueCandidate && goodReceipt && goodReport;
-            var artifactState = stale ? EvidenceArtifactState.Stale :
+            EvidenceArtifactState artifactState = stale ? EvidenceArtifactState.Stale :
                 admitted ? EvidenceArtifactState.Inspected : EvidenceArtifactState.Unsupported;
             string reason = !admitted ?
                 "Blocked: missing, duplicate or mismatched report/receipt identity, SHA-256 or size." :
@@ -160,7 +160,7 @@ public static class EvidenceMatrixProjector
             });
         }
 
-        foreach (var report in reported.OrderBy(x => x.Artifact.Id, StringComparer.Ordinal))
+        foreach (StudioArtifactInspection? report in reported.OrderBy(x => x.Artifact.Id, StringComparer.Ordinal))
         {
             if (referenced.Contains(report.Artifact.Id)) continue;
             bool pinned = IsManifestMember(session, report) && IsPinned(report);

@@ -9,7 +9,7 @@ public sealed class SourceTypeReferenceResolver
     public SourceTypeReferenceResolver(IEnumerable<StudioSourceInventorySymbol> symbols)
     {
         ArgumentNullException.ThrowIfNull(symbols);
-        var all = symbols.ToArray();
+        StudioSourceInventorySymbol[] all = symbols.ToArray();
         _symbols = all.GroupBy(s => s.Symbol, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.Ordinal);
         _members = all.SelectMany(s => (s.Members ?? Array.Empty<StudioSourceInventoryMember>())
@@ -20,14 +20,14 @@ public sealed class SourceTypeReferenceResolver
 
     /// <summary>Ambiguous names are never silently bound to an assembly.</summary>
     public IReadOnlyList<StudioSourceInventorySymbol> Resolve(string sourceTypeReference) =>
-        _symbols.TryGetValue(sourceTypeReference, out var matches)
+        _symbols.TryGetValue(sourceTypeReference, out StudioSourceInventorySymbol[]? matches)
             ? Array.AsReadOnly(matches) : Array.Empty<StudioSourceInventorySymbol>();
 
     /// <summary>Report assembly display names are matched by simple name only; this is not assembly version qualification.</summary>
     public IReadOnlyList<StudioSourceInventorySymbol> ResolveMember(string assemblyDisplayName, string memberId)
     {
-        var simpleName = assemblyDisplayName.Split(',', 2)[0].Trim();
-        return _members.TryGetValue((simpleName, memberId), out var matches)
+        string simpleName = assemblyDisplayName.Split(',', 2)[0].Trim();
+        return _members.TryGetValue((simpleName, memberId), out StudioSourceInventorySymbol[]? matches)
             ? Array.AsReadOnly(matches) : Array.Empty<StudioSourceInventorySymbol>();
     }
 }

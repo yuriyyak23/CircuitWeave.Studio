@@ -69,9 +69,9 @@ internal sealed class WorkbenchExplorer : Component<WorkbenchExplorerProps>
         int memberLastPage = Math.Max(0, (selectedMembers.Length - 1) / memberPageSize);
         int memberCurrent = Math.Clamp(memberPage, 0, memberLastPage);
         IReadOnlyList<StudioObservedDependency> observed = sourceSelected is not null && selectedMember is not null &&
-            Props.Workspace?.SourceDependencies?.TryGetValue(sourceSelected.Assembly + "|" + sourceSelected.Symbol + "|" + selectedMember, out var refs) == true
+            Props.Workspace?.SourceDependencies?.TryGetValue(sourceSelected.Assembly + "|" + sourceSelected.Symbol + "|" + selectedMember, out IReadOnlyList<StudioObservedDependency>? refs) == true
             ? refs : Array.Empty<StudioObservedDependency>();
-        var mappedMember = sourceSelected?.Members?.FirstOrDefault(m => m.Id == selectedMember);
+        StudioSourceInventoryMember? mappedMember = sourceSelected?.Members?.FirstOrDefault(m => m.Id == selectedMember);
         IReadOnlyList<StudioGraphNode> mappedNodes = sourceSelected is not null && mappedMember is not null && Props.Workspace is not null
             ? SourceMappedNodes.ForMember(Props.Workspace, sourceSelected, mappedMember) : Array.Empty<StudioGraphNode>();
         const int mappedPageSize = 20;
@@ -145,7 +145,7 @@ internal sealed class WorkbenchExplorer : Component<WorkbenchExplorerProps>
                     Props.Ux00Pilot
                         ? StudioVisuals.SelectedNodeAction(
                             node.Kind + " · " + node.DisplayName +
-                            (node.Properties?.TryGetValue("targetStatus", out var status) == true && status == "unresolved" ?
+                            (node.Properties?.TryGetValue("targetStatus", out string? status) == true && status == "unresolved" ?
                                 " · unresolved target" : ""),
                             node.Id == Props.SelectedNodeId,
                             () => Props.Select(node.Id)).WithKey(node.Id)
@@ -255,7 +255,7 @@ internal sealed class WorkbenchExplorer : Component<WorkbenchExplorerProps>
                                 .AutomationName("Show members in source part " + part.File + ":" + part.Line),
                             TextBlock(capturedFiles is not null && capturedFiles.TryGetValue(part.File, out global::CircuitWeave.Studio.Integration.StudioCapturedSourceFile? sourceFile)
                                 ? "Producer-captured SHA-256 " + sourceFile.Sha256 + " · " + sourceFile.Length + " bytes; current file not checked."
-                                : generatedFiles is not null && generatedFiles.TryGetValue(part.File, out var generatedFile)
+                                : generatedFiles is not null && generatedFiles.TryGetValue(part.File, out global::CircuitWeave.Studio.Integration.StudioGeneratedSourceFile? generatedFile)
                                     ? "Generated snapshot · " + generatedFile.Generator + " · " + generatedFile.HintName + " · SHA-256 " + generatedFile.Sha256
                                     : "No captured source identity available.").Opacity(0.7),
                             Button("Show captured source", () =>
@@ -379,7 +379,7 @@ internal sealed class WorkbenchInspector : Component<WorkbenchInspectorProps>
         string? capturedExcerpt = origin is not null && Props.Workspace is not null ? CapturedNodeSource.Excerpt(Props.Workspace, origin) : null;
         StudioSourceLocation? targetOrigin = InstanceTargetSource.Resolve(Props.Graph, Props.Workspace?.SourceMap, selected?.Id);
         string? targetExcerpt = targetOrigin is not null && Props.Workspace is not null ? CapturedNodeSource.Excerpt(Props.Workspace, targetOrigin) : null;
-        var artifacts = Props.Workspace?.Artifacts ?? Array.Empty<StudioArtifactInspection>();
+        IReadOnlyList<StudioArtifactInspection> artifacts = Props.Workspace?.Artifacts ?? Array.Empty<StudioArtifactInspection>();
         const int pageSize = 25;
         int lastPage = Math.Max(0, (artifacts.Count - 1) / pageSize);
         int page = Math.Clamp(artifactPage, 0, lastPage);
@@ -397,8 +397,8 @@ internal sealed class WorkbenchInspector : Component<WorkbenchInspectorProps>
                 TextBlock("Kind: " + (selected?.Kind.ToString() ?? "—")),
                 TextBlock("Width: " + (selected?.Width ?? "not specified")),
                 TextBlock("Module: " + (selected?.ModuleId ?? "top/root")),
-                TextBlock(selected?.Kind == StudioGraphNodeKind.Instance && selected.Properties?.TryGetValue("targetModule", out var targetModule) == true
-                    ? "Target: " + targetModule + (selected.Properties.TryGetValue("targetStatus", out var targetStatus) && targetStatus == "unresolved" ? " · unresolved in published HWIR" : " · present") : "")
+                TextBlock(selected?.Kind == StudioGraphNodeKind.Instance && selected.Properties?.TryGetValue("targetModule", out string? targetModule) == true
+                    ? "Target: " + targetModule + (selected.Properties.TryGetValue("targetStatus", out string? targetStatus) && targetStatus == "unresolved" ? " · unresolved in published HWIR" : " · present") : "")
             )),
             targetOrigin is null ? VStack() : Card(VStack(6,
                 TextBlock("Instance target source").Bold(),

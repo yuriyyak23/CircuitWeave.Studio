@@ -35,9 +35,9 @@ public sealed record SourceWorkspaceSelection(
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(entry);
-        var kind = entry.TextState == SourceTextState.Available
+        StudioArtifactKind kind = entry.TextState == SourceTextState.Available
             ? StudioArtifactKind.CapturedSources : StudioArtifactKind.SourceInventory;
-        var matching = session.Artifacts.Where(x => x.Artifact.Kind == kind).Take(2).ToArray();
+        StudioArtifactInspection[] matching = session.Artifacts.Where(x => x.Artifact.Kind == kind).Take(2).ToArray();
         if (matching.Length != 1 || !matching[0].HasDeclaredDigest ||
             !IsDigest(matching[0].ActualSha256)) return null;
         return new(session.Project.ProjectId, revision, matching[0].Artifact.Id,
@@ -49,7 +49,7 @@ public sealed record SourceWorkspaceSelection(
         if (session is null || revision != Revision ||
             !string.Equals(session.Project.ProjectId, ProjectId, StringComparison.Ordinal) ||
             ViewKind != SourceViewKind || !IsDigest(ArtifactSha256)) return false;
-        var kind = Entry.TextState == SourceTextState.Available
+        StudioArtifactKind kind = Entry.TextState == SourceTextState.Available
             ? StudioArtifactKind.CapturedSources : StudioArtifactKind.SourceInventory;
         if (!session.Artifacts.Any(x => x.Artifact.Kind == kind &&
             x.Artifact.Id == ArtifactId && x.HasDeclaredDigest &&
@@ -95,15 +95,15 @@ public sealed class SourceWorkspaceIndex
         IReadOnlyDictionary<string, string>? captured, CancellationToken cancellationToken = default)
     {
         if (inventory is null) return new([], null, false);
-        var files = new Dictionary<string, StudioCapturedSourceFile>(StringComparer.OrdinalIgnoreCase);
-        var ambiguousFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var file in inventory.CapturedSourceFiles ?? [])
+        Dictionary<string, StudioCapturedSourceFile> files = new Dictionary<string, StudioCapturedSourceFile>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> ambiguousFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (StudioCapturedSourceFile file in inventory.CapturedSourceFiles ?? [])
         {
             cancellationToken.ThrowIfCancellationRequested();
             // The accepted loader validates the source manifest and raw captured bytes.
             if (!files.TryAdd(file.Path, file)) ambiguousFiles.Add(file.Path);
         }
-        var entries = new List<SourceOutlineEntry>();
+        List<SourceOutlineEntry> entries = new List<SourceOutlineEntry>();
         bool truncated = false;
 
         void Add(string assembly, string type, string? member, string kind,
@@ -114,8 +114,8 @@ public sealed class SourceWorkspaceIndex
             string label = type;
             int dot = label.LastIndexOf('.');
             string ns = dot < 0 ? "(global)" : label[..dot]; // grouping label only
-            files.TryGetValue(path ?? "", out var capturedFile);
-            var state = SourceTextState.InventoryOnly;
+            files.TryGetValue(path ?? "", out StudioCapturedSourceFile? capturedFile);
+            SourceTextState state = SourceTextState.InventoryOnly;
             if (ambiguousFiles.Contains(path ?? "")) state = SourceTextState.Unsupported;
             else if (captured is not null && capturedFile is not null)
             {
@@ -123,7 +123,7 @@ public sealed class SourceWorkspaceIndex
                     !capturedFile.Sha256.All(char.IsAsciiHexDigit) ||
                     capturedFile.Length is < 0 or > 2 * 1024 * 1024
                     ? SourceTextState.Unsupported
-                    : captured.TryGetValue(capturedFile.Path, out var text)
+                    : captured.TryGetValue(capturedFile.Path, out string? text)
                         ? text.Length > 2 * 1024 * 1024
                             ? SourceTextState.Unsupported : SourceTextState.Available
                         : SourceTextState.NoText;
@@ -140,15 +140,15 @@ public sealed class SourceWorkspaceIndex
                 blocker, hwir, evidence, dependencies));
         }
 
-        foreach (var type in inventory.Symbols)
+        foreach (StudioSourceInventorySymbol type in inventory.Symbols)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (truncated) break;
-            var decl = type.Declarations.Count == 1 ? type.Declarations[0] : null;
+            StudioSourceInventoryDeclaration? decl = type.Declarations.Count == 1 ? type.Declarations[0] : null;
             Add(type.Assembly, type.Symbol, null, type.Kind,
                 decl?.File, decl?.Line, decl?.Column, type.BlockingReason,
                 type.ProducerStageStatus?.Hwir, type.ProducerStageStatus?.IndependentVerification, null);
-            foreach (var member in type.Members ?? [])
+            foreach (StudioSourceInventoryMember member in type.Members ?? [])
             {
                 if (truncated) break;
                 if (member.Locations.Count == 0)
@@ -159,7 +159,7 @@ public sealed class SourceWorkspaceIndex
                         member.ObservedDependencyCount);
                     continue;
                 }
-                foreach (var location in member.Locations.Distinct())
+                foreach (StudioSourceInventoryMemberLocation? location in member.Locations.Distinct())
                 {
                     if (truncated) break;
                     Add(type.Assembly, type.Symbol, member.Id, member.Kind ?? "Member",
@@ -212,39 +212,39 @@ public sealed class SourceWorkspaceIndex
     {
         ArgumentNullException.ThrowIfNull(collapsed);
         bool filtering = !string.IsNullOrWhiteSpace(query);
-        var result = new List<SourceTreeRow>();
-        foreach (var assembly in Find(query, blockingOnly, availableOnly).GroupBy(e => e.Assembly, StringComparer.Ordinal))
+        List<SourceTreeRow> result = new List<SourceTreeRow>();
+        foreach (IGrouping<string, SourceOutlineEntry> assembly in Find(query, blockingOnly, availableOnly).GroupBy(e => e.Assembly, StringComparer.Ordinal))
         {
             string aKey = "assembly:" + assembly.Key.Length + ":" + assembly.Key;
             result.Add(new(aKey, SourceTreeLevel.Assembly, assembly.Key, null, true));
             if (!filtering && collapsed.Contains(aKey)) continue;
-            foreach (var ns in assembly.GroupBy(e => e.NamespaceLabel, StringComparer.Ordinal))
+            foreach (IGrouping<string, SourceOutlineEntry> ns in assembly.GroupBy(e => e.NamespaceLabel, StringComparer.Ordinal))
             {
                 string nKey = aKey + "/namespace:" + ns.Key.Length + ":" + ns.Key;
                 result.Add(new(nKey, SourceTreeLevel.Namespace, ns.Key, null, true));
                 if (!filtering && collapsed.Contains(nKey)) continue;
-                foreach (var type in ns.GroupBy(e => e.TypeSymbol, StringComparer.Ordinal))
+                foreach (IGrouping<string, SourceOutlineEntry> type in ns.GroupBy(e => e.TypeSymbol, StringComparer.Ordinal))
                 {
-                    var typeEntry = type.FirstOrDefault(e => !e.IsMember);
+                    SourceOutlineEntry? typeEntry = type.FirstOrDefault(e => !e.IsMember);
                     string tKey = nKey + "/type:" + type.Key.Length + ":" + type.Key;
                     result.Add(new(tKey, SourceTreeLevel.Type, type.Key,
                         typeEntry, type.Any(e => e.IsMember)));
                     if (!filtering && collapsed.Contains(tKey)) continue;
                     if (groupFiles)
                     {
-                        foreach (var file in type.Where(e => e.IsMember).GroupBy(
+                        foreach (IGrouping<string, SourceOutlineEntry> file in type.Where(e => e.IsMember).GroupBy(
                             e => e.File ?? "(no published location)", StringComparer.Ordinal))
                         {
                             string fKey = tKey + "/file:" + file.Key.Length + ":" + file.Key;
                             result.Add(new(fKey, SourceTreeLevel.File, file.Key, null, true));
                             if (!filtering && collapsed.Contains(fKey)) continue;
-                            foreach (var member in file)
+                            foreach (SourceOutlineEntry? member in file)
                                 result.Add(new(member.Key, SourceTreeLevel.Member,
                                     member.MemberId!, member, false));
                         }
                     }
                     else
-                        foreach (var member in type.Where(e => e.IsMember))
+                        foreach (SourceOutlineEntry? member in type.Where(e => e.IsMember))
                             result.Add(new(member.Key, SourceTreeLevel.Member,
                                 member.MemberId!, member, false));
                 }
@@ -265,7 +265,7 @@ public sealed class SourceWorkspaceIndex
             entry.TextState != SourceTextState.Available ||
             !_entries.Any(e => e.Key == entry.Key && e == entry) ||
             entry.File is null || entry.FileSha256 is null || _captured is null ||
-            !_captured.TryGetValue(entry.File, out var text)) return null;
+            !_captured.TryGetValue(entry.File, out string? text)) return null;
         return SourceDocumentModel.Create(entry.File, entry.FileSha256, text);
     }
 }

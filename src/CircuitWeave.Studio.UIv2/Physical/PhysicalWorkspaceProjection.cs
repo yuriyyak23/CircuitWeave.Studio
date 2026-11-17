@@ -74,16 +74,16 @@ public static class PhysicalWorkspaceProjection
 
         // The StudioWorkspaceLoader alone admits this immutable session. Never
         // re-open files, guess a report from a path, or scan an unbounded inventory.
-        var inspected = session.Artifacts.Take(MaxInspectedArtifacts).ToArray();
+        StudioArtifactInspection[] inspected = session.Artifacts.Take(MaxInspectedArtifacts).ToArray();
         bool incomplete = session.Artifacts.Count > MaxInspectedArtifacts;
-        var netlists = inspected.Where(a =>
+        StudioArtifactInspection[] netlists = inspected.Where(a =>
             a.Artifact.Kind == StudioArtifactKind.YosysNetlist).ToArray();
-        var reports = inspected.Where(a => IsKnownPhysicalCandidate(a.Artifact)).ToArray();
+        StudioArtifactInspection[] reports = inspected.Where(a => IsKnownPhysicalCandidate(a.Artifact)).ToArray();
 
-        var duplicateIds = reports.GroupBy(a => a.Artifact.Id, StringComparer.Ordinal)
+        HashSet<string> duplicateIds = reports.GroupBy(a => a.Artifact.Id, StringComparer.Ordinal)
             .Where(g => g.Count() > 1).Select(g => g.Key)
             .ToHashSet(StringComparer.Ordinal);
-        var duplicateHashes = reports.Where(a => IsSha256(a.ActualSha256))
+        HashSet<string> duplicateHashes = reports.Where(a => IsSha256(a.ActualSha256))
             .GroupBy(a => a.ActualSha256, StringComparer.OrdinalIgnoreCase)
             .Where(g => g.Count() > 1).Select(g => g.Key)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -99,13 +99,13 @@ public static class PhysicalWorkspaceProjection
             netlists.Length == 0 ? PhysicalPrerequisiteState.Absent :
             PhysicalPrerequisiteState.NotSupported;
 
-        var rows = reports.Take(MaxVisibleCandidates)
+        PhysicalReportCandidate[] rows = reports.Take(MaxVisibleCandidates)
             .Select(a => Candidate(a, stale, incomplete,
                 duplicateIds.Contains(a.Artifact.Id) ||
                 duplicateHashes.Contains(a.ActualSha256)))
             .ToArray();
 
-        var prerequisiteRows = new[]
+        PhysicalPrerequisite[] prerequisiteRows = new[]
         {
             new PhysicalPrerequisite("Synthesis netlist", netlistState,
                 incomplete ? "Inventory exceeds bounded scan; completeness unknown." :
@@ -157,22 +157,22 @@ public static class PhysicalWorkspaceProjection
         string filter = (query ?? "").Trim();
         if (filter.Length > 128)
             return new([], 0, 0, session.Artifacts.Count > MaxInspectedArtifacts, true);
-        var physical = session.Artifacts.Take(MaxInspectedArtifacts)
+        StudioArtifactInspection[] physical = session.Artifacts.Take(MaxInspectedArtifacts)
             .Where(x => IsKnownPhysicalCandidate(x.Artifact)).ToArray();
         bool incomplete = session.Artifacts.Count > MaxInspectedArtifacts;
-        var repeatedIds = physical.GroupBy(x => x.Artifact.Id, StringComparer.Ordinal)
+        HashSet<string> repeatedIds = physical.GroupBy(x => x.Artifact.Id, StringComparer.Ordinal)
             .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
-        var repeatedHashes = physical.Where(x => IsSha256(x.ActualSha256))
+        HashSet<string> repeatedHashes = physical.Where(x => IsSha256(x.ActualSha256))
             .GroupBy(x => x.ActualSha256, StringComparer.OrdinalIgnoreCase)
             .Where(g => g.Count() > 1).Select(g => g.Key)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var matching = physical.Where(x => filter.Length == 0 ||
+        StudioArtifactInspection[] matching = physical.Where(x => filter.Length == 0 ||
             x.Artifact.Id.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
             (x.Artifact.MediaType?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false))
             .OrderBy(x => x.Artifact.Id, StringComparer.Ordinal).ToArray();
         int last = Math.Max(0, (matching.Length - 1) / MaxVisibleCandidates);
         int current = Math.Clamp(page, 0, last);
-        var rows = matching.Skip(current * MaxVisibleCandidates)
+        PhysicalReportCandidate[] rows = matching.Skip(current * MaxVisibleCandidates)
             .Take(MaxVisibleCandidates)
             .Select(x => Candidate(x, stale, incomplete,
                 repeatedIds.Contains(x.Artifact.Id) ||

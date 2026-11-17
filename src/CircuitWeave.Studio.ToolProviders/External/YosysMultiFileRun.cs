@@ -55,18 +55,18 @@ public sealed class YosysMultiFileRun
                 defines.Any(x => !Regex.IsMatch(x.Key ?? "", @"\A[A-Za-z_][A-Za-z0-9_]{0,63}\z") ||
                     !Regex.IsMatch(x.Value ?? "", @"\A[A-Za-z0-9_]{1,64}\z")))
                 throw new InvalidDataException("Use safe relative paths and literal alphanumeric defines.");
-            var compileFiles = files.Where(x => x.EndsWith(".sv", StringComparison.Ordinal) || x.EndsWith(".v", StringComparison.Ordinal)).ToArray();
+            string[] compileFiles = files.Where(x => x.EndsWith(".sv", StringComparison.Ordinal) || x.EndsWith(".v", StringComparison.Ordinal)).ToArray();
             if (compileFiles.Length == 0) throw new InvalidDataException("Select at least one .sv or .v compilation file.");
             if (files.Any(x => !(x.EndsWith(".sv", StringComparison.Ordinal) || x.EndsWith(".v", StringComparison.Ordinal) ||
                                  x.EndsWith(".svh", StringComparison.Ordinal) || x.EndsWith(".vh", StringComparison.Ordinal))))
                 throw new InvalidDataException("Only lowercase .v, .sv, .vh and .svh names are supported.");
             await installation.RequireCurrentAsync(cancellationToken);
             using SlangSourceStage stage = await SlangSourceStage.CreateYosysAsync(sourceRoot, files, top!, includes, defines, cancellationToken);
-            var marker = WindowsYosysAppContainerRunner.IdentityArgument(installation);
+            string marker = WindowsYosysAppContainerRunner.IdentityArgument(installation);
             ApprovedToolAction version = new ApprovedToolAction("version", "yosys-structural", [marker, "-V"], Budget, 4096);
             IEnumerable<string> options = includes.Select(x => "-I" + x).Concat(defines.OrderBy(x => x.Key, StringComparer.Ordinal)
                 .Select(x => "-D" + x.Key + "=" + x.Value)).Concat(compileFiles);
-            var script = "read_verilog -sv " + string.Join(' ', options) + "; hierarchy -top " + top + "; proc; opt; write_json";
+            string script = "read_verilog -sv " + string.Join(' ', options) + "; hierarchy -top " + top + "; proc; opt; write_json";
             ApprovedToolAction action = new ApprovedToolAction("netlist", "yosys-structural", [marker, "-Q", "-T", "-q", "-p", script], Budget, 1024 * 1024);
             ApprovedToolProvider provider = new ApprovedToolProvider("yosys", expectedVersion!, installation.FileSha256["yosys.exe"],
                 Path.GetDirectoryName(installation.ExecutablePath)!, installation.ExecutablePath, stage.Root, [version, action]);
@@ -74,7 +74,7 @@ public sealed class YosysMultiFileRun
                 new WindowsYosysAppContainerRunner(installation), executionLimits: executionLimits);
             ToolExecutionReceipt versionResult = await ExecuteAsync(version);
             if (versionResult.Status != ToolRunStatus.CompletedUnqualified) return new(versionResult.Status, YosysFailureMessage.Format(versionResult));
-            var line = versionResult.CapturedStdout.Trim();
+            string line = versionResult.CapturedStdout.Trim();
             if (!(line == "Yosys " + expectedVersion || line.StartsWith("Yosys " + expectedVersion + " ", StringComparison.Ordinal)))
                 return new(ToolRunStatus.Blocked, "Unexpected Yosys version: " + line);
             await stage.RequireCurrentAsync(cancellationToken);

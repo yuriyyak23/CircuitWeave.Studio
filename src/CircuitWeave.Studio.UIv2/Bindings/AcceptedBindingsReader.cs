@@ -36,8 +36,8 @@ internal sealed class AcceptedBindingsReader
                 BindingMatrixAvailability.Blocked,
                 "S02_AMBIGUOUS_LOCK: multiple accepted locks; no implicit lock selection.");
 
-        var manifest = manifests[0];
-        var lockArtifact = locks.SingleOrDefault();
+        StudioArtifactInspection manifest = manifests[0];
+        StudioArtifactInspection? lockArtifact = locks.SingleOrDefault();
         try
         {
             string workspace = Path.GetDirectoryName(session.ProjectPath) ??
@@ -101,11 +101,11 @@ internal sealed class AcceptedBindingsReader
 
         string workspace = Path.GetDirectoryName(session.ProjectPath) ??
             throw new InvalidDataException("S02_COMPARE_PATH: accepted project directory missing.");
-        var report = await _reader.OpenAsync(workspace, session.Project,
+        BindingsInspection report = await _reader.OpenAsync(workspace, session.Project,
             bindingArtifactId: manifestId, lockArtifactId: lockId,
             cancellationToken: cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        var matrix = BindingMatrixProjection.FromInspection(
+        BindingMatrixSnapshot matrix = BindingMatrixProjection.FromInspection(
             session, manifests[0], locks[0], report);
         if (matrix.Availability != BindingMatrixAvailability.Inspected)
             throw new InvalidDataException("S02_COMPARE_REFUSED: " + matrix.Detail);

@@ -76,7 +76,7 @@ public sealed class VvpRuntimeSnapshot
         string identity = ComputeIdentity(hashes);
         SafeToolPaths.CheckComponentsNoLinks(bin, directory: true);
         SafeToolPaths.CheckComponentsNoLinks(library, directory: true);
-        foreach (var file in files) SafeToolPaths.CheckComponentsNoLinks(file.Path, directory: false);
+        foreach ((string Key, string Path, bool Executable) file in files) SafeToolPaths.CheckComponentsNoLinks(file.Path, directory: false);
         return new(executable, library, hashes, identity);
     }
 

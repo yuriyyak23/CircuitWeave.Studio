@@ -28,17 +28,17 @@ public static class ExternalToolPanelSelector
                 !panels.Add(panel.PanelId))
                 throw new ArgumentException("Invalid or duplicate trusted panel identifier", nameof(hostDescriptors));
             tools.TryGetValue(panel.CapabilityId, out ExternalPanelCapabilityRow? inspection);
-            var match = !string.IsNullOrWhiteSpace(acceptedWorkspaceId) &&
+            bool match = !string.IsNullOrWhiteSpace(acceptedWorkspaceId) &&
                 (panel.RequiredWorkspaceCapability is null ||
                  acceptedCapabilities.Contains(panel.RequiredWorkspaceCapability)) &&
                 (panel.RequiredArtifactRole is null ||
                  panel.RequiredFormatVersion is not null &&
-                 acceptedArtifactVersions.TryGetValue(panel.RequiredArtifactRole, out var version) &&
+                 acceptedArtifactVersions.TryGetValue(panel.RequiredArtifactRole, out string? version) &&
                  string.Equals(version, panel.RequiredFormatVersion, StringComparison.Ordinal));
 
             ExternalPanelAvailability availability = !match ? ExternalPanelAvailability.Unsupported :
                 inspection?.Availability ?? ExternalPanelAvailability.NotInstalled;
-            var reason = !match
+            string reason = !match
                 ? "Unsupported: workspace capability or exact format version not available"
                 : inspection?.Diagnostic ?? "NotInstalled: host has no approved matching tool";
             rows.Add(new ExternalPanelRow(panel.PanelId, panel.CapabilityId, panel.DisplayTitle,

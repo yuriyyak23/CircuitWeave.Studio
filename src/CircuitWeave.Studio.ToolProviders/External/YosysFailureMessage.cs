@@ -7,8 +7,8 @@ internal static class YosysFailureMessage
     {
         if (receipt.Status != ToolRunStatus.ProcessFailed || string.IsNullOrWhiteSpace(receipt.CapturedStderr))
             return receipt.Diagnostic;
-        var source = receipt.CapturedStderr;
-        var chars = source.Take(400).Select(c => char.IsControl(c) ? ' ' : c).ToArray();
+        string source = receipt.CapturedStderr;
+        char[] chars = source.Take(400).Select(c => char.IsControl(c) ? ' ' : c).ToArray();
         return receipt.Diagnostic + " (exit " + receipt.ExitCode + ") · stderr: " + new string(chars).Trim() +
             (source.Length > chars.Length ? "…" : "");
     }

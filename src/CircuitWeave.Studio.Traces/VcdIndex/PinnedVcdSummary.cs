@@ -28,7 +28,7 @@ public static class PinnedVcdSummary
     /// <summary>Capture explicitly selected bytes without authenticating their origin.</summary>
     public static async Task<PinnedVcdIndex> CaptureSelectedAsync(string path, CancellationToken token = default)
     {
-        var digest = await HashCurrentAsync(path, token);
+        string digest = await HashCurrentAsync(path, token);
         return await CaptureAsync(path, digest, token);
     }
     public static Task RequireCurrentAsync(PinnedVcdIndex pinned, CancellationToken token = default)
@@ -97,11 +97,11 @@ public static class PinnedVcdSummary
             try
             {
                 VcdIndexedReader reader = new();
-                var carry = await reader.ReadCarryInAsync(
+                StudioLoadResult<VcdIndexedCarryIn> carry = await reader.ReadCarryInAsync(
                     pinned.Index, signal.HierarchicalName, start, token).ConfigureAwait(false);
                 if (carry.Value is null)
                     throw new InvalidDataException(carry.Error ?? "Cannot establish indexed carry-in.");
-                var page = await reader.ReadRangeAsync(pinned.Index, start, end,
+                StudioLoadResult<VcdRangePage> page = await reader.ReadRangeAsync(pinned.Index, start, end,
                     signal.HierarchicalName, 100, null, token).ConfigureAwait(false);
                 if (page.Value is null)
                     throw new InvalidDataException(page.Error ?? "Cannot read indexed VCD window.");
@@ -130,7 +130,7 @@ public static class PinnedVcdSummary
     {
         if (sha256 is not { Length: 64 } || !sha256.All(Uri.IsHexDigit))
             throw new ArgumentException("A SHA-256 digest is required.");
-        var actual = await HashCurrentAsync(path, token);
+        string actual = await HashCurrentAsync(path, token);
         if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(actual), Convert.FromHexString(sha256)))
             throw new InvalidDataException("STALE: VCD bytes differ from the selected candidate.");
     }
@@ -141,16 +141,16 @@ public static class PinnedVcdSummary
             path.StartsWith("//", StringComparison.Ordinal) ||
             !string.Equals(path, Path.GetFullPath(path), StringComparison.Ordinal))
             throw new ArgumentException("A canonical local absolute VCD path is required.");
-        var root = Path.GetPathRoot(path)!;
+        string root = Path.GetPathRoot(path)!;
         if (OperatingSystem.IsWindows() && path.AsSpan(root.Length).Contains(':'))
             throw new ArgumentException("Alternate data streams are not supported.");
         if (OperatingSystem.IsWindows() && new DriveInfo(root).DriveType == DriveType.Network)
             throw new InvalidDataException("Network VCD paths are not supported.");
         token.ThrowIfCancellationRequested();
-        var current = root;
+        string current = root;
         if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidDataException("VCD path contains a reparse point.");
-        foreach (var component in path[root.Length..].Split(
+        foreach (string component in path[root.Length..].Split(
                      [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.None))
         {
             if (component.Length == 0 || component is "." or "..")
@@ -162,13 +162,13 @@ public static class PinnedVcdSummary
         await using FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
             65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
         if (stream.Length >= VcdIndexedReader.MaxFileBytes) throw new InvalidDataException("VCD exceeds index limit.");
-        var length = stream.Length;
+        long length = stream.Length;
         using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var buffer = new byte[65536];
-        var remaining = length;
+        byte[] buffer = new byte[65536];
+        long remaining = length;
         while (remaining > 0)
         {
-            var count = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), token);
+            int count = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), token);
             if (count == 0) throw new InvalidDataException("VCD shrank while hashing.");
             hash.AppendData(buffer, 0, count); remaining -= count;
         }

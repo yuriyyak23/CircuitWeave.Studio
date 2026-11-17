@@ -64,11 +64,11 @@ internal static class PhysicalDashboardModel
             : "NotAvailable: manifest alone has no independently selected physical target, " +
               "constraints/PDK/corner pins or report UTC; report bytes cannot be admitted here.";
 
-        var metrics = new List<PhysicalMetricRow>();
+        List<PhysicalMetricRow> metrics = new List<PhysicalMetricRow>();
         if (snapshotWarning is null && reportBindings is not null)
         {
-            var usedArtifacts = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var binding in reportBindings.Take(MaximumReportBindings))
+            HashSet<string> usedArtifacts = new HashSet<string>(StringComparer.Ordinal);
+            foreach (PhysicalReportBinding? binding in reportBindings.Take(MaximumReportBindings))
             {
                 if (binding is null || binding.View is null ||
                     binding.SnapshotRevision != revision ||
@@ -76,15 +76,15 @@ internal static class PhysicalDashboardModel
                     !string.Equals(binding.ProjectPath, workspace.ProjectPath, StringComparison.Ordinal))
                     continue;
 
-                var view = binding.View;
-                var id = view.Identity;
+                PhysicalReportView view = binding.View;
+                PhysicalReportIdentity id = view.Identity;
                 if (view.IsVerifiedEvidence || !IsPhysicalFormat(id.Format))
                     continue;
 
                 // Report SHA-256, size, media type and original manifest identity
                 // MUST resolve to exactly one inspected artifact. Identical bytes
                 // published under multiple artifact IDs are ambiguous, not exact.
-                var matches = workspace.Artifacts.Where(a =>
+                StudioArtifactInspection[] matches = workspace.Artifacts.Where(a =>
                     a.Artifact.Kind == StudioArtifactKind.VerificationReport &&
                     string.Equals(a.Artifact.MediaType, id.Format, StringComparison.Ordinal) &&
                     a.HasDeclaredDigest && a.Artifact.ByteLength == a.ActualSize &&
@@ -96,7 +96,7 @@ internal static class PhysicalDashboardModel
                 if (matches.Length != 1 || !usedArtifacts.Add(matches[0].Artifact.Id))
                     continue;
 
-                foreach (var metric in view.Metrics.Take(8))
+                foreach (PhysicalMetric? metric in view.Metrics.Take(8))
                 {
                     if (!double.IsFinite(metric.Value) ||
                         !string.Equals(metric.ReportSha256, id.ReportSha256, StringComparison.OrdinalIgnoreCase) ||
@@ -134,9 +134,9 @@ internal static class PhysicalDashboardModel
         string query = (identifierOrMediaType ?? "").Trim();
         if (query.Length > 128) return new([], 0, true);
 
-        var result = new List<PhysicalArtifactRow>();
+        List<PhysicalArtifactRow> result = new List<PhysicalArtifactRow>();
         int matches = 0;
-        foreach (var item in workspace.Artifacts)
+        foreach (StudioArtifactInspection item in workspace.Artifacts)
         {
             if (query.Length != 0 &&
                 !item.Artifact.Id.Contains(query, StringComparison.Ordinal) &&
@@ -152,7 +152,7 @@ internal static class PhysicalDashboardModel
 
     internal static PhysicalArtifactRow ProjectArtifact(StudioArtifactInspection item)
     {
-        var reference = item.Artifact;
+        StudioArtifactReference reference = item.Artifact;
         bool hasDeclaredDigest = reference.Sha256 is not null;
         bool digestValid = IsSha256(reference.Sha256);
         bool observedValid = IsSha256(item.ActualSha256);

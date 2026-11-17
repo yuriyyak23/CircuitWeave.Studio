@@ -18,11 +18,11 @@ internal static class SourceAnalyzer
             System.Text.Encoding.UTF8.GetBytes(source)));
     public static string BuildReport(IReadOnlyList<SourceFile> files, IReadOnlyList<SourceType> types)
     {
-        var lines = new List<string> { "# C# import analysis", "", "Syntactic analysis only. Sources were neither compiled nor executed.",
+        List<string> lines = new List<string> { "# C# import analysis", "", "Syntactic analysis only. Sources were neither compiled nor executed.",
             "Selected files: " + files.Count, "Types found: " + types.Count, "", "## Files" };
         lines.AddRange(files.Select(f => $"- `{f.Path}`" + (f.Error is null ? " · read" : " · ERROR: " + f.Error)));
         lines.AddRange(new[] { "", "## Types and observed references" });
-        foreach (var t in types)
+        foreach (SourceType t in types)
         {
             lines.Add($"### {t.Kind} `{t.Namespace}.{t.Name}`");
             lines.Add($"Source: `{t.File}`");
@@ -79,8 +79,8 @@ internal static class SourceAnalyzer
 
     public static IReadOnlyList<string> FindFiles(string root, CancellationToken token)
     {
-        var result = new List<string>();
-        var pending = new Stack<string>();
+        List<string> result = new List<string>();
+        Stack<string> pending = new Stack<string>();
         string scanRoot = Path.GetFullPath(root);
         // Never recurse through source junctions/symlinks: the importer only
         // inventories the explicitly chosen local source tree.
@@ -111,7 +111,7 @@ internal static class SourceAnalyzer
     public static async Task<(IReadOnlyList<SourceFile> Files, IReadOnlyList<SourceType> Types)> AnalyzeAsync(
         IReadOnlyList<string> paths, CancellationToken token, IProgress<int>? progress = null)
     {
-        var files = new List<SourceFile>(); var types = new List<SourceType>(); int done = 0;
+        List<SourceFile> files = new List<SourceFile>(); List<SourceType> types = new List<SourceType>(); int done = 0;
         foreach (string path in paths)
         {
             token.ThrowIfCancellationRequested();
@@ -129,13 +129,13 @@ internal static class SourceAnalyzer
                     token.ThrowIfCancellationRequested();
                     string kind = declaration switch { ClassDeclarationSyntax => "Класс", StructDeclarationSyntax => "Структура", InterfaceDeclarationSyntax => "Интерфейс", EnumDeclarationSyntax => "Перечисление", _ => "Тип" };
                     string ns = declaration.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().FirstOrDefault()?.Name.ToString() ?? "(глобальное пространство)";
-                    var members = declaration switch
+                    string[] members = declaration switch
                     {
                         TypeDeclarationSyntax type => type.Members.Select(MemberDescription).ToArray(),
                         EnumDeclarationSyntax e => e.Members.Select(x => "значение " + x.Identifier.ValueText).ToArray(),
                         _ => Array.Empty<string>()
                     };
-                    var warnings = new List<string>();
+                    List<string> warnings = new List<string>();
                     warnings.AddRange(parseIssues);
                     if (declaration.Modifiers.Any(SyntaxKind.PartialKeyword)) warnings.Add("Объявлен как partial: шаблон отражает только выбранный файл.");
                     if (declaration.DescendantNodes().Any(n => n is PointerTypeSyntax or UnsafeStatementSyntax)) warnings.Add("Есть unsafe/pointer конструкция.");
@@ -145,7 +145,7 @@ internal static class SourceAnalyzer
                     if (declaration.DescendantNodes().OfType<IdentifierNameSyntax>().Any(n => n.Identifier.ValueText is "Dictionary" or "ConcurrentQueue" or "ILogger")) warnings.Add("Коллекция, очередь или логирование требуют ручного переноса.");
                     if (declaration.DescendantNodes().Any(n => n is InvocationExpressionSyntax)) warnings.Add("Вызовы методов требуют ручной оценки аппаратного поведения.");
                     if (declaration.DescendantNodes().Any(n => n is PropertyDeclarationSyntax p && (p.AccessorList?.Accessors.Any(a => a.Body is not null || a.ExpressionBody is not null) ?? false))) warnings.Add("Свойства с логикой требуют ручного анализа.");
-                    var dependencies = declaration.DescendantNodes().OfType<ObjectCreationExpressionSyntax>().Select(x => x.Type.ToString())
+                    string[] dependencies = declaration.DescendantNodes().OfType<ObjectCreationExpressionSyntax>().Select(x => x.Type.ToString())
                         .Concat(declaration.DescendantNodes().OfType<IdentifierNameSyntax>().Where(x => x.Parent is TypeSyntax).Select(x => x.Identifier.ValueText))
                         .Where(x => x != declaration.Identifier.ValueText).Distinct().Take(30).ToArray();
                     types.Add(new(declaration.Identifier.ValueText, kind, ns, path, declaration.ToFullString(), members, dependencies, warnings, true, declaration.SpanStart));

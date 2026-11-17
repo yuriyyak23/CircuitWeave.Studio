@@ -42,21 +42,21 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             PhysicalWorkspaceProjection.SearchCandidates(Props.Session, Props.Stale, search, page);
         PhysicalObservationData observed = PhysicalObservationProjection.Build(
             Props.Session, Props.Revision, Props.Stale, Props.BoundReports);
-        var selectedCandidate = candidates.Rows.FirstOrDefault(x =>
+        PhysicalReportCandidate? selectedCandidate = candidates.Rows.FirstOrDefault(x =>
             selection?.IsCurrent(Props.Session, Props.Revision, Props.Stale, x) == true);
-        var selectedRun = observed.Reports.FirstOrDefault(x => x.Key == runKey);
-        var a = observed.Reports.FirstOrDefault(x => x.Key == leftKey);
-        var b = observed.Reports.FirstOrDefault(x => x.Key == rightKey);
-        var commonMetrics = a is null || b is null ? Array.Empty<string>() :
+        PhysicalObservedRun? selectedRun = observed.Reports.FirstOrDefault(x => x.Key == runKey);
+        PhysicalObservedRun? a = observed.Reports.FirstOrDefault(x => x.Key == leftKey);
+        PhysicalObservedRun? b = observed.Reports.FirstOrDefault(x => x.Key == rightKey);
+        string[] commonMetrics = a is null || b is null ? Array.Empty<string>() :
             a.Metrics.Select(m => m.Name).Intersect(b.Metrics.Select(m => m.Name),
                 StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
-        var comparison = commonMetrics.Length == 0
+        PhysicalRunComparison comparison = commonMetrics.Length == 0
             ? PhysicalObservationProjection.Compare(a, b, "no comparable metric")
             : PhysicalObservationProjection.Compare(a, b, commonMetrics[0]);
-        var runChoices = new[] { "All independently pinned runs" }.Concat(
+        string[] runChoices = new[] { "All independently pinned runs" }.Concat(
             observed.Reports.Select(r => UiSafetyPolicy.Preview(
                 r.Pins.TargetId + " · " + r.Pins.Corner + " · " + r.Pins.RunId, 90))).ToArray();
-        var currentRunIndex = Math.Max(0,
+        int currentRunIndex = Math.Max(0,
             Array.FindIndex(observed.Reports.ToArray(), r => r.Key == runKey) + 1);
 
         Element prerequisiteTable = VStack(5,
@@ -76,7 +76,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
 
         Element metricRows(string title, Func<PhysicalObservedMetric, bool> predicate)
         {
-            var rows = observed.Reports
+            (PhysicalObservedRun report, PhysicalObservedMetric metric)[] rows = observed.Reports
                 .Where(r => selectedRun is null || r.Key == selectedRun.Key)
                 .SelectMany(r => r.Metrics.Where(predicate).Select(m => (report: r, metric: m)))
                 .OrderBy(x => x.report.Pins.Corner, StringComparer.Ordinal)

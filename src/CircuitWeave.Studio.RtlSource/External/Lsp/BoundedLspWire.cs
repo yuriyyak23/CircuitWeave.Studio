@@ -19,10 +19,10 @@ public sealed class BoundedLspWire(Stream serverOutput, Stream serverInput, Time
 
     public async Task SendAsync(object message, CancellationToken token)
     {
-        var data = JsonSerializer.SerializeToUtf8Bytes(message);
+        byte[] data = JsonSerializer.SerializeToUtf8Bytes(message);
         if (data.Length > MaximumOutboundMessageBytes)
             throw new InvalidDataException("Oversized outbound LSP message.");
-        var header = Encoding.ASCII.GetBytes("Content-Length: " +
+        byte[] header = Encoding.ASCII.GetBytes("Content-Length: " +
             data.Length.ToString(CultureInfo.InvariantCulture) + "\r\n\r\n");
         await serverInput.WriteAsync(header, token);
         await serverInput.WriteAsync(data, token);
@@ -31,11 +31,11 @@ public sealed class BoundedLspWire(Stream serverOutput, Stream serverInput, Time
 
     public async Task<JsonDocument> ReadAsync(CancellationToken token)
     {
-        var header = new byte[MaximumHeaderBytes];
-        var length = 0;
+        byte[] header = new byte[MaximumHeaderBytes];
+        int length = 0;
         while (length < header.Length)
         {
-            var n = await serverOutput.ReadAsync(header.AsMemory(length, 1), token);
+            int n = await serverOutput.ReadAsync(header.AsMemory(length, 1), token);
             if (n == 0) throw new EndOfStreamException("LSP stream ended before a complete header.");
             length++;
             if (length >= 4 && header[length - 4] == '\r' &&
@@ -47,13 +47,13 @@ public sealed class BoundedLspWire(Stream serverOutput, Stream serverInput, Time
             throw new InvalidDataException("Oversized LSP header.");
         // Encoding.ASCII replaces non-ASCII bytes with '?' by default. Refuse
         // such headers instead of normalizing attacker-controlled framing.
-        for (var i = 0; i < length; i++)
+        for (int i = 0; i < length; i++)
             if (header[i] is 0 or > 127)
                 throw new InvalidDataException("Non-ASCII or NUL LSP header.");
-        var lines = Encoding.ASCII.GetString(header, 0, length - 4)
+        string[] lines = Encoding.ASCII.GetString(header, 0, length - 4)
             .Split("\r\n", StringSplitOptions.None);
-        var declared = -1;
-        foreach (var line in lines)
+        int declared = -1;
+        foreach (string line in lines)
         {
             if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
             {
@@ -66,7 +66,7 @@ public sealed class BoundedLspWire(Stream serverOutput, Stream serverInput, Time
         }
         if (declared < 1 || declared > MaximumMessageBytes)
             throw new InvalidDataException("LSP message exceeds bound.");
-        var payload = new byte[declared];
+        byte[] payload = new byte[declared];
         await serverOutput.ReadExactlyAsync(payload, token);
         try
         {

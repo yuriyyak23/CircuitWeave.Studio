@@ -1,3 +1,4 @@
+using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 
 namespace CircuitWeave.Studio.UIv2.Traceability;
@@ -14,10 +15,10 @@ public static class ExactSourceTargets
     {
         ArgumentNullException.ThrowIfNull(session);
         if (!session.Graph.Nodes.Any(n => n.Id == graphNodeId)) return null;
-        var matches = session.SourceMap?.Mappings
+        StudioImportedSourceMapping[]? matches = session.SourceMap?.Mappings
             .Where(m => m.GraphNodeId == graphNodeId).Take(2).ToArray();
         if (matches is not { Length: 1 }) return null;
-        var src = matches[0].Source;
+        StudioSourceLocation src = matches[0].Source;
         return new(graphNodeId, src.Repository, src.Commit, src.RelativePath, src.Line, src.Column);
     }
 }

@@ -21,7 +21,7 @@ public sealed class GtkWaveRuntimeSnapshot
         ExecutablePath = executable;
         LibraryDirectory = library;
         FileSha256 = new ReadOnlyDictionary<string, string>(files);
-        var canonical = string.Join('\n', files.OrderBy(x => x.Key, StringComparer.Ordinal)
+        string canonical = string.Join('\n', files.OrderBy(x => x.Key, StringComparer.Ordinal)
             .Select(x => x.Key + ":" + x.Value)) + "\n";
         IdentitySha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
@@ -29,11 +29,11 @@ public sealed class GtkWaveRuntimeSnapshot
     public static async Task<GtkWaveRuntimeSnapshot> CaptureAsync(string executablePath,
         string libraryDirectory, CancellationToken token = default)
     {
-        var executable = SafeToolPaths.RequireCanonicalAbsolute(executablePath);
-        var library = SafeToolPaths.RequireCanonicalAbsolute(libraryDirectory);
+        string executable = SafeToolPaths.RequireCanonicalAbsolute(executablePath);
+        string library = SafeToolPaths.RequireCanonicalAbsolute(libraryDirectory);
         if (!string.Equals(Path.GetFileName(executable), "gtkwave.exe", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Select gtkwave.exe.");
-        var bin = Path.GetDirectoryName(executable)!;
+        string bin = Path.GetDirectoryName(executable)!;
         if (bin.Contains(';') || library.Contains(';'))
             throw new ArgumentException("GTKWave runtime paths cannot contain PATH separators.");
         if (SafeToolPaths.Equal(bin, library)) throw new ArgumentException("Select separate bin and library directories.");
@@ -53,7 +53,7 @@ public sealed class GtkWaveRuntimeSnapshot
                 while (pending.Count != 0)
                 {
                     token.ThrowIfCancellationRequested();
-                    var (directory, depth) = pending.Pop();
+                    (string? directory, int depth) = pending.Pop();
                     foreach (string child in Directory.EnumerateFileSystemEntries(directory))
                     {
                         token.ThrowIfCancellationRequested();
@@ -86,10 +86,10 @@ public sealed class GtkWaveRuntimeSnapshot
                 }
                 paths = discovered;
             }
-            foreach (var path in paths)
+            foreach (string path in paths)
             {
                 token.ThrowIfCancellationRequested();
-                var name = Path.GetFileName(path);
+                string name = Path.GetFileName(path);
                 if (name.Length > 128 || name.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '+')))
                     throw new InvalidDataException("Unsupported DLL name in selected runtime directory.");
                 SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
@@ -116,7 +116,7 @@ public sealed class GtkWaveRuntimeSnapshot
             try
             {
                 using PEReader pe = new PEReader(file, PEStreamOptions.LeaveOpen);
-                var expectedDll = name != "bin/gtkwave.exe";
+                bool expectedDll = name != "bin/gtkwave.exe";
                 if (pe.PEHeaders.PEHeader is not { Magic: PEMagic.PE32Plus } ||
                     pe.PEHeaders.CoffHeader.Machine != Machine.Amd64 ||
                     pe.PEHeaders.IsDll != expectedDll || pe.PEHeaders.CorHeader is not null)

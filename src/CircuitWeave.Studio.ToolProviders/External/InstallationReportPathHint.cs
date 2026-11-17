@@ -5,12 +5,12 @@ public static class InstallationReportPathHint
 {
     public static string Find(string? startingDirectory = null)
     {
-        var current = Path.GetFullPath(startingDirectory ?? AppContext.BaseDirectory);
-        for (var depth = 0; depth < 8; depth++)
+        string current = Path.GetFullPath(startingDirectory ?? AppContext.BaseDirectory);
+        for (int depth = 0; depth < 8; depth++)
         {
-            var candidate = Path.GetFullPath(Path.Combine(current, "..", "CircuitWeave ExTool", "installation-report.json"));
+            string candidate = Path.GetFullPath(Path.Combine(current, "..", "CircuitWeave ExTool", "installation-report.json"));
             if (PathHintProbe.ExistsOrInaccessible(candidate)) return candidate;
-            var parent = Directory.GetParent(current)?.FullName;
+            string? parent = Directory.GetParent(current)?.FullName;
             if (parent is null || string.Equals(parent, current, OperatingSystem.IsWindows()
                     ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) break;
             current = parent;
@@ -26,16 +26,16 @@ public static class InstallationReportPathHint
     internal static string FindProfileCore(string? startingDirectory, string? userProfilePathOverride,
         Func<string, bool> candidateAvailable)
     {
-        var userProfile = userProfilePathOverride ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        string userProfile = userProfilePathOverride ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "CircuitWeaveStudio", "external-tools.local.json");
         if (candidateAvailable(userProfile)) return userProfile;
-        var start = Path.GetFullPath(startingDirectory ?? AppContext.BaseDirectory);
-        var current = start;
-        for (var depth = 0; depth < 8; depth++)
+        string start = Path.GetFullPath(startingDirectory ?? AppContext.BaseDirectory);
+        string current = start;
+        for (int depth = 0; depth < 8; depth++)
         {
-            var candidate = Path.Combine(current, "config", "external-tools.local.json");
+            string candidate = Path.Combine(current, "config", "external-tools.local.json");
             if (candidateAvailable(candidate)) return candidate;
-            var parent = Directory.GetParent(current)?.FullName;
+            string? parent = Directory.GetParent(current)?.FullName;
             if (parent is null || string.Equals(parent, current, OperatingSystem.IsWindows()
                     ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) break;
             current = parent;

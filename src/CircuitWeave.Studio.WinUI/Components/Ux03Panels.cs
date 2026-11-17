@@ -35,9 +35,9 @@ internal sealed class Ux03Explorer : Component<Ux03ExplorerProps>
 
     public override Element Render()
     {
-        var (raw, setState) = UseState(Ux03BrowserState.Initial(Props.Revision));
-        var rowList = UseRef<VirtualListRef?>(null);
-        var state = raw.Revision == Props.Revision ? raw : Ux03BrowserState.Initial(Props.Revision);
+        (Ux03BrowserState? raw, Action<Ux03BrowserState>? setState) = UseState(Ux03BrowserState.Initial(Props.Revision));
+        Ref<VirtualListRef?> rowList = UseRef<VirtualListRef?>(null);
+        Ux03BrowserState state = raw.Revision == Props.Revision ? raw : Ux03BrowserState.Initial(Props.Revision);
         void Update(Func<Ux03BrowserState, Ux03BrowserState> change) => setState(change(state));
 
         bool Exists(string kind, string id) => kind switch
@@ -61,27 +61,27 @@ internal sealed class Ux03Explorer : Component<Ux03ExplorerProps>
                     .Take(12).ToArray()
             });
         }
-        var design = Props.Projection;
-        var filter = state.Filter.Trim();
-        var rows = state.Mode == 0
+        Ux03Projection design = Props.Projection;
+        string filter = state.Filter.Trim();
+        IReadOnlyList<Ux03Row> rows = state.Mode == 0
             ? design.Visible(state.Expanded, filter, Kinds[Math.Clamp(state.Kind, 0, Kinds.Length - 1)])
             : Array.Empty<Ux03Row>();
-        var inventory = Props.Workspace.SourceInventory;
-        var sources = state.Mode == 1 && inventory is not null
+        StudioSourceInventory? inventory = Props.Workspace.SourceInventory;
+        StudioSourceInventorySymbol[] sources = state.Mode == 1 && inventory is not null
             ? inventory.Symbols.Where(s => string.IsNullOrEmpty(filter) ||
                 s.Symbol.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
                 s.Assembly.Contains(filter, StringComparison.OrdinalIgnoreCase))
                 .Take(4097).ToArray() : Array.Empty<StudioSourceInventorySymbol>();
-        var captures = state.Mode == 2
+        StudioCapturedSourceFile[] captures = state.Mode == 2
             ? (inventory?.CapturedSourceFiles ?? Array.Empty<StudioCapturedSourceFile>())
                 .Where(f => string.IsNullOrEmpty(filter) || f.Path.Contains(filter, StringComparison.OrdinalIgnoreCase))
                 .Take(4097).ToArray() : Array.Empty<StudioCapturedSourceFile>();
-        var generated = state.Mode == 2
+        StudioGeneratedSourceFile[] generated = state.Mode == 2
             ? (inventory?.GeneratedSourceFiles ?? Array.Empty<StudioGeneratedSourceFile>())
                 .Where(f => string.IsNullOrEmpty(filter) || f.Path.Contains(filter, StringComparison.OrdinalIgnoreCase))
                 .Take(4097).ToArray() : Array.Empty<StudioGeneratedSourceFile>();
         string artifactKind = ArtifactKinds[Math.Clamp(state.ArtifactKind, 0, ArtifactKinds.Length - 1)];
-        var artifacts = state.Mode == 3
+        StudioArtifactInspection[] artifacts = state.Mode == 3
             ? Props.Workspace.Artifacts.Where(a =>
                 (artifactKind == "All" || a.Artifact.Kind.ToString() == artifactKind) &&
                 (state.ArtifactIntegrity == 0 ||
@@ -104,9 +104,9 @@ internal sealed class Ux03Explorer : Component<Ux03ExplorerProps>
         void Reveal()
         {
             if (!canReveal) return;
-            var id = effective!.Id;
-            var expanded = new HashSet<string>(state.Expanded, StringComparer.Ordinal);
-            foreach (var parent in design.Ancestors(id)) expanded.Add(parent);
+            string id = effective!.Id;
+            HashSet<string> expanded = new HashSet<string>(state.Expanded, StringComparer.Ordinal);
+            foreach (string parent in design.Ancestors(id)) expanded.Add(parent);
             // Search result view makes the selected exact ID visible even when it was
             // far beyond a bounded expanded viewport. Does not invent ancestry.
             Update(s => s with { Mode = 0, Filter = id, Kind = 0, Expanded = expanded });
@@ -143,8 +143,8 @@ internal sealed class Ux03Explorer : Component<Ux03ExplorerProps>
                     itemCount: rows.Count,
                     renderItem: i =>
                     {
-                        var row = rows[i];
-                        var node = row.Node;
+                        Ux03Row row = rows[i];
+                        StudioGraphNode node = row.Node;
                         bool expanded = state.Expanded.Contains(node.Id);
                         string icon = node.Kind switch
                         {
@@ -171,7 +171,7 @@ internal sealed class Ux03Explorer : Component<Ux03ExplorerProps>
                             Button(row.Children == 0 ? "·" : expanded ? "▾" : "▸", () =>
                             {
                                 if (row.Children == 0) return;
-                                var next = new HashSet<string>(state.Expanded, StringComparer.Ordinal);
+                                HashSet<string> next = new HashSet<string>(state.Expanded, StringComparer.Ordinal);
                                 if (!next.Add(node.Id)) next.Remove(node.Id);
                                 Update(s => s with { Expanded = next });
                             }).IsEnabled(row.Children > 0)
@@ -201,7 +201,7 @@ internal sealed class Ux03Explorer : Component<Ux03ExplorerProps>
                     itemCount: Math.Min(sources.Length, 4096),
                     renderItem: i =>
                     {
-                        var source = sources[i];
+                        StudioSourceInventorySymbol source = sources[i];
                         string id = source.Assembly + "|" + source.Symbol;
                         return Button(WorkbenchPreview.Text(source.Symbol, 76) + " · " + source.Kind,
                             () => { if (inventory!.Symbols.Count(s => s.Assembly == source.Assembly &&
@@ -259,7 +259,7 @@ internal sealed class Ux03Explorer : Component<Ux03ExplorerProps>
                 {
                     if (!isSelection) return;
                     string key = effective!.Kind + ":" + effective.Id;
-                    var fav = new HashSet<string>(state.Favorites, StringComparer.Ordinal);
+                    HashSet<string> fav = new HashSet<string>(state.Favorites, StringComparer.Ordinal);
                     if (!fav.Add(key)) fav.Remove(key);
                     Update(s => s with { Favorites = fav });
                 }).IsEnabled(isSelection),
@@ -299,14 +299,14 @@ internal sealed class Ux03Inspector : Component<Ux03InspectorProps>
 {
     public override Element Render()
     {
-        var (pin, setPin) = UseState<Ux03Selection?>(null);
-        var (compareA, setCompareA) = UseState<Ux03Selection?>(null);
-        var (compareB, setCompareB) = UseState<Ux03Selection?>(null);
-        var (diffOnly, setDiffOnly) = UseState(false);
-        var (showJson, setShowJson) = UseState(false);
-        var (showPreview, setShowPreview) = UseState(false);
-        var (showFullPath, setShowFullPath) = UseState(false);
-        var (sourceExcerpt, setSourceExcerpt) = UseState<Ux03SourceExcerpt?>(null);
+        (Ux03Selection? pin, Action<Ux03Selection?>? setPin) = UseState<Ux03Selection?>(null);
+        (Ux03Selection? compareA, Action<Ux03Selection?>? setCompareA) = UseState<Ux03Selection?>(null);
+        (Ux03Selection? compareB, Action<Ux03Selection?>? setCompareB) = UseState<Ux03Selection?>(null);
+        (bool diffOnly, Action<bool>? setDiffOnly) = UseState(false);
+        (bool showJson, Action<bool>? setShowJson) = UseState(false);
+        (bool showPreview, Action<bool>? setShowPreview) = UseState(false);
+        (bool showFullPath, Action<bool>? setShowFullPath) = UseState(false);
+        (Ux03SourceExcerpt? sourceExcerpt, Action<Ux03SourceExcerpt?>? setSourceExcerpt) = UseState<Ux03SourceExcerpt?>(null);
         // WorkbenchNavigation remains the single authority for graph-node selection.
         // Local selection is used only for source/artifact inventory kinds.
         Ux03Selection? incoming = Props.Selection is { Revision: var selRev } choice &&
@@ -326,36 +326,36 @@ internal sealed class Ux03Inspector : Component<Ux03InspectorProps>
             ? Props.Workspace.Artifacts.Where(a => a.Artifact.Id == current.Id).Take(2).Count() == 1
                 ? Props.Workspace.Artifacts.First(a => a.Artifact.Id == current.Id) : null
             : null;
-        var capturedMatches = current?.Kind == "captured"
+        StudioCapturedSourceFile[]? capturedMatches = current?.Kind == "captured"
             ? Props.Workspace.SourceInventory?.CapturedSourceFiles?.Where(f => f.Path == current.Id)
                 .Take(2).ToArray() : null;
         StudioCapturedSourceFile? captured = capturedMatches?.Length == 1 ? capturedMatches[0] : null;
-        var generatedMatches = current?.Kind == "generated"
+        StudioGeneratedSourceFile[]? generatedMatches = current?.Kind == "generated"
             ? Props.Workspace.SourceInventory?.GeneratedSourceFiles?.Where(f => f.Path == current.Id)
                 .Take(2).ToArray() : null;
         StudioGeneratedSourceFile? generated = generatedMatches?.Length == 1 ? generatedMatches[0] : null;
-        var mapping = node is not null ? Props.Projection.ExactSource(Props.Workspace, node.Id) : null;
-        var rtl = artifact is null ? null : Props.Workspace.RtlPreviews?
+        StudioImportedSourceMapping? mapping = node is not null ? Props.Projection.ExactSource(Props.Workspace, node.Id) : null;
+        StudioRtlPreview? rtl = artifact is null ? null : Props.Workspace.RtlPreviews?
             .FirstOrDefault(p => p.ArtifactId == artifact.Artifact.Id);
-        var mlir = artifact is null ? null : Props.Workspace.MlirPreviews?
+        StudioMlirPreview? mlir = artifact is null ? null : Props.Workspace.MlirPreviews?
             .FirstOrDefault(p => p.ArtifactId == artifact.Artifact.Id);
         string? artifactPreview = rtl?.Text ?? mlir?.Text;
         string? artifactUnavailable = rtl?.UnavailableReason ?? mlir?.UnavailableReason;
-        var edges = node is not null ? Props.Projection.StructuralEdges(node.Id) : Array.Empty<StudioGraphEdge>();
-        var origin = mapping?.Source;
+        IReadOnlyList<StudioGraphEdge> edges = node is not null ? Props.Projection.StructuralEdges(node.Id) : Array.Empty<StudioGraphEdge>();
+        StudioSourceLocation? origin = mapping?.Source;
         string? fullPath = artifact?.Artifact.RelativePath ?? captured?.Path ??
             generated?.Path ?? origin?.RelativePath;
         string originContext = origin is null ? "UNMAPPED / INCOMPLETE" :
             origin.Repository + " @ " + origin.Commit + " · " + origin.RelativePath +
             (origin.Line is null ? "" : ":" + origin.Line);
-        var a = compareA?.Revision == Props.Revision ? Props.Projection.Get(compareA.Id) : null;
-        var b = compareB?.Revision == Props.Revision ? Props.Projection.Get(compareB.Id) : null;
-        var aProperties = a?.Properties ?? new Dictionary<string, string>();
-        var bProperties = b?.Properties ?? new Dictionary<string, string>();
+        StudioGraphNode? a = compareA?.Revision == Props.Revision ? Props.Projection.Get(compareA.Id) : null;
+        StudioGraphNode? b = compareB?.Revision == Props.Revision ? Props.Projection.Get(compareB.Id) : null;
+        IReadOnlyDictionary<string, string> aProperties = a?.Properties ?? new Dictionary<string, string>();
+        IReadOnlyDictionary<string, string> bProperties = b?.Properties ?? new Dictionary<string, string>();
         string FieldValue(IReadOnlyDictionary<string, string> properties, string key) =>
-            properties.TryGetValue(key, out var value)
+            properties.TryGetValue(key, out string? value)
                 ? "Imported: " + value : "Unavailable (not supplied)";
-        var compareKeys = a is not null && b is not null
+        string[] compareKeys = a is not null && b is not null
             ? aProperties.Keys.Concat(bProperties.Keys).Distinct(StringComparer.Ordinal)
                 .OrderBy(k => k, StringComparer.Ordinal).Take(256).ToArray()
             : Array.Empty<string>();
@@ -421,7 +421,7 @@ internal sealed class Ux03Inspector : Component<Ux03InspectorProps>
                     TextBlock(e.Kind + " · " + e.FromId + " → " + e.ToId),
                     Button("Open related node", () =>
                     {
-                        var other = e.FromId == node?.Id ? e.ToId : e.FromId;
+                        string other = e.FromId == node?.Id ? e.ToId : e.FromId;
                         if (Props.Projection.Contains(other)) Props.SelectNode(other);
                     }).IsEnabled(Props.Projection.Contains(e.FromId) && Props.Projection.Contains(e.ToId))
                         .AutomationName("Open structurally connected graph node")

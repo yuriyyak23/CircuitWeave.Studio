@@ -16,7 +16,7 @@ public sealed class JsonStudioProjectReader : IStudioProjectReader
                 cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
-            var count = 0;
+            int count = 0;
             foreach (StudioArtifactReference? artifact in project.Artifacts)
             {
                 if ((++count & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
@@ -47,7 +47,7 @@ public sealed class JsonStudioProjectReader : IStudioProjectReader
         await using FileStream stream = file.OpenRead();
         // Recheck after reading: a file may change between FileInfo and OpenRead.
         using MemoryStream buffer = new MemoryStream();
-        var chunk = new byte[64 * 1024];
+        byte[] chunk = new byte[64 * 1024];
         int read;
         while ((read = await stream.ReadAsync(chunk.AsMemory(), cancellationToken)) != 0)
         {

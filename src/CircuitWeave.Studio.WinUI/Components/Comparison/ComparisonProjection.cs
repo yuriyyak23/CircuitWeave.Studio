@@ -44,7 +44,7 @@ internal static class ComparisonProjection
                 ComparisonModules = comparison.Graph.Nodes.Count(n => n.Kind == StudioGraphNodeKind.Module)
             };
 
-        var rows = new List<ComparisonEntry>(sizeA + sizeB);
+        List<ComparisonEntry> rows = new List<ComparisonEntry>(sizeA + sizeB);
         CompareNodes(primary, comparison, provenanceCompatible, scope, rows, token);
         CompareEdges(primary, comparison, scope, rows, token);
         CompareArtifacts(primary, comparison, scope, rows, token);
@@ -95,10 +95,10 @@ internal static class ComparisonProjection
     {
         if (s.SourceMap is null || s.SourceMap.Mappings.Count != s.Graph.Nodes.Count)
             return false;
-        var nodes = s.Graph.Nodes.Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
-        var seenNodes = new HashSet<string>(StringComparer.Ordinal);
-        var keys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var m in s.SourceMap.Mappings)
+        HashSet<string> nodes = s.Graph.Nodes.Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+        HashSet<string> seenNodes = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (StudioImportedSourceMapping m in s.SourceMap.Mappings)
         {
             string? key = ExactSourceKey(m);
             if (key is null || !nodes.Contains(m.GraphNodeId) ||
@@ -125,13 +125,13 @@ internal static class ComparisonProjection
 
     private static Dictionary<string, string?> KeysByNode(StudioWorkspaceSession s)
     {
-        var known = s.Graph.Nodes.Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
-        var result = new Dictionary<string, string?>(StringComparer.Ordinal);
+        HashSet<string> known = s.Graph.Nodes.Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+        Dictionary<string, string?> result = new Dictionary<string, string?>(StringComparer.Ordinal);
         if (s.SourceMap is null) return result;
-        foreach (var group in s.SourceMap.Mappings.Where(m => known.Contains(m.GraphNodeId))
+        foreach (IGrouping<string, StudioImportedSourceMapping> group in s.SourceMap.Mappings.Where(m => known.Contains(m.GraphNodeId))
                      .GroupBy(m => m.GraphNodeId, StringComparer.Ordinal))
         {
-            var keys = group.Select(ExactSourceKey).Distinct(StringComparer.Ordinal).ToArray();
+            string?[] keys = group.Select(ExactSourceKey).Distinct(StringComparer.Ordinal).ToArray();
             // Duplicate/conflicting graph-node associations are not an accepted mapping.
             result[group.Key] = group.Count() == 1 && keys.Length == 1 ? keys[0] : null;
         }
@@ -141,11 +141,11 @@ internal static class ComparisonProjection
     private static Dictionary<string, List<StudioGraphNode>> ByKey(
         StudioWorkspaceSession s, Dictionary<string, string?> keys)
     {
-        var index = new Dictionary<string, List<StudioGraphNode>>(StringComparer.Ordinal);
-        foreach (var node in s.Graph.Nodes)
-            if (keys.TryGetValue(node.Id, out var key) && key is not null)
+        Dictionary<string, List<StudioGraphNode>> index = new Dictionary<string, List<StudioGraphNode>>(StringComparer.Ordinal);
+        foreach (StudioGraphNode node in s.Graph.Nodes)
+            if (keys.TryGetValue(node.Id, out string? key) && key is not null)
             {
-                if (!index.TryGetValue(key, out var list))
+                if (!index.TryGetValue(key, out List<StudioGraphNode>? list))
                     index[key] = list = new List<StudioGraphNode>();
                 list.Add(node);
             }
@@ -182,13 +182,13 @@ internal static class ComparisonProjection
         {
             // Even coincident source-map keys cannot pair across different or
             // missing source digests. Preserve the two inventories separately.
-            foreach (var node in a.Graph.Nodes)
+            foreach (StudioGraphNode node in a.Graph.Nodes)
             {
                 token.ThrowIfCancellationRequested();
                 rows.Add(new("Node", "Unmapped", "primary node " + node.Id,
                     NodeText(node), "Unrelated source identity", node.Id));
             }
-            foreach (var node in b.Graph.Nodes)
+            foreach (StudioGraphNode node in b.Graph.Nodes)
             {
                 token.ThrowIfCancellationRequested();
                 rows.Add(new("Node", "Unmapped", "comparison node " + node.Id,
@@ -196,21 +196,21 @@ internal static class ComparisonProjection
             }
             return;
         }
-        var aKeys = KeysByNode(a);
-        var bKeys = KeysByNode(b);
-        var ai = ByKey(a, aKeys);
-        var bi = ByKey(b, bKeys);
+        Dictionary<string, string?> aKeys = KeysByNode(a);
+        Dictionary<string, string?> bKeys = KeysByNode(b);
+        Dictionary<string, List<StudioGraphNode>> ai = ByKey(a, aKeys);
+        Dictionary<string, List<StudioGraphNode>> bi = ByKey(b, bKeys);
         int i = 0;
-        foreach (var n in a.Graph.Nodes)
+        foreach (StudioGraphNode n in a.Graph.Nodes)
         {
             if ((++i & 255) == 0) token.ThrowIfCancellationRequested();
-            aKeys.TryGetValue(n.Id, out var key);
+            aKeys.TryGetValue(n.Id, out string? key);
             if (key is null)
             {
                 rows.Add(new("Node", "Unmapped", "primary node " + n.Id, NodeText(n), "—", n.Id));
                 continue;
             }
-            if (ai[key].Count != 1 || (bi.TryGetValue(key, out var opposite) && opposite.Count != 1))
+            if (ai[key].Count != 1 || (bi.TryGetValue(key, out List<StudioGraphNode>? opposite) && opposite.Count != 1))
             {
                 rows.Add(new("Node", "Ambiguous", "source identity " + n.Id,
                     NodeText(n), "1:N or duplicate identity; no paired selection", n.Id));
@@ -218,7 +218,7 @@ internal static class ComparisonProjection
             }
             if (bi.TryGetValue(key, out opposite))
             {
-                var right = opposite[0];
+                StudioGraphNode right = opposite[0];
                 rows.Add(new("Node", SameNode(n, right) ? "Unchanged" : "Changed",
                     "exact source identity " + n.Id, NodeText(n), NodeText(right), n.Id, right.Id));
             }
@@ -226,14 +226,14 @@ internal static class ComparisonProjection
                 rows.Add(new("Node", completeScope ? "Removed" : "Unmapped",
                     "source identity " + n.Id, NodeText(n), "No exact mapping on comparison side", n.Id));
         }
-        foreach (var n in b.Graph.Nodes)
+        foreach (StudioGraphNode n in b.Graph.Nodes)
         {
             if ((++i & 255) == 0) token.ThrowIfCancellationRequested();
-            bKeys.TryGetValue(n.Id, out var key);
-            if (key is not null && bi[key].Count == 1 && ai.TryGetValue(key, out var matched) && matched.Count == 1)
+            bKeys.TryGetValue(n.Id, out string? key);
+            if (key is not null && bi[key].Count == 1 && ai.TryGetValue(key, out List<StudioGraphNode>? matched) && matched.Count == 1)
                 continue;
             string status = key is not null && (bi[key].Count > 1 ||
-                (ai.TryGetValue(key, out var clashes) && clashes.Count > 1)) ? "Ambiguous" :
+                (ai.TryGetValue(key, out List<StudioGraphNode>? clashes) && clashes.Count > 1)) ? "Ambiguous" :
                 key is not null && completeScope ? "Added" : "Unmapped";
             rows.Add(new("Node", status, "comparison node " + n.Id,
                 "No unique exact mapping on primary side", NodeText(n), null, n.Id));
@@ -246,13 +246,13 @@ internal static class ComparisonProjection
         // The contract exposes an edge ID within a graph, but no cross-snapshot
         // edge stable-ID guarantee or endpoint identity relation. Never name-match.
         int i = 0;
-        foreach (var e in a.Graph.Edges)
+        foreach (StudioGraphEdge e in a.Graph.Edges)
         {
             if ((++i & 255) == 0) token.ThrowIfCancellationRequested();
             rows.Add(new("Edge", "Unmapped", e.Id,
                 e.FromId + " → " + e.ToId + " | " + e.Kind, "No accepted cross-snapshot edge map"));
         }
-        foreach (var e in b.Graph.Edges)
+        foreach (StudioGraphEdge e in b.Graph.Edges)
         {
             if ((++i & 255) == 0) token.ThrowIfCancellationRequested();
             rows.Add(new("Edge", "Unmapped", e.Id,
@@ -272,15 +272,15 @@ internal static class ComparisonProjection
         // An artifact ID is unique only within its manifest. Exact matching across
         // publications requires the same project identity AND complete source scope.
         bool idsComparable = completeScope && a.Project.ProjectId == b.Project.ProjectId;
-        var byId = idsComparable ? b.Artifacts.ToDictionary(
+        Dictionary<string, StudioArtifactInspection>? byId = idsComparable ? b.Artifacts.ToDictionary(
             x => x.Artifact.Kind + ":" + x.Artifact.Id, StringComparer.Ordinal) : null;
-        var paired = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var item in a.Artifacts)
+        HashSet<string> paired = new HashSet<string>(StringComparer.Ordinal);
+        foreach (StudioArtifactInspection item in a.Artifacts)
         {
             token.ThrowIfCancellationRequested();
             string id = item.Artifact.Kind + ":" + item.Artifact.Id;
             string left = DescribeArtifact(item);
-            if (byId is not null && DigestAdmitted(item) && byId.TryGetValue(id, out var other) &&
+            if (byId is not null && DigestAdmitted(item) && byId.TryGetValue(id, out StudioArtifactInspection? other) &&
                 DigestAdmitted(other))
             {
                 paired.Add(id);
@@ -299,7 +299,7 @@ internal static class ComparisonProjection
                 rows.Add(new("Artifact", "Unmapped", id, left,
                     "No stable manifest correspondence; no guessed artifact match"));
         }
-        foreach (var item in b.Artifacts)
+        foreach (StudioArtifactInspection item in b.Artifacts)
         {
             token.ThrowIfCancellationRequested();
             string id = item.Artifact.Kind + ":" + item.Artifact.Id;
@@ -359,7 +359,7 @@ internal sealed record ComparisonReport(
     public string ExportSummary(StudioWorkspaceSession a, StudioWorkspaceSession b,
         string? primaryWarning = null, string? comparisonWarning = null)
     {
-        var text = new StringBuilder("CircuitWeave Studio UX15 | UI-DERIVED read-only comparison\n");
+        StringBuilder text = new StringBuilder("CircuitWeave Studio UX15 | UI-DERIVED read-only comparison\n");
         text.AppendLine("NOT VERIFICATION; NOT EQUIVALENCE; no hardware proof or physical signoff.");
         text.AppendLine("PRIMARY\n" + ComparisonProjection.Provenance(a));
         text.AppendLine("COMPARISON\n" + ComparisonProjection.Provenance(b));
@@ -373,7 +373,7 @@ internal sealed record ComparisonReport(
         text.AppendLine($"Modules {PrimaryModules} / {ComparisonModules}; nodes {PrimaryNodes} / {ComparisonNodes}; edges {PrimaryEdges} / {ComparisonEdges}; artifacts {PrimaryArtifacts} / {ComparisonArtifacts}");
         text.AppendLine(PpaReason);
         text.AppendLine(OverBudget ? "OverBudget: detail rows unavailable." : "Status counts (structural records only):");
-        foreach (var group in Entries.GroupBy(e => e.Kind + " / " + e.Status).OrderBy(g => g.Key, StringComparer.Ordinal))
+        foreach (IGrouping<string, ComparisonEntry>? group in Entries.GroupBy(e => e.Kind + " / " + e.Status).OrderBy(g => g.Key, StringComparer.Ordinal))
             text.AppendLine(group.Key + ": " + group.Count());
         text.AppendLine("Root cause and behavioral equivalence unavailable without independent scope-bound evidence.");
         // Explicit clipboard export only; no automatic writes or untrusted paths.

@@ -37,7 +37,7 @@ public sealed record SourceComparisonResult(
     {
         if (before is null || after is null)
             return Refuse("Pin a captured source in one accepted revision and select a second accepted revision.");
-        var a = before.Identity; var b = after.Identity;
+        SourceDocumentIdentity a = before.Identity; SourceDocumentIdentity b = after.Identity;
         if (a.Schema != SourceDocumentIdentity.CurrentSchema ||
             b.Schema != SourceDocumentIdentity.CurrentSchema ||
             a.ProjectId != b.ProjectId ||
@@ -52,10 +52,10 @@ public sealed record SourceComparisonResult(
             return new(true, "Identical inspected container and original-file digests across two revisions. No hardware equivalence implied.",
                 0, 0, 0, 0, 0, before.Document.Truncated || after.Document.Truncated, []);
 
-        var left = before.Document.Lines;
-        var right = after.Document.Lines;
+        IReadOnlyList<SourceCodeLine> left = before.Document.Lines;
+        IReadOnlyList<SourceCodeLine> right = after.Document.Lines;
         int i = 0, j = 0, added = 0, removed = 0, changed = 0;
-        var rows = new List<SourceDiffRow>();
+        List<SourceDiffRow> rows = new List<SourceDiffRow>();
         static bool Same(SourceCodeLine x, SourceCodeLine y) =>
             x.Text == y.Text && x.Eol == y.Eol && x.Partial == y.Partial;
         void Add(SourceDiffKind kind, int? l, int? r, string oldText, string newText)

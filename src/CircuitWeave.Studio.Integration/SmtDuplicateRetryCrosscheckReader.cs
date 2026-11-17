@@ -48,7 +48,7 @@ public sealed class SmtDuplicateRetryCrosscheckReader
             throw new InvalidDataException("Unsupported SMT duplicate-retry manifest profile.");
         foreach (StudioArtifactReference artifact in project.Artifacts)
         {
-            if (!Profile.TryGetValue(artifact.Id, out var expected) || artifact.Kind != expected.Kind ||
+            if (!Profile.TryGetValue(artifact.Id, out (StudioArtifactKind Kind, string File, int Size) expected) || artifact.Kind != expected.Kind ||
                 artifact.ByteLength != expected.Size || artifact.RelativePath.Replace('\\', '/') !=
                     "snapshots/" + Snapshot + "/" + expected.File)
                 throw new InvalidDataException("SMT duplicate-retry artifact profile mismatch.");

@@ -48,7 +48,7 @@ public sealed class WindowsYosysAppContainerRunner(YosysWindowsInstallation inst
         if (structuralRun && !YosysExecutionPolicy.IsSourceExecutionEnabled)
             throw new InvalidDataException("BLOCKED: " + YosysExecutionPolicy.SourceExecutionBlockedReason);
 
-        var temp = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
+        string temp = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
         SafeToolPaths.CheckComponentsNoLinks(temp, directory: true);
         SafeToolPaths.CheckComponentsNoLinks(launch.WorkingDirectory, directory: true);
         if (!SafeToolPaths.Equal(Path.GetDirectoryName(launch.WorkingDirectory)!, temp) ||
@@ -62,7 +62,7 @@ public sealed class WindowsYosysAppContainerRunner(YosysWindowsInstallation inst
         journal.PlanDirectory("install", binPath, installPins, [""]);
         Directory.CreateDirectory(binPath);
         DirectoryInfo bin = new(binPath);
-        var profile = "CircuitWeave.Yosys." + journal.RunId;
+        string profile = "CircuitWeave.Yosys." + journal.RunId;
         journal.PlanProfile(profile);
         IntPtr sid = IntPtr.Zero;
         DirectoryInfo? privateStage = null;
@@ -71,20 +71,20 @@ public sealed class WindowsYosysAppContainerRunner(YosysWindowsInstallation inst
             foreach ((string? name, string? digest) in installation.FileSha256)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var original = name == "yosys.exe" ? installation.ExecutablePath : Path.Combine(installation.LibraryDirectory, name);
+                string original = name == "yosys.exe" ? installation.ExecutablePath : Path.Combine(installation.LibraryDirectory, name);
                 SafeToolPaths.CheckComponentsNoLinks(original, directory: false);
-                var target = Path.Combine(bin.FullName, name);
+                string target = Path.Combine(bin.FullName, name);
                 await using (FileStream source = new FileStream(original, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous))
                 await using (FileStream destination = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, FileOptions.Asynchronous))
                 {
                     await source.CopyToAsync(destination, cancellationToken);
                 }
                 await using FileStream copied = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous);
-                var actual = await SHA256.HashDataAsync(copied, cancellationToken);
+                byte[] actual = await SHA256.HashDataAsync(copied, cancellationToken);
                 if (!CryptographicOperations.FixedTimeEquals(actual, Convert.FromHexString(digest)))
                     throw new InvalidDataException("STALE: Yosys executable or dependency differs from the approved identity.");
             }
-            var hr = WindowsSlangAppContainerRunner.Native.CreateAppContainerProfile(profile, profile,
+            int hr = WindowsSlangAppContainerRunner.Native.CreateAppContainerProfile(profile, profile,
                 "CircuitWeave temporary Yosys process", IntPtr.Zero, 0, out sid);
             if (hr != 0) Marshal.ThrowExceptionForHR(hr);
             SecurityIdentifier container = new SecurityIdentifier(sid);

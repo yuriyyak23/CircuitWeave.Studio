@@ -103,9 +103,9 @@ public sealed class WaveCruxCsvFileDecoder : IExternalBusTransactionDecoder
 
         // Only locally selected regular files are eligible. URI/network strings,
         // UNC shares, device paths, and reparse/symlink components are refused.
-        var bytes = await ReadCheckedBytesAsync(_selectedLocalPath, _permit.ReportSha256, cancellationToken);
+        byte[] bytes = await ReadCheckedBytesAsync(_selectedLocalPath, _permit.ReportSha256, cancellationToken);
         IReadOnlyList<WaveCruxCsvRow> rows = WaveCruxCsvReader.Read(bytes);
-        var expectedName = DecoderName(_permit.ProtocolId);
+        string expectedName = DecoderName(_permit.ProtocolId);
         HashSet<ulong> anchors = new HashSet<ulong>();
         HashSet<string> mappedIds = new HashSet<string>(_permit.AnchorSignalIds, StringComparer.Ordinal);
         HashSet<string> observedMappedIds = new HashSet<string>(StringComparer.Ordinal);
@@ -141,7 +141,7 @@ public sealed class WaveCruxCsvFileDecoder : IExternalBusTransactionDecoder
                 throw new InvalidDataException(
                     "CSV protocol, row identity, time range or waveform anchors mismatch.");
 
-            var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            string digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
                 _permit.ReportSha256.ToLowerInvariant() + "\n" + row.RawLine))).ToLowerInvariant();
             result.Add(new ExternalDecodedTransaction(row.Start, row.End,
                 _permit.ProtocolId, row.Label, digest)
@@ -159,17 +159,17 @@ public sealed class WaveCruxCsvFileDecoder : IExternalBusTransactionDecoder
     /// <summary>Observe bounded bytes only; this is not an import permit or publisher authentication.</summary>
     public static async Task<WaveCruxCsvObservation> InspectAsync(string selectedPath, CancellationToken token = default)
     {
-        var path = ValidateLocalPath(selectedPath);
-        var bytes = await ReadBytesAsync(path, token);
+        string path = ValidateLocalPath(selectedPath);
+        byte[] bytes = await ReadBytesAsync(path, token);
         return new(path, Convert.ToHexString(SHA256.HashData(bytes)), bytes.Length);
     }
 
     private static async Task<byte[]> ReadCheckedBytesAsync(string selectedPath, string expectedSha256, CancellationToken cancellationToken)
     {
         if (!Digest(expectedSha256)) throw new InvalidDataException("A report SHA-256 is required.");
-        var path = ValidateLocalPath(selectedPath);
-        var bytes = await ReadBytesAsync(path, cancellationToken);
-        var actualHash = SHA256.HashData(bytes);
+        string path = ValidateLocalPath(selectedPath);
+        byte[] bytes = await ReadBytesAsync(path, cancellationToken);
+        byte[] actualHash = SHA256.HashData(bytes);
         if (!CryptographicOperations.FixedTimeEquals(actualHash, Convert.FromHexString(expectedSha256)))
             throw new InvalidDataException("Selected CSV bytes differ from the approved digest.");
         return bytes;
@@ -184,12 +184,12 @@ public sealed class WaveCruxCsvFileDecoder : IExternalBusTransactionDecoder
             throw new InvalidDataException("CSV absent, empty, non-regular or larger than 1 MiB.");
         await using FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read,
             FileShare.Read, 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
-        var bytes = new byte[MaxReportBytes + 1];
+        byte[] bytes = new byte[MaxReportBytes + 1];
         int count = 0;
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var n = await stream.ReadAsync(bytes.AsMemory(count, bytes.Length - count),
+            int n = await stream.ReadAsync(bytes.AsMemory(count, bytes.Length - count),
                 cancellationToken).ConfigureAwait(false);
             if (n == 0) break;
             count += n;
@@ -256,7 +256,7 @@ public sealed class WaveCruxCsvFileDecoder : IExternalBusTransactionDecoder
             (selectedPath.Length < 3 || selectedPath[1] != ':' ||
              selectedPath.AsSpan(2).Contains(':')))
             throw new InvalidDataException("Windows alternate data stream/device path refused.");
-        var path = Path.GetFullPath(selectedPath);
+        string path = Path.GetFullPath(selectedPath);
         if (!string.Equals(path, selectedPath, StringComparison.Ordinal) ||
             (OperatingSystem.IsWindows() && new DriveInfo(Path.GetPathRoot(path)!).DriveType == DriveType.Network))
             throw new InvalidDataException("CSV path must be canonical and local.");

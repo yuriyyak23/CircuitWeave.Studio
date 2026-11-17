@@ -20,13 +20,13 @@ public static class WaveformIndexedViewport
         ArgumentNullException.ThrowIfNull(source);
         if (source.Start > source.End || source.Rows.Count is < 1 or > 16)
             throw new InvalidDataException("Indexed viewport is invalid or unbounded.");
-        var window = new WaveformTickWindow(source.Start, source.End);
-        var rows = new List<WaveformIndexedRow>(source.Rows.Count);
+        WaveformTickWindow window = new WaveformTickWindow(source.Start, source.End);
+        List<WaveformIndexedRow> rows = new List<WaveformIndexedRow>(source.Rows.Count);
         foreach (VcdViewportRow row in source.Rows)
         {
             token.ThrowIfCancellationRequested();
-            var signal = row.Signal;
-            var carry = row.CarryIn;
+            StudioSignalDescription signal = row.Signal;
+            VcdIndexedCarryIn carry = row.CarryIn;
             if (carry.Transition is { } predecessor &&
                 (!carry.Complete || predecessor.Timestamp >= source.Start ||
                  predecessor.VcdCode != signal.VcdCode ||
@@ -51,7 +51,7 @@ public static class WaveformIndexedViewport
             bool dense = !complete ||
                 row.Page.Transitions.Count > WaveformPreviewIndex.MaxVisibleTransitionsPerRow;
             string? value = carry.Complete ? carry.Transition?.Value : null;
-            var segments = new List<WaveformSegment>();
+            List<WaveformSegment> segments = new List<WaveformSegment>();
             if (!dense)
             {
                 ulong from = source.Start;
@@ -63,7 +63,7 @@ public static class WaveformIndexedViewport
                 }
                 if (from < source.End) segments.Add(new(from, source.End, value));
             }
-            var plot = new WaveformPreviewRow(signal, segments,
+            WaveformPreviewRow plot = new WaveformPreviewRow(signal, segments,
                 dense ? [] : row.Page.Transitions, dense,
                 row.Page.Transitions.Count, carry.Complete ? carry.Transition?.Value : null);
             rows.Add(new WaveformIndexedRow(window, signal, plot, row.Page.Transitions,
@@ -86,7 +86,7 @@ public static class WaveformIndexedViewport
             ("ps", 1_000L),
             ("fs", 1L)
         ];
-        foreach (var (unit, scale) in units)
+        foreach ((string? unit, long scale) in units)
         {
             if (fs % scale == 0 && (fs >= scale || scale == 1))
                 return (fs / scale).ToString(CultureInfo.InvariantCulture) + " " + unit;
@@ -116,7 +116,7 @@ public sealed record WaveformIndexedRow(
             (ObservedPage.Count == 0 || tick >= ObservedPage[^1].Timestamp))
             return null;
         string? value = CarryIn.Complete ? CarryIn.Transition?.Value : null;
-        foreach (var change in ObservedPage)
+        foreach (StudioVcdTransition change in ObservedPage)
         {
             if (change.Timestamp > tick) break;
             value = change.Value;

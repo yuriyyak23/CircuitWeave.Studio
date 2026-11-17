@@ -8,13 +8,13 @@ public static class SourceInventorySearch
     public static IReadOnlyList<Match> Find(IReadOnlyList<StudioSourceInventorySymbol> symbols, string? query)
     {
         ArgumentNullException.ThrowIfNull(symbols);
-        var term = (query ?? "").Trim();
-        var result = new List<Match>();
-        foreach (var symbol in symbols)
+        string term = (query ?? "").Trim();
+        List<Match> result = new List<Match>();
+        foreach (StudioSourceInventorySymbol symbol in symbols)
         {
-            var typeMatches = term.Length == 0 || symbol.Symbol.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+            bool typeMatches = term.Length == 0 || symbol.Symbol.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                 symbol.Assembly.Contains(term, StringComparison.OrdinalIgnoreCase);
-            var memberMatches = term.Length == 0 ? 0 : symbol.Members?.Count(m => m.Id.Contains(term, StringComparison.OrdinalIgnoreCase)) ?? 0;
+            int memberMatches = term.Length == 0 ? 0 : symbol.Members?.Count(m => m.Id.Contains(term, StringComparison.OrdinalIgnoreCase)) ?? 0;
             if (typeMatches || memberMatches != 0) result.Add(new(symbol, typeMatches, memberMatches));
         }
         return result;

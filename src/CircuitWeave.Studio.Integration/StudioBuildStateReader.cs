@@ -26,19 +26,19 @@ public sealed class StudioBuildStateReader
     {
         try
         {
-            var root = Path.GetFullPath(projectDirectory);
-            var directory = Path.GetDirectoryName(Path.GetFullPath(hwirPath))
+            string root = Path.GetFullPath(projectDirectory);
+            string directory = Path.GetDirectoryName(Path.GetFullPath(hwirPath))
                 ?? throw new InvalidDataException("HWIR snapshot directory not found.");
-            var digest = Path.GetFileName(directory);
+            string digest = Path.GetFileName(directory);
             if (Path.GetFileName(Path.GetDirectoryName(directory)) != "snapshots" ||
                 digest.Length != 64 || digest.Any(c => c is not (>= '0' and <= '9' or >= 'a' and <= 'f')))
                 return new(null, "Build-state sidecar unavailable for legacy/flat layout.");
-            var filename = Path.Combine(directory, "studio-build-state.json");
+            string filename = Path.Combine(directory, "studio-build-state.json");
             if (!File.Exists(filename))
                 return new(null, "Build-state sidecar absent.");
-            var relative = Path.GetRelativePath(root, filename).Replace('\\', '/');
+            string relative = Path.GetRelativePath(root, filename).Replace('\\', '/');
             WorkspaceArtifactLocator locator = new WorkspaceArtifactLocator();
-            var checkedPath = locator.ResolveExistingPath(root,
+            string checkedPath = locator.ResolveExistingPath(root,
                 new StudioArtifactReference("diagnostic-sidecar", StudioArtifactKind.VerificationReport,
                     relative));
             FileInfo info = new FileInfo(checkedPath);

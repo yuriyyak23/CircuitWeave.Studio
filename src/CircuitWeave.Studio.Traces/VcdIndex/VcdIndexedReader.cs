@@ -107,7 +107,7 @@ public sealed class VcdIndexedReader
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var fullPath = System.IO.Path.GetFullPath(path);
+            string fullPath = System.IO.Path.GetFullPath(path);
             FileInfo info = new FileInfo(fullPath);
             if (!info.Exists || info.Length >= MaxFileBytes)
                 return new(null, "VCD absent or at least 1 GiB; indexing refused.");
@@ -123,7 +123,7 @@ public sealed class VcdIndexedReader
             Dictionary<string, StudioSignalDescription> byName = new Dictionary<string, StudioSignalDescription>(StringComparer.Ordinal);
             Dictionary<string, StudioSignalDescription> byCode = new Dictionary<string, StudioSignalDescription>(StringComparer.Ordinal);
             VcdTimescale? timescale = (VcdTimescale?)null;
-            var headerSize = 0L;
+            long headerSize = 0L;
             long catalogNameChars = 0;
             StringBuilder directive = new StringBuilder();
             bool inHeaderDirective = false;
@@ -134,7 +134,7 @@ public sealed class VcdIndexedReader
                 headerSize = lines.Offset;
                 if (headerSize > MaxHeaderBytes)
                     throw new InvalidDataException("VCD header exceeds 2 MiB.");
-                var trimmed = line.Trim();
+                string trimmed = line.Trim();
                 if (trimmed.Length == 0) continue;
                 if (!inHeaderDirective && !trimmed.StartsWith('$'))
                     throw new InvalidDataException("VCD header requires a directive.");
@@ -142,7 +142,7 @@ public sealed class VcdIndexedReader
                     throw new InvalidDataException("Oversized VCD header directive.");
                 if (inHeaderDirective) directive.Append(' ');
                 directive.Append(trimmed);
-                var words = Words(directive.ToString());
+                string[] words = Words(directive.ToString());
                 if (words.Length == 0 || words[^1] != "$end")
                 {
                     if (Array.IndexOf(words, "$end") >= 0)
@@ -178,12 +178,12 @@ public sealed class VcdIndexedReader
                     case "$var":
                         if (words.Length is not (6 or 7) || words[3].Length is < 1 or > 64 ||
                             !int.TryParse(words[2], NumberStyles.None,
-                                CultureInfo.InvariantCulture, out var width) ||
+                                CultureInfo.InvariantCulture, out int width) ||
                             width is < 1 or > 65536 ||
                             !SupportedKind(words[1]) || words[4].Length is < 1 or > 256 ||
                             (words.Length == 7 && !IsValidVarRange(words[5], width)))
                             throw new InvalidDataException("Unsupported VCD variable kind, width or identifier.");
-                        var name = string.Join('.', scopes.Append(words[4]));
+                        string name = string.Join('.', scopes.Append(words[4]));
                         catalogNameChars += name.Length;
                         if (catalogNameChars > MaxCatalogNameChars)
                             throw new InvalidDataException("VCD expanded signal names exceed memory budget.");
@@ -211,7 +211,7 @@ public sealed class VcdIndexedReader
             }
             if (!ended || inHeaderDirective)
                 throw new InvalidDataException("Missing or incomplete VCD header/enddefinitions.");
-            var bodyOffset = lines.Offset;
+            long bodyOffset = lines.Offset;
             VcdEventScanner scanner = new VcdEventScanner(byCode);
             List<VcdCheckpoint> global = new List<VcdCheckpoint>();
             Dictionary<string, VcdCodeMarkers> perCode = new Dictionary<string, VcdCodeMarkers>(StringComparer.Ordinal);
@@ -220,14 +220,14 @@ public sealed class VcdIndexedReader
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var offset = lines.Offset;
+                long offset = lines.Offset;
                 if (offset >= MaxFileBytes)
                     throw new InvalidDataException("VCD grew beyond bounded file size while indexing.");
                 line = await lines.ReadLineAsync(cancellationToken).ConfigureAwait(false);
                 if (line is null) break;
                 if (lines.Offset >= MaxFileBytes)
                     throw new InvalidDataException("VCD grew beyond bounded file size while indexing.");
-                if (!scanner.Consume(line, out var code, out _, expandVectors: false)) continue;
+                if (!scanner.Consume(line, out string? code, out _, expandVectors: false)) continue;
                 if (eventCount >= MaxEvents)
                     throw new InvalidDataException("VCD event count exceeds bounded index limit.");
                 VcdCheckpoint marker = new VcdCheckpoint(scanner.Timestamp, offset, scanner.InDumpvars);
@@ -290,7 +290,7 @@ public sealed class VcdIndexedReader
                 return new(null, "Unknown exact VCD signal or invalid carry-in tick.");
             if (!IsUnchanged(index))
                 return new(null, "VCD changed since indexing.");
-            if (start == 0 || !index.PerCode.TryGetValue(signal.VcdCode, out var markers) ||
+            if (start == 0 || !index.PerCode.TryGetValue(signal.VcdCode, out VcdCodeMarkers? markers) ||
                 markers.Markers.Count == 0 || markers.Markers[0].Time >= start)
                 return new(new VcdIndexedCarryIn(null, true), null);
 
@@ -315,7 +315,7 @@ public sealed class VcdIndexedReader
                 if (line is null) break;
                 if (lines.Offset > index.ByteLength)
                     throw new InvalidDataException("VCD grew during carry-in read.");
-                bool hasTransition = scanner.Consume(line, out var code, out var value, expandVectors: false);
+                bool hasTransition = scanner.Consume(line, out string? code, out string? value, expandVectors: false);
                 if (scanner.Timestamp >= start) break;
                 if (!hasTransition || code != signal.VcdCode) continue;
                 if (value!.Length < signal.Width)
@@ -358,7 +358,7 @@ public sealed class VcdIndexedReader
                 if (best is not null) point = best.Value;
                 if (exactSignalId is not null)
                 {
-                    var code = index.ByName[exactSignalId].VcdCode;
+                    string code = index.ByName[exactSignalId].VcdCode;
                     if (index.PerCode.TryGetValue(code, out VcdCodeMarkers? markers))
                     {
                         VcdCheckpoint? specific = FindBefore(markers.Markers, start);
@@ -388,18 +388,18 @@ public sealed class VcdIndexedReader
             using AsciiVcdLines lines = new AsciiVcdLines(file);
             VcdEventScanner scanner = new VcdEventScanner(index.ByCode, point.Time, point.InDumpvars);
             List<StudioVcdTransition> result = new List<StudioVcdTransition>(Math.Min(pageSize, 1024));
-            var valueChars = 0;
+            int valueChars = 0;
             VcdRangeCursor? next = null;
             string? codeFilter = exactSignalId is null ? null : index.ByName[exactSignalId].VcdCode;
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var offset = lines.Offset;
-                var line = await lines.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                long offset = lines.Offset;
+                string? line = await lines.ReadLineAsync(cancellationToken).ConfigureAwait(false);
                 if (line is null) break;
                 if (lines.Offset > index.ByteLength)
                     throw new InvalidDataException("VCD grew beyond indexed byte boundary during range query.");
-                if (!scanner.Consume(line, out var code, out var value, expandVectors: false))
+                if (!scanner.Consume(line, out string? code, out string? value, expandVectors: false))
                 {
                     if (scanner.Timestamp > end) break;
                     continue;
@@ -407,7 +407,7 @@ public sealed class VcdIndexedReader
                 if (scanner.Timestamp < start) continue;
                 if (scanner.Timestamp > end) break;
                 if (codeFilter is not null && code != codeFilter) continue;
-                var valueWidth = index.ByCode[code!].Width;
+                int valueWidth = index.ByCode[code!].Width;
                 if (result.Count == pageSize || (result.Count > 0 && valueChars + valueWidth > MaxPageValueChars))
                 {
                     VcdRangeCursor unsigned = new VcdRangeCursor(index.IndexId, offset, scanner.Timestamp,
@@ -415,7 +415,7 @@ public sealed class VcdIndexedReader
                     next = unsigned with { Authenticator = CursorMac(index, unsigned) };
                     break;
                 }
-                var name = exactSignalId ?? index.ByCode[code!].HierarchicalName;
+                string name = exactSignalId ?? index.ByCode[code!].HierarchicalName;
                 if (value!.Length < valueWidth)
                     value = value.PadLeft(valueWidth, value[0] is 'X' or 'Z' ? value[0] : '0');
                 result.Add(new StudioVcdTransition(scanner.Timestamp, name, code!, value!));
@@ -463,7 +463,7 @@ public sealed class VcdIndexedReader
         int lo = 0, hi = markers.Count;
         while (lo < hi)
         {
-            var mid = lo + ((hi - lo) / 2);
+            int mid = lo + ((hi - lo) / 2);
             if (markers[mid].Time < start) lo = mid + 1;
             else hi = mid;
         }
@@ -490,9 +490,9 @@ public sealed class VcdIndexedReader
                 CultureInfo.InvariantCulture, out _);
         if (colon == 0 || colon == indices.Length - 1 ||
             !long.TryParse(indices[..colon], NumberStyles.AllowLeadingSign,
-                CultureInfo.InvariantCulture, out var from) ||
+                CultureInfo.InvariantCulture, out long from) ||
             !long.TryParse(indices[(colon + 1)..], NumberStyles.AllowLeadingSign,
-                CultureInfo.InvariantCulture, out var to))
+                CultureInfo.InvariantCulture, out long to))
             return false;
         return Math.Abs((decimal)from - to) + 1 == width;
     }
@@ -501,14 +501,14 @@ public sealed class VcdIndexedReader
     {
         if (words.Length is < 3 or > 4)
             throw new InvalidDataException("Invalid VCD timescale directive.");
-        var body = string.Concat(words.Skip(1).Take(words.Length - 2));
+        string body = string.Concat(words.Skip(1).Take(words.Length - 2));
         int cut = 0;
         while (cut < body.Length && body[cut] is >= '0' and <= '9') cut++;
         if (!int.TryParse(body.AsSpan(0, cut), NumberStyles.None,
-                CultureInfo.InvariantCulture, out var amount) ||
+                CultureInfo.InvariantCulture, out int amount) ||
             amount is not (1 or 10 or 100))
             throw new InvalidDataException("Unsupported VCD timescale magnitude.");
-        var unit = body[cut..];
+        string unit = body[cut..];
         ulong factor = unit switch
         {
             "s" => 1_000_000_000_000_000UL,
@@ -534,7 +534,7 @@ public sealed class VcdIndexedReader
         {
             code = null;
             bits = null;
-            var line = source.Trim();
+            string line = source.Trim();
             if (line.Length == 0) return false;
             if (InComment)
             {
@@ -562,7 +562,7 @@ public sealed class VcdIndexedReader
             {
                 if (InDumpvars ||
                     !ulong.TryParse(line.AsSpan(1), NumberStyles.None,
-                        CultureInfo.InvariantCulture, out var time) ||
+                        CultureInfo.InvariantCulture, out ulong time) ||
                     time < Timestamp)
                     throw new InvalidDataException("VCD timestamps must be monotonically increasing.");
                 Timestamp = time;
@@ -576,7 +576,7 @@ public sealed class VcdIndexedReader
                     throw new InvalidDataException("Malformed VCD vector.");
                 ReadOnlySpan<char> digits = line.AsSpan(1, separator - 1);
                 code = line[(separator + 1)..].Trim();
-                var radix = char.ToLowerInvariant(line[0]);
+                char radix = char.ToLowerInvariant(line[0]);
                 StringBuilder builder = new StringBuilder(digits.Length * (radix == 'h' ? 4 : radix == 'o' ? 3 : 1));
                 foreach (char c in digits)
                 {
@@ -651,7 +651,7 @@ public sealed class VcdIndexedReader
                     _at = 0;
                     if (_length == 0) { _end = true; continue; }
                 }
-                var b = _buffer[_at++];
+                byte b = _buffer[_at++];
                 Offset++;
                 if (b == (byte)'\n') return TakeLine();
                 if (b > 127 || (b < 32 && b != (byte)'\t' && b != (byte)'\r'))
@@ -666,7 +666,7 @@ public sealed class VcdIndexedReader
         {
             int size = _lineSize;
             if (size > 0 && _line[size - 1] == '\r') size--;
-            var result = Encoding.ASCII.GetString(_line, 0, size);
+            string result = Encoding.ASCII.GetString(_line, 0, size);
             _lineSize = 0;
             return result;
         }

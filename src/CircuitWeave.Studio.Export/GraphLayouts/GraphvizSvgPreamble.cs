@@ -17,7 +17,7 @@ internal static class GraphvizSvgPreamble
     public static bool TryRemoveKnownDoctype(string candidate, out string? withoutDoctype)
     {
         withoutDoctype = null;
-        var position = candidate.IndexOf("<!DOCTYPE", StringComparison.OrdinalIgnoreCase);
+        int position = candidate.IndexOf("<!DOCTYPE", StringComparison.OrdinalIgnoreCase);
         if (position < 0)
         {
             if (ContainsUnsafeDeclaration(candidate))
@@ -31,11 +31,11 @@ internal static class GraphvizSvgPreamble
         // prologue of the explicitly pinned Graphviz provider is recognized.
         if (position > 512)
             return false;
-        var prefix = candidate[..position].Trim();
+        string prefix = candidate[..position].Trim();
         if (prefix.Length != 0 && prefix != Declaration)
             return false;
 
-        var expected = candidate.AsSpan(position).StartsWith(
+        string? expected = candidate.AsSpan(position).StartsWith(
             StandardDoctype.AsSpan(), StringComparison.Ordinal)
             ? StandardDoctype
             : candidate.AsSpan(position).StartsWith(
@@ -46,7 +46,7 @@ internal static class GraphvizSvgPreamble
         if (expected is null)
             return false;
 
-        var suffix = candidate[(position + expected.Length)..];
+        string suffix = candidate[(position + expected.Length)..];
         if (ContainsUnsafeDeclaration(suffix))
             return false;
         // Only XML comments/whitespace may precede the first SVG element
