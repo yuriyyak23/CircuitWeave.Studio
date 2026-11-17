@@ -46,3 +46,11 @@ Pure .NET smoke tests (no GUI assertions):
 Read docs/ARCHITECTURE.md, docs/FILE_INVENTORY.md, docs/UX_REQUIREMENTS.md,
 docs/SECURITY.md, docs/IMPLEMENTATION_ROADMAP.md and docs/ACCEPTANCE.md.
 
+## Eight-stage engineering UX strategy
+
+[Общая стратегия C# → Physical Design: восемь stage workspaces](docs/strategy/README.md)
+с отдельными контрактами и UX-планами для каждого этапа,
+[матрицей текущего состояния](docs/strategy/CURRENT-TO-TARGET.md),
+[wireframes](docs/strategy/WIREFRAMES.md) и
+[тестами приёмки](docs/strategy/ACCEPTANCE.md).
+Это проектная документация, а не реализация этих 8 экранов.
