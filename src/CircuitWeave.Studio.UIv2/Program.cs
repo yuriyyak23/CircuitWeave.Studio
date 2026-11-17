@@ -14,6 +14,8 @@ internal static class Program
         catch (ArgumentException ex)
         {
             StartupOptions.Error = ex.Message;
+            StartupOptions.InitialProject = null;
+            StartupOptions.InitialToolProfile = null;
         }
 
         ReactorApp.Run<Application.StudioRoot>("CircuitWeave Studio — UIv2", 1480, 920);
