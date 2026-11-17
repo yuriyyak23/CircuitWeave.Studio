@@ -101,6 +101,13 @@ var duplicateManifest = good with {
 };
 Check(EvidenceMatrixProjector.Build(duplicateManifest, 4, false).Rows[0].Status ==
       EvidenceRowStatus.Blocked, "S07 duplicate manifest artifact identity blocks");
+var duplicatedCandidates = EvidenceMatrixProjector.Build(
+    Fixture([reportInspected, receiptInspected], [testCandidate, testCandidate]), 4, false);
+Check(duplicatedCandidates.Rows.Count == 2 &&
+      duplicatedCandidates.Rows.All(row => row.Status == EvidenceRowStatus.Blocked &&
+                                           row.Identity is null) &&
+      duplicatedCandidates.Rows.Select(row => row.Key).Distinct().Count() == 2,
+    "S07 duplicate producer candidate has no selection identity or key collision");
 var staleMatrix = EvidenceMatrixProjector.Build(good, 4, true);
 Check(staleMatrix.Rows[0].ArtifactState == EvidenceArtifactState.Stale &&
       !staleMatrix.Rows[0].Identity!.IsCurrent(good, 4, true),
