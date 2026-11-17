@@ -25,5 +25,6 @@
     <ProjectReference Include="../CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
     <ProjectReference Include="../CircuitWeave.Studio.BindingsExplorer/CircuitWeave.Studio.BindingsExplorer.csproj" />
     <ProjectReference Include="../CircuitWeave.Studio.Traces/CircuitWeave.Studio.Traces.csproj" />
+    <ProjectReference Include="../CircuitWeave.Studio.Presentation/CircuitWeave.Studio.Presentation.csproj" />
   </ItemGroup>
 </Project>
