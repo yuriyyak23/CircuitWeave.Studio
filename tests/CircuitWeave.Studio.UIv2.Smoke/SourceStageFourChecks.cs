@@ -71,6 +71,17 @@ internal static class SourceStageFourChecks
         Check(!opened.Documents[0].IsCurrent(session, 9, index) &&
             !opened.Documents[0].IsCurrent(session with { SourceInventory = null }, 8, index),
             "tab rejects new revision and missing admitted source inventory");
+        Check(opened.OpenDocument(ida! with { Assembly = "Wrong.Assembly" }, a)
+            .Documents.Count == 1 &&
+            opened.OpenDocument(ida! with { Assembly = "Wrong.Assembly" }, a)
+                .ActiveDocumentKey == opened.ActiveDocumentKey,
+            "forged assembly-to-member identity cannot open a new tab");
+        Check(opened.OpenDocument(ida!, a with { FileSha256 = inventorySha })
+            .Notice.Contains("refused", StringComparison.OrdinalIgnoreCase),
+            "mismatched producer raw-file digest is refused by pure tab state");
+        Check(opened.OpenDocument(ida!, a with { MemberId = memberB })
+            .Notice.Contains("refused", StringComparison.OrdinalIgnoreCase),
+            "same display file with different full member ID is not a silent join");
         var sameFile = opened.OpenDocument(idb!, b);
         Check(sameFile.Documents.Count == 1 && sameFile.SelectedKey == b.Key &&
             sameFile.Documents[0].Identity.MemberId == memberB,
