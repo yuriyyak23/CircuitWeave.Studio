@@ -112,6 +112,8 @@ internal static class OptimizationS04Smoke
         var closed = tabs.Close(docs[1].Key, docs);
         Check(closed.Active == docs[0].Key && closed.Open.Count == 1,
             "closing active tab selects remaining exact document");
+        Check(closed.Comparison is null,
+            "closing active tab must not retain a self-comparison peer");
         Check(tabs.Close(docs[0].Key, docs).Comparison is null,
             "closing pinned peer clears comparison selection");
 
