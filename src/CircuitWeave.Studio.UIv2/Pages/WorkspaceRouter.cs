@@ -1,5 +1,6 @@
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Bindings;
+using CircuitWeave.Studio.UIv2.Import;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.UIv2.Views;
@@ -19,10 +20,17 @@ internal static class WorkspaceRouter
         SourceComparisonPin? pinnedSource, Action<SourceComparisonPin?> pinSource,
         SourceEditorUiState sourceEditor, Action<SourceEditorUiState> saveSourceEditor,
         Action<string, string?> selectBindingArtifacts, bool bindingChoiceBusy,
-        Action cancelBindingArtifacts) => view switch
+        Action cancelBindingArtifacts, Action openImportTemplate,
+        ImportTemplateUiState importTemplateState, Action browseImportSource,
+        Action browseImportDestination, Action createImportTemplate,
+        Action cancelImportTemplate, Action<ImportTemplateUiState> saveImportTemplate) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
-            ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision)),
+            ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision, openImportTemplate)),
+        WorkbenchView.ImportTemplate => Microsoft.UI.Reactor.Factories.Component<
+            ImportTemplatePage, ImportTemplatePageProps>(new(importTemplateState,
+                browseImportSource, browseImportDestination, createImportTemplate,
+                cancelImportTemplate, saveImportTemplate)),
         WorkbenchView.Sources => Microsoft.UI.Reactor.Factories.Component<
             SourceWorkspacePage, SourcePageProps>(new(session, stale, revision, browse, showSourceDetails, pinnedSource, pinSource,
                 sourceEditor, saveSourceEditor))
