@@ -3,6 +3,7 @@ using CircuitWeave.Studio.UIv2.Bindings;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.UIv2.Views;
+using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 
 namespace CircuitWeave.Studio.UIv2.Pages;

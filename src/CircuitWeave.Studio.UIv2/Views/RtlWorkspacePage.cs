@@ -72,7 +72,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
 
         return Grid(
             columns: [GridSize.Star()],
-            rows: [GridSize.Auto, GridSize.Star, GridSize.Auto],
+            rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
             HStack(12,
                 TextBlock("SystemVerilog / RTL").Bold().FontSize(19),
                 TextBlock(Props.Stale ? "STALE · accepted prior snapshot" :
@@ -110,7 +110,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                         ).Padding(6))).Background(Theme.CardBackground).Grid(row: 0, column: 0),
                         Grid(
                             columns: [GridSize.Star()],
-                            rows: [GridSize.Auto, GridSize.Star, GridSize.Auto],
+                            rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
                             HStack(5,
                                 Button("Code", () => setState(state with { Mode = "Code" }))
                                     .AutomationName("RTL code view"),
