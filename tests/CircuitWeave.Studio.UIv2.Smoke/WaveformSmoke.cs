@@ -1,6 +1,8 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.Traces;
+using CircuitWeave.Studio.Traces.VcdIndex;
+using System.Text;
 using CircuitWeave.Studio.UIv2.Integrations;
 using CircuitWeave.Studio.UIv2.Waveforms;
 
@@ -154,5 +156,117 @@ internal static class WaveformSmoke
         check(!ExternalViewerPolicy.IsAuthorizedForLaunch(new ExternalViewerIntent(
             "gtkwave", "test-only", "fake-vcd", new string('a', 64), 1)),
             "S06 UI cannot authorize EDA viewer launch");
+        RunIndexedAsync(check).GetAwaiter().GetResult();
+    }
+
+    private static async Task RunIndexedAsync(Action<bool, string> check)
+    {
+        // Temporary on-disk VCD is TEST-ONLY. It is not a producer simulation.
+        var directory = Path.Combine(Path.GetTempPath(), "cw-s06-bounded-" +
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var path = Path.GetFullPath(Path.Combine(directory, "test-only.vcd"));
+            var header = "$date test $end\n$version smoke $end\n" +
+                "$timescale 1 ns $end\n$scope module top $end\n" +
+                "$var wire 1 ! a $end\n$var wire 1 ! alias $end\n" +
+                "$var wire 4 # bus [3:0] $end\n$upscope $end\n" +
+                "$enddefinitions $end\n";
+            var samples = "#10\nx!\n#20\n1!\n0!\n#30\nb10xz #\n" +
+                "#40\nz!\n#45\nb1101 #\n";
+            var tail = new StringBuilder();
+            for (int i = 0; i < 161; i++)
+                tail.Append("#").Append(50 + i).Append("\n")
+                    .Append(i % 2 == 0 ? "0!\n" : "1!\n");
+            await File.WriteAllTextAsync(path, header + samples + tail, Encoding.ASCII);
+            var pinned = await PinnedVcdSummary.CaptureSelectedAsync(path);
+            check(pinned.Index.Timescale is { FemtosecondsPerTick: 1_000_000 },
+                "S06 indexed accepted VCD timescale");
+            var batch = await PinnedVcdSummary.ReadViewportAsync(pinned,
+                ["top.a", "top.alias", "top.bus"], 25, 45);
+            var rows = WaveformIndexedViewport.Project(batch);
+            check(rows.Count == 3 && rows.All(x => x.PageComplete),
+                "S06 atomic indexed three-row viewport complete");
+            check(rows[0].CarryIn.Complete && rows[0].CarryIn.Transition?.Value == "0" &&
+                rows[1].CarryIn.Transition?.Value == "0" &&
+                rows[0].ValueAt(25) == "0",
+                "S06 exact carry-in and alias code identity");
+            check(rows[2].CarryIn.Complete && rows[2].CarryIn.Transition is null &&
+                rows[2].ValueAt(25) is null && rows[2].ValueAt(30) == "10xz" &&
+                rows[0].ValueAt(40) == "z",
+                "S06 unknown before sample and exact X/Z bus/edge");
+            check(WaveformIndexedViewport.FormatTick(25, pinned.Index.Timescale) == "25 ns" &&
+                WaveformIndexedViewport.FormatTick(25, null) == "25 ticks" &&
+                WaveformIndexedViewport.FormatTick(ulong.MaxValue,
+                    pinned.Index.Timescale).EndsWith(" ns", StringComparison.Ordinal),
+                "S06 only SHA-pinned timescale converts physical units with uint64");
+            var sameTick = WaveformIndexedViewport.Project(
+                await PinnedVcdSummary.ReadViewportAsync(pinned, ["top.a", "top.alias"], 20, 20));
+            check(sameTick[0].ObservedPage.Count == 2 &&
+                sameTick[0].ValueAt(20) == "0" &&
+                sameTick[1].ValueAt(20) == "0",
+                "S06 exact order of same-tick edges in two alias rows");
+            var partial = WaveformIndexedViewport.Project(
+                await PinnedVcdSummary.ReadViewportAsync(pinned, ["top.a", "top.bus"], 50, 210));
+            check(!partial[0].PageComplete && partial[0].NextCursor is not null &&
+                partial[0].Plot.Dense && partial[0].ValueAt(210) is null &&
+                partial[1].PageComplete,
+                "S06 partial page cannot claim unobserved tail; other row complete");
+            bool rejectedDuplicate = false;
+            try
+            {
+                _ = await PinnedVcdSummary.ReadViewportAsync(pinned,
+                    ["top.a", "top.a"], 0, 20);
+            }
+            catch (InvalidDataException) { rejectedDuplicate = true; }
+            check(rejectedDuplicate, "S06 exact duplicate row identities refused");
+            using var cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+            bool stopped = false;
+            try
+            {
+                _ = await PinnedVcdSummary.ReadViewportAsync(pinned,
+                    ["top.a", "top.alias"], 0, 20, cancelled.Token);
+            }
+            catch (OperationCanceledException) { stopped = true; }
+            check(stopped, "S06 cancelled grouped query never commits");
+            bool wrongDigest = false;
+            try
+            {
+                _ = await PinnedVcdSummary.CaptureAsync(path, new string('0', 64));
+            }
+            catch (InvalidDataException) { wrongDigest = true; }
+            check(wrongDigest, "S06 wrong SHA-256 VCD refused");
+            await File.AppendAllTextAsync(path, "#211\n0!\n");
+            bool changed = false;
+            try
+            {
+                _ = await PinnedVcdSummary.ReadViewportAsync(pinned,
+                    ["top.a", "top.alias"], 0, 20);
+            }
+            catch (InvalidDataException) { changed = true; }
+            check(changed, "S06 stale indexed bytes refuse atomic multirow batch");
+
+            var noScale = Path.GetFullPath(Path.Combine(directory, "without-timescale.vcd"));
+            await File.WriteAllTextAsync(noScale,
+                header.Replace("$timescale 1 ns $end\n", "", StringComparison.Ordinal) + samples,
+                Encoding.ASCII);
+            var raw = await PinnedVcdSummary.CaptureSelectedAsync(noScale);
+            check(raw.Index.Timescale is null &&
+                WaveformIndexedViewport.FormatTick(25, raw.Index.Timescale) == "25 ticks",
+                "S06 no timescale never manufactures nanoseconds");
+            var hierarchy = CircuitWeave.Studio.WinUI.Components.WaveformSignalHierarchy.Build(
+                pinned.Index.Catalog);
+            check(hierarchy.Children("").Contains("top") &&
+                hierarchy.UniqueSignals.ContainsKey("top.alias") &&
+                hierarchy.AliasNotice("!").Contains("top.alias", StringComparison.Ordinal),
+                "S06 legacy pure signal scopes and declared aliases reused");
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); }
+            catch (IOException) { /* Test cleanup cannot alter read-only publication. */ }
+        }
     }
 }

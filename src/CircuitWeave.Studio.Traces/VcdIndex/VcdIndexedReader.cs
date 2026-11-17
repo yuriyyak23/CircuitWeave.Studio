@@ -23,6 +23,11 @@ public sealed record VcdRangeCursor(
 public sealed record VcdRangePage(
     IReadOnlyList<StudioVcdTransition> Transitions, VcdRangeCursor? NextCursor);
 
+/// <summary>Observed last transition strictly before the requested window; null means Unknown.
+/// Complete=false means the bounded checkpoint scan cannot establish a carry-in.</summary>
+public sealed record VcdIndexedCarryIn(StudioVcdTransition? Transition, bool Complete);
+
+
 internal readonly record struct VcdCheckpoint(ulong Time, long Offset, bool InDumpvars);
 internal sealed class VcdCodeMarkers
 {
@@ -257,6 +262,70 @@ public sealed class VcdIndexedReader
             return new(new VcdTimelineIndex(fullPath, file.Length, info.LastWriteTimeUtc,
                 bodyOffset, catalog, timescale, scanner.Timestamp, eventCount,
                 byName, byCode, global, perCode), null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException)
+        {
+            return new(null, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Recover only an OBSERVED predecessor from the nearest per-code checkpoint.
+    /// A global checkpoint could skip the last change of a quiet signal and is
+    /// deliberately not used. Refuse a too-large intervening scan rather than
+    /// inventing a stable signal value. The pinned caller validates full SHA.
+    /// </summary>
+    public async Task<StudioLoadResult<VcdIndexedCarryIn>> ReadCarryInAsync(
+        VcdTimelineIndex index, string exactSignalId, ulong start,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ArgumentNullException.ThrowIfNull(index);
+            if (!index.ByName.TryGetValue(exactSignalId, out StudioSignalDescription? signal) ||
+                start > index.LastTimestamp)
+                return new(null, "Unknown exact VCD signal or invalid carry-in tick.");
+            if (!IsUnchanged(index))
+                return new(null, "VCD changed since indexing.");
+            if (start == 0 || !index.PerCode.TryGetValue(signal.VcdCode, out var markers) ||
+                markers.Markers.Count == 0 || markers.Markers[0].Time >= start)
+                return new(new VcdIndexedCarryIn(null, true), null);
+
+            // Code-specific markers are every 512 matching events; scan only a
+            // finite byte budget since unrelated signals may be arbitrarily dense.
+            VcdCheckpoint point = FindBefore(markers.Markers, start)!.Value;
+            await using FileStream file = new(index.Path, FileMode.Open, FileAccess.Read,
+                FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (file.Length != index.ByteLength)
+                return new(null, "VCD length changed since indexing.");
+            file.Seek(point.Offset, SeekOrigin.Begin);
+            using AsciiVcdLines lines = new(file);
+            long origin = lines.Offset;
+            VcdEventScanner scanner = new(index.ByCode, point.Time, point.InDumpvars);
+            StudioVcdTransition? predecessor = null;
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (lines.Offset - origin > 32L * 1024 * 1024)
+                    return new(new VcdIndexedCarryIn(null, false), null);
+                string? line = await lines.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                if (line is null) break;
+                if (lines.Offset > index.ByteLength)
+                    throw new InvalidDataException("VCD grew during carry-in read.");
+                bool hasTransition = scanner.Consume(line, out var code, out var value, expandVectors: false);
+                if (scanner.Timestamp >= start) break;
+                if (!hasTransition || code != signal.VcdCode) continue;
+                if (value!.Length < signal.Width)
+                    value = value.PadLeft(signal.Width, value[0] is 'X' or 'Z' ? value[0] : '0');
+                predecessor = new StudioVcdTransition(scanner.Timestamp,
+                    exactSignalId, signal.VcdCode, value);
+            }
+            if (!IsUnchanged(index))
+                return new(null, "VCD changed during carry-in read.");
+            return new(new VcdIndexedCarryIn(predecessor, true), null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
