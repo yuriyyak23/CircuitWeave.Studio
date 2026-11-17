@@ -1,4 +1,5 @@
 using Microsoft.UI.Reactor;
+using CircuitWeave.Studio.UIv2.Settings;
 
 namespace CircuitWeave.Studio.UIv2;
 
@@ -16,6 +17,7 @@ internal static class Program
             StartupOptions.Error = ex.Message;
         }
 
+        StartupOptions.Preferences = UiPreferenceStore.Load();
         ReactorApp.Run<Application.StudioRoot>("CircuitWeave Studio — UIv2", 1480, 920);
     }
 }
@@ -24,6 +26,7 @@ internal static class StartupOptions
 {
     internal static string? InitialProject { get; set; }
     internal static string? Error { get; set; }
+    internal static UiUserPreferences Preferences { get; set; } = UiUserPreferences.Default;
 
     internal static string? ResolveProject(IReadOnlyList<string> args)
     {
