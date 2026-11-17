@@ -27,6 +27,14 @@ public sealed record BindingMatrixRow(
     public string Timing => (Entry.Hardware.LatencyCycles is int cycles
         ? $"latency {cycles}" : "latency N/A") + " · protocol N/A";
     public string Qualification => "Unqualified";
+    public string ProviderId => Entry.Implementation.ProviderId ?? "";
+    public string Width => Entry.Hardware.ResultWidth?.ToString() ?? "N/A";
+    public string Latency => Entry.Hardware.LatencyCycles?.ToString() ?? "N/A";
+    public string LockState => Entry.LockMatch.ToString();
+    public string ReasonOrigin => ReasonCode.StartsWith("PRODUCER_", StringComparison.Ordinal)
+        || ReasonCode.StartsWith("AUTHORING_", StringComparison.Ordinal)
+        ? "Producer-authored / unqualified" : "Reader structural check (not hardware verification)";
+    public bool HasLockConflict => Entry.LockMatch == BindingLockMatch.Stale;
 }
 
 /// <summary>One exact accepted manifest with at most one unambiguous accepted lock.</summary>
@@ -65,7 +73,7 @@ public sealed record BindingRowSelection(ArtifactDocumentIdentity Document, stri
 public static class BindingMatrixProjection
 {
     public const int PageSize = 35;
-    public const int MaxRows = 2000;
+    public const int MaxRows = 4096; // matches the strict existing v0.2 reader cap
     public const int MaxQuery = 128;
 
     public static BindingMatrixSnapshot FromInspection(StudioWorkspaceSession session,
@@ -173,51 +181,72 @@ public static class BindingMatrixProjection
             rows, report.Diagnostics.Take(100).ToArray());
     }
 
+    /// <summary>Bounded deterministic table. Filtering never resolves hardware or accepts evidence.</summary>
     public static IReadOnlyList<BindingMatrixRow> Filter(
         IReadOnlyList<BindingMatrixRow> rows, string? query, string? status,
-        string? sort, int page)
+        string? sort, int page, string? provider = null, bool descending = false)
     {
         ArgumentNullException.ThrowIfNull(rows);
-        string term = (query ?? "").Trim();
-        if (term.Length > MaxQuery) term = term[..MaxQuery];
-        var filtered = rows.Where(r =>
-            (string.IsNullOrEmpty(term) ||
-             r.BindingId.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-             r.Source.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-             r.Target.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-             r.Provider.Contains(term, StringComparison.OrdinalIgnoreCase)) &&
-            (string.IsNullOrEmpty(status) || status == "All" ||
-             (status == "Qualified" ? false :
-                 string.Equals(r.Resolution.ToString(), status, StringComparison.Ordinal))));
-        filtered = sort switch
+        var filtered = Matches(rows, query, status, provider);
+        var ordered = sort switch
         {
-            "Provider" => filtered.OrderBy(r => r.Provider, StringComparer.Ordinal)
-                .ThenBy(r => r.BindingId, StringComparer.Ordinal),
-            "Resolution" => filtered.OrderBy(r => r.Resolution)
-                .ThenBy(r => r.BindingId, StringComparer.Ordinal),
-            _ => filtered.OrderBy(r => r.Source, StringComparer.Ordinal)
-                .ThenBy(r => r.BindingId, StringComparer.Ordinal)
+            "Provider" => descending
+                ? filtered.OrderByDescending(r => r.ProviderId, StringComparer.Ordinal)
+                : filtered.OrderBy(r => r.ProviderId, StringComparer.Ordinal),
+            "Target" => descending
+                ? filtered.OrderByDescending(r => r.Target, StringComparer.Ordinal)
+                : filtered.OrderBy(r => r.Target, StringComparer.Ordinal),
+            "Width" => descending
+                ? filtered.OrderByDescending(r => r.Entry.Hardware.ResultWidth)
+                : filtered.OrderBy(r => r.Entry.Hardware.ResultWidth),
+            "Clock" => descending
+                ? filtered.OrderByDescending(r => r.ClockReset, StringComparer.Ordinal)
+                : filtered.OrderBy(r => r.ClockReset, StringComparer.Ordinal),
+            "Latency" => descending
+                ? filtered.OrderByDescending(r => r.Entry.Hardware.LatencyCycles)
+                : filtered.OrderBy(r => r.Entry.Hardware.LatencyCycles),
+            "Lock" => descending
+                ? filtered.OrderByDescending(r => r.LockState, StringComparer.Ordinal)
+                : filtered.OrderBy(r => r.LockState, StringComparer.Ordinal),
+            "Resolution" => descending
+                ? filtered.OrderByDescending(r => r.Resolution)
+                : filtered.OrderBy(r => r.Resolution),
+            _ => descending
+                ? filtered.OrderByDescending(r => r.Source, StringComparer.Ordinal)
+                : filtered.OrderBy(r => r.Source, StringComparer.Ordinal)
         };
-        // A bounded page, not a Render-time projection of the entire dataset.
-        return filtered.Skip(Math.Max(0, page) * PageSize).Take(PageSize).ToArray();
+        return ordered.ThenBy(r => r.BindingId, StringComparer.Ordinal)
+            .Skip((int)Math.Min((long)Math.Max(0, page) * PageSize, int.MaxValue))
+            .Take(PageSize).ToArray();
     }
 
-    public static int Count(IReadOnlyList<BindingMatrixRow> rows, string? query, string? status) =>
-        // Keep count and presentation predicates in sync, without a second parser.
-        FilterAllCount(rows, query, status);
+    public static int Count(IReadOnlyList<BindingMatrixRow> rows,
+        string? query, string? status, string? provider = null)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        return Matches(rows, query, status, provider).Count();
+    }
 
-    private static int FilterAllCount(IReadOnlyList<BindingMatrixRow> rows, string? query, string? status)
+    private static IEnumerable<BindingMatrixRow> Matches(
+        IReadOnlyList<BindingMatrixRow> rows, string? query, string? status, string? provider)
     {
         string term = (query ?? "").Trim();
         if (term.Length > MaxQuery) term = term[..MaxQuery];
-        return rows.Count(r =>
-            (string.IsNullOrEmpty(term) ||
+        string providerTerm = (provider ?? "").Trim();
+        if (providerTerm.Length > MaxQuery) providerTerm = providerTerm[..MaxQuery];
+        return rows.Where(r =>
+            (term.Length == 0 ||
              r.BindingId.Contains(term, StringComparison.OrdinalIgnoreCase) ||
              r.Source.Contains(term, StringComparison.OrdinalIgnoreCase) ||
              r.Target.Contains(term, StringComparison.OrdinalIgnoreCase) ||
              r.Provider.Contains(term, StringComparison.OrdinalIgnoreCase)) &&
-            (string.IsNullOrEmpty(status) || status == "All" ||
-             (status != "Qualified" &&
+            (providerTerm.Length == 0 ||
+             r.ProviderId.Contains(providerTerm, StringComparison.OrdinalIgnoreCase)) &&
+            (status is null or "" or "All" or "Unresolved" ||
+             (status == "Qualified" ? false :
+              status == "Lock conflict" ? r.HasLockConflict :
+              status == "Needs attention" ? r.Resolution is
+                  BindingMatrixResolution.Blocked or BindingMatrixResolution.Unknown :
               string.Equals(r.Resolution.ToString(), status, StringComparison.Ordinal))));
     }
 
