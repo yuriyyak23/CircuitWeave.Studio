@@ -17,7 +17,7 @@ public sealed record RtlNetlistArtifact(
 
 public sealed record RtlNetlistLoaded(
     StudioWorkspaceSession Session, long Revision, RtlNetlistArtifact Artifact,
-    SchematicSnapshot Snapshot)
+    SchematicSnapshot Snapshot, RtlNetlistConnectivityIndex? Connectivity = null)
 {
     public bool IsCurrent(StudioWorkspaceSession? session, long revision, bool stale) =>
         !stale && ReferenceEquals(Session, session) && Revision == revision &&
@@ -90,7 +90,11 @@ public static class RtlNetlistProjection
             !string.Equals(observed.Sha256, current.Identity.Sha256,
                 StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Blocked: observed netlist SHA-256/size differs from accepted snapshot.");
-        return new(session, revision, current, observed.Snapshot);
+        // This pure index is built on the same explicit worker as JSON inspection,
+        // before showing a new accepted structural view on the UI thread.
+        RtlNetlistConnectivityIndex index = RtlNetlistConnectivityIndex.Build(
+            observed.Snapshot, cancellationToken);
+        return new(session, revision, current, observed.Snapshot, index);
     }
 
     private static bool IsSha256(string? value) =>
