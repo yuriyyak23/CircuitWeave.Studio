@@ -178,6 +178,19 @@ internal sealed class StudioRoot : Component
             }
             catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
         }
+        async Task OpenSetupInstructionsAsync()
+        {
+            try
+            {
+                // Explicit external browser navigation; no installer or EDA invocation.
+                bool opened = await Windows.System.Launcher.LaunchUriAsync(new Uri(
+                    "https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/docs/architecture/EXTERNAL_TOOL_SETUP.md"));
+                if (!opened) setSetupMessage("Setup instructions could not be opened.");
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidOperationException or
+                System.Runtime.InteropServices.COMException)
+            { setSetupMessage("Setup instructions unavailable: " + ex.GetType().Name); }
+        }
         void CopyPinCommand()
         {
             if (inspection.PinCommand is null) return;
@@ -487,7 +500,8 @@ internal sealed class StudioRoot : Component
                 preferences.Recent, step => setWizardStep(step), ChangeDraft,
                 () => _ = BrowseAsync(), recent => _ = OpenAsync(recent),
                 kind => _ = PickSetupPathAsync(kind), () => _ = InspectSetupAsync(),
-                CopyPinCommand, () => ExitSettings(true), () => ExitSettings(false)),
+                CopyPinCommand, () => _ = OpenSetupInstructionsAsync(),
+                () => ExitSettings(true), () => ExitSettings(false)),
             inspection, () => _ = InspectSetupAsync(), BeginSettings);
 
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
