@@ -482,6 +482,31 @@ if (args.Length == 2 && args[0] == "--subword")
     return;
 }
 
+if (args.Length == 2 && args[0] == "--typed-slot-run-receipt")
+{
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));
+    Check(loaded.Success && loaded.Value?.TypedSlotFactsRunReceipt is { Status: "PASS", ComparedVectors: 12002, Errors: 0 },
+        "surveyed typed-slot receipt is projected from the current manifest and inspected artifacts: " + loaded.Error);
+    StudioWorkspaceSession workspace = loaded.Value!;
+    StudioArtifactInspection receipt = workspace.Artifacts.Single(a => a.Artifact.Id == TypedSlotFactsRunReceiptReader.ReceiptArtifactId);
+    byte[] receiptBytes = await File.ReadAllBytesAsync(receipt.AbsolutePath);
+    TypedSlotFactsRunReceiptReader reader = new();
+    bool staleReceiptRejected = false;
+    byte[] changedReceipt = (byte[])receiptBytes.Clone();
+    changedReceipt[0] ^= 0x01;
+    try { _ = reader.Read(workspace.Project, workspace.Artifacts, changedReceipt); }
+    catch (InvalidDataException) { staleReceiptRejected = true; }
+    Check(staleReceiptRejected, "typed-slot receipt with altered bytes is rejected");
+    bool staleOutputRejected = false;
+    StudioArtifactInspection[] staleOutput = workspace.Artifacts.Select(a => a.Artifact.Id == "typed-slot-rtl"
+        ? a with { ActualSha256 = new string('0', 64) } : a).ToArray();
+    try { _ = reader.Read(workspace.Project, staleOutput, receiptBytes); }
+    catch (InvalidDataException) { staleOutputRejected = true; }
+    Check(staleOutputRejected, "typed-slot receipt is suppressed when a manifest-bound output observation is stale");
+    Console.WriteLine("Typed-slot receipt: producer-reported only; no EDA or proof tool was run.");
+    return;
+}
+
 if (args.Length == 2 && args[0] == "--multiplyword")
 {
     var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.GetFullPath(args[1]));

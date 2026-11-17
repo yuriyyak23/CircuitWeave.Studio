@@ -1,0 +1,14 @@
+<Solution>
+  <Configurations>
+    <Platform Name="ARM64" />
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="../CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
+  <Project Path="../CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
+  <Project Path="../CircuitWeave.Studio.Model/CircuitWeave.Studio.Model.csproj" />
+  <Project Path="../CircuitWeave.Studio.Traces/CircuitWeave.Studio.Traces.csproj" />
+  <Project Path="CircuitWeave.Studio.UIv2.csproj">
+    <Platform Solution="*|ARM64" Project="ARM64" />
+    <Platform Solution="*|x64" Project="x64" />
+  </Project>
+</Solution>

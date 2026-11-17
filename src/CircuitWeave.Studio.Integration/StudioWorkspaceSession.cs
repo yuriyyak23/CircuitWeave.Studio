@@ -56,7 +56,8 @@ public sealed record StudioWorkspaceSession(
     StudioSmtLegalityGuardPlaneCrosscheck? SmtLegalityGuardPlaneCrosscheck = null,
     StudioPageFaultComposedRtlReceipt? PageFaultComposedRtlReceipt = null,
     StudioSmtDuplicateRetryCrosscheck? SmtDuplicateRetryCrosscheck = null,
-    StudioSmtNominationRepeatCandidate? SmtNominationRepeatCandidate = null);
+    StudioSmtNominationRepeatCandidate? SmtNominationRepeatCandidate = null,
+    StudioTypedSlotFactsRunReceipt? TypedSlotFactsRunReceipt = null);
 /// <summary>Observed source metadata only; the report is not an attested build or hardware proof.</summary>
 public sealed record StudioSemanticReplaySummary(string ReportSha256, int Types, int Members, int Dependencies, bool ProvidesDependencies = false);
 public sealed record StudioSchedulerCallSource(string Path, string Sha256, string Symbol, string Role);

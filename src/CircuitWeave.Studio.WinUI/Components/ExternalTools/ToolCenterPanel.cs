@@ -186,7 +186,6 @@ internal sealed class ToolCenterPanel : Component<ToolCenterPanelProps>
     private long _receiptSerial;
     private bool _unmounted;
     private bool _searchFocusAttempted;
-    private bool _searchFocusCancelled;
     private ToolCenterPagerFocusDirection? _pendingPagerFocus;
 
     public override Element Render()
@@ -932,28 +931,36 @@ internal sealed class ToolCenterPanel : Component<ToolCenterPanelProps>
                     "do NOT prove HDL semantics or physical signoff."),
                 TextBlock("Slang/Yosys source execution and Physical GUI Handoff remain blocked " +
                     "by their existing approval, AppContainer and sandbox gates.")))
-        ).Padding(16)
-            .OnPreviewKeyDown((_, _) => _searchFocusCancelled = true)
-            .OnPointerPressed((_, _) => _searchFocusCancelled = true));
+        ).Padding(16));
     }
 
-    private void OnSearchMounted(FrameworkElement searchElement) =>
+    private void OnSearchMounted(FrameworkElement searchElement)
+    {
+        if (searchElement.IsLoaded)
+        {
+            FocusSearch(searchElement);
+            return;
+        }
         searchElement.Loaded += OnSearchLoaded;
+    }
 
     private void OnSearchUnmounted(FrameworkElement searchElement) =>
         searchElement.Loaded -= OnSearchLoaded;
 
     private void OnSearchLoaded(object sender, RoutedEventArgs args)
     {
-        if (_unmounted || _searchFocusCancelled || _searchFocusAttempted)
-            return;
-
-        _searchFocusAttempted = true;
         if (sender is not FrameworkElement searchElement) return;
+        searchElement.Loaded -= OnSearchLoaded;
+        FocusSearch(searchElement);
+    }
+
+    private void FocusSearch(FrameworkElement searchElement)
+    {
+        if (_unmounted || _searchFocusAttempted) return;
+        _searchFocusAttempted = true;
         try
         {
-            // Loaded runs after XamlRoot is assigned. Keep this request synchronous so
-            // input arriving immediately afterward cannot be stolen by a pending async focus.
+            // Check IsLoaded before arriving here so XamlRoot and native focus scope exist.
             _ = searchElement.Focus(FocusState.Keyboard);
         }
         catch (Exception)

@@ -451,3 +451,21 @@ no waveform was selected, so Index and Allow once remained disabled; no
 candidate check, runtime recheck, approval or launch occurred. This confirms
 visible layout only, not keyboard/UIA/Narrator access or narrow-window/DPI
 behavior.
+
+2026-11-17 GTKWave approved-handoff cancellation smoke: UX11 now cancels the
+caller operation token after the fake runner receives the one-use opaque open
+token, and observes cancellation before runner completion; session-disposal
+cancellation remains covered separately. This validates host-wrapper token
+propagation only. Native Cancel activation/status, UIA/Narrator, real process
+tree termination and staging cleanup remain NotRun.
+
+2026-11-17 Tool Center entry-focus follow-up: the search mount handler now
+focuses immediately when the TextBox is already loaded, otherwise it attaches a
+one-shot `Loaded` handler; panel-wide pointer/key handlers that suppressed this
+entry focus were removed. On the rebuilt relocated Release app, opening Tools
+showed the search focus underline and immediate keyboard text populated the
+search without clicking it. The CUA focus summary still named `Filter Explorer`,
+so its focused-element report disagreed with the visible focus ring and typed
+input. Tool Center remained `Available: 0` / `NOT RUN`; no inspection, approval
+or external process occurred. Initial search typing is confirmed for this run;
+authoritative full UIA traversal and Narrator acceptance remain open.

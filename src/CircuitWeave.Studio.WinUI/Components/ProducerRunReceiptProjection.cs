@@ -594,6 +594,22 @@ internal static class ProducerRunReceiptProjection
             })) });
         }
 
+        if (projectId == TypedSlotFactsRunReceiptReader.SupportedProjectId)
+        {
+            StudioTypedSlotFactsRunReceipt? receipt = workspace.TypedSlotFactsRunReceipt;
+            return receipt is null ? Missing("typed-slot producer run") :
+            Array.AsReadOnly(new[] { new ProducerRunReceiptRow("Typed-slot facts · producer-reported simulation receipt",
+                Array.AsReadOnly(new[] {
+                "Producer-reported simulation: " + Token(receipt.Status) + " · " + receipt.ComparedVectors.ToString(CultureInfo.InvariantCulture) + " compared vectors · " + receipt.Errors.ToString(CultureInfo.InvariantCulture) + " reported errors.",
+                "Studio did not run the producer's simulation; this is a bounded receipt summary, not execution evidence.",
+                "Manifest-bound receipt SHA-256: " + Digest(receipt.ReceiptSha256) + ". Output artifact pins were matched to this workspace snapshot.",
+                "Reported scope: " + Token(receipt.Scope),
+                "No C#-to-HWIR/RTL, scheduler, temporal or Golden equivalence is established; no proof is reported.",
+                "Receipt paths, commands, source records, commit IDs and tool-version strings are omitted.",
+                "UNQUALIFIED · StructuralOnly · Formal NotRun.", Token(receipt.Qualification)
+            })) });
+        }
+
         return [];
     }
 

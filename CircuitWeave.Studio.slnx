@@ -8,6 +8,9 @@
     <Project Path="src/CircuitWeave.Studio.Presentation/CircuitWeave.Studio.Presentation.csproj" />
     <Project Path="src/CircuitWeave.Studio.RtlSource/CircuitWeave.Studio.RtlSource.csproj" />
     <Project Path="src/CircuitWeave.Studio.ToolProviders/CircuitWeave.Studio.ToolProviders.csproj" />
+    <Project Path="src/CircuitWeave.Studio.UIv2/CircuitWeave.Studio.UIv2.csproj">
+      <Platform Project="x64" />
+    </Project>
     <Project Path="src/CircuitWeave.Studio.WinUI/CircuitWeave.Studio.WinUI.csproj" />
   </Folder>
   <Folder Name="/tests/">

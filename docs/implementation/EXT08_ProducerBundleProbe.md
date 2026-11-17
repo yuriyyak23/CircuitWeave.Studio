@@ -1067,6 +1067,27 @@ their declared lengths and SHA-256 pins; the default HWIR imported with
 `StructuralOnly` trust. In a disposable copy, changing only the well-formed
 manifest SHA for `hwir` caused a fail-closed `Artifact SHA-256 mismatch: hwir`.
 This verifies generic contract compatibility and one stale-pin negative only.
-Studio does not currently provide a specialized typed-slot receipt projection;
-producer status/vector/RTL assertions remain unqualified, and no RTL semantics,
-C#↔HWIR↔RTL equivalence, simulation, proof or EDA execution is established.
+At that point Studio did not yet provide a specialized typed-slot receipt projection.
+The producer's claims remained unqualified; no RTL semantics, C#↔HWIR↔RTL
+equivalence, proof or EDA execution was established.
+
+## Typed-slot receipt projection (2026-11-17)
+
+`TypedSlotFactsRunReceiptReader` accepts only the surveyed v2 profile: the exact
+13 artifact IDs, kinds, paths, lengths and SHA-256 values. It caps receipt input
+at 8 KiB, requires the fixed schema/status/scope and 12,002-vector, zero-reported-
+error fields, and matches all five receipt output pins (MLIR, RTL, oracle
+vectors, testbench and simulation log) to the current manifest and byte
+inspections. The existing producer-receipt panel shows only those bounded
+claims, the receipt digest and fixed qualification language. Receipt paths,
+commands, source records, commit IDs and arbitrary tool-version strings are
+omitted. Missing or mismatched receipts leave ordinary workspace loading
+available and report the summary as unavailable.
+
+The actual v2 publication passed the positive loader smoke. Altered receipt
+bytes and a deliberately stale inspected RTL digest were both rejected. The
+existing UX11 projection smoke checks disclosure, omission and stale/missing
+states. This does **not** establish that the producer's Icarus simulation ran
+or was trustworthy; Studio did not run Icarus. Status remains producer-reported,
+`UNQUALIFIED / StructuralOnly / Formal NotRun`; no C#↔HWIR↔RTL, scheduler,
+temporal or Golden equivalence or proof is claimed.

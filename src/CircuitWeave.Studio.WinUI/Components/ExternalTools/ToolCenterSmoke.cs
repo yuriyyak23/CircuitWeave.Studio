@@ -1374,6 +1374,33 @@ internal static class ToolCenterSmoke
               ProducerRunReceiptProjection.Build(smtNominationRepeatWorkspace, "stale snapshot").Single().Title
                 .Contains("STALE", StringComparison.Ordinal),
             "missing or stale SMT nomination-repeat candidate is suppressed");
+        var typedSlotReceiptWorkspace = dispatchWorkspace with
+        {
+            Project = dispatchProject with { ProjectId = TypedSlotFactsRunReceiptReader.SupportedProjectId },
+            FormalRunCandidates = Array.Empty<StudioFormalRunCandidate>(),
+            TypedSlotFactsRunReceipt = new StudioTypedSlotFactsRunReceipt(
+                new('A', 64), "PASS", 12_002, 0,
+                "Combinational source-bounded projection of typed slot bundle facts. Occupied/class/HardPinned facts are inputs; no lane allocation, admission, HardPinned lane-6 legality, state, clock/reset/stall/replay, scheduler, or CPU equivalence is claimed.",
+                "UNQUALIFIED; StructuralOnly; Formal NotRun. Producer-reported simulation receipt only; no C#-to-HWIR/RTL or Golden equivalence or proof.")
+        };
+        IReadOnlyList<ProducerRunReceiptRow> typedSlotReceiptRows =
+            ProducerRunReceiptProjection.Build(typedSlotReceiptWorkspace, null);
+        Check(typedSlotReceiptRows.Count == 1 &&
+              typedSlotReceiptRows[0].Title.Contains("Typed-slot facts", StringComparison.Ordinal) &&
+              typedSlotReceiptRows[0].Details.Any(line => line.Contains("12002 compared vectors", StringComparison.Ordinal)) &&
+              typedSlotReceiptRows[0].Details.Any(line => line.Contains("Studio did not run", StringComparison.Ordinal)) &&
+              typedSlotReceiptRows[0].Details.Any(line => line.Contains("Manifest-bound receipt SHA-256", StringComparison.Ordinal)),
+            "typed-slot receipt UI shows only bounded producer-reported simulation summary");
+        Check(string.Join("\n", typedSlotReceiptRows[0].Details).Contains("No C#-to-HWIR/RTL", StringComparison.Ordinal) &&
+              string.Join("\n", typedSlotReceiptRows[0].Details).Contains("paths, commands", StringComparison.Ordinal) &&
+              string.Join("\n", typedSlotReceiptRows[0].Details).Contains("Formal NotRun", StringComparison.Ordinal) &&
+              !string.Join("\n", typedSlotReceiptRows[0].Details).Contains("C:\\", StringComparison.Ordinal),
+            "typed-slot receipt UI excludes local commands and preserves no-equivalence limits");
+        Check(ProducerRunReceiptProjection.Build(typedSlotReceiptWorkspace with { TypedSlotFactsRunReceipt = null }, null)
+                .Single().Title.Contains("unavailable", StringComparison.OrdinalIgnoreCase) &&
+              ProducerRunReceiptProjection.Build(typedSlotReceiptWorkspace, "stale snapshot").Single()
+                .Title.Contains("STALE", StringComparison.Ordinal),
+            "missing or stale typed-slot receipt is suppressed");
         var composedPageFaultWorkspace = dispatchWorkspace with
         {
             Project = dispatchProject with { ProjectId = PageFaultComposedRtlReceiptReader.SupportedProjectId },

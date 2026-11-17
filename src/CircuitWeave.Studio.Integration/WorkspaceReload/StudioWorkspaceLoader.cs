@@ -547,6 +547,7 @@ public sealed class StudioWorkspaceLoader
             StudioPageFaultComposedRtlReceipt? pageFaultComposedRtlReceipt = null;
             StudioSmtDuplicateRetryCrosscheck? smtDuplicateRetryCrosscheck = null;
             StudioSmtNominationRepeatCandidate? smtNominationRepeatCandidate = null;
+            StudioTypedSlotFactsRunReceipt? typedSlotFactsRunReceipt = null;
             List<StudioFormalRunCandidate> formalRunCandidates = new();
             foreach (StudioArtifactInspection formalReceipt in inspections
                          .Where(item => item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance &&
@@ -1172,6 +1173,29 @@ public sealed class StudioWorkspaceLoader
                 else diagnostics.Add("SMT nomination-repeat candidate unavailable: optional receipt artifact is not published.");
             }
 
+            if (project.ProjectId == TypedSlotFactsRunReceiptReader.SupportedProjectId)
+            {
+                if (inspections.Any(item => item.Artifact.Id == TypedSlotFactsRunReceiptReader.ReceiptArtifactId))
+                {
+                    try
+                    {
+                        byte[] receiptBytes = await ReadBoundedAsync(
+                            pinnedFiles[TypedSlotFactsRunReceiptReader.ReceiptArtifactId], 8 * 1024,
+                            cancellationToken).ConfigureAwait(false);
+                        typedSlotFactsRunReceipt = new TypedSlotFactsRunReceiptReader().Read(
+                            project, inspections, receiptBytes, cancellationToken);
+                        diagnostics.Add("Typed-slot simulation status is producer-reported data only: UNQUALIFIED; StructuralOnly; Formal NotRun; no C#-to-HWIR/RTL or Golden equivalence or proof.");
+                    }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or
+                        UnauthorizedAccessException or System.Security.SecurityException or ArgumentException or
+                        InvalidOperationException or KeyNotFoundException or OverflowException)
+                    {
+                        diagnostics.Add("Typed-slot run receipt unavailable: bounded parsing or manifest binding failed.");
+                    }
+                }
+                else diagnostics.Add("Typed-slot run receipt unavailable: optional receipt artifact is not published.");
+            }
+
             if (project.ProjectId == SchedulerTdmLegacyRankReceiptReader.SupportedProjectId)
             {
                 if (inspections.Any(item => item.Artifact.Id == SchedulerTdmLegacyRankReceiptReader.ReceiptArtifactId))
@@ -1280,7 +1304,7 @@ public sealed class StudioWorkspaceLoader
                 consumedDecodedBundleSlots, pageFaultDeliveryRtlReceipt, stageAwareFaultWinnerRtlReceipt,
                 trapEntryRetireRtlReceipt, schedulerTdmPhaseReceipt, vectorSegmentReadRtlReceipt,
                 schedulerTdmLegacyRankReceipt, smtLegalityGuardPlaneCrosscheck, pageFaultComposedRtlReceipt,
-                smtDuplicateRetryCrosscheck, smtNominationRepeatCandidate), null);
+                smtDuplicateRetryCrosscheck, smtNominationRepeatCandidate, typedSlotFactsRunReceipt), null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
