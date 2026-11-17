@@ -6,7 +6,7 @@
 |---|---|---|---|
 | S01 C# | Accepted captured-source editor, tree, bounded search, source-only facts | Native scrolling/selection, exact artifact document tab | Roslyn per-member source→HWIR authority |
 | S02 Bindings | Dense matrix, triage, lock diff, negative reasons | Native large-table keyboard navigation and blocked scope UX | resolver/evidence/qualified IP |
-| S03 HWIR | PR #16/#19 merged: native bounded graph, directional layout, inspector, group hierarchy/table, 56/96 budget and window pager; Stage IV adds cancellable Find/Next/Previous and ID-focused keyboard navigation (Draft/QA NotRun) | Native screenshots/UIA/DPI/p95, per-artifact viewport state; producer-bound instance topology/typed pin details; optional approved Graphviz | Canonical/exact HWIR→Source/RTL relation; one-use approved external host |
+| S03 HWIR | Bounded directed graph, hierarchy/table, exact HWIR admission | 10k-node large dataset viewport, graph focus/MRU | Canonical semantic and mapping provenance |
 | S04 Optimization | Read-only MLIR workbench, independent pinned diff, search/paging | Producer pass timeline integration only from actual journal | Exact pass in/out digests, ordered pass receipt |
 | S05 RTL | Read-only SystemVerilog editor, netlist bit connectivity, diagnostics | Exact RTL signal navigation/visibility in artifact tabs | Accepted RTL↔source proof and safe external gate |
 | S06 Simulation | VCD indexed waveform, cursor tick, ruler and signal search | Large dataset, FST and retire alignment | Trusted VCD/retire/clock/Golden identity |
