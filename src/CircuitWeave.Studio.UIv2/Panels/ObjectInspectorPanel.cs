@@ -5,6 +5,7 @@ using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.UIv2.Views;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Safety;
+using CircuitWeave.Studio.UIv2.Traceability;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
@@ -24,7 +25,7 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
     {
         // Memoized for the accepted session and exact selected ID: no whole graph
         // scans on unrelated UI renders, no filesystem reads or guessed relations.
-        (StudioGraphNode? Node, bool Ambiguous, StudioGraphEdge[] Edges, StudioImportedSourceMapping[] Mappings) facts = UseMemo(() =>
+        (StudioGraphNode? Node, bool Ambiguous, StudioGraphEdge[] Edges, ExactSourceTarget? Association) facts = UseMemo(() =>
         {
             StudioGraphSnapshot? graph = Props.Session?.Graph;
             StudioGraphNode[] matches = graph?.Nodes.Where(n => n.Id == Props.NodeId).Take(2).ToArray()
@@ -33,12 +34,11 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
             StudioGraphEdge[] incident = node is null ? Array.Empty<StudioGraphEdge>()
                 : graph!.Edges.Where(e => e.FromId == node.Id || e.ToId == node.Id)
                     .Take(17).ToArray();
-            StudioImportedSourceMapping[] mappings = node is null ? Array.Empty<StudioImportedSourceMapping>()
-                : Props.Session?.SourceMap?.Mappings.Where(m => m.GraphNodeId == node.Id)
-                    .Take(2).ToArray() ?? Array.Empty<StudioImportedSourceMapping>();
+            ExactSourceTarget? association = node is null || Props.Session is null || Props.Stale
+                ? null : ExactSourceTargets.Resolve(Props.Session, Props.Revision, node.Id);
             return (Node: node, Ambiguous: matches.Length > 1,
-                Edges: incident, Mappings: mappings);
-        }, new object[] { Props.Session!, Props.NodeId! });
+                Edges: incident, Association: association);
+        }, new object[] { Props.Session!, Props.NodeId!, Props.Revision, Props.Stale });
 
         if (Props.Active == WorkbenchView.Bindings)
         {
@@ -161,7 +161,7 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
         }
 
         StudioGraphNode? node = facts.Node;
-        StudioImportedSourceMapping? map = facts.Mappings.Length == 1 ? facts.Mappings[0] : null;
+        ExactSourceTarget? map = facts.Association;
         StudioGraphSnapshot? graphSnapshot = Props.Session?.Graph;
         string selected = UiSafetyPolicy.Preview(Props.NodeId, 130);
         return VStack(8,
@@ -192,17 +192,23 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                               node.Source.Line + ":" + node.Source.Column)
                             .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                         TextBlock(map is null
-                            ? facts.Mappings.Length > 1
-                                ? "Source map: ambiguous; navigation blocked."
-                                : "Source map: no exact node-ID mapping."
-                            : "Source-map candidate (unqualified): " +
-                              UiSafetyPolicy.Preview(map.Source.RelativePath, 130) + ":" +
-                              map.Source.Line + " · " + UiSafetyPolicy.Preview(map.Role, 60))
+                            ? "Source map: Unmapped · missing/ambiguous digest-bound association; navigation blocked."
+                            : "Inspected source-map association (unqualified): " +
+                              UiSafetyPolicy.Preview(map.RelativePath, 130) + ":" + map.Line)
                             .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                         map is null ? Empty() : VStack(3,
-                            TextBlock("Assembly: " + UiSafetyPolicy.Preview(map.Assembly, 90)),
-                            TextBlock("Source identity digest: " +
-                                UiSafetyPolicy.Preview(map.SourceIdentityDigest, 100))
+                            TextBlock("Repository/commit: " +
+                                UiSafetyPolicy.Preview(map.Repository, 75) + " / " +
+                                UiSafetyPolicy.Preview(map.Commit, 75)),
+                            TextBlock("Graph artifact: " +
+                                UiSafetyPolicy.Preview(map.GraphDocument.ArtifactId, 90) +
+                                " · bytes " + map.GraphBytes),
+                            TextBlock("Graph SHA-256: " + map.GraphDocument.Sha256)
+                                .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                            TextBlock("Source-map artifact: " +
+                                UiSafetyPolicy.Preview(map.SourceMapDocument.ArtifactId, 90) +
+                                " · bytes " + map.SourceMapBytes),
+                            TextBlock("Source-map SHA-256: " + map.SourceMapDocument.Sha256)
                                 .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)),
                         TextBlock("Cross-stage source/RTL navigation is blocked without a unique, exact accepted relation and target identity.")
                             .FontSize(11).Opacity(0.7).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),

@@ -12,6 +12,7 @@ using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.State;
 using CircuitWeave.Studio.UIv2.Integrations;
 using CircuitWeave.Studio.UIv2.Optimization;
+using CircuitWeave.Studio.UIv2.Traceability;
 
 int checks = 0;
 void Check(bool ok, string name)
@@ -383,6 +384,33 @@ var ambiguous = Graph([top, op, duplicate, port],
      new("dangling", "unknown", "port", StudioGraphEdgeKind.Data),
      new("duplicate", "port", "module:top", StudioGraphEdgeKind.Clock),
      new("duplicate", "port", "module:top", StudioGraphEdgeKind.Clock)]);
+// TEST-ONLY source-map bytes with exact project/revision/artifact digests.
+var mapArtifact = new StudioArtifactReference("map-1", StudioArtifactKind.SourceMap,
+    "TEST-ONLY/source-map.json", shaB, 100);
+var mappedSession = accepted with
+{
+    Project = accepted.Project with { Artifacts = [.. accepted.Project.Artifacts, mapArtifact] },
+    Artifacts = [.. accepted.Artifacts,
+        new StudioArtifactInspection(mapArtifact, "TEST-ONLY/source-map.json", shaB, true, 100)],
+    SourceMap = new StudioImportedSourceMap(StudioContractVersions.SourceMap,
+        "test-only-project", "partial",
+        [new StudioImportedSourceMapping("op",
+            new StudioSourceLocation("repo", "commit", "A.cs", 2, 3, "Add"),
+            "test-assembly", shaA, "candidate")])
+};
+var association = ExactSourceTargets.Resolve(mappedSession, 7, "op");
+Check(association is not null &&
+    association.GraphDocument.Revision == 7 &&
+    association.GraphDocument.Sha256 == shaA &&
+    association.SourceMapDocument.Sha256 == shaB &&
+    ExactSourceTargets.Resolve(mappedSession with { Graph = ambiguous }, 7, "op") is null &&
+    ExactSourceTargets.Resolve(mappedSession with
+    {
+        Artifacts = [.. accepted.Artifacts,
+            new StudioArtifactInspection(mapArtifact, "TEST-ONLY/source-map.json", shaA, true, 100)]
+    }, 7, "op") is null,
+    "S03 duplicate graph ID/wrong map SHA -> Unmapped");
+
 var idx = HwirGraphProjection.Index.Create(ambiguous);
 Check(idx.Find("op") is null && idx.IssueCount == 4,
     "S03 duplicate node / edge and dangling edge quarantined");

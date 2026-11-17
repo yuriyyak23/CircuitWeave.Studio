@@ -57,3 +57,10 @@ async choice gate; добавлены Back/Forward, Alt+Left/Right, stage key
 `(projectId, revision, view)`, guards текущего accepted snapshot и
 тестовые отрицательные сценарии. Это **изменения исходников**, а не
 подтверждённая Windows QA. Подробности: [phase ledger](../implementation/UXV2_DOCS_PHASE_II.md).
+
+
+## Draft PR increment · exact mapping and absent pass journal (18.11.2026)
+
+New UIv2 source against inspected master, NOT merged acceptance: S03 Inspector uses admitted graph and SourceMap document identity, returns Unmapped on missing/duplicate/wrong SHA/size and keeps cross-stage jump disabled. S04 explicitly reports NotAvailable without ordered producer journal/receipts; no synthetic history.
+
+Two TEST-ONLY smoke assertions added. GitHub Actions PASS/FAIL/Infrastructure/Unknown only by observed logs; native keyboard, UIA/Narrator, High Contrast, DPI and 10k viewport measurement remain NotRun.
