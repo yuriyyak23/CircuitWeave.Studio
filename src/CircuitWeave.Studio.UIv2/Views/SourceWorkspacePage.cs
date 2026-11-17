@@ -65,11 +65,14 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             index.Entries.FirstOrDefault(e => e.TextState == SourceTextState.Available &&
                 !index.IsAmbiguous(e)) ?? index.Entries.FirstOrDefault();
 
-        var document = UseMemo(() => selected is null ? null : index.OpenText(selected),
-            new object[] { index, selected?.Key ?? "" });
         var identity = UseMemo(() => SourceDocumentIdentity.Capture(
             Props.Session, Props.Revision, selected),
             new object[] { Props.Session, Props.Revision, selected?.Key ?? "" });
+        // Never display captured text without BOTH inspected source containers and a
+        // unique exact typed identity, even when a forged dictionary contains text.
+        var document = UseMemo(() => identity is null || selected is null
+            ? null : index.OpenText(selected),
+            new object[] { index, identity! });
         int start = document is null ? 1 : document.ClampLine(
             selectedKey == selected?.Key ? firstLine : selected?.Line ?? 1);
         var visible = document?.VisibleWindow(start) ?? [];
@@ -170,7 +173,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 args.Handled = true;
             }
             else if (args.OriginalSource is not Microsoft.UI.Xaml.Controls.TextBox &&
-                args.Key is VirtualKey.Up or VirtualKey.Down && document is not null)
+                (args.Key is VirtualKey.Up or VirtualKey.Down) && document is not null)
             {
                 GoTo(Math.Clamp(activeLine + (args.Key == VirtualKey.Up ? -1 : 1),
                     1, document.Lines.Count));
@@ -382,12 +385,13 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                                 return HStack(5,
                                     Button(line.Number.ToString().PadLeft(5),
                                         () => GoTo(line.Number))
-                                        .Width(66).FontFamily("Cascadia Mono")
+                                        .Width(66)
                                         .AutomationName("Select captured source line " + line.Number),
                                     TextBlock(line.Number == activeLine ? "▸" : " ")
                                         .Width(12),
                                     TextBlock(line.Text.Length == 0 ? " " : line.Text.Replace("\t", "    "))
                                         .FontFamily("Cascadia Mono").FontSize(fontSize)
+                                        .TextWrapping(TextWrapping.NoWrap)
                                         .IsTextSelectionEnabled()
                                         .AutomationName("Read-only decoded captured C# line " +
                                             line.Number + (line.Partial ? " partial suffix hidden" : "")),
