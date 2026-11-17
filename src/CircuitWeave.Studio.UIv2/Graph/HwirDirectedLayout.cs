@@ -110,7 +110,7 @@ internal static class HwirDirectedLayout
         HwirGraphProjection.PlacedEdge[] edges = slice.Edges.Select(e => new HwirGraphProjection.PlacedEdge(
             e.Edge, byId[e.Edge.FromId], byId[e.Edge.ToId])).ToArray();
         return new(placed, edges, slice.MatchedNodes, slice.MatchedEdges,
-            slice.Truncated, slice.FocusTruncated, slice.WindowStart);
+            slice.Truncated, slice.FocusTruncated) { WindowStart = slice.WindowStart };
     }
 
     /// <summary>
