@@ -115,8 +115,14 @@ public static class EvidenceMatrixProjector
             session.BuildState.TargetName + " / " + session.BuildState.TargetFamily +
             " (producer metadata; target digest, clock and mode Unknown)";
 
-        foreach (var candidate in candidates.OrderBy(x => x.ArtifactId, StringComparer.Ordinal))
+        foreach (var entry in candidates.Select((candidate, index) => (candidate, index))
+                     .OrderBy(x => x.candidate.ArtifactId, StringComparer.Ordinal))
         {
+            var candidate = entry.candidate;
+            bool uniqueCandidate = candidates.Count(x =>
+                string.Equals(x.ArtifactId, candidate.ArtifactId, StringComparison.Ordinal)) == 1 &&
+                candidates.Count(x =>
+                    string.Equals(x.ReportArtifactId, candidate.ReportArtifactId, StringComparison.Ordinal)) == 1;
             var receipt = Unique(session, candidate.ArtifactId);
             var report = Unique(session, candidate.ReportArtifactId);
             bool goodReceipt = receipt?.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance &&
@@ -125,17 +131,17 @@ public static class EvidenceMatrixProjector
             bool goodReport = report?.Artifact.Kind == StudioArtifactKind.VerificationReport &&
                 IsManifestMember(session, report) && IsPinned(report) && string.Equals(report.ActualSha256, candidate.ReportSha256,
                     StringComparison.OrdinalIgnoreCase);
-            bool admitted = goodReceipt && goodReport;
+            bool admitted = uniqueCandidate && goodReceipt && goodReport;
             var artifactState = stale ? EvidenceArtifactState.Stale :
                 admitted ? EvidenceArtifactState.Inspected : EvidenceArtifactState.Unsupported;
             string reason = !admitted ?
-                "Blocked: missing, ambiguous or mismatched report/receipt identity, SHA-256 or size." :
+                "Blocked: missing, duplicate or mismatched report/receipt identity, SHA-256 or size." :
                 "Unqualified: producer-reported formal outcome lacks independently admitted verifier, " +
                 "Golden/RTL relation, target/clock/mode, assumptions and complete proof coverage.";
             if (stale) reason = "Stale: previous accepted publication retained; refresh the project before inspecting.";
             EvidenceRowIdentity? identity = admitted ? new(projectId, revision,
                 report!.Artifact.Id, report.ActualSha256, "VerificationReport") : null;
-            rows.Add(new EvidenceMatrixRow("formal:" + candidate.ArtifactId, identity,
+            rows.Add(new EvidenceMatrixRow("formal:" + candidate.ArtifactId + ":" + entry.index, identity,
                 "Property IDs: Unknown (not exposed by candidate summary)",
                 candidate.ProofScopeId + " (producer-declared, not independently bound)",
                 EvidenceMethod.Formal, candidate.ClaimedStatus + " · " + candidate.ToolId,
