@@ -553,25 +553,59 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         );
     }
 
-    private static Element SignalBrowser(StudioSignalDescription[] choices,
-        IReadOnlyList<string> pins, int page, string query,
-        Action<string> search, Action<int> move, Action<StudioSignalDescription> pin)
+    private static Element SignalBrowser(WaveformSignalHierarchy hierarchy,
+        StudioSignalDescription[] choices, IReadOnlyList<string> pins, int page, int scopePage,
+        string scope, string query, Action<string> search, Action<int> move,
+        Action<int> moveScope, Action<string> chooseScope, Action<StudioSignalDescription> pin)
     {
-        return VStack(4,
-            TextBlock("SIGNALS / PINS").Bold().FontSize(11),
-            TextBox(query, text => { search(text); move(0); }, placeholderText: "Name or VCD code")
-                .Width(208).AutomationName("Search published signal names and VCD codes"),
-            HStack(4,
+        IReadOnlyList<string> scopes = hierarchy.Children(scope);
+        return VStack(3,
+            TextBlock("SIGNAL TREE / PINS").Bold().FontSize(11),
+            HStack(3,
+                Button("Root", () => { chooseScope(""); moveScope(0); move(0); })
+                    .AutomationName("Navigate to root scope"),
+                Button("Parent", () =>
+                {
+                    chooseScope(WaveformSignalHierarchy.Parent(scope) ?? "");
+                    moveScope(0);
+                    move(0);
+                }).IsEnabled(scope.Length > 0)),
+            TextBlock(scope.Length == 0 ? "Root scopes" : UiSafetyPolicy.Preview(scope, 30))
+                .FontFamily("Cascadia Mono").FontSize(11),
+            HStack(3,
+                Button("◀", () => moveScope(Math.Max(0, scopePage - 1)))
+                    .IsEnabled(scopePage > 0),
+                TextBlock("Scopes " + (scopePage + 1)).FontSize(11),
+                Button("▶", () => moveScope(scopePage + 1))
+                    .IsEnabled((scopePage + 1) * 3 < scopes.Count)),
+            ForEach(scopes.Skip(scopePage * 3).Take(3), child =>
+                Button("▸ " + UiSafetyPolicy.Preview(
+                    child[(child.LastIndexOf('.') + 1)..], 24), () =>
+                    {
+                        chooseScope(child);
+                        moveScope(0);
+                        move(0);
+                    }).Width(188).Height(26)
+                    .AutomationName("Open signal scope " + child)
+                    .WithKey(child)),
+            TextBox(query, text => { search(text); move(0); },
+                placeholderText: "Name / exact VCD code")
+                .Width(188).AutomationName("Find exact hierarchical signal or VCD code"),
+            HStack(3,
                 Button("Prev", () => move(Math.Max(0, page - 1))).IsEnabled(page > 0),
-                TextBlock("Page " + (page + 1)).FontSize(11),
-                Button("Next", () => move(page + 1)).IsEnabled(choices.Length > 10)),
-            ForEach(choices.Take(10), s =>
+                TextBlock("Signals " + (page + 1)).FontSize(11),
+                Button("Next", () => move(page + 1)).IsEnabled(choices.Length > 6)),
+            ForEach(choices.Take(6), s =>
                 Button((pins.Contains(s.HierarchicalName, StringComparer.Ordinal) ? "● " : "+ ") +
-                    UiSafetyPolicy.Preview(s.HierarchicalName, 27),
-                    () => pin(s)).Width(208).Height(27)
-                    .AutomationName("Pin or unpin " + s.HierarchicalName)
-                    .WithKey(s.HierarchicalName + "|" + s.VcdCode))
-        ).Width(214);
+                    UiSafetyPolicy.Preview(s.HierarchicalName, 23),
+                    () => pin(s)).Width(188).Height(28)
+                    .AutomationName("Pin or unpin exact " + s.HierarchicalName +
+                        ", code " + s.VcdCode + ", width " + s.Width)
+                    .WithKey(s.HierarchicalName + "|" + s.VcdCode)),
+            hierarchy.ScopeTruncated
+                ? TextBlock("Scope tree bounded; more scopes not materialized.").FontSize(10)
+                : Empty()
+        ).Width(194);
     }
 
     private static Brush Pen(string key)
@@ -582,7 +616,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         return new SolidColorBrush(Microsoft.UI.Colors.Black);
     }
 
-    private static Element DrawRuler(WaveformTickWindow window, ulong cursor, ulong? a, ulong? b)
+    private static Element DrawRuler(WaveformTickWindow window, ulong cursor, ulong? a,
+        ulong? b, VcdTimescale? timebase)
     {
         var elements = new List<Element>(18);
         for (int i = 0; i <= 4; i++)
@@ -590,8 +625,11 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             ulong tick = window.Start + (ulong)((decimal)window.Span * i / 4);
             double x = WaveformPreviewIndex.X(tick, window);
             elements.Add(Line(x, 16, x, 32).Stroke(Pen("TextFillColorPrimaryBrush")));
-            elements.Add(TextBlock(tick.ToString()).FontSize(10).Set(c =>
-                Microsoft.UI.Xaml.Controls.Canvas.SetLeft((Microsoft.UI.Xaml.UIElement)c, Math.Max(0, x - 10))));
+            string exactLabel = WaveformIndexedViewport.FormatTick(tick, timebase);
+            elements.Add(TextBlock(UiSafetyPolicy.Preview(exactLabel, 18)).FontSize(10)
+                .AutomationName("Exact VCD time " + exactLabel).Set(c =>
+                    Microsoft.UI.Xaml.Controls.Canvas.SetLeft(
+                        (Microsoft.UI.Xaml.UIElement)c, Math.Max(0, x - 10))));
         }
         Markers(elements, window, cursor, a, b);
         return Canvas(elements.ToArray()).Width(WaveformPreviewIndex.CanvasWidth).Height(36)
@@ -599,12 +637,12 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     }
 
     private static Element DrawWaveform(WaveformPreviewRow row, WaveformTickWindow window,
-        ulong cursor, ulong? a, ulong? b)
+        ulong cursor, ulong? a, ulong? b, string? indexedStatus)
     {
         var elements = new List<Element>();
         if (row.Dense)
-            elements.Add(TextBlock("DENSE: " + row.ObservedTransitions + " transitions. Zoom in; no edge decimation.")
-                .FontSize(11));
+            elements.Add(TextBlock(indexedStatus ?? ("DENSE: " + row.ObservedTransitions +
+                " transitions. Zoom in; no edge decimation.")).FontSize(11));
         else
         {
             foreach (WaveformSegment span in row.Segments)
@@ -630,7 +668,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         return Canvas(elements.ToArray()).Width(WaveformPreviewIndex.CanvasWidth).Height(36)
             .AutomationName("Waveform " + row.Signal.HierarchicalName +
                 ", " + row.ObservedTransitions + " exact observed changes" +
-                (row.Dense ? ", too dense to draw" : ""));
+                (row.Dense ? ", dense / partial; no interpolated edges" : ""));
     }
 
     private static void Markers(List<Element> elements, WaveformTickWindow window,
@@ -645,14 +683,32 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         }
     }
 
-    private static Element TextFallback(StudioVcdTimeline timeline, StudioSignalDescription[] signals) =>
-        Border(ScrollView(VStack(3,
-            ForEach(signals, signal =>
-                TextBlock(UiSafetyPolicy.Preview(signal.HierarchicalName, 40) + " · " +
-                    string.Join("   ", timeline.Transitions
-                        .Where(t => t.VcdCode == signal.VcdCode).Take(12)
-                        .Select(t => t.Timestamp + ":" + UiSafetyPolicy.Preview(t.Value, 16))))
+    private static Element TransitionTable(StudioSignalDescription? active,
+        WaveformIndexedRow? indexed, ExactPage? page, WaveformPreviewRow[] previews)
+    {
+        IReadOnlyList<StudioVcdTransition> events = page?.Page.Transitions ??
+            indexed?.ObservedPage ??
+            previews.FirstOrDefault(p => p.Signal.HierarchicalName == active?.HierarchicalName)?.Changes ??
+            [];
+        var cells = events.Take(100).Select((transition, ordinal) =>
+            (Transition: transition, Ordinal: ordinal)).ToArray();
+        return Border(ScrollView(VStack(3,
+            TextBlock(active is null ? "Select a signal for exact transitions." :
+                "Observed transition table · " + UiSafetyPolicy.Preview(active.HierarchicalName, 64) +
+                " · " + cells.Length + " observed page events · " +
+                (page?.Page.NextCursor is not null || indexed is { PageComplete: false }
+                    ? "PARTIAL; continuation required" : "bounded window"))
+                .Bold().FontSize(12),
+            indexed is null ? Empty() :
+                TextBlock(indexed.Completeness).FontSize(11),
+            ForEach(cells, cell =>
+                TextBlock(cell.Transition.Timestamp + " ticks | code=" +
+                    UiSafetyPolicy.Preview(cell.Transition.VcdCode, 20) + " | " +
+                    UiSafetyPolicy.Preview(cell.Transition.Value, 64))
                     .FontFamily("Cascadia Mono").FontSize(11)
-                    .WithKey(signal.HierarchicalName + "|" + signal.VcdCode))
-        )).Height(145)).Background(Theme.CardBackground);
+                    .AutomationName("Observed transition at raw tick " +
+                        cell.Transition.Timestamp + " value " + cell.Transition.Value)
+                    .WithKey(cell.Ordinal.ToString()))
+        )).Height(190)).Background(Theme.CardBackground);
+    }
 }
