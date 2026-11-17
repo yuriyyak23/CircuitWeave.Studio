@@ -226,14 +226,32 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                     "The accepted publication contains no inspected MLIR artifacts. Publish an MLIR artifact in CircuitWeave and reopen it through File > Open."),
                 NoHistory());
 
-        IReadOnlyList<OptimizationGlobalHit> globalHits =
-            searched is not null && ReferenceEquals(searched.Session, session) &&
-            searched.Revision == revision &&
-            string.Equals(searched.Query, stored.Query, StringComparison.Ordinal) &&
-            stored.AllCaptures ? searched.Hits : Array.Empty<OptimizationGlobalHit>();
-        IReadOnlyList<OptimizationTextHit> localHits = current is not null && !stored.AllCaptures
-            ? OptimizationPreviewProjector.Search(current, stored.Query) :
-                Array.Empty<OptimizationTextHit>();
+        bool searchCurrent = searched is not null &&
+            ReferenceEquals(searched.Session, session) &&
+            searched.Revision == revision && searched.SelectedKey == current?.Key &&
+            searched.AllCaptures == stored.AllCaptures &&
+            string.Equals(searched.Query, stored.Query, StringComparison.Ordinal);
+        IReadOnlyList<OptimizationGlobalHit> globalHits = searchCurrent && stored.AllCaptures
+            ? searched!.GlobalHits : Array.Empty<OptimizationGlobalHit>();
+        IReadOnlyList<OptimizationTextHit> localHits = searchCurrent && !stored.AllCaptures
+            ? searched!.LocalHits : Array.Empty<OptimizationTextHit>();
+        int artifactPage = OptimizationNavigationProjection.ClampPage(
+            stored.ArtifactPage, documents.Count, OptimizationNavigationProjection.ArtifactRowsPerPage);
+        var visibleArtifacts = OptimizationNavigationProjection.Page(
+            documents, artifactPage, OptimizationNavigationProjection.ArtifactRowsPerPage);
+        int hitCount = stored.AllCaptures ? globalHits.Count : localHits.Count;
+        int hitPage = OptimizationNavigationProjection.ClampPage(
+            stored.HitPage, hitCount, OptimizationNavigationProjection.SearchRowsPerPage);
+        var visibleGlobalHits = OptimizationNavigationProjection.Page(
+            globalHits, hitPage, OptimizationNavigationProjection.SearchRowsPerPage);
+        var visibleLocalHits = OptimizationNavigationProjection.Page(
+            localHits, hitPage, OptimizationNavigationProjection.SearchRowsPerPage);
+        IReadOnlyList<OptimizationLexicalMarker> markers = current?.Markers ??
+            Array.Empty<OptimizationLexicalMarker>();
+        int markerPage = OptimizationNavigationProjection.ClampPage(
+            stored.MarkerPage, markers.Count, OptimizationNavigationProjection.MarkerRowsPerPage);
+        var visibleMarkers = OptimizationNavigationProjection.Page(
+            markers, markerPage, OptimizationNavigationProjection.MarkerRowsPerPage);
         OptimizationViewerKey[] tabKeys = stored.Tabs.Open.Count == 0 && current is not null
             ? new[] { current.Key }
             : stored.Tabs.Open.Where(k => documents.Any(d => d.Key == k)).ToArray();
@@ -246,6 +264,40 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         string sha = current?.Key.Sha256 ?? "Unavailable";
         OptimizationTextLine? selectedLine = current?.Lines.FirstOrDefault(
             line => line.Number == stored.SelectedRow);
+        int changedRows = OptimizationNavigationProjection.ChangedRows(diff);
+        var previousChange = OptimizationNavigationProjection.NextChange(
+            diff, stored.SelectedRow == 0 ? int.MaxValue : stored.SelectedRow, false);
+        var nextChange = OptimizationNavigationProjection.NextChange(
+            diff, stored.SelectedRow, true);
+        IReadOnlyList<OptimizationDiffRow> visibleDiffRows = diff is { Available: true }
+            ? stored.DifferencesOnly
+                ? diff.Rows.Where(r => r.Kind != "Unchanged text").ToArray()
+                : diff.Rows
+            : Array.Empty<OptimizationDiffRow>();
+
+        void CopyDiff()
+        {
+            if (Props.Stale || diff is null ||
+                !OptimizationNavigationProjection.TryCopyDiffWindow(diff, out string text))
+            {
+                setState(stored with { Notice = "Diff copy blocked: select two admitted captures." });
+                return;
+            }
+            try
+            {
+                DataPackage clipboard = new DataPackage();
+                clipboard.SetText(text);
+                Clipboard.SetContent(clipboard);
+                setState(stored with {
+                    Notice = "Copied independent displayed diff with both SHA-256 identities. Not pass evidence."
+                });
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or
+                InvalidOperationException or UnauthorizedAccessException)
+            {
+                setState(stored with { Notice = "Clipboard unavailable: " + ex.GetType().Name });
+            }
+        }
 
         return Grid(
             columns: [GridSize.Star()],
