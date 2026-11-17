@@ -11,7 +11,9 @@ internal sealed record MainMenuProps(
     Action CloseActive, bool HasProject, bool Loading,
     Action QuickOpen, Action CommandPalette,
     Action NextRecent, Action PreviousRecent, Action ReturnRecent,
-    Action Back, Action Forward);
+    Action Back, Action Forward,
+    Action SaveLayout, Action RestoreLayout, Action ResetLayout,
+    Action ToggleSplit, Action ReopenClosedArtifact);
 
 /// <summary>Actual WinUI/Reactor MenuBar; no menu ever replaces the document view.</summary>
 internal sealed class MainMenuBar : Component<MainMenuProps>
@@ -32,7 +34,11 @@ internal sealed class MainMenuBar : Component<MainMenuProps>
         Menu("View",
             MenuItem("Project Explorer", Props.ToggleExplorer),
             MenuItem("Inspector", Props.ToggleInspector),
-            MenuItem("Output / Diagnostics", Props.ToggleOutput)),
+            MenuItem("Output / Diagnostics", Props.ToggleOutput),
+            MenuSeparator(),
+            MenuItem("Save UI layout", Props.SaveLayout),
+            MenuItem("Restore UI layout", Props.RestoreLayout),
+            MenuItem("Reset UI layout", Props.ResetLayout)),
         Menu("Project",
             MenuItem("Overview", () => Props.Navigate(WorkbenchView.Overview)),
             MenuItem("Published artifacts", () => Props.Navigate(WorkbenchView.Diagnostics))),
@@ -54,6 +60,8 @@ internal sealed class MainMenuBar : Component<MainMenuProps>
             MenuItem("Back · Alt+Left", Props.Back),
             MenuItem("Forward · Alt+Right", Props.Forward),
             MenuItem("Close active document · Ctrl+W", Props.CloseActive),
+            MenuItem("Reopen last closed artifact", Props.ReopenClosedArtifact),
+            MenuItem("Toggle artifact split", Props.ToggleSplit),
             MenuSeparator(),
             MenuItem("Project Overview", () => Props.Navigate(WorkbenchView.Overview)),
             MenuItem("Show/hide Explorer", Props.ToggleExplorer),
