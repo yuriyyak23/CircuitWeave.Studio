@@ -827,7 +827,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                             : " · indexed preview")),
                                     TextBlock(fullSearch is not null
                                         ? "Full search " + hits.Count +
-                                            (fullSearch.Result.HitLimitReached ? "+ (limit 80)" : "") +
+                                            (fullSearch.Result.HitLimitReached ? " (cap 80; further hits unknown)" : "") +
                                             (fullSearch.Result.CoveragePartial ? " · PARTIAL" : "")
                                         : "Find navigates preview prefix until Search all.")
                                         .FontSize(11),
