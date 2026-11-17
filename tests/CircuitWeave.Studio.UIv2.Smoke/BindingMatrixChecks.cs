@@ -135,6 +135,22 @@ internal static class BindingMatrixChecks
         check(BindingMatrixProjection.Count(providerCollision.Rows, "", "All", "candidate") == 2 &&
             BindingMatrixProjection.Count(providerCollision.Rows, "", "Qualified") == 0,
             "S02 provider display-name collision is not independently qualified");
+        var declaredVersions = BindingTriageProjection.Build(providerCollision);
+        check(declaredVersions.Providers.Count == 2 &&
+            declaredVersions.Providers.All(x => x.Key == "candidate") &&
+            declaredVersions.Providers.Select(x => x.ProviderVersion)
+                .Order(StringComparer.Ordinal).SequenceEqual(
+                    new[] { "1.0", "different-version" }),
+            "S02 provider triage keeps separately authored versions distinct");
+        check(BindingMatrixProjection.Count(providerCollision.Rows, "", "All", "candidate",
+            exactProvider: true, providerVersion: "1.0", exactVersion: true) == 1 &&
+            BindingMatrixProjection.Count(providerCollision.Rows, "", "All", "candidate",
+            exactProvider: true, providerVersion: "different-version", exactVersion: true) == 1,
+            "S02 click-through restricts exact provider ID plus version");
+        check(BindingMatrixProjection.Count(providerCollision.Rows, "", "All", "candidate",
+            exactProvider: true, providerVersion: "not-a-version", exactVersion: true) == 0,
+            "S02 missing provider version cannot silently join another declared version");
+
 
 
         // Stage III pure triage uses only the accepted, bounded v0.2 authoring rows.
