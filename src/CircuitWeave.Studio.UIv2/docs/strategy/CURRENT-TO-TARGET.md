@@ -10,7 +10,7 @@
 | S01 C# | SourceWorkspacePage выводит bounded symbols; при отсутствии SourceInventory — empty | Read-only code editor, tree/filter, exact definition | Actual captured text/qualified source mapping |
 | S02 Bindings | BindingsWorkspacePage перечисляет admitted HardwareBindings artifacts | Matrix locks/ports/clock/protocol/qualifications | Typed binding resolution evidence |
 | S03 HWIR | HwirWorkspacePage: bounded Graph.Nodes tabular preview, Inspector ID | Content-first interactive typed graph, hierarchy, Canvas | Graph projection/layout, canonical semantics for proofs |
-| S04 Optimization | OptimizationWorkspacePage перечисляет MLIR artifact sizes | True pass chronology and immutable diff | Producer pass reports with input/output hashes |
+| S04 Optimization | Read-only accepted MLIR workbench: SHA-exact tabs, bounded text/lexical outline, paged inspected Explorer, fair capped find, independent LCS text diff, UTF-16 decoded offset navigation (S04-E Draft) | Producer-linked chronological pass DAG, canonical input/output and exact linked before/after | Versioned executed pass journal, strict Integration admission; native Windows QA still NotRun |
 | S05 RTL | RtlWorkspacePage показывает bounded RTL text | Syntax-aware read-only editor, module tree, diagnostics | Verified mapping upstream; source execution gates |
 | S06 Simulation | SimulationWorkspacePage показывает первые точные VCD tick transitions текстом | Actual aligned ruler/rows, indexed viewport, retire views | Timescale/index and real simulator provenance |
 | S07 Verification | VerificationWorkspacePage перечисляет report artifacts/UNQUALIFIED | Scoped evidence matrix, counterexamples, mismatch | Independent attestation and qualified evidence ladder |
