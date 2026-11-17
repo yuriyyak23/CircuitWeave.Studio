@@ -114,17 +114,9 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         WaveformPreviewRow[] plots = model is null ? [] :
             rows.Select(s => model.Slice(s, visible)).ToArray();
 
-        StudioArtifactInspection[] matching = session is null || timeline is null
-            ? [] : session.Artifacts.Where(a => a.Artifact.Kind == StudioArtifactKind.VcdWaveform &&
-                string.Equals(Path.GetFileName(a.AbsolutePath), timeline.Catalog.Source,
-                    StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-        StudioArtifactInspection? artifact = matching.Length == 1 ? matching[0] : null;
-        bool associated = artifact is { HasDeclaredDigest: true, ActualSize: > 0 } &&
-            artifact.Artifact.ByteLength == artifact.ActualSize &&
-            string.Equals(artifact.Artifact.Sha256, artifact.ActualSha256,
-                StringComparison.OrdinalIgnoreCase) &&
-            session is not null && session.Signals is not null && timeline is not null &&
-            session.Signals.Signals.SequenceEqual(timeline.Catalog.Signals);
+        StudioArtifactInspection? artifact = session is null ? null :
+            WaveformArtifactAssociation.FindUnique(session.Artifacts, session.Signals, timeline);
+        bool associated = artifact is not null;
         PinnedVcdIndex? checkedIndex = current && associated ? index : null;
         ExactPage? pageData = exactPage is { } p && current &&
             ReferenceEquals(p.Session, session) && p.Revision == revision &&
