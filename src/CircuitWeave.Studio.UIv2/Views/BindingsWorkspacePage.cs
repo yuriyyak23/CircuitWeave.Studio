@@ -78,12 +78,20 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                     .FontSize(12).Padding(6)
                 : HStack(9,
                     TextBlock("Accepted artifact pair (explicit only)").Bold().FontSize(11),
-                    ComboBox(manifestLabels, selectedManifest, setChosenManifest)
+                    ComboBox(manifestLabels, selectedManifest, i =>
+                    {
+                        if (i != selectedManifest) Props.ChangeArtifactChoice();
+                        setChosenManifest(i);
+                    })
                         .Header("Manifest ID / SHA").Width(210)
                         .AutomationName("Select exact admitted bindings manifest"),
                     choices.Locks.Length == 0
                         ? TextBlock("Lock: none published · unqualified").FontSize(11)
-                        : ComboBox(lockLabels, selectedLock, setChosenLock)
+                        : ComboBox(lockLabels, selectedLock, i =>
+                        {
+                            if (i != selectedLock) Props.ChangeArtifactChoice();
+                            setChosenLock(i);
+                        })
                             .Header("Lock ID / SHA").Width(210)
                             .AutomationName("Select exact admitted bindings lock"),
                     Button(Props.ArtifactChoiceBusy ? "Reading…" : "Inspect pair", () =>
@@ -243,7 +251,8 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
         void Choose(BindingMatrixRow row) =>
             Props.Select(new BindingRowSelection(new ArtifactDocumentIdentity(
                 snapshot.ProjectId, Props.Revision, row.ManifestArtifactId,
-                row.ManifestSha256), row.BindingId));
+                row.ManifestSha256), row.BindingId, LockArtifactId: snapshot.LockArtifactId,
+                LockSha256: snapshot.LockSha256));
 
         void Sort(string column)
         {
