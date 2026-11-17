@@ -359,9 +359,13 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                         ForEach(documents, d =>
                             Button(UiSafetyPolicy.Preview(d.Identity.ArtifactId, 38) +
                                 (d.CanDisplay ? "" : " · Blocked"),
-                                () => setState(new RtlUiState(d.Identity,
-                                    InspectorOpen: state.InspectorOpen,
-                                    ProblemsOpen: state.ProblemsOpen)))
+                                () =>
+                                {
+                                    _netlistRequest?.Cancel();
+                                    setState(new RtlUiState(d.Identity,
+                                        InspectorOpen: state.InspectorOpen,
+                                        ProblemsOpen: state.ProblemsOpen));
+                                })
                                 .WithKey(d.Identity.ArtifactId + d.Identity.Sha256)),
                         state.Mode == "Code"
                             ? VStack(4,
@@ -391,11 +395,17 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                 ForEach(netlists, item =>
                                     Button(UiSafetyPolicy.Preview(item.Identity.ArtifactId, 38) +
                                         (item.IsAvailable ? "" : " · Blocked"),
-                                        () => setState(state with
+                                        () =>
                                         {
-                                            NetlistId = item.Identity.ArtifactId,
-                                            ModuleId = null, CellId = null, NetlistPage = 0
-                                        })).WithKey(item.Identity.ArtifactId +
+                                            _netlistRequest?.Cancel();
+                                            setLoaded(null);
+                                            setNetlistError(null);
+                                            setState(state with
+                                            {
+                                                NetlistId = item.Identity.ArtifactId,
+                                                ModuleId = null, CellId = null, NetlistPage = 0
+                                            });
+                                        }).WithKey(item.Identity.ArtifactId +
                                             item.Identity.Sha256)))
                             : Empty(),
                         state.Mode == "Code" && hits.Count > 0
@@ -413,9 +423,17 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                     Grid(columns: [GridSize.Star()],
                         rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
                         HStack(6,
-                            Button("Code", () => setState(state with { Mode = "Code" })),
+                            Button("Code", () =>
+                            {
+                                _netlistRequest?.Cancel();
+                                setState(state with { Mode = "Code" });
+                            }),
                             Button("Netlist", () => setState(state with { Mode = "Netlist" })),
-                            Button("Diff", () => setState(state with { Mode = "Diff" })),
+                            Button("Diff", () =>
+                            {
+                                _netlistRequest?.Cancel();
+                                setState(state with { Mode = "Diff" });
+                            }),
                             state.Mode == "Code"
                                 ? HStack(4,
                                     TextBox(state.Query, value => setState(state with
