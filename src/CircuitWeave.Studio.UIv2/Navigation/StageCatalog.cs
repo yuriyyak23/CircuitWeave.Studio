@@ -40,6 +40,7 @@ public static class StageCatalog
         WorkbenchView.Overview => "Project Overview",
         WorkbenchView.Tools => "Tool Center",
         WorkbenchView.Diagnostics => "Diagnostics",
+        WorkbenchView.Settings => "Settings",
         _ => For(view).Title
     };
 }
