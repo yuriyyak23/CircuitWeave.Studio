@@ -91,9 +91,7 @@ var chosen = sourceIndex.Entries.Single(x =>
     x.Assembly == "AssemblyA" && x.MemberId == overloadLong);
 Check(chosen.TextState == SourceTextState.Available && sourceIndex.OpenText(chosen) is not null,
     "exact accepted captured file projection");
-Check(new SourceWorkspaceSelection("project-1", 8, chosen).IsCurrent("project-1", 8) &&
-      !new SourceWorkspaceSelection("project-1", 8, chosen).IsCurrent("project-1", 9),
-    "source selection invalidates on revision");
+
 var codeView = SourceDocumentModel.Create("test-only", hashA, textA, 2000);
 Check(codeView.Lines.Count == 4 && codeView.FindFirst("SUM(LONG") == 3,
     "line split and literal case-insensitive search");
@@ -129,20 +127,30 @@ var sourceMap = new StudioImportedSourceMap(StudioContractVersions.SourceMap,
             new StudioSourceLocation("repo", "commit", "Add.cs", 2, 5, "Demo.Add.Sum"),
             "AssemblyA", hashA, "candidate")
     ]);
+var capturedArtifact = new StudioArtifactReference("captured", StudioArtifactKind.CapturedSources,
+    "capture.json", hashA, 123);
 var testSession = new StudioWorkspaceSession("test-only", manifest, acceptedGraph,
-    [], sourceMap, null, null, null, [], SourceInventory: inventory,
+    [new StudioArtifactInspection(capturedArtifact, "test-only-capture", hashA, true, 123)],
+    sourceMap, null, null, null, [], SourceInventory: inventory,
     CapturedSourceTexts: captured);
+var sourceSelection = SourceWorkspaceSelection.Capture(testSession, 8, chosen);
+Check(sourceSelection is not null && sourceSelection.IsCurrent(testSession, 8) &&
+    !sourceSelection.IsCurrent(testSession, 9), "source selection invalidates on revision");
+Check(SourceWorkspaceSelection.Capture(testSession with { Artifacts = [] }, 8, chosen) is null,
+    "uninspected artifact cannot provide source selection");
+Check(!sourceSelection!.IsCurrent(testSession with { Artifacts = [] }, 8),
+    "removed artifact invalidates source selection");
 Check(SourceHwirJump.BlockReason(testSession,
-    new SourceWorkspaceSelection("project-1", 8, chosen), 8, false).Contains("blocked"),
+    sourceSelection, 8, false).Contains("blocked"),
     "candidate source-map does not authorize guessed HWIR jump");
 Check(SourceHwirJump.BlockReason(testSession,
-    new SourceWorkspaceSelection("project-1", 8, chosen), 9, false).Contains("revision"),
+    sourceSelection, 9, false).Contains("revision"),
     "mismatched source revision blocks jump");
 Check(SourceHwirJump.BlockReason(testSession,
-    new SourceWorkspaceSelection("project-1", 8, chosen), 8, true).Contains("Stale"),
+    sourceSelection, 8, true).Contains("Stale"),
     "stale source map blocks jump");
 Check(SourceHwirJump.BlockReason(testSession with { SourceMap = null },
-    new SourceWorkspaceSelection("project-1", 8, chosen), 8, false).Contains("No accepted"),
+    sourceSelection, 8, false).Contains("No accepted"),
     "absent source map blocks jump");
 
 Console.WriteLine("UIv2 pure contract smoke: " + checks + " checks passed (no Windows GUI tested).");
