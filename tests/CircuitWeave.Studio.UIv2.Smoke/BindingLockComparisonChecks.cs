@@ -27,8 +27,8 @@ internal static class BindingLockComparisonChecks
         };
         var sideA = baseline with { LockArtifactId = "accepted-A", LockSha256 = a };
         var sideB = baseline with { LockArtifactId = "accepted-B", LockSha256 = b };
-        var reportA = baselineReport with { LockDocument = lockA };
-        var reportB = baselineReport with { LockDocument = lockB };
+        var reportA = baselineReport with { LockDocument = lockA, LockContentSha256 = a };
+        var reportB = baselineReport with { LockDocument = lockB, LockContentSha256 = b };
         var diff = BindingLockComparisonProjection.Compare(sideA, reportA, sideB, reportB);
         check(diff.Availability == "Inspected" && diff.Changes.Count == 3,
             "S02 independently admitted lock DTO comparison has three exact-ID changes");
@@ -60,6 +60,12 @@ internal static class BindingLockComparisonChecks
         check(BindingLockComparisonProjection.Compare(
             sideA, reportA with { ManifestDigest = b }, sideB, reportB)
             .Availability == "Blocked", "S02 stale lock canonical digest refused");
+        check(BindingLockComparisonProjection.Compare(
+            sideA, reportA with { LockContentSha256 = b }, sideB, reportB)
+            .Availability == "Blocked", "S02 stale raw lock byte digest refused");
+        check(BindingLockComparisonProjection.Compare(
+            sideA, reportA with { LockArtifactHashChecked = false }, sideB, reportB)
+            .Availability == "Blocked", "S02 undigested lock side refused");
         check(BindingLockComparisonProjection.Compare(
             sideA, reportA with { LockDocument = null }, sideB, reportB)
             .Availability == "Blocked", "S02 missing typed lock refused");
