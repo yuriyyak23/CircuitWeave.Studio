@@ -25,6 +25,7 @@ public enum WorkbenchView
     Verification,
     Physical,
     Tools,
-    Diagnostics
+    Diagnostics,
+    Settings
 }
 
