@@ -113,6 +113,31 @@ internal static class S03GraphWindowSmoke
             otherSlice.Nodes.All(n => n.Node.Id is "module:B" or "other"),
             "project B does not inherit any graph A node or pagination");
 
+        // Duplicate ID is quarantined even when a far page is requested:
+        // a same-named label never legitimizes an ambiguous endpoint.
+        var ambiguousGraph = new StudioGraphSnapshot(StudioContractVersions.Graph,
+            "TEST-ONLY/ambiguous", "module:top", "Ambiguous test-only",
+            [
+                new("module:top", "top", StudioGraphNodeKind.Module),
+                new("duplicate", "same", StudioGraphNodeKind.InputPort, "top"),
+                new("duplicate", "same", StudioGraphNodeKind.InputPort, "top"),
+                new("sink", "same", StudioGraphNodeKind.OutputPort, "top")
+            ],
+            [
+                new("safe", "module:top", "sink", StudioGraphEdgeKind.Data),
+                new("ambiguous", "duplicate", "sink", StudioGraphEdgeKind.Data)
+            ]);
+        var ambiguousIndex = HwirGraphProjection.Index.Create(ambiguousGraph);
+        var ambiguousPage = ambiguousIndex.Project(null, null,
+            HwirGraphProjection.GroupBy.Module, collapsed,
+            1, false, false, windowOffset: int.MaxValue);
+        Check(ambiguousPage.MatchedNodes == 2 &&
+            ambiguousIndex.Find("duplicate") is null &&
+            ambiguousIndex.IssueCount == 1 &&
+            ambiguousPage.Edges.Count == 1 &&
+            ambiguousPage.Edges[0].Edge.Id == "safe",
+            "duplicate node and ambiguous edge stay quarantined across paging");
+
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
         try
