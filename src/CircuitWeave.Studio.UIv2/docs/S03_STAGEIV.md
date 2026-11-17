@@ -124,3 +124,21 @@ memory on Windows. Local environment has no dotnet/WinUI runtime:
 After merge update the stage strategy implementation statuses only
 with the corresponding source and QA facts; do not erase prior
 NotRun/Blocked evidence. This PR includes that strategy update.
+
+
+## CI observations for Draft PR #30
+
+At the PR head initially checked (a3e9479d2df9a90ef6ab90a849a6f28b20516b9f),
+GitHub Actions reported:
+- [UIv2 Windows build and smoke run 44159233713](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44159233713):
+  job 134308251409 => **Failure**, steps unavailable.
+- [External tools no-EDA validation run 44159233723](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44159233723):
+  job 134308252589 => **Failure**, steps unavailable.
+
+For both jobs, the GitHub job-step endpoint returned empty steps and
+the downloadable job log returned **HTTP 404 BlobNotFound**. Exact
+failure cause remains **Unknown**: do not attribute to compiler,
+test assertions, Windows runner provisioning or security policy
+without recovered logs. These red CI statuses do not make authored
+smoke assertions a PASS, nor prove the hardware unsafe. Real Windows
+restore/build/smoke and native QA evidence remain required.
