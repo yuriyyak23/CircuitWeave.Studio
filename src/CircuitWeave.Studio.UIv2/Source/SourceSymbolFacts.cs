@@ -105,7 +105,7 @@ public sealed record SourceSymbolFacts(
             new("Published member ID", entry.MemberId ?? "Type inventory only"),
             new("Published kind", member?.Kind ?? symbol.Kind),
             new("Declared coordinate", pointKnown ? entry.File + ":" + entry.Line + ":" + entry.Column : "Unknown / no unique coordinate"),
-            new("Original captured bytes SHA-256", sourceFile?.Sha256 ?? "Not published for selection"),
+            new("Producer-declared raw file SHA-256 (not evidence)", sourceFile?.Sha256 ?? "Not published for selection"),
             new("Observed blocked reason", member?.BlockingReason ?? symbol.BlockingReason ?? "No reason published"),
             new("Producer-reported HWIR stage (unqualified)", member?.ProducerStageStatus?.Hwir ??
                 symbol.ProducerStageStatus?.Hwir ?? "Unknown"),
@@ -162,6 +162,10 @@ public sealed record SourceSymbolFacts(
                 .AppendLine(dependency.Column.ToString(System.Globalization.CultureInfo.InvariantCulture));
         if (DependenciesPartial) result.AppendLine("PARTIAL: only first 32 observed dependencies copied.");
         result.AppendLine("No compiler execution, HWIR equivalence or independent verification asserted.");
+        const int maxCopiedCharacters = 64_000;
+        if (result.Length > maxCopiedCharacters)
+            return result.ToString(0, maxCopiedCharacters) +
+                "\nPARTIAL: clipboard facts exceeded 64,000 UTF-16 units; remainder omitted.\n";
         return result.ToString();
     }
 
