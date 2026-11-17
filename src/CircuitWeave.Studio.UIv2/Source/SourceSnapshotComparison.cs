@@ -42,8 +42,7 @@ public sealed record SourceComparisonResult(
             b.Schema != SourceDocumentIdentity.CurrentSchema ||
             a.ProjectId != b.ProjectId ||
             a.Assembly != b.Assembly || a.TypeSymbol != b.TypeSymbol ||
-            a.MemberId != b.MemberId || a.FilePath != b.FilePath ||
-            a.EntryKey != b.EntryKey)
+            a.MemberId != b.MemberId || a.FilePath != b.FilePath)
             return Refuse("Different exact project, assembly, type, overload or source location; no name-only comparison.");
         if (a.Revision == b.Revision)
             return Refuse("Two separately accepted revisions are required; re-open the publication after pinning.");
