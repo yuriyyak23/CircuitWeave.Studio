@@ -118,7 +118,8 @@ public static class BindingsManifestInspector
             bindingLock.SourceClosureDigest, diagnostics)
         {
             ManifestContentSha256 = Sha256(manifestJson),
-            LockContentSha256 = Sha256(lockJson)
+            LockContentSha256 = Sha256(lockJson),
+            LockDocument = bindingLock
         };
     }
 
