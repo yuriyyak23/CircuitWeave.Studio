@@ -30,6 +30,13 @@ internal sealed record S03ProjectionRequest(
 internal sealed record S03ProjectionResult(S03ProjectionRequest Request,
     HwirGraphProjection.Slice? Slice, string? Error);
 
+internal sealed record S03FindRequest(HwirGraphCapture Capture,
+    HwirGraphProjection.Index Index, string Query, string? AfterId,
+    bool Reverse, int Sequence, string? SelectedId);
+
+internal sealed record S03FindResult(S03FindRequest Request,
+    HwirGraphProjection.SearchHit? Hit, string? Error);
+
 /// <summary>
 /// Read-only native viewport. Only the pinned accepted graph is drawn;
 /// no ambient Graphviz launch, HDL parsing, or trust/proof promotion.
@@ -68,6 +75,10 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
         (string? notice, Action<string>? setNotice) = UseState("");
         (S03IndexResult? indexed, Action<S03IndexResult?>? setIndexed) = UseState<S03IndexResult?>(null);
         (S03ProjectionResult? projected, Action<S03ProjectionResult?>? setProjected) = UseState<S03ProjectionResult?>(null);
+        (S03FindRequest? findRequest, Action<S03FindRequest?>? setFindRequest) =
+            UseState<S03FindRequest?>(null);
+        (S03FindResult? findResult, Action<S03FindResult?>? setFindResult) =
+            UseState<S03FindResult?>(null);
         ElementRef<Canvas> surfaceRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.Canvas>();
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
 
@@ -100,6 +111,86 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
 
         HwirGraphProjection.Index? index =
             ReferenceEquals(indexed?.Capture, capture) ? indexed?.Index : null;
+        // Search is user initiated, runs off Render, and is bound to the
+        // exact inspected capture AND pre-search selection epoch.
+        UseEffect(() =>
+        {
+            if (findRequest is null || capture is null ||
+                !ReferenceEquals(findRequest.Capture, capture) ||
+                !ReferenceEquals(findRequest.Index, index))
+                return () => { };
+            CancellationTokenSource stop = new();
+            _ = Task.Run(() =>
+            {
+                HwirGraphProjection.SearchHit? hit = null;
+                string? error = null;
+                try
+                {
+                    hit = findRequest.Index.FindMatch(findRequest.Query,
+                        findRequest.AfterId, findRequest.Reverse, stop.Token);
+                }
+                catch (OperationCanceledException) { return; }
+                catch (Exception ex) { error = ex.GetType().Name; }
+                if (stop.IsCancellationRequested) return;
+                ReactorApp.UIDispatcher?.TryEnqueue(() =>
+                {
+                    if (stop.IsCancellationRequested || Props.Stale ||
+                        !findRequest.Capture.IsCurrent(Props.Session, Props.Revision) ||
+                        !string.Equals(Props.SelectedId, findRequest.SelectedId,
+                            StringComparison.Ordinal)) return;
+                    setFindResult(new S03FindResult(findRequest, hit, error));
+                    if (error is not null)
+                    {
+                        setNotice("Search unavailable: " + error +
+                            " · no selection changed.");
+                        return;
+                    }
+                    if (hit?.Node is not { } node)
+                    {
+                        setNotice("No admitted unique published HWIR node matches this query.");
+                        return;
+                    }
+                    // A matching name is never a source/RTL relation.
+                    // Navigate only to the exact admitted published node ID.
+                    setMode(0);
+                    setGrouping(0);
+                    setGroupFilter(null);
+                    setCollapsed(new HashSet<string>(StringComparer.Ordinal));
+                    setFocus(true);
+                    setDepth(2);
+                    setTypedFilter(0);
+                    setSelectedEdgesOnly(false);
+                    setFocusDirection(0);
+                    setGraphWindow(0);
+                    setSelectedEdgeId(null);
+                    setInspectorOpen(true);
+                    setAutoFit(true);
+                    Props.SelectNode(node.Id);
+                    setNotice("Match " + hit.Position + "/" + hit.Count +
+                        (hit.ExactId ? " · exact ID" : " · published ID") +
+                        (hit.Wrapped ? " · wrapped" : "") +
+                        " · StructuralOnly / Unqualified.");
+                });
+            }, stop.Token);
+            return () => stop.Cancel();
+        }, new object[] { findRequest!, capture!, index! });
+
+        // Reset per-graph navigation state; the document key includes project,
+        // revision, inspected artifact and SHA. No stale query may cross to B.
+        UseEffect(() =>
+        {
+            setFindRequest(null);
+            setFindResult(null);
+            setSearch("");
+            setGroupFilter(null);
+            setCollapsed(new HashSet<string>(StringComparer.Ordinal));
+            setGraphWindow(0);
+            setFocus(false);
+            setSelectedEdgeId(null);
+            setAutoFit(true);
+            return () => { };
+        }, new object[] { capture! });
+
         HwirGraphProjection.GroupBy group = (HwirGraphProjection.GroupBy)Math.Clamp(grouping, 0, 2);
         S03ProjectionRequest? request = UseMemo(
             () => index is null ? null :
@@ -189,22 +280,37 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             setPanY(fit.PanY);
         }
 
-        void FindNode()
+        void FindNode(bool reverse = false, bool advance = false)
         {
-            StudioGraphNode? hit = index?.Search(search);
-            if (hit is null) { setNotice("No exact published node matching search."); return; }
-            setSearch(hit.Id);
-            setMode(0);
-            setGroupFilter(null);
-            setFocus(true);
-            setDepth(2);
-            setGraphWindow(0);
-            setAutoFit(true);
-            setPanX(0);
-            setPanY(0);
-            Select(hit.Id);
-            setNotice("Published unique-ID focus; structural only, not independently verified.");
+            if (capture is null || index is null || Props.Stale ||
+                !capture.IsCurrent(Props.Session, Props.Revision))
+            {
+                setNotice("Stale or absent graph: search is unavailable.");
+                return;
+            }
+            string query = (search ?? "").Trim();
+            if (query.Length == 0)
+            {
+                setNotice("Enter a published node ID, name fragment or kind.");
+                return;
+            }
+            bool sameResult = findResult?.Hit?.Node is not null &&
+                ReferenceEquals(findResult.Request.Capture, capture) &&
+                ReferenceEquals(findResult.Request.Index, index) &&
+                string.Equals(findResult.Request.Query, query, StringComparison.Ordinal);
+            string? cursor = advance && sameResult
+                ? findResult!.Hit!.Node!.Id : null;
+            setFindResult(null);
+            setFindRequest(new S03FindRequest(capture, index, query, cursor,
+                reverse, (findRequest?.Sequence ?? 0) + 1, Props.SelectedId));
+            setNotice("Searching accepted unique HWIR IDs (cancellable)…");
         }
+
+        bool hasSearchHit = findResult?.Hit?.Node is not null &&
+            ReferenceEquals(findResult.Request.Capture, capture) &&
+            ReferenceEquals(findResult.Request.Index, index) &&
+            string.Equals(findResult.Request.Query, (search ?? "").Trim(),
+                StringComparison.Ordinal);
 
         void ToggleGroup(string name)
         {
@@ -589,10 +695,22 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 .AutomationName("HWIR hierarchy view"),
             Button("Table", () => { setMode(2); setTablePage(0); })
                 .AutomationName("HWIR table view"),
-            TextBox(search, value => setSearch(value.Length > 128 ? value[..128] : value),
-                placeholderText: "Published ID / name").Width(170).Ref(searchRef)
-                .AutomationName("Search published HWIR, Control F"),
-            Button("Find", FindNode).IsEnabled(index is not null),
+            TextBox(search, value =>
+                {
+                    setSearch(value.Length > 128 ? value[..128] : value);
+                    setFindRequest(null);
+                    setFindResult(null);
+                },
+                placeholderText: "HWIR ID / name / kind").Width(170).Ref(searchRef)
+                .AutomationName("Search admitted HWIR node IDs, Control F"),
+            Button("Find", () => FindNode()).IsEnabled(index is not null && !Props.Stale)
+                .AutomationName("Find first matching published HWIR node, Enter"),
+            Button("‹", () => FindNode(reverse: true, advance: true))
+                .IsEnabled(hasSearchHit && findResult!.Hit!.Count > 1)
+                .AutomationName("Previous matching HWIR node, Shift F3"),
+            Button("›", () => FindNode(advance: true))
+                .IsEnabled(hasSearchHit && findResult!.Hit!.Count > 1)
+                .AutomationName("Next matching HWIR node, F3"),
             Button("Fit", Fit).IsEnabled(view is not null),
             Button("−", () =>
             {
@@ -643,7 +761,8 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 () => { setSelectedEdgesOnly(!selectedEdgesOnly); setGraphWindow(0); }),
             Button("Clear filters", () =>
             {
-                setSearch(""); setGrouping(0); setGroupFilter(null);
+                setSearch(""); setFindRequest(null); setFindResult(null);
+                setGrouping(0); setGroupFilter(null);
                 setFocus(false); setDepth(1); setFocusDirection(0);
                 setTypedFilter(0); setSelectedEdgesOnly(false);
                 setGraphWindow(0);
@@ -658,6 +777,21 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             if (ctrl && e.Key == VirtualKey.F)
             {
                 searchRef.Current?.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == VirtualKey.F3)
+            {
+                bool shift = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
+                    VirtualKey.Shift) & CoreVirtualKeyStates.Down) != 0;
+                FindNode(reverse: shift, advance: true);
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == VirtualKey.Enter &&
+                e.OriginalSource is Microsoft.UI.Xaml.Controls.TextBox)
+            {
+                FindNode();
                 e.Handled = true;
                 return;
             }

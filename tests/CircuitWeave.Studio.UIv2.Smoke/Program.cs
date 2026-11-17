@@ -429,6 +429,7 @@ using (var cancelled = new CancellationTokenSource())
 
 checks += S03DirectedLayoutSmoke.Run();
 checks += S03GraphWindowSmoke.Run();
+checks += S03SearchNavigationSmoke.Run();
 
 // 10k-node benchmark runs ONLY when the smoke executable is actually executed.
 // No p95 host measurement is asserted by adding this source to a PR.
