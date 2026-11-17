@@ -1,0 +1,246 @@
+using CircuitWeave.Studio.BindingsExplorer;
+using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Bindings;
+using CircuitWeave.Studio.UIv2.Safety;
+using Microsoft.UI.Reactor;
+using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hooks;
+using static Microsoft.UI.Reactor.Factories;
+
+namespace CircuitWeave.Studio.UIv2.Views;
+
+internal sealed record BindingsCompareProps(StudioWorkspaceSession? Session, bool Stale, long Revision);
+
+/// <summary>Explicit read-only, single-session lock comparison. No path picker or tool execution.</summary>
+internal sealed class BindingsLockComparePanel : Component<BindingsCompareProps>
+{
+    private readonly AcceptedBindingsReader _reader = new();
+    private CancellationTokenSource? _operation;
+    private int _request;
+
+    public override Element Render()
+    {
+        var (manifestA, setManifestA) = UseState(0);
+        var (manifestB, setManifestB) = UseState(0);
+        var (lockA, setLockA) = UseState(0);
+        var (lockB, setLockB) = UseState(1);
+        var (query, setQuery) = UseState("");
+        var (change, setChange) = UseState(0);
+        var (page, setPage) = UseState(0);
+        var (selectedId, setSelectedId) = UseState<string?>(null);
+        var (comparison, setComparison) = UseState<BindingLockComparisonSnapshot?>(null);
+        var (message, setMessage) = UseState("Select two distinct accepted locks, then compare explicitly.");
+        var (busy, setBusy) = UseState(false);
+
+        UseEffect(() => () =>
+        {
+            _request++;
+            _operation?.Cancel();
+            _operation?.Dispose();
+            _operation = null;
+        }, "s02-compare-lifetime");
+
+        StudioWorkspaceSession? session = Props.Session;
+        if (session is null)
+            return TextBlock("Open a validated studio.project.json to compare accepted binding locks.");
+        if (Props.Stale)
+            return TextBlock("STALE · revalidate the publication before comparing lock bytes.");
+
+        // Only the loader's accepted artifact inventory is selectable.
+        var manifests = session.Artifacts
+            .Where(x => x.Artifact.Kind == CircuitWeave.Studio.Contracts.StudioArtifactKind.HardwareBindings)
+            .Take(17).ToArray();
+        var locks = session.Artifacts
+            .Where(x => x.Artifact.Kind == CircuitWeave.Studio.Contracts.StudioArtifactKind.ToolchainLock)
+            .Take(17).ToArray();
+        if (manifests.Length == 0 || locks.Length < 2)
+            return VStack(8,
+                TextBlock("Two separately admitted locks are required.").Bold(),
+                TextBlock("Available: " + manifests.Length + " manifests, " + locks.Length +
+                    " locks. Publish two digest-pinned toolchainLock artifacts in one accepted project. " +
+                    "No filename lookup, automatic import or synthetic second side is allowed."),
+                TextBlock("IP dependencies remain NoData without a producer-published typed dependency contract.")
+                    .FontSize(12));
+
+        if (manifests.Length > 16 || locks.Length > 16)
+            return TextBlock("S02_COMPARE_LIMIT · more than 16 selectable manifests/locks. " +
+                "Publish a bounded scoped comparison; no implicit first-match selection.");
+
+        int ma = Math.Clamp(manifestA, 0, manifests.Length - 1);
+        int mb = Math.Clamp(manifestB, 0, manifests.Length - 1);
+        int la = Math.Clamp(lockA, 0, locks.Length - 1);
+        int lb = Math.Clamp(lockB, 0, locks.Length - 1);
+        string[] manifestLabels = manifests.Select(x => x.Artifact.Id).ToArray();
+        string[] lockLabels = locks.Select(x => x.Artifact.Id).ToArray();
+        bool distinct = !string.Equals(locks[la].Artifact.Id, locks[lb].Artifact.Id,
+            StringComparison.Ordinal);
+
+        void Clear()
+        {
+            ++_request;
+            _operation?.Cancel();
+            setComparison(null);
+            setSelectedId(null);
+            setPage(0);
+            setMessage("Selection changed · compare NotRun until explicitly requested.");
+        }
+
+        async Task CompareAsync()
+        {
+            if (!distinct || busy || session is null || Props.Stale) return;
+            ++_request;
+            _operation?.Cancel();
+            _operation?.Dispose();
+            using var current = new CancellationTokenSource();
+            _operation = current;
+            int request = _request;
+            long revision = Props.Revision;
+            setBusy(true);
+            setComparison(null);
+            setSelectedId(null);
+            setMessage("Reading and rechecking two accepted manifest/lock sides…");
+            try
+            {
+                AcceptedLockSide left = await _reader.ReadPinnedSideAsync(
+                    session, manifests[ma].Artifact.Id, locks[la].Artifact.Id, current.Token);
+                current.Token.ThrowIfCancellationRequested();
+                AcceptedLockSide right = await _reader.ReadPinnedSideAsync(
+                    session, manifests[mb].Artifact.Id, locks[lb].Artifact.Id, current.Token);
+                var result = await Task.Run(() => BindingLockComparisonProjection.Compare(
+                    left.Matrix, left.Inspection, right.Matrix, right.Inspection, current.Token),
+                    current.Token);
+                if (request == _request && !current.IsCancellationRequested &&
+                    !Props.Stale && Props.Revision == revision &&
+                    ReferenceEquals(Props.Session, session))
+                {
+                    setComparison(result);
+                    setMessage(result.Availability == "Inspected"
+                        ? "Compared admitted lock bytes · authoring differences only · UNQUALIFIED"
+                        : result.Detail);
+                }
+            }
+            catch (OperationCanceledException) when (current.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is BindingsInspectorException or
+                InvalidDataException or IOException or UnauthorizedAccessException or
+                ArgumentException or System.Security.SecurityException)
+            {
+                if (request == _request && !current.IsCancellationRequested &&
+                    !Props.Stale && Props.Revision == revision &&
+                    ReferenceEquals(Props.Session, session))
+                    setMessage("Blocked · " + UiSafetyPolicy.Preview(ex.Message, 240));
+            }
+            finally
+            {
+                if (request == _request && ReferenceEquals(_operation, current))
+                {
+                    _operation = null;
+                    setBusy(false);
+                }
+            }
+        }
+
+        string[] kinds = ["All", "Changed", "Added", "Removed"];
+        string kind = kinds[Math.Clamp(change, 0, kinds.Length - 1)];
+        int count = comparison?.Availability == "Inspected"
+            ? BindingLockComparisonProjection.Count(comparison, query, kind) : 0;
+        int pages = Math.Max(1, (count + BindingLockComparisonProjection.PageSize - 1) /
+            BindingLockComparisonProjection.PageSize);
+        int currentPage = Math.Clamp(page, 0, pages - 1);
+        var visible = comparison?.Availability == "Inspected"
+            ? BindingLockComparisonProjection.Page(comparison, query, kind, currentPage)
+            : Array.Empty<BindingLockDifference>();
+        BindingLockDifference? selected = comparison?.Changes.SingleOrDefault(x =>
+            string.Equals(x.BindingId, selectedId, StringComparison.Ordinal));
+        Element Field(string name, string? value) =>
+            VStack(2, TextBlock(name).Bold().FontSize(11),
+                TextBlock(UiSafetyPolicy.Preview(value, 150)).FontSize(11)
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap));
+
+        return VStack(7,
+            TextBlock("Compare admitted locks A → B · same accepted project / revision")
+                .Bold().FontSize(15),
+            HStack(8,
+                ComboBox(manifestLabels, ma, i => { Clear(); setManifestA(i); })
+                    .Header("Manifest A").Width(210).AutomationName("Compare manifest A exact artifact ID"),
+                ComboBox(lockLabels, la, i => { Clear(); setLockA(i); })
+                    .Header("Lock A").Width(210).AutomationName("Compare lock A exact artifact ID"),
+                ComboBox(manifestLabels, mb, i => { Clear(); setManifestB(i); })
+                    .Header("Manifest B").Width(210).AutomationName("Compare manifest B exact artifact ID"),
+                ComboBox(lockLabels, lb, i => { Clear(); setLockB(i); })
+                    .Header("Lock B").Width(210).AutomationName("Compare lock B exact artifact ID"),
+                Button(busy ? "Reading…" : "Compare", () => _ = CompareAsync())
+                    .IsEnabled(!busy && distinct)
+                    .AutomationName("Compare exactly selected accepted binding locks")
+            ).Padding(4),
+            TextBlock(UiSafetyPolicy.Preview(message, 300)).FontSize(12),
+            comparison?.Availability == "Inspected"
+                ? VStack(7,
+                    TextBlock($"A: {UiSafetyPolicy.Preview(comparison.LockA, 75)} · B: " +
+                        $"{UiSafetyPolicy.Preview(comparison.LockB, 75)} · " +
+                        $"+{comparison.Added} / −{comparison.Removed} / Δ{comparison.Changed} · " +
+                        (comparison.HasIncompatibleAssumptions ? "scope assumptions differ" : "scope digests equal"))
+                        .Bold(),
+                    ForEach(comparison.ScopeDifferences.Take(4), (reason, i) =>
+                        TextBlock("Scope warning: " + UiSafetyPolicy.Preview(reason, 200))
+                            .FontSize(12).WithKey("scope-" + i)),
+                    HStack(8,
+                        TextBox(query, text => { setQuery(text.Length > 128 ? text[..128] : text); setPage(0); },
+                            placeholderText: "Exact binding ID / substring")
+                            .Width(300).AutomationName("Search lock diff binding IDs"),
+                        ComboBox(kinds, Math.Clamp(change, 0, 3),
+                            i => { setChange(i); setPage(0); })
+                            .Width(140).AutomationName("Filter lock diff changes"),
+                        TextBlock($"{count} differences · page {currentPage + 1}/{pages}")
+                            .FontSize(12)
+                    ),
+                    HStack(12,
+                        Border(ScrollView(VStack(3,
+                            HStack(8,
+                                TextBlock("Change").Bold().Width(75),
+                                TextBlock("Exact binding ID").Bold().Width(300),
+                                TextBlock("Changed authoring pins").Bold().Width(240)
+                            ).Padding(6),
+                            ForEach(visible, diff =>
+                                Button(HStack(8,
+                                    TextBlock(diff.Change.ToString()).Width(75),
+                                    TextBlock(UiSafetyPolicy.Preview(diff.BindingId, 105)).Width(300),
+                                    TextBlock(UiSafetyPolicy.Preview(diff.Fields, 65)).Width(240)
+                                ), () => setSelectedId(diff.BindingId))
+                                    .AutomationName("Inspect lock difference " +
+                                        UiSafetyPolicy.Preview(diff.BindingId, 100))
+                                    .WithKey(diff.BindingId)),
+                            visible.Count == 0 ? TextBlock("No differences for this filter.").Padding(8) : Empty()
+                        ).Padding(5)).Height(350)).Width(720),
+                        ScrollView(VStack(7,
+                            TextBlock(selected is null ? "Select a changed exact binding ID" :
+                                UiSafetyPolicy.Preview(selected.BindingId, 130)).Bold(),
+                            selected is null
+                                ? TextBlock("Full SHA-256 pins appear here; no source/HWIR cross-probe without an exact relation.")
+                                : VStack(5,
+                                    Field("Changed", selected.Fields),
+                                    Field("A: status", selected.Before?.DeclaredStatus),
+                                    Field("B: status", selected.After?.DeclaredStatus),
+                                    Field("A: source pin", selected.Before?.SourceSymbolDigest),
+                                    Field("B: source pin", selected.After?.SourceSymbolDigest),
+                                    Field("A: semantic", selected.Before?.SemanticContractDigest),
+                                    Field("B: semantic", selected.After?.SemanticContractDigest),
+                                    Field("A: implementation", selected.Before?.ImplementationDigest),
+                                    Field("B: implementation", selected.After?.ImplementationDigest)),
+                            Field("Lock A SHA-256", comparison.LockShaA),
+                            Field("Lock B SHA-256", comparison.LockShaB),
+                            TextBlock("Independent IP qualification: NotRun / Unqualified").FontSize(11)
+                        ).Height(350))
+                    ),
+                    HStack(8,
+                        Button("Previous", () => setPage(Math.Max(0, currentPage - 1)))
+                            .IsEnabled(currentPage > 0),
+                        Button("Next", () => setPage(Math.Min(pages - 1, currentPage + 1)))
+                            .IsEnabled(currentPage < pages - 1),
+                        TextBlock("35 rows/page; deterministic ordinal exact-ID diff · no silent merge")
+                            .FontSize(11))
+                )
+                : TextBlock("No completed comparison. Lock bytes and constraints remain unchanged.")
+                    .FontSize(12)
+        );
+    }
+}
