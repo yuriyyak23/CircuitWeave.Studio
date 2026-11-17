@@ -320,7 +320,8 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                 TraceabilityExplorerPanel, TraceabilityExplorerProps>(new(session, revision,
                     Props.Stale, Props.DefinitionTarget?.IsCurrent(session, revision, Props.Stale) == true
                         ? Props.DefinitionTarget.GraphNodeId : Props.SelectedNode,
-                    Props.SelectNode, Props.TraceBaseline, Props.PinTraceBaseline)),
+                    Props.SelectNode, Props.TraceBaseline, Props.PinTraceBaseline))
+                    .WithKey("s07-trace:" + session.Project.ProjectId + ":" + revision),
             _ => MatrixView()
         };
 

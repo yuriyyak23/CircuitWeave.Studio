@@ -66,3 +66,9 @@ At head `d5052dec43c61f8a384ca5995864ba730a11eb81`:
 - Added test assertions: **NotRun**. Windows GUI, keyboard/F12, UIA/Narrator, contrast and DPI: **NotRun**. No root cause of workflow failure asserted without logs.
 
 This is the observed pre-follow-up-guard commit. New head CI must be checked separately; historical statuses are not transferred to subsequent commits.
+
+## Latest workflow observation after strict-scope fix (`2b8631bc`)
+
+- [UIv2 Windows build and smoke #44202731763](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44202731763), job `134460717640`: GitHub **failure**, steps `[]`, log **404 BlobNotFound** → **Infrastructure/Unknown**; .NET build and smoke **NotRun**.
+- [External tools no-EDA validation #44202731730](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44202731730), job `134460718885`: GitHub **failure**, steps `[]`, log **404 BlobNotFound** → **Infrastructure/Unknown**; no native-tool execution result inferred.
+- UI component selection is now keyed on `(projectId, revision)` to avoid an old `map:0` row surviving accepted reload. New commit workflow status must be checked independently.
