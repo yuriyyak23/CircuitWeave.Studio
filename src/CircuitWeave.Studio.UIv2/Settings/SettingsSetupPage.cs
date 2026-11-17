@@ -12,7 +12,8 @@ internal sealed record SettingsSetupProps(
     PassiveSetupInspection Inspection, IReadOnlyList<string> Recent,
     Action<int> GoToStep, Action<UiUserPreferences> SetDraft,
     Action OpenPublication, Action<string> OpenRecent, Action<string> PickPath,
-    Action Inspect, Action CopyPin, Action Finish, Action Cancel);
+    Action Inspect, Action CopyPin, Action OpenInstructions,
+    Action Finish, Action Cancel);
 
 /// <summary>A single shell tab; all choices staged until Finish. No disk access in Render.</summary>
 internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
@@ -91,6 +92,8 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
                 field(T("external-tools.local.json · profile pins", "external-tools.local.json · пины"), d.ProfilePath, "profile"),
                 field(T("installation-report.json · declaration hint", "installation-report.json · подсказка"), d.ReportPath, "report"),
                 field(T("Installation root · not a download cache", "Корень установки · не кэш загрузок"), d.InstallRoot, "root"),
+                Button(T("Open setup instructions", "Открыть инструкции по настройке"), Props.OpenInstructions)
+                    .AutomationName("Open external tools setup instructions in browser"),
                 TextBlock(T("Only external-tools.local.json supplies id/version/executable/SHA-256 and typed runtime pins. " +
                     "The selected report/root are UI hints; the profile chooses its own report for inspection.",
                     "Только external-tools.local.json содержит id/version/executable/SHA-256 и runtime. " +
