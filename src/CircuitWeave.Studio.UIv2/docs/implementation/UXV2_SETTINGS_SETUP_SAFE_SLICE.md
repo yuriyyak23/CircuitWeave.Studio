@@ -42,3 +42,11 @@ These are **source assertions, not a PASS claim**. Native Windows build, UIA/Nar
 ## Manual check for a Windows reviewer (deferred)
 
 Open NoProject → Settings via File/Help or Overview → choose Russian/density/theme → Cancel → reopen: nothing persisted; repeat and Finish → restart: UI settings retained. Pick explicit local profile/report/root → Inspect → inspect counts and Blocked guidance, no tool process; current repo lacks installer. Open valid publication → Recent → choose missing or wrong-SHA publication → accepted snapshot remains present; re-open correct one to validate. Verify keyboard focus, screen reader, High Contrast and DPI separately.
+
+## GitHub Actions observed on PR #48 — infrastructure, not compiler evidence
+
+At initial PR head 17a34148e0ce62336b4a6c63e2e79738223bb4d3:
+- [UIv2 Windows build and smoke, run 44202749710](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44202749710) reported workflow **failure**, job 134460780920 **steps=[]**, job log endpoint 404 BlobNotFound. **Build/Smoke: NotRun, Infrastructure/Unknown**.
+- [External tools no-EDA validation, run 44202749692](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44202749692) reported workflow **failure**, job 134460781391 **steps=[]**, job log endpoint 404 BlobNotFound. **Validation: NotRun, Infrastructure/Unknown**.
+
+The GitHub workflow conclusion=failure does not demonstrate source/build/test failure when there are no started steps and no logs. Follow-up pushes may create new runs; each must be assessed independently. Native Windows/accessibility gates remain NotRun.
