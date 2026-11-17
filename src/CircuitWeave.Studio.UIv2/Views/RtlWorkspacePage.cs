@@ -188,11 +188,13 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             }
         }
 
-        Element ReadOnlyText(string text, string description, double height = 730) =>
+        Element ReadOnlyText(string text, string description, double height = 730,
+            bool gutter = false) =>
             TextBox(text, _ => { })
                 .Set(box =>
                 {
                     box.IsReadOnly = true;
+                    box.IsTabStop = !gutter;
                     box.AcceptsReturn = true;
                     box.TextWrapping = TextWrapping.NoWrap;
                 })
@@ -214,7 +216,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             return ScrollView(Grid(
                 columns: [GridSize.Px(68), GridSize.Star()],
                 rows: [GridSize.Auto],
-                ReadOnlyText(gutter, "RTL line-number gutter", 740)
+                ReadOnlyText(gutter, "RTL line-number gutter", 740, gutter: true)
                     .Grid(row: 0, column: 0),
                 ReadOnlyText(text, "Read-only selectable RTL text. Use native selection and Ctrl+C.", 740)
                     .Grid(row: 0, column: 1)
@@ -535,6 +537,10 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                     ),
                     state.ProblemsOpen
                         ? VStack(4,
+                            session.Diagnostics.Count == 0
+                                ? TextBlock("No producer messages in this accepted session. This is not a compiler PASS.")
+                                    .FontSize(11)
+                                : Empty(),
                             ForEach(session.Diagnostics.Skip(state.ProblemsPage * 10).Take(10)
                                 .Select((message, i) => (message, i)), entry =>
                                 TextBlock(UiSafetyPolicy.Preview(entry.message, 280))
