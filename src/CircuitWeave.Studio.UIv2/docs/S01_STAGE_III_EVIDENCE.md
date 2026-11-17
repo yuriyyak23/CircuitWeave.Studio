@@ -69,3 +69,8 @@ dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release
 ~~~
 
 Also execute existing WorkspaceReload/WorkspaceSecurity regressions and manually test real accepted HybridCPU C# overload, stale/wrong SHA re-open, 1366x768 and 1440x900 screenshots, high contrast, UIA/Narrator focus and measured p95 at 1k/25k symbols. A workflow conclusion without steps/logs is NOT a proven compiler diagnostic. Keep PR Draft; do not merge automatically.
+
+
+## Bounded source model performance follow-up
+
+SourceWorkspaceIndex now caches **at most four** decoded SourceDocumentModel instances per accepted index, keyed by exact file path and original-file SHA, with LRU eviction. Selecting several methods/overloads within one captured file reuses the same bounded line index and decoded display hash; cache never reads files or crosses accepted index/session boundaries. Its membership check for source entries uses a prebuilt HashSet instead of linear scan on every opening. These are CPU/memory-bounded projections, not measured p95. SourceStageThreeChecks includes same-file reference sharing, LRU eviction across six distinct synthetic files and unchanged digest semantics. Windows memory, responsiveness and end-to-end performance remain **NotRun**.
