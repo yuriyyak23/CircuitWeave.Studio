@@ -73,7 +73,7 @@ public sealed record BindingRowSelection(ArtifactDocumentIdentity Document, stri
 public static class BindingMatrixProjection
 {
     public const int PageSize = 35;
-    public const int MaxRows = 2000;
+    public const int MaxRows = 4096; // matches the strict existing v0.2 reader cap
     public const int MaxQuery = 128;
 
     public static BindingMatrixSnapshot FromInspection(StudioWorkspaceSession session,
