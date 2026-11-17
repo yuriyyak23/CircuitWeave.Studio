@@ -1,0 +1,250 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace CircuitWeave.Studio.UIv2.Optimization;
+
+/// <summary>
+/// Copies only facts already admitted by StudioWorkspaceLoader. The source is an
+/// inspected MLIR artifact, not a pass execution report or a canonical IR digest.
+/// </summary>
+public sealed record OptimizationArtifactCapture(
+    string ArtifactId, string AbsolutePath, string ActualSha256, long ActualSize,
+    bool HasDeclaredDigest, string? DeclaredSha256, long? DeclaredSize);
+
+public sealed record OptimizationPreviewCapture(
+    string ArtifactId, string AbsolutePath, string Sha256, long Size,
+    bool HasDeclaredDigest, string? Text, string? UnavailableReason);
+
+/// <summary>UI key: never join or restore a document by display name/module name.</summary>
+public sealed record OptimizationViewerKey(
+    string ProjectId, long AcceptedRevision, string ArtifactId, string Sha256, string ViewKind)
+{
+    public const string MlirText = "mlir-text";
+
+    public bool IsCurrent(string projectId, long revision, string artifactId,
+        string digest, string viewKind = MlirText) =>
+        string.Equals(ProjectId, projectId, StringComparison.Ordinal) &&
+        AcceptedRevision == revision &&
+        string.Equals(ArtifactId, artifactId, StringComparison.Ordinal) &&
+        string.Equals(Sha256, digest, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(ViewKind, viewKind, StringComparison.Ordinal);
+}
+
+public enum OptimizationPreviewState { Inspected, Unsupported }
+
+public sealed record OptimizationTextLine(int Number, string Text);
+public sealed record OptimizationLexicalMarker(int Line, string Label);
+public sealed record OptimizationTextHit(int Line, int Column, string Snippet);
+
+public sealed record OptimizationPreviewDocument(
+    OptimizationViewerKey Key,
+    string OriginPath,
+    long InspectedSize,
+    bool HasDeclaredDigest,
+    OptimizationPreviewState State,
+    string Detail,
+    IReadOnlyList<OptimizationTextLine> Lines,
+    IReadOnlyList<OptimizationLexicalMarker> Markers,
+    bool Truncated)
+{
+    public bool HasText => State == OptimizationPreviewState.Inspected;
+}
+
+/// <summary>
+/// Pure, bounded, read-only projection. No file reads, MLIR parsing, tools,
+/// planner data, pass timeline, or inferred before/after association.
+/// </summary>
+public static class OptimizationPreviewProjector
+{
+    public const int MaxArtifacts = 96;
+    public const int MaxCharacters = 48_000;
+    public const int MaxLines = 1_000;
+    public const int MaxLineCharacters = 384;
+    public const int MaxMarkers = 80;
+    public const int MaxHits = 40;
+    public const int MaxSearchLength = 128;
+    public const int PageLines = 42;
+
+    public static IReadOnlyList<OptimizationPreviewDocument> Capture(
+        string projectId, long acceptedRevision,
+        IEnumerable<OptimizationArtifactCapture> artifacts,
+        IEnumerable<OptimizationPreviewCapture>? previews)
+    {
+        ArgumentNullException.ThrowIfNull(artifacts);
+        var source = artifacts.Take(MaxArtifacts).ToArray();
+        var captured = (previews ?? []).Take(MaxArtifacts + 1).ToArray();
+        var counts = source.GroupBy(a => a.ArtifactId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var result = new List<OptimizationPreviewDocument>(source.Length);
+
+        foreach (var artifact in source)
+        {
+            var key = new OptimizationViewerKey(projectId, acceptedRevision,
+                artifact.ArtifactId, artifact.ActualSha256, OptimizationViewerKey.MlirText);
+            OptimizationPreviewDocument Refuse(string reason) =>
+                new(key, artifact.AbsolutePath, artifact.ActualSize, artifact.HasDeclaredDigest,
+                    OptimizationPreviewState.Unsupported, reason, [], [], false);
+
+            if (string.IsNullOrWhiteSpace(projectId) || acceptedRevision < 0 ||
+                string.IsNullOrWhiteSpace(artifact.ArtifactId) ||
+                string.IsNullOrWhiteSpace(artifact.AbsolutePath) ||
+                !IsSha256(artifact.ActualSha256) || artifact.ActualSize < 0)
+            {
+                result.Add(Refuse("Invalid inspected artifact identity, digest or size."));
+                continue;
+            }
+
+            if (counts[artifact.ArtifactId] != 1)
+            {
+                result.Add(Refuse("Ambiguous duplicate MLIR artifact ID; selection blocked."));
+                continue;
+            }
+
+            if ((artifact.HasDeclaredDigest && !IsSha256(artifact.DeclaredSha256)) ||
+                (artifact.DeclaredSha256 is not null &&
+                 !SameDigest(artifact.DeclaredSha256, artifact.ActualSha256)) ||
+                (artifact.DeclaredSize is { } declaredSize && declaredSize != artifact.ActualSize))
+            {
+                result.Add(Refuse("Declared and inspected artifact digest/size disagree."));
+                continue;
+            }
+
+            var matches = captured.Where(p =>
+                string.Equals(p.ArtifactId, artifact.ArtifactId, StringComparison.Ordinal))
+                .Take(2).ToArray();
+            if (matches.Length != 1)
+            {
+                result.Add(Refuse(matches.Length == 0
+                    ? "Accepted MLIR text preview unavailable (loader captures at most 8)."
+                    : "Ambiguous duplicate MLIR text previews; selection blocked."));
+                continue;
+            }
+
+            var preview = matches[0];
+            if (!SameDigest(preview.Sha256, artifact.ActualSha256) ||
+                preview.Size != artifact.ActualSize ||
+                preview.HasDeclaredDigest != artifact.HasDeclaredDigest ||
+                !string.Equals(preview.AbsolutePath, artifact.AbsolutePath,
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase :
+                        StringComparison.Ordinal))
+            {
+                result.Add(Refuse("Inspected artifact and MLIR preview identities disagree."));
+                continue;
+            }
+
+            if (preview.Text is null)
+            {
+                result.Add(Refuse(string.IsNullOrWhiteSpace(preview.UnavailableReason)
+                    ? "Accepted MLIR decoded text is unavailable."
+                    : "Accepted MLIR decoded text unavailable: " + preview.UnavailableReason));
+                continue;
+            }
+
+            // The admitted loader enforces a 1 MB UTF-8 preview limit.
+            // Do not accept an unbounded substitute via another consumer.
+            if (preview.Text.Length > 1_000_000)
+            {
+                result.Add(Refuse("MLIR decoded text exceeds the admitted preview limit."));
+                continue;
+            }
+
+            result.Add(ProjectText(key, artifact, preview.Text));
+        }
+
+        return result;
+    }
+
+    private static OptimizationPreviewDocument ProjectText(
+        OptimizationViewerKey key, OptimizationArtifactCapture artifact, string text)
+    {
+        int limit = Math.Min(text.Length, MaxCharacters);
+        if (limit > 0 && limit < text.Length &&
+            char.IsHighSurrogate(text[limit - 1]) && char.IsLowSurrogate(text[limit]))
+            limit--;
+
+        var lines = new List<OptimizationTextLine>();
+        var markers = new List<OptimizationLexicalMarker>();
+        int cursor = 0;
+        while (cursor < limit && lines.Count < MaxLines)
+        {
+            int first = cursor;
+            while (cursor < limit && text[cursor] is not ('\r' or '\n')) cursor++;
+            int fullLength = cursor - first;
+            int visibleLength = Math.Min(fullLength, MaxLineCharacters);
+            if (visibleLength > 0 && visibleLength < fullLength &&
+                char.IsHighSurrogate(text[first + visibleLength - 1]) &&
+                char.IsLowSurrogate(text[first + visibleLength])) visibleLength--;
+            string visible = text.Substring(first, visibleLength);
+            int lineNumber = lines.Count + 1;
+            lines.Add(new(lineNumber, visible));
+            if (markers.Count < MaxMarkers && IsLexicalMarker(visible))
+                markers.Add(new(lineNumber, visible.Trim().Length > 100
+                    ? visible.Trim()[..100] + "…" : visible.Trim()));
+
+            if (cursor < limit && text[cursor] == '\r') cursor++;
+            if (cursor < limit && text[cursor] == '\n') cursor++;
+        }
+        if (lines.Count == 0) lines.Add(new(1, ""));
+        bool truncated = limit < text.Length || cursor < limit ||
+            lines.Any(x => x.Text.Length == MaxLineCharacters);
+
+        return new(key, artifact.AbsolutePath, artifact.ActualSize, artifact.HasDeclaredDigest,
+            OptimizationPreviewState.Inspected,
+            "Accepted MLIR bytes · lexical outline only · execution NotRun / no admitted pass journal",
+            lines, markers, truncated);
+    }
+
+    private static bool IsLexicalMarker(string line)
+    {
+        string trimmed = line.TrimStart();
+        return StartsToken(trimmed, "hw.module") || StartsToken(trimmed, "module") ||
+               StartsToken(trimmed, "builtin.module") || StartsToken(trimmed, "func.func");
+    }
+
+    private static bool StartsToken(string line, string token) =>
+        line.StartsWith(token, StringComparison.Ordinal) &&
+        (line.Length == token.Length ||
+         !char.IsLetterOrDigit(line[token.Length]) &&
+         line[token.Length] is not ('_' or '.' or '$'));
+
+    public static int PageCount(OptimizationPreviewDocument document) =>
+        Math.Max(1, (document.Lines.Count + PageLines - 1) / PageLines);
+
+    public static IReadOnlyList<OptimizationTextLine> Page(
+        OptimizationPreviewDocument document, int page) =>
+        document.Lines.Skip(Math.Clamp(page, 0, PageCount(document) - 1) * PageLines)
+            .Take(PageLines).ToArray();
+
+    public static IReadOnlyList<OptimizationTextHit> Search(
+        OptimizationPreviewDocument document, string? query)
+    {
+        if (!document.HasText || string.IsNullOrWhiteSpace(query) ||
+            query.Length > MaxSearchLength) return [];
+        var hits = new List<OptimizationTextHit>();
+        foreach (var line in document.Lines)
+        {
+            int from = 0;
+            while (from < line.Text.Length && hits.Count < MaxHits)
+            {
+                int i = line.Text.IndexOf(query, from, StringComparison.OrdinalIgnoreCase);
+                if (i < 0) break;
+                int start = Math.Max(0, i - 18);
+                hits.Add(new(line.Number, i + 1,
+                    line.Text.Substring(start, Math.Min(80, line.Text.Length - start))));
+                from = i + Math.Max(1, query.Length);
+            }
+            if (hits.Count == MaxHits) break;
+        }
+        return hits;
+    }
+
+    public static bool IsSha256(string? digest) =>
+        digest is { Length: 64 } &&
+        digest.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f' or
+            >= 'A' and <= 'F');
+
+    private static bool SameDigest(string? left, string? right) =>
+        IsSha256(left) && IsSha256(right) &&
+        string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+}
