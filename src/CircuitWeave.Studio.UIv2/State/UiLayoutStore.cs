@@ -48,7 +48,7 @@ public static class UiLayoutStore
             UiLayoutProfile? profile = JsonSerializer.Deserialize<UiLayoutProfile>(json);
             if (profile is null || profile.Version != 1 ||
                 profile.ProjectId is not { Length: > 0 and <= 128 } ||
-                profile.Artifacts is null ||
+                profile.Artifacts is null || profile.Layout is null ||
                 profile.Artifacts.Any(x =>
                     x.ArtifactId is not { Length: > 0 and <= 256 } ||
                     x.Sha256 is not { Length: 64 } ||
@@ -115,7 +115,7 @@ public static class UiLayoutStore
         try
         {
             string path = PathName;
-            if (IsLink(Path.GetDirectoryName(path)!) || IsLink(path) ||
+            if (!SafePath(path) ||
                 !File.Exists(path) || new FileInfo(path).Length > MaxBytes)
                 return null;
             return Parse(File.ReadAllText(path, Encoding.UTF8));
@@ -134,7 +134,7 @@ public static class UiLayoutStore
             if (Encoding.UTF8.GetByteCount(json) > MaxBytes) return false;
             string path = PathName;
             string directory = Path.GetDirectoryName(path)!;
-            if (IsLink(directory) || IsLink(path)) return false;
+            if (!SafePath(path)) return false;
             Directory.CreateDirectory(directory);
             if (IsLink(directory) || IsLink(path)) return false;
             temporary = Path.Combine(directory,
@@ -154,6 +154,13 @@ public static class UiLayoutStore
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
                     System.Security.SecurityException) { }
         }
+    }
+
+    private static bool SafePath(string path)
+    {
+        for (string? current = path; current is not null; current = Path.GetDirectoryName(current))
+            if (IsLink(current)) return false;
+        return true;
     }
 
     private static bool IsLink(string path)
