@@ -406,7 +406,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                             .AutomationName("Exact Yosys module-local numeric bit ID"),
                         Button("Locate", () =>
                         {
-                            if (bitIndex?.TryFind(state.BitInput, out RtlNetBitRow? found) == true &&
+                            if (bitIndex is not null &&
+                                bitIndex.TryFind(state.BitInput, out RtlNetBitRow? found) &&
                                 found is not null)
                                 _ = InspectBitAsync(found.Id);
                             else
