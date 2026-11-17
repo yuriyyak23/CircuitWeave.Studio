@@ -492,8 +492,9 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 : "SHA-checked multirow index")
                                             .FontSize(11).Opacity(0.75)),
                                     HStack(6,
-                                        SignalBrowser(hierarchy!, choices, pinNames, signalPage, scopePage,
-                                            scope, query, setQuery, setSignalPage, setScopePage, setScope, Pin),
+                                        SignalBrowser(hierarchy!, choices, hasNextSignals, browser is null, pinNames,
+                                            signalPage, scopePage, scope, query,
+                                            setQuery, setSignalPage, setScopePage, setScope, Pin),
                                         VStack(4,
                                             HStack(6,
                                                 TextBlock("Pinned " + pinNames.Length + " · rows " +
@@ -618,7 +619,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     }
 
     private static Element SignalBrowser(WaveformSignalHierarchy hierarchy,
-        StudioSignalDescription[] choices, IReadOnlyList<string> pins, int page, int scopePage,
+        StudioSignalDescription[] choices, bool hasNext, bool searching,
+        IReadOnlyList<string> pins, int page, int scopePage,
         string scope, string query, Action<string> search, Action<int> move,
         Action<int> moveScope, Action<string> chooseScope, Action<StudioSignalDescription> pin)
     {
@@ -653,13 +655,16 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                     .AutomationName("Open signal scope " + child)
                     .WithKey(child)),
             TextBox(query, text => { search(text); move(0); },
-                placeholderText: "Name / exact VCD code")
+                placeholderText: "Signal or code:!")
                 .Width(188).AutomationName("Find exact hierarchical signal or VCD code"),
             HStack(3,
                 Button("Prev", () => move(Math.Max(0, page - 1))).IsEnabled(page > 0),
                 TextBlock("Signals " + (page + 1)).FontSize(11),
-                Button("Next", () => move(page + 1)).IsEnabled(choices.Length > 6)),
-            ForEach(choices.Take(6), s =>
+                Button("Next", () => move(page + 1)).IsEnabled(hasNext)),
+            searching ? TextBlock("Searching admitted signal catalog…").FontSize(11) :
+                choices.Length == 0 ? TextBlock("No signal matches. Change scope or search.").FontSize(11) :
+                Empty(),
+            ForEach(choices, s =>
                 Button((pins.Contains(s.HierarchicalName, StringComparer.Ordinal) ? "● " : "+ ") +
                     UiSafetyPolicy.Preview(s.HierarchicalName, 23),
                     () => pin(s)).Width(188).Height(28)
