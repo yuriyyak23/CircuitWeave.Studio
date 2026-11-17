@@ -15,6 +15,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceDocumentModel.cs" Link="SourceDocumentModel.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceDocumentIdentity.cs" Link="SourceDocumentIdentity.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceEditorUiState.cs" Link="SourceEditorUiState.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceOpenDocument.cs" Link="SourceOpenDocument.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceSymbolFacts.cs" Link="SourceSymbolFacts.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceSnapshotComparison.cs" Link="SourceSnapshotComparison.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.WinUI/Components/HwirGraphProjection.cs" Link="HwirGraphProjection.cs" />

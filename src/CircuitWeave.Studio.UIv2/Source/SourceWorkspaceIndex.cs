@@ -88,6 +88,7 @@ public sealed class SourceWorkspaceIndex
     private readonly IReadOnlyList<SourceOutlineEntry> _entries;
     private readonly HashSet<SourceOutlineEntry> _entryMembership;
     private readonly HashSet<string> _ambiguousKeys;
+    private readonly IReadOnlyDictionary<string, SourceOutlineEntry> _uniqueEntriesByKey;
     // Accepted-session-local, bounded decoded model cache: multiple overloads in
     // one file must not re-index the same 2 MiB capture on every selection.
     private const int MaxCachedDocuments = 4;
@@ -99,8 +100,12 @@ public sealed class SourceWorkspaceIndex
     {
         _entries = entries;
         _entryMembership = entries.ToHashSet();
-        _ambiguousKeys = entries.GroupBy(e => e.Key, StringComparer.Ordinal)
-            .Where(g => g.Count() != 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        IGrouping<string, SourceOutlineEntry>[] grouped = entries
+            .GroupBy(e => e.Key, StringComparer.Ordinal).ToArray();
+        _ambiguousKeys = grouped.Where(g => g.Count() != 1)
+            .Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        _uniqueEntriesByKey = grouped.Where(g => g.Count() == 1)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         _captured = captured;
         Truncated = truncated;
     }
@@ -274,6 +279,10 @@ public sealed class SourceWorkspaceIndex
     public IReadOnlyList<SourceOutlineEntry> FindExact(string assembly, string type, string memberId) =>
         _entries.Where(e => e.Assembly == assembly && e.TypeSymbol == type &&
             e.MemberId == memberId).ToArray();
+
+    /// <summary>One exact accepted source key or null; duplicates never pick the first row.</summary>
+    public SourceOutlineEntry? FindUniqueByKey(string? key) =>
+        key is not null && _uniqueEntriesByKey.TryGetValue(key, out var entry) ? entry : null;
 
     public bool IsAmbiguous(SourceOutlineEntry entry) => _ambiguousKeys.Contains(entry.Key);
 
