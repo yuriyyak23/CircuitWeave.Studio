@@ -114,8 +114,9 @@ internal static class BindingMatrixChecks
         check(BindingMatrixProjection.Filter(large.Rows, "", "All", "Width", 0,
             descending: true).All(x => x.Entry.Hardware.ResultWidth == 64),
             "S02 descending typed numeric width");
-        check(Load(report with { Bindings = many.Append(entry).ToArray() }).Availability ==
-            BindingMatrixAvailability.Blocked, "S02 over-budget 2001 refused");
+        check(Load(report with { Bindings = Enumerable.Range(0, BindingMatrixProjection.MaxRows + 1)
+            .Select(i => entry with { BindingId = $"over-{i:0000}" }).ToArray() }).Availability ==
+            BindingMatrixAvailability.Blocked, "S02 over-budget 4097 refused");
         check(large.Rows.All(x => x.Qualification == "Unqualified") &&
             large.Rows.Where(x => x.ReasonCode == "PRODUCER_BLOCKED")
                 .All(x => x.ReasonOrigin.Contains("Producer-authored", StringComparison.Ordinal)),
