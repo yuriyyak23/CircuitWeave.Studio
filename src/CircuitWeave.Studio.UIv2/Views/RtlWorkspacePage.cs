@@ -24,6 +24,7 @@ internal sealed record RtlUiState(
     RtlDocumentIdentity? CompareDocument = null, int DiffPage = 0,
     string? NetlistId = null, string? ModuleId = null, string? CellId = null,
     int NetlistPage = 0, int ProblemsPage = 0,
+    int? SelectedNetBit = null, string BitInput = "", int BitPage = 0,
     bool InspectorOpen = false, bool ProblemsOpen = false);
 
 /// <summary>
@@ -31,9 +32,13 @@ internal sealed record RtlUiState(
 /// All expensive I/O and JSON inspection are explicitly initiated, asynchronous
 /// and epoch-guarded. No new parser, tool runner, verifier or artifact importer.
 /// </summary>
+internal sealed record RtlBitInspection(
+    RtlNetlistLoaded Source, string ModuleId, int BitId, RtlNetBitDetail Detail);
+
 internal sealed class RtlWorkspacePage : Component<RtlPageProps>
 {
     private CancellationTokenSource? _netlistRequest;
+    private CancellationTokenSource? _bitRequest;
 
     public override Element Render()
     {
@@ -41,6 +46,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         (RtlNetlistLoaded? loaded, Action<RtlNetlistLoaded?>? setLoaded) = UseState<RtlNetlistLoaded?>(null);
         (string? netlistError, Action<string?>? setNetlistError) = UseState<string?>(null);
         (bool netlistBusy, Action<bool>? setNetlistBusy) = UseState(false);
+        (RtlBitInspection? bitInspection, Action<RtlBitInspection?>? setBitInspection) =
+            UseState<RtlBitInspection?>(null);
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         StudioWorkspaceSession? session = Props.Session;
         long revision = Props.Revision;
@@ -53,10 +60,16 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         UseEffect(() =>
         {
             _netlistRequest?.Cancel();
+            _bitRequest?.Cancel();
+            setBitInspection(null);
             setLoaded(null);
             setNetlistError(null);
             setNetlistBusy(false);
-            return () => _netlistRequest?.Cancel();
+            return () =>
+            {
+                _netlistRequest?.Cancel();
+                _bitRequest?.Cancel();
+            };
         }, session, revision);
 
         RtlArtifactDocument? selected = documents.FirstOrDefault(
@@ -87,6 +100,12 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         SchematicModule? module = schematic?.Modules.FirstOrDefault(x => x.Id == state.ModuleId) ??
             schematic?.Modules.FirstOrDefault(x => x.Name == schematic.TopModule);
         SchematicCell? cell = module?.Cells.FirstOrDefault(x => x.Id == state.CellId);
+        RtlModuleBitIndex? bitIndex = exactNetlist?.Connectivity?.Find(module?.Id);
+        int bitPage = Math.Clamp(state.BitPage, 0, (bitIndex?.Pages ?? 1) - 1);
+        RtlBitInspection? selectedBit = bitInspection is not null &&
+            ReferenceEquals(bitInspection.Source, exactNetlist) &&
+            bitInspection.ModuleId == module?.Id &&
+            bitInspection.BitId == state.SelectedNetBit ? bitInspection : null;
         int netlistPage = Math.Clamp(state.NetlistPage, 0,
             Math.Max(0, ((module?.Cells.Count ?? 0) - 1) / 30));
 
@@ -149,6 +168,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             CancellationTokenSource request = new CancellationTokenSource();
             _netlistRequest = request;
             setNetlistBusy(true);
+            _bitRequest?.Cancel();
+            setBitInspection(null);
             setNetlistError(null);
             setLoaded(null);
             try
@@ -166,6 +187,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                     {
                         Mode = "Netlist", NetlistId = candidate.Identity.ArtifactId,
                         ModuleId = null, CellId = null, NetlistPage = 0,
+                        SelectedNetBit = null, BitInput = "", BitPage = 0,
                         Notice = "Digest-bound Yosys topology; candidate only."
                     });
                 }
@@ -186,6 +208,53 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                     _netlistRequest = null;
                     setNetlistBusy(false);
                 }
+                request.Dispose();
+            }
+        }
+
+        async Task InspectBitAsync(int bitId)
+        {
+            if (exactNetlist is null || module is null || bitIndex is null || Props.Stale ||
+                !bitIndex.TryFind(bitId, out _))
+            {
+                setBitInspection(null);
+                setState(state with
+                {
+                    SelectedNetBit = null,
+                    Notice = "Blocked: bit ID is absent in this exact netlist module."
+                });
+                return;
+            }
+            _bitRequest?.Cancel();
+            var request = new CancellationTokenSource();
+            _bitRequest = request;
+            setBitInspection(null);
+            setState(state with
+            {
+                SelectedNetBit = bitId, BitInput = bitId.ToString(),
+                BitPage = bitIndex.PageOf(bitId),
+                Notice = "Inspecting module-local bit #" + bitId
+            });
+            try
+            {
+                RtlNetBitDetail detail = await Task.Run(
+                    () => bitIndex.Inspect(bitId, request.Token), request.Token);
+                if (!request.IsCancellationRequested && ReferenceEquals(_bitRequest, request) &&
+                    ReferenceEquals(Props.Session, session) && Props.Revision == revision &&
+                    !Props.Stale && exactNetlist.IsCurrent(Props.Session, Props.Revision, Props.Stale))
+                    setBitInspection(new RtlBitInspection(exactNetlist, module.Id, bitId, detail));
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is InvalidDataException or ArgumentException)
+            {
+                if (!request.IsCancellationRequested && ReferenceEquals(_bitRequest, request))
+                    setState(state with { SelectedNetBit = null,
+                        Notice = "Blocked: " + UiSafetyPolicy.Preview(ex.Message, 100) });
+            }
+            finally
+            {
+                if (ReferenceEquals(_bitRequest, request))
+                    _bitRequest = null;
                 request.Dispose();
             }
         }
