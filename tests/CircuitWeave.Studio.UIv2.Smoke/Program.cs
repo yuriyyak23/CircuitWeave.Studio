@@ -146,7 +146,7 @@ Check(artifactDocs.Artifacts.Secondary == artifactA &&
     splitClosed.ActiveArtifact == artifactB &&
     splitClosed.Artifacts.LineFor(artifactB) == 2,
     "UXV2-DOCS close secondary split falls back without leaking selection");
-var badLayout = UiLayoutStore.Parse("{\\\"Version\\\":1,\\\"Artifacts\\\":true}");
+var badLayout = UiLayoutStore.Parse("not-json");
 var resetLayout = UiLayoutStore.Restore(artifactDocs, artifactSession, badLayout);
 Check(badLayout is null && resetLayout.Revision == artifactDocs.Revision &&
     resetLayout.Artifacts.Tabs.Count == 0 && resetLayout.ActiveArtifact is null,
