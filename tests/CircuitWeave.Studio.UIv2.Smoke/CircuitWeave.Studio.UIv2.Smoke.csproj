@@ -29,5 +29,8 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Optimization/OptimizationPreviewProjector.cs" Link="OptimizationPreviewProjector.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Bindings/BindingMatrixProjection.cs" Link="BindingMatrixProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Evidence/EvidenceMatrixProjector.cs" Link="EvidenceMatrixProjector.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Integrations/ExternalViewerContract.cs" Link="ExternalViewerContract.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformPreviewIndex.cs" Link="WaveformPreviewIndex.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformArtifactAssociation.cs" Link="WaveformArtifactAssociation.cs" />
   </ItemGroup>
 </Project>

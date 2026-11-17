@@ -508,4 +508,5 @@ Check(bounded.Rows.Count == EvidenceMatrixProjector.MaxRows &&
       bounded.TotalRows == 140 && bounded.Truncated, "S07 bounded report projection");
 #endregion
 
+WaveformSmoke.Run(Check);
 Console.WriteLine("UIv2 pure contract smoke: " + checks + " checks passed (no Windows GUI tested).");
