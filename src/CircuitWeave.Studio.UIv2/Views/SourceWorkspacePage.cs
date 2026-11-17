@@ -61,6 +61,23 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         SourceWorkspaceIndex index = UseMemo(() =>
             SourceWorkspaceIndex.ForAcceptedSession(Props.Session),
             new object[] { Props.Session!, Props.Revision });
+        // Tab trust depends on accepted identity + member anchor, not on every
+        // keystroke changing a per-file cursor. Avoid repeated 25k-symbol scans.
+        string tabIdentitySignature = string.Concat(editor.Documents.Select(d =>
+            d.Key.Length + ":" + d.Key +
+            d.SelectedEntryKey.Length + ":" + d.SelectedEntryKey));
+        IReadOnlyDictionary<string, bool> tabValid = UseMemo(() =>
+        {
+            Dictionary<string, bool> states = new(StringComparer.Ordinal);
+            foreach (IGrouping<string, SourceOpenDocument> group in editor.Documents
+                .GroupBy(d => d.Key, StringComparer.Ordinal))
+            {
+                SourceOpenDocument[] candidates = group.Take(2).ToArray();
+                states[group.Key] = candidates.Length == 1 &&
+                    candidates[0].IsCurrent(Props.Session, Props.Revision, index);
+            }
+            return states;
+        }, new object[] { Props.Session!, Props.Revision, index, tabIdentitySignature });
 
         if (Props.Session is null)
             return VStack(10,
@@ -82,7 +99,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             new object[] { index, symbolSearch, blockingOnly });
         IReadOnlyList<SourceTreeRow> tree = UseMemo(() => index.VisibleTree(symbolSearch, collapsed,
             groupFiles, blockingOnly), new object[] { index, symbolSearch, collapsed, groupFiles, blockingOnly });
-        SourceOutlineEntry? selected = index.Entries.FirstOrDefault(e => e.Key == selectedKey);
+        SourceOutlineEntry? selected = index.FindUniqueByKey(selectedKey);
         selected ??= index.Entries.FirstOrDefault(e => e.IsMember &&
             e.TextState == SourceTextState.Available && !index.IsAmbiguous(e)) ??
             index.Entries.FirstOrDefault(e => e.TextState == SourceTextState.Available &&
@@ -161,15 +178,14 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
 
         void ActivateTab(SourceOpenDocument tab)
         {
-            if (Props.Stale || !tab.IsCurrent(Props.Session, Props.Revision, index))
+            if (Props.Stale || !tabValid.TryGetValue(tab.Key, out bool admitted) || !admitted)
             {
                 setNotice("Source tab blocked: stale or ambiguous published identity.");
                 return;
             }
             SourceEditorUiState next = editor.ActivateDocument(tab.Key);
             Save(next);
-            SourceOutlineEntry? entry = index.Entries.FirstOrDefault(
-                e => e.Key == next.SelectedKey);
+            SourceOutlineEntry? entry = index.FindUniqueByKey(next.SelectedKey);
             if (entry is not null && !index.IsAmbiguous(entry))
                 Props.ShowSourceDetails(SourceWorkspaceSelection.Capture(
                     Props.Session, Props.Revision, entry));
@@ -182,8 +198,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             // Inspector must not keep facts for a file whose active tab just closed.
             if (editor.ActiveDocumentKey == tab.Key)
             {
-                SourceOutlineEntry? replacement = index.Entries.FirstOrDefault(
-                    e => e.Key == next.SelectedKey && !index.IsAmbiguous(e));
+                SourceOutlineEntry? replacement = index.FindUniqueByKey(next.SelectedKey);
                 Props.ShowSourceDetails(replacement is null ? null :
                     SourceWorkspaceSelection.Capture(Props.Session, Props.Revision, replacement));
             }
@@ -366,7 +381,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                                 (tab.Key == editor.ActiveDocumentKey ? "● " : "") +
                                 UiSafetyPolicy.Preview(System.IO.Path.GetFileName(tab.Identity.FilePath), 16),
                                 () => ActivateTab(tab))
-                                .IsEnabled(!Props.Stale && tab.IsCurrent(Props.Session, Props.Revision, index))
+                                .IsEnabled(!Props.Stale && tabValid.TryGetValue(tab.Key, out bool valid) && valid)
                                 .ToolTip(tab.Identity.FilePath + " · captured SHA " + tab.Identity.RawCapturedFileSha256[..12])
                                 .AutomationName("Activate accepted C# file " + tab.Identity.FilePath),
                             Button("×", () => CloseTab(tab))
