@@ -219,7 +219,7 @@ internal sealed class StudioRoot : Component
 
         void PinComparisonPrimary()
         {
-            if (workspace is null || stale || !DocumentsCurrent() ||
+            if (workspace is null || stale || busy || _suspendSelection || !DocumentsCurrent() ||
                 !ReferenceEquals(workspace, _acceptedSelectionSession)) return;
             _comparisonGate.Cancel();
             setComparisonBusy(false);
@@ -480,7 +480,7 @@ internal sealed class StudioRoot : Component
         bool primaryCurrent = pair.Primary?.IsCurrent(workspace, docs.Revision) == true && !stale;
         ComparisonPageProps compareProps = new(
             pair, compareInventory, primaryCurrent,
-            workspace is not null && !stale && DocumentsCurrent(),
+            workspace is not null && !stale && !busy && !_suspendSelection && DocumentsCurrent(),
             comparisonBusy, comparisonStatus, previewComparison,
             PinComparisonPrimary, () => _ = BrowseComparisonAsync(),
             CancelComparison, SwapComparison, ResetComparison,
