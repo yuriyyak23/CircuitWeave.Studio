@@ -188,10 +188,10 @@ public static class BindingMatrixProjection
     public static IReadOnlyList<BindingMatrixRow> Filter(
         IReadOnlyList<BindingMatrixRow> rows, string? query, string? status,
         string? sort, int page, string? provider = null, bool descending = false,
-        string? reasonCode = null)
+        string? reasonCode = null, bool exactProvider = false)
     {
         ArgumentNullException.ThrowIfNull(rows);
-        IEnumerable<BindingMatrixRow> filtered = Matches(rows, query, status, provider, reasonCode);
+        IEnumerable<BindingMatrixRow> filtered = Matches(rows, query, status, provider, reasonCode, exactProvider);
         IOrderedEnumerable<BindingMatrixRow> ordered = sort switch
         {
             "Provider" => descending
@@ -226,15 +226,15 @@ public static class BindingMatrixProjection
 
     public static int Count(IReadOnlyList<BindingMatrixRow> rows,
         string? query, string? status, string? provider = null,
-        string? reasonCode = null)
+        string? reasonCode = null, bool exactProvider = false)
     {
         ArgumentNullException.ThrowIfNull(rows);
-        return Matches(rows, query, status, provider, reasonCode).Count();
+        return Matches(rows, query, status, provider, reasonCode, exactProvider).Count();
     }
 
     private static IEnumerable<BindingMatrixRow> Matches(
         IReadOnlyList<BindingMatrixRow> rows, string? query, string? status, string? provider,
-        string? reasonCode)
+        string? reasonCode, bool exactProvider)
     {
         string term = (query ?? "").Trim();
         if (term.Length > MaxQuery) term = term[..MaxQuery];
@@ -251,7 +251,8 @@ public static class BindingMatrixProjection
              r.Target.Contains(term, StringComparison.OrdinalIgnoreCase) ||
              r.Provider.Contains(term, StringComparison.OrdinalIgnoreCase)) &&
             (providerTerm.Length == 0 ||
-             r.ProviderId.Contains(providerTerm, StringComparison.OrdinalIgnoreCase)) &&
+             (exactProvider ? string.Equals(r.ProviderId, providerTerm, StringComparison.Ordinal)
+                 : r.ProviderId.Contains(providerTerm, StringComparison.OrdinalIgnoreCase))) &&
             (status is null or "" or "All" or "Unresolved" ||
              (status == "Qualified" ? false :
               status == "Lock conflict" ? r.HasLockConflict :
