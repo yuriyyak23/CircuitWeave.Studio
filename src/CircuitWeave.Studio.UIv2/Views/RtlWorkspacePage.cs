@@ -1,4 +1,6 @@
 using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.Schematic;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Rtl;
 using CircuitWeave.Studio.UIv2.Safety;
@@ -7,40 +9,84 @@ using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Xaml;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.System;
+using Windows.UI.Core;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Views;
 
-internal sealed record RtlUiState(RtlDocumentIdentity? Document, string Query = "",
-    string GoTo = "", int Page = 0, int SelectedLine = 0,
-    string Mode = "Code", string Notice = "");
+internal sealed record RtlUiState(
+    RtlDocumentIdentity? Document, string Query = "", string GoTo = "",
+    int Page = 0, int SelectedLine = 0, string Mode = "Code",
+    string Notice = "", int SearchIndex = -1,
+    RtlDocumentIdentity? CompareDocument = null, int DiffPage = 0,
+    string? NetlistId = null, string? ModuleId = null, string? CellId = null,
+    int NetlistPage = 0, int ProblemsPage = 0,
+    bool InspectorOpen = false, bool ProblemsOpen = false);
 
 /// <summary>
-/// Passive, content-first presentation of exact admitted RTL preview bytes.
-/// No source reads, synthesis, HDL parsing, inference or tool execution.
+/// Native read-only consumer of the admitted StudioWorkspaceLoader session.
+/// All expensive I/O and JSON inspection are explicitly initiated, asynchronous
+/// and epoch-guarded. No new parser, tool runner, verifier or artifact importer.
 /// </summary>
 internal sealed class RtlWorkspacePage : Component<RtlPageProps>
 {
+    private CancellationTokenSource? _netlistRequest;
+
     public override Element Render()
     {
         var (stored, setState) = UseState(new RtlUiState(null));
-        var documents = RtlWorkspaceProjection.From(Props.Session, Props.Revision);
+        var (loaded, setLoaded) = UseState<RtlNetlistLoaded?>(null);
+        var (netlistError, setNetlistError) = UseState<string?>(null);
+        var (netlistBusy, setNetlistBusy) = UseState(false);
+        var searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
+        var session = Props.Session;
+        long revision = Props.Revision;
+
+        var documents = UseMemo(() =>
+            RtlWorkspaceProjection.From(session, revision), session, revision);
+        var netlists = UseMemo(() =>
+            RtlNetlistProjection.Enumerate(session, revision), session, revision);
+
+        UseEffect(() =>
+        {
+            _netlistRequest?.Cancel();
+            setLoaded(null);
+            setNetlistError(null);
+            setNetlistBusy(false);
+            return () => _netlistRequest?.Cancel();
+        }, session, revision);
+
         RtlArtifactDocument? selected = documents.FirstOrDefault(
             d => d.Identity == stored.Document) ?? documents.FirstOrDefault();
         RtlUiState state = selected is not null && stored.Document == selected.Identity
             ? stored : new RtlUiState(selected?.Identity);
-
-        var code = selected?.CanDisplay == true
-            ? RtlTextProjection.Create(selected.Text) : null;
+        var code = UseMemo(
+            () => selected?.CanDisplay == true ? RtlTextProjection.Create(selected.Text) : null,
+            selected?.Identity, selected?.Text);
         int page = Math.Clamp(state.Page, 0, (code?.Pages ?? 1) - 1);
-        var hits = code?.Search(state.Query) ?? [];
-        string selectedSha = selected?.Identity.Sha256 ?? "Unavailable";
-        string inspectSha = selectedSha.Length == 64
-            ? string.Join("\n", Enumerable.Range(0, 4).Select(i => selectedSha.Substring(i * 16, 16)))
-            : UiSafetyPolicy.Preview(selectedSha, 70);
-        bool netlistPublished = Props.Session?.Artifacts.Any(
-            a => a.Artifact.Kind == StudioArtifactKind.YosysNetlist &&
-                 a.HasDeclaredDigest && a.ActualSize > 0) == true;
+        var hits = UseMemo(() => code?.Search(state.Query) ?? [],
+            code, state.Query);
+        var markers = UseMemo(() => code?.TextMarkers() ?? [], code);
+        RtlArtifactDocument? comparison = documents.FirstOrDefault(
+            d => d.Identity == state.CompareDocument && d.CanDisplay && d.Identity != selected?.Identity);
+        comparison ??= documents.FirstOrDefault(
+            d => d.CanDisplay && d.Identity != selected?.Identity);
+        RtlTextDiff? diff = UseMemo(() =>
+            state.Mode == "Diff" && selected?.CanDisplay == true && comparison is not null
+                ? RtlDiffProjection.Compare(selected, comparison) : null,
+            selected?.Identity, comparison?.Identity, state.Mode);
+        int diffPage = Math.Clamp(state.DiffPage, 0, (diff?.Pages ?? 1) - 1);
+        var chosenNetlist = netlists.FirstOrDefault(x =>
+            x.Identity.ArtifactId == state.NetlistId) ?? netlists.FirstOrDefault();
+        var exactNetlist = loaded is not null && loaded.IsCurrent(session, revision, Props.Stale) &&
+            loaded.Artifact.Identity == chosenNetlist?.Identity ? loaded : null;
+        var schematic = exactNetlist?.Snapshot;
+        SchematicModule? module = schematic?.Modules.FirstOrDefault(x => x.Id == state.ModuleId) ??
+            schematic?.Modules.FirstOrDefault(x => x.Name == schematic.TopModule);
+        SchematicCell? cell = module?.Cells.FirstOrDefault(x => x.Id == state.CellId);
+        int netlistPage = Math.Clamp(state.NetlistPage, 0,
+            Math.Max(0, ((module?.Cells.Count ?? 0) - 1) / 30));
 
         void Jump(int line)
         {
@@ -48,7 +94,27 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             setState(state with
             {
                 Page = (line - 1) / RtlTextProjection.LinesPerPage,
-                SelectedLine = line, Mode = "Code", Notice = "Decoded RTL line " + line
+                SelectedLine = line, Mode = "Code", Notice = "Decoded line " + line
+            });
+        }
+
+        void Find(bool backward)
+        {
+            if (hits.Count == 0)
+            {
+                setState(state with { Notice = "No match in displayed bounded text." });
+                return;
+            }
+            int next = backward
+                ? (state.SearchIndex <= 0 ? hits.Count - 1 : state.SearchIndex - 1)
+                : (state.SearchIndex + 1) % hits.Count;
+            var hit = hits[next];
+            setState(state with
+            {
+                SearchIndex = next, SelectedLine = hit.Line,
+                Page = (hit.Line - 1) / RtlTextProjection.LinesPerPage,
+                Mode = "Code", Notice = "Match " + (next + 1) + "/" + hits.Count +
+                    " · line " + hit.Line + ":" + hit.Column
             });
         }
 
@@ -58,10 +124,10 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             try
             {
                 var clipboard = new DataPackage();
-                clipboard.SetText("// CANDIDATE / UNQUALIFIED · UIv2 displayed lines only (not original bytes)\n" +
+                clipboard.SetText("// CANDIDATE / UNQUALIFIED · bounded displayed text only\n" +
                     code.CopyDisplayedPage(page));
                 Clipboard.SetContent(clipboard);
-                setState(state with { Notice = "Copied displayed page only · CANDIDATE / UNQUALIFIED" });
+                setState(state with { Notice = "Copied displayed page; not original bytes." });
             }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or
                 InvalidOperationException or UnauthorizedAccessException)
@@ -70,151 +136,434 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             }
         }
 
-        return Grid(
-            columns: [GridSize.Star()],
-            rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
+        async Task InspectNetlistAsync()
+        {
+            if (session is null || Props.Stale || chosenNetlist?.IsAvailable != true ||
+                _netlistRequest is not null)
+            {
+                setNetlistError("Blocked: current, unique, inspected netlist is required.");
+                return;
+            }
+            var request = new CancellationTokenSource();
+            _netlistRequest = request;
+            setNetlistBusy(true);
+            setNetlistError(null);
+            setLoaded(null);
+            try
+            {
+                var candidate = chosenNetlist;
+                RtlNetlistLoaded result = await Task.Run(
+                    () => RtlNetlistProjection.InspectAsync(session, revision, candidate,
+                        request.Token), request.Token);
+                if (!request.IsCancellationRequested &&
+                    ReferenceEquals(Props.Session, session) && Props.Revision == revision &&
+                    !Props.Stale && result.IsCurrent(Props.Session, Props.Revision, Props.Stale))
+                {
+                    setLoaded(result);
+                    setState(state with
+                    {
+                        Mode = "Netlist", NetlistId = candidate.Identity.ArtifactId,
+                        ModuleId = null, CellId = null, NetlistPage = 0,
+                        Notice = "Digest-bound Yosys topology; candidate only."
+                    });
+                }
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or
+                UnauthorizedAccessException or ArgumentException or NotSupportedException or
+                UnsupportedYosysNetlistException)
+            {
+                if (!request.IsCancellationRequested &&
+                    ReferenceEquals(Props.Session, session) && Props.Revision == revision)
+                    setNetlistError("Blocked: " + UiSafetyPolicy.Preview(ex.Message, 190));
+            }
+            finally
+            {
+                if (ReferenceEquals(_netlistRequest, request))
+                {
+                    _netlistRequest = null;
+                    setNetlistBusy(false);
+                }
+                request.Dispose();
+            }
+        }
+
+        Element ReadOnlyText(string text, string description, double height = 730,
+            bool gutter = false) =>
+            TextBox(text, _ => { })
+                .Set(box =>
+                {
+                    box.IsReadOnly = true;
+                    box.IsTabStop = !gutter;
+                    box.AcceptsReturn = true;
+                    box.TextWrapping = TextWrapping.NoWrap;
+                })
+                .FontFamily("Cascadia Mono").FontSize(13).Height(height)
+                .AutomationName(description);
+
+        Element CodeSurface()
+        {
+            if (code is null)
+                return WorkspaceChrome.Empty("RTL preview blocked",
+                    selected?.UnavailableReason ?? "No exact inspected UTF-8 preview.");
+            var lines = code.Page(page);
+            string gutter = string.Join("\n", lines.Select(x =>
+                x.Number == state.SelectedLine ? ">" + x.Number.ToString().PadLeft(4) :
+                    " " + x.Number.ToString().PadLeft(4)));
+            string text = code.CopyDisplayedPage(page);
+            // Both native controls have identical font/line layout and are scrolled
+            // by ONE outer ScrollView; the main text remains selectable/caret-aware.
+            return ScrollView(Grid(
+                columns: [GridSize.Px(68), GridSize.Star()],
+                rows: [GridSize.Auto],
+                ReadOnlyText(gutter, "RTL line-number gutter", 740, gutter: true)
+                    .Grid(row: 0, column: 0),
+                ReadOnlyText(text, "Read-only selectable RTL text. Use native selection and Ctrl+C.", 740)
+                    .Grid(row: 0, column: 1)
+            )).AutomationName("RTL code page with line gutter and selectable contiguous decoded text");
+        }
+
+        Element DiffSurface()
+        {
+            if (diff is null)
+                return WorkspaceChrome.Empty("Two exact RTL documents required",
+                    "Select two different digest-bound SystemVerilog artifacts from the accepted snapshot. " +
+                    "Cross-revision comparison requires separate accepted-document tabs.");
+            var lines = diff.Page(diffPage);
+            string leftText = string.Join("\n", lines.Select(x =>
+                (x.LeftLine?.ToString().PadLeft(4) ?? "   -") + " " +
+                (x.Kind == "Same text" ? " " : "!") + " " + x.Left));
+            string rightText = string.Join("\n", lines.Select(x =>
+                (x.RightLine?.ToString().PadLeft(4) ?? "   -") + " " +
+                (x.Kind == "Same text" ? " " : "!") + " " + x.Right));
+            return Grid(columns: [GridSize.Star(), GridSize.Star()],
+                rows: [GridSize.Auto, GridSize.Star()],
+                TextBlock("LEFT · " + UiSafetyPolicy.Preview(selected!.Identity.ArtifactId, 32) +
+                    " · " + selected.Identity.Sha256[..12]).FontSize(12).Bold()
+                    .Grid(row: 0, column: 0),
+                TextBlock("RIGHT · " + UiSafetyPolicy.Preview(comparison!.Identity.ArtifactId, 32) +
+                    " · " + comparison.Identity.Sha256[..12]).FontSize(12).Bold()
+                    .Grid(row: 0, column: 1),
+                ScrollView(ReadOnlyText(leftText, "Left independent RTL diff text"))
+                    .Grid(row: 1, column: 0),
+                ScrollView(ReadOnlyText(rightText, "Right independent RTL diff text"))
+                    .Grid(row: 1, column: 1));
+        }
+
+        Element NetlistSurface()
+        {
+            if (chosenNetlist is null)
+                return WorkspaceChrome.Empty("Netlist NotRun",
+                    "No accepted YosysNetlist artifact. Opening RTL does not start synthesis.");
+            if (!chosenNetlist.IsAvailable || schematic is null)
+                return WorkspaceChrome.Empty("Netlist not displayed",
+                    chosenNetlist.BlockReason ?? netlistError ??
+                    "Choose Inspect netlist to re-read and validate pinned JSON bytes.");
+            if (module is null)
+                return WorkspaceChrome.Empty("Netlist Blocked", "No admissible module in parsed snapshot.");
+            var cells = module.Cells.Skip(netlistPage * 30).Take(30).ToArray();
+            return Grid(columns: [GridSize.Px(210), GridSize.Star()],
+                rows: [GridSize.Star()],
+                Border(ScrollView(VStack(6,
+                    TextBlock("MODULE HIERARCHY · structural").Bold(),
+                    ForEach(schematic.Modules, m =>
+                        Button((m.IsTop ? "TOP · " : "") +
+                            UiSafetyPolicy.Preview(m.Name, 48),
+                            () => setState(state with
+                            {
+                                ModuleId = m.Id, CellId = null, NetlistPage = 0
+                            })).WithKey(m.Id)),
+                    TextBlock("No RTL↔netlist source association is asserted.").FontSize(11)
+                ).Padding(8))).Background(Theme.CardBackground).Grid(row: 0, column: 0),
+                Border(ScrollView(VStack(8,
+                    TextBlock(module.Name + " · " + module.Ports.Count + " ports · " +
+                        module.Nets.Count + " nets · " + module.Cells.Count + " cells")
+                        .Bold().FontSize(17),
+                    TextBlock("PORTS · admitted JSON bit identifiers").Bold(),
+                    ForEach(module.Ports.Take(40), p =>
+                        TextBlock(UiSafetyPolicy.Preview(p.Vector.Name, 70) + " · " +
+                            p.Direction + " · " + p.Vector.Width + " bits · " +
+                            Bits(p.Vector.Bits)).FontFamily("Cascadia Mono").FontSize(12)
+                            .WithKey(p.Id)),
+                    module.Ports.Count > 40
+                        ? TextBlock("Only the first 40 ports are shown.") : Empty(),
+                    TextBlock("CELLS · select for exact pin connectivity").Bold(),
+                    ForEach(cells, c => Button(
+                        UiSafetyPolicy.Preview(c.Name, 45) + " · " +
+                        UiSafetyPolicy.Preview(c.Type, 35),
+                        () => setState(state with { CellId = c.Id }))
+                        .WithKey(c.Id)),
+                    HStack(8,
+                        Button("◀ Cells", () => setState(state with { NetlistPage = netlistPage - 1 }))
+                            .IsEnabled(netlistPage > 0),
+                        TextBlock("Cell page " + (netlistPage + 1) + "/" +
+                            Math.Max(1, (module.Cells.Count + 29) / 30)),
+                        Button("Cells ▶", () => setState(state with { NetlistPage = netlistPage + 1 }))
+                            .IsEnabled((netlistPage + 1) * 30 < module.Cells.Count)
+                    ),
+                    cell is null ? TextBlock("Select a cell to inspect pins and module-local bits.") :
+                        VStack(5,
+                            TextBlock("PINS · " + cell.Name + " · " + cell.Type).Bold(),
+                            ForEach(cell.Pins, pin =>
+                                TextBlock(pin.Direction + " " + pin.Name + " → " +
+                                    Bits(pin.Bits)).FontFamily("Cascadia Mono")
+                                    .FontSize(12).WithKey(pin.Id))),
+                    TextBlock("NET LABELS · first 48 (not connectivity proof)").Bold(),
+                    ForEach(module.Nets.Take(48), n =>
+                        TextBlock(UiSafetyPolicy.Preview(n.Vector.Name, 65) + " → " +
+                            Bits(n.Vector.Bits)).FontFamily("Cascadia Mono")
+                            .FontSize(12).WithKey(n.Id)),
+                    module.Nets.Count > 48
+                        ? TextBlock("Further net labels not shown; no completeness claim.") : Empty()
+                ).Padding(10))).Background(Theme.CardBackground).Grid(row: 0, column: 1)
+            );
+        }
+
+        void OnKey(object _, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+        {
+            bool ctrl = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
+                VirtualKey.Control) & CoreVirtualKeyStates.Down) != 0;
+            bool shift = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
+                VirtualKey.Shift) & CoreVirtualKeyStates.Down) != 0;
+            if (state.Mode != "Code") return;
+            if (ctrl && e.Key == VirtualKey.F)
+            {
+                searchRef.Current?.Focus(FocusState.Programmatic);
+                e.Handled = true;
+            }
+            else if (e.Key == VirtualKey.F3)
+            {
+                Find(shift);
+                e.Handled = true;
+            }
+        }
+
+        return Grid(columns: [GridSize.Star()],
+            rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto, GridSize.Auto],
             HStack(12,
-                TextBlock("SystemVerilog / RTL").Bold().FontSize(19),
-                TextBlock(Props.Stale ? "STALE · accepted prior snapshot" :
-                    "CANDIDATE · UNQUALIFIED · verification NotRun")
-                    .FontSize(12).Opacity(0.75)).Padding(6).Grid(row: 0, column: 0),
-            (Props.Session is null
+                TextBlock("SystemVerilog / RTL").Bold().FontSize(18),
+                TextBlock(Props.Stale ? "STALE" : "Candidate · Unqualified · proof NotRun")
+                    .FontSize(11).Opacity(0.7),
+                Button(state.InspectorOpen ? "Hide Inspector" : "Inspector",
+                    () => setState(state with { InspectorOpen = !state.InspectorOpen }))
+                    .AutomationName("Toggle RTL provenance inspector")
+            ).Padding(5).Grid(row: 0, column: 0),
+            session is null
                 ? WorkspaceChrome.Empty("No project",
-                    "Open an accepted studio.project.json. Nothing is compiled or inferred.")
-                : documents.Count == 0
-                    ? WorkspaceChrome.Empty("No RTL artifact",
-                        "No individually inspected SystemVerilog artifacts are present in this snapshot.")
-                    : Grid(
-                        columns: [GridSize.Px(195), GridSize.Star(), GridSize.Px(205)],
-                        rows: [GridSize.Star()],
-                        Border(ScrollView(VStack(5,
-                            TextBlock("RTL artifacts").Bold().Padding(5),
-                            ForEach(documents, (document, index) =>
-                                Button(
-                                    UiSafetyPolicy.Preview(document.Identity.ArtifactId, 70) +
-                                    (document.CanDisplay ? " · Candidate" : " · Unavailable"),
-                                    () => setState(new RtlUiState(document.Identity)))
-                                    .AutomationName("Select exact RTL artifact " +
-                                        UiSafetyPolicy.Preview(document.Identity.ArtifactId, 70))
-                                    .WithKey(index.ToString())),
-                            TextBlock("Search matches (decoded preview)").Bold().Padding(5),
-                            hits.Count == 0 ? TextBlock(state.Query.Length == 0
-                                ? "Enter a search term" : "No matches in bounded preview")
-                                .FontSize(12) : Empty(),
-                            ForEach(hits.Take(16), (hit, index) =>
-                                Button("Line " + hit.Line + ", col " + hit.Column +
-                                    " · " + UiSafetyPolicy.Preview(hit.Text, 34),
-                                    () => Jump(hit.Line))
-                                    .AutomationName("Go to RTL search match line " + hit.Line)
-                                    .WithKey("hit-" + index))
-                        ).Padding(6))).Background(Theme.CardBackground).Grid(row: 0, column: 0),
-                        Grid(
-                            columns: [GridSize.Star()],
-                            rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
-                            HStack(5,
-                                Button("Code", () => setState(state with { Mode = "Code" }))
-                                    .AutomationName("RTL code view"),
-                                Button("Netlist", () => setState(state with { Mode = "Netlist" }))
-                                    .AutomationName("RTL netlist availability"),
-                                Button("Diff", () => setState(state with { Mode = "Diff" }))
-                                    .AutomationName("RTL diff availability"),
-                                TextBox(state.Query, value => setState(state with {
-                                    Query = value.Length > 128 ? value[..128] : value,
-                                    Mode = "Code", Page = 0
-                                }), placeholderText: "Find text").Width(160)
-                                    .AutomationName("Find in captured RTL"),
-                                TextBox(state.GoTo, value => setState(state with {
-                                    GoTo = value.Length > 8 ? value[..8] : value
-                                }), placeholderText: "Line").Width(62)
-                                    .AutomationName("RTL go to line number"),
-                                Button("Go", () =>
+                    "Open a verified studio.project.json through the project loader.")
+                    .Grid(row: 1, column: 0)
+                : Grid(
+                    columns: [GridSize.Px(168), GridSize.Star(),
+                        GridSize.Px(state.InspectorOpen ? 205 : 0)],
+                    rows: [GridSize.Star()],
+                    Border(ScrollView(VStack(6,
+                        TextBlock("RTL DOCUMENTS").Bold().FontSize(11),
+                        ForEach(documents, d =>
+                            Button(UiSafetyPolicy.Preview(d.Identity.ArtifactId, 38) +
+                                (d.CanDisplay ? "" : " · Blocked"),
+                                () =>
                                 {
-                                    if (code is not null && code.TryLine(state.GoTo, out int line))
-                                        Jump(line);
-                                    else setState(state with { Notice = "Line outside captured preview." });
-                                }).AutomationName("Go to decoded RTL line"),
-                                Button("Copy visible", CopyVisible).IsEnabled(code is not null &&
-                                    state.Mode == "Code")
-                                    .AutomationName("Copy displayed candidate RTL lines")
-                            ).Padding(4).Grid(row: 0, column: 0),
-                            state.Mode != "Code"
-                                ? Border(VStack(10,
-                                    TextBlock(state.Mode == "Netlist" ? "Netlist unavailable" :
-                                        "Diff unavailable").Bold().FontSize(17),
-                                    TextBlock(state.Mode == "Netlist"
-                                        ? netlistPublished
-                                            ? "An inspected Yosys artifact exists, but UIv2 has no validated netlist projection. No schematic is inferred."
-                                            : "No published Yosys netlist artifact in this snapshot. Nothing will be synthesized."
-                                        : "Two separately selected, immutable, digest-bound RTL snapshots and a validated comparison adapter are required. No name-based diff is performed."),
-                                    TextBlock("Blocked / NotRun · read-only fallback")
-                                        .Opacity(0.75)
-                                ).Padding(20)).Background(Theme.CardBackground)
-                                    .Grid(row: 1, column: 0)
-                                : code is null
-                                    ? WorkspaceChrome.Empty("RTL preview unavailable",
-                                        selected?.UnavailableReason ??
-                                        "No matching digest-and-size-bound decoded RTL text.")
-                                        .Grid(row: 1, column: 0)
-                                    : Border(ScrollView(VStack(1,
-                                        ForEach(code.Page(page), line =>
-                                            Button(HStack(6,
-                                                TextBlock(line.Number.ToString().PadLeft(5))
-                                                    .Width(55).FontFamily("Cascadia Mono"),
-                                                TextBlock(line.Number == state.SelectedLine ? "▶" : " ")
-                                                    .Width(15),
-                                                TextBlock(line.Text.Length == 0 ? " " :
-                                                    UiSafetyPolicy.Preview(line.Text, 520))
-                                                    .FontFamily("Cascadia Mono").FontSize(13),
-                                                line.Partial ? TextBlock("… partial").Opacity(0.65) :
-                                                    Empty()),
-                                                () => Jump(line.Number))
-                                                .AutomationName("Inspect decoded RTL line " +
-                                                    line.Number + (line.Partial ? " partial" : ""))
-                                                .WithKey(line.Number.ToString()))
-                                    ).Padding(5))).Background(Theme.CardBackground)
-                                        .Grid(row: 1, column: 0),
-                            HStack(8,
-                                Button("Previous", () => setState(state with { Page = page - 1,
-                                    SelectedLine = 0 })).IsEnabled(code is not null && page > 0 &&
-                                        state.Mode == "Code"),
-                                TextBlock(code is null ? "No decoded lines" :
-                                    "Lines " + (page * RtlTextProjection.LinesPerPage + 1) +
-                                    "–" + Math.Min((page + 1) * RtlTextProjection.LinesPerPage,
-                                        code.Lines.Count) + " of " + code.Lines.Count +
-                                    (code.Partial ? " · PARTIAL PREVIEW" : "")),
-                                Button("Next", () => setState(state with { Page = page + 1,
-                                    SelectedLine = 0 })).IsEnabled(code is not null &&
-                                        page + 1 < code.Pages && state.Mode == "Code"),
-                                TextBlock(state.Notice).Opacity(0.7).FontSize(11)
-                            ).Padding(5).Grid(row: 2, column: 0)
-                        ).Grid(row: 0, column: 1),
-                        Border(ScrollView(VStack(8,
-                            TextBlock("RTL Inspector").Bold(),
+                                    _netlistRequest?.Cancel();
+                                    setState(new RtlUiState(d.Identity,
+                                        InspectorOpen: state.InspectorOpen,
+                                        ProblemsOpen: state.ProblemsOpen));
+                                })
+                                .WithKey(d.Identity.ArtifactId + d.Identity.Sha256)),
+                        state.Mode == "Code"
+                            ? VStack(4,
+                                TextBlock("TEXT MARKERS · lexical only").Bold().FontSize(10),
+                                ForEach(markers, mark =>
+                                    Button(mark.Line + " · " +
+                                        UiSafetyPolicy.Preview(mark.Preview, 33),
+                                        () => Jump(mark.Line))
+                                        .WithKey("marker-" + mark.Line)))
+                            : Empty(),
+                        state.Mode == "Diff"
+                            ? VStack(5,
+                                TextBlock("COMPARE RIGHT · independently inspected").Bold()
+                                    .FontSize(10),
+                                ForEach(documents.Where(d => d.CanDisplay &&
+                                        d.Identity != selected?.Identity), d =>
+                                    Button(UiSafetyPolicy.Preview(d.Identity.ArtifactId, 38),
+                                        () => setState(state with
+                                        {
+                                            CompareDocument = d.Identity, DiffPage = 0
+                                        })).WithKey("compare-" + d.Identity.ArtifactId +
+                                            d.Identity.Sha256)))
+                            : Empty(),
+                        state.Mode == "Netlist"
+                            ? VStack(5,
+                                TextBlock("INSPECTED NETLISTS").Bold().FontSize(10),
+                                ForEach(netlists, item =>
+                                    Button(UiSafetyPolicy.Preview(item.Identity.ArtifactId, 38) +
+                                        (item.IsAvailable ? "" : " · Blocked"),
+                                        () =>
+                                        {
+                                            _netlistRequest?.Cancel();
+                                            setLoaded(null);
+                                            setNetlistError(null);
+                                            setState(state with
+                                            {
+                                                NetlistId = item.Identity.ArtifactId,
+                                                ModuleId = null, CellId = null, NetlistPage = 0
+                                            });
+                                        }).WithKey(item.Identity.ArtifactId +
+                                            item.Identity.Sha256)))
+                            : Empty(),
+                        state.Mode == "Code" && hits.Count > 0
+                            ? VStack(4, TextBlock("SEARCH MATCHES").Bold().FontSize(10),
+                                ForEach(hits.Take(16), (hit, i) =>
+                                    Button(hit.Line + ":" + hit.Column, () =>
+                                        setState(state with
+                                        {
+                                            SearchIndex = i,
+                                            Page = (hit.Line - 1) / RtlTextProjection.LinesPerPage,
+                                            SelectedLine = hit.Line
+                                        })).WithKey("hit-" + i)))
+                            : Empty()
+                    ).Padding(6))).Background(Theme.CardBackground).Grid(row: 0, column: 0),
+                    Grid(columns: [GridSize.Star()],
+                        rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
+                        HStack(6,
+                            Button("Code", () =>
+                            {
+                                _netlistRequest?.Cancel();
+                                setState(state with { Mode = "Code" });
+                            }),
+                            Button("Netlist", () => setState(state with { Mode = "Netlist" })),
+                            Button("Diff", () =>
+                            {
+                                _netlistRequest?.Cancel();
+                                setState(state with { Mode = "Diff" });
+                            }),
+                            state.Mode == "Code"
+                                ? HStack(4,
+                                    TextBox(state.Query, value => setState(state with
+                                    {
+                                        Query = value.Length > 128 ? value[..128] : value,
+                                        SearchIndex = -1, Notice = ""
+                                    }), placeholderText: "Find").Ref(searchRef).Width(150)
+                                        .AutomationName("Find RTL literal text; Ctrl+F target"),
+                                    Button("◀", () => Find(true)).IsEnabled(hits.Count > 0)
+                                        .AutomationName("Find previous RTL occurrence"),
+                                    Button("▶", () => Find(false)).IsEnabled(hits.Count > 0)
+                                        .AutomationName("Find next RTL occurrence"),
+                                    TextBox(state.GoTo, value => setState(state with
+                                    {
+                                        GoTo = value.Length > 8 ? value[..8] : value
+                                    }), placeholderText: "Line").Width(55),
+                                    Button("Go", () =>
+                                    {
+                                        if (code is not null && code.TryLine(state.GoTo, out int line))
+                                            Jump(line);
+                                        else setState(state with
+                                            { Notice = "Line outside decoded capture." });
+                                    }),
+                                    Button("Copy page", CopyVisible)
+                                        .IsEnabled(code is not null))
+                                : Empty(),
+                            state.Mode == "Netlist"
+                                ? Button(netlistBusy ? "Inspecting…" : "Inspect netlist",
+                                    () => { _ = InspectNetlistAsync(); })
+                                    .IsEnabled(chosenNetlist?.IsAvailable == true &&
+                                        !netlistBusy && !Props.Stale)
+                                    .AutomationName("Inspect already accepted Yosys JSON; never execute Yosys")
+                                : Empty()
+                        ).Padding(4).Grid(row: 0, column: 0),
+                        state.Mode == "Code" ? CodeSurface().Grid(row: 1, column: 0) :
+                            state.Mode == "Netlist" ? NetlistSurface().Grid(row: 1, column: 0) :
+                            DiffSurface().Grid(row: 1, column: 0),
+                        HStack(8,
+                            state.Mode == "Code"
+                                ? HStack(8,
+                                    Button("Previous page", () => setState(state with
+                                        { Page = page - 1 })).IsEnabled(page > 0 && code is not null),
+                                    TextBlock(code is null ? "No decoded text" :
+                                        "Lines " + (page * RtlTextProjection.LinesPerPage + 1) +
+                                        "–" + Math.Min((page + 1) *
+                                            RtlTextProjection.LinesPerPage, code.Lines.Count) +
+                                        " / " + code.Lines.Count +
+                                        (code.Partial ? " · PARTIAL" : "")),
+                                    Button("Next page", () => setState(state with
+                                        { Page = page + 1 })).IsEnabled(code is not null &&
+                                            page + 1 < code.Pages))
+                                : state.Mode == "Diff"
+                                    ? HStack(8,
+                                        Button("◀ Diff", () => setState(state with
+                                            { DiffPage = diffPage - 1 })).IsEnabled(diffPage > 0),
+                                        TextBlock(diff is null ? "No exact pair" :
+                                            "Textual rows " + (diffPage + 1) + "/" + diff.Pages +
+                                            (diff.Partial ? " · PARTIAL" : "") +
+                                            " · no equivalence claim"),
+                                        Button("Diff ▶", () => setState(state with
+                                            { DiffPage = diffPage + 1 }))
+                                            .IsEnabled(diff is not null && diffPage + 1 < diff.Pages))
+                                    : TextBlock(netlistError ??
+                                        (schematic is null ? "NotRun / Blocked · no tool execution" :
+                                            "Inspected topology · StructuralOnly · equivalence NotRun")),
+                            TextBlock(UiSafetyPolicy.Preview(state.Notice, 100))
+                                .Opacity(0.7).FontSize(11)
+                        ).Padding(4).Grid(row: 2, column: 0)
+                    ).Grid(row: 0, column: 1),
+                    state.InspectorOpen
+                        ? Border(ScrollView(VStack(8,
+                            TextBlock("EXACT IDENTITY").Bold().FontSize(11),
                             WorkspaceChrome.Line("Artifact", selected?.Identity.ArtifactId),
-                            TextBlock("SHA-256 (inspected bytes)").Bold(),
-                            TextBlock(inspectSha).FontFamily("Cascadia Mono").FontSize(11)
-                                .IsTextSelectionEnabled(),
-                            WorkspaceChrome.Line("Bytes", selected?.Size.ToString()),
                             WorkspaceChrome.Line("Revision", selected?.Identity.Revision.ToString()),
-                            WorkspaceChrome.Line("View", state.Mode),
-                            WorkspaceChrome.Line("Line", state.SelectedLine == 0 ?
-                                "No selection" : state.SelectedLine.ToString()),
-                            TextBlock("Provenance & mapping").Bold(),
-                            TextBlock("Manifest and bytes inspected; SHA is integrity, not equivalence."),
-                            TextBlock(Props.Session.RtlMappingCandidates is null ?
-                                "RTL→HWIR/source: Unmapped · no accepted exact relation." :
-                                "RTL mapping proposals exist but are UNQUALIFIED; cross-probe blocked."),
-                            TextBlock("Module / port / signal index: unavailable. No admitted RTL structure is attached to this session."),
-                            TextBlock("Diagnostics").Bold(),
-                            TextBlock("No published RTL line/column diagnostic contract; project-wide messages have no clickable coordinates."),
-                            ForEach(Props.Session.Diagnostics.Take(8), (message, index) =>
-                                TextBlock(UiSafetyPolicy.Preview(message, 140)).FontSize(11)
-                                    .WithKey("diagnostic-" + index)),
-                            TextBlock("Verible: Blocked here. UIv2 has no approved host/consent session; Slang/Yosys source execution is blocked.")
+                            WorkspaceChrome.Line("Bytes", selected?.Size.ToString()),
+                            TextBlock("Inspected SHA-256").Bold(),
+                            TextBlock(selected?.Identity.Sha256 ?? "Unavailable")
+                                .FontFamily("Cascadia Mono").FontSize(10)
+                                .IsTextSelectionEnabled(),
+                            WorkspaceChrome.Line("Mode", state.Mode),
+                            TextBlock("Mapping: " + (session.RtlMappingCandidates is null ?
+                                "Unmapped — no accepted exact relation" :
+                                "Candidate only — cross-probe disabled")),
+                            TextBlock("Text markers cannot identify ports, signals or source mapping."),
+                            TextBlock("Verible/Slang/Yosys launch Blocked: UIv2 has no one-use host consent.")
+                                .FontSize(11)
                         ).Padding(8))).Background(Theme.CardBackground).Grid(row: 0, column: 2)
-                    )).Grid(row: 1, column: 0),
-            TextBlock("Read-only decoded candidate · no RTL acceptance, synthesis, tool launch or independent verification.")
-                .Opacity(0.65).FontSize(11).Padding(5).Grid(row: 2, column: 0)
-        );
+                        : Empty().Grid(row: 0, column: 2)
+                ).Grid(row: 1, column: 0),
+            session is null ? Empty().Grid(row: 2, column: 0) :
+                VStack(4,
+                    HStack(8,
+                        Button(state.ProblemsOpen ? "Hide Problems" : "Problems · " +
+                            session.Diagnostics.Count,
+                            () => setState(state with { ProblemsOpen = !state.ProblemsOpen }))
+                            .AutomationName("Toggle producer-reported unpositioned diagnostics"),
+                        TextBlock("No digest-bound RTL coordinates · navigation disabled")
+                            .FontSize(11).Opacity(0.7)
+                    ),
+                    state.ProblemsOpen
+                        ? VStack(4,
+                            session.Diagnostics.Count == 0
+                                ? TextBlock("No producer messages in this accepted session. This is not a compiler PASS.")
+                                    .FontSize(11)
+                                : Empty(),
+                            ForEach(session.Diagnostics.Skip(state.ProblemsPage * 10).Take(10)
+                                .Select((message, i) => (message, i)), entry =>
+                                TextBlock(UiSafetyPolicy.Preview(entry.message, 280))
+                                    .FontSize(12).IsTextSelectionEnabled()
+                                    .WithKey("problem-" + (state.ProblemsPage * 10 + entry.i))),
+                            HStack(8,
+                                Button("◀ Problems", () => setState(state with
+                                    { ProblemsPage = state.ProblemsPage - 1 }))
+                                    .IsEnabled(state.ProblemsPage > 0),
+                                TextBlock("Page " + (state.ProblemsPage + 1)),
+                                Button("Problems ▶", () => setState(state with
+                                    { ProblemsPage = state.ProblemsPage + 1 }))
+                                    .IsEnabled((state.ProblemsPage + 1) * 10 <
+                                        session.Diagnostics.Count))
+                        ) : Empty()
+                ).Padding(4).Grid(row: 2, column: 0),
+            TextBlock("Read-only immutable publication · displayed text is bounded · no synthesis, no verification proof.")
+                .FontSize(10).Opacity(0.65).Padding(4).Grid(row: 3, column: 0)
+        ).OnPreviewKeyDown(OnKey);
     }
+
+    private static string Bits(IReadOnlyList<SchematicBit> bits) =>
+        string.Join(",", bits.Take(12).Select(b =>
+            b.NumericId?.ToString() ?? b.Constant ?? "?")) +
+        (bits.Count > 12 ? " …(" + bits.Count + " bits)" : "");
 }

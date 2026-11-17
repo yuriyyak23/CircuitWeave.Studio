@@ -83,6 +83,8 @@ public static class RtlWorkspaceProjection
 /// <summary>Bounded line-level display, not an HDL parser or original-byte exporter.</summary>
 public sealed record RtlDisplayLine(int Number, string Text, bool Partial);
 public sealed record RtlTextHit(int Line, int Column, string Text);
+public sealed record RtlTextMarker(int Line, string Preview);
+
 
 public sealed class RtlTextProjection
 {
@@ -163,6 +165,27 @@ public sealed class RtlTextProjection
             }
         }
         return results;
+    }
+
+    /// <summary>
+    /// An intentionally naive TEXT marker list, not an SV declaration model.
+    /// It cannot authorize symbols, HDL instances, Go to Definition, or HWIR links.
+    /// </summary>
+    public IReadOnlyList<RtlTextMarker> TextMarkers()
+    {
+        var marks = new List<RtlTextMarker>(64);
+        foreach (var line in _lines)
+        {
+            string t = line.Text.TrimStart();
+            if (t.StartsWith("module ", StringComparison.Ordinal) ||
+                t.StartsWith("interface ", StringComparison.Ordinal) ||
+                t.StartsWith("package ", StringComparison.Ordinal))
+            {
+                marks.Add(new(line.Number, t.Length <= 96 ? t : t[..96]));
+                if (marks.Count == 64) break;
+            }
+        }
+        return marks;
     }
 
     public string CopyDisplayedPage(int page) =>
