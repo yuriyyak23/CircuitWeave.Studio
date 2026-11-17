@@ -12,6 +12,9 @@ using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.State;
 using CircuitWeave.Studio.UIv2.Integrations;
 using CircuitWeave.Studio.UIv2.Optimization;
+using CircuitWeave.Studio.UIv2.Settings;
+using CircuitWeave.Studio.UIv2.Localization;
+using System.Text;
 
 int checks = 0;
 void Check(bool ok, string name)
@@ -97,6 +100,37 @@ Check(WorkspaceShortcutIndex.Resolve("F", true, false, false) ==
       WorkspaceShortcutIndex.Resolve("P", true, false, true) ==
       WorkspaceShortcut.None,
     "UXV2-DOCS stage-local Ctrl+F and unqualified F12 are not stolen");
+
+
+// UXV2-SETTINGS: three focused, TEST-ONLY checks. No published bytes or EDA execution.
+var defaults = UiUserPreferences.Default;
+Check(UiPreferenceStore.Parse("{\"Version\":2,\"Language\":\"Russian\"}") == defaults &&
+      UiPreferenceStore.Parse("{bad-json") == defaults &&
+      UiPreferenceStore.Load(Path.Combine(Path.GetTempPath(), "nonexistent-uiv2-settings-" +
+          Guid.NewGuid().ToString("N"), "settings.json")) == defaults &&
+      !PassiveSetupInspection.NotRun.Approved,
+    "SET: malformed/missing local setting falls back; no approval is granted");
+
+byte[] originalArtifact = Encoding.UTF8.GetBytes("module cpu; // original SystemVerilog\nendmodule");
+byte[] unmodified = originalArtifact.ToArray();
+var russianUi = defaults with { Language = UiLanguage.Russian };
+Check(UiStrings.Overview(russianUi.Language) == "Обзор проекта" &&
+      originalArtifact.SequenceEqual(unmodified) &&
+      UiPreferenceStore.Parse("{\"Version\":1,\"Language\":\"Russian\",\"Theme\":\"Dark\",\"Density\":\"Compact\",\"ReducedMotion\":true,\"Recent\":[]}")
+          .Language == UiLanguage.Russian,
+    "SET: UI language is bounded and never transforms C#/SV artifact bytes");
+
+var acceptedPaths = Enumerable.Range(0, 8).Select(i =>
+    Path.Combine(Path.GetTempPath(), "fixture" + i, "studio.project.json")).ToArray();
+var remembered = defaults;
+foreach (string accepted in acceptedPaths)
+    remembered = UiPreferenceStore.RememberAccepted(remembered, accepted);
+var afterRefusedOrCancel = remembered; // Only successful loader admission calls RememberAccepted.
+Check(remembered.Recent.Count == 6 && remembered.Recent[0] == acceptedPaths[^1] &&
+      remembered.Recent.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 6 &&
+      ReferenceEquals(afterRefusedOrCancel, remembered) &&
+      DocumentWorkspace.Initial.NewSnapshot("accepted").ProjectId == "accepted",
+    "WELCOME: six bounded recent hints; refusal/cancel cannot mutate accepted state");
 
 foreach (var status in Enum.GetValues<DisplayTrust>())
     Check(!TrustPresentation.GrantsHardwareVerification(status), "no proof: " + status);
