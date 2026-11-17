@@ -279,6 +279,25 @@ internal static class WaveformSmoke
             catch (OperationCanceledException) { searchStopped = true; }
             check(searchStopped, "S06 stale signal search cancellation prevents a new page");
 
+            // Synthetic catalog at the documented 100k bound; browser must
+            // return a six-row page without constructing 100k native controls.
+            StudioSignalDescription[] largeSignals = Enumerable.Range(0, 100_000)
+                .Select(i => new StudioSignalDescription(
+                    "top.worker.s" + i, "code" + i, 1, "wire")).ToArray();
+            var largeCatalog = new StudioSignalCatalog("test-only/v1",
+                "worker-only.vcd", largeSignals);
+            WaveformSignalSearchPage broad = WaveformSignalSearch.Find(
+                largeCatalog, "top.worker", "", 0);
+            WaveformSignalSearchPage sparse = WaveformSignalSearch.Find(
+                largeCatalog, "top.worker", "code:code99999", 0);
+            check(broad.Signals.Count == WaveformSignalSearch.PageSize && broad.HasNext &&
+                sparse.Signals.Count == 1 &&
+                sparse.Signals[0].HierarchicalName == "top.worker.s99999",
+                "S06 100k-worker bounded search and sparse exact-code lookup");
+            check(Reject(() => WaveformSignalSearch.Find(
+                largeCatalog with { Signals = [.. largeSignals, largeSignals[0]] },
+                "", "", 0)), "S06 >100k signal catalog explicitly refused");
+
             bool rejectedDuplicate = false;
             try
             {
