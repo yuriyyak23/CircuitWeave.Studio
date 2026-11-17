@@ -1,23 +1,8 @@
 # Приоритеты реализации и границы последовательных PR
 
-Этот документ — roadmap предложений, не фиксация выполненных задач.
+Этот документ задаёт целевой roadmap; **фактический срез объединённых исходников и незакрытых gate** см. в [PHASE_PROGRESS](PHASE_PROGRESS.md) (17.11.2026, PR #20 merged). UXV2-DOCS MRU/keyboard/quick navigation — source-in-PR, не Windows-QA-accepted. Ни одна стадия не считается исполненной по наличию viewer.
 Разделять независимые UI, producer и security integration PR. Никакого big-bang
 переноса старого Studio и не переписывать StudioWorkbench целиком.
-
-## Состояние внедрения P0 на 17.11.2026
-
-**UXV2-BASE:** PR #20 слит: компактная четырёхосевая capability matrix,
-явный первый запуск и строгая идентичность HWIR SHA/size. Recent, реальная
-демонстрационная публикация и адаптивные панели остаются открытыми.
-
-**UXV2-DOCS II:** в отдельном PR предложены bounded MRU/Back/Forward
-stage/utility вкладок, native Ctrl+O/W/Tab/Shift+Tab, Alt+Left/Right,
-stage key projectId/revision и защита старых callbacks. Исходники и
-тестовые сценарии описаны в [журнале фазы](../implementation/UXV2_DOCS_PHASE_II.md).
-**Сборка, smoke и native UIA/Narrator/DPI ещё не подтверждены.**
-SHA-bound artifact tabs, split/docking, focus restore, Command Palette/Find/F12
-остаются отдельными следующими инкрементами. Эта строка не означает
-готовность hardware execution или proof.
 
 ## P0 — общий shell и первый сценарий
 
@@ -31,6 +16,13 @@ NoProject и MissingToolStates должны быть удобны и не скр
 focus/MRU/close/split, exact selection, stale rollback; keyboard and Narrator QA.
 Blocking quality gates: 1366×768/1440×900, DPI, incorrect SHA, refused project,
 revisions. Ни одна вкладка не начинает EDA.
+
+**PR #28 после разрешения пересечений с master:** сохранены существующие
+MRU, Command Palette и WinUI root. Предложены ограниченная Back/Forward
+история, stage key project/revision, недопуск stale callbacks и native
+Alt+Left/Right. Это **исходный срез, не Windows QA PASS**.
+Подробная [ведомость фазы](../implementation/UXV2_DOCS_PHASE_II.md).
+Artifact SHA-bound tabs, split и восстановление фокуса остаются задачами.
 
 ## P0/P1 — content-first Stage 1, 3, 5, 6
 

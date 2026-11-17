@@ -78,11 +78,15 @@ internal sealed class BindingsLockComparePanel : Component<BindingsCompareProps>
         void Clear()
         {
             ++_request;
+            // Cancellation invalidates the old completion immediately. Its async owner
+            // retains and disposes the CTS; the next Compare is not stuck in busy=true.
             _operation?.Cancel();
+            _operation = null;
+            setBusy(false);
             setComparison(null);
             setSelectedId(null);
             setPage(0);
-            setMessage("Selection changed · compare NotRun until explicitly requested.");
+            setMessage("Selection changed · previous comparison canceled · NotRun.");
         }
 
         async Task CompareAsync()

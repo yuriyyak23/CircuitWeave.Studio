@@ -1,5 +1,6 @@
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Bindings;
+using CircuitWeave.Studio.UIv2.Commands;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Panels;
@@ -23,6 +24,7 @@ internal sealed class StudioRoot : Component
     private readonly ReadOnlyProjectGateway _gateway = new();
     private readonly AcceptedBindingsReader _bindingReader = new();
     private readonly ProjectLoadGate _loadGate = new();
+    private readonly ProjectLoadGate _bindingChoiceGate = new();
     private StudioWorkspaceSession? _acceptedSelectionSession;
     private long _acceptedSelectionRevision;
     private bool _suspendSelection;
@@ -42,20 +44,36 @@ internal sealed class StudioRoot : Component
         (bool showInspector, Action<bool>? setInspector) = UseState(false);
         (bool showOutput, Action<bool>? setOutput) = UseState(false);
         (bool busy, Action<bool>? setBusy) = UseState(false);
+        (bool bindingChoiceBusy, Action<bool>? setBindingChoiceBusy) = UseState(false);
         (bool stale, Action<bool>? setStale) = UseState(false);
         (string? message, Action<string>? setMessage) = UseState(StartupOptions.Error ?? "Choose a publication to begin.");
         (string? path, Action<string?>? setPath) = UseState<string?>(null);
+        (ShellPaletteMode palette, Action<ShellPaletteMode>? setPalette) =
+            UseState(ShellPaletteMode.Closed);
+        (string paletteQuery, Action<string>? setPaletteQuery) = UseState("");
 
-        // All document event handlers are scoped to the session and accepted
-        // revision captured by this render. Old TabView/key callbacks cannot
-        // overwrite navigation after a successful publication switch.
+        void ClosePalette()
+        {
+            setPalette(ShellPaletteMode.Closed);
+            setPaletteQuery("");
+        }
+        void ShowPalette(ShellPaletteMode mode)
+        {
+            setPaletteQuery("");
+            setPalette(mode);
+        }
+        // A TabView/menu callback from the old accepted revision may run after
+        // a new publication was admitted. Guard every document mutation.
         bool DocumentsCurrent() =>
             ReferenceEquals(workspace, _acceptedSelectionSession) &&
-            docs.Revision == _acceptedSelectionRevision;
+            docs.Revision == _acceptedSelectionRevision &&
+            (workspace is null || docs.ProjectId == workspace.Project.ProjectId);
 
         void Open(WorkbenchView view)
         {
-            if (DocumentsCurrent()) setDocs(docs.Open(view));
+            if (!DocumentsCurrent()) return;
+            setDocs(docs.Open(view));
+            ClosePalette();
         }
         void ActivateDocument(WorkbenchView view)
         {
@@ -65,11 +83,11 @@ internal sealed class StudioRoot : Component
         {
             if (DocumentsCurrent()) setDocs(docs.Close(view));
         }
-        void NextDocument(bool reverse)
+        void NextRecent(bool backwards)
         {
-            if (DocumentsCurrent()) setDocs(docs.Cycle(reverse));
+            if (DocumentsCurrent()) setDocs(docs.CycleRecent(backwards));
         }
-        void PreviousDocument()
+        void ReturnRecent()
         {
             if (DocumentsCurrent()) setDocs(docs.PreviousDocument());
         }
@@ -80,43 +98,6 @@ internal sealed class StudioRoot : Component
         void GoForward()
         {
             if (DocumentsCurrent()) setDocs(docs.Forward());
-        }
-
-        void HandleDocumentKeyboard(object _, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs args)
-        {
-            if (args.Handled || !DocumentsCurrent()) return;
-            static bool Down(Windows.System.VirtualKey key) =>
-                (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key) &
-                    Windows.UI.Core.CoreVirtualKeyStates.Down) ==
-                    Windows.UI.Core.CoreVirtualKeyStates.Down;
-            DocumentShortcut chord = DocumentShortcutResolver.Resolve(args.Key.ToString(),
-                Down(Windows.System.VirtualKey.Control), Down(Windows.System.VirtualKey.Shift),
-                Down(Windows.System.VirtualKey.Menu));
-            switch (chord)
-            {
-                case DocumentShortcut.OpenPublication:
-                    if (!busy) _ = BrowseAsync();
-                    else return;
-                    break;
-                case DocumentShortcut.CloseActive:
-                    CloseDocument(docs.Active);
-                    break;
-                case DocumentShortcut.NextTab:
-                    NextDocument(false);
-                    break;
-                case DocumentShortcut.PreviousTab:
-                    NextDocument(true);
-                    break;
-                case DocumentShortcut.Back:
-                    GoBack();
-                    break;
-                case DocumentShortcut.Forward:
-                    GoForward();
-                    break;
-                default:
-                    return; // No F12, fake find, palette or EDA shortcut.
-            }
-            args.Handled = true;
         }
         void SelectNode(string id)
         {
@@ -130,7 +111,10 @@ internal sealed class StudioRoot : Component
 
         void SelectBinding(BindingRowSelection selection)
         {
-            if (!stale && selection.Resolve(bindings, docs.Revision) is not null &&
+            if (!_suspendSelection && !stale && !bindingChoiceBusy &&
+                ReferenceEquals(workspace, _acceptedSelectionSession) &&
+                docs.Revision == _acceptedSelectionRevision &&
+                selection.Resolve(bindings, docs.Revision) is not null &&
                 workspace is not null && workspace.Project.ProjectId == selection.Document.ProjectId)
             {
                 setSelectedBinding(selection);
@@ -156,8 +140,74 @@ internal sealed class StudioRoot : Component
             setInspector(true);
         }
 
+        void CancelBindingArtifacts()
+        {
+            if (!bindingChoiceBusy || workspace is null) return;
+            _bindingChoiceGate.Cancel();
+            setBindingChoiceBusy(false);
+            setSelectedBinding(null);
+            setBindings(BindingMatrixSnapshot.Empty(workspace.Project.ProjectId,
+                BindingMatrixAvailability.Blocked,
+                "S02_CHOICE_CANCELED: explicit artifact read canceled; no matrix admitted."));
+            setMessage("S02 explicit artifact inspection canceled · no binding qualification.");
+        }
+
+        async Task SelectBindingArtifactsAsync(
+            StudioWorkspaceSession expectedSession, long expectedRevision,
+            string manifestId, string? lockId)
+        {
+            if (stale || busy || _suspendSelection || bindingChoiceBusy ||
+                !ReferenceEquals(workspace, expectedSession) ||
+                !ReferenceEquals(_acceptedSelectionSession, expectedSession) ||
+                docs.Revision != expectedRevision ||
+                _acceptedSelectionRevision != expectedRevision)
+                return;
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _bindingChoiceGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setBindingChoiceBusy(true);
+            setSelectedBinding(null);
+            setBindings(null);
+            setMessage("S02: inspecting explicitly selected accepted artifact bytes…");
+            try
+            {
+                BindingMatrixSnapshot projection = await _bindingReader.ReadSelectedAsync(
+                    expectedSession, manifestId, lockId, ticket.Token);
+                if (!_bindingChoiceGate.IsCurrent(ticket.Epoch, ticket.Token) ||
+                    !ReferenceEquals(workspace, expectedSession) ||
+                    !ReferenceEquals(_acceptedSelectionSession, expectedSession) ||
+                    docs.Revision != expectedRevision ||
+                    _acceptedSelectionRevision != expectedRevision || stale ||
+                    _suspendSelection)
+                    return;
+                setBindings(projection);
+                setMessage("S02 explicit artifact selection · " + projection.Availability +
+                    " · independent qualification NOT RUN");
+            }
+            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                if (_bindingChoiceGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                    ReferenceEquals(workspace, expectedSession) &&
+                    docs.Revision == expectedRevision)
+                {
+                    setBindings(BindingMatrixSnapshot.Empty(expectedSession.Project.ProjectId,
+                        BindingMatrixAvailability.Blocked,
+                        "S02_CHOICE_REFUSED: " + ex.GetType().Name));
+                    setMessage("S02 explicit artifact selection refused: " + ex.GetType().Name);
+                }
+            }
+            finally
+            {
+                if (_bindingChoiceGate.IsCurrent(ticket.Epoch, ticket.Token))
+                    setBindingChoiceBusy(false);
+            }
+        }
+
         async Task OpenAsync(string candidate)
         {
+            _bindingChoiceGate.Cancel();
+            setBindingChoiceBusy(false);
             (int epoch, CancellationToken token) ticket;
             try { ticket = _loadGate.Begin(); }
             catch (ObjectDisposedException) { return; }
@@ -193,6 +243,7 @@ internal sealed class StudioRoot : Component
                 setBindings(projection);
                 setPath(accepted.ProjectPath);
                 setDocs(nextDocuments);
+                ClosePalette();
                 setSelectedNode(null);
                 setSelectedSource(null);
                 setSelectedBinding(null);
@@ -235,6 +286,8 @@ internal sealed class StudioRoot : Component
         void Cancel()
         {
             _loadGate.Cancel();
+            _bindingChoiceGate.Cancel();
+            setBindingChoiceBusy(false);
             _suspendSelection = stale;
             setBusy(false);
             setMessage("Load cancelled · previous accepted snapshot retained.");
@@ -247,24 +300,70 @@ internal sealed class StudioRoot : Component
 
         void CloseActive() => CloseDocument(docs.Active);
 
+        void ExecuteUiCommand(StudioCommandId cmd)
+        {
+            ClosePalette();
+            switch (cmd)
+            {
+                case StudioCommandId.OpenPublication: _ = BrowseAsync(); break;
+                case StudioCommandId.RefreshPublication: Refresh(); break;
+                case StudioCommandId.CancelLoad: Cancel(); break;
+                case StudioCommandId.OpenOverview: Open(WorkbenchView.Overview); break;
+                case StudioCommandId.ToggleExplorer: setExplorer(!showExplorer); break;
+                case StudioCommandId.ToggleInspector: setInspector(!showInspector); break;
+                case StudioCommandId.ToggleOutput: setOutput(!showOutput); break;
+                case StudioCommandId.CloseDocument: CloseActive(); break;
+                case StudioCommandId.OpenToolCenter: Open(WorkbenchView.Tools); break;
+                case StudioCommandId.InspectDiagnostics: Open(WorkbenchView.Diagnostics); break;
+                // Deliberately no default native tool dispatch or arbitrary command execution.
+            }
+        }
+
+        void OnShortcut(WorkspaceShortcut action)
+        {
+            switch (action)
+            {
+                case WorkspaceShortcut.OpenPublication: _ = BrowseAsync(); break;
+                case WorkspaceShortcut.NextRecent: NextRecent(false); break;
+                case WorkspaceShortcut.PreviousRecent: NextRecent(true); break;
+                case WorkspaceShortcut.CloseActive: CloseActive(); break;
+                case WorkspaceShortcut.QuickOpen: ShowPalette(ShellPaletteMode.QuickOpen); break;
+                case WorkspaceShortcut.CommandPalette: ShowPalette(ShellPaletteMode.Commands); break;
+                case WorkspaceShortcut.DismissPalette: ClosePalette(); break;
+                case WorkspaceShortcut.Back: GoBack(); break;
+                case WorkspaceShortcut.Forward: GoForward(); break;
+            }
+        }
+
         UseEffect(() =>
         {
             if (StartupOptions.InitialProject is { } initial)
                 _ = OpenAsync(initial);
-            return () => _loadGate.Dispose();
+            return () =>
+            {
+                _bindingChoiceGate.Dispose();
+                _loadGate.Dispose();
+            };
         }, "startup-only");
 
         Element active = WorkspaceRouter.Render(docs.Active, workspace, Open, () => _ = BrowseAsync(),
             selectedNode, SelectNode, stale, docs.Revision, ShowSourceDetails,
             bindings, selectedBinding, SelectBinding, pinnedSource, pinSource,
-            sourceEditor, SaveSourceEditor);
+            sourceEditor, SaveSourceEditor,
+            (manifestId, lockId) =>
+            {
+                if (workspace is not null)
+                    _ = SelectBindingArtifactsAsync(workspace, docs.Revision, manifestId, lockId);
+            }, bindingChoiceBusy, CancelBindingArtifacts);
 
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
             () => _ = BrowseAsync(), Refresh, Cancel, Open,
             () => setExplorer(!showExplorer), () => setInspector(!showInspector),
-            () => setOutput(!showOutput), CloseActive, () => NextDocument(false),
-            () => NextDocument(true), PreviousDocument, GoBack, GoForward,
-            workspace is not null, busy));
+            () => setOutput(!showOutput), CloseActive, workspace is not null, busy,
+            () => ShowPalette(ShellPaletteMode.QuickOpen),
+            () => ShowPalette(ShellPaletteMode.Commands),
+            () => NextRecent(false), () => NextRecent(true),
+            ReturnRecent, GoBack, GoForward));
 
         Element toolbar = Component<MainToolbar, MainToolbarProps>(new(
             () => _ = BrowseAsync(), Refresh, Open, workspace is not null,
@@ -279,6 +378,13 @@ internal sealed class StudioRoot : Component
         Element inspector = Component<ObjectInspectorPanel, ObjectInspectorProps>(new(
             workspace, selectedNode, selectedSource, docs.Revision, docs.Active,
             bindings, selectedBinding, stale));
+        Element paletteContent = palette == ShellPaletteMode.Closed
+            ? Empty()
+            : Component<ShellPalettePanel, ShellPaletteProps>(new(
+                palette, paletteQuery, value => setPaletteQuery(value),
+                Open, ExecuteUiCommand, ClosePalette, workspace is not null, busy))
+                .WithKey("palette:" + palette + ":" + docs.Revision);
+
         Element output = Component<OutputPanel, OutputProps>(new(workspace, message));
         Element status = Component<StatusBar, StatusBarProps>(new(
             workspace?.Project.Title ?? "No project", docs.Revision,
@@ -287,7 +393,8 @@ internal sealed class StudioRoot : Component
 
         return Component<WorkspaceLayout, WorkspaceLayoutProps>(new(
             menu, toolbar, explorer, documents, inspector, output, status,
-            showExplorer, showInspector, showOutput, HandleDocumentKeyboard));
+            showExplorer, showInspector, showOutput,
+            paletteContent, palette != ShellPaletteMode.Closed, OnShortcut));
     }
 }
 

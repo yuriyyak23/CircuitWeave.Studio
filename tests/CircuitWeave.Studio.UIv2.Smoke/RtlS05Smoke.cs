@@ -103,6 +103,135 @@ internal static class RtlS05Smoke
         Check(RtlTextProjection.Create(null).Lines.Count == 0, "NoText");
 
 
+        // S05 functional phase IV: indexed FULL accepted preview, test-only strings.
+        // This is NOT an SV parser, RTL proof or authority to open original paths.
+        var indexed = RtlIndexedTextProjection.Build(items[0]);
+        Check(indexed.LineCount == 4 && indexed.Pages == 1 && !indexed.Partial &&
+              indexed.Page(0).Lines[1].Number == 2,
+              "full indexed accepted preview preserves CRLF/LF line coordinates");
+        Check(indexed.Search("logic").Hits.Count == 1 &&
+              indexed.Search("logic").Hits[0].Line == 2 &&
+              indexed.TryLine("3", out int indexedLine) && indexedLine == 3,
+              "full literal indexed search and exact goto line");
+        Check(!indexed.TryLine("-2", out _) && !indexed.TryLine(" 2", out _) &&
+              !indexed.TryLine("99999999", out _),
+              "invalid indexed line coordinates are refused");
+        Check(indexed.Page(0).VisibleText.Contains("module demo", StringComparison.Ordinal),
+              "copy/visible window contains only decoded admitted preview text");
+
+        var farText = "module first;\n" +
+            string.Concat(Enumerable.Repeat("  wire signal;\n", 8000)) +
+            "module last;\n";
+        var farDocument = items[0] with { Text = farText };
+        var far = RtlIndexedTextProjection.Build(farDocument);
+        Check(far.CapturedCharacters > RtlTextProjection.MaxCharacters &&
+              far.LineCount == 8003 && far.Pages > 200 &&
+              far.Search("module last").Hits.Single().Line == 8002,
+              "navigate indexed text beyond 65536-character prefix");
+        Check(far.Markers.Count == 2 && far.Markers[1].Line == 8002,
+              "bounded lexical markers cover the entire accepted preview");
+        int farPage = (8002 - 1) / RtlIndexedTextProjection.LinesPerPage;
+        Check(far.Page(farPage, 8002).VisibleText.Contains("module last", StringComparison.Ordinal) &&
+              far.Page(farPage).Lines[0].Number ==
+                  farPage * RtlIndexedTextProjection.LinesPerPage + 1,
+              "far line paged deterministically without materializing full text");
+        var sameNamedDifferentIdentity = farDocument with {
+            Identity = farDocument.Identity with { Sha256 = DigestB }
+        };
+        var bound = new RtlIndexedTextCapture(session, 2, farDocument.Identity, far);
+        Check(bound.IsCurrent(session, 2, farDocument.Identity, false),
+              "full preview index bound to exact accepted session/revision/digest");
+        Check(!bound.IsCurrent(session, 3, farDocument.Identity, false) &&
+              !bound.IsCurrent(session, 2, sameNamedDifferentIdentity.Identity, false) &&
+              !bound.IsCurrent(session, 2, farDocument.Identity, true) &&
+              !bound.IsCurrent(Fixture(), 2, farDocument.Identity, false),
+              "stale, wrong SHA, other session and revision invalidate indexed selection");
+
+        var longText = new string('x', 1000) + "FAR_TOKEN\nendmodule\n";
+        var longLineIndex = RtlIndexedTextProjection.Build(farDocument with { Text = longText });
+        RtlIndexedSearchResult longHits = longLineIndex.Search("FAR_TOKEN");
+        Check(longHits.Hits.Single().Line == 1 &&
+              longHits.Hits.Single().Column == 1001,
+              "full literal search covers columns beyond displayed 512-character window");
+        var focus = longLineIndex.Page(0, 1, 1001);
+        Check(focus.SelectedWindowStartColumn > 1 &&
+              focus.VisibleText.Contains("FAR_TOKEN", StringComparison.Ordinal) &&
+              focus.Lines[0].Partial && focus.Lines[0].Text.Length <=
+                  RtlIndexedTextProjection.MaxDisplayLineCharacters,
+              "long line search scrolls bounded horizontal context to exact match");
+        Check(!longLineIndex.Page(0).VisibleText.Contains("FAR_TOKEN", StringComparison.Ordinal),
+              "text outside a 512-character visible window never copied as displayed");
+
+        var emojiIndex = RtlIndexedTextProjection.Build(farDocument with {
+            Text = new string('x', 511) + "\U0001F600" + "Y\n"
+        });
+        Check(!char.IsHighSurrogate(emojiIndex.Page(0).Lines[0].Text.Last()) &&
+              emojiIndex.Page(0, 1, 512).VisibleText.Contains("\U0001F600",
+                  StringComparison.Ordinal),
+              "UTF-16 surrogate pair not split by display clipping");
+        var cappedSearch = RtlIndexedTextProjection.Build(farDocument with {
+            Text = string.Concat(Enumerable.Repeat("token\n", 150))
+        }).Search("token");
+        Check(cappedSearch.Hits.Count == 80 && cappedSearch.HitLimitReached,
+              "full indexed search caps at 80 hits with explicit limit state");
+        Check(longLineIndex.Search(new string('q', 129)).Hits.Count == 0 &&
+              longLineIndex.Search("FAR\nTOKEN").Hits.Count == 0 &&
+              longLineIndex.Search("FAR\0TOKEN").Hits.Count == 0,
+              "invalid search query cannot cross lines or embed controls");
+
+        var excessiveChars = RtlIndexedTextProjection.Build(farDocument with {
+            Text = new string('a', RtlIndexedTextProjection.MaxCapturedCharacters + 10)
+        });
+        Check(excessiveChars.Partial &&
+              excessiveChars.CapturedCharacters <= RtlIndexedTextProjection.MaxCapturedCharacters &&
+              excessiveChars.Page(0).Lines[0].Partial,
+              "index refuses silent completeness beyond one-million character limit");
+        var excessiveLines = RtlIndexedTextProjection.Build(farDocument with {
+            Text = string.Concat(Enumerable.Repeat("x\n",
+                RtlIndexedTextProjection.MaxIndexedLines + 20))
+        });
+        Check(excessiveLines.LineCount == RtlIndexedTextProjection.MaxIndexedLines &&
+              excessiveLines.Partial, "line count budget is bounded and marked partial");
+        var exactlyBudgetedLines = RtlIndexedTextProjection.Build(farDocument with {
+            Text = string.Concat(Enumerable.Repeat("x\n",
+                RtlIndexedTextProjection.MaxIndexedLines))
+        });
+        Check(exactlyBudgetedLines.LineCount == RtlIndexedTextProjection.MaxIndexedLines &&
+              exactlyBudgetedLines.Partial,
+              "terminal empty line omitted by max-line budget is explicitly PARTIAL");
+        Check(RtlIndexedTextProjection.Build(farDocument with { Text = "a\r\n" })
+              .LineCount == 2, "trailing CRLF retains terminal empty line");
+        try
+        {
+            _ = RtlIndexedTextProjection.Build(farDocument with { Text = "\uFFFD" });
+            Check(false, "replacement text refused by full index");
+        }
+        catch (InvalidDataException) { checks++; }
+        try
+        {
+            _ = RtlIndexedTextProjection.Build(farDocument with {
+                Identity = farDocument.Identity with { Sha256 = "not-a-digest" }
+            });
+            Check(false, "unqualified identity must not be indexed");
+        }
+        catch (InvalidDataException) { checks++; }
+        using (var cancelledIndex = new CancellationTokenSource())
+        {
+            cancelledIndex.Cancel();
+            try
+            {
+                _ = RtlIndexedTextProjection.Build(farDocument, cancelledIndex.Token);
+                Check(false, "pre-cancelled index build refused");
+            }
+            catch (OperationCanceledException) { checks++; }
+            try
+            {
+                _ = far.Search("signal", cancelledIndex.Token);
+                Check(false, "pre-cancelled full search refused");
+            }
+            catch (OperationCanceledException) { checks++; }
+        }
+
         // Text markers are explicitly lexical: never semantic SV symbols.
         var markerModel = RtlTextProjection.Create(
             "module alpha;\n// module fake;\n  module beta;\nendmodule\n");

@@ -1,7 +1,6 @@
 # UIv2 strategy acceptance — cross-stage gates and negative QA
 
-This is the acceptance **plan**. None of the proposed tests is claimed
-passed by adding Markdown files.
+This is the acceptance **plan**, not a completion certificate. See [PHASE_PROGRESS](PHASE_PROGRESS.md) for the current merged code vs pending UXV2-DOCS source, upstream blockers and native-QA gaps. Added smoke assertions are **NotRun** until actually executed; user's successful prior app launch is not a pass for the new branch.
 
 ## General gates for every implementation PR
 
@@ -24,20 +23,16 @@ passed by adding Markdown files.
 - [ ] Screenshot/benchmark on 1366×768 + 1440×900 and large-project fixture;
       preserve existing Studio regressions.
 
-## UXV2-DOCS II — отдельные gates реализации
+## UXV2-DOCS Phase II — дополнительные критерии
 
-- [x] Исходники bounded MRU/Back/Forward, cycle и reset на новом accepted snapshot.
-- [x] UI-only обработчики клавиатуры в WinUI root и доступные Window menu actions.
-- [x] Синтетические негативные тесты для закрытых табов, stale project/revision,
-      bounded histories, unsupported/ambiguous клавиатурных сочетаний.
-- [ ] Исполненный .NET 11 smoke и Windows WinUI build зафиксированы.
-- [ ] Реальные 1366×768/1440×900, DPI 100/125/150/200, UIA/Narrator,
-      High Contrast, focus и отсутствие EDA запусков подтверждены.
-- [ ] Отдельные artifact SHA-bound вкладки, split/docking и focus restore готовы.
+- [x] Исходники PR #28 разрешены без замены существующих MRU/Quick Open/Command Palette.
+- [x] Синтетические негативные проверки Back/Forward, закрытия вкладок,
+      project/revision и запрещённых клавиш добавлены в portable smoke.
+- [ ] Эти проверки выполнены на реальном .NET 11 Windows раннере.
+- [ ] UIA/Narrator, focus, DPI и zero-process instrumentation подтверждены.
+- [ ] Artifact ID/SHA/view-kind tabs и split/workspace focus приняты.
 
-[Точная ведомость статусов](../implementation/UXV2_DOCS_PHASE_II.md).
-Отмеченные пункты [x] — **исходники и тестовые assertions**, не тесты PASS
-и не аппаратная верификация.
+[Журнал и ограничения](../implementation/UXV2_DOCS_PHASE_II.md).
 
 ## Stage-specific acceptance matrix
 

@@ -1,3 +1,4 @@
+using CircuitWeave.Studio.UIv2.Commands;
 using CircuitWeave.Studio.UIv2.Navigation;
 
 internal static class DocumentNavigationSmoke
@@ -33,7 +34,9 @@ internal static class DocumentNavigationSmoke
             WorkbenchView.Rtl, "most recent other tab");
         Check(docs.Cycle().Active == WorkbenchView.Rtl &&
             docs.Cycle(reverse: true).Active == WorkbenchView.Sources,
-            "forward/back native tab order");
+            "explicit visual-order cycle (keyboard Ctrl+Tab remains MRU)");
+        Check(docs.CycleRecent().Active == WorkbenchView.Rtl,
+            "native Ctrl+Tab retains master MRU semantics");
         Check(docs.Activate(WorkbenchView.Overview).Cycle(reverse: true).Active ==
             WorkbenchView.Rtl, "reverse cycle wraps");
         Check(docs.Back().Active == WorkbenchView.Rtl &&
@@ -74,23 +77,28 @@ internal static class DocumentNavigationSmoke
             !docs.KeyFor(WorkbenchView.Overview)!.IsCurrent("other-project", 1),
             "tab identity includes exact project ID and revision");
 
-        Check(DocumentShortcutResolver.Resolve("O", true, false, false) ==
-            DocumentShortcut.OpenPublication, "Ctrl+O");
-        Check(DocumentShortcutResolver.Resolve("W", true, false, false) ==
-            DocumentShortcut.CloseActive, "Ctrl+W");
-        Check(DocumentShortcutResolver.Resolve("Tab", true, false, false) ==
-            DocumentShortcut.NextTab, "Ctrl+Tab");
-        Check(DocumentShortcutResolver.Resolve("Tab", true, true, false) ==
-            DocumentShortcut.PreviousTab, "Ctrl+Shift+Tab");
-        Check(DocumentShortcutResolver.Resolve("Left", false, false, true) ==
-            DocumentShortcut.Back && DocumentShortcutResolver.Resolve("Right", false, false, true) ==
-            DocumentShortcut.Forward, "Alt+Left/Right");
-        Check(DocumentShortcutResolver.Resolve("F12", false, false, false) ==
-            DocumentShortcut.None && DocumentShortcutResolver.Resolve("F", true, false, false) ==
-            DocumentShortcut.None, "unsupported F12 and Find cannot imply mapping");
-        Check(DocumentShortcutResolver.Resolve("Tab", true, false, true) ==
-            DocumentShortcut.None && DocumentShortcutResolver.Resolve("O", true, true, false) ==
-            DocumentShortcut.None, "unsupported modifier combinations ignored");
+        Check(WorkspaceShortcutIndex.Resolve("O", true, false, false) ==
+            WorkspaceShortcut.OpenPublication, "Ctrl+O");
+        Check(WorkspaceShortcutIndex.Resolve("W", true, false, false) ==
+            WorkspaceShortcut.CloseActive, "Ctrl+W");
+        Check(WorkspaceShortcutIndex.Resolve("Tab", true, false, false) ==
+            WorkspaceShortcut.NextRecent, "Ctrl+Tab");
+        Check(WorkspaceShortcutIndex.Resolve("Tab", true, true, false) ==
+            WorkspaceShortcut.PreviousRecent, "Ctrl+Shift+Tab");
+        Check(WorkspaceShortcutIndex.Resolve("Left", false, false, true) ==
+            WorkspaceShortcut.Back && WorkspaceShortcutIndex.Resolve("Right", false, false, true) ==
+            WorkspaceShortcut.Forward, "Alt+Left/Right");
+        Check(WorkspaceShortcutIndex.Resolve("F12", false, false, false) ==
+            WorkspaceShortcut.None && WorkspaceShortcutIndex.Resolve("F", true, false, false) ==
+            WorkspaceShortcut.None, "unsupported F12 and Find cannot imply mapping");
+        Check(WorkspaceShortcutIndex.Resolve("Tab", true, false, true) ==
+            WorkspaceShortcut.None && WorkspaceShortcutIndex.Resolve("O", true, true, false) ==
+            WorkspaceShortcut.None, "unsupported modifier combinations ignored");
+        Check(WorkspaceShortcutIndex.Resolve("P", true, false, false) ==
+            WorkspaceShortcut.QuickOpen &&
+            WorkspaceShortcutIndex.Resolve("P", true, true, false) ==
+            WorkspaceShortcut.CommandPalette,
+            "merged native quick open and command palette retained");
         return count;
     }
 }

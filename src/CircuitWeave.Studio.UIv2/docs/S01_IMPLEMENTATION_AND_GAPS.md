@@ -1,5 +1,14 @@
 # S01 — C# Sources: bounded read-only workspace slice
 
+> **Historical S01 Stage I record.** The scope and "next slices" below
+> describe the first bounded reader, not the current UIv2 implementation after
+> merged S01-II/III. Refer to [S01 Stage II](S01_STAGE_II_EVIDENCE.md),
+> [S01 Stage III](S01_STAGE_III_EVIDENCE.md) and the
+> [S01 Stage IV implementation/QA ledger](S01_STAGE_IV_EVIDENCE.md).
+> The [authoritative phase checkpoint](strategy/01-SOURCES.md) tracks current
+> UI-only completion, blocked producer contracts and outstanding native QA.
+> None of these reports claims qualified hardware verification.
+
 Status: **implementation submitted for review; Windows build and native GUI QA not yet executed**.
 This document describes observable contracts and deliberately does not claim admitted hardware
 lowering, independent verification or qualification.
@@ -54,7 +63,7 @@ Roslyn produced valid HWIR. All labels here represent observations, not an Evide
 - No Roslyn CFG/effect admission or member-specific independent proof contract exists here.
   `ProducerStageStatus` and SHA are observational text only.
 
-## Next slices (not included or claimed)
+## Planned next slices at Stage I (historical; see Stage IV for current status)
 
 1. **S01-B producer/consumer**: upstream versioned, bounded per-member Roslyn admission facts
    (explicit accepted/rejected constructs, attributes/effects, diagnostics, source span and

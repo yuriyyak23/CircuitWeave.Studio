@@ -200,6 +200,7 @@ internal static class BindingMatrixChecks
             ] }).Rows, "", "Provider missing") == 1,
             "S02 missing provider ID is not treated as a real provider");
 
+        BindingArtifactChoiceChecks.Run(check, session);
         BindingLockComparisonChecks.Run(check, matrix, report);
 
     }

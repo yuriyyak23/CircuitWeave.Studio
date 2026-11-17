@@ -17,7 +17,9 @@ internal static class WorkspaceRouter
         BindingMatrixSnapshot? bindings, BindingRowSelection? selectedBinding,
         Action<BindingRowSelection> selectBinding,
         SourceComparisonPin? pinnedSource, Action<SourceComparisonPin?> pinSource,
-        SourceEditorUiState sourceEditor, Action<SourceEditorUiState> saveSourceEditor) => view switch
+        SourceEditorUiState sourceEditor, Action<SourceEditorUiState> saveSourceEditor,
+        Action<string, string?> selectBindingArtifacts, bool bindingChoiceBusy,
+        Action cancelBindingArtifacts) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision)),
@@ -27,7 +29,8 @@ internal static class WorkspaceRouter
             .WithKey("s01:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Bindings => Microsoft.UI.Reactor.Factories.Component<
             BindingsWorkspacePage, BindingsPageProps>(new(
-                session, bindings, stale, revision, selectedBinding, selectBinding, navigate))
+                session, bindings, stale, revision, selectedBinding, selectBinding, navigate,
+                selectBindingArtifacts, bindingChoiceBusy, cancelBindingArtifacts))
             .WithKey("bindings:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Hwir => Microsoft.UI.Reactor.Factories.Component<
             HwirWorkspacePage, HwirPageProps>(new(session, stale, selectedNode, selectNode, revision))

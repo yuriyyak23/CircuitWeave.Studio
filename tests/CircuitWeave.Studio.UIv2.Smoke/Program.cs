@@ -3,6 +3,7 @@ using CircuitWeave.Studio.UIv2.Graph;
 using CircuitWeave.Studio.WinUI.Components;
 using CircuitWeave.Studio.UIv2.Evidence;
 using CircuitWeave.Studio.UIv2.Navigation;
+using CircuitWeave.Studio.UIv2.Commands;
 using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.Contracts;
@@ -21,7 +22,6 @@ void Check(bool ok, string name)
 checks += SourceEditorS01Checks.Run();
 checks += SourceStageThreeChecks.Run();
 checks += OverviewCapabilitiesSmoke.Run();
-checks += DocumentNavigationSmoke.Run();
 Check(StageCatalog.All.Count == 8, "stage count");
 Check(StageCatalog.All.Select(s => s.View).Distinct().Count() == 8, "unique routes");
 Check(StageCatalog.All.Select(s => s.Id).SequenceEqual(Enum.GetValues<StageId>()), "stage order");
@@ -37,6 +37,67 @@ docs = docs.Close(WorkbenchView.Overview);
 Check(docs.Tabs.Contains(WorkbenchView.Overview), "overview permanent");
 var next = docs.NewSnapshot();
 Check(next.Tabs.Count == 1 && next.Revision == docs.Revision + 1, "revision reset");
+
+var recentTabs = DocumentWorkspace.Initial
+    .Open(WorkbenchView.Hwir).Open(WorkbenchView.Rtl).Open(WorkbenchView.Sources);
+Check(recentTabs.Recent.SequenceEqual([
+    WorkbenchView.Sources, WorkbenchView.Rtl, WorkbenchView.Hwir, WorkbenchView.Overview]),
+    "UXV2-DOCS recent view order is deterministic");
+Check(recentTabs.CycleRecent().Active == WorkbenchView.Rtl,
+    "UXV2-DOCS Ctrl+Tab selects previous active document");
+Check(recentTabs.CycleRecent(true).Active == WorkbenchView.Overview,
+    "UXV2-DOCS reverse MRU selects least recently activated open view");
+Check(recentTabs.Activate(WorkbenchView.Rtl).Recent[0] == WorkbenchView.Rtl &&
+      recentTabs.Activate(WorkbenchView.Rtl).Recent.Distinct().Count() == 4,
+    "UXV2-DOCS activate existing tab moves it to MRU front without duplicates");
+var closedActive = recentTabs.Close(WorkbenchView.Sources);
+Check(closedActive.Active == WorkbenchView.Rtl &&
+      !closedActive.Tabs.Contains(WorkbenchView.Sources) &&
+      !closedActive.Recent.Contains(WorkbenchView.Sources),
+    "UXV2-DOCS closing active tab selects last live document");
+Check(recentTabs.Close(WorkbenchView.Overview) == recentTabs,
+    "UXV2-DOCS project overview tab cannot be closed");
+Check(recentTabs.Activate((WorkbenchView)300) == recentTabs &&
+      recentTabs.Open((WorkbenchView)300) == recentTabs,
+    "UXV2-DOCS invalid enum cannot create route");
+var revalidatedTabs = recentTabs.NewSnapshot();
+Check(revalidatedTabs.Tabs.SequenceEqual([WorkbenchView.Overview]) &&
+      revalidatedTabs.Recent.SequenceEqual([WorkbenchView.Overview]) &&
+      revalidatedTabs.Revision == recentTabs.Revision + 1,
+    "UXV2-DOCS new accepted revision drops all previous tab history");
+Check(CommandPaletteIndex.Find("systemverilog").SequenceEqual([WorkbenchView.Rtl]) &&
+      CommandPaletteIndex.Find("unmatched lookup").Count == 0,
+    "UXV2-DOCS quick open contains only known route IDs");
+Check(CommandPaletteIndex.FindCommands("Open").Contains(StudioCommandId.OpenPublication) &&
+      !CommandPaletteIndex.FindCommands("Open").Contains(StudioCommandId.Find),
+    "UXV2-DOCS command palette includes only allowlisted UI actions");
+Check(CommandPaletteIndex.FindCommands(new string('x', 129)).Count == 0 &&
+      CommandPaletteIndex.Find(new string('x', 129)).Count == 0,
+    "UXV2-DOCS bounded query length rejects overly long search");
+Check(WorkspaceShortcutIndex.Resolve("O", true, false, false) ==
+      WorkspaceShortcut.OpenPublication &&
+      WorkspaceShortcutIndex.Resolve("Tab", true, false, false) ==
+      WorkspaceShortcut.NextRecent &&
+      WorkspaceShortcutIndex.Resolve("Tab", true, true, false) ==
+      WorkspaceShortcut.PreviousRecent &&
+      WorkspaceShortcutIndex.Resolve("W", true, false, false) ==
+      WorkspaceShortcut.CloseActive,
+    "UXV2-DOCS native shell key chord mapping");
+Check(WorkspaceShortcutIndex.Resolve("P", true, false, false) ==
+      WorkspaceShortcut.QuickOpen &&
+      WorkspaceShortcutIndex.Resolve("P", true, true, false) ==
+      WorkspaceShortcut.CommandPalette &&
+      WorkspaceShortcutIndex.Resolve("Escape", false, false, false) ==
+      WorkspaceShortcut.DismissPalette,
+    "UXV2-DOCS quick navigation shortcuts and escape");
+Check(WorkspaceShortcutIndex.Resolve("F", true, false, false) ==
+      WorkspaceShortcut.None &&
+      WorkspaceShortcutIndex.Resolve("F12", false, false, false) ==
+      WorkspaceShortcut.None &&
+      WorkspaceShortcutIndex.Resolve("P", true, false, true) ==
+      WorkspaceShortcut.None,
+    "UXV2-DOCS stage-local Ctrl+F and unqualified F12 are not stolen");
+
 foreach (var status in Enum.GetValues<DisplayTrust>())
     Check(!TrustPresentation.GrantsHardwareVerification(status), "no proof: " + status);
 Check(!UiSafetyPolicy.CanExecuteExternalTools && !UiSafetyPolicy.CanCompileSources, "no executor");

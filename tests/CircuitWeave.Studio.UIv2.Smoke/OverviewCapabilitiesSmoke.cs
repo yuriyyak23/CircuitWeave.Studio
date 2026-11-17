@@ -85,6 +85,9 @@ internal static class OverviewCapabilitiesSmoke
         Check(all.Single(x => x.Stage.Id == StageId.Physical).Artifact ==
             OverviewArtifactState.NotAssessed,
             "missing independent physical adapter is not signoff or asserted absence");
+        // This existing smoke entry point remains the sole Program.cs hook;
+        // PR #30 can append its own S03 hook without an adjacent-file conflict.
+        count += DocumentNavigationSmoke.Run();
         return count;
     }
 }

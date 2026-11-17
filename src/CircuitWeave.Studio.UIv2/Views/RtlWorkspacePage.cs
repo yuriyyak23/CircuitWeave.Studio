@@ -19,7 +19,8 @@ namespace CircuitWeave.Studio.UIv2.Views;
 
 internal sealed record RtlUiState(
     RtlDocumentIdentity? Document, string Query = "", string GoTo = "",
-    int Page = 0, int SelectedLine = 0, string Mode = "Code",
+    int Page = 0, int SelectedLine = 0, int SelectedColumn = 1,
+    string Mode = "Code",
     string Notice = "", int SearchIndex = -1,
     RtlDocumentIdentity? CompareDocument = null, int DiffPage = 0,
     string? NetlistId = null, string? ModuleId = null, string? CellId = null,
@@ -35,10 +36,15 @@ internal sealed record RtlUiState(
 internal sealed record RtlBitInspection(
     RtlNetlistLoaded Source, string ModuleId, int BitId, RtlNetBitDetail Detail);
 
+internal sealed record RtlIndexedSearchCapture(
+    RtlIndexedTextCapture Source, string Query, RtlIndexedSearchResult Result);
+
 internal sealed class RtlWorkspacePage : Component<RtlPageProps>
 {
     private CancellationTokenSource? _netlistRequest;
     private CancellationTokenSource? _bitRequest;
+    private CancellationTokenSource? _textIndexRequest;
+    private CancellationTokenSource? _textSearchRequest;
 
     public override Element Render()
     {
@@ -48,6 +54,13 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         (bool netlistBusy, Action<bool>? setNetlistBusy) = UseState(false);
         (RtlBitInspection? bitInspection, Action<RtlBitInspection?>? setBitInspection) =
             UseState<RtlBitInspection?>(null);
+        (RtlIndexedTextCapture? indexed, Action<RtlIndexedTextCapture?>? setIndexed) =
+            UseState<RtlIndexedTextCapture?>(null);
+        (RtlIndexedSearchCapture? searched, Action<RtlIndexedSearchCapture?>? setSearched) =
+            UseState<RtlIndexedSearchCapture?>(null);
+        (bool searchBusy, Action<bool>? setSearchBusy) = UseState(false);
+        (string indexStatus, Action<string>? setIndexStatus) = UseState("NotRun");
+        ElementRef<TextBox> lineRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         StudioWorkspaceSession? session = Props.Session;
         long revision = Props.Revision;
@@ -79,10 +92,85 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         RtlTextProjection? code = UseMemo(
             () => selected?.CanDisplay == true ? RtlTextProjection.Create(selected.Text) : null,
             selected?.Identity, selected?.Text);
-        int page = Math.Clamp(state.Page, 0, (code?.Pages ?? 1) - 1);
-        IReadOnlyList<RtlTextHit> hits = UseMemo(() => code?.Search(state.Query) ?? [],
-            code, state.Query);
-        IReadOnlyList<RtlTextMarker> markers = UseMemo(() => code?.TextMarkers() ?? [], code);
+        // The first, bounded prefix is available immediately. Build the index
+        // over the admitted full preview off-dispatcher. Never re-open an RTL path.
+        UseEffect(() =>
+        {
+            _textIndexRequest?.Cancel();
+            _textSearchRequest?.Cancel();
+            setIndexed(null);
+            setSearched(null);
+            setSearchBusy(false);
+            setIndexStatus(session is null ? "NoProject" : Props.Stale ? "Stale" :
+                selected?.CanDisplay != true ? "Blocked" : "Indexing");
+            if (session is null || selected?.CanDisplay != true || Props.Stale)
+                return () =>
+                {
+                    _textIndexRequest?.Cancel();
+                    _textSearchRequest?.Cancel();
+                };
+            RtlArtifactDocument document = selected;
+            var request = new CancellationTokenSource();
+            _textIndexRequest = request;
+            async Task BuildIndexAsync()
+            {
+                try
+                {
+                    RtlIndexedTextProjection projection = await Task.Run(
+                        () => RtlIndexedTextProjection.Build(document, request.Token),
+                        request.Token);
+                    if (!request.IsCancellationRequested &&
+                        ReferenceEquals(_textIndexRequest, request) &&
+                        ReferenceEquals(Props.Session, session) &&
+                        Props.Revision == revision && !Props.Stale)
+                    {
+                        setIndexed(new RtlIndexedTextCapture(
+                            session, revision, document.Identity, projection));
+                        setIndexStatus("Indexed");
+                    }
+                }
+                catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+                catch (InvalidDataException)
+                {
+                    // The original 65k prefix remains a safe, explicitly partial fallback.
+                    if (!request.IsCancellationRequested &&
+                        ReferenceEquals(_textIndexRequest, request) &&
+                        ReferenceEquals(Props.Session, session) && Props.Revision == revision)
+                        setIndexStatus("Blocked");
+                }
+                finally
+                {
+                    if (ReferenceEquals(_textIndexRequest, request))
+                        _textIndexRequest = null;
+                    request.Dispose();
+                }
+            }
+            _ = BuildIndexAsync();
+            return () =>
+            {
+                if (ReferenceEquals(_textIndexRequest, request))
+                    _textIndexRequest?.Cancel();
+                _textSearchRequest?.Cancel();
+            };
+        }, session, revision, selected?.Identity, selected?.Text, Props.Stale);
+
+        RtlIndexedTextCapture? full = indexed is not null &&
+            indexed.IsCurrent(session, revision, selected?.Identity, Props.Stale)
+                ? indexed : null;
+        int page = Math.Clamp(state.Page, 0, (full?.Index.Pages ?? code?.Pages ?? 1) - 1);
+        int lineCount = full?.Index.LineCount ?? code?.Lines.Count ?? 0;
+        bool textPartial = full?.Index.Partial ?? code?.Partial ?? false;
+        RtlIndexedTextPage? window = full?.Index.Page(page, state.SelectedLine, state.SelectedColumn);
+        RtlIndexedSearchCapture? fullSearch = searched is not null &&
+            full is not null && ReferenceEquals(searched.Source, full) &&
+            string.Equals(searched.Query, state.Query, StringComparison.Ordinal)
+                ? searched : null;
+        IReadOnlyList<RtlTextHit> prefixHits = UseMemo(
+            () => code?.Search(state.Query) ?? [], code, state.Query);
+        IReadOnlyList<RtlTextHit> hits = fullSearch?.Result.Hits ?? prefixHits;
+        IReadOnlyList<RtlTextMarker> prefixMarkers = UseMemo(
+            () => code?.TextMarkers() ?? [], code);
+        IReadOnlyList<RtlTextMarker> markers = full?.Index.Markers ?? prefixMarkers;
         RtlArtifactDocument? comparison = documents.FirstOrDefault(
             d => d.Identity == state.CompareDocument && d.CanDisplay && d.Identity != selected?.Identity);
         comparison ??= documents.FirstOrDefault(
@@ -111,11 +199,12 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
 
         void Jump(int line)
         {
-            if (code is null || line < 1 || line > code.Lines.Count) return;
+            if (code is null || line < 1 || line > lineCount) return;
             setState(state with
             {
                 Page = (line - 1) / RtlTextProjection.LinesPerPage,
-                SelectedLine = line, Mode = "Code", Notice = "Decoded line " + line
+                SelectedLine = line, SelectedColumn = 1,
+                Mode = "Code", Notice = "Decoded preview line " + line
             });
         }
 
@@ -123,7 +212,10 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         {
             if (hits.Count == 0)
             {
-                setState(state with { Notice = "No match in displayed bounded text." });
+                setState(state with { Notice = full is null
+                    ? "No match in bounded preview prefix."
+                    : fullSearch is null ? "Click Search all to scan admitted preview."
+                    : "No literal match in indexed admitted preview." });
                 return;
             }
             int next = backward
@@ -133,10 +225,49 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             setState(state with
             {
                 SearchIndex = next, SelectedLine = hit.Line,
+                SelectedColumn = hit.Column,
                 Page = (hit.Line - 1) / RtlTextProjection.LinesPerPage,
                 Mode = "Code", Notice = "Match " + (next + 1) + "/" + hits.Count +
                     " · line " + hit.Line + ":" + hit.Column
             });
+        }
+
+        async Task SearchAllAsync()
+        {
+            if (full is null || string.IsNullOrWhiteSpace(state.Query) ||
+                state.Query.Length > 128 || Props.Stale)
+            {
+                setState(state with { Notice = "Full text search requires a current indexed preview and a query." });
+                return;
+            }
+            _textSearchRequest?.Cancel();
+            var request = new CancellationTokenSource();
+            _textSearchRequest = request;
+            setSearched(null);
+            setSearchBusy(true);
+            setState(state with { SearchIndex = -1 });
+            RtlIndexedTextCapture capture = full;
+            string query = state.Query;
+            try
+            {
+                RtlIndexedSearchResult result = await Task.Run(
+                    () => capture.Index.Search(query, request.Token), request.Token);
+                if (!request.IsCancellationRequested &&
+                    ReferenceEquals(_textSearchRequest, request) &&
+                    capture.IsCurrent(Props.Session, Props.Revision,
+                        selected?.Identity, Props.Stale))
+                    setSearched(new RtlIndexedSearchCapture(capture, query, result));
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+            finally
+            {
+                if (ReferenceEquals(_textSearchRequest, request))
+                {
+                    _textSearchRequest = null;
+                    setSearchBusy(false);
+                }
+                request.Dispose();
+            }
         }
 
         void CopyVisible()
@@ -145,10 +276,10 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             try
             {
                 DataPackage clipboard = new DataPackage();
-                clipboard.SetText("// CANDIDATE / UNQUALIFIED · bounded displayed text only\n" +
-                    code.CopyDisplayedPage(page));
+                clipboard.SetText("// CANDIDATE / UNQUALIFIED · displayed line windows, not original bytes\n" +
+                    (window?.VisibleText ?? code.CopyDisplayedPage(page)));
                 Clipboard.SetContent(clipboard);
-                setState(state with { Notice = "Copied displayed page; not original bytes." });
+                setState(state with { Notice = "Copied displayed line windows; not original bytes." });
             }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or
                 InvalidOperationException or UnauthorizedAccessException)
@@ -277,11 +408,11 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             if (code is null)
                 return WorkspaceChrome.Empty("RTL preview blocked",
                     selected?.UnavailableReason ?? "No exact inspected UTF-8 preview.");
-            IReadOnlyList<RtlDisplayLine> lines = code.Page(page);
+            IReadOnlyList<RtlDisplayLine> lines = window?.Lines ?? code.Page(page);
             string gutter = string.Join("\n", lines.Select(x =>
                 x.Number == state.SelectedLine ? ">" + x.Number.ToString().PadLeft(4) :
                     " " + x.Number.ToString().PadLeft(4)));
-            string text = code.CopyDisplayedPage(page);
+            string text = window?.VisibleText ?? code.CopyDisplayedPage(page);
             // Both native controls have identical font/line layout and are scrolled
             // by ONE outer ScrollView; the main text remains selectable/caret-aware.
             return ScrollView(Grid(
@@ -499,6 +630,17 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 searchRef.Current?.Focus(FocusState.Programmatic);
                 e.Handled = true;
             }
+            else if (ctrl && e.Key == VirtualKey.G)
+            {
+                lineRef.Current?.Focus(FocusState.Programmatic);
+                e.Handled = true;
+            }
+            else if (ctrl && e.Key == VirtualKey.Enter &&
+                full is not null && !searchBusy)
+            {
+                _ = SearchAllAsync();
+                e.Handled = true;
+            }
             else if (e.Key == VirtualKey.F3)
             {
                 Find(shift);
@@ -533,6 +675,10 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                 {
                                     _netlistRequest?.Cancel();
                                     _bitRequest?.Cancel();
+                                    _textIndexRequest?.Cancel();
+                                    _textSearchRequest?.Cancel();
+                                    setIndexed(null);
+                                    setSearched(null);
                                     setBitInspection(null);
                                     setState(new RtlUiState(d.Identity,
                                         InspectorOpen: state.InspectorOpen,
@@ -584,14 +730,17 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                             item.Identity.Sha256)))
                             : Empty(),
                         state.Mode == "Code" && hits.Count > 0
-                            ? VStack(4, TextBlock("SEARCH MATCHES").Bold().FontSize(10),
+                            ? VStack(4, TextBlock(fullSearch is null
+                                ? "PREFIX HITS · Search all for full capture"
+                                : "INDEXED PREVIEW HITS · literal only").Bold().FontSize(10),
                                 ForEach(hits.Take(16), (hit, i) =>
                                     Button(hit.Line + ":" + hit.Column, () =>
                                         setState(state with
                                         {
                                             SearchIndex = i,
                                             Page = (hit.Line - 1) / RtlTextProjection.LinesPerPage,
-                                            SelectedLine = hit.Line
+                                            SelectedLine = hit.Line,
+                                            SelectedColumn = hit.Column
                                         })).WithKey("hit-" + i)))
                             : Empty()
                     ).Padding(6))).Background(Theme.CardBackground).Grid(row: 0, column: 0),
@@ -613,12 +762,22 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                             }),
                             state.Mode == "Code"
                                 ? HStack(4,
-                                    TextBox(state.Query, value => setState(state with
+                                    TextBox(state.Query, value =>
                                     {
-                                        Query = value.Length > 128 ? value[..128] : value,
-                                        SearchIndex = -1, Notice = ""
-                                    }), placeholderText: "Find").Ref(searchRef).Width(150)
+                                        _textSearchRequest?.Cancel();
+                                        setSearched(null);
+                                        setState(state with
+                                        {
+                                            Query = value.Length > 128 ? value[..128] : value,
+                                            SearchIndex = -1, Notice = ""
+                                        });
+                                    }, placeholderText: "Find").Ref(searchRef).Width(125)
                                         .AutomationName("Find RTL literal text; Ctrl+F target"),
+                                    Button(searchBusy ? "Searching…" : "Search all",
+                                        () => { _ = SearchAllAsync(); })
+                                        .IsEnabled(full is not null && !searchBusy &&
+                                            state.Query.Length > 0 && !Props.Stale)
+                                        .AutomationName("Search entire accepted RTL preview asynchronously"),
                                     Button("◀", () => Find(true)).IsEnabled(hits.Count > 0)
                                         .AutomationName("Find previous RTL occurrence"),
                                     Button("▶", () => Find(false)).IsEnabled(hits.Count > 0)
@@ -626,10 +785,15 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                     TextBox(state.GoTo, value => setState(state with
                                     {
                                         GoTo = value.Length > 8 ? value[..8] : value
-                                    }), placeholderText: "Line").Width(55),
+                                    }), placeholderText: "Line").Ref(lineRef).Width(55)
+                                        .AutomationName("Go to accepted RTL preview line; Ctrl+G target"),
                                     Button("Go", () =>
                                     {
-                                        if (code is not null && code.TryLine(state.GoTo, out int line))
+                                        if (code is not null &&
+                                            int.TryParse(state.GoTo,
+                                                System.Globalization.NumberStyles.None,
+                                                System.Globalization.CultureInfo.InvariantCulture,
+                                                out int line) && line >= 1 && line <= lineCount)
                                             Jump(line);
                                         else setState(state with
                                             { Notice = "Line outside decoded capture." });
@@ -656,9 +820,22 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                     TextBlock(code is null ? "No decoded text" :
                                         "Lines " + (page * RtlTextProjection.LinesPerPage + 1) +
                                         "–" + Math.Min((page + 1) *
-                                            RtlTextProjection.LinesPerPage, code.Lines.Count) +
-                                        " / " + code.Lines.Count +
-                                        (code.Partial ? " · PARTIAL" : "")),
+                                            RtlTextProjection.LinesPerPage, lineCount) +
+                                        " / " + lineCount +
+                                        (textPartial ? " · PARTIAL" : "") +
+                                        (full is null ? " · prefix (" + indexStatus + ")"
+                                            : " · indexed preview")),
+                                    TextBlock(fullSearch is not null
+                                        ? "Full search " + hits.Count +
+                                            (fullSearch.Result.HitLimitReached ? " (cap 80; further hits unknown)" : "") +
+                                            (fullSearch.Result.CoveragePartial ? " · PARTIAL" : "")
+                                        : "Find navigates preview prefix until Search all.")
+                                        .FontSize(11),
+                                    window?.SelectedWindowStartColumn is > 1
+                                        ? TextBlock("Line " + state.SelectedLine +
+                                            " · visible from col " + window.SelectedWindowStartColumn +
+                                            " · horizontal window").FontSize(11)
+                                        : Empty(),
                                     Button("Next page", () => setState(state with
                                         { Page = page + 1 })).IsEnabled(code is not null &&
                                             page + 1 < code.Pages))

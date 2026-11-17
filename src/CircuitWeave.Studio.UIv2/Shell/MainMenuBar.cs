@@ -8,9 +8,10 @@ namespace CircuitWeave.Studio.UIv2.Shell;
 internal sealed record MainMenuProps(
     Action Open, Action Refresh, Action Cancel, Action<WorkbenchView> Navigate,
     Action ToggleExplorer, Action ToggleInspector, Action ToggleOutput,
-    Action CloseActive, Action NextTab, Action PreviousTab,
-    Action PreviousDocument, Action Back, Action Forward,
-    bool HasProject, bool Loading);
+    Action CloseActive, bool HasProject, bool Loading,
+    Action QuickOpen, Action CommandPalette,
+    Action NextRecent, Action PreviousRecent, Action ReturnRecent,
+    Action Back, Action Forward);
 
 /// <summary>Actual WinUI/Reactor MenuBar; no menu ever replaces the document view.</summary>
 internal sealed class MainMenuBar : Component<MainMenuProps>
@@ -23,6 +24,9 @@ internal sealed class MainMenuBar : Component<MainMenuProps>
             MenuSeparator(),
             MenuItem("Project Overview", () => Props.Navigate(WorkbenchView.Overview))),
         Menu("Edit",
+            MenuItem("Quick Open · Ctrl+P", Props.QuickOpen),
+            MenuItem("UI Commands · Ctrl+Shift+P", Props.CommandPalette),
+            MenuSeparator(),
             MenuItem("Find / inspect source", () => Props.Navigate(WorkbenchView.Sources)),
             MenuItem("Browse diagnostics", () => Props.Navigate(WorkbenchView.Diagnostics))),
         Menu("View",
@@ -44,12 +48,12 @@ internal sealed class MainMenuBar : Component<MainMenuProps>
         Menu("Tools",
             MenuItem("Tool Center · read-only inventory", () => Props.Navigate(WorkbenchView.Tools))),
         Menu("Window",
-            MenuItem("Close active document · Ctrl+W", Props.CloseActive),
-            MenuItem("Next tab · Ctrl+Tab", Props.NextTab),
-            MenuItem("Previous tab · Ctrl+Shift+Tab", Props.PreviousTab),
-            MenuItem("Return to recent document", Props.PreviousDocument),
+            MenuItem("Next recent document · Ctrl+Tab", Props.NextRecent),
+            MenuItem("Previous recent document · Ctrl+Shift+Tab", Props.PreviousRecent),
+            MenuItem("Return to recent document", Props.ReturnRecent),
             MenuItem("Back · Alt+Left", Props.Back),
             MenuItem("Forward · Alt+Right", Props.Forward),
+            MenuItem("Close active document · Ctrl+W", Props.CloseActive),
             MenuSeparator(),
             MenuItem("Project Overview", () => Props.Navigate(WorkbenchView.Overview)),
             MenuItem("Show/hide Explorer", Props.ToggleExplorer),

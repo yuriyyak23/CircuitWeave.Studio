@@ -1,101 +1,75 @@
-# UXV2-DOCS · Stage-tab MRU, navigation history and native shortcuts — Phase II
+# UXV2-DOCS Phase II — conflict-resolution integration ledger
 
-Status: **source implementation proposed in Draft PR**; portable smoke and Windows
-native build/UIA/Narrator remain **NotRun** until executed. This is a P0 iterative
-slice of the UXV2-DOCS delivery-plan package, **not full UXV2-DOCS acceptance**.
+Source snapshot: `master` `db44d1d48802c6b6341698e21f9e52732eb2e64a`.
+This document replaces the original PR #28 pre-merge plan after newer UXv2
+MRU/Command Palette work landed in master. It describes source changes in PR #28,
+**not** successful Windows/native acceptance or a hardware proof.
 
-Base inspected: \`yuriyyak23/CircuitWeave.Studio\`, master
-\`7bcc4c2c6a28d7d10971577e55ea5398980f77c9\`. PR #20 is merged.
-Code scope: \`src/CircuitWeave.Studio.UIv2/\` and UIv2 Smoke project only.
-No CircuitWeave Core edits, no new importers, parsers, EDA executors or
-independent verification authority.
+## Reconciliation with concurrent shell work
 
-## Source inventory and integration map
+The current master already owns:
+- `WorkspaceShortcutIndex` for native Ctrl+O/W/Tab/Shift+Tab/P/Shift+P/Esc;
+- `DocumentWorkspace.Recent` and `CycleRecent` with **MRU** Ctrl+Tab semantics;
+- `ShellPalettePanel`, `WorkspaceLayout.OnPreviewKeyDown`, MenuBar
+  Quick Open/Commands entries and the existing `StudioRoot` state.
 
-| Existing contract | Reused | Delta |
-|---|---|---|
-| \`StudioWorkspaceLoader\` via \`ReadOnlyProjectGateway\` | Existing SHA/size/containment admission; accepted immutable session | No change to loader or filesystem access |
-| \`StudioRoot\` / \`ProjectLoadGate\` | latest-request-wins, refusal retains accepted snapshot | new accepted projectId/revision assigned to tab state only after acceptance |
-| \`DocumentWorkspace\` / \`TabView\` | permanent Overview, one tab per stage/utility route, maximum 16 | bounded MRU (up to 16), Back/Forward (up to 32 each), close-active chooses recent remaining tab, tab-order cycling |
-| \`WorkspaceLayout\` | single native WinUI 3/Reactor root Grid | \`OnPreviewKeyDown\` with strictly UI-only commands |
-| \`MainMenuBar\` | native Window menu | same actions via menu for discoverability and keyboard fallback |
-| \`ArtifactDocumentIdentity\` / stage-specific captures | SHA/revision-aware identity elsewhere in UIv2 | retained; **not** automatically converted into artifact tabs |
+**Retained from master:** these keyboard chords, palette UI, MRU selection,
+binding-artifact choice gate, all other stage view callbacks and source editor
+state. No competing `DocumentShortcutResolver`, second keyboard event handler
+or replacement shell grid is introduced.
 
-## Implemented UX details
+**Added from PR #28, adapted to master:**
+- `StageTabKey(projectId, accepted revision, view)` for a stage/utility tab;
+  this is NOT an artifact-ID/SHA/view-kind document identity.
+- Bounded Back/Forward history (32 entries), pruned when tabs close,
+  invalidated on manual navigation and cleared after newly accepted publication.
+- Existing MRU survives; closing active tab selects the recent remaining tab.
+- Explicit `PreviousDocument` and visual-order `Cycle` remain pure helpers;
+  **native Ctrl+Tab continues to use master `CycleRecent` (MRU)**.
+- `WorkspaceShortcutIndex` receives only Alt+Left/Right Back/Forward, with
+  no Ctrl/Shift/Alt ambiguity, preserving Ctrl+P and Ctrl+Shift+P.
+- Native Window menu exposes Back, Forward and Return to recent.
+- `StudioRoot` guards document navigation callbacks using accepted session
+  reference, revision and projectId; accepted publication resets tab state.
+- The existing TabView component receives a project/revision key, so
+  retained component state cannot transfer to another accepted snapshot.
 
-- Ctrl+O opens existing validated native publication picker; no implicit file guess.
-- Ctrl+W closes the active tab except permanent Overview.
-- Ctrl+Tab / Ctrl+Shift+Tab cycle native TabView stage/utility tabs in
-  deterministic visual order; MRU is tracked separately.
-- Window menu exposes **Return to recent document**, using MRU.
-- Alt+Left / Alt+Right travel backward and forward only within still-open
-  stage/utility tabs. New manual navigation invalidates the forward branch.
-- Closing an active tab focuses the most recently used remaining tab and evicts
-  closed entries from both histories.
-- Accepted publication change resets tabs/MRU/history and captures projectId +
-  monotonically increasing revision; old \`StageTabKey\` never becomes current.
-- \`StudioRoot\` rejects route/tab callbacks tied to an older accepted session
-  or revision. Load cancellation/refusal does not fabricate a new acceptance.
-- Unsupported shortcuts such as F12, Ctrl+F and Ctrl+Shift+P are **not**
-  bound by this increment. Preview navigation never invokes EDA.
+## Read-only and authority boundary
 
-## Negative smoke source — synthetic UI-only fixtures
+All changes remain in Studio UIv2 and portable smoke; existing validated
+`StudioWorkspaceLoader` remains the sole publication admission path.
+No EDA execution, independent verification or claim elevation is introduced.
+Ctrl+F and F12 mapping remain scope-gated; a tab title never establishes
+a cross-stage relation or SHA-bound artifact document.
 
-\`DocumentNavigationSmoke\` is linked into portable UIv2 Smoke, checking:
-- permanent Overview, no duplicate stage tab, invalid enum rejected;
-- first/last tab cycling and reverse wrapping;
-- MRU order, return to recent tab and close-active MRU fallback;
-- Back/Forward branching and bounded histories;
-- no resurrecting closed tabs, no cross-snapshot tab keys;
-- exact projectId + revision and new-snapshot reset;
-- precise shortcut chords, unsupported modifiers/F12/Find fail closed.
+## Smoke coverage (synthetic UI-only fixtures)
 
-**Important:** the tests have been *written*, not executed. A successful
-connector commit or GitHub mergeability is not an execution result.
+`DocumentNavigationSmoke.Run` is called from the existing
+`OverviewCapabilitiesSmoke.Run` entry point, deliberately leaving the
+shared `tests/.../Program.cs` unchanged for the parallel S03 PR.
+It checks Overview permanence, invalid views, no duplicate tabs,
+visual-order helper and MRU native semantics, Back/Forward branching,
+history bounds, close/eviction, project/revision change, stage key
+staleness and disallowed keyboard chords. It also checks preservation
+of the existing Ctrl+P / Ctrl+Shift+P native palette routing.
 
-## Release ledger
+These checks are authored but **NotRun** in the current connector environment.
+A green GitHub mergeability result does not mean a Windows build passed.
 
-| Item | Source state | Validation |
-|---|---|---|
-| MRU, Back/Forward, close fallback | Implemented | portable smoke NotRun |
-| Native keyboard handlers and Window commands | Implemented | native Windows keyboard / focus QA NotRun |
-| Stage tab key project/revision binding | Implemented | test-only negatives authored |
-| Cross-revision callback guard | Implemented | native race / stale rollover QA NotRun |
-| Refused/cancelled reload rollback | Existing loader/gate reused | native QA NotRun |
-| Artifact SHA-bound document tabs | **NotImplemented** | needs explicit artifact tab model and exact binding |
-| Two-pane split/docking/resizable panes | **NotImplemented** | UXV2-DOCS follow-up |
-| Focus restoration and true MRU switcher UI | **Partial** | switching is visual-order; explicit recent-document action |
-| Command palette, F12 exact definition, Ctrl+F | **NotImplemented** | exact mapping/security and native focus tests |
-| DPI 100/125/150/200, 1366×768/1440×900 | **NotRun** | native WinUI host |
-| UIA/Narrator/High Contrast/screen reader | **NotRun** | native WinUI host |
-| Zero unexpected external processes | Code has no launcher | native instrumentation NotRun |
+## Native QA / next phase
 
-## Manual Windows acceptance checklist
+| Gate | State |
+|---|---|
+| New navigation source and contract integration | Authored; requires review |
+| Negative test source + existing smoke hook | Authored; NotRun |
+| CI Windows build and smoke | Not independently confirmed |
+| Native TabView focus, input ordering, Back/Forward | NotRun |
+| Wrong project/sha/refusal/cancellation race | NotRun |
+| Windows 1366×768 and 1440×900, DPI 100–200% | NotRun |
+| UIA/Narrator, High Contrast | NotRun |
+| Zero external EDA processes on navigation | Source contains no launcher; native instrumentation NotRun |
+| Artifact SHA-bound tabs, split, focus restore | Blocked / separate PR |
 
-1. Launch without project; Ctrl+O opens native picker, Cancel changes no project.
-2. Open a published \`studio.project.json\`; stage tabs navigate by mouse and
-   Ctrl+Tab/Shift+Tab. Switch via MRU menu; Close (Ctrl+W) keeps Overview.
-3. Open three non-Overview tabs; exercise Alt+Left/Right; close a middle and
-   an active tab; check that history cannot restore a closed view.
-4. From project A open several tabs. Attempt refused project B or cancel:
-   retain accepted A, label stale as applicable, no old evidence becomes Verified.
-5. Successfully accept B, then verify all A tabs and history disappear;
-   old pending callback cannot reopen A content or selection.
-6. Repeat at 1366×768 and 1440×900; DPI 100/125/150/200, keyboard focus
-   through native TabView, Narrator, High Contrast and no unexpected processes.
-
-Further work must be a separate incremental PR; do **not** mark the complete
-UXV2-DOCS phase or hardware execution as delivered on this source slice.
-
-## GitHub Actions observation (current PR)
-
-The initial commit of this PR triggered:
-- [UIv2 Windows build and smoke run #44159096045](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44159096045) — **failure**.
-- [External tools no-EDA validation run #44159095913](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44159095913) — **failure**.
-
-The workflow jobs returned no individual step results; log download returned
-`404 BlobNotFound`. **Root cause unknown**, so no compilation/test diagnosis
-is claimed. A subsequent fix removed explicit `Compile Include` for the new
-smoke file to avoid duplicating the SDK default wildcard. It has not been
-confirmed that this change resolves the CI failures; the latest head must be
-built on a functioning Windows runner with accessible logs before merge.
+The earlier PR head had GitHub Actions failure reports without useful job steps;
+the original runs are linked in PR #28. Their root cause remains unknown.
+Do not merge or certify UXV2-DOCS release on the basis of this conflict-only fix.

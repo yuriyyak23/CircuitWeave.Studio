@@ -1,5 +1,7 @@
 # Общий UX-контракт восьми рабочих областей
 
+**Актуализация 17.11.2026:** статус фактических исходников и открытых gate — [PHASE_PROGRESS](PHASE_PROGRESS.md). После PR #20 Project Overview — компактная матрица, а не обязательные фиксированные tiles. UXV2-DOCS добавляет в отдельном PR только разрешённые клавиши и MRU/quick navigation; это ещё не native Windows QA.
+
 ## 1. Каркас окна
 
 Одна строка настоящего WinUI MenuBar: File / Edit / View / Project / Stages /
@@ -45,18 +47,11 @@ Long-form claims — в Details/Evidence. Status bar сообщает факт �
 - Допускается split по двум уже открытым документам с независимой прокруткой.
   Переключение/раскладка не приводит к reread manifest или запуску EDA.
 
-**UXV2-DOCS II (реализовано в исходниках, native QA NotRun):** stage/utility
-TabView имеет MRU, Back/Forward, закрытие активной вкладки с MRU fallback
-и `StageTabKey(projectId, revision, view)`. Успешный новый accepted snapshot
-сбрасывает эти значения; callback старой сессии не активирует новую вкладку.
-Ctrl+O/W/Tab/Shift+Tab и Alt+Left/Right подключены к native WinUI 3 input
-и Window menu. Это не artifact-specific вкладки: `artifactId+SHA+viewKind`
-нельзя получить из display name. Split, focus restore, Ctrl+F/F12,
-Command Palette и Windows UIA/Narrator остаются открытыми.
-[Журнал приёмки](../implementation/UXV2_DOCS_PHASE_II.md).
-
-Keyboard: Ctrl+O, Ctrl+Tab/Shift+Tab, Ctrl+W, Ctrl+F, Ctrl+Shift+P, Alt+Left/Right,
-F12 только при exact mapping; shortcuts должны пройти UIA/Narrator тесты.
+Keyboard target: Ctrl+O, Ctrl+Tab/Shift+Tab, Ctrl+W, Ctrl+P, Ctrl+Shift+P, Ctrl+F, Alt+Left/Right, F12 только при exact mapping. **Источник UXV2-DOCS** связывает Ctrl+O/Tab/Shift+Tab/W/P/Shift+P и Escape панели; Ctrl+F остаётся локальным для редакторов. Alt+Left/Right добавлены в предлагаемый PR #28 через существующий
+`WorkspaceShortcutIndex`; Ctrl+Tab сохраняет **MRU**, а не циклический
+порядок визуальных вкладок. F12 **отложен** до exact source mapping.
+Проверка UIA/Narrator и нативного поведения **NotRun** до Windows QA.
+Детали: [UXV2-DOCS Phase II](../implementation/UXV2_DOCS_PHASE_II.md).
 
 ## 4. Первая загрузка и пустой проект
 
@@ -73,9 +68,9 @@ Empty state каждой стадии: What is missing → Why → Allowed actio
 У Stage 8 текст "No qualified physical report" не должен заменять весь проект:
 когда нет отчёта, показать карту требуемых отчётов и disabled controls с причинами.
 
-## 5. Stage tiles 2.0
+## 5. Stage overview: компактная матрица или адаптивные tiles 2.0
 
-Каждая плитка одинаковой структуры и фиксированной высоты:
+Компактная таблица в текущем UIv2 и плиточная адаптивная альтернатива должны иметь независимые поля:
 - заголовок/назначение;
 - Artifact: Present/Absent/Unsupported с количеством;
 - Execution: Observed/NotRun/Blocked/Unknown;

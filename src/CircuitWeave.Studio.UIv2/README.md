@@ -6,12 +6,7 @@ It does not modify or replace the existing CircuitWeave.Studio.WinUI executable.
 ## First runnable slice
 
 - Classic native Reactor MenuBar: File / Edit / View / Project / Stages / Tools / Window / Help.
-- WinUI TabView; permanent Project Overview plus up to 15 other closeable documents.
-- UXV2-DOCS stage/utility tabs support bounded MRU and back/forward history, native
-  Ctrl+O, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+W and Alt+Left/Right key routing and
-  stale-session/revision callback guards. New accepted publications reset tabs and history.
-  This is not yet independent artifact-document tabs or split view.
-  See [UXV2-DOCS phase ledger](docs/implementation/UXV2_DOCS_PHASE_II.md).
+- WinUI TabView; permanent Project Overview plus up to 15 other closeable documents. UXV2-DOCS PR adds session-scoped MRU and bounded Ctrl+P/Ctrl+Shift+P shell navigation (Windows QA pending).
 - Project Overview 2.0: eight compact C# → Physical Design stage rows with separate artifact, execution, evidence and tool states, explicit prerequisites, and read-only routes. The states are not a pipeline completion or proof score.
 - Project Explorer, selection Inspector and collapsible Output/Diagnostics.
 - Open/refresh through the existing, fail-closed StudioWorkspaceLoader and native Windows picker.
@@ -56,8 +51,7 @@ Pure .NET smoke tests (no GUI assertions):
   Pinned Graphviz approval/launch and qualified cross-stage mapping remain blocked
   follow-ups. See [S03 workspace and QA ledger](docs/S03_WORKSPACE.md).
 - UXV2 P0 first-run overview does not yet persist recent publications or bundle a verified sample. Candidate build telemetry never grants an execution verdict; producer PASS never grants independent evidence. The HWIR matrix row requires an exact admitted manifest artifact via the S03 capture guard; a graph-only DTO is insufficient. See [overview implementation ledger](docs/implementation/UXV2_P0_OVERVIEW_CAPABILITY_MATRIX.md) and [integrated PR20 negative tests](docs/implementation/UXV2_BASE_OVERVIEW_FACETS.md).
-- No artifact-specific tabs / split workspace, docking splitter persistence, advanced editor,
-  FST indexing or cross-probe,
+- No docking splitter persistence, advanced editor, FST indexing, cross-probe,
   formal execution, physical signoff, installer, or native UIA/Narrator qualification.
 - No native Windows build or UIA tests were executed while creating this scaffold; the PR contains a dedicated Windows build/smoke workflow for follow-up verification.
 - Never infer hardware correctness from accepted bytes, tool versions, UI navigation,
@@ -71,6 +65,7 @@ docs/SECURITY.md, docs/IMPLEMENTATION_ROADMAP.md and docs/ACCEPTANCE.md.
 [Общая стратегия C# → Physical Design: восемь stage workspaces](docs/strategy/README.md)
 с отдельными контрактами и UX-планами для каждого этапа,
 [матрицей текущего состояния](docs/strategy/CURRENT-TO-TARGET.md),
+[актуальным состоянием и незакрытыми задачами фазы](docs/strategy/PHASE_PROGRESS.md),
 [wireframes](docs/strategy/WIREFRAMES.md) и
 [тестами приёмки](docs/strategy/ACCEPTANCE.md).
 Это проектная документация, а не реализация этих 8 экранов.
