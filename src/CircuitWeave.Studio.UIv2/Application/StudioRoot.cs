@@ -1,0 +1,152 @@
+using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Navigation;
+using CircuitWeave.Studio.UIv2.Pages;
+using CircuitWeave.Studio.UIv2.Panels;
+using CircuitWeave.Studio.UIv2.Services;
+using CircuitWeave.Studio.UIv2.Shell;
+using Microsoft.UI.Reactor;
+using Microsoft.UI.Reactor.Core;
+using static Microsoft.UI.Reactor.Factories;
+
+namespace CircuitWeave.Studio.UIv2.Application;
+
+/// <summary>
+/// UI composition only. A validated StudioWorkspaceSession is the single data source.
+/// No process registry, build runner, verification authority or raw project parser here.
+/// </summary>
+internal sealed class StudioRoot : Component
+{
+    private readonly ReadOnlyProjectGateway _gateway = new();
+    private readonly ProjectLoadGate _loadGate = new();
+
+    public override Element Render()
+    {
+        var (workspace, setWorkspace) = UseState<StudioWorkspaceSession?>(null);
+        var (docs, setDocs) = UseState(DocumentWorkspace.Initial);
+        var (selectedNode, setSelectedNode) = UseState<string?>(null);
+        var (showExplorer, setExplorer) = UseState(true);
+        var (showInspector, setInspector) = UseState(false);
+        var (showOutput, setOutput) = UseState(false);
+        var (busy, setBusy) = UseState(false);
+        var (stale, setStale) = UseState(false);
+        var (message, setMessage) = UseState(StartupOptions.Error ?? "Choose a publication to begin.");
+        var (path, setPath) = UseState<string?>(null);
+
+        void Open(WorkbenchView view) => setDocs(docs.Open(view));
+        void SelectNode(string id)
+        {
+            if (workspace is not null && workspace.Graph.Nodes.Any(n => n.Id == id))
+                setSelectedNode(id);
+        }
+
+        async Task OpenAsync(string candidate)
+        {
+            (int epoch, CancellationToken token) ticket;
+            try { ticket = _loadGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setBusy(true);
+            setMessage("Inspecting publication and validating artifact bytes…");
+            try
+            {
+                var response = await _gateway.OpenAsync(candidate, ticket.token);
+                if (!_loadGate.IsCurrent(ticket.epoch, ticket.token)) return;
+                if (!response.Success || response.Value is null)
+                {
+                    setStale(workspace is not null);
+                    setMessage("REFUSED: " + (response.Error ?? "Publication not accepted"));
+                    return;
+                }
+
+                StudioWorkspaceSession accepted = response.Value;
+                setWorkspace(accepted);
+                setPath(accepted.ProjectPath);
+                setDocs(docs.NewSnapshot());
+                setSelectedNode(null);
+                setStale(false);
+                setMessage("Validated publication bytes · Structural only · NOT VERIFIED");
+            }
+            catch (OperationCanceledException) when (ticket.token.IsCancellationRequested)
+            {
+                // Cancel or superseding request won. No old result may overwrite a snapshot.
+            }
+            catch (Exception ex)
+            {
+                if (_loadGate.IsCurrent(ticket.epoch, ticket.token))
+                {
+                    setStale(workspace is not null);
+                    setMessage("REFUSED: " + ex.GetType().Name + " · " + ex.Message);
+                }
+            }
+            finally
+            {
+                if (_loadGate.IsCurrent(ticket.epoch, ticket.token)) setBusy(false);
+            }
+        }
+
+        async Task BrowseAsync()
+        {
+            try
+            {
+                string? chosen = await ProjectPicker.PickAsync();
+                if (chosen is not null) await OpenAsync(chosen);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidDataException or
+                UnauthorizedAccessException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+            {
+                setMessage("Open cancelled or refused: " + ex.Message);
+            }
+        }
+
+        void Cancel()
+        {
+            _loadGate.Cancel();
+            setBusy(false);
+            setMessage("Load cancelled · previous accepted snapshot retained.");
+        }
+
+        void Refresh()
+        {
+            if (path is not null && !busy) _ = OpenAsync(path);
+        }
+
+        void CloseActive() => setDocs(docs.Close(docs.Active));
+
+        UseEffect(() =>
+        {
+            if (StartupOptions.InitialProject is { } initial)
+                _ = OpenAsync(initial);
+            return () => _loadGate.Dispose();
+        }, "startup-only");
+
+        Element active = WorkspaceRouter.Render(docs.Active, workspace, Open, () => _ = BrowseAsync(),
+            selectedNode, SelectNode, stale);
+
+        Element menu = Component<MainMenuBar, MainMenuProps>(new(
+            () => _ = BrowseAsync(), Refresh, Cancel, Open,
+            () => setExplorer(!showExplorer), () => setInspector(!showInspector),
+            () => setOutput(!showOutput), CloseActive, workspace is not null, busy));
+
+        Element toolbar = Component<MainToolbar, MainToolbarProps>(new(
+            () => _ = BrowseAsync(), Refresh, Open, workspace is not null,
+            busy, workspace?.Project.Title ?? "CircuitWeave Studio UIv2"));
+
+        Element documents = Component<DocumentTabHost, DocumentTabProps>(new(
+            docs, active, view => setDocs(docs.Activate(view)),
+            view => setDocs(docs.Close(view))));
+
+        Element explorer = Component<ProjectExplorerPanel, ProjectExplorerProps>(new(
+            workspace, Open, SelectNode, selectedNode));
+        Element inspector = Component<ObjectInspectorPanel, ObjectInspectorProps>(new(
+            workspace, selectedNode));
+        Element output = Component<OutputPanel, OutputProps>(new(workspace, message));
+        Element status = Component<StatusBar, StatusBarProps>(new(
+            workspace?.Project.Title ?? "No project", docs.Revision,
+            workspace is not null, busy,
+            stale ? "STALE · previous accepted snapshot" : message));
+
+        return Component<WorkspaceLayout, WorkspaceLayoutProps>(new(
+            menu, toolbar, explorer, documents, inspector, output, status,
+            showExplorer, showInspector, showOutput));
+    }
+}
+
