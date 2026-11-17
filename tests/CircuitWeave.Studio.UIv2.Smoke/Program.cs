@@ -19,6 +19,7 @@ void Check(bool ok, string name)
     checks++;
     if (!ok) throw new InvalidOperationException("UIv2 smoke failed: " + name);
 }
+checks += ComparisonSmoke.Run();
 checks += SourceEditorS01Checks.Run();
 checks += SourceStageThreeChecks.Run();
 checks += OverviewCapabilitiesSmoke.Run();
