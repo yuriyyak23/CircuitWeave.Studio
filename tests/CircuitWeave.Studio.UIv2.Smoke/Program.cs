@@ -398,4 +398,5 @@ Console.WriteLine($"S03 TEST-ONLY 10k index + 2-hop projection p95={p95:F2} ms "
 
 
 BindingMatrixChecks.Run(Check);
+checks += RtlS05Smoke.Run();
 Console.WriteLine("UIv2 pure contract smoke: " + checks + " checks passed (no Windows GUI tested).");

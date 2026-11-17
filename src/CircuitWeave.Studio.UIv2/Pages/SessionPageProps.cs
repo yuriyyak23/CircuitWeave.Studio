@@ -15,3 +15,4 @@ internal sealed record BindingsPageProps(StudioWorkspaceSession? Session,
     BindingMatrixSnapshot? Matrix, bool Stale, long Revision,
     BindingRowSelection? Selected, Action<BindingRowSelection> Select,
     Action<WorkbenchView> Navigate);
+internal sealed record RtlPageProps(StudioWorkspaceSession? Session, bool Stale, long Revision);
