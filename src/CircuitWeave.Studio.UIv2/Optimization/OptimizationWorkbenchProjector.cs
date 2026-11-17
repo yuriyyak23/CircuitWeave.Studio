@@ -45,6 +45,7 @@ public static class OptimizationWorkbenchProjector
             string group = "No lexical module marker";
             foreach (var line in doc.Lines)
             {
+                if (local >= MaxHitsPerArtifact) break;
                 if ((line.Number & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
                 while (markerIndex < doc.Markers.Count &&
                        doc.Markers[markerIndex].Line <= line.Number)
@@ -57,8 +58,9 @@ public static class OptimizationWorkbenchProjector
                     int begin = Math.Max(0, index - 18);
                     hits.Add(new(doc.Key, line.Number, index + 1,
                         line.Text.Substring(begin, Math.Min(80, line.Text.Length - begin)), group));
-                    if (++local >= MaxHitsPerArtifact || hits.Count >= MaxGlobalHits)
-                        return hits.AsReadOnly();
+                    local++;
+                    if (hits.Count >= MaxGlobalHits) return hits.AsReadOnly();
+                    if (local >= MaxHitsPerArtifact) break;
                     from = index + Math.Max(1, query.Length);
                 }
             }
