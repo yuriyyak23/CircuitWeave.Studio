@@ -411,11 +411,19 @@ Full UIA focus reporting, all-card/page traversal and Narrator remain NotRun.
 Packaging refresh (2026-11-17): current EXT15 Release `selftest` passed its
 offline archive-integrity, denied-EXE bundling and safe install/uninstall cases;
 GUI smoke is explicitly `NOT RUN`, no archive was published, and no EDA process
-started. `Test-Path .github` returned false and the current hidden-file scan
-found no YAML workflow, so CI is NotRun in this checkout. The relocated
-`eng/build-winui.ps1` static Release/apphost gate also remains NotRun here; a
-local security selftest does not qualify package identity, signing, clean-image,
-SBOM/license closure or release CI.
+started. At this point `.github` and workflow YAML were absent, so CI was
+`NotRun`. The relocated `eng/build-winui.ps1` static Release/apphost gate also
+remained `NotRun`; a local security selftest does not qualify package identity,
+signing, clean-image, SBOM/license closure or release CI.
+
+Offline CI configuration follow-up (2026-11-17): added an uncommitted
+Windows 2022 workflow with the exact .NET 11.0.100 SDK, existing static
+WinUI/apphost gate, and offline ToolProviders, EXT11, EXT15 and UX11 suites.
+Local matching test commands passed, including ToolProviders 259 assertions
+(host-privilege symlink cases skipped), EXT11 24 groups, EXT15 negative/security
+selftest, and UX11 projection smoke. Workflow execution, actionlint/YAML engine
+validation, GUI/accessibility, signing, clean-image install and production
+isolation remain `NotRun`; this source configuration does not qualify CI.
 
 Relocated project verification refresh (2026-11-17): the active `src/CircuitWeave.Studio.WinUI` Release `win-x64` project built successfully into an isolated TEMP artifacts path while the native app remained open (0 errors, 179 warnings). UX02 and UX11 semantic smokes passed; ToolProviders passed 259 assertions, with host-privilege symlink cases reported as skips. The current Producer `typed-slot-facts-studio-publication-v2` passed EXT08 `--generic-workspace`: 13 manifest artifacts were opened and hash/size checked, and a stale HWIR pin was refused. The actual running Tool Center still showed GTKWave `Available: 0`, passive inspection `NOT RUN`, and `NO RECEIPTS`; this check did not inspect or launch the viewer. Native UIA/accessibility and release package/CI gates remain open.
 

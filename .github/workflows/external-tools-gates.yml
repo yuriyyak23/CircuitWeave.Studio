@@ -1,0 +1,62 @@
+name: External tools offline gates
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: external-tools-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-contracts:
+    name: Windows contracts and static WinUI build
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install pinned .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Verify exact SDK pin
+        shell: pwsh
+        run: |
+          $expected = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version
+          $actual = (dotnet --version).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $expected) {
+            throw "SDK mismatch: expected '$expected', observed '$actual'"
+          }
+          Write-Output "SDK_PIN_MATCH: $actual"
+
+      - name: Build and inspect WinUI apphost
+        shell: pwsh
+        run: pwsh -File eng/build-winui.ps1
+
+      - name: Run ToolProviders fake-runner and negative suite
+        shell: pwsh
+        run: dotnet run --project tests/CircuitWeave.Studio.ToolProviders.Smoke/CircuitWeave.Studio.ToolProviders.Smoke.csproj -c Release
+
+      - name: Run EXT11 bounded regression suite
+        shell: pwsh
+        run: dotnet run --project tests/CircuitWeave.Studio.EXT11.Performance/CircuitWeave.Studio.EXT11.Performance.csproj -c Release -- --test
+
+      - name: Run EXT15 release-package security selftest
+        shell: pwsh
+        run: dotnet run --project tests/CircuitWeave.Studio.EXT15.Release/CircuitWeave.Studio.EXT15.Release.csproj -c Release -- selftest
+
+      - name: Run UX11 semantic projection smoke without starting the UI
+        shell: pwsh
+        run: dotnet run --project src/CircuitWeave.Studio.WinUI/CircuitWeave.Studio.WinUI.csproj -c Release -r win-x64 --no-build -- --ux11-self-test
+
+      - name: State untested boundaries
+        shell: pwsh
+        run: |
+          Write-Output 'Interactive GUI, UIA/Narrator, package signing, clean-image install, production isolation, and real EDA execution are NOT RUN by this workflow.'
