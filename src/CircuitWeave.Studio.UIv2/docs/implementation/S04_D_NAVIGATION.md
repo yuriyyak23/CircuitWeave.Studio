@@ -42,18 +42,20 @@ S04-D changes:
 
 ## Pure source changes
 
-- `Optimization/OptimizationNavigationProjection.cs`: reusable
-  page/selection/diff-row navigator plus bounded, origin-labeled clipboard text;
-  no I/O, no regex, no parser, no external process
+- `Optimization/OptimizationWorkbenchProjector.cs`: new
+  `OptimizationNavigationProjection` pure page/selection/diff-row helper plus
+  bounded, origin-labeled clipboard text; no I/O, parser or external process
 - `Optimization/OptimizationPreviewProjector.cs`: cancellable search and
   precise truncated-terminal-EOL reporting
 - `Views/OptimizationWorkspacePage.cs`: native Reactor pagination, async
   search, diff controls and inspector, preserving the shared shell
-- `tests/CircuitWeave.Studio.UIv2.Smoke/OptimizationS04DSmoke.cs`: TEST-ONLY
-  independent text pair, pagination, SHA/revision mismatch, difference
-  navigation, copied provenance, 20k-line terminal-EOL and cancellation
-- UIv2 smoke project includes the new pure helper and Program invokes smoke
-  without modifying other S01–S08 code paths
+- `tests/CircuitWeave.Studio.UIv2.Smoke/OptimizationS04Smoke.cs`: includes
+  the new `OptimizationS04DSmoke.Run()` TEST-ONLY checks for independent text
+  pair, pagination, SHA/revision mismatch, navigation, provenance, oversized
+  and hostile exports, terminal-EOL and cancellation
+- The smoke runner `Program.cs`, shared smoke `.csproj` and other S01–S08
+  paths are **unchanged** to reduce parallel PR conflicts; S04's existing
+  smoke project already links `OptimizationWorkbenchProjector.cs`
 
 ## Still blocked — producer-owned journal
 
