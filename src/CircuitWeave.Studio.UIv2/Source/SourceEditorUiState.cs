@@ -83,7 +83,11 @@ public sealed record SourceEditorUiState(
         ArgumentNullException.ThrowIfNull(entry);
         if (!IsCurrent(identity.ProjectId, identity.Revision) ||
             identity.Schema != SourceDocumentIdentity.CurrentSchema ||
-            identity.EntryKey != entry.Key || entry.TextState != SourceTextState.Available)
+            identity.EntryKey != entry.Key || entry.TextState != SourceTextState.Available ||
+            identity.Assembly != entry.Assembly || identity.TypeSymbol != entry.TypeSymbol ||
+            identity.MemberId != entry.MemberId || identity.FilePath != entry.File ||
+            !string.Equals(identity.RawCapturedFileSha256, entry.FileSha256,
+                StringComparison.OrdinalIgnoreCase))
             return this with { Notice = "Source tab refused: stale or non-matching accepted identity." };
 
         SourceEditorUiState saved = RememberActiveDocument();
