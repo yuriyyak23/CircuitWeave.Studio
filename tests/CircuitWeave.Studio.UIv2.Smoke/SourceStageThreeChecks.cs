@@ -1,0 +1,189 @@
+using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Source;
+
+internal static class SourceStageThreeChecks
+{
+    /// <summary>
+    /// S01-III fixture-only model checks. No live paths, compiler, external processes
+    /// or hardware evidence are used, even when a fixture contains an HWIR-looking ID.
+    /// </summary>
+    public static int Run()
+    {
+        int count = 0;
+        void Check(bool condition, string caseName)
+        {
+            count++;
+            if (!condition) throw new InvalidOperationException("S01-III smoke failed: " + caseName);
+        }
+
+        const string file = "source/Captured/Math.cs";
+        const string asm = "Fixture.Assembly";
+        const string type = "Fixture.Math";
+        const string overloadA = "M:Fixture.Math.Sum(System.Int32)";
+        const string overloadB = "M:Fixture.Math.Sum(System.Int64)";
+        const string text = "class Math {\r\n  int Sum(int x) => x;\r\n  long Sum(long x) => x;\r\n}";
+        const string hashA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const string hashB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        const string hashC = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+
+        StudioSourceInventorySymbol symbol = new(type, asm, "Class", 2,
+            [new StudioSourceInventoryDeclaration(file, 1, 1, 2)],
+            [
+                new StudioSourceInventoryMember(overloadA, "Method", 1,
+                    [new StudioSourceInventoryMemberLocation(file, 2, 3)],
+                    BlockingReason: "Unsupported candidate syntax; producer-reported",
+                    ProducerStageStatus: new StudioProducerStageStatus(
+                        "Observed", "Unknown", "NotRun", "NotRun", "NotRun", "Unknown")),
+                new StudioSourceInventoryMember(overloadB, "Method", 0,
+                    [new StudioSourceInventoryMemberLocation(file, 3, 3)])
+            ]);
+        StudioSourceInventory inventory = new(
+            "TEST-ONLY", "TEST-ONLY", hashA, [symbol],
+            CapturedSourceFiles: [new StudioCapturedSourceFile(file, hashC, 66)]);
+        var inventoryArt = new StudioArtifactReference("inventory",
+            StudioArtifactKind.SourceInventory, "only-test.json", hashA, 90);
+        var captureArt = new StudioArtifactReference("capture",
+            StudioArtifactKind.CapturedSources, "captured-test.json", hashB, 900);
+        var manifest = new StudioProjectManifest(StudioContractVersions.Project,
+            "test-p", "TEST-ONLY no hardware", [inventoryArt, captureArt]);
+        var graph = new StudioGraphSnapshot(StudioContractVersions.Graph,
+            "test-p", "root", "TEST-ONLY", [], [],
+            Trust: StudioDocumentTrust.StructuralOnly);
+        StudioWorkspaceSession session = new("TEST-ONLY/studio.project.json",
+            manifest, graph,
+            [
+                new StudioArtifactInspection(inventoryArt, "TEST-ONLY/only-test.json", hashA, true, 90),
+                new StudioArtifactInspection(captureArt, "TEST-ONLY/captured-test.json", hashB, true, 900)
+            ],
+            null, null, null, null, [],
+            SourceInventory: inventory,
+            CapturedSourceTexts: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                { [file] = text },
+            SourceDependencies: new Dictionary<string, IReadOnlyList<StudioObservedDependency>>
+            {
+                [asm + "|" + type + "|" + overloadA] =
+                [
+                    new StudioObservedDependency("reads", "Fixture.Foo", asm, file, 2, 12)
+                ]
+            });
+
+        var index = SourceWorkspaceIndex.Create(session.SourceInventory, session.CapturedSourceTexts);
+        var entry = index.FindExact(asm, type, overloadA).Single();
+        SourceSymbolFacts facts = SourceSymbolFacts.Capture(session, 7, entry, stale: false);
+        Check(facts.Availability == SourceFactsAvailability.Available &&
+            facts.CanCopy && facts.Dependencies.Count == 1,
+            "exact accepted inventory yields one source-only dependency");
+        Check(facts.Properties.Any(p => p.Label == "Observed blocked reason" &&
+            p.Value.StartsWith("Unsupported candidate syntax", StringComparison.Ordinal)),
+            "producer blocking reason displayed without rewriting verdict");
+        Check(facts.Properties.Any(p => p.Label.Contains("HWIR") &&
+            p.Value.Contains("Unknown", StringComparison.Ordinal)),
+            "producer HWIR status remains unqualified");
+        Check(facts.CopyText().Contains("SOURCE-ONLY OBSERVATIONS / UNQUALIFIED") &&
+            facts.CopyText().Contains("Roslyn member admission: Unknown") &&
+            facts.CopyText().Contains("S01-C-MEMBER-RELATION-UNPUBLISHED"),
+            "copy text cannot claim Roslyn admission or accepted HWIR mapping");
+        Check(SourceSymbolFacts.Capture(session, 7, entry, true).Availability ==
+            SourceFactsAvailability.Stale, "refused refresh blocks fresh facts");
+        Check(SourceSymbolFacts.Capture(null, 7, entry, false).Availability ==
+            SourceFactsAvailability.NoProject, "no project no facts");
+        Check(SourceSymbolFacts.Capture(session with { SourceInventory = null }, 7, entry, false)
+            .Availability == SourceFactsAvailability.NoInventory, "inventory absent");
+
+        Check(SourceSymbolFacts.Capture(session with
+        {
+            Artifacts = [
+                session.Artifacts[0] with { ActualSha256 = hashB },
+                session.Artifacts[1]
+            ]
+        }, 7, entry, false).Availability == SourceFactsAvailability.Unsupported,
+            "wrong inspected inventory SHA cannot authorize facts");
+        Check(SourceSymbolFacts.Capture(session with
+        {
+            Artifacts = [session.Artifacts[1]]
+        }, 7, entry, false).Availability == SourceFactsAvailability.Unsupported,
+            "no individually inspected inventory no facts");
+
+        StudioSourceInventory dupeMembers = inventory with
+        {
+            Symbols = [symbol with
+            {
+                Members = [symbol.Members![0], symbol.Members[0]]
+            }]
+        };
+        Check(SourceSymbolFacts.Capture(session with { SourceInventory = dupeMembers },
+            7, entry, false).Availability == SourceFactsAvailability.Ambiguous,
+            "duplicate overload identity cannot show facts");
+
+        StudioSourceInventory dupeSource = inventory with
+        {
+            CapturedSourceFiles = [inventory.CapturedSourceFiles![0],
+                inventory.CapturedSourceFiles[0]]
+        };
+        Check(SourceSymbolFacts.Capture(session with { SourceInventory = dupeSource },
+            7, entry, false).Availability == SourceFactsAvailability.Ambiguous,
+            "ambiguous file source identity denied");
+        var foreign = entry with { Assembly = "Other.Assembly" };
+        Check(SourceSymbolFacts.Capture(session, 7, foreign, false).Availability ==
+            SourceFactsAvailability.Ambiguous, "foreign assembly cannot borrow selected facts");
+        Check(SourceSymbolFacts.Capture(session, 7,
+            entry with { Line = 999 }, false).Availability == SourceFactsAvailability.Ambiguous,
+            "unpublished coordinate cannot authorize facts");
+
+        // Legacy SourceDependencies joined (assembly|type|member) strings. A
+        // delimiter collision is not a valid exact source-only relation.
+        StudioSourceInventorySymbol collision = new("Math", "Fixture.Assembly|Fixture",
+            "Class", 1, [new StudioSourceInventoryDeclaration(file, 1, 1, 1)],
+            [new StudioSourceInventoryMember(overloadA, "Method", 1,
+                [new StudioSourceInventoryMemberLocation(file, 2, 3)])]);
+        StudioSourceInventory conflicting = inventory with { Symbols = [symbol, collision] };
+        // An exact key collision can be constructed using (A|B,C,D) versus (A,B|C,D).
+        string member = "M";
+        var t1 = new StudioSourceInventorySymbol("C", "A|B", "Class", 1,
+            [new StudioSourceInventoryDeclaration(file, 1, 1, 1)],
+            [new StudioSourceInventoryMember(member, "Method", 1,
+                [new StudioSourceInventoryMemberLocation(file, 2, 3)])]);
+        var t2 = new StudioSourceInventorySymbol("B|C", "A", "Class", 1,
+            [new StudioSourceInventoryDeclaration(file, 1, 1, 1)],
+            [new StudioSourceInventoryMember(member, "Method", 1,
+                [new StudioSourceInventoryMemberLocation(file, 2, 3)])]);
+        var collisionSession = session with { SourceInventory = conflicting with
+            { Symbols = [t1, t2] } };
+        var collisionEntry = SourceWorkspaceIndex.Create(collisionSession.SourceInventory,
+            collisionSession.CapturedSourceTexts).FindExact("A|B", "C", member).Single();
+        Check(SourceSymbolFacts.Capture(collisionSession, 7, collisionEntry, false)
+            .Availability == SourceFactsAvailability.Ambiguous,
+            "colliding legacy pipe dependency key blocks wrong-member observations");
+
+        // Tab switching is a presentation transition, NOT a new accepted revision.
+        SourceEditorUiState initial = SourceEditorUiState.Initial("test-p", 7);
+        SourceEditorUiState edited = initial.Select(entry).ForQuery("Sum").GoTo(27, 4)
+            with { OutlineVisible = false, FactsVisible = true, CompareOpen = true };
+        Check(edited.IsCurrent("test-p", 7) &&
+            edited.SelectedKey == entry.Key && edited.CodeQuery == "Sum" &&
+            edited.ActiveLine == 27 && !edited.OutlineVisible &&
+            edited.FactsVisible && edited.CompareOpen,
+            "unmounted/recreated stage retains editor context in shell");
+        Check(!edited.IsCurrent("test-p", 8) &&
+            !edited.IsCurrent("other", 7), "old state cannot match new project/revision");
+        SourceEditorUiState refreshed = edited.NewAcceptedRevision("test-p", 8);
+        Check(refreshed.IsCurrent("test-p", 8) && refreshed.SelectedKey is null &&
+            refreshed.CodeQuery == "" && refreshed.FirstLine == 1 &&
+            !refreshed.FactsVisible && !refreshed.CompareOpen,
+            "new accepted revision resets all mutable editor selection");
+        Check(edited.ForQuery(new string('x', 250)).CodeQuery.Length == 128,
+            "literal search text is bounded before storing UI state");
+
+        // The index must remain bounded without fake omission of accepted content.
+        StudioSourceInventorySymbol[] many = Enumerable.Range(0,
+            SourceWorkspaceIndex.MaximumEntries + 5).Select(i =>
+            new StudioSourceInventorySymbol("Demo.Type" + i.ToString("D5"),
+                "TEST.Asm", "Class", 0,
+                [new StudioSourceInventoryDeclaration(file, 1, 1, 0)])).ToArray();
+        var dense = SourceWorkspaceIndex.Create(inventory with { Symbols = many }, null);
+        Check(dense.Truncated && dense.Entries.Count == SourceWorkspaceIndex.MaximumEntries,
+            "25,000-entry cap is explicitly surfaced, not treated as a complete inventory");
+        return count;
+    }
+}
