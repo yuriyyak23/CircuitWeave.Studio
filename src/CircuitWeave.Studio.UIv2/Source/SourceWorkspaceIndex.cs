@@ -1,0 +1,189 @@
+using CircuitWeave.Studio.Integration;
+
+namespace CircuitWeave.Studio.UIv2.Source;
+
+public enum SourceTextState { InventoryOnly, NoText, Available, Unsupported }
+
+/// <summary>
+/// Identity is assembly + full Roslyn type/member ID + exact published location.
+/// Display grouping is never used as an identity or a source-to-HWIR join.
+/// </summary>
+public sealed record SourceOutlineEntry(
+    string Key, string Assembly, string NamespaceLabel, string TypeSymbol,
+    string? MemberId, string Kind, string? File, int? Line, int? Column,
+    string? FileSha256, SourceTextState TextState, string? BlockingReason,
+    string? HwirProducerStatus, string? VerificationProducerStatus,
+    int? ObservedDependencyCount)
+{
+    public string Label => MemberId ?? TypeSymbol;
+    public bool IsMember => MemberId is not null;
+}
+
+public sealed record SourceWorkspaceSelection(
+    string ProjectId, long Revision, SourceOutlineEntry Entry)
+{
+    public bool IsCurrent(string projectId, long revision) =>
+        Revision == revision && string.Equals(ProjectId, projectId, StringComparison.Ordinal);
+}
+
+/// <summary>
+/// Bounded UI-only projection of the already accepted and immutable loader data.
+/// No Roslyn parsing, path reads, rehash of decoded BOM-stripped text, or admission claims.
+/// </summary>
+public sealed class SourceWorkspaceIndex
+{
+    public const int MaximumEntries = 25_000;
+    private readonly IReadOnlyDictionary<string, string>? _captured;
+    private readonly IReadOnlyList<SourceOutlineEntry> _entries;
+
+    private SourceWorkspaceIndex(IReadOnlyList<SourceOutlineEntry> entries,
+        IReadOnlyDictionary<string, string>? captured, bool truncated)
+    {
+        _entries = entries;
+        _captured = captured;
+        Truncated = truncated;
+    }
+
+    public IReadOnlyList<SourceOutlineEntry> Entries => _entries;
+    public bool Truncated { get; }
+
+    public static SourceWorkspaceIndex Create(StudioSourceInventory? inventory,
+        IReadOnlyDictionary<string, string>? captured, CancellationToken cancellationToken = default)
+    {
+        if (inventory is null) return new([], null, false);
+        var files = new Dictionary<string, StudioCapturedSourceFile>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in inventory.CapturedSourceFiles ?? [])
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            // The accepted loader validates the source manifest and raw captured bytes.
+            files.TryAdd(file.Path, file);
+        }
+        var entries = new List<SourceOutlineEntry>();
+        bool truncated = false;
+
+        void Add(string assembly, string type, string? member, string kind,
+            string? path, int? line, int? column, string? blocker, string? hwir,
+            string? evidence, int? dependencies)
+        {
+            if (entries.Count >= MaximumEntries) { truncated = true; return; }
+            string label = type;
+            int dot = label.LastIndexOf('.');
+            string ns = dot < 0 ? "(global)" : label[..dot]; // grouping label only
+            files.TryGetValue(path ?? "", out var capturedFile);
+            var state = SourceTextState.InventoryOnly;
+            if (captured is not null && capturedFile is not null)
+            {
+                state = capturedFile.Sha256.Length != 64 ||
+                    !capturedFile.Sha256.All(char.IsAsciiHexDigit) ||
+                    capturedFile.Length is < 0 or > 2 * 1024 * 1024
+                    ? SourceTextState.Unsupported
+                    : captured.TryGetValue(capturedFile.Path, out var text)
+                        ? text.Length > 2 * 1024 * 1024
+                            ? SourceTextState.Unsupported : SourceTextState.Available
+                        : SourceTextState.NoText;
+            }
+            else if (captured is not null && path is not null) state = SourceTextState.NoText;
+
+            // Length-prefix each field: separators in producer identities cannot collide.
+            string identity = string.Concat(new[] { assembly, type, member ?? "", path ?? "",
+                line?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "",
+                column?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "" }
+                .Select(part => part.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + part));
+            entries.Add(new(identity, assembly, ns, type, member, kind,
+                path, line, column, capturedFile?.Sha256, state,
+                blocker, hwir, evidence, dependencies));
+        }
+
+        foreach (var type in inventory.Symbols)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (truncated) break;
+            var decl = type.Declarations.Count == 1 ? type.Declarations[0] : null;
+            Add(type.Assembly, type.Symbol, null, type.Kind,
+                decl?.File, decl?.Line, decl?.Column, type.BlockingReason,
+                type.ProducerStageStatus?.Hwir, type.ProducerStageStatus?.IndependentVerification, null);
+            foreach (var member in type.Members ?? [])
+            {
+                if (truncated) break;
+                if (member.Locations.Count == 0)
+                {
+                    Add(type.Assembly, type.Symbol, member.Id, member.Kind ?? "Member",
+                        null, null, null, member.BlockingReason ?? type.BlockingReason,
+                        member.ProducerStageStatus?.Hwir, member.ProducerStageStatus?.IndependentVerification,
+                        member.ObservedDependencyCount);
+                    continue;
+                }
+                foreach (var location in member.Locations.Distinct())
+                {
+                    if (truncated) break;
+                    Add(type.Assembly, type.Symbol, member.Id, member.Kind ?? "Member",
+                        location.File, location.Line, location.Column,
+                        member.BlockingReason ?? type.BlockingReason,
+                        member.ProducerStageStatus?.Hwir, member.ProducerStageStatus?.IndependentVerification,
+                        member.ObservedDependencyCount);
+                }
+            }
+        }
+
+        // A virtualized view can show all admitted rows in this bounded projection.
+        // No type/method identity is collapsed by its display label.
+        entries.Sort((a, b) =>
+        {
+            int cmp = string.Compare(a.Assembly, b.Assembly, StringComparison.Ordinal);
+            if (cmp != 0) return cmp;
+            cmp = string.Compare(a.NamespaceLabel, b.NamespaceLabel, StringComparison.Ordinal);
+            if (cmp != 0) return cmp;
+            cmp = string.Compare(a.TypeSymbol, b.TypeSymbol, StringComparison.Ordinal);
+            if (cmp != 0) return cmp;
+            cmp = a.IsMember.CompareTo(b.IsMember);
+            return cmp != 0 ? cmp : string.Compare(a.Key, b.Key, StringComparison.Ordinal);
+        });
+        return new(entries.AsReadOnly(), captured, truncated);
+    }
+
+    public IReadOnlyList<SourceOutlineEntry> Find(string? query)
+    {
+        string term = (query ?? "").Trim();
+        if (term.Length == 0) return _entries;
+        if (term.Length > 256) return [];
+        return _entries.Where(x =>
+            x.Assembly.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+            x.TypeSymbol.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+            (x.MemberId?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+            (x.File?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false)).ToArray();
+    }
+
+    public SourceDocumentModel? OpenText(SourceOutlineEntry entry)
+    {
+        if (entry.TextState != SourceTextState.Available || entry.File is null ||
+            entry.FileSha256 is null || _captured is null ||
+            !_captured.TryGetValue(entry.File, out var text)) return null;
+        return SourceDocumentModel.Create(entry.File, entry.FileSha256, text);
+    }
+}
+
+/// <summary>
+/// No bidirectional member-ID/source-digest bridge is published by the current
+/// StudioSourceInventory + StudioImportedSourceMap contracts. Fail closed.
+/// </summary>
+public static class SourceHwirJump
+{
+    public static string BlockReason(StudioWorkspaceSession session,
+        SourceWorkspaceSelection? selection, long revision, bool stale)
+    {
+        if (stale) return "Stale publication: revalidate before navigation.";
+        if (selection is null || !selection.IsCurrent(session.Project.ProjectId, revision))
+            return "Select a source identity from this accepted revision.";
+        if (!selection.Entry.IsMember)
+            return "Choose an exact member; type labels are not HWIR identities.";
+        if (selection.Entry.TextState != SourceTextState.Available)
+            return "The selected member has no readable, captured source.";
+        if (session.SourceMap is null)
+            return "No accepted source-map artifact is available.";
+        if (!string.Equals(session.SourceMap.SnapshotId, session.Project.ProjectId, StringComparison.Ordinal))
+            return "Source map belongs to a different snapshot.";
+        // Source.Symbol is not a full Roslyn member ID, and SourceIdentityDigest
+        // has no documented projection from CapturedSourceFiles.Sha256.
+        return "Unmapped: published source-map lacks an exact member-ID + source-digest join; HWIR cross-probe is blocked.";
+    }
+}
