@@ -171,7 +171,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                     s.HierarchicalName.StartsWith(scope + ".", StringComparison.Ordinal)) &&
                 (string.IsNullOrWhiteSpace(query) ||
                  s.HierarchicalName.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase) ||
-                 s.VcdCode.Contains(query.Trim(), StringComparison.Ordinal)))
+                 string.Equals(s.VcdCode, query.Trim(), StringComparison.Ordinal)))
             .Skip(Math.Max(0, signalPage) * 6).Take(7).ToArray() ?? [],
             catalog, query, scope, signalPage);
 
