@@ -20,6 +20,7 @@ void Check(bool ok, string name)
     if (!ok) throw new InvalidOperationException("UIv2 smoke failed: " + name);
 }
 checks += SourceEditorS01Checks.Run();
+checks += ImportTemplateSmoke.Run();
 checks += SourceStageThreeChecks.Run();
 checks += OverviewCapabilitiesSmoke.Run();
 Check(StageCatalog.All.Count == 8, "stage count");
