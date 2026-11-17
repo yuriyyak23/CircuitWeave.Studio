@@ -46,7 +46,7 @@ internal sealed class StudioRoot : Component
         {
             if (selection is not null &&
                 (workspace is null ||
-                 !selection.IsCurrent(workspace.Project.ProjectId, docs.Revision))) return;
+                 !selection.IsCurrent(workspace, docs.Revision))) return;
             setSelectedSource(selection);
             setInspector(true);
         }
