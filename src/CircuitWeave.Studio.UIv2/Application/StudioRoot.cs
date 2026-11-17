@@ -19,6 +19,9 @@ internal sealed class StudioRoot : Component
 {
     private readonly ReadOnlyProjectGateway _gateway = new();
     private readonly ProjectLoadGate _loadGate = new();
+    private StudioWorkspaceSession? _acceptedSelectionSession;
+    private long _acceptedSelectionRevision;
+    private bool _suspendSelection;
 
     public override Element Render()
     {
@@ -36,7 +39,12 @@ internal sealed class StudioRoot : Component
         void Open(WorkbenchView view) => setDocs(docs.Open(view));
         void SelectNode(string id)
         {
-            if (workspace is not null && workspace.Graph.Nodes.Any(n => n.Id == id))
+            // An event from a disposed previous graph/document cannot select
+            // a reused node ID in the next accepted project or revision.
+            if (!_suspendSelection && !stale &&
+                ReferenceEquals(workspace, _acceptedSelectionSession) &&
+                docs.Revision == _acceptedSelectionRevision &&
+                workspace is not null && workspace.Graph.Nodes.Count(n => n.Id == id) == 1)
                 setSelectedNode(id);
         }
 
@@ -45,6 +53,7 @@ internal sealed class StudioRoot : Component
             (int epoch, CancellationToken token) ticket;
             try { ticket = _loadGate.Begin(); }
             catch (ObjectDisposedException) { return; }
+            _suspendSelection = true;
             setBusy(true);
             setMessage("Inspecting publication and validating artifact bytes…");
             try
@@ -59,9 +68,13 @@ internal sealed class StudioRoot : Component
                 }
 
                 StudioWorkspaceSession accepted = response.Value;
+                DocumentWorkspace nextDocuments = docs.NewSnapshot();
+                _acceptedSelectionSession = accepted;
+                _acceptedSelectionRevision = nextDocuments.Revision;
+                _suspendSelection = false;
                 setWorkspace(accepted);
                 setPath(accepted.ProjectPath);
-                setDocs(docs.NewSnapshot());
+                setDocs(nextDocuments);
                 setSelectedNode(null);
                 setStale(false);
                 setMessage("Validated publication bytes · Structural only · NOT VERIFIED");
@@ -101,6 +114,7 @@ internal sealed class StudioRoot : Component
         void Cancel()
         {
             _loadGate.Cancel();
+            _suspendSelection = stale;
             setBusy(false);
             setMessage("Load cancelled · previous accepted snapshot retained.");
         }
@@ -120,7 +134,7 @@ internal sealed class StudioRoot : Component
         }, "startup-only");
 
         Element active = WorkspaceRouter.Render(docs.Active, workspace, Open, () => _ = BrowseAsync(),
-            selectedNode, SelectNode, stale);
+            selectedNode, SelectNode, stale, docs.Revision);
 
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
             () => _ = BrowseAsync(), Refresh, Cancel, Open,
