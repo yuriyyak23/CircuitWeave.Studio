@@ -9,7 +9,7 @@ internal static class Program
     {
         try
         {
-            StartupOptions.InitialProject = StartupOptions.ResolveProject(args);
+            StartupOptions.ResolveArguments(args);
         }
         catch (ArgumentException ex)
         {
@@ -23,7 +23,26 @@ internal static class Program
 internal static class StartupOptions
 {
     internal static string? InitialProject { get; set; }
+    internal static string? InitialToolProfile { get; set; }
     internal static string? Error { get; set; }
+
+    internal static void ResolveArguments(IReadOnlyList<string> args)
+    {
+        var projectArguments = new List<string>();
+        for (int i = 0; i < args.Count; i++)
+        {
+            if (args[i] == "--external-tools-profile")
+            {
+                if (InitialToolProfile is not null || ++i >= args.Count ||
+                    !Path.IsPathFullyQualified(args[i]) ||
+                    !Path.GetExtension(args[i]).Equals(".json", StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException("A single absolute --external-tools-profile <local.json> is required.");
+                InitialToolProfile = Path.GetFullPath(args[i]);
+            }
+            else projectArguments.Add(args[i]);
+        }
+        InitialProject = ResolveProject(projectArguments);
+    }
 
     internal static string? ResolveProject(IReadOnlyList<string> args)
     {
