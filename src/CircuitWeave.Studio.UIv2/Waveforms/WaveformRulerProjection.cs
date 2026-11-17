@@ -3,7 +3,8 @@ using CircuitWeave.Studio.Traces.VcdIndex;
 namespace CircuitWeave.Studio.UIv2.Waveforms;
 
 /// <summary>One exact tick label positioned within the current native plot width.</summary>
-public sealed record WaveformRulerMark(ulong Tick, double X, double LabelLeft, string Label);
+public sealed record WaveformRulerMark(
+    ulong Tick, double X, double LabelLeft, string Label, string VisibleLabel);
 
 /// <summary>
 /// Adaptive bounded ruler: no clipping at the right edge, no speculative units,
@@ -28,9 +29,14 @@ public static class WaveformRulerProjection
             previousTick = tick;
             string label = WaveformIndexedViewport.FormatTick(tick, acceptedTimescale);
             double x = WaveformPreviewIndex.X(tick, window, (int)width);
-            double labelWidth = Math.Min(width, Math.Max(32, Math.Min(140, label.Length * 6.5)));
+            // Labels shrink for narrow native panels, while the full exact
+            // timestamp remains exposed through the UIA automation name.
+            int maxChars = Math.Max(6, (int)(width / (divisions + 1) / 6.5 - 2));
+            string visible = label.Length <= maxChars ? label :
+                label[..(maxChars - 1)] + "…";
+            double labelWidth = Math.Min(width, Math.Max(32, visible.Length * 6.5));
             double left = Math.Clamp(x - labelWidth / 2, 0, width - labelWidth);
-            marks.Add(new WaveformRulerMark(tick, x, left, label));
+            marks.Add(new WaveformRulerMark(tick, x, left, label, visible));
         }
         return marks;
     }
