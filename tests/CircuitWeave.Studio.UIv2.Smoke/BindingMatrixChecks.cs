@@ -139,7 +139,7 @@ internal static class BindingMatrixChecks
         check(declaredVersions.Providers.Count == 2 &&
             declaredVersions.Providers.All(x => x.Key == "candidate") &&
             declaredVersions.Providers.Select(x => x.ProviderVersion)
-                .Order(StringComparer.Ordinal).SequenceEqual(
+                .OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(
                     new[] { "1.0", "different-version" }),
             "S02 provider triage keeps separately authored versions distinct");
         check(BindingMatrixProjection.Count(providerCollision.Rows, "", "All", "candidate",
