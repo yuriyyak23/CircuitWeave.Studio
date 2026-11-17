@@ -202,7 +202,7 @@ public static class OptimizationPreviewProjector
         // An ending EOL contributes one more empty decoded line. If the line
         // cap cut that final position, never describe the visible capture as complete.
         bool omittedFinalLine = lines.Count == MaxLines && cursor == limit &&
-            limit > 0 && text[limit - 1] is '\r' or '\n';
+            limit > 0 && (text[limit - 1] is '\r' or '\n');
         bool truncated = limit < text.Length || cursor < limit ||
             clippedLine || omittedFinalLine;
 
