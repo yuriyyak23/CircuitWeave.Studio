@@ -86,3 +86,16 @@ connector commit or GitHub mergeability is not an execution result.
 
 Further work must be a separate incremental PR; do **not** mark the complete
 UXV2-DOCS phase or hardware execution as delivered on this source slice.
+
+## GitHub Actions observation (current PR)
+
+The initial commit of this PR triggered:
+- [UIv2 Windows build and smoke run #44159096045](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44159096045) — **failure**.
+- [External tools no-EDA validation run #44159095913](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44159095913) — **failure**.
+
+The workflow jobs returned no individual step results; log download returned
+`404 BlobNotFound`. **Root cause unknown**, so no compilation/test diagnosis
+is claimed. A subsequent fix removed explicit `Compile Include` for the new
+smoke file to avoid duplicating the SDK default wildcard. It has not been
+confirmed that this change resolves the CI failures; the latest head must be
+built on a functioning Windows runner with accessible logs before merge.
