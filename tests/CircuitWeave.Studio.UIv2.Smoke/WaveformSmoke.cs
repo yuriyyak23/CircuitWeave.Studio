@@ -294,6 +294,29 @@ internal static class WaveformSmoke
                 sparse.Signals.Count == 1 &&
                 sparse.Signals[0].HierarchicalName == "top.worker.s99999",
                 "S06 100k-worker bounded search and sparse exact-code lookup");
+
+            IReadOnlyList<WaveformRulerMark> compactRuler =
+                WaveformRulerProjection.Build(new(0, ulong.MaxValue), 220, null);
+            IReadOnlyList<WaveformRulerMark> wideRuler =
+                WaveformRulerProjection.Build(new(0, 90), 580, pinned.Index.Timescale);
+            IReadOnlyList<WaveformRulerMark> oneTickRuler =
+                WaveformRulerProjection.Build(new(ulong.MaxValue - 1, ulong.MaxValue),
+                    400, null);
+            IReadOnlyList<WaveformRulerMark> zeroRuler =
+                WaveformRulerProjection.Build(new(0, 0), 220, null);
+            check(compactRuler.Count == 2 &&
+                compactRuler[1].Tick == ulong.MaxValue &&
+                compactRuler[1].Label == ulong.MaxValue + " ticks" &&
+                compactRuler.All(mark => mark.LabelLeft >= 0 &&
+                    mark.LabelLeft + mark.VisibleLabel.Length * 6.5 <= 220 + 0.1) &&
+                compactRuler[1].VisibleLabel.Length < compactRuler[1].Label.Length,
+                "S06 compact ruler retains exact UIA ticks and bounded visible labels");
+            check(wideRuler.Count >= 3 && wideRuler[^1].Tick == 90 &&
+                wideRuler[^1].Label.EndsWith(" ns", StringComparison.Ordinal) &&
+                oneTickRuler.Count == 2 &&
+                oneTickRuler[^1].Tick == ulong.MaxValue && zeroRuler.Count == 1,
+                "S06 adaptive ruler timescale, uint64 and duplicate-tick suppression");
+
             check(Reject(() => WaveformSignalSearch.Find(
                 largeCatalog with { Signals = [.. largeSignals, largeSignals[0]] },
                 "", "", 0)), "S06 >100k signal catalog explicitly refused");
