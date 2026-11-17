@@ -1,0 +1,127 @@
+using System.Text;
+using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Graph;
+
+namespace CircuitWeave.Studio.UIv2.Comparison;
+
+public sealed record ComparisonArtifactRow(string ArtifactId, string Kind,
+    string Sha256, long Bytes, bool ExactInspected);
+
+public sealed record ComparisonSideInventory(
+    string ProjectId, long Revision, string GraphArtifactId, string GraphSha256,
+    string GraphStatus, int Nodes, int Edges, int ArtifactCount,
+    int NotDigestBound, IReadOnlyList<ComparisonArtifactRow> Artifacts);
+
+/// <summary>
+/// Bounded inventory comparison, never node/edge alignment or semantic/PPA evidence.
+/// No file IO, parsing, path export, or OS clipboard access in this projection.
+/// </summary>
+public sealed record ComparisonInventory(
+    ComparisonSideInventory Primary, ComparisonSideInventory Secondary,
+    bool SameExactGraphBytes, bool OverBudget)
+{
+    public int NodeCountDelta => Secondary.Nodes - Primary.Nodes;
+    public int EdgeCountDelta => Secondary.Edges - Primary.Edges;
+    public int ArtifactCountDelta => Secondary.ArtifactCount - Primary.ArtifactCount;
+
+    public ComparisonInventory Swap() =>
+        new(Secondary, Primary, SameExactGraphBytes, OverBudget);
+
+    /// <summary>Redacted clipboard preview only; no filesystem writer exists.</summary>
+    public string PreviewMarkdown(bool historicalPrimary = false)
+    {
+        static string Safe(string? value)
+        {
+            if (string.IsNullOrEmpty(value)) return "Unavailable";
+            return new string(value.Take(128).Select(c =>
+                char.IsControl(c) || c is '|' or '<' or '>' || c == (char)96 ? ' ' : c).ToArray());
+        }
+
+        StringBuilder b = new();
+        b.AppendLine("# Independent snapshot inventory")
+            .AppendLine()
+            .AppendLine("UNQUALIFIED · UI REVIEW ONLY · NOT PROOF/SIGNOFF")
+            .AppendLine("Independent loader admissions; no structural/semantic equivalence, cross-probe or PPA causality.")
+            .AppendLine("Privacy preview: manifest/absolute paths, source text, notes and tool logs OMITTED.")
+            .AppendLine(historicalPrimary
+                ? "Primary: HISTORICAL PIN · no longer the current accepted project."
+                : "Primary: pinned accepted UI session.")
+            .AppendLine(SameExactGraphBytes
+                ? "Graph: identical inspected bytes only; graph objects NOT PAIRED."
+                : "Graph: UNRELATED / UNMAPPED · graph objects NOT PAIRED.")
+            .AppendLine(OverBudget ? "Inventory: over budget; only count summaries shown." :
+                "Inventory: bounded independent artifact rows, no inferred added/removed/changed rows.")
+            .AppendLine()
+            .AppendLine("| Scope | Primary | Secondary | Delta (secondary - primary) |")
+            .AppendLine("| --- | ---: | ---: | ---: |")
+            .AppendLine($"| Nodes | {Primary.Nodes} | {Secondary.Nodes} | {NodeCountDelta:+#;-#;0} |")
+            .AppendLine($"| Edges | {Primary.Edges} | {Secondary.Edges} | {EdgeCountDelta:+#;-#;0} |")
+            .AppendLine($"| Artifacts | {Primary.ArtifactCount} | {Secondary.ArtifactCount} | {ArtifactCountDelta:+#;-#;0} |");
+        void Side(string title, ComparisonSideInventory s)
+        {
+            b.AppendLine().AppendLine("## " + title)
+                .AppendLine("Project ID: " + Safe(s.ProjectId))
+                .AppendLine("UI accepted revision: " + s.Revision)
+                .AppendLine("Graph admission: " + Safe(s.GraphStatus))
+                .AppendLine("Graph artifact ID: " + Safe(s.GraphArtifactId))
+                .AppendLine("Inspected graph SHA-256: " + Safe(s.GraphSha256))
+                .AppendLine("Artifacts without exact declared digest+size: " + s.NotDigestBound);
+            if (s.Artifacts.Count == 0) return;
+            b.AppendLine("| Kind | Artifact ID | Inspected SHA-256 | Bytes | Digest-bound |")
+                .AppendLine("| --- | --- | --- | ---: | --- |");
+            foreach (ComparisonArtifactRow a in s.Artifacts)
+                b.AppendLine("| " + Safe(a.Kind) + " | " + Safe(a.ArtifactId) + " | " +
+                    Safe(a.Sha256) + " | " + a.Bytes + " | " + (a.ExactInspected ? "Yes" : "No") + " |");
+        }
+        Side("Primary", Primary);
+        Side("Secondary", Secondary);
+        return b.ToString();
+    }
+}
+
+public static class ComparisonProjection
+{
+    public const int MaxItemsPerSide = 12_000;
+    public const int MaxArtifactRowsPerSide = 24;
+
+    public static ComparisonInventory Build(ComparisonScope scope, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        token.ThrowIfCancellationRequested();
+        bool overBudget = TooLarge(scope.Left.Session) || TooLarge(scope.Right.Session);
+        ComparisonSideInventory left = Inspect(scope.Left, overBudget, token);
+        ComparisonSideInventory right = Inspect(scope.Right, overBudget, token);
+        return new(left, right, scope.SameExactGraphBytes, overBudget);
+    }
+
+    private static bool TooLarge(StudioWorkspaceSession s) =>
+        (long)s.Graph.Nodes.Count + s.Graph.Edges.Count + s.Artifacts.Count > MaxItemsPerSide;
+
+    private static bool Sha(string? sha) => sha is { Length: 64 } &&
+        sha.All(c => c is >= '0' and <= '9' or >= 'A' and <= 'F' or >= 'a' and <= 'f');
+
+    private static bool Exact(StudioArtifactInspection a) =>
+        a.HasDeclaredDigest && Sha(a.Artifact.Sha256) && Sha(a.ActualSha256) &&
+        string.Equals(a.Artifact.Sha256, a.ActualSha256, StringComparison.OrdinalIgnoreCase) &&
+        a.ActualSize >= 0 && a.Artifact.ByteLength == a.ActualSize;
+
+    private static ComparisonSideInventory Inspect(SnapshotSide side, bool overBudget,
+        CancellationToken token)
+    {
+        StudioWorkspaceSession s = side.Session;
+        token.ThrowIfCancellationRequested();
+        var (capture, reason) = HwirGraphCapture.Inspect(s, side.AcceptedRevision);
+        ComparisonArtifactRow[] rows = overBudget ? [] : s.Artifacts
+            .Take(MaxArtifactRowsPerSide)
+            .Select(a => new ComparisonArtifactRow(a.Artifact.Id, a.Artifact.Kind.ToString(),
+                Sha(a.ActualSha256) ? a.ActualSha256.ToLowerInvariant() : "NotAvailable",
+                a.ActualSize, Exact(a))).ToArray();
+        token.ThrowIfCancellationRequested();
+        return new(s.Project.ProjectId, side.AcceptedRevision,
+            capture?.ArtifactId ?? "NotAvailable",
+            capture?.Sha256 ?? "NotAvailable",
+            capture is null ? reason : "Inspected · structural only · NOT VERIFIED",
+            s.Graph.Nodes.Count, s.Graph.Edges.Count, s.Artifacts.Count,
+            s.Artifacts.Count(a => !Exact(a)), rows);
+    }
+}
