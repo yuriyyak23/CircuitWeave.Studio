@@ -52,7 +52,8 @@ public static class RetireObservationProjection
         List<RetireDocumentView> docs = [];
         List<RetireObservedRow> rows = [];
         int rejected = 0;
-        bool eventsCapped = (traces?.Count ?? 0) > MaxTraces;
+        bool eventsCapped = false;
+        bool documentsCapped = (traces?.Count ?? 0) > MaxTraces;
         for (int t = 0; t < Math.Min(traces?.Count ?? 0, MaxTraces); t++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -100,7 +101,7 @@ public static class RetireObservationProjection
             .ToArray();
         bool blocksCapped = blocks.Length > MaxBlocks;
         return new(graph.SnapshotId, docs, rows,
-            blocks.Take(MaxBlocks).ToArray(), rejected, eventsCapped, blocksCapped);
+            blocks.Take(MaxBlocks).ToArray(), rejected, eventsCapped || documentsCapped, blocksCapped);
     }
 
     public static RetireQueryPage Query(RetireObservationSnapshot capture, RetireQuery query,
