@@ -31,6 +31,8 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Evidence/EvidenceMatrixProjector.cs" Link="EvidenceMatrixProjector.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Integrations/ExternalViewerContract.cs" Link="ExternalViewerContract.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformPreviewIndex.cs" Link="WaveformPreviewIndex.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformIndexedViewport.cs" Link="WaveformIndexedViewport.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.WinUI/Components/WaveformSignalHierarchy.cs" Link="WaveformSignalHierarchy.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformArtifactAssociation.cs" Link="WaveformArtifactAssociation.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageAvailability.cs" Link="StageAvailability.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalWorkspaceProjection.cs" Link="PhysicalWorkspaceProjection.cs" />
