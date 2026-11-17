@@ -6,7 +6,7 @@ using static Microsoft.UI.Reactor.Factories;
 namespace CircuitWeave.Studio.UIv2.Shell;
 
 internal sealed record MainMenuProps(
-    Action Open, Action Refresh, Action Cancel, Action<WorkbenchView> Navigate,
+    Action Open, Action ImportTemplate, Action Refresh, Action Cancel, Action<WorkbenchView> Navigate,
     Action ToggleExplorer, Action ToggleInspector, Action ToggleOutput,
     Action CloseActive, bool HasProject, bool Loading,
     Action QuickOpen, Action CommandPalette,
@@ -19,6 +19,7 @@ internal sealed class MainMenuBar : Component<MainMenuProps>
     public override Element Render() => MenuBar(
         Menu("File",
             MenuItem("Open publication…", Props.Open),
+            MenuItem("Import C# Template… (local)", Props.ImportTemplate),
             MenuItem("Refresh validated publication", Props.Refresh),
             MenuItem("Cancel loading", Props.Cancel),
             MenuSeparator(),
