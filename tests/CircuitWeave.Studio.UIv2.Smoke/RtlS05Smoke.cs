@@ -62,6 +62,16 @@ internal static class RtlS05Smoke
               "rtl-candidate", DigestB, "Code"), "changed RTL sha");
         Check(!items[0].Identity.HasExactIdentity("test-only", 2,
               "rtl-candidate", DigestA, "Netlist"), "different view kind");
+        // No published typed RTL→source span exists. A cross-stage jump may not
+        // use the stage-entry default, name matching, or stale artifact state.
+        Check(RtlArtifactSelection.Resolve(items, "test-only", 2, null, false) is null &&
+              RtlArtifactSelection.Resolve(items, "test-only", 2,
+                  items[0].Identity with { Sha256 = DigestB }, false) is null &&
+              RtlArtifactSelection.Resolve(items, "test-only", 2,
+                  items[0].Identity, true) is null &&
+              RtlArtifactSelection.Resolve(items, "test-only", 2,
+                  items[0].Identity, false)?.CanDisplay == true,
+            "no exact mapping means no jump; exact current selection remains available");
         Check(RtlWorkspaceProjection.From(null, 1).Count == 0, "NoProject");
         Check(RtlWorkspaceProjection.From(session, 0).Count == 0, "no accepted revision");
         Check(!RtlWorkspaceProjection.From(session with { RtlPreviews = null }, 2)[0].CanDisplay,
@@ -70,6 +80,11 @@ internal static class RtlS05Smoke
             "ambiguous preview fail closed");
         Check(!RtlWorkspaceProjection.From(Fixture(digest: DigestB, declared: DigestA), 2)[0]
             .CanDisplay, "wrong SHA blocked");
+        // S05-V: the view must never reselect another candidate to hide bad bytes.
+        var badRtl = RtlWorkspaceProjection.From(Fixture(digest: DigestB, declared: DigestA), 2);
+        Check(RtlArtifactSelection.Resolve(badRtl, "test-only", 2,
+                  null, false, allowInitialSelection: true)?.CanDisplay != true,
+            "bad RTL SHA disables initial code view");
         Check(!RtlWorkspaceProjection.From(Fixture(declaredSize: 100), 2)[0].CanDisplay,
             "wrong declared byte size blocked");
         Check(!RtlWorkspaceProjection.From(Fixture(size: 0), 2)[0].CanDisplay,
