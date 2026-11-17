@@ -20,7 +20,10 @@ namespace CircuitWeave.Studio.UIv2.Views;
 internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
 {
     private CancellationTokenSource? _indexOperation;
+    private CancellationTokenSource? _probeOperation;
     private long _viewportTicket;
+    private long _browserTicket;
+    private long _probeTicket;
     private sealed record Prepared(StudioWorkspaceSession Session, long Revision,
         WaveformPreviewIndex Index, WaveformSignalHierarchy Hierarchy);
     private sealed record IndexedViewport(StudioWorkspaceSession Session, long Revision,
@@ -28,6 +31,11 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         IReadOnlyList<WaveformIndexedRow> Rows);
     private sealed record ExactPage(StudioWorkspaceSession Session, long Revision,
         string Signal, WaveformTickWindow Window, VcdRangePage Page);
+    private sealed record SignalBrowserPage(StudioWorkspaceSession Session, long Revision,
+        StudioSignalCatalog Catalog, string Scope, string Query, int Page,
+        WaveformSignalSearchPage Results);
+    private sealed record ExactProbe(StudioWorkspaceSession Session, long Revision,
+        PinnedVcdIndex Index, string Signal, ulong Tick, VcdIndexedCarryIn Observation);
 
     public override Element Render()
     {
@@ -60,6 +68,10 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             UseState<IReadOnlyList<ulong>>([]);
         (ulong? rangeStart, Action<ulong?> setRangeStart) = UseState<ulong?>(null);
         (ulong? rangeEnd, Action<ulong?> setRangeEnd) = UseState<ulong?>(null);
+        (SignalBrowserPage? signalResults, Action<SignalBrowserPage?> setSignalResults) =
+            UseState<SignalBrowserPage?>(null);
+        (ExactProbe? probe, Action<ExactProbe?> setProbe) = UseState<ExactProbe?>(null);
+        (bool probing, Action<bool> setProbing) = UseState(false);
         (bool busy, Action<bool> setBusy) = UseState(false);
         (string diagnostic, Action<string> setDiagnostic) =
             UseState("Observations are Unqualified; independent verification NotRun.");
@@ -88,8 +100,14 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             setBookmarks([]);
             setRangeStart(null);
             setRangeEnd(null);
+            setSignalResults(null);
+            setProbe(null);
+            setProbing(false);
+            Interlocked.Increment(ref _browserTicket);
+            Interlocked.Increment(ref _probeTicket);
             Interlocked.Increment(ref _viewportTicket);
             _indexOperation?.Cancel();
+            _probeOperation?.Cancel();
             setBusy(false);
             if (session is not null && timeline is not null)
             {
@@ -121,7 +139,12 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 }
                 _ = PrepareAsync();
             }
-            return () => { cancellation.Cancel(); _indexOperation?.Cancel(); };
+            return () =>
+            {
+                cancellation.Cancel();
+                _indexOperation?.Cancel();
+                _probeOperation?.Cancel();
+            };
         }, session, Props.Revision, timeline);
 
         bool current = session is not null && !Props.Stale &&
@@ -166,14 +189,50 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             ReferenceEquals(p.Session, session) && p.Revision == revision &&
             p.Signal == active?.HierarchicalName && p.Window == visible ? p : null;
 
-        StudioSignalDescription[] choices = UseMemo(() => catalog?.Signals
-            .Where(s => (scope.Length == 0 ||
-                    s.HierarchicalName.StartsWith(scope + ".", StringComparison.Ordinal)) &&
-                (string.IsNullOrWhiteSpace(query) ||
-                 s.HierarchicalName.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(s.VcdCode, query.Trim(), StringComparison.Ordinal)))
-            .Skip(Math.Max(0, signalPage) * 6).Take(7).ToArray() ?? [],
-            catalog, query, scope, signalPage);
+        SignalBrowserPage? browser = signalResults is { } filtered && current &&
+            ReferenceEquals(filtered.Session, session) && filtered.Revision == revision &&
+            ReferenceEquals(filtered.Catalog, catalog) &&
+            filtered.Scope == scope && filtered.Query == query && filtered.Page == signalPage
+            ? filtered : null;
+        StudioSignalDescription[] choices = browser?.Results.Signals.ToArray() ?? [];
+        bool hasNextSignals = browser?.Results.HasNext ?? false;
+
+        // Do not filter 100k signal names during Render. One cancelling worker
+        // delivers a bounded page; old snapshots and old text queries are refused.
+        UseEffect(() =>
+        {
+            CancellationTokenSource stop = new();
+            long request = Interlocked.Increment(ref _browserTicket);
+            setSignalResults(null);
+            if (current && catalog is not null && session is not null)
+            {
+                async Task FilterAsync()
+                {
+                    try
+                    {
+                        WaveformSignalSearchPage found = await Task.Run(() =>
+                            WaveformSignalSearch.Find(catalog, scope, query, signalPage, stop.Token),
+                            stop.Token);
+                        if (!stop.IsCancellationRequested &&
+                            Interlocked.Read(ref _browserTicket) == request &&
+                            ReferenceEquals(Props.Session, session) &&
+                            Props.Revision == revision && !Props.Stale)
+                            setSignalResults(new SignalBrowserPage(session, revision, catalog,
+                                scope, query, signalPage, found));
+                    }
+                    catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+                    catch (Exception ex) when (ex is InvalidDataException or ArgumentException)
+                    {
+                        if (!stop.IsCancellationRequested &&
+                            Interlocked.Read(ref _browserTicket) == request)
+                            setDiagnostic("Signal search Blocked: " +
+                                UiSafetyPolicy.Preview(ex.Message, 150));
+                    }
+                }
+                _ = FilterAsync();
+            }
+            return () => { stop.Cancel(); Interlocked.Increment(ref _browserTicket); };
+        }, session, revision, catalog, scope, query, signalPage, Props.Stale);
 
         // One request ticket for all eight rows and one atomic state transition.
         // All disk reads, SHA hashing and projection are outside Reactor Render.
