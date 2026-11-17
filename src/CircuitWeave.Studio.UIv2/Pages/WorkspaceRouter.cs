@@ -18,7 +18,8 @@ internal static class WorkspaceRouter
         Action<BindingRowSelection> selectBinding,
         SourceComparisonPin? pinnedSource, Action<SourceComparisonPin?> pinSource,
         SourceEditorUiState sourceEditor, Action<SourceEditorUiState> saveSourceEditor,
-        Action<string, string?> selectBindingArtifacts, bool bindingChoiceBusy) => view switch
+        Action<string, string?> selectBindingArtifacts, bool bindingChoiceBusy,
+        Action cancelBindingArtifacts) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision)),
