@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-17. **Repository:** `yuriyyak23/CircuitWeave.Studio` only.
 **Base:** `master` at `7bcc4c2c6a28d7d10971577e55ea5398980f77c9`.
-**Status:** implementation committed to a **Draft PR**; do not infer merged, built or Windows GUI accepted.
+**Status:** implementation committed to [**Draft PR #27**](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/27); do not infer merged, built or Windows GUI accepted.
 **Strategy:** [S06](../strategy/06-SIMULATION.md), [trust semantics](../strategy/DATA-AND-TRUST.md),
 [acceptance](../strategy/ACCEPTANCE.md). Previous implementation:
 [S06 phase II](S06_PHASE_II_INDEXED_VIEWPORT.md),
@@ -96,7 +96,7 @@ a `retire cycle` without producer-provided mapping.
 | Changed VCD SHA; wrong signal ID; cancelled query | Negative smoke *added*; **NotRun locally** |
 | `ulong.MaxValue`, no overflow | Negative smoke *added*; **NotRun locally** |
 | Windows x64 .NET 11 build | **NotRun locally**; no dotnet SDK in connected runtime |
-| GitHub Actions Windows smoke | **NotRun / or status to be attached in PR**; do not infer PASS from code |
+| GitHub Actions Windows smoke | **Failed** on Draft head ([UIv2 #44158963869](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44158963869), [External Tools #44158963942](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44158963942)); job steps empty, logs HTTP 404 BlobNotFound, cause **unknown**; this is not a compiler diagnostic |
 | Native 1366×768 / 1440×900, 100/125/150/200% DPI | **NotRun**; screenshots and keyboard/UIA/Narrator inspection required |
 | Mouse/keyboard focus, 100k events, p95/RSS | **NotRun**; actual measurements required |
 | No external EDA launches | **No new call sites in code**; native process instrumentation **NotRun** |
