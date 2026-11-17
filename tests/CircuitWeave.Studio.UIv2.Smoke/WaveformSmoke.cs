@@ -438,6 +438,46 @@ internal static class WaveformSmoke
                 beforeMaxEdge.Complete && beforeMaxEdge.Transition is null,
                 "S06 prev/next handles uint64 max without overflow or phantom edge");
 
+            // 1050 real, on-disk test events cross the per-code sparse
+            // checkpoint stride of 512. A quiet independent bus must not be
+            // skipped by busy global checkpoints for the scalar code.
+            var checkpointPath = Path.GetFullPath(
+                Path.Combine(directory, "checkpoint-neighbors.vcd"));
+            var checkpointBody = new StringBuilder();
+            for (int i = 1; i <= 1050; i++)
+            {
+                checkpointBody.Append('#').Append(i).Append('\n')
+                    .Append(i % 2 == 0 ? "0!\n" : "1!\n");
+                if (i == 250) checkpointBody.Append("b0011 #\n");
+                if (i == 900) checkpointBody.Append("b11XZ #\n");
+            }
+            await File.WriteAllTextAsync(checkpointPath, header + checkpointBody,
+                Encoding.ASCII);
+            PinnedVcdIndex checkpointPinned =
+                await PinnedVcdSummary.CaptureSelectedAsync(checkpointPath);
+            VcdIndexedAdjacent atMarkerNext = await PinnedVcdSummary.ReadAdjacentAsync(
+                checkpointPinned, "top.a", 512, true);
+            VcdIndexedAdjacent atMarkerPrev = await PinnedVcdSummary.ReadAdjacentAsync(
+                checkpointPinned, "top.a", 513, false);
+            VcdIndexedAdjacent awayNext = await PinnedVcdSummary.ReadAdjacentAsync(
+                checkpointPinned, "top.a", 800, true);
+            VcdIndexedAdjacent awayPrev = await PinnedVcdSummary.ReadAdjacentAsync(
+                checkpointPinned, "top.a", 800, false);
+            VcdIndexedAdjacent quietBefore = await PinnedVcdSummary.ReadAdjacentAsync(
+                checkpointPinned, "top.bus", 899, false);
+            VcdIndexedAdjacent quietAfter = await PinnedVcdSummary.ReadAdjacentAsync(
+                checkpointPinned, "top.bus", 251, true);
+            check(atMarkerNext.Complete && atMarkerNext.Transition?.Timestamp == 513 &&
+                atMarkerPrev.Complete && atMarkerPrev.Transition?.Timestamp == 512 &&
+                awayNext.Complete && awayNext.Transition?.Timestamp == 801 &&
+                awayPrev.Complete && awayPrev.Transition?.Timestamp == 799 &&
+                checkpointPinned.Index.CheckpointCount >= 4,
+                "S06 512-event code markers preserve exact neighbor ordering");
+            check(quietBefore.Complete && quietBefore.Transition?.Timestamp == 250 &&
+                quietAfter.Complete && quietAfter.Transition?.Timestamp == 900 &&
+                quietAfter.Transition.Value == "11XZ",
+                "S06 quiet code is never skipped by busy global checkpoints");
+
             var noScale = Path.GetFullPath(Path.Combine(directory, "without-timescale.vcd"));
             await File.WriteAllTextAsync(noScale,
                 header.Replace("$timescale 1 ns $end\n", "", StringComparison.Ordinal) + samples,
