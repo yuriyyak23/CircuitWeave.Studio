@@ -1,71 +1,20 @@
-# UXV2-BASE · Project Overview four-axis capability / first-run slice
+# UXV2-BASE · integration of PR #20 into current UIv2 Project Overview
 
-Status: proposed source increment on a separate branch; Windows native QA **NotRun**.
-Scope: \`src/CircuitWeave.Studio.UIv2\` + portable UIv2 Smoke, no producer,
-ToolBridge, WinUI legacy, external executors, registry or project importer changes.
+This entry records the resolution of [PR #20](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/20) against `master` at `3123eec11524400ecc4720c87cba89dd15310edf`. It is **not** evidence of a Windows build or hardware verification.
 
-## Source audit and contract
+## Conflict and resolution
 
-- \`docs/strategy/DELIVERY-PLAN.md\`: P0 UXV2-BASE is the next shared shell slice.
-- \`docs/strategy/SHARED-UX.md\`: Stage tiles need separate Artifact, Execution,
-  Evidence, Tool facets; first run must not invent publications or demo results.
-- \`docs/strategy/DATA-AND-TRUST.md\`: a validated manifest is artifact integrity
-  **not** producer execution, independent verification, or installed tool capability.
-- \`StudioWorkspaceSession\`: accepted immutable read-only session from
-  \`StudioWorkspaceLoader\`; no filesystem access is introduced in the projection.
-- \`HwirGraphCapture.Inspect\`: require unique exact HWIR artifact identity and
-  SHA/length before reporting graph nodes as inspectable.
-- \`StageAvailabilityProjector\`: existing per-stage presence is reused for
-  the other seven stages. Its physical 0 is preserved until the report adapter
-  owns an accepted, target/corner/unit-bound report.
+The later master already contains the compact eight-stage `StageOverviewProjector` + Project Overview matrix from PR #21, and separate S01/S03/S04/S05/S06 workbench changes. PR #20 had introduced a conflicting second `StageOverviewProjection` type, an earlier four-column tile layout, and changes to older test/project files.
 
-## Implemented view semantics
+- **Keep master**: content-first compact table; existing four independent conservative facets; no fabricated recent/demo, UI and stage router, all newer parallel stage code and smoke hooks.
+- **Transfer PR #20's independent substantive improvement**: for S03, use the already deployed `HwirGraphCapture.Inspect(session, revision)` to require a uniquely identified, byte-size/SHA-matched accepted HWIR artifact and a valid module top. Graph node existence alone cannot mark HWIR as inspected.
+- **Wire exact revision** from `WorkspaceRouter` via `OverviewProps`; keep immutable snapshot stale state, and do not publish a stale-positive count.
+- **Keep negative coverage**, adapted to the single canonical `StageOverviewProjector`: absent, wrong SHA, wrong length, duplicate identity, invalid top, zero-length and stale; synthetic fixtures are TEST ONLY.
+- **Do not reintroduce duplicate DTOs/enums** (`OverviewStageCapability`, `StageOverviewProjection`) or the fixed-height tiles; changing `UiTokens.TileHeight` is unnecessary after PR #21.
+- **Keep existing .csproj and smoke entries**, append only the single new test source and hook.
 
-For each of the eight stages, \`StageOverviewProjection\` reports:
+## Trust and release gates
 
-| Axis | Current support | Never inferred |
-|---|---|---|
-| Artifact | NoProject / Absent / Present / Unsupported | No implicit accepted HWIR from a graph-only DTO |
-| Execution | Unknown | NotRun, Running, Completed or Failed from file count |
-| Evidence | Unknown / Unqualified | Qualified proof from any file or report name |
-| Tool | Not inspected | Ready based on names in StageCatalog |
+The snapshot validates observable artifact bytes, not execution, independently qualified evidence, or approved external tools. No EDA process, second parser, source execution path or verification authority is added. Physical reports remain separately scoped.
 
-A separate \`Stale\` flag labels the previously accepted snapshot after a
-refused reload. It does not silently transfer an object selection or proof
-to the new candidate.
-
-The WinUI 3 Reactor Project Overview renders the facets with per-stage
-navigation and accessible automation names; it does not invoke EDA. The
-NoProject entry explicitly offers the existing native picker to open
-\`studio.project.json\`, indicates that persistent Recent is unavailable, and
-does not present synthetic smoke fixtures as bundled demo artifacts.
-
-## TEST-ONLY negative smoke (not an execution report)
-
-\`OverviewCapabilitiesSmoke.Run\` checks:
-- NoProject has eight non-completed, non-verified, non-ready stage statuses;
-- a unique admitted HWIR artifact exposes node count without verified status;
-- graph-only view without admitted artifact is absent;
-- wrong SHA, size, duplicate identity and missing graph top are refused;
-- missing source inventory is absent; physical is unsupported;
-- stale state never upgrades proof; no stage gets artificial Completed/Ready/Qualified.
-
-The portable smoke project links only the new pure projection and calls the
-new test. **Tests are NotRun until executed in a suitable .NET 11 environment.**
-
-## Partial/blocked work and native acceptance
-
-| Requirement | State | Next gate |
-|---|---|---|
-| Four independent overview axes | Source implemented | Windows rendering / keyboard + Narrator |
-| First-run explicit accepted picker | Existing picker reused | Native cancellation/refusal QA |
-| Honest Recent/demo unavailable states | Implemented | Optional history and real demo in separate PR |
-| HWIR SHA/size/duplicate guard | Source + test-only negatives | Real producer publication |
-| Stale status label | Source implemented | Project A → B / refusal native QA |
-| Reflow and responsive pane resizing | Not implemented | 1366×768, 1440×900, DPI 100/125/150/200 |
-| Global keyboard routing, tab MRU, focus | Not implemented | Separate UXV2-DOCS PR |
-| Accepted demo fixture and recent history | Blocked | Secure source contract, no arbitrary JSON |
-| Actual Windows GUI / UIA / Narrator | NotRun | Windows .NET 11 / WinUI runner |
-| Zero unsolicited tool process | Source contains no launch | Native instrumentation required |
-
-This is **not** approval to call any stage Completed, Verified, or signoff-ready.
+Portable smoke assertions are added, not claimed to have run. Windows .NET 11 WinUI build, accepted producer bundle, GUI screenshots, DPI/UIA/Narrator, stale rollback and zero external process instrumentation must still be run and recorded independently. A Git mergeability result is **not** a successful build.

@@ -14,17 +14,22 @@ namespace CircuitWeave.Studio.UIv2.Views;
 
 internal sealed record OptimizationPrepared(
     StudioWorkspaceSession Session, long Revision,
-    IReadOnlyList<OptimizationPreviewDocument> Documents, string? Error = null);
+    IReadOnlyList<OptimizationPreviewDocument> Documents, string? Error = null,
+    int TotalMlirArtifacts = 0);
 
 internal sealed record OptimizationSearchBatch(
-    StudioWorkspaceSession Session, long Revision, string Query,
-    IReadOnlyList<OptimizationGlobalHit> Hits);
+    StudioWorkspaceSession Session, long Revision, OptimizationViewerKey? SelectedKey,
+    string Query, bool AllCaptures,
+    IReadOnlyList<OptimizationTextHit> LocalHits,
+    IReadOnlyList<OptimizationGlobalHit> GlobalHits);
 
 internal sealed record OptimizationUiState(
     OptimizationDocumentTabs Tabs, string Query = "", bool AllCaptures = false,
     string Mode = "Text", int LeftPage = 0, int RightPage = 0,
     int SelectedRow = 0, string GoTo = "", string CopyFirst = "1",
-    string CopyLast = "1", string Notice = "");
+    string CopyLast = "1", string Notice = "",
+    int ArtifactPage = 0, int HitPage = 0, int MarkerPage = 0,
+    bool DifferencesOnly = false);
 
 /// <summary>
 /// Read-only MLIR workbench over loader-admitted immutable previews.
@@ -65,7 +70,9 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                 p.ArtifactId, p.AbsolutePath, p.Sha256,
                                 p.Size, p.HasDeclaredDigest, p.Text, p.UnavailableReason)),
                             cancellation.Token);
-                        result = new(session, revision, captures);
+                        result = new(session, revision, captures,
+                            TotalMlirArtifacts: session.Artifacts.Count(a =>
+                                a.Artifact.Kind == StudioArtifactKind.Mlir));
                     }
                     catch (OperationCanceledException) { return; }
                     catch (Exception ex)
@@ -110,15 +117,25 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         {
             CancellationTokenSource cancellation = new CancellationTokenSource();
             setSearched(null);
-            if (stored.AllCaptures && stored.Query.Length > 0 && documents.Count > 0)
+            if (session is not null && !Props.Stale && stored.Query.Length > 0 &&
+                (stored.AllCaptures ? documents.Count > 0 : current?.HasText == true))
             {
+                OptimizationViewerKey? searchKey = current?.Key;
+                string query = stored.Query;
+                bool all = stored.AllCaptures;
+                OptimizationPreviewDocument? selected = current;
                 _ = Task.Run(() =>
                 {
-                    IReadOnlyList<OptimizationGlobalHit> hits;
+                    IReadOnlyList<OptimizationTextHit> localHits = [];
+                    IReadOnlyList<OptimizationGlobalHit> globalHits = [];
                     try
                     {
-                        hits = OptimizationWorkbenchProjector.SearchAll(
-                            documents, stored.Query, cancellation.Token);
+                        if (all)
+                            globalHits = OptimizationWorkbenchProjector.SearchAll(
+                                documents, query, cancellation.Token);
+                        else if (selected is not null)
+                            localHits = OptimizationPreviewProjector.Search(
+                                selected, query, cancellation.Token);
                     }
                     catch (OperationCanceledException) { return; }
                     if (cancellation.IsCancellationRequested) return;
@@ -127,12 +144,13 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                         if (!cancellation.IsCancellationRequested &&
                             ReferenceEquals(Props.Session, session) &&
                             Props.Revision == revision && !Props.Stale)
-                            setSearched(new OptimizationSearchBatch(session!, revision, stored.Query, hits));
+                            setSearched(new OptimizationSearchBatch(
+                                session, revision, searchKey, query, all, localHits, globalHits));
                     });
                 }, cancellation.Token);
             }
             return () => cancellation.Cancel();
-        }, documents, stored.AllCaptures, stored.Query, revision);
+        }, documents, current?.Key, stored.AllCaptures, stored.Query, revision, Props.Stale);
 
         void Select(OptimizationViewerKey key, int line = 1)
         {
@@ -144,13 +162,19 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                 LeftPage = (Math.Max(1, line) - 1) / OptimizationPreviewProjector.PageLines,
                 RightPage = 0, SelectedRow = line,
                 CopyFirst = Math.Max(1, line).ToString(),
-                CopyLast = Math.Max(1, line).ToString(), Notice = ""
+                CopyLast = Math.Max(1, line).ToString(), Notice = "",
+                ArtifactPage = OptimizationNavigationProjection.ArtifactPage(documents, key),
+                HitPage = 0, MarkerPage = 0, DifferencesOnly = false
             });
         }
         void Jump(int line)
         {
             if (current is null || !current.HasText ||
-                line < 1 || line > current.Lines.Count) return;
+                line < 1 || line > current.Lines.Count)
+            {
+                setState(stored with { Notice = "Line outside the captured MLIR preview; nothing selected." });
+                return;
+            }
             setState(stored with
             {
                 LeftPage = (line - 1) / OptimizationPreviewProjector.PageLines,
@@ -209,14 +233,32 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                     "The accepted publication contains no inspected MLIR artifacts. Publish an MLIR artifact in CircuitWeave and reopen it through File > Open."),
                 NoHistory());
 
-        IReadOnlyList<OptimizationGlobalHit> globalHits =
-            searched is not null && ReferenceEquals(searched.Session, session) &&
-            searched.Revision == revision &&
-            string.Equals(searched.Query, stored.Query, StringComparison.Ordinal) &&
-            stored.AllCaptures ? searched.Hits : Array.Empty<OptimizationGlobalHit>();
-        IReadOnlyList<OptimizationTextHit> localHits = current is not null && !stored.AllCaptures
-            ? OptimizationPreviewProjector.Search(current, stored.Query) :
-                Array.Empty<OptimizationTextHit>();
+        bool searchCurrent = searched is not null &&
+            ReferenceEquals(searched.Session, session) &&
+            searched.Revision == revision && searched.SelectedKey == current?.Key &&
+            searched.AllCaptures == stored.AllCaptures &&
+            string.Equals(searched.Query, stored.Query, StringComparison.Ordinal);
+        IReadOnlyList<OptimizationGlobalHit> globalHits = searchCurrent && stored.AllCaptures
+            ? searched!.GlobalHits : Array.Empty<OptimizationGlobalHit>();
+        IReadOnlyList<OptimizationTextHit> localHits = searchCurrent && !stored.AllCaptures
+            ? searched!.LocalHits : Array.Empty<OptimizationTextHit>();
+        int artifactPage = OptimizationNavigationProjection.ClampPage(
+            stored.ArtifactPage, documents.Count, OptimizationNavigationProjection.ArtifactRowsPerPage);
+        var visibleArtifacts = OptimizationNavigationProjection.Page(
+            documents, artifactPage, OptimizationNavigationProjection.ArtifactRowsPerPage);
+        int hitCount = stored.AllCaptures ? globalHits.Count : localHits.Count;
+        int hitPage = OptimizationNavigationProjection.ClampPage(
+            stored.HitPage, hitCount, OptimizationNavigationProjection.SearchRowsPerPage);
+        var visibleGlobalHits = OptimizationNavigationProjection.Page(
+            globalHits, hitPage, OptimizationNavigationProjection.SearchRowsPerPage);
+        var visibleLocalHits = OptimizationNavigationProjection.Page(
+            localHits, hitPage, OptimizationNavigationProjection.SearchRowsPerPage);
+        IReadOnlyList<OptimizationLexicalMarker> markers = current?.Markers ??
+            Array.Empty<OptimizationLexicalMarker>();
+        int markerPage = OptimizationNavigationProjection.ClampPage(
+            stored.MarkerPage, markers.Count, OptimizationNavigationProjection.MarkerRowsPerPage);
+        var visibleMarkers = OptimizationNavigationProjection.Page(
+            markers, markerPage, OptimizationNavigationProjection.MarkerRowsPerPage);
         OptimizationViewerKey[] tabKeys = stored.Tabs.Open.Count == 0 && current is not null
             ? new[] { current.Key }
             : stored.Tabs.Open.Where(k => documents.Any(d => d.Key == k)).ToArray();
@@ -229,6 +271,42 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         string sha = current?.Key.Sha256 ?? "Unavailable";
         OptimizationTextLine? selectedLine = current?.Lines.FirstOrDefault(
             line => line.Number == stored.SelectedRow);
+        int changedRows = OptimizationNavigationProjection.ChangedRows(diff);
+        OptimizationDiffRow? selectedDiff = diff?.Rows.FirstOrDefault(
+            row => row.Number == stored.SelectedRow);
+        var previousChange = OptimizationNavigationProjection.NextChange(
+            diff, stored.SelectedRow, false);
+        var nextChange = OptimizationNavigationProjection.NextChange(
+            diff, stored.SelectedRow, true);
+        IReadOnlyList<OptimizationDiffRow> visibleDiffRows = diff is { Available: true }
+            ? stored.DifferencesOnly
+                ? diff.Rows.Where(r => r.Kind != "Unchanged text").ToArray()
+                : diff.Rows
+            : Array.Empty<OptimizationDiffRow>();
+
+        void CopyDiff()
+        {
+            if (Props.Stale || diff is null ||
+                !OptimizationNavigationProjection.TryCopyDiffWindow(diff, out string text))
+            {
+                setState(stored with { Notice = "Diff copy blocked: select two admitted captures." });
+                return;
+            }
+            try
+            {
+                DataPackage clipboard = new DataPackage();
+                clipboard.SetText(text);
+                Clipboard.SetContent(clipboard);
+                setState(stored with {
+                    Notice = "Copied independent displayed diff with both SHA-256 identities. Not pass evidence."
+                });
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or
+                InvalidOperationException or UnauthorizedAccessException)
+            {
+                setState(stored with { Notice = "Clipboard unavailable: " + ex.GetType().Name });
+            }
+        }
 
         return Grid(
             columns: [GridSize.Star()],
@@ -244,57 +322,99 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                 rows: [GridSize.Star()],
                 Border(ScrollView(VStack(5,
                     TextBlock("Accepted MLIR artifacts").Bold().Padding(5),
-                    TextBlock(documents.Count + " inspected entries · 8 decoded previews max")
+                    TextBlock(documents.Count + " / " + prepared.TotalMlirArtifacts +
+                        " MLIR entries" +
+                        (prepared.TotalMlirArtifacts > documents.Count
+                            ? " · first " + OptimizationPreviewProjector.MaxArtifacts + " only"
+                            : "") + " · at most 8 decoded")
                         .FontSize(11).Opacity(0.75),
-                    ForEach(documents, (document, index) =>
+                    HStack(3,
+                        Button("◀", () => setState(stored with {
+                            ArtifactPage = artifactPage - 1
+                        })).IsEnabled(artifactPage > 0)
+                            .AutomationName("Previous accepted MLIR artifact group"),
+                        TextBlock("Artifacts " + (artifactPage + 1) + "/" +
+                            OptimizationNavigationProjection.PageCount(documents.Count,
+                                OptimizationNavigationProjection.ArtifactRowsPerPage))
+                            .FontSize(11),
+                        Button("▶", () => setState(stored with {
+                            ArtifactPage = artifactPage + 1
+                        })).IsEnabled(artifactPage + 1 <
+                            OptimizationNavigationProjection.PageCount(documents.Count,
+                                OptimizationNavigationProjection.ArtifactRowsPerPage))
+                            .AutomationName("Next accepted MLIR artifact group")),
+                    ForEach(visibleArtifacts, (document, index) =>
                         HStack(2,
                             Button((document.Key == current?.Key ? "● " : "") +
-                                UiSafetyPolicy.Preview(document.Key.ArtifactId, 42),
+                                UiSafetyPolicy.Preview(document.Key.ArtifactId, 28),
                                 () => Select(document.Key))
-                                .AutomationName("Open MLIR " + UiSafetyPolicy.Preview(
-                                    document.Key.ArtifactId, 72) + " exact digest " +
-                                    document.Key.Sha256)
+                                .AutomationName("Open MLIR " +
+                                    UiSafetyPolicy.Preview(document.Key.ArtifactId, 72) +
+                                    " exact inspected SHA " + document.Key.Sha256)
                                 .WithKey("open:" + index),
-                            Button("⇄", () =>
+                            Button("⇄", () => setState(stored with
                             {
-                                setState(stored with
-                                {
-                                    Tabs = stored.Tabs.PinComparison(document.Key, documents),
-                                    Mode = "Compare", RightPage = 0,
-                                    Notice = "Independent artifacts; no pass linkage."
-                                });
-                            }).IsEnabled(document.HasText && current?.HasText == true &&
+                                Tabs = stored.Tabs.PinComparison(document.Key, documents),
+                                Mode = "Compare", RightPage = 0, SelectedRow = 0,
+                                DifferencesOnly = false,
+                                Notice = "Independent captures only; no pass relation."
+                            })).IsEnabled(document.HasText && current?.HasText == true &&
                                 document.Key != current.Key)
-                                .AutomationName("Pin right comparison capture " +
+                                .AutomationName("Pin independent right MLIR artifact " +
                                     UiSafetyPolicy.Preview(document.Key.ArtifactId, 72))
                                 .WithKey("right:" + index)
-                        ).WithKey("artifact:" + index)),
-                    TextBlock(stored.AllCaptures ? "All-capture search hits (bounded)" :
-                        "Selected-capture search hits").Bold().Padding(5),
+                        ).WithKey("artifact:" +
+                            (artifactPage * OptimizationNavigationProjection.ArtifactRowsPerPage + index))),
+                    TextBlock(stored.AllCaptures ? "Find across captures" :
+                        "Find within current capture").Bold().Padding(5),
                     stored.Query.Length == 0
-                        ? TextBlock("Enter a search query above.").FontSize(11)
-                        : Empty(),
+                        ? TextBlock("Enter a query above.").FontSize(11)
+                        : !searchCurrent
+                            ? TextBlock("Searching bounded decoded previews…").FontSize(11)
+                            : hitCount == 0
+                                ? TextBlock("No matches in accepted displayed prefixes.")
+                                    .FontSize(11)
+                                : Empty(),
+                    HStack(3,
+                        Button("◀", () => setState(stored with {
+                            HitPage = hitPage - 1
+                        })).IsEnabled(hitPage > 0)
+                            .AutomationName("Previous MLIR search results"),
+                        TextBlock("Hits " + hitCount + " · page " + (hitPage + 1) + "/" +
+                            OptimizationNavigationProjection.PageCount(hitCount,
+                                OptimizationNavigationProjection.SearchRowsPerPage))
+                            .FontSize(11),
+                        Button("▶", () => setState(stored with {
+                            HitPage = hitPage + 1
+                        })).IsEnabled(hitPage + 1 <
+                            OptimizationNavigationProjection.PageCount(hitCount,
+                                OptimizationNavigationProjection.SearchRowsPerPage))
+                            .AutomationName("Next MLIR search results")),
                     stored.AllCaptures
                         ? VStack(2,
-                            ForEach(globalHits.Take(OptimizationWorkbenchProjector.MaxGlobalHits),
-                                (hit, index) =>
-                                    Button(UiSafetyPolicy.Preview(hit.Key.ArtifactId, 30) +
-                                        " L" + hit.Line + ":" + hit.Column +
-                                        " · " + UiSafetyPolicy.Preview(hit.LexicalGroup, 30),
-                                        () => Select(hit.Key, hit.Line))
-                                        .AutomationName("Select exact MLIR search hit " +
-                                            hit.Key.ArtifactId + " line " + hit.Line)
-                                        .WithKey("global:" + index)),
-                            TextBlock("Lexical labels only · ≤" +
-                                OptimizationWorkbenchProjector.MaxGlobalHits + " hits")
-                                .FontSize(11).Opacity(0.7))
+                            ForEach(visibleGlobalHits, (hit, index) =>
+                                Button(UiSafetyPolicy.Preview(hit.Key.ArtifactId, 22) +
+                                    " L" + hit.Line + ":" + hit.Column +
+                                    " · " + UiSafetyPolicy.Preview(hit.Snippet, 26),
+                                    () => Select(hit.Key, hit.Line))
+                                    .AutomationName("Open accepted MLIR search hit " +
+                                        hit.Key.ArtifactId + " line " + hit.Line +
+                                        " column " + hit.Column)
+                                    .WithKey("global:" + hitPage + ":" + index)),
+                            TextBlock("Lexical grouping · max " +
+                                OptimizationWorkbenchProjector.MaxGlobalHits +
+                                " hits across captures").FontSize(11).Opacity(0.7))
                         : VStack(2,
-                            ForEach(localHits.Take(32), (hit, index) =>
+                            ForEach(visibleLocalHits, (hit, index) =>
                                 Button("L" + hit.Line + ":" + hit.Column + " · " +
-                                    UiSafetyPolicy.Preview(hit.Snippet, 32),
+                                    UiSafetyPolicy.Preview(hit.Snippet, 26),
                                     () => Jump(hit.Line))
-                                    .AutomationName("Go to MLIR match line " + hit.Line)
-                                    .WithKey("local:" + index)))
+                                    .AutomationName("Go to accepted MLIR match line " +
+                                        hit.Line + " column " + hit.Column)
+                                    .WithKey("local:" + hitPage + ":" + index)),
+                            TextBlock("Displayed prefixes only · max " +
+                                OptimizationPreviewProjector.MaxHits + " hits")
+                                .FontSize(11).Opacity(0.7))
                 ).Padding(5))).Background(Theme.CardBackground).Grid(row: 0, column: 0),
                 Grid(
                     columns: [GridSize.Star()],
@@ -309,7 +429,9 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                         " SHA " + key.Sha256)
                                     .WithKey("tab:" + index),
                                 Button("×", () => setState(stored with {
-                                    Tabs = stored.Tabs.Close(key, documents), Mode = "Text"
+                                    Tabs = stored.Tabs.Close(key, documents),
+                                    Mode = "Text", LeftPage = 0, RightPage = 0,
+                                    MarkerPage = 0, SelectedRow = 0, DifferencesOnly = false
                                 })).AutomationName("Close MLIR document tab " +
                                     key.ArtifactId).WithKey("close:" + index)
                             ).WithKey(key.ProjectId + ":" + key.AcceptedRevision + ":" +
@@ -322,16 +444,19 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                     HStack(5,
                         TextBox(stored.Query, value => setState(stored with {
                             Query = value.Length > OptimizationPreviewProjector.MaxSearchLength
-                                ? value[..OptimizationPreviewProjector.MaxSearchLength] : value
+                                ? value[..OptimizationPreviewProjector.MaxSearchLength] : value,
+                            HitPage = 0
                         }), placeholderText: "Search decoded MLIR").Width(200)
                             .AutomationName("Find text in accepted MLIR"),
                         Button(stored.AllCaptures ? "All captures" : "Current capture",
-                            () => setState(stored with { AllCaptures = !stored.AllCaptures }))
+                            () => setState(stored with {
+                                AllCaptures = !stored.AllCaptures, HitPage = 0
+                            }))
                             .AutomationName("Toggle search all accepted MLIR captures"),
                         Button(stored.Mode == "Compare" ? "Text" : "Compare",
                             () => setState(stored with {
                                 Mode = stored.Mode == "Compare" ? "Text" : "Compare",
-                                SelectedRow = 0
+                                SelectedRow = 0, DifferencesOnly = false
                             })).AutomationName("Toggle independent MLIR text comparison"),
                         TextBox(stored.GoTo, value => setState(stored with {
                             GoTo = value.Length > 8 ? value[..8] : value
@@ -351,9 +476,42 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                         UiSafetyPolicy.Preview(current!.Key.ArtifactId, 32)).Bold(),
                                     TextBlock("INDEPENDENT RIGHT · " +
                                         UiSafetyPolicy.Preview(right!.Key.ArtifactId, 32)).Bold()),
-                                TextBlock("Window-local lexical alignment · no pass before/after; unpaired lines are not stable node mappings.")
+                                TextBlock("Independent displayed page windows; no pass order or canonical node mapping.")
                                     .FontSize(11),
-                                ForEach(diff.Rows, row =>
+                                HStack(6,
+                                    TextBlock(changedRows + " unpaired text rows / " +
+                                        diff.Rows.Count + " displayed alignment rows")
+                                        .FontSize(11),
+                                    Button("◀ Difference", () => setState(stored with {
+                                        SelectedRow = previousChange!.Number
+                                    })).IsEnabled(previousChange is not null)
+                                        .AutomationName("Previous displayed unpaired MLIR text row"),
+                                    Button("Difference ▶", () => setState(stored with {
+                                        SelectedRow = nextChange!.Number
+                                    })).IsEnabled(nextChange is not null)
+                                        .AutomationName("Next displayed unpaired MLIR text row"),
+                                    Button(stored.DifferencesOnly ? "All rows" : "Differences only",
+                                        () => setState(stored with {
+                                            DifferencesOnly = !stored.DifferencesOnly
+                                        })).AutomationName("Toggle unpaired displayed MLIR text rows"),
+                                    Button("Copy diff", CopyDiff)
+                                        .AutomationName("Copy independent MLIR diff with both artifact SHA digests")),
+                                selectedDiff is null
+                                    ? TextBlock("Select a row or navigate unpaired text. This is not a pass result.")
+                                        .FontSize(11).Opacity(0.7)
+                                    : VStack(2,
+                                        TextBlock("Selected window row " + selectedDiff.Number +
+                                            " · " + selectedDiff.Kind).FontSize(11).Bold(),
+                                        TextBlock("L " + (selectedDiff.Left?.Number.ToString() ?? "—") +
+                                            ": " + UiSafetyPolicy.Preview(selectedDiff.Left?.Text, 110) +
+                                            "  |  R " + (selectedDiff.Right?.Number.ToString() ?? "—") +
+                                            ": " + UiSafetyPolicy.Preview(selectedDiff.Right?.Text, 110))
+                                            .FontFamily("Cascadia Mono").FontSize(11).IsTextSelectionEnabled()),
+                                visibleDiffRows.Count == 0
+                                    ? TextBlock("No unpaired displayed text rows in this window; not evidence of equivalence.")
+                                        .FontSize(11)
+                                    : Empty(),
+                                ForEach(visibleDiffRows, row =>
                                     Grid(columns: [GridSize.Star(), GridSize.Star()],
                                         rows: [GridSize.Auto],
                                         DiffCell(row.Left, row.Kind, row.Number,
@@ -425,6 +583,12 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                         "Inspected" : "Unsupported"),
                     Field("Decoded offset", selectedLine?.Offset.ToString()),
                     Field("Line length", selectedLine?.OriginalLength.ToString()),
+                    Field("Selected prefix", selectedLine?.Partial == true
+                        ? "PARTIAL / decoded display only" : "Captured line"),
+                    Field("Diff row", stored.Mode == "Compare"
+                        ? selectedDiff?.Number.ToString() : null),
+                    Field("Text alignment", stored.Mode == "Compare"
+                        ? selectedDiff?.Kind : null),
                     Field("Right capture", stored.Mode == "Compare" ?
                         right?.Key.ArtifactId : null),
                     Field("Right SHA-256", stored.Mode == "Compare" ?
@@ -444,9 +608,24 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                     Button("Copy with provenance", Copy).IsEnabled(
                         current?.HasText == true && stored.Mode == "Text")
                         .AutomationName("Copy MLIR selected decoded lines and artifact SHA"),
-                    TextBlock("Lexical module/function markers · not semantic IDs")
-                        .FontSize(11),
-                    ForEach(current?.Markers.Take(24) ?? Array.Empty<OptimizationLexicalMarker>(), marker =>
+                    TextBlock("Lexical module/function markers (" + markers.Count +
+                        ") · not semantic IDs").FontSize(11),
+                    HStack(4,
+                        Button("◀", () => setState(stored with {
+                            MarkerPage = markerPage - 1
+                        })).IsEnabled(markerPage > 0)
+                            .AutomationName("Previous MLIR lexical marker page"),
+                        TextBlock((markerPage + 1) + "/" +
+                            OptimizationNavigationProjection.PageCount(markers.Count,
+                                OptimizationNavigationProjection.MarkerRowsPerPage))
+                            .FontSize(11),
+                        Button("▶", () => setState(stored with {
+                            MarkerPage = markerPage + 1
+                        })).IsEnabled(markerPage + 1 <
+                            OptimizationNavigationProjection.PageCount(markers.Count,
+                                OptimizationNavigationProjection.MarkerRowsPerPage))
+                            .AutomationName("Next MLIR lexical marker page")),
+                    ForEach(visibleMarkers, marker =>
                         Button("L" + marker.Line + " · " +
                             UiSafetyPolicy.Preview(marker.Label, 60), () => Jump(marker.Line))
                             .AutomationName("Jump to lexical MLIR marker " + marker.Line)

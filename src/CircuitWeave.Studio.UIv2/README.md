@@ -7,7 +7,7 @@ It does not modify or replace the existing CircuitWeave.Studio.WinUI executable.
 
 - Classic native Reactor MenuBar: File / Edit / View / Project / Stages / Tools / Window / Help.
 - WinUI TabView; permanent Project Overview plus up to 15 other closeable documents.
-- Project Overview with eight C# → Bindings → HWIR → Optimization → RTL → Simulation → Verification → Physical stage tiles.
+- Project Overview 2.0: eight compact C# → Physical Design stage rows with separate artifact, execution, evidence and tool states, explicit prerequisites, and read-only routes. The states are not a pipeline completion or proof score.
 - Project Explorer, selection Inspector and collapsible Output/Diagnostics.
 - Open/refresh through the existing, fail-closed StudioWorkspaceLoader and native Windows picker.
 - Snapshot-aware session reset and latest-request-wins cancellable loading; no implicit file guessing.
@@ -32,22 +32,6 @@ Pure .NET smoke tests (no GUI assertions):
 
     dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release
 
-## P0 shared UX — Project Overview four-axis slice
-
-Project Overview now separates **Artifact**, **Execution**, **Evidence**, and
-**Tool** capability for all eight stages. A stage is never presented as
-completed, independently verified, or tool-ready merely because data exists.
-The HWIR card requires a uniquely inspected, hash/size-matched artifact,
-and S08 remains report-contract-gated. Stale previous snapshots are visibly
-marked. NoProject offers a validated picker and explicit Recent/demo
-unavailability rather than inventing history or bundled hardware results.
-
-This is an incremental UXV2-BASE slice, **not the full P0 acceptance**:
-persistent recent publications, an admitted demonstration project, resizable
-split panes, global keyboard command routing, Windows native DPI/UIA/Narrator
-QA and genuine producer fixtures remain open. The isolated smoke fixtures are
-TEST-ONLY; see [implementation ledger](docs/implementation/UXV2_BASE_OVERVIEW_FACETS.md).
-
 ## Current limitations (do not misrepresent as implemented)
 
 - Physical S08-II now adds a searchable, paged accepted-manifest candidate table,
@@ -66,6 +50,7 @@ TEST-ONLY; see [implementation ledger](docs/implementation/UXV2_BASE_OVERVIEW_FA
   until the dedicated native QA; this does **not** render the full 10k scene.
   Pinned Graphviz approval/launch and qualified cross-stage mapping remain blocked
   follow-ups. See [S03 workspace and QA ledger](docs/S03_WORKSPACE.md).
+- UXV2 P0 first-run overview does not yet persist recent publications or bundle a verified sample. Candidate build telemetry never grants an execution verdict; producer PASS never grants independent evidence. The HWIR matrix row requires an exact admitted manifest artifact via the S03 capture guard; a graph-only DTO is insufficient. See [overview implementation ledger](docs/implementation/UXV2_P0_OVERVIEW_CAPABILITY_MATRIX.md) and [integrated PR20 negative tests](docs/implementation/UXV2_BASE_OVERVIEW_FACETS.md).
 - No docking splitter persistence, advanced editor, FST indexing, cross-probe,
   formal execution, physical signoff, installer, or native UIA/Narrator qualification.
 - No native Windows build or UIA tests were executed while creating this scaffold; the PR contains a dedicated Windows build/smoke workflow for follow-up verification.

@@ -20,7 +20,10 @@ namespace CircuitWeave.Studio.UIv2.Views;
 internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
 {
     private CancellationTokenSource? _indexOperation;
+    private CancellationTokenSource? _probeOperation;
     private long _viewportTicket;
+    private long _browserTicket;
+    private long _probeTicket;
     private sealed record Prepared(StudioWorkspaceSession Session, long Revision,
         WaveformPreviewIndex Index, WaveformSignalHierarchy Hierarchy);
     private sealed record IndexedViewport(StudioWorkspaceSession Session, long Revision,
@@ -28,6 +31,11 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         IReadOnlyList<WaveformIndexedRow> Rows);
     private sealed record ExactPage(StudioWorkspaceSession Session, long Revision,
         string Signal, WaveformTickWindow Window, VcdRangePage Page);
+    private sealed record SignalBrowserPage(StudioWorkspaceSession Session, long Revision,
+        StudioSignalCatalog Catalog, string Scope, string Query, int Page,
+        WaveformSignalSearchPage Results, string? Error = null);
+    private sealed record ExactProbe(StudioWorkspaceSession Session, long Revision,
+        PinnedVcdIndex Index, string Signal, ulong Tick, VcdIndexedCarryIn Observation);
 
     public override Element Render()
     {
@@ -50,6 +58,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         (ulong? markerA, Action<ulong?> setMarkerA) = UseState<ulong?>(null);
         (ulong? markerB, Action<ulong?> setMarkerB) = UseState<ulong?>(null);
         (string tickInput, Action<string> setTickInput) = UseState("0");
+        (double plotWidth, Action<double> setPlotWidth) =
+            UseState((double)WaveformPreviewIndex.CanvasWidth);
         (bool textFallback, Action<bool> setTextFallback) = UseState(false);
         (PinnedVcdIndex? index, Action<PinnedVcdIndex?> setIndex) = UseState<PinnedVcdIndex?>(null);
         (ExactPage? exactPage, Action<ExactPage?> setExactPage) = UseState<ExactPage?>(null);
@@ -60,6 +70,10 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             UseState<IReadOnlyList<ulong>>([]);
         (ulong? rangeStart, Action<ulong?> setRangeStart) = UseState<ulong?>(null);
         (ulong? rangeEnd, Action<ulong?> setRangeEnd) = UseState<ulong?>(null);
+        (SignalBrowserPage? signalResults, Action<SignalBrowserPage?> setSignalResults) =
+            UseState<SignalBrowserPage?>(null);
+        (ExactProbe? probe, Action<ExactProbe?> setProbe) = UseState<ExactProbe?>(null);
+        (bool probing, Action<bool> setProbing) = UseState(false);
         (bool busy, Action<bool> setBusy) = UseState(false);
         (string diagnostic, Action<string> setDiagnostic) =
             UseState("Observations are Unqualified; independent verification NotRun.");
@@ -88,8 +102,14 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             setBookmarks([]);
             setRangeStart(null);
             setRangeEnd(null);
+            setSignalResults(null);
+            setProbe(null);
+            setProbing(false);
+            Interlocked.Increment(ref _browserTicket);
+            Interlocked.Increment(ref _probeTicket);
             Interlocked.Increment(ref _viewportTicket);
             _indexOperation?.Cancel();
+            _probeOperation?.Cancel();
             setBusy(false);
             if (session is not null && timeline is not null)
             {
@@ -121,7 +141,12 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 }
                 _ = PrepareAsync();
             }
-            return () => { cancellation.Cancel(); _indexOperation?.Cancel(); };
+            return () =>
+            {
+                cancellation.Cancel();
+                _indexOperation?.Cancel();
+                _probeOperation?.Cancel();
+            };
         }, session, Props.Revision, timeline);
 
         bool current = session is not null && !Props.Stale &&
@@ -166,14 +191,58 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             ReferenceEquals(p.Session, session) && p.Revision == revision &&
             p.Signal == active?.HierarchicalName && p.Window == visible ? p : null;
 
-        StudioSignalDescription[] choices = UseMemo(() => catalog?.Signals
-            .Where(s => (scope.Length == 0 ||
-                    s.HierarchicalName.StartsWith(scope + ".", StringComparison.Ordinal)) &&
-                (string.IsNullOrWhiteSpace(query) ||
-                 s.HierarchicalName.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(s.VcdCode, query.Trim(), StringComparison.Ordinal)))
-            .Skip(Math.Max(0, signalPage) * 6).Take(7).ToArray() ?? [],
-            catalog, query, scope, signalPage);
+        SignalBrowserPage? browser = signalResults is { } filtered && current &&
+            ReferenceEquals(filtered.Session, session) && filtered.Revision == revision &&
+            ReferenceEquals(filtered.Catalog, catalog) &&
+            filtered.Scope == scope && filtered.Query == query && filtered.Page == signalPage
+            ? filtered : null;
+        StudioSignalDescription[] choices = browser?.Results.Signals.ToArray() ?? [];
+        bool hasNextSignals = browser?.Results.HasNext ?? false;
+
+        // Do not filter 100k signal names during Render. One cancelling worker
+        // delivers a bounded page; old snapshots and old text queries are refused.
+        UseEffect(() =>
+        {
+            CancellationTokenSource stop = new();
+            long request = Interlocked.Increment(ref _browserTicket);
+            setSignalResults(null);
+            if (current && catalog is not null && session is not null)
+            {
+                async Task FilterAsync()
+                {
+                    try
+                    {
+                        WaveformSignalSearchPage found = await Task.Run(() =>
+                            WaveformSignalSearch.Find(catalog, scope, query, signalPage, stop.Token),
+                            stop.Token);
+                        if (!stop.IsCancellationRequested &&
+                            Interlocked.Read(ref _browserTicket) == request &&
+                            ReferenceEquals(Props.Session, session) &&
+                            Props.Revision == revision && !Props.Stale)
+                            setSignalResults(new SignalBrowserPage(session, revision, catalog,
+                                scope, query, signalPage, found));
+                    }
+                    catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+                    catch (Exception ex) when (ex is InvalidDataException or ArgumentException)
+                    {
+                        if (!stop.IsCancellationRequested &&
+                            Interlocked.Read(ref _browserTicket) == request &&
+                            ReferenceEquals(Props.Session, session) &&
+                            Props.Revision == revision && !Props.Stale)
+                        {
+                            string message = "Search Blocked: " +
+                                UiSafetyPolicy.Preview(ex.Message, 150);
+                            setSignalResults(new SignalBrowserPage(session!, revision, catalog!,
+                                scope, query, signalPage,
+                                new WaveformSignalSearchPage([], signalPage, false), message));
+                            setDiagnostic(message);
+                        }
+                    }
+                }
+                _ = FilterAsync();
+            }
+            return () => { stop.Cancel(); Interlocked.Increment(ref _browserTicket); };
+        }, session, revision, catalog, scope, query, signalPage, Props.Stale);
 
         // One request ticket for all eight rows and one atomic state transition.
         // All disk reads, SHA hashing and projection are outside Reactor Render.
@@ -213,10 +282,45 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             return () => { op.Cancel(); Interlocked.Increment(ref _viewportTicket); };
         }, session, revision, checkedIndex, visible, string.Join("\u001f", rowNames), Props.Stale);
 
+        // A cursor probe is valid only for the same accepted snapshot, exact
+        // indexed bytes, signal ID and tick. Selection/epoch changes cancel it.
+        UseEffect(() =>
+        {
+            Interlocked.Increment(ref _probeTicket);
+            _probeOperation?.Cancel();
+            setProbe(null);
+            setProbing(false);
+            return () =>
+            {
+                Interlocked.Increment(ref _probeTicket);
+                _probeOperation?.Cancel();
+            };
+        }, session, revision, checkedIndex, active?.HierarchicalName, at, Props.Stale);
+
+        ExactProbe? pinnedProbe = probe is { } observed && current &&
+            ReferenceEquals(observed.Session, session) && observed.Revision == revision &&
+            ReferenceEquals(observed.Index, checkedIndex) &&
+            observed.Signal == active?.HierarchicalName && observed.Tick == at
+                ? observed : null;
+        WaveformCursorReading cursorReading = active is null ? WaveformCursorReading.Unresolved :
+            checkedIndex is null
+                ? WaveformCursorResolution.FromPreview(model!, active.VcdCode, at)
+                : pinnedProbe is not null
+                    ? WaveformCursorResolution.FromProbe(pinnedProbe.Observation, at)
+                    : WaveformCursorResolution.FromIndexed(indexedActive, at);
+        string cursorDescription = cursorReading.State switch
+        {
+            WaveformCursorState.Observed =>
+                UiSafetyPolicy.Preview(cursorReading.Bits, 64) +
+                " (last observed at tick " + cursorReading.ObservedAt + ")",
+            WaveformCursorState.BeforeFirstObservation => "Unknown: no earlier observed VCD event",
+            _ => checkedIndex is null ? "Preview interval unavailable" :
+                "Unresolved: indexed page/carry-in incomplete; use Probe exact tick"
+        };
 
         void Seek(ulong tick)
         {
-            if (model is null || tick > last) { setDiagnostic("Blocked: outside the observed preview."); return; }
+            if (model is null || tick > last) { setDiagnostic("Blocked: outside the admitted VCD tick range."); return; }
             setCursor(tick);
             if (tick < visible.Start || tick > visible.End)
             {
@@ -291,9 +395,54 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             else setMarkerB(tick);
         }
 
-        string? cursorValue = active is null ? null
-            : checkedIndex is not null ? indexedActive?.ValueAt(at)
-            : at <= model!.PreviewEnd ? model.AtOrBefore(active.VcdCode, at)?.Value : null;
+        async Task ProbeCursorAsync()
+        {
+            if (!current || checkedIndex is null || session is null || active is null ||
+                _probeOperation is not null || busy)
+            {
+                setDiagnostic("Blocked: select a signal and load a current SHA-checked index first.");
+                return;
+            }
+            var op = new CancellationTokenSource();
+            _probeOperation = op;
+            long ticket = Interlocked.Increment(ref _probeTicket);
+            setProbing(true);
+            setProbe(null);
+            try
+            {
+                string name = active.HierarchicalName;
+                ulong tick = at;
+                VcdIndexedCarryIn result = await Task.Run(() =>
+                    PinnedVcdSummary.ReadCursorAsync(
+                        checkedIndex, name, tick, op.Token), op.Token);
+                if (op.IsCancellationRequested ||
+                    Interlocked.Read(ref _probeTicket) != ticket ||
+                    !ReferenceEquals(Props.Session, session) ||
+                    Props.Revision != revision || Props.Stale ||
+                    !ReferenceEquals(index, checkedIndex)) return;
+                setProbe(new ExactProbe(session, revision, checkedIndex, name, tick, result));
+                setDiagnostic(result.Complete
+                    ? "Exact indexed cursor inspected; observation only, NOT verification."
+                    : "Cursor probe Unresolved: bounded checkpoint scan limit; no value inferred.");
+            }
+            catch (OperationCanceledException) when (op.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or
+                UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                if (!op.IsCancellationRequested && ticket == Interlocked.Read(ref _probeTicket) &&
+                    ReferenceEquals(Props.Session, session) && Props.Revision == revision)
+                    setDiagnostic("Cursor probe Blocked: " + UiSafetyPolicy.Preview(ex.Message, 160));
+            }
+            finally
+            {
+                if (ReferenceEquals(_probeOperation, op))
+                {
+                    _probeOperation = null;
+                    setProbing(false);
+                }
+                op.Dispose();
+            }
+        }
 
         async Task LoadIndexAsync()
         {
@@ -432,9 +581,14 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 ? "PARTIAL or unknown carry-in — zoom for exact intervals"
                                                 : "SHA-checked multirow index")
                                             .FontSize(11).Opacity(0.75)),
-                                    HStack(6,
-                                        SignalBrowser(hierarchy!, choices, pinNames, signalPage, scopePage,
-                                            scope, query, setQuery, setSignalPage, setScopePage, setScope, Pin),
+                                    Grid(
+                                        columns: [GridSize.Px(194), GridSize.Star()],
+                                        rows: [GridSize.Auto],
+                                        SignalBrowser(hierarchy!, choices, hasNextSignals, browser is null,
+                                            browser?.Error, pinNames,
+                                            signalPage, scopePage, scope, query,
+                                            setQuery, setSignalPage, setScopePage, setScope, Pin)
+                                            .Grid(row: 0, column: 0),
                                         VStack(4,
                                             HStack(6,
                                                 TextBlock("Pinned " + pinNames.Length + " · rows " +
@@ -451,7 +605,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 HStack(0,
                                                     TextBlock("SIGNAL / CODE / WIDTH").Width(225)
                                                         .Bold().FontSize(11),
-                                                    DrawRuler(visible, at, markerA, markerB, timebase)),
+                                                    DrawRuler(visible, at, markerA, markerB,
+                                                        timebase, plotWidth)),
                                                 ForEach(plots, plot =>
                                                     HStack(1,
                                                         Button(UiSafetyPolicy.Preview(plot.Signal.HierarchicalName, 20) +
@@ -471,7 +626,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                         DrawWaveform(plot, visible, at, markerA, markerB,
                                                             exact?.Rows.FirstOrDefault(r =>
                                                                 r.Signal.HierarchicalName ==
-                                                                    plot.Signal.HierarchicalName)?.Completeness))
+                                                                    plot.Signal.HierarchicalName)?.Completeness,
+                                                            plotWidth))
                                                         .WithKey(plot.Signal.HierarchicalName + "|" + plot.Signal.VcdCode)),
                                                 plots.Length == 0
                                                     ? TextBlock(checkedIndex is not null
@@ -479,6 +635,13 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                         "No pinned signals on this page.")
                                                     : Empty()
                                             )).Height(370)).Background(Theme.CardBackground)
+                                                .OnSizeChanged((_, args) =>
+                                                {
+                                                    double width = args.NewSize.Width - 225;
+                                                    if (double.IsFinite(width) && width >= 220 &&
+                                                        Math.Abs(width - plotWidth) >= 12)
+                                                        setPlotWidth(Math.Clamp(width, 220, 1600));
+                                                })
                                                 .AutomationName("Synchronized read-only waveform ruler and indexed rows"),
                                             HStack(6,
                                                 TextBlock("Cursor " + WaveformIndexedViewport.FormatTick(at, timebase))
@@ -497,11 +660,23 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 "Signal " + UiSafetyPolicy.Preview(active.HierarchicalName, 45) +
                                                 " · code=" + UiSafetyPolicy.Preview(active.VcdCode, 16) +
                                                 " · width=" + active.Width + " · value@" + at + "=" +
-                                                UiSafetyPolicy.Preview(cursorValue ?? "Unknown", 55))
+                                                cursorDescription)
                                                 .FontFamily("Cascadia Mono").FontSize(12),
+                                            HStack(6,
+                                                Button("Probe exact tick", () => _ = ProbeCursorAsync())
+                                                    .IsEnabled(!busy && !probing && checkedIndex is not null &&
+                                                        active is not null)
+                                                    .AutomationName("SHA-revalidate and inspect exact VCD value at cursor"),
+                                                TextBlock(probing ? "Checking indexed VCD bytes..." :
+                                                    pinnedProbe is not null ? "SHA-checked cursor observation" :
+                                                    checkedIndex is null ? "Preview observations only" :
+                                                    cursorReading.State == WaveformCursorState.Unresolved
+                                                        ? "Click Probe for exact value beyond indexed page"
+                                                        : "Indexed visible row")
+                                                        .FontSize(11).Opacity(0.72)),
                                             TextBlock(active is null ? "" : hierarchy!.AliasNotice(active.VcdCode))
                                                 .FontSize(11).Opacity(0.75)
-                                        )
+                                        ).Grid(row: 0, column: 1)
                                     ),
                                     HStack(6,
                                         Button("Read selected page", () => _ = ReadExactAsync(null))
@@ -518,7 +693,16 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 setBookmarks([.. bookmarks, at]);
                                         }).AutomationName("Bookmark raw tick in current snapshot"),
                                         Button("Range start", () => setRangeStart(at)),
-                                        Button("Range end", () => setRangeEnd(at))),
+                                        Button("Range end", () => setRangeEnd(at)),
+                                        Button("Zoom range", () =>
+                                        {
+                                            if (rangeStart is { } from && rangeEnd is { } to &&
+                                                from != to && from <= last && to <= last)
+                                                setWindow(new WaveformTickWindow(
+                                                    Math.Min(from, to), Math.Max(from, to)));
+                                        }).IsEnabled(rangeStart is not null && rangeEnd is not null &&
+                                            rangeStart != rangeEnd)
+                                            .AutomationName("Zoom shared waveform time axis to selected raw-tick range")),
                                     HStack(5,
                                         ForEach(bookmarks.Take(8), tick =>
                                             Button("@" + tick, () => Seek(tick))
@@ -559,7 +743,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     }
 
     private static Element SignalBrowser(WaveformSignalHierarchy hierarchy,
-        StudioSignalDescription[] choices, IReadOnlyList<string> pins, int page, int scopePage,
+        StudioSignalDescription[] choices, bool hasNext, bool searching,
+        string? searchError, IReadOnlyList<string> pins, int page, int scopePage,
         string scope, string query, Action<string> search, Action<int> move,
         Action<int> moveScope, Action<string> chooseScope, Action<StudioSignalDescription> pin)
     {
@@ -594,13 +779,17 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                     .AutomationName("Open signal scope " + child)
                     .WithKey(child)),
             TextBox(query, text => { search(text); move(0); },
-                placeholderText: "Name / exact VCD code")
+                placeholderText: "Signal or code:!")
                 .Width(188).AutomationName("Find exact hierarchical signal or VCD code"),
             HStack(3,
                 Button("Prev", () => move(Math.Max(0, page - 1))).IsEnabled(page > 0),
                 TextBlock("Signals " + (page + 1)).FontSize(11),
-                Button("Next", () => move(page + 1)).IsEnabled(choices.Length > 6)),
-            ForEach(choices.Take(6), s =>
+                Button("Next", () => move(page + 1)).IsEnabled(hasNext)),
+            searching ? TextBlock("Searching admitted signal catalog…").FontSize(11) :
+                searchError is not null ? TextBlock(searchError).FontSize(11) :
+                choices.Length == 0 ? TextBlock("No signal matches. Change scope or search.").FontSize(11) :
+                Empty(),
+            ForEach(choices, s =>
                 Button((pins.Contains(s.HierarchicalName, StringComparer.Ordinal) ? "● " : "+ ") +
                     UiSafetyPolicy.Preview(s.HierarchicalName, 23),
                     () => pin(s)).Width(188).Height(28)
@@ -622,27 +811,27 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     }
 
     private static Element DrawRuler(WaveformTickWindow window, ulong cursor, ulong? a,
-        ulong? b, VcdTimescale? timebase)
+        ulong? b, VcdTimescale? timebase, double width)
     {
-        List<Element> elements = new List<Element>(18);
-        for (int i = 0; i <= 4; i++)
+        IReadOnlyList<WaveformRulerMark> marks =
+            WaveformRulerProjection.Build(window, width, timebase);
+        List<Element> elements = new(marks.Count * 2 + 4);
+        foreach (WaveformRulerMark mark in marks)
         {
-            ulong tick = window.Start + (ulong)((decimal)window.Span * i / 4);
-            double x = WaveformPreviewIndex.X(tick, window);
-            elements.Add(Line(x, 16, x, 32).Stroke(Pen("TextFillColorPrimaryBrush")));
-            string exactLabel = WaveformIndexedViewport.FormatTick(tick, timebase);
-            elements.Add(TextBlock(UiSafetyPolicy.Preview(exactLabel, 18)).FontSize(10)
-                .AutomationName("Exact VCD time " + exactLabel).Set(c =>
+            elements.Add(Line(mark.X, 16, mark.X, 32)
+                .Stroke(Pen("TextFillColorPrimaryBrush")));
+            elements.Add(TextBlock(mark.VisibleLabel).FontSize(10)
+                .AutomationName("Exact VCD time " + mark.Label).Set(c =>
                     Microsoft.UI.Xaml.Controls.Canvas.SetLeft(
-                        (Microsoft.UI.Xaml.UIElement)c, Math.Max(0, x - 10))));
+                        (Microsoft.UI.Xaml.UIElement)c, mark.LabelLeft)));
         }
-        Markers(elements, window, cursor, a, b);
-        return Canvas(elements.ToArray()).Width(WaveformPreviewIndex.CanvasWidth).Height(36)
+        Markers(elements, window, cursor, a, b, width);
+        return Canvas(elements.ToArray()).Width(width).Height(36)
             .AutomationName("Shared VCD tick ruler");
     }
 
     private static Element DrawWaveform(WaveformPreviewRow row, WaveformTickWindow window,
-        ulong cursor, ulong? a, ulong? b, string? indexedStatus)
+        ulong cursor, ulong? a, ulong? b, string? indexedStatus, double width)
     {
         List<Element> elements = new List<Element>();
         if (row.Dense)
@@ -652,8 +841,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         {
             foreach (WaveformSegment span in row.Segments)
             {
-                double x1 = WaveformPreviewIndex.X(span.Start, window);
-                double x2 = WaveformPreviewIndex.X(span.End, window);
+                double x1 = WaveformPreviewIndex.X(span.Start, window, (int)width);
+                double x2 = WaveformPreviewIndex.X(span.End, window, (int)width);
                 string logic = WaveformPreviewIndex.Logic(span.Value, row.Signal.Width);
                 double y = logic == "1" ? 3 : logic == "0" ? 29 : 16;
                 elements.Add(Line(x1, y, x2, y).Stroke(Pen("TextFillColorPrimaryBrush"))
@@ -664,25 +853,25 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             }
             foreach (StudioVcdTransition transition in row.Changes)
             {
-                double x = WaveformPreviewIndex.X(transition.Timestamp, window);
+                double x = WaveformPreviewIndex.X(transition.Timestamp, window, (int)width);
                 elements.Add(Line(x, 3, x, 29).Stroke(Pen("SystemAccentColorBrush"))
                     .StrokeThickness(1));
             }
         }
-        Markers(elements, window, cursor, a, b);
-        return Canvas(elements.ToArray()).Width(WaveformPreviewIndex.CanvasWidth).Height(36)
+        Markers(elements, window, cursor, a, b, width);
+        return Canvas(elements.ToArray()).Width(width).Height(36)
             .AutomationName("Waveform " + row.Signal.HierarchicalName +
                 ", " + row.ObservedTransitions + " exact observed changes" +
                 (row.Dense ? ", dense / partial; no interpolated edges" : ""));
     }
 
     private static void Markers(List<Element> elements, WaveformTickWindow window,
-        ulong cursor, ulong? a, ulong? b)
+        ulong cursor, ulong? a, ulong? b, double width)
     {
         foreach (ulong? tick in new ulong?[] { cursor, a, b })
         {
             if (tick is not { } value || value < window.Start || value > window.End) continue;
-            double x = WaveformPreviewIndex.X(value, window);
+            double x = WaveformPreviewIndex.X(value, window, (int)width);
             elements.Add(Line(x, 0, x, 34).Stroke(Pen("SystemAccentColorBrush"))
                 .StrokeThickness(1));
         }

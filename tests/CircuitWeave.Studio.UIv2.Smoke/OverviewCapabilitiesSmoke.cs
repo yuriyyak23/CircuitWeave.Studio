@@ -2,26 +2,25 @@ using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Navigation;
 
+// Synthetic, TEST-ONLY fixtures; never hardware evidence.
 internal static class OverviewCapabilitiesSmoke
 {
-    // All sessions in this file are synthetic TEST-ONLY DTOs, never hardware proof.
     public static int Run()
     {
-        int checks = 0;
-        void Check(bool condition, string name)
+        int count = 0;
+        void Check(bool ok, string name)
         {
-            checks++;
-            if (!condition)
-                throw new InvalidOperationException("UXV2-BASE smoke: " + name);
+            count++;
+            if (!ok) throw new InvalidOperationException("UXV2 P0 smoke: " + name);
         }
 
-        var empty = StageOverviewProjection.Capture(null, 0, false);
-        Check(empty.Count == 8, "eight stage facets");
-        Check(empty.All(s => s.Artifact == OverviewArtifactFacet.NoProject &&
-            s.Execution == OverviewExecutionFacet.Unknown &&
-            s.Evidence == OverviewEvidenceFacet.Unknown &&
-            s.Tool == OverviewToolFacet.NotInspected && !s.Stale),
-            "no project never acquires proof or tool readiness");
+        var empty = StageOverviewProjector.Build(null, false, 0);
+        Check(empty.Count == 8 && empty.All(x =>
+            x.Artifact == OverviewArtifactState.NoProject &&
+            x.Execution == OverviewExecutionState.Unknown &&
+            x.Evidence == OverviewEvidenceState.Unknown &&
+            x.Tool == OverviewToolState.NotInspected),
+            "all empty facets are unknown/no-project");
 
         const string sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         const string wrongSha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -37,44 +36,55 @@ internal static class OverviewCapabilitiesSmoke
         var session = new StudioWorkspaceSession("TEST-ONLY/studio.project.json",
             project, graph, [inspected], null, null, null, null, []);
 
-        var present = StageOverviewProjection.For(StageId.Hwir, session, 5, false);
-        Check(present.Artifact == OverviewArtifactFacet.Present &&
-            present.PublishedItems == 1 &&
-            present.ArtifactLabel.Contains("graph nodes", StringComparison.Ordinal),
-            "exact HWIR artifact makes observed graph content available");
-        Check(present.Evidence == OverviewEvidenceFacet.Unqualified &&
-            present.Execution == OverviewExecutionFacet.Unknown &&
-            present.Tool == OverviewToolFacet.NotInspected,
-            "graph content never completes or verifies a stage");
+        StageOverviewRow Row(StudioWorkspaceSession value, long revision = 5, bool stale = false) =>
+            StageOverviewProjector.Build(value, stale, revision)
+                .Single(x => x.Stage.Id == StageId.Hwir);
 
-        Check(StageOverviewProjection.For(StageId.Hwir,
-            session with { Artifacts = [] }, 5, false).Artifact == OverviewArtifactFacet.Absent,
-            "graph without inspected publication artifact is absent");
-        Check(StageOverviewProjection.For(StageId.Hwir,
-            session with { Artifacts = [inspected with { ActualSha256 = wrongSha }] },
-            5, false).Artifact == OverviewArtifactFacet.Absent, "wrong SHA rejects graph");
-        Check(StageOverviewProjection.For(StageId.Hwir,
-            session with { Artifacts = [inspected with { ActualSize = 127 }] },
-            5, false).Artifact == OverviewArtifactFacet.Absent, "wrong size rejects graph");
-        Check(StageOverviewProjection.For(StageId.Hwir,
-            session with { Artifacts = [inspected, inspected] },
-            5, false).Artifact == OverviewArtifactFacet.Absent, "duplicate IDs are not admitted");
-        Check(StageOverviewProjection.For(StageId.Hwir,
-            session with { Graph = graph with { TopModuleId = "missing" } },
-            5, false).Artifact == OverviewArtifactFacet.Absent, "invalid top graph not present");
-        var stale = StageOverviewProjection.For(StageId.Hwir, session, 5, true);
-        Check(stale.Stale && stale.Evidence != OverviewEvidenceFacet.Qualified,
-            "stale snapshot does not upgrade independent proof");
-        Check(StageOverviewProjection.For(StageId.Sources, session, 5, false).Artifact ==
-            OverviewArtifactFacet.Absent, "no source inventory is absent");
-        Check(StageOverviewProjection.For(StageId.Physical, session, 5, false).Artifact ==
-            OverviewArtifactFacet.Unsupported, "no physical report host is not a signoff");
-        var all = StageOverviewProjection.Capture(session, 5, false);
-        Check(all.All(x => x.Execution != OverviewExecutionFacet.Completed &&
-            x.Evidence != OverviewEvidenceFacet.Qualified &&
-            x.Tool != OverviewToolFacet.Ready), "no implicit progress or verified badges");
-        Check(all.Count(x => x.Artifact == OverviewArtifactFacet.Present) == 1,
-            "counts present workspaces, never pipeline stages passed");
-        return checks;
+        var admitted = Row(session);
+        Check(admitted.Artifact == OverviewArtifactState.Inspected &&
+            admitted.ObservedItems == 1 &&
+            admitted.ArtifactSummary.Contains("graph nodes", StringComparison.Ordinal),
+            "unique HWIR SHA/length and top module reveal one graph node");
+        Check(admitted.Evidence == OverviewEvidenceState.Unknown &&
+            admitted.Execution == OverviewExecutionState.Unknown &&
+            admitted.Tool == OverviewToolState.NotInspected,
+            "graph integrity does not imply proof, execution or tool approval");
+
+        Check(Row(session with { Artifacts = [] }).Artifact == OverviewArtifactState.Absent,
+            "unbound graph DTO is not advertised as admitted HWIR");
+        Check(Row(session with { Artifacts = [inspected with { ActualSha256 = wrongSha }] })
+                .Artifact == OverviewArtifactState.Absent,
+            "wrong SHA fails closed");
+        Check(Row(session with { Artifacts = [inspected with { ActualSize = 127 }] })
+                .Artifact == OverviewArtifactState.Absent,
+            "wrong byte length fails closed");
+        Check(Row(session with { Artifacts = [inspected, inspected] })
+                .Artifact == OverviewArtifactState.Absent,
+            "duplicate identity fails closed");
+        Check(Row(session with { Graph = graph with { TopModuleId = "missing" } })
+                .Artifact == OverviewArtifactState.Absent,
+            "invalid or missing top module fails closed");
+        Check(Row(session with { Artifacts = [inspected with { ActualSize = 0 }] })
+                .Artifact == OverviewArtifactState.Absent,
+            "zero-length graph is never an accepted artifact");
+
+        var staleRow = Row(session, stale: true);
+        Check(staleRow.Artifact == OverviewArtifactState.Stale &&
+            staleRow.ObservedItems == 0 &&
+            staleRow.Evidence == OverviewEvidenceState.Unknown &&
+            staleRow.NextAction.Contains("Revalidate", StringComparison.Ordinal),
+            "stale graph cannot preserve current inspection/qualified status");
+
+        var all = StageOverviewProjector.Build(session, false, 5);
+        Check(all.Count == 8 && all.Count(x => x.Artifact == OverviewArtifactState.Inspected) == 1,
+            "only exact admitted HWIR is present; no phantom pipeline progress");
+        Check(all.All(x => x.Execution == OverviewExecutionState.Unknown &&
+            x.Tool == OverviewToolState.NotInspected &&
+            x.Evidence != OverviewEvidenceState.Unqualified),
+            "unrelated stages cannot inherit HWIR trust");
+        Check(all.Single(x => x.Stage.Id == StageId.Physical).Artifact ==
+            OverviewArtifactState.NotAssessed,
+            "missing independent physical adapter is not signoff or asserted absence");
+        return count;
     }
 }

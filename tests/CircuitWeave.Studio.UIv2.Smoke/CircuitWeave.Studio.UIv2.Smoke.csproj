@@ -14,6 +14,8 @@
   <ItemGroup>
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceDocumentModel.cs" Link="SourceDocumentModel.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceDocumentIdentity.cs" Link="SourceDocumentIdentity.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceEditorUiState.cs" Link="SourceEditorUiState.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceSymbolFacts.cs" Link="SourceSymbolFacts.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceSnapshotComparison.cs" Link="SourceSnapshotComparison.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.WinUI/Components/HwirGraphProjection.cs" Link="HwirGraphProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Graph/HwirGraphCapture.cs" Link="HwirGraphCapture.cs" />
@@ -23,7 +25,6 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlWorkspaceProjection.cs" Link="RtlWorkspaceProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageId.cs" Link="StageId.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageCatalog.cs" Link="StageCatalog.cs" />
-    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageOverviewProjection.cs" Link="StageOverviewProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/DocumentWorkspace.cs" Link="DocumentWorkspace.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Safety/TrustPresentation.cs" Link="TrustPresentation.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Safety/UiSafetyPolicy.cs" Link="UiSafetyPolicy.cs" />
@@ -41,9 +42,14 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Integrations/ExternalViewerContract.cs" Link="ExternalViewerContract.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformPreviewIndex.cs" Link="WaveformPreviewIndex.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformIndexedViewport.cs" Link="WaveformIndexedViewport.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformCursorResolution.cs" Link="WaveformCursorResolution.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformSignalSearch.cs" Link="WaveformSignalSearch.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformRulerProjection.cs" Link="WaveformRulerProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.WinUI/Components/WaveformSignalHierarchy.cs" Link="WaveformSignalHierarchy.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformArtifactAssociation.cs" Link="WaveformArtifactAssociation.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageAvailability.cs" Link="StageAvailability.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageOverviewProjection.cs" Link="StageOverviewProjection.cs" />
+    <Compile Include="OverviewCapabilitiesSmoke.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalWorkspaceProjection.cs" Link="PhysicalWorkspaceProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalReportState.cs" Link="PhysicalReportState.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalObservationProjection.cs" Link="PhysicalObservationProjection.cs" />

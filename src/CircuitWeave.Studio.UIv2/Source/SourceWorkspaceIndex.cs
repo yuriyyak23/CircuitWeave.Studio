@@ -1,5 +1,6 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
+using System.Runtime.CompilerServices;
 
 namespace CircuitWeave.Studio.UIv2.Source;
 
@@ -73,14 +74,31 @@ public sealed record SourceWorkspaceSelection(
 public sealed class SourceWorkspaceIndex
 {
     public const int MaximumEntries = 25_000;
+    // One immutable accepted-session instance owns one index across stage TabView
+    // remounts. Weak keys release the projection when a project is replaced.
+    // Never join by project title/id or hold a global strong session reference.
+    private static readonly ConditionalWeakTable<StudioWorkspaceSession, SourceWorkspaceIndex>
+        AcceptedIndexes = new();
+
+    public static SourceWorkspaceIndex ForAcceptedSession(StudioWorkspaceSession? session) =>
+        session is null ? Create(null, null) : AcceptedIndexes.GetValue(
+            session, s => Create(s.SourceInventory, s.CapturedSourceTexts));
+
     private readonly IReadOnlyDictionary<string, string>? _captured;
     private readonly IReadOnlyList<SourceOutlineEntry> _entries;
+    private readonly HashSet<SourceOutlineEntry> _entryMembership;
     private readonly HashSet<string> _ambiguousKeys;
+    // Accepted-session-local, bounded decoded model cache: multiple overloads in
+    // one file must not re-index the same 2 MiB capture on every selection.
+    private const int MaxCachedDocuments = 4;
+    private readonly Dictionary<string, SourceDocumentModel> _documents = new(StringComparer.Ordinal);
+    private readonly LinkedList<string> _recentDocuments = new();
 
     private SourceWorkspaceIndex(IReadOnlyList<SourceOutlineEntry> entries,
         IReadOnlyDictionary<string, string>? captured, bool truncated)
     {
         _entries = entries;
+        _entryMembership = entries.ToHashSet();
         _ambiguousKeys = entries.GroupBy(e => e.Key, StringComparer.Ordinal)
             .Where(g => g.Count() != 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
         _captured = captured;
@@ -263,10 +281,36 @@ public sealed class SourceWorkspaceIndex
     {
         if (_ambiguousKeys.Contains(entry.Key) ||
             entry.TextState != SourceTextState.Available ||
-            !_entries.Any(e => e.Key == entry.Key && e == entry) ||
+            !_entryMembership.Contains(entry) ||
             entry.File is null || entry.FileSha256 is null || _captured is null ||
             !_captured.TryGetValue(entry.File, out string? text)) return null;
-        return SourceDocumentModel.Create(entry.File, entry.FileSha256, text);
+        string key = entry.File.Length + ":" + entry.File + ":" + entry.FileSha256;
+        lock (_documents)
+        {
+            if (_documents.TryGetValue(key, out var cached))
+            {
+                _recentDocuments.Remove(key);
+                _recentDocuments.AddLast(key);
+                return cached;
+            }
+        }
+        // Only already decoded accepted in-memory text; never read a live file.
+        SourceDocumentModel projected = SourceDocumentModel.Create(
+            entry.File, entry.FileSha256, text);
+        lock (_documents)
+        {
+            // Concurrent consumers may have populated this exact document.
+            if (_documents.TryGetValue(key, out var cached)) return cached;
+            _documents.Add(key, projected);
+            _recentDocuments.AddLast(key);
+            if (_recentDocuments.Count > MaxCachedDocuments)
+            {
+                string oldest = _recentDocuments.First!.Value;
+                _recentDocuments.RemoveFirst();
+                _documents.Remove(oldest);
+            }
+            return projected;
+        }
     }
 }
 

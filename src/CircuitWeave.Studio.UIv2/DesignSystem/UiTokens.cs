@@ -10,7 +10,7 @@ public static class UiTokens
     public const int InspectorWidth = 292;
     public const int BottomHeight = 152;
     public const int TileWidth = 238;
-    public const int TileHeight = 178;
+    public const int TileHeight = 126;
     public const int TitleSize = 24;
     public const int BodySize = 13;
     public const int Gap = 8;

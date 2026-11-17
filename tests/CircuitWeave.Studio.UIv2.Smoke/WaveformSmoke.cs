@@ -188,13 +188,16 @@ internal static class WaveformSmoke
             var rows = WaveformIndexedViewport.Project(batch);
             check(rows.Count == 3 && rows.All(x => x.PageComplete),
                 "S06 atomic indexed three-row viewport complete");
+            check(WaveformCursorResolution.FromIndexed(rows[2], 25).State ==
+                    WaveformCursorState.BeforeFirstObservation,
+                "S06 exact known pre-first-value is distinct from unresolved data");
             check(rows[0].CarryIn.Complete && rows[0].CarryIn.Transition?.Value == "0" &&
                 rows[1].CarryIn.Transition?.Value == "0" &&
                 rows[0].ValueAt(25) == "0",
                 "S06 exact carry-in and alias code identity");
             check(rows[2].CarryIn.Complete && rows[2].CarryIn.Transition is null &&
-                rows[2].ValueAt(25) is null && rows[2].ValueAt(30) == "10xz" &&
-                rows[0].ValueAt(40) == "z",
+                rows[2].ValueAt(25) is null && rows[2].ValueAt(30) == "10XZ" &&
+                rows[0].ValueAt(40) == "Z",
                 "S06 unknown before sample and exact X/Z bus/edge");
             check(WaveformIndexedViewport.FormatTick(25, pinned.Index.Timescale) == "25 ns" &&
                 WaveformIndexedViewport.FormatTick(25, null) == "25 ticks" &&
@@ -213,6 +216,111 @@ internal static class WaveformSmoke
                 partial[0].Plot.Dense && partial[0].ValueAt(210) is null &&
                 partial[1].PageComplete,
                 "S06 partial page cannot claim unobserved tail; other row complete");
+            check(WaveformCursorResolution.FromIndexed(partial[0], 210).State ==
+                    WaveformCursorState.Unresolved &&
+                WaveformCursorResolution.FromIndexed(partial[1], 45).State ==
+                    WaveformCursorState.Unresolved,
+                "S06 partial tail and outside-window cursor never gain fabricated values");
+
+            VcdIndexedCarryIn beginning = await PinnedVcdSummary.ReadCursorAsync(pinned, "top.a", 0);
+            VcdIndexedCarryIn tied = await PinnedVcdSummary.ReadCursorAsync(pinned, "top.alias", 20);
+            VcdIndexedCarryIn tailValue = await PinnedVcdSummary.ReadCursorAsync(pinned, "top.a", 210);
+            VcdIndexedCarryIn busBefore = await PinnedVcdSummary.ReadCursorAsync(pinned, "top.bus", 29);
+            VcdIndexedCarryIn busAfter = await PinnedVcdSummary.ReadCursorAsync(pinned, "top.bus", 30);
+            check(beginning.Complete && beginning.Transition is null &&
+                WaveformCursorResolution.FromProbe(beginning, 0).State ==
+                    WaveformCursorState.BeforeFirstObservation,
+                "S06 exact cursor before first transition remains Unknown");
+            check(tied.Complete && tied.Transition?.Timestamp == 20 &&
+                tied.Transition.Value == "0" &&
+                WaveformCursorResolution.FromProbe(tied, 20).Bits == "0",
+                "S06 exact alias cursor returns LAST same-tick observed event");
+            check(tailValue.Complete && tailValue.Transition?.Timestamp == 210 &&
+                tailValue.Transition.Value == "0",
+                "S06 exact cursor probes beyond first 100-row page without interpolation");
+            check(busBefore.Complete && busBefore.Transition is null &&
+                busAfter.Complete && busAfter.Transition?.Value == "10XZ" &&
+                WaveformCursorResolution.FromProbe(new VcdIndexedCarryIn(null, false), 30).State ==
+                    WaveformCursorState.Unresolved,
+                "S06 exact vector X/Z and incomplete index state remain distinct");
+            check(WaveformCursorResolution.FromPreview(
+                    WaveformPreviewIndex.Create(new StudioVcdTimeline(
+                        "test-only/v1", pinned.Index.Catalog, [], 0)), "!", 0).State ==
+                WaveformCursorState.BeforeFirstObservation, "S06 preview cursor does not imply zero");
+            var searchCatalog = new StudioSignalCatalog("test-only/v1", "search-only.vcd",
+                Enumerable.Range(0, 15).Select(i =>
+                    new StudioSignalDescription("top.unit.s" + i, "C" + i, 1, "wire")).ToArray());
+            WaveformSignalSearchPage first = WaveformSignalSearch.Find(searchCatalog, "top", "", 0);
+            WaveformSignalSearchPage second = WaveformSignalSearch.Find(searchCatalog, "top", "", 1);
+            WaveformSignalSearchPage third = WaveformSignalSearch.Find(searchCatalog, "top", "", 2);
+            check(first.Signals.Count == 6 && first.HasNext &&
+                second.Signals.Count == 6 && second.HasNext &&
+                third.Signals.Count == 3 && !third.HasNext &&
+                first.Signals[0].HierarchicalName == "top.unit.s0" &&
+                second.Signals[0].HierarchicalName == "top.unit.s6",
+                "S06 worker signal pages have exact boundaries and no duplicate rows");
+            check(WaveformSignalSearch.Find(searchCatalog, "top.unit", "code:C9", 0)
+                    .Signals.Single().HierarchicalName == "top.unit.s9" &&
+                WaveformSignalSearch.Find(searchCatalog, "top.unit", "code:C", 0)
+                    .Signals.Count == 0 &&
+                WaveformSignalSearch.Find(searchCatalog, "top.other", "", 0)
+                    .Signals.Count == 0,
+                "S06 scope and VCD code match only exact ordinal identities");
+            check(WaveformSignalSearch.Find(searchCatalog, "top", "S14", 0)
+                    .Signals.Single().VcdCode == "C14",
+                "S06 case-insensitive name search never creates code identity");
+            bool refusedSearch = Reject(() =>
+                WaveformSignalSearch.Find(searchCatalog, "", new string('x', 257), 0));
+            check(refusedSearch, "S06 invalid oversized filter is blocked");
+            using var searchCancel = new CancellationTokenSource();
+            searchCancel.Cancel();
+            bool searchStopped = false;
+            try { _ = WaveformSignalSearch.Find(searchCatalog, "", "", 0, searchCancel.Token); }
+            catch (OperationCanceledException) { searchStopped = true; }
+            check(searchStopped, "S06 stale signal search cancellation prevents a new page");
+
+            // Synthetic catalog at the documented 100k bound; browser must
+            // return a six-row page without constructing 100k native controls.
+            StudioSignalDescription[] largeSignals = Enumerable.Range(0, 100_000)
+                .Select(i => new StudioSignalDescription(
+                    "top.worker.s" + i, "code" + i, 1, "wire")).ToArray();
+            var largeCatalog = new StudioSignalCatalog("test-only/v1",
+                "worker-only.vcd", largeSignals);
+            WaveformSignalSearchPage broad = WaveformSignalSearch.Find(
+                largeCatalog, "top.worker", "", 0);
+            WaveformSignalSearchPage sparse = WaveformSignalSearch.Find(
+                largeCatalog, "top.worker", "code:code99999", 0);
+            check(broad.Signals.Count == WaveformSignalSearch.PageSize && broad.HasNext &&
+                sparse.Signals.Count == 1 &&
+                sparse.Signals[0].HierarchicalName == "top.worker.s99999",
+                "S06 100k-worker bounded search and sparse exact-code lookup");
+
+            IReadOnlyList<WaveformRulerMark> compactRuler =
+                WaveformRulerProjection.Build(new(0, ulong.MaxValue), 220, null);
+            IReadOnlyList<WaveformRulerMark> wideRuler =
+                WaveformRulerProjection.Build(new(0, 90), 580, pinned.Index.Timescale);
+            IReadOnlyList<WaveformRulerMark> oneTickRuler =
+                WaveformRulerProjection.Build(new(ulong.MaxValue - 1, ulong.MaxValue),
+                    400, null);
+            IReadOnlyList<WaveformRulerMark> zeroRuler =
+                WaveformRulerProjection.Build(new(0, 0), 220, null);
+            check(compactRuler.Count == 2 &&
+                compactRuler[1].Tick == ulong.MaxValue &&
+                compactRuler[1].Label == ulong.MaxValue + " ticks" &&
+                compactRuler.All(mark => mark.LabelLeft >= 0 &&
+                    mark.LabelLeft + mark.VisibleLabel.Length * 6.5 <= 220 + 0.1) &&
+                compactRuler[1].VisibleLabel.Length < compactRuler[1].Label.Length,
+                "S06 compact ruler retains exact UIA ticks and bounded visible labels");
+            check(wideRuler.Count >= 3 && wideRuler[^1].Tick == 90 &&
+                wideRuler[^1].Label.EndsWith(" ns", StringComparison.Ordinal) &&
+                oneTickRuler.Count == 2 &&
+                oneTickRuler[^1].Tick == ulong.MaxValue && zeroRuler.Count == 1,
+                "S06 adaptive ruler timescale, uint64 and duplicate-tick suppression");
+
+            check(Reject(() => WaveformSignalSearch.Find(
+                largeCatalog with { Signals = [.. largeSignals, largeSignals[0]] },
+                "", "", 0)), "S06 >100k signal catalog explicitly refused");
+
             bool rejectedDuplicate = false;
             try
             {
@@ -231,6 +339,11 @@ internal static class WaveformSmoke
             }
             catch (OperationCanceledException) { stopped = true; }
             check(stopped, "S06 cancelled grouped query never commits");
+            bool badIdentityRefused = false;
+            try { _ = await PinnedVcdSummary.ReadCursorAsync(pinned, "TOP.A", 20); }
+            catch (InvalidDataException) { badIdentityRefused = true; }
+            check(badIdentityRefused, "S06 cursor never resolves signal by case or approximate name");
+
             bool wrongDigest = false;
             try
             {
@@ -247,6 +360,24 @@ internal static class WaveformSmoke
             }
             catch (InvalidDataException) { changed = true; }
             check(changed, "S06 stale indexed bytes refuse atomic multirow batch");
+
+            bool staleCursorRefused = false;
+            try { _ = await PinnedVcdSummary.ReadCursorAsync(pinned, "top.a", 20); }
+            catch (InvalidDataException) { staleCursorRefused = true; }
+            check(staleCursorRefused, "S06 exact cursor also refuses stale SHA after mutation");
+            string hugePath = Path.GetFullPath(Path.Combine(directory, "max-tick.vcd"));
+            await File.WriteAllTextAsync(hugePath,
+                header + "#18446744073709551615\n1!\n", Encoding.ASCII);
+            PinnedVcdIndex maxPinned = await PinnedVcdSummary.CaptureSelectedAsync(hugePath);
+            VcdIndexedCarryIn atMax = await PinnedVcdSummary.ReadCursorAsync(
+                maxPinned, "top.a", ulong.MaxValue);
+            VcdIndexedCarryIn beforeMax = await PinnedVcdSummary.ReadCursorAsync(
+                maxPinned, "top.a", ulong.MaxValue - 1);
+            check(maxPinned.Index.LastTimestamp == ulong.MaxValue &&
+                atMax.Complete && atMax.Transition?.Timestamp == ulong.MaxValue &&
+                atMax.Transition.Value == "1" &&
+                beforeMax.Complete && beforeMax.Transition is null,
+                "S06 exact cursor handles uint64 max without +1 overflow");
 
             var noScale = Path.GetFullPath(Path.Combine(directory, "without-timescale.vcd"));
             await File.WriteAllTextAsync(noScale,

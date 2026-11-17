@@ -199,7 +199,12 @@ public static class OptimizationPreviewProjector
             if (cursor < limit && text[cursor] == '\n') cursor++;
         }
         if (lines.Count == 0) lines.Add(new(1, ""));
-        bool truncated = limit < text.Length || cursor < limit || clippedLine;
+        // An ending EOL contributes one more empty decoded line. If the line
+        // cap cut that final position, never describe the visible capture as complete.
+        bool omittedFinalLine = lines.Count == MaxLines && cursor == limit &&
+            limit > 0 && (text[limit - 1] is '\r' or '\n');
+        bool truncated = limit < text.Length || cursor < limit ||
+            clippedLine || omittedFinalLine;
 
         return new(key, artifact.AbsolutePath, artifact.ActualSize, artifact.HasDeclaredDigest,
             OptimizationPreviewState.Inspected,
@@ -234,13 +239,16 @@ public static class OptimizationPreviewProjector
     }
 
     public static IReadOnlyList<OptimizationTextHit> Search(
-        OptimizationPreviewDocument document, string? query)
+        OptimizationPreviewDocument document, string? query,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (!document.HasText || string.IsNullOrWhiteSpace(query) ||
             query.Length > MaxSearchLength) return [];
         List<OptimizationTextHit> hits = new List<OptimizationTextHit>();
         foreach (OptimizationTextLine line in document.Lines)
         {
+            if ((line.Number & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
             int from = 0;
             while (from < line.Text.Length && hits.Count < MaxHits)
             {

@@ -3,138 +3,108 @@ using CircuitWeave.Studio.UIv2.Graph;
 
 namespace CircuitWeave.Studio.UIv2.Navigation;
 
-/// <summary>Presence in a validated publication, not completion of an EDA stage.</summary>
-public enum OverviewArtifactFacet { NoProject, Absent, Present, Unsupported }
-public enum OverviewExecutionFacet { Unknown, NotRun, Running, Completed, Failed, Blocked }
-public enum OverviewEvidenceFacet { Unknown, NotRun, Unqualified, Failed, Qualified }
-public enum OverviewToolFacet { NotInspected, NotInstalled, Ready, Blocked, Stale }
+/// <summary>Artifact inspection is distinct from execution, evidence and tool readiness.</summary>
+public enum OverviewArtifactState { NoProject, Absent, Inspected, NotAssessed, Stale }
+public enum OverviewExecutionState { Unknown }
+public enum OverviewEvidenceState { Unknown, Unqualified }
+public enum OverviewToolState { NotInspected }
+
+public sealed record StageOverviewRow(
+    StageDefinition Stage,
+    OverviewArtifactState Artifact,
+    OverviewExecutionState Execution,
+    OverviewEvidenceState Evidence,
+    OverviewToolState Tool,
+    int ObservedItems,
+    string ArtifactSummary,
+    string NextAction);
 
 /// <summary>
-/// Four independent facets for a compact stage card. This projection deliberately
-/// cannot claim Completed, Qualified or Ready from a manifest or file presence.
+/// Pure, bounded overview over an already accepted StudioWorkspaceSession.
+/// Candidate build telemetry and producer-declared PASS cannot grant execution,
+/// independent evidence, or an installed/approved external tool capability.
 /// </summary>
-public sealed record OverviewStageCapability(
-    StageId Stage,
-    OverviewArtifactFacet Artifact,
-    int PublishedItems,
-    string ItemKind,
-    OverviewExecutionFacet Execution,
-    OverviewEvidenceFacet Evidence,
-    OverviewToolFacet Tool,
-    bool Stale,
-    string Detail,
-    string NextAction)
+public static class StageOverviewProjector
 {
-    public string ArtifactLabel => Artifact switch
+    public static IReadOnlyList<StageOverviewRow> Build(StudioWorkspaceSession? session, bool stale, long revision = 0)
     {
-        OverviewArtifactFacet.NoProject => "No project",
-        OverviewArtifactFacet.Unsupported => "Not admitted",
-        OverviewArtifactFacet.Absent => "Absent",
-        _ => $"Present · {PublishedItems} {ItemKind}"
-    };
-
-    public string ExecutionLabel => Execution switch
-    {
-        OverviewExecutionFacet.Unknown => "Unknown",
-        OverviewExecutionFacet.NotRun => "NotRun",
-        OverviewExecutionFacet.Running => "Running",
-        OverviewExecutionFacet.Completed => "Completed",
-        OverviewExecutionFacet.Failed => "Failed",
-        _ => "Blocked"
-    };
-
-    public string EvidenceLabel => Evidence switch
-    {
-        OverviewEvidenceFacet.Unknown => "Unknown",
-        OverviewEvidenceFacet.NotRun => "NotRun",
-        OverviewEvidenceFacet.Unqualified => "Unqualified",
-        OverviewEvidenceFacet.Failed => "Failed",
-        _ => "Qualified"
-    };
-
-    public string ToolLabel => Tool switch
-    {
-        OverviewToolFacet.NotInspected => "Not inspected",
-        OverviewToolFacet.NotInstalled => "Not installed",
-        OverviewToolFacet.Ready => "Ready",
-        OverviewToolFacet.Blocked => "Blocked",
-        _ => "Stale"
-    };
-}
-
-public static class StageOverviewProjection
-{
-    /// <summary>
-    /// Reads only already admitted StudioWorkspaceSession fields. A manifest is not
-    /// an execution receipt; a verification-report file is not qualified evidence;
-    /// a catalog tool name is not a host capability check.
-    /// </summary>
-    public static OverviewStageCapability For(StageId stage,
-        StudioWorkspaceSession? session, long revision, bool stale)
-    {
-        StageAvailability presence = StageAvailabilityProjector.For(stage, session);
-        string itemKind = stage switch
+        return StageCatalog.All.Select(stage =>
         {
-            StageId.Sources => "source records",
-            StageId.Hwir => "graph nodes",
-            StageId.Bindings => "binding artifacts",
-            StageId.Optimization => "MLIR artifacts",
-            StageId.Rtl => "RTL artifacts",
-            StageId.Simulation => "trace artifacts",
-            StageId.Verification => "report artifacts",
-            _ => "reports"
-        };
-
-        OverviewArtifactFacet artifact;
-        int count = presence.Artifacts;
-        string detail = presence.Detail;
-
-        if (session is null)
-        {
-            artifact = OverviewArtifactFacet.NoProject;
-            count = 0;
-        }
-        else if (stage == StageId.Physical)
-        {
-            // S08 currently offers bounded candidate inventory, but the accepted
-            // loader does not supply a verified target/corner/units report binding.
-            artifact = OverviewArtifactFacet.Unsupported;
-            count = 0;
-            detail = "No trusted physical report binding: inspect prerequisites and candidates.";
-        }
-        else if (stage == StageId.Hwir)
-        {
-            // Do not count graph nodes as present HWIR unless a unique exact
-            // manifest artifact is admitted (including SHA and byte length).
-            var (capture, reason) = HwirGraphCapture.Inspect(session, revision);
-            artifact = capture is not null && session.Graph.Nodes.Count > 0
-                ? OverviewArtifactFacet.Present : OverviewArtifactFacet.Absent;
-            count = artifact == OverviewArtifactFacet.Present ? session.Graph.Nodes.Count : 0;
-            detail = reason;
-        }
-        else
-        {
-            artifact = presence.State == StageDataState.AvailableUnqualified
-                ? OverviewArtifactFacet.Present : OverviewArtifactFacet.Absent;
-        }
-
-        return new(stage, artifact, count, itemKind,
-            OverviewExecutionFacet.Unknown,
-            artifact == OverviewArtifactFacet.Present
-                ? OverviewEvidenceFacet.Unqualified : OverviewEvidenceFacet.Unknown,
-            OverviewToolFacet.NotInspected,
-            session is not null && stale,
-            detail,
-            artifact switch
+            StageAvailability available = StageAvailabilityProjector.For(stage.Id, session);
+            // S03's graph DTO can be present without uniquely admitted HWIR bytes.
+            // The existing graph workspace uses this same SHA/size/unique-ID guard.
+            string? hwirRefusal = null;
+            int displayItems = available.Artifacts;
+            if (session is not null && !stale && stage.Id == StageId.Hwir)
             {
-                OverviewArtifactFacet.NoProject => "Open a validated publication",
-                OverviewArtifactFacet.Present => "Inspect published content",
-                OverviewArtifactFacet.Unsupported => "Inspect report prerequisites",
-                _ => "Inspect missing prerequisites"
-            });
+                var (capture, reason) = HwirGraphCapture.Inspect(session, revision);
+                if (capture is null || session.Graph.Nodes.Count == 0)
+                {
+                    displayItems = 0;
+                    hwirRefusal = reason;
+                }
+            }
+
+            OverviewArtifactState artifact = session is null
+                ? OverviewArtifactState.NoProject
+                : stale ? OverviewArtifactState.Stale
+                : stage.Id == StageId.Physical ? OverviewArtifactState.NotAssessed
+                : stage.Id == StageId.Hwir ? (displayItems > 0
+                    ? OverviewArtifactState.Inspected : OverviewArtifactState.Absent)
+                : available.State == StageDataState.AvailableUnqualified
+                    ? OverviewArtifactState.Inspected
+                    : OverviewArtifactState.Absent;
+
+            // Physical reports require separate host-pinned scope admission.
+            // StageAvailability currently counts zero here: do not infer 'absent'.
+            string artifactText = artifact switch
+            {
+                OverviewArtifactState.NoProject => "No project",
+                OverviewArtifactState.Stale => "Stale capture",
+                OverviewArtifactState.NotAssessed => "Not assessed",
+                OverviewArtifactState.Absent => "Absent",
+                _ => "Present · " + displayItems + " " + (stage.Id switch
+                {
+                    StageId.Sources => "source items",
+                    StageId.Hwir => "graph nodes",
+                    _ => "artifacts"
+                })
+            };
+
+            OverviewEvidenceState evidence =
+                session is not null && !stale && stage.Id == StageId.Verification &&
+                artifact == OverviewArtifactState.Inspected
+                    ? OverviewEvidenceState.Unqualified
+                    : OverviewEvidenceState.Unknown;
+
+            string action = session is null
+                ? "Open an accepted studio.project.json before inspecting this stage."
+                : stale
+                    ? "Revalidate the publication; retained data is not a current selection."
+                    : artifact == OverviewArtifactState.Inspected
+                        ? "Inspect the published data in this read-only workspace; no proof is implied."
+                        : stage.Id == StageId.Physical
+                            ? "Inspect target, corner and report prerequisites inside Physical Design."
+                            : stage.Id == StageId.Hwir && hwirRefusal is not null
+                                ? "HWIR unavailable: " + hwirRefusal
+                                : MissingInput(stage.Id);
+
+            return new StageOverviewRow(stage, artifact, OverviewExecutionState.Unknown,
+                evidence, OverviewToolState.NotInspected,
+                artifact == OverviewArtifactState.Inspected ? displayItems : 0,
+                artifactText, action);
+        }).ToArray();
     }
 
-    public static IReadOnlyList<OverviewStageCapability> Capture(
-        StudioWorkspaceSession? session, long revision, bool stale) =>
-        StageCatalog.All.Select(s => For(s.Id, session, revision, stale)).ToArray();
+    private static string MissingInput(StageId stage) => stage switch
+    {
+        StageId.Sources => "Publish a source inventory or captured C# text.",
+        StageId.Bindings => "Publish a manifest-bound HardwareBindings artifact.",
+        StageId.Hwir => "Publish an admitted graph with exact nodes.",
+        StageId.Optimization => "Publish MLIR; absence does not mean a pass failed.",
+        StageId.Rtl => "Publish a SystemVerilog artifact.",
+        StageId.Simulation => "Publish a VCD, FST or retire trace.",
+        StageId.Verification => "Publish a report; independent verification remains separate.",
+        _ => "Inspect the read-only stage prerequisites."
+    };
 }
