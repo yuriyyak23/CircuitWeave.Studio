@@ -175,6 +175,20 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                     Props.Session, Props.Revision, entry));
         }
 
+        void CloseTab(SourceOpenDocument tab)
+        {
+            SourceEditorUiState next = editor.CloseDocument(tab.Key);
+            Save(next);
+            // Inspector must not keep facts for a file whose active tab just closed.
+            if (editor.ActiveDocumentKey == tab.Key)
+            {
+                SourceOutlineEntry? replacement = index.Entries.FirstOrDefault(
+                    e => e.Key == next.SelectedKey && !index.IsAmbiguous(e));
+                Props.ShowSourceDetails(replacement is null ? null :
+                    SourceWorkspaceSelection.Capture(Props.Session, Props.Revision, replacement));
+            }
+        }
+
         void Toggle(string key)
         {
             HashSet<string> next = new HashSet<string>(collapsed, StringComparer.Ordinal);
@@ -355,7 +369,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                                 .IsEnabled(!Props.Stale && tab.IsCurrent(Props.Session, Props.Revision, index))
                                 .ToolTip(tab.Identity.FilePath + " · captured SHA " + tab.Identity.RawCapturedFileSha256[..12])
                                 .AutomationName("Activate accepted C# file " + tab.Identity.FilePath),
-                            Button("×", () => Save(editor.CloseDocument(tab.Key)))
+                            Button("×", () => CloseTab(tab))
                                 .AutomationName("Close local C# file tab " + tab.Identity.FilePath)
                         ).WithKey(tab.Key)),
                     TextBlock(editor.Documents.Count == 0
