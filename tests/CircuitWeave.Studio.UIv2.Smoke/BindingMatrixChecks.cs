@@ -92,7 +92,7 @@ internal static class BindingMatrixChecks
             }).ToArray();
         var large = Load(report with { Bindings = many });
         check(large.Availability == BindingMatrixAvailability.Inspected &&
-            large.Rows.Count == BindingMatrixProjection.MaxRows, "S02 2000-row fixture admitted");
+            large.Rows.Count == 2000, "S02 2000-row fixture admitted within 4096-row cap");
         check(BindingMatrixProjection.Count(large.Rows, "", "All") == 2000 &&
             BindingMatrixProjection.Count(large.Rows, "", "Qualified") == 0 &&
             BindingMatrixProjection.Count(large.Rows, "", "Unresolved") == 2000,
@@ -135,6 +135,54 @@ internal static class BindingMatrixChecks
         check(BindingMatrixProjection.Count(providerCollision.Rows, "", "All", "candidate") == 2 &&
             BindingMatrixProjection.Count(providerCollision.Rows, "", "Qualified") == 0,
             "S02 provider display-name collision is not independently qualified");
+
+
+        // Stage III pure triage uses only the accepted, bounded v0.2 authoring rows.
+        var triage = BindingTriageProjection.Build(large);
+        check(triage.Total == 2000 &&
+            triage.Blocked + triage.Unknown + triage.Proposed == 2000 &&
+            triage.Reasons.Sum(g => g.Total) == 2000 &&
+            triage.Providers.Sum(g => g.Total) == 2000,
+            "S02 triage partitions all 2000 accepted authoring rows without promoting evidence");
+        check(triage.Reasons.All(g => g.Origin.Contains("unqualified", StringComparison.OrdinalIgnoreCase) ||
+            g.Origin.Contains("verification", StringComparison.OrdinalIgnoreCase) ||
+            g.Origin.Contains("trust gate", StringComparison.OrdinalIgnoreCase)),
+            "S02 triage reasons retain their declared or structural origins");
+        check(triage.Reasons.SequenceEqual(triage.Reasons.OrderByDescending(g => g.Blocked)
+            .ThenByDescending(g => g.Unknown).ThenByDescending(g => g.Total)
+            .ThenBy(g => g.Key, StringComparer.Ordinal)),
+            "S02 reason groups sorted deterministically");
+        var blockedGroup = triage.Reasons.First(g => g.Key == "PRODUCER_BLOCKED");
+        check(BindingMatrixProjection.Count(large.Rows, "", "All", reasonCode: blockedGroup.Key) ==
+            blockedGroup.Total &&
+            BindingMatrixProjection.Filter(large.Rows, "", "All", "Source", 0,
+                reasonCode: blockedGroup.Key).All(r => r.ReasonCode == blockedGroup.Key),
+            "S02 clicking a reason selects exactly its reader/authoring code");
+        check(BindingMatrixProjection.Count(large.Rows, "", "Reader issue") == triage.LockIssues,
+            "S02 reader-issue lens agrees with triage lock state");
+        check(BindingTriageProjection.Build(BindingMatrixSnapshot.Empty("test",
+            BindingMatrixAvailability.Blocked, "bad SHA")).Total == 0,
+            "S02 blocked matrix cannot emit triage counts");
+        check(BindingTriageProjection.Build(large with
+            { Rows = many.Concat(many).ToArray() }).Total == 0,
+            "S02 over-budget or ambiguous triage input is refused");
+
+        var similarProvider = Load(report with { Bindings =
+        [
+            entry,
+            entry with { BindingId = "another", Implementation =
+                implementation with { ProviderId = "candidate-next" } }
+        ] });
+        check(BindingMatrixProjection.Count(similarProvider.Rows, "", "All", "candidate") == 2 &&
+            BindingMatrixProjection.Count(similarProvider.Rows, "", "All", "candidate",
+                exactProvider: true) == 1,
+            "S02 triage exact provider grouping never joins prefix-colliding provider IDs");
+        check(BindingMatrixProjection.Count(similarProvider.Rows, "", "Provider missing") == 0 &&
+            BindingMatrixProjection.Count(Load(report with { Bindings =
+            [
+                entry with { Implementation = implementation with { ProviderId = null } }
+            ] }).Rows, "", "Provider missing") == 1,
+            "S02 missing provider ID is not treated as a real provider");
 
         BindingLockComparisonChecks.Run(check, matrix, report);
 
