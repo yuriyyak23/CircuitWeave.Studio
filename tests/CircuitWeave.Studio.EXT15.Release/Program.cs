@@ -82,11 +82,15 @@ static void SelfTest()
             """{"libraries":{"Microsoft.WindowsAppSDK/2.6.6-experimental":{"type":"package"},"Microsoft.UI.Reactor/0.1.0-preview.17":{"type":"package"}}}""");
         File.WriteAllText(Path.Combine(src, "CircuitWeave.Studio.WinUI.runtimeconfig.json"), """{"runtimeOptions":{}}""");
         File.WriteAllText(Path.Combine(src, "sample.js"), "/* static local asset */");
-        File.WriteAllText(Path.Combine(src, "native.dll"), "unqualified binary fixture");
+        var dll = Path.Combine(Environment.SystemDirectory, "kernel32.dll");
+        if (!File.Exists(dll)) throw new FileNotFoundException("Cannot build native DLL test fixture", dll);
+        File.Copy(dll, Path.Combine(src, "native.dll"));
+        File.Copy(dll, Path.Combine(src, "native-runtime"));
         var repo = FindRepository();
         var first = ReleasePackage.Pack(src, repo, package, version, "11.0.100");
         Assert(ReleasePackage.Verify(first).Files.Any(f => f.Path == "app/sample.js"), "web file inventoried");
         Assert(ReleasePackage.Verify(first).Files.Any(f => f.Path == "app/native.dll"), "native file pinned");
+        Assert(ReleasePackage.Verify(first).Files.Any(f => f.Path == "app/native-runtime"), "extensionless native DLL retained");
         Assert(ReleasePackage.Verify(first).OptionalTools == "UnavailableNotBundled", "optional provider unavailable distinct");
         Assert(!ReleasePackage.Verify(first).NetworkUpdatesEnabled, "no updater enabled by packaging");
         Assert(ReleasePackage.Verify(first).RequiresUserLaunch, "launch requires explicit action");
@@ -145,17 +149,19 @@ static void SelfTest()
             File.Delete(toolPath);
         }
 
-        foreach (var tool in new[] { "circt-opt.exe", "slang-server.exe", "renamed-worker.exe" })
+        var extensionlessTool = Path.Combine(src, "renamed-worker");
+        File.Copy(pe, extensionlessTool);
+        RejectContaining(() => ReleasePackage.Pack(src, repo, Path.Combine(baseDir, "extensionless-tool.zip"),
+            version, "11.0.100"), "External EDA executable must not be bundled", "extensionless PE executable denied at pack");
+        File.Delete(extensionlessTool);
+
+        foreach (var tool in new[] { "circt-opt.exe", "slang-server.exe", "renamed-worker.exe", "renamed-worker" })
         {
             var forged = Path.Combine(baseDir, "forged-" + tool + ".zip");
             File.Copy(package, forged);
-            using (var zip = ZipFile.Open(forged, ZipArchiveMode.Update))
-            {
-                using var entry = zip.CreateEntry("app/" + tool).Open();
-                entry.Write("unapproved EDA executable"u8);
-            }
-            SignSidecar(forged);
-            Reject(() => ReleasePackage.Verify(forged), $"archive verifier rejects {tool}");
+            ForgePinnedExecutable(forged, "app/" + tool, File.ReadAllBytes(pe));
+            RejectContaining(() => ReleasePackage.Verify(forged), "EDA executable bundled",
+                $"archive verifier rejects self-consistent {tool}");
         }
         Reject(() => ReleasePackage.Pack(src, repo, Path.Combine(baseDir, "wrong-sdk.zip"),
             version, "11.0.999"), "unpinned SDK refused");
@@ -228,6 +234,34 @@ static string Hash(string file)
 static void SignSidecar(string file) => File.WriteAllText(file + ".sha256",
     Hash(file) + "  " + Path.GetFileName(file) + "\n");
 
+static void ForgePinnedExecutable(string archive, string path, byte[] payload)
+{
+    using (var zip = ZipFile.Open(archive, ZipArchiveMode.Update))
+    {
+        var manifestEntry = zip.GetEntry("release-manifest.json")!;
+        JsonObject manifest;
+        using (var input = manifestEntry.Open())
+            manifest = JsonNode.Parse(input)!.AsObject();
+        manifestEntry.Delete();
+        var pins = manifest["files"]!.AsArray();
+        pins.Add(new JsonObject
+        {
+            ["path"] = path,
+            ["sha256"] = Convert.ToHexString(SHA256.HashData(payload)),
+            ["size"] = payload.LongLength,
+            ["kind"] = "data-or-resource"
+        });
+        using (var output = zip.CreateEntry("release-manifest.json").Open())
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(manifest.ToJsonString() + "\n");
+            output.Write(bytes);
+        }
+        using var executable = zip.CreateEntry(path).Open();
+        executable.Write(payload);
+    }
+    SignSidecar(archive);
+}
+
 static void Assert(bool ok, string name)
 {
     if (!ok) throw new InvalidOperationException("FAIL: " + name);
@@ -239,6 +273,19 @@ static void Reject(Action action, string name)
     try { action(); }
     catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
     {
+        Console.WriteLine("PASS: " + name);
+        return;
+    }
+    throw new InvalidOperationException("FAIL: expected rejection " + name);
+}
+
+static void RejectContaining(Action action, string expected, string name)
+{
+    try { action(); }
+    catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
+    {
+        if (!e.Message.Contains(expected, StringComparison.Ordinal))
+            throw new InvalidOperationException($"FAIL: {name}; rejected for wrong reason: {e.Message}", e);
         Console.WriteLine("PASS: " + name);
         return;
     }

@@ -463,3 +463,15 @@ p50/p95 was 2.43/3.75 s; snapshot rehash was 247/304 ms. This is one local
 producer corpus with uncontrolled OS cache, sampled process-only RSS and no
 independent provenance; no VCD, Graphviz, EDA or proof ran. See EXT11 for the
 full ranges and limits.
+
+EXT15 payload identity follow-up (2026-11-17): package admission now checks
+bounded PE headers by content for every `app/` asset, in addition to the
+existing `.exe` deny rule. The required apphost must be an x64 executable PE,
+not a DLL. EXT15 selftest passed with actual Windows `notepad.exe` and
+`kernel32.dll` fixtures: `.exe` and extensionless executable images were
+rejected, while ordinary and extensionless DLLs remained accepted. A forged
+ZIP with matching manifest pins and archive sidecar was rejected by Verify for
+both `.exe` and extensionless executable payloads. This closes the previously
+open extensionless-PE bundle gap; it does not detect arbitrary script formats
+or qualify package authenticity/signing. Hosted workflow, release qualification,
+clean-image/ARM64 and native accessibility remain open.
