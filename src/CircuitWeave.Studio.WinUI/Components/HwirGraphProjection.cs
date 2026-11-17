@@ -322,6 +322,12 @@ internal static class HwirGraphProjection
             if (groupFilter is not null)
                 filtered = filtered.Where(n => string.Equals(Group(n, groupBy), groupFilter, StringComparison.Ordinal));
             filtered = filtered.Where(n => !collapsed.Contains(Group(n, groupBy)));
+            // A local focus must keep the selected exact published ID in the
+            // FIRST bounded window even if >56 fan-in IDs precede it.
+            // Focus traversal is already capped at MaxFocusVisits (4096),
+            // so this stable ordering is explicitly bounded and reversible.
+            if (focus && selectedId is not null)
+                filtered = filtered.OrderBy(n => n.Id == selectedId ? 0 : 1);
             // Count matching unique published IDs without building an unbounded
             // UI list. Pagination starts at a multiple of the native node budget.
             // Index and project callers perform this scan on a cancellable worker.
