@@ -4,6 +4,10 @@ using CircuitWeave.Studio.Integration;
 namespace CircuitWeave.Studio.UIv2.Source;
 
 public enum SourceTextState { InventoryOnly, NoText, Available, Unsupported }
+public enum SourceTreeLevel { Assembly, Namespace, Type, Member }
+public sealed record SourceTreeRow(
+    string Key, SourceTreeLevel Level, string Label, SourceOutlineEntry? Entry,
+    bool HasChildren);
 
 /// <summary>
 /// Identity is assembly + full Roslyn type/member ID + exact published location.
@@ -187,6 +191,42 @@ public sealed class SourceWorkspaceIndex
             x.TypeSymbol.Contains(term, StringComparison.OrdinalIgnoreCase) ||
             (x.MemberId?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
             (x.File?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false)).ToArray();
+    }
+
+    /// <summary>
+    /// A virtual-list-ready hierarchy; search reveals parent nodes of matching entries.
+    /// Collapse state affects only presentation, never exact source identity.
+    /// </summary>
+    public IReadOnlyList<SourceTreeRow> VisibleTree(string? query,
+        IReadOnlySet<string> collapsed)
+    {
+        ArgumentNullException.ThrowIfNull(collapsed);
+        bool filtering = !string.IsNullOrWhiteSpace(query);
+        var result = new List<SourceTreeRow>();
+        foreach (var assembly in Find(query).GroupBy(e => e.Assembly, StringComparer.Ordinal))
+        {
+            string aKey = "assembly:" + assembly.Key.Length + ":" + assembly.Key;
+            result.Add(new(aKey, SourceTreeLevel.Assembly, assembly.Key, null, true));
+            if (!filtering && collapsed.Contains(aKey)) continue;
+            foreach (var ns in assembly.GroupBy(e => e.NamespaceLabel, StringComparer.Ordinal))
+            {
+                string nKey = aKey + "/namespace:" + ns.Key.Length + ":" + ns.Key;
+                result.Add(new(nKey, SourceTreeLevel.Namespace, ns.Key, null, true));
+                if (!filtering && collapsed.Contains(nKey)) continue;
+                foreach (var type in ns.GroupBy(e => e.TypeSymbol, StringComparer.Ordinal))
+                {
+                    var typeEntry = type.FirstOrDefault(e => !e.IsMember);
+                    string tKey = nKey + "/type:" + type.Key.Length + ":" + type.Key;
+                    result.Add(new(tKey, SourceTreeLevel.Type, type.Key,
+                        typeEntry, type.Any(e => e.IsMember)));
+                    if (!filtering && collapsed.Contains(tKey)) continue;
+                    foreach (var member in type.Where(e => e.IsMember))
+                        result.Add(new(member.Key, SourceTreeLevel.Member,
+                            member.MemberId!, member, false));
+                }
+            }
+        }
+        return result;
     }
 
     public SourceDocumentModel? OpenText(SourceOutlineEntry entry)
