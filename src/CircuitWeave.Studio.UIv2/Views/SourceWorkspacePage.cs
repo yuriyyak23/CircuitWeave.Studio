@@ -389,7 +389,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                                         .AutomationName("Select captured source line " + line.Number),
                                     TextBlock(line.Number == activeLine ? "▸" : " ")
                                         .Width(12),
-                                    TextBlock(line.Text.Length == 0 ? " " : line.Text.Replace("\t", "    "))
+                                    TextBlock(line.Text.Length == 0 ? " " : line.Text)
                                         .FontFamily("Cascadia Mono").FontSize(fontSize)
                                         .TextWrapping(TextWrapping.NoWrap)
                                         .IsTextSelectionEnabled()
