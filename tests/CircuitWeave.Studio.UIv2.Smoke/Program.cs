@@ -43,4 +43,5 @@ Check(!gate.IsCurrent(t1.Epoch, t1.Token) && gate.IsCurrent(t2.Epoch, t2.Token),
     "superseded load");
 gate.Cancel();
 Check(!gate.IsCurrent(t2.Epoch, t2.Token), "cancelled load");
+PhysicalWorkspaceSmoke.Run(Check);
 Console.WriteLine("UIv2 pure contract smoke: " + checks + " checks passed (no Windows GUI tested).");
