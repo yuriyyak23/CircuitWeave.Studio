@@ -86,6 +86,14 @@ keyboard focus, UI Automation, Narrator, large-dataset p95 and external-tool
 zero-process instrumentation are **NotRun**. No hardware equivalence, formal
 proof or EDA execution took place.
 
+**GitHub CI observation 2026-11-17:** the [UIv2 Windows run](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44101462701)
+and [External-tools no-EDA run](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44101462969)
+reported workflow **FAIL**, but both jobs had no assigned runner, zero
+steps and no retrievable logs (BlobNotFound). The observed infrastructure
+failure is a **Blocked/NotRun compile and smoke**, *not* a compiler or test
+assertion failure. The underlying Actions scheduling/billing/permissions
+cause is unknown and requires investigation before merging.
+
 ## Follow-up slices (separate from this PR)
 
 1. **S07-B UI:** reuse existing strict bounded formal report/witness reader
