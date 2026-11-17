@@ -50,7 +50,7 @@ public static class UiPreferenceStore
                 !ValidHint(p.ProfilePath, "external-tools.local.json") ||
                 !ValidHint(p.ReportPath, "installation-report.json") ||
                 !ValidHint(p.InstallRoot, null) ||
-                p.Recent.Any(r => !ValidHint(r, "studio.project.json")))
+                p.Recent.Any(r => string.IsNullOrWhiteSpace(r) || !ValidHint(r, "studio.project.json")))
                 return UiUserPreferences.Default;
             return new UiUserPreferences(language, theme, density, p.ReducedMotion,
                 p.ProfilePath, p.ReportPath, p.InstallRoot)
@@ -91,9 +91,12 @@ public static class UiPreferenceStore
             string path = file ?? LocalPath;
             if (!Path.IsPathFullyQualified(path) || !NoLinksInExistingComponents(path) ||
                 !File.Exists(path)) return UiUserPreferences.Default;
-            FileInfo info = new(path);
-            if (info.Length is <= 0 or > MaxBytes) return UiUserPreferences.Default;
-            return Parse(File.ReadAllText(path));
+            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (stream.Length is <= 0 or > MaxBytes) return UiUserPreferences.Default;
+            byte[] bytes = new byte[(int)stream.Length];
+            stream.ReadExactly(bytes);
+            if (stream.ReadByte() != -1) return UiUserPreferences.Default;
+            return Parse(System.Text.Encoding.UTF8.GetString(bytes));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException
             or ArgumentException or NotSupportedException)
@@ -118,7 +121,7 @@ public static class UiPreferenceStore
             if (value.Recent.Count > MaxRecent || !ValidHint(value.ProfilePath, "external-tools.local.json") ||
                 !ValidHint(value.ReportPath, "installation-report.json") ||
                 !ValidHint(value.InstallRoot, null) ||
-                value.Recent.Any(p => !ValidHint(p, "studio.project.json")))
+                value.Recent.Any(p => string.IsNullOrWhiteSpace(p) || !ValidHint(p, "studio.project.json")))
                 throw new InvalidDataException("Invalid local preference path hint.");
             string path = file ?? LocalPath;
             string directory = Path.GetDirectoryName(path) ?? throw new InvalidDataException();
