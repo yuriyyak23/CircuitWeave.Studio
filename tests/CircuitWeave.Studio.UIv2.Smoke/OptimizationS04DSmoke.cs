@@ -74,6 +74,20 @@ internal static class OptimizationS04DSmoke
                     .Select(i => new OptimizationDiffRow(i + 1, null, null, "Left only / unpaired"))
                     .ToArray() }, out _),
             "forged oversized diff row list cannot export unbounded text");
+        Check(!OptimizationNavigationProjection.TryCopyDiffWindow(
+                diff with { Rows = [new OptimizationDiffRow(99, left.Lines[0],
+                    right.Lines[0], "Unchanged text")] }, out _),
+            "noncanonical displayed row numbering cannot be copied as a report");
+        Check(!OptimizationNavigationProjection.TryCopyDiffWindow(
+                diff with { Rows = [new OptimizationDiffRow(1, left.Lines[0],
+                    right.Lines[0], "Verified")] }, out _),
+            "foreign or proof-like diff row status is refused");
+        Check(!OptimizationNavigationProjection.TryCopyDiffWindow(
+                diff with { Rows = [new OptimizationDiffRow(1,
+                    left.Lines[0] with { Text = new string('x',
+                        OptimizationPreviewProjector.MaxLineCharacters + 1) },
+                    right.Lines[0], "Unchanged text")] }, out _),
+            "oversized decoded line cannot cause unbounded clipboard export");
 
         Check(OptimizationNavigationProjection.PageCount(0, 12) == 1 &&
               OptimizationNavigationProjection.PageCount(96, 12) == 8,
