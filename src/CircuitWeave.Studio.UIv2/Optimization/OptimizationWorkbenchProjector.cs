@@ -166,7 +166,7 @@ public static class OptimizationWorkbenchProjector
         OptimizationTextLine[] lines = doc.Lines.Skip(first - 1).Take(last - first + 1).ToArray();
         if (lines.Length > 1 && lines.Any(l => l.Partial) ||
             lines.Any(l => l.Text.Length > OptimizationPreviewProjector.MaxLineCharacters ||
-                l.Text.IndexOfAny(['\r', '\n']) >= 0 ||
+                (l.Text.Contains('\r') || l.Text.Contains('\n')) ||
                 l.Offset < 0 || l.OriginalLength < l.Text.Length))
             return false;
         StringBuilder builder = new StringBuilder();
@@ -390,8 +390,9 @@ public static class OptimizationCatalogProjection
             .Where(doc => (mode == OptimizationCatalogMode.All ||
                 (mode == OptimizationCatalogMode.Decoded && doc.HasText) ||
                 (mode == OptimizationCatalogMode.Unsupported && !doc.HasText)) &&
+                doc.Key.ArtifactId is { } artifactId &&
                 (match.Length == 0 ||
-                 doc.Key.ArtifactId.Contains(match, StringComparison.OrdinalIgnoreCase)))
+                 artifactId.Contains(match, StringComparison.OrdinalIgnoreCase)))
             .ToArray();
     }
 }
