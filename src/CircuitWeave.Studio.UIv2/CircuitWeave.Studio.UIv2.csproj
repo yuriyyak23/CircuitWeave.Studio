@@ -16,14 +16,14 @@
     <PackageReference Include="Microsoft.UI.Reactor" Version="0.1.0-preview.18" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.6.6-experimental" />
   </ItemGroup>
-  <!-- Reuse the existing pure bounded legacy graph index without copying or
-       loading the old WinUI application or invoking a tool provider. -->
+  <!-- Reuse the platform-neutral legacy Studio graph projection without launching its UI. -->
   <ItemGroup>
     <Compile Include="../CircuitWeave.Studio.WinUI/Components/HwirGraphProjection.cs" Link="Graph/HwirGraphProjection.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
     <ProjectReference Include="../CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
+    <ProjectReference Include="../CircuitWeave.Studio.BindingsExplorer/CircuitWeave.Studio.BindingsExplorer.csproj" />
     <ProjectReference Include="../CircuitWeave.Studio.Traces/CircuitWeave.Studio.Traces.csproj" />
   </ItemGroup>
 </Project>

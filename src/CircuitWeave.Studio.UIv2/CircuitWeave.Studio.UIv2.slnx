@@ -3,6 +3,7 @@
     <Platform Name="ARM64" />
     <Platform Name="x64" />
   </Configurations>
+  <Project Path="../CircuitWeave.Studio.BindingsExplorer/CircuitWeave.Studio.BindingsExplorer.csproj" />
   <Project Path="../CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
   <Project Path="../CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
   <Project Path="../CircuitWeave.Studio.Model/CircuitWeave.Studio.Model.csproj" />
