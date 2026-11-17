@@ -88,3 +88,15 @@ Changes remain proposed until user merge; native Windows QA is **NotRun**.
   **CI NotRun/Infrastructure Unknown**; no inferred compiler cause.
   Native keyboard/focus/UIA/Narrator/High Contrast/DPI/performance and
   no-unapproved-process observation: **Deferred/NotRun**, not a Draft PR blocker.
+
+### S06 Draft CI observation — 18.11.2026 (do not interpret as compiler failure)
+
+For Draft PR #42 head `ad24ad37004ec5fc8ad932623949ff4a6fef0f5f`:
+- `UIv2 Windows build and smoke` run **#161**, job `build`: GitHub
+  conclusion **failure**, steps **[]**, job log **404 BlobNotFound**.
+- `External tools no-EDA validation` run **#920**, job
+  `Windows contracts and static WinUI build`: GitHub conclusion
+  **failure**, steps **[]**, job log **404 BlobNotFound**.
+- Therefore actual .NET restore/build/Smoke **NotRun**; failure classification
+  **Infrastructure/Unknown** (cause not established from available logs).
+  No compiler error, smoke PASS, or Windows UIA evidence is asserted.
