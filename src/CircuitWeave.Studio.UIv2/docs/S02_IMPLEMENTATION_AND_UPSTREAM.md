@@ -116,5 +116,12 @@ dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release
 dotnet run --project tests/CircuitWeave.Studio.BindingsExplorer.Smoke -c Release
 ```
 
-Status before CI: **build NotRun / GUI NotRun / external tools NotRun /
-independent hardware verification NotRun**. No screenshot/p95 claim.
+Status after PR-triggered CI: **two GitHub Actions workflows returned FAIL at job level**:
+\`UIv2 Windows build and smoke\` and \`External tools no-EDA validation\`.
+The GitHub Actions jobs expose **no step list or job logs**, so this does NOT
+establish that restore, compilation, smoke or external EDA actually ran;
+classify **build Blocked / outcome not established**, portable smoke
+**NotRun/not evidenced**, GUI **NotRun**, external tools **NotRun**, independent
+hardware verification **NotRun**. See GitHub Actions run details on PR #7;
+rerun on a provisioned Windows worker and attach step-by-step logs before
+marking PASS. No screenshots or p95 measurements.
