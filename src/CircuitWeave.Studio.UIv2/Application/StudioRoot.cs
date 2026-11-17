@@ -294,9 +294,15 @@ internal sealed class StudioRoot : Component
                     await ExternalToolStartupSettingsLoader.LoadForInspectionAsync(
                         AppContext.BaseDirectory, selectedProfile, ticket.Token);
                 if (!_toolSettingsGate.IsCurrent(ticket.Epoch, ticket.Token)) return;
-                bool exists = !string.IsNullOrWhiteSpace(settings.ProfilePath) &&
-                    File.Exists(settings.ProfilePath);
-                setTools(PassiveToolProfile.FromSettings(settings, exists));
+                // File.Exists conflates ACL/path failures with a missing file. An
+                // inaccessible or malformed profile must be Blocked, not NotFound.
+                bool existsOrRefused = true;
+                try { _ = File.GetAttributes(settings.ProfilePath); }
+                catch (FileNotFoundException) { existsOrRefused = false; }
+                catch (DirectoryNotFoundException) { existsOrRefused = false; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                    System.Security.SecurityException or ArgumentException or NotSupportedException) { }
+                setTools(PassiveToolProfile.FromSettings(settings, existsOrRefused));
             }
             catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
