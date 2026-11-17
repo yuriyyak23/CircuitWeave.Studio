@@ -512,6 +512,7 @@ Check(bounded.Rows.Count == EvidenceMatrixProjector.MaxRows &&
 #endregion
 
 checks += OptimizationS04Smoke.Run();
+EvidenceS07Smoke.Run(Check);
 WaveformSmoke.Run(Check);
 PhysicalWorkspaceSmoke.Run(Check);
 Console.WriteLine("UIv2 pure contract smoke: " + checks + " checks passed (no Windows GUI tested).");

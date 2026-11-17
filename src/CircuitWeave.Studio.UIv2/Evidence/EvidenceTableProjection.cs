@@ -1,0 +1,96 @@
+namespace CircuitWeave.Studio.UIv2.Evidence;
+
+/// <summary>Bounded matrix paging; sorting/search never changes proof status or reads files.</summary>
+public sealed record EvidenceTablePage(IReadOnlyList<EvidenceMatrixRow> Rows,
+    int Matches, int Page, int Pages);
+
+public sealed record EvidenceReportDelta(string ArtifactId, string Sha256,
+    string MethodBefore, string MethodAfter, string ScopeBefore, string ScopeAfter,
+    string StatusBefore, string StatusAfter, string ProducerBefore, string ProducerAfter);
+
+public sealed record EvidenceSnapshotDifference(int ExactMatches, int OnlyLeft,
+    int OnlyRight, bool SameProject, bool SameRevision, string Explanation)
+{
+    public IReadOnlyList<EvidenceReportDelta> ChangedRows { get; init; } = [];
+}
+
+public static class EvidenceTableProjection
+{
+    public const int PageSize = 14;
+    public const int MaxQuery = 128;
+
+    public static EvidenceTablePage Select(EvidenceMatrixSnapshot snapshot,
+        EvidenceMethod? method, EvidenceRowStatus? status, string? query,
+        string sort, int requestedPage)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        string needle = (query ?? "").Trim();
+        if (needle.Length > MaxQuery) needle = needle[..MaxQuery];
+        IEnumerable<EvidenceMatrixRow> rows = snapshot.Rows.Where(r =>
+            (!method.HasValue || r.Method == method.Value) &&
+            (!status.HasValue || r.Status == status.Value) &&
+            (needle.Length == 0 ||
+             new[] { r.Claim, r.Scope, r.Method.ToString(), r.ProducerReport,
+                 r.IndependentEvidence, r.Status.ToString(), r.FailReason, r.ArtifactIds }
+             .Any(s => s.Contains(needle, StringComparison.OrdinalIgnoreCase))));
+        rows = sort switch
+        {
+            "Scope" => rows.OrderBy(r => r.Scope, StringComparer.Ordinal),
+            "Method" => rows.OrderBy(r => r.Method).ThenBy(r => r.Claim, StringComparer.Ordinal),
+            "Status" => rows.OrderBy(r => r.Status).ThenBy(r => r.Claim, StringComparer.Ordinal),
+            "Reason" => rows.OrderBy(r => r.FailReason, StringComparer.Ordinal),
+            _ => rows.OrderBy(r => r.Claim, StringComparer.Ordinal)
+        };
+        EvidenceMatrixRow[] ordered = rows.ToArray();
+        int pages = Math.Max(1, (ordered.Length + PageSize - 1) / PageSize);
+        int page = Math.Clamp(requestedPage, 0, pages - 1);
+        return new(ordered.Skip(page * PageSize).Take(PageSize).ToArray(),
+            ordered.Length, page, pages);
+    }
+
+    /// <summary>
+    /// Comparison is restricted to identical project + artifact ID + content SHA.
+    /// A same-named property in a different report is NOT joined or called equivalent.
+    /// </summary>
+    public static EvidenceSnapshotDifference Compare(
+        EvidenceMatrixSnapshot left, EvidenceMatrixSnapshot right)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        ArgumentNullException.ThrowIfNull(right);
+        bool sameProject = string.Equals(left.ProjectId, right.ProjectId, StringComparison.Ordinal);
+        // Duplicated row identities are ambiguous and never joined.
+        static (string ProjectId, string ArtifactId, string Digest, string ViewKind) Key(
+            EvidenceMatrixRow row) =>
+            (row.Identity!.ProjectId, row.Identity.ArtifactId,
+                row.Identity.Sha256.ToLowerInvariant(), row.Identity.ViewKind);
+        var a = left.Rows.Where(r => r.Identity is not null)
+            .GroupBy(Key).Where(g => g.Count() == 1)
+            .ToDictionary(g => g.Key, g => g.First());
+        var b = right.Rows.Where(r => r.Identity is not null)
+            .GroupBy(Key).Where(g => g.Count() == 1)
+            .ToDictionary(g => g.Key, g => g.First());
+        int exact = sameProject ? a.Keys.Intersect(b.Keys).Count() : 0;
+        var changes = new List<EvidenceReportDelta>();
+        if (sameProject)
+            foreach (var (key, before) in a)
+            {
+                if (!b.TryGetValue(key, out EvidenceMatrixRow? after)) continue;
+                if (before.Method == after.Method && before.Scope == after.Scope &&
+                    before.Status == after.Status &&
+                    before.ProducerReport == after.ProducerReport) continue;
+                changes.Add(new EvidenceReportDelta(key.ArtifactId, key.Digest,
+                    before.Method.ToString(), after.Method.ToString(),
+                    before.Scope, after.Scope, before.Status.ToString(),
+                    after.Status.ToString(), before.ProducerReport, after.ProducerReport));
+            }
+        return new(exact, a.Count - exact, b.Count - exact, sameProject,
+            sameProject && left.Revision == right.Revision,
+            "Only identical project/artifact/SHA/view identities are comparable. " +
+            "Unmatched or duplicated claims have NO established identity relation. " +
+            "Statement/scope/status changes are display diffs, not hardware proof.")
+        {
+            ChangedRows = changes.OrderBy(d => d.ArtifactId, StringComparer.Ordinal)
+                .Take(32).ToArray()
+        };
+    }
+}

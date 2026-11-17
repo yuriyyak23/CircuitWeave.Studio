@@ -1,23 +1,53 @@
+using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Evidence;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Safety;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hooks;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Views;
 
+internal sealed record S07LoadedReport(StudioWorkspaceSession Session, long Revision,
+    EvidenceReportPage Page);
+
 /// <summary>
-/// Inert, bounded Evidence Matrix. A report/receipt is never a hardware verification verdict.
-/// Selection stays local and is rechecked against the accepted publication on every render.
+/// Native evidence workbench over immutable, loader-accepted metadata and explicit
+/// SHA-pinned report reads. No formal runner, verifier, or implicit cross-probe.
 /// </summary>
 internal sealed class VerificationWorkspacePage : Component<SessionPageProps>
 {
+    private CancellationTokenSource? _readOperation;
+
     public override Element Render()
     {
-        (string method, Action<string>? setMethod) = UseState("All");
-        (string status, Action<string>? setStatus) = UseState("All");
-        (string selected, Action<string>? setSelected) = UseState("");
+        var (method, setMethod) = UseState("All");
+        var (status, setStatus) = UseState("All");
+        var (query, setQuery) = UseState("");
+        var (sort, setSort) = UseState("Claim");
+        var (page, setPage) = UseState(0);
+        var (selected, setSelected) = UseState("");
+        var (mode, setMode) = UseState("Matrix");
+        var (loaded, setLoaded) = UseState<S07LoadedReport?>(null);
+        var (busy, setBusy) = UseState(false);
+        var (notice, setNotice) = UseState("");
+        var (baseline, setBaseline) = UseState<EvidenceMatrixSnapshot?>(null);
+
+        StudioWorkspaceSession? session = Props.Session;
+        long revision = Props.Revision;
+        UseEffect(() =>
+        {
+            _readOperation?.Cancel();
+            setSelected("");
+            setLoaded(null);
+            setBusy(false);
+            setPage(0);
+            setMode("Matrix");
+            setNotice("");
+            return () => _readOperation?.Cancel();
+        }, session, revision, Props.Stale);
+
         EvidenceMethod? methodFilter = method switch
         {
             "Formal" => EvidenceMethod.Formal,
@@ -35,120 +65,333 @@ internal sealed class VerificationWorkspacePage : Component<SessionPageProps>
             "Qualified" => EvidenceRowStatus.Qualified,
             _ => null
         };
-        var matrix = EvidenceMatrixProjector.Build(Props.Session, Props.Revision, Props.Stale);
-        var visible = matrix.Filter(methodFilter, statusFilter).Take(EvidenceMatrixProjector.MaxRows).ToArray();
-        var current = visible.FirstOrDefault(r => r.Key == selected &&
-            r.Identity?.IsCurrent(Props.Session, Props.Revision, Props.Stale) == true);
+        EvidenceMatrixSnapshot matrix = EvidenceMatrixProjector.Build(session, revision, Props.Stale);
+        EvidenceTablePage table = EvidenceTableProjection.Select(matrix,
+            methodFilter, statusFilter, query, sort, page);
+        EvidenceMatrixRow? current = matrix.Rows.FirstOrDefault(r => r.Key == selected &&
+            r.Identity?.IsCurrent(session, revision, Props.Stale) == true);
+        bool canRead = current?.Identity is not null && !Props.Stale &&
+            current.Bytes is > 0 and <= EvidenceReportReader.MaxReportBytes;
+        EvidenceReportPage? report = loaded is { } captured &&
+            ReferenceEquals(captured.Session, session) &&
+            captured.Revision == revision && !Props.Stale &&
+            current?.Identity == captured.Page.Identity ? captured.Page : null;
+        EvidenceSnapshotDifference? comparison = baseline is null ? null :
+            EvidenceTableProjection.Compare(baseline, matrix);
 
-        Element FilterButton(string title, string active, Action<string>? setter) =>
-            Button((active == title ? "● " : "") + title, () => setter?.Invoke(title))
-                .AutomationName("Filter verification rows: " + title);
-
-        Element Row(EvidenceMatrixRow row)
+        void Choose(EvidenceMatrixRow row)
         {
-            string id = UiSafetyPolicy.Preview(row.ArtifactIds, 90);
-            bool selectedNow = current?.Key == row.Key;
-            return Button(VStack(4,
-                HStack(7,
-                    TextBlock(UiSafetyPolicy.Preview(row.Claim, 96)).Width(195),
-                    TextBlock(UiSafetyPolicy.Preview(row.Scope, 76)).Width(150),
-                    TextBlock(row.Method.ToString()).Width(85),
-                    TextBlock(row.Status.ToString()).Width(90).Bold()),
-                HStack(7,
-                    TextBlock("Producer: " + UiSafetyPolicy.Preview(row.ProducerReport, 60)).Width(156),
-                    TextBlock("Independent: " + UiSafetyPolicy.Preview(row.IndependentEvidence, 68)).Width(180),
-                    TextBlock(UiSafetyPolicy.Preview(row.FailReason, 105)).Width(220)),
-                TextBlock((selectedNow ? "Selected · " : "") + "Artifacts: " + id)
-                    .FontSize(11).Opacity(0.75)
-            ).Padding(5),
-            () => setSelected?.Invoke(row.Key))
-                .AutomationName("Inspect " + UiSafetyPolicy.Preview(row.Claim, 88) +
-                    ", " + row.Status + ", artifacts " + id)
-                .WithKey(row.Key);
+            _readOperation?.Cancel();
+            setLoaded(null);
+            setSelected(row.Key);
+            setMode("Matrix");
+            setNotice(row.Identity is null
+                ? "Blocked: no unique SHA-pinned report selection for this row."
+                : "Selected by accepted project, revision, report ID and SHA-256.");
         }
 
-        Element Detail(EvidenceMatrixRow? row) =>
-            row is null
-                ? VStack(8,
-                    TextBlock("Evidence Inspector").Bold().FontSize(16),
-                    TextBlock(Props.Stale ? "Stale · refresh refused; inspection disabled." :
-                        "Select an exact report row to inspect its provenance and missing scope."),
-                    TextBlock("First mismatch / waveform: Unmapped · no admitted sample relation.")
-                        .FontSize(12).Opacity(0.7)).Padding(10)
-                : ScrollView(VStack(5,
-                    TextBlock("Evidence Inspector · read only").Bold().FontSize(16),
-                    WorkspaceChrome.Line("Artifact state", row.ArtifactState.ToString()),
-                    WorkspaceChrome.Line("Evidence", row.Status.ToString()),
-                    WorkspaceChrome.Line("Claim", row.Claim),
-                    WorkspaceChrome.Line("Scope", row.Scope),
-                    WorkspaceChrome.Line("Method", row.Method.ToString()),
-                    WorkspaceChrome.Line("Producer", row.ProducerReport),
-                    WorkspaceChrome.Line("Independent", row.IndependentEvidence),
-                    WorkspaceChrome.Line("Verifier ID", row.IndependentVerifier),
-                    WorkspaceChrome.Line("Golden SHA", row.GoldenDigest),
-                    WorkspaceChrome.Line("Source SHA", row.SourceDigest),
-                    WorkspaceChrome.Line("HWIR SHA", row.HwirDigest),
-                    WorkspaceChrome.Line("RTL SHA", row.RtlDigest),
-                    WorkspaceChrome.Line("Target", row.Target),
-                    WorkspaceChrome.Line("Tool", row.Tool),
-                    WorkspaceChrome.Line("Toolchain SHA", row.ToolchainDigest),
-                    WorkspaceChrome.Line("Lock SHA", row.LockDigest),
-                    WorkspaceChrome.Line("Report SHA", row.ReportSha256),
-                    WorkspaceChrome.Line("Bytes", row.Bytes?.ToString() ?? "Unknown"),
-                    WorkspaceChrome.Line("Assumptions", row.Assumptions),
-                    WorkspaceChrome.Line("Coverage / bound", row.Coverage),
-                    WorkspaceChrome.Line("Witness", row.Counterexample),
-                    WorkspaceChrome.Line("Artifact IDs", row.ArtifactIds),
-                    TextBlock("First mismatch / cross-probe: " + row.MismatchLink)
-                        .FontSize(12),
-                    TextBlock("Reason: " + UiSafetyPolicy.Preview(row.FailReason, 380)),
-                    TextBlock("No approval, proof promotion or EDA launch is available.")
-                        .FontSize(11).Opacity(0.7)
-                ).Padding(10));
+        async Task InspectAsync(int offset)
+        {
+            if (!canRead || current?.Identity is not { } identity || session is null) return;
+            _readOperation?.Cancel();
+            var stop = new CancellationTokenSource();
+            _readOperation = stop;
+            setBusy(true);
+            setNotice("Reading selected bounded report; no tools are executed.");
+            try
+            {
+                EvidenceReportPage observed = await Task.Run(() =>
+                    EvidenceReportReader.ReadAsync(session, identity, revision,
+                        Props.Stale, offset, stop.Token), stop.Token);
+                if (!stop.IsCancellationRequested &&
+                    ReferenceEquals(_readOperation, stop) &&
+                    ReferenceEquals(Props.Session, session) &&
+                    Props.Revision == revision && !Props.Stale &&
+                    identity.IsCurrent(Props.Session, Props.Revision, Props.Stale))
+                {
+                    setLoaded(new S07LoadedReport(session, revision, observed));
+                    setMode("Report");
+                    setNotice("Exact report page captured and checked · UNQUALIFIED / not proof.");
+                }
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or
+                UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                if (!stop.IsCancellationRequested && ReferenceEquals(_readOperation, stop))
+                {
+                    setLoaded(null);
+                    setNotice("Blocked: " + UiSafetyPolicy.Preview(ex.Message, 240));
+                }
+            }
+            finally
+            {
+                if (ReferenceEquals(_readOperation, stop))
+                {
+                    _readOperation = null;
+                    setBusy(false);
+                }
+                stop.Dispose();
+            }
+        }
 
-        return VStack(6,
-            WorkspaceChrome.Header("Verification · Evidence Matrix",
-                "Producer reports are not independent claims · bounded read-only publication", Props.Stale),
-            Props.Session is null
-                ? WorkspaceChrome.Empty("No project",
-                    "Open an accepted studio.project.json to inspect verification reports.")
-                : VStack(6,
-                    HStack(5,
-                        FilterButton("All", method, setMethod),
-                        FilterButton("Formal", method, setMethod),
-                        FilterButton("Golden-vs-RTL", method, setMethod),
-                        FilterButton("Coverage", method, setMethod),
-                        FilterButton("Equivalence", method, setMethod)),
-                    HStack(5,
-                        FilterButton("All", status, setStatus),
-                        FilterButton("NotRun", status, setStatus),
-                        FilterButton("Blocked", status, setStatus),
-                        FilterButton("Failed", status, setStatus),
-                        FilterButton("Unqualified", status, setStatus),
-                        FilterButton("Qualified", status, setStatus)),
-                    TextBlock("Artifact: inspected/stale separately · Execution: Unknown/NotRun · " +
-                        "Evidence: no independent gate · Tool: NotInspected. " +
-                        "Rows " + visible.Length + "/" + matrix.TotalRows +
-                        (matrix.Truncated ? " · INCOMPLETE bounded preview" : ""))
-                        .FontSize(12).Opacity(0.75),
+        Element FilterButton(string value, string active, Action<string> setter) =>
+            Button((value == active ? "● " : "") + value, () =>
+            {
+                setter(value);
+                setPage(0);
+            }).AutomationName("Filter evidence matrix: " + value);
+
+        Element Row(EvidenceMatrixRow row) =>
+            Button(VStack(3,
+                HStack(8,
+                    TextBlock(UiSafetyPolicy.Preview(row.Claim, 64)).Width(176).Bold().FontSize(12),
+                    TextBlock(UiSafetyPolicy.Preview(row.Scope, 56)).Width(144).FontSize(12),
+                    TextBlock(row.Method.ToString()).Width(78).FontSize(12),
+                    TextBlock(row.Status.ToString()).Width(94).Bold().FontSize(12)),
+                HStack(8,
+                    TextBlock("Producer: " + UiSafetyPolicy.Preview(row.ProducerReport, 48))
+                        .Width(198).FontSize(11),
+                    TextBlock("Independent: " + UiSafetyPolicy.Preview(row.IndependentEvidence, 48))
+                        .Width(198).FontSize(11)),
+                HStack(8,
+                    TextBlock(UiSafetyPolicy.Preview(row.FailReason, 104))
+                        .Width(330).FontSize(11).Opacity(0.78),
+                    TextBlock("IDs: " + UiSafetyPolicy.Preview(row.ArtifactIds, 60))
+                        .FontSize(11).Opacity(0.74))
+            ).Padding(6), () => Choose(row))
+                .AutomationName("Select evidence row " + UiSafetyPolicy.Preview(row.Claim, 65) +
+                    ", " + row.Status + ", " + UiSafetyPolicy.Preview(row.ArtifactIds, 65))
+                .WithKey(row.Key);
+
+        Element Field(string name, string? value) => VStack(2,
+            TextBlock(name).Bold().FontSize(11),
+            TextBlock(UiSafetyPolicy.Preview(value, 170)).FontSize(12)
+        ).Padding(4);
+
+        Element Detail(EvidenceMatrixRow? row) => row is null
+            ? VStack(8,
+                TextBlock("Evidence Inspector").Bold().FontSize(16),
+                TextBlock(Props.Stale ? "Stale · report access disabled. Refresh the accepted project." :
+                    "Select a report row to inspect its exact provenance and missing proof gates."),
+                TextBlock("First mismatch and witness jumps: Unmapped; no admitted relation.")
+                    .FontSize(12).Opacity(0.7)).Padding(8)
+            : VStack(4,
+                TextBlock("Evidence Inspector · read-only").Bold().FontSize(16),
+                Field("Artifact", row.ArtifactState.ToString()),
+                Field("Evidence", row.Status.ToString()),
+                Field("Claim", row.Claim),
+                Field("Scope", row.Scope),
+                Field("Method", row.Method.ToString()),
+                Field("Producer", row.ProducerReport),
+                Field("Independent", row.IndependentEvidence),
+                TextBlock("Scope / verifier").Bold().FontSize(13).Padding(4),
+                Field("Verifier", row.IndependentVerifier),
+                TextBlock("Digest-bound inputs · provenance hints").Bold().FontSize(13).Padding(4),
+                Field("Golden SHA", row.GoldenDigest),
+                Field("Source SHA", row.SourceDigest),
+                Field("HWIR SHA", row.HwirDigest),
+                Field("RTL SHA", row.RtlDigest),
+                Field("Target", row.Target),
+                Field("Tool", row.Tool),
+                Field("Toolchain SHA", row.ToolchainDigest),
+                Field("Lock SHA", row.LockDigest),
+                Field("Report SHA", row.ReportSha256),
+                Field("Bytes", row.Bytes?.ToString() ?? "Unknown"),
+                TextBlock("Assumptions / witness / diagnostics").Bold().FontSize(13).Padding(4),
+                Field("Assumptions", row.Assumptions),
+                Field("Coverage/bound", row.Coverage),
+                Field("Witness", row.Counterexample),
+                Field("Artifact IDs", row.ArtifactIds),
+                TextBlock("First mismatch: " + row.MismatchLink).FontSize(12),
+                TextBlock("Reason: " + UiSafetyPolicy.Preview(row.FailReason, 420))
+                    .FontSize(12),
+                TextBlock("No EDA launch or manual qualification.")
+                    .FontSize(11).Opacity(0.7)).Padding(8);
+
+        Element MatrixView() => Grid(
+            columns: [GridSize.Star()],
+            rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
+            HStack(8,
+                TextBlock("CLAIM / PROPERTY").Width(176).Bold().FontSize(12),
+                TextBlock("SCOPE").Width(144).Bold().FontSize(12),
+                TextBlock("METHOD").Width(78).Bold().FontSize(12),
+                TextBlock("STATUS").Bold().FontSize(12))
+                .Padding(8).Grid(row: 0, column: 0),
+            ScrollView(VStack(4,
+                table.Rows.Count == 0
+                    ? WorkspaceChrome.Empty("No matching evidence",
+                        "Adjust the search or method/status filters; no execution is implied.")
+                    : Empty(),
+                ForEach(table.Rows, Row)
+            ).Padding(5)).Grid(row: 1, column: 0),
+            HStack(8,
+                Button("Previous", () => setPage(Math.Max(0, table.Page - 1)))
+                    .IsEnabled(table.Page > 0).AutomationName("Previous evidence page"),
+                TextBlock("Page " + (table.Page + 1) + " / " + table.Pages +
+                    " · matches " + table.Matches).FontSize(12),
+                Button("Next", () => setPage(Math.Min(table.Pages - 1, table.Page + 1)))
+                    .IsEnabled(table.Page + 1 < table.Pages)
+                    .AutomationName("Next evidence page")
+            ).Padding(7).Grid(row: 2, column: 0));
+
+        Element ReportView() => report is null
+            ? WorkspaceChrome.Empty("No current report page",
+                "Choose a SHA-pinned report row and activate 'Read report'. " +
+                "Files above 256 KiB require a separate admitted bounded reader.")
+            : Grid(
+                columns: [GridSize.Star()],
+                rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
+                VStack(4,
+                    TextBlock("Captured report · inspected bytes only").Bold().FontSize(16),
+                    TextBlock(UiSafetyPolicy.Preview(report.Observation, 280))
+                        .FontSize(12),
+                    TextBlock("SHA-256: " + report.Identity.Sha256 +
+                        " · bytes: " + report.ByteLength +
+                        " · UTF-16 characters: " + report.TotalCharacters)
+                        .FontSize(11),
+                    ForEach(report.Diagnostics.Take(12), (item, index) =>
+                        TextBlock("Diagnostic " + (index + 1) + ": " +
+                            UiSafetyPolicy.Preview(item, 180)).FontSize(12)
+                            .WithKey("diag-" + index))
+                ).Padding(8).Grid(row: 0, column: 0),
+                ScrollView(TextBlock(report.Text).FontSize(12).Padding(9))
+                    .Grid(row: 1, column: 0),
+                HStack(8,
+                    Button("First page", () => _ = InspectAsync(0))
+                        .IsEnabled(!busy && report.Offset > 0),
+                    TextBlock("Offset " + report.Offset + "/" + report.TotalCharacters)
+                        .FontSize(12),
+                    Button("Next page", () => _ = InspectAsync(report.NextOffset!.Value))
+                        .IsEnabled(!busy && report.NextOffset.HasValue),
+                    TextBlock("Witness values / VCD cursor: Unmapped (no typed sample link)")
+                        .FontSize(12)
+                ).Padding(8).Grid(row: 2, column: 0));
+
+        Element CompareView() => VStack(10,
+            TextBlock("Immutable snapshot comparison · byte identity only")
+                .Bold().FontSize(17),
+            baseline is null
+                ? TextBlock("Pin a baseline of the currently accepted evidence rows.")
+                : TextBlock("Baseline revision " + baseline.Revision +
+                    " vs current revision " + matrix.Revision),
+            comparison is null ? Empty() : VStack(8,
+                TextBlock("Exact identical report identities: " + comparison.ExactMatches),
+                TextBlock("Only baseline: " + comparison.OnlyLeft +
+                    " · only current: " + comparison.OnlyRight),
+                TextBlock(comparison.SameProject ? "Same project ID" :
+                    "Different project IDs · no claims joined"),
+                TextBlock("Metadata deltas for exactly matched report bytes: " +
+                    comparison.ChangedRows.Count).FontSize(12),
+                ForEach(comparison.ChangedRows.Take(12), (difference, index) =>
+                    VStack(3,
+                        TextBlock("Artifact " +
+                            UiSafetyPolicy.Preview(difference.ArtifactId, 95)).Bold().FontSize(12),
+                        TextBlock("Method: " + difference.MethodBefore + " → " +
+                            difference.MethodAfter + " · Status: " +
+                            difference.StatusBefore + " → " + difference.StatusAfter)
+                            .FontSize(12),
+                        TextBlock("Scope: " + UiSafetyPolicy.Preview(difference.ScopeBefore, 60) +
+                            " → " + UiSafetyPolicy.Preview(difference.ScopeAfter, 60))
+                            .FontSize(11)
+                    ).WithKey("delta-" + index)),
+                TextBlock(comparison.Explanation).FontSize(12)),
+            TextBlock("A changed digest is unmatched; same-named PASS claims are not equivalent.")
+                .FontSize(12).Opacity(0.7)).Padding(16);
+
+        Element Main() => mode switch
+        {
+            "Report" => ReportView(),
+            "Compare" => CompareView(),
+            _ => MatrixView()
+        };
+
+        return Grid(
+            columns: [GridSize.Star()],
+            rows: [GridSize.Auto, GridSize.Auto, GridSize.Star()],
+            HStack(10,
+                TextBlock("Verification / Evidence").Bold().FontSize(19),
+                TextBlock(Props.Stale ? "STALE · prior accepted capture" :
+                    "UNQUALIFIED · independent verifier not published")
+                    .FontSize(12).Opacity(0.75)
+            ).Padding(8).Grid(row: 0, column: 0),
+            VStack(5,
+                HStack(6,
+                    TextBox(query, value =>
+                    {
+                        setQuery(value.Length > EvidenceTableProjection.MaxQuery
+                            ? value[..EvidenceTableProjection.MaxQuery] : value);
+                        setPage(0);
+                    }, placeholderText: "Search claims, scope, reason, IDs")
+                        .Width(235).AutomationName("Search evidence matrix"),
+                    Button("Sort: " + sort, () =>
+                    {
+                        setSort(sort switch
+                        {
+                            "Claim" => "Scope",
+                            "Scope" => "Method",
+                            "Method" => "Status",
+                            "Status" => "Reason",
+                            _ => "Claim"
+                        });
+                        setPage(0);
+                    }).AutomationName("Change evidence sort column"),
+                    Button("Method: " + method, () =>
+                    {
+                        setMethod(method switch
+                        {
+                            "All" => "Formal",
+                            "Formal" => "Coverage",
+                            "Coverage" => "Equivalence",
+                            "Equivalence" => "Golden-vs-RTL",
+                            _ => "All"
+                        });
+                        setPage(0);
+                    }).AutomationName("Cycle evidence method filter")
+                ),
+                HStack(6,
+                    FilterButton("All", status, setStatus),
+                    FilterButton("NotRun", status, setStatus),
+                    FilterButton("Blocked", status, setStatus),
+                    FilterButton("Failed", status, setStatus),
+                    FilterButton("Unqualified", status, setStatus),
+                    FilterButton("Qualified", status, setStatus)
+                ),
+                TextBlock("Artifact: manifest-inspected · Execution: producer claim / Unknown · " +
+                    "Evidence: no independent gate · Tool: NotInspected · " +
+                    "indexed " + matrix.Rows.Count + "/" + matrix.TotalRows +
+                    (matrix.Truncated ? " (INCOMPLETE PREVIEW)" : "") +
+                    (notice.Length == 0 ? "" : " · " + notice))
+                    .FontSize(11).Opacity(0.75)
+            ).Padding(6).Grid(row: 1, column: 0),
+            session is null
+                ? WorkspaceChrome.Empty("No accepted publication",
+                    "Use File > Open to validate studio.project.json; no report is inferred.")
+                    .Grid(row: 2, column: 0)
+                : Grid(
+                    columns: [GridSize.Star(), GridSize.Px(316)],
+                    rows: [GridSize.Star()],
                     Grid(
-                        columns: [GridSize.Star(), GridSize.Px(292)],
-                        rows: [GridSize.Star()],
-                        ScrollView(VStack(4,
-                            HStack(7,
-                                TextBlock("CLAIM / PROPERTY").Width(195).Bold(),
-                                TextBlock("SCOPE").Width(150).Bold(),
-                                TextBlock("METHOD").Width(85).Bold(),
-                                TextBlock("STATUS").Width(90).Bold()),
-                            visible.Length == 0
-                                ? WorkspaceChrome.Empty("No matching claims",
-                                    "No accepted report with this method/status. Filters do not imply execution.")
-                                : Empty(),
-                            ForEach(visible, Row),
-                            WorkspaceChrome.Disclaimer()
-                        ).Padding(6)).Grid(row: 0, column: 0),
-                        VStack(Detail(current)).Grid(row: 0, column: 1)
-                    ).Height(410))
+                        columns: [GridSize.Star()],
+                        rows: [GridSize.Auto, GridSize.Star()],
+                        HStack(6,
+                            Button("Matrix", () => setMode("Matrix"))
+                                .AutomationName("Show evidence matrix"),
+                            Button("Report", () => setMode("Report"))
+                                .AutomationName("Show report text"),
+                            Button("Compare", () => setMode("Compare"))
+                                .AutomationName("Compare pinned evidence sets"),
+                            Button("Read report", () => _ = InspectAsync(0))
+                                .IsEnabled(canRead && !busy)
+                                .AutomationName("Read selected manifest-bound verification report"),
+                            Button("Pin baseline", () => setBaseline(matrix))
+                                .IsEnabled(!Props.Stale)
+                                .AutomationName("Pin immutable evidence identity baseline")
+                        ).Padding(6).Grid(row: 0, column: 0),
+                        Main().Grid(row: 1, column: 0)
+                    ).Grid(row: 0, column: 0),
+                    ScrollView(Detail(current)).Grid(row: 0, column: 1)
+                ).Grid(row: 2, column: 0)
         );
     }
 }

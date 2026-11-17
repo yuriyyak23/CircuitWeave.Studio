@@ -1,5 +1,14 @@
 # S07 — Verification & Evidence: read-only matrix slice
 
+> **Stage II update (2026-11-17):** An additive bounded report-inspection
+> workbench, searchable/sortable matrix and exact SHA identity-only comparison
+> are implemented on the S07-B feature branch. See
+> [S07 Workbench II ledger](S07_EVIDENCE_WORKBENCH_II.md) for actual code,
+> limitations and NotRun gates. This document preserves the historical S07-A
+> baseline; its "follow-up S07-B" entries describe the original PR, not a
+> remaining open task after the Stage II implementation. Independent evidence
+> admission, parsed witnesses and exact mismatch routing remain blocked.
+
 **Branch scope:** `CircuitWeave.Studio` only; UIv2 and its headless smoke.
 **Evidence authority:** CircuitWeave.Verification / CircuitWeave.Orchestration, never this viewer.
 **Baseline:** `master` at `e5ac195dfe072e3af20bf03bbb8eeae76eb53e36` (2026-11-17).
