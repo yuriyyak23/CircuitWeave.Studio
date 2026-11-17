@@ -72,3 +72,22 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+## UXV2-DOCS III · Draft artifact tabs increment (18.11.2026)
+
+Base `master` `9eb44128`; **source-in-Draft, not merged / native QA NotRun**.
+[T02–T05 partial] Five-part exact admitted identity, bounded pin/reorder/closed
+artifact MRU, native split with independent per-key line selection, and explicit
+UI-only Save/Restore/Reset with current accepted-session revalidation are
+implemented in `ArtifactDocumentIdentity`, `ArtifactTabState`,
+`DocumentWorkspace`, `DocumentTabHost`, `UiLayoutStore` and
+`StudioRoot`. The existing Stage TabView, SourceWorkspacePage file tabs
+and palette are reused, not replaced. Project Overview exposes the bounded
+artifact picker; other artifact kinds stay NoData without an exact scoped viewer.
+[T06 partial] Tab focus request is wired but native keyboard/UIA behavior is
+NotRun. [T07 deferred] Windows UIA/Narrator/High Contrast/DPI, focus and
+performance are the later acceptance gate. Read
+[artifact tab implementation ledger](../../implementation/UXV2_DOCS_ARTIFACT_TABS_2026-11-18.md).
+No producer/ToolBridge/evidence authority was added; source presence is not
+Windows build PASS.
+
