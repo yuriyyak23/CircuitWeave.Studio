@@ -637,9 +637,9 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 .OnSizeChanged((_, args) =>
                                                 {
                                                     double width = args.NewSize.Width - 225;
-                                                    if (double.IsFinite(width) && width >= 300 &&
-                                                        Math.Abs(width - plotWidth) >= 20)
-                                                        setPlotWidth(Math.Clamp(width, 300, 1600));
+                                                    if (double.IsFinite(width) && width >= 220 &&
+                                                        Math.Abs(width - plotWidth) >= 12)
+                                                        setPlotWidth(Math.Clamp(width, 220, 1600));
                                                 })
                                                 .AutomationName("Synchronized read-only waveform ruler and indexed rows"),
                                             HStack(6,
@@ -812,17 +812,17 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     private static Element DrawRuler(WaveformTickWindow window, ulong cursor, ulong? a,
         ulong? b, VcdTimescale? timebase, double width)
     {
-        List<Element> elements = new List<Element>(18);
-        for (int i = 0; i <= 4; i++)
+        IReadOnlyList<WaveformRulerMark> marks =
+            WaveformRulerProjection.Build(window, width, timebase);
+        List<Element> elements = new(marks.Count * 2 + 4);
+        foreach (WaveformRulerMark mark in marks)
         {
-            ulong tick = window.Start + (ulong)((decimal)window.Span * i / 4);
-            double x = WaveformPreviewIndex.X(tick, window, (int)width);
-            elements.Add(Line(x, 16, x, 32).Stroke(Pen("TextFillColorPrimaryBrush")));
-            string exactLabel = WaveformIndexedViewport.FormatTick(tick, timebase);
-            elements.Add(TextBlock(UiSafetyPolicy.Preview(exactLabel, 18)).FontSize(10)
-                .AutomationName("Exact VCD time " + exactLabel).Set(c =>
+            elements.Add(Line(mark.X, 16, mark.X, 32)
+                .Stroke(Pen("TextFillColorPrimaryBrush")));
+            elements.Add(TextBlock(UiSafetyPolicy.Preview(mark.Label, 18)).FontSize(10)
+                .AutomationName("Exact VCD time " + mark.Label).Set(c =>
                     Microsoft.UI.Xaml.Controls.Canvas.SetLeft(
-                        (Microsoft.UI.Xaml.UIElement)c, Math.Max(0, x - 10))));
+                        (Microsoft.UI.Xaml.UIElement)c, mark.LabelLeft)));
         }
         Markers(elements, window, cursor, a, b, width);
         return Canvas(elements.ToArray()).Width(width).Height(36)
