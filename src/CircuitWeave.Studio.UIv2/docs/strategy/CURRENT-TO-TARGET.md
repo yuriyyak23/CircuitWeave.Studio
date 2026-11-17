@@ -1,46 +1,26 @@
-# Current master → target UX: честная карта разрывов
+# Current master → target UX: актуализированная карта разрывов
 
-Состояние по исходникам Studio UIv2 и предоставленным двум скриншотам
-(17 ноября 2026). Это НЕ native validation всех loaded-project views.
-На обоих пользовательских снимках No project: видны меню/вкладки, 8 плиток,
-пустой Explorer и Physical empty state.
+**Срез:** `master` `7bcc4c2c6a28d7d10971577e55ea5398980f77c9`, PR #20 merged, 17.11.2026. Подробная [текущая сводка фазы](PHASE_PROGRESS.md). Предыдущая таблица по двум скриншотам NoProject и ранним текстовым заглушкам более не отражает актуальный source code.
 
-| Stage | Сейчас в UIv2 source | Следующий UX-инкремент | Upstream blocker |
+| Стадия | Реализованный UIv2 viewer (источник, не native QA) | Следующий UX шаг | Блокер владения producer/authority |
 |---|---|---|---|
-| S01 C# | SourceWorkspacePage выводит bounded symbols; при отсутствии SourceInventory — empty | Read-only code editor, tree/filter, exact definition | Actual captured text/qualified source mapping |
-| S02 Bindings | BindingsWorkspacePage перечисляет admitted HardwareBindings artifacts | Matrix locks/ports/clock/protocol/qualifications | Typed binding resolution evidence |
-| S03 HWIR | HwirWorkspacePage: bounded Graph.Nodes tabular preview, Inspector ID | Content-first interactive typed graph, hierarchy, Canvas | Graph projection/layout, canonical semantics for proofs |
-| S04 Optimization | OptimizationWorkspacePage перечисляет MLIR artifact sizes | True pass chronology and immutable diff | Producer pass reports with input/output hashes |
-| S05 RTL | RtlWorkspacePage показывает bounded RTL text | Syntax-aware read-only editor, module tree, diagnostics | Verified mapping upstream; source execution gates |
-| S06 Simulation | SimulationWorkspacePage показывает первые точные VCD tick transitions текстом | Actual aligned ruler/rows, indexed viewport, retire views | Timescale/index and real simulator provenance |
-| S07 Verification | VerificationWorkspacePage перечисляет report artifacts/UNQUALIFIED | Scoped evidence matrix, counterexamples, mismatch | Independent attestation and qualified evidence ladder |
-| S08 Physical | PhysicalWorkspacePage всегда показывает no qualified report | Report prerequisites map, then actual timing/PPA views | Dedicated versioned physical report contract |
+| S01 C# | Accepted captured-source editor, tree, bounded search, source-only facts | Native scrolling/selection, exact artifact document tab | Roslyn per-member source→HWIR authority |
+| S02 Bindings | Dense matrix, triage, lock diff, negative reasons | Native large-table keyboard navigation and blocked scope UX | resolver/evidence/qualified IP |
+| S03 HWIR | Bounded directed graph, hierarchy/table, exact HWIR admission | 10k-node large dataset viewport, graph focus/MRU | Canonical semantic and mapping provenance |
+| S04 Optimization | Read-only MLIR workbench, independent pinned diff, search/paging | Producer pass timeline integration only from actual journal | Exact pass in/out digests, ordered pass receipt |
+| S05 RTL | Read-only SystemVerilog editor, netlist bit connectivity, diagnostics | Exact RTL signal navigation/visibility in artifact tabs | Accepted RTL↔source proof and safe external gate |
+| S06 Simulation | VCD indexed waveform, cursor tick, ruler and signal search | Large dataset, FST and retire alignment | Trusted VCD/retire/clock/Golden identity |
+| S07 Verification | Bounded evidence matrix, formal report inspection and compare | Qualified assumptions/witness first mismatch only with true scope | Independent verifier |
+| S08 Physical | Prerequisites, report inventory, conditional host-pinned EXT13 metrics | Real producer report target/corner/unit selection | Typed independently admitted physical contracts |
 
-Текущая StageAvailability имеет лишь NoProject, NoArtifact, AvailableUnqualified;
-нет явных execution/evidence/tool axes. StageId.Physical currently returns 0 by
-design. Не добавлять в UI имитацию прогресса "8/8" на основе art count.
+## Shared P0 progress
 
-## Системные недостатки из двух скриншотов
+**Merged**: initial WinUI shell, native menu, eight-stage TabView, accepted publication picker, stale retention, four-axis overview and exact HWIR manifest SHA/size/top admission (PR #20/21).
 
-- NoProject не сопровождается Recent/sample/task chooser — Explorer пустой.
-- Все восемь tiles смотрятся как текстовые кнопки, без отдельного affordance
-  "inspect artifact", state facet или краткого next action.
-- Physical empty state занимает много ширины, но предлагает только текст;
-  нужна структурированная prerequisites panel.
-- Stage heading/NoProject repetition уменьшает полезность рабочего экрана.
-- Центральная область почти не используется при отсутствии данных;
-  это нормально как empty state, но не должно оставаться и при loaded artifacts.
+**UXV2-DOCS iteration proposed**: native routed Ctrl+O / Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+W / Ctrl+P / Ctrl+Shift+P / Esc, session-revision MRU, bounded quick navigation and allowlisted UI commands. This must be built and reviewed on Windows; tests are source-added, **not yet PASS**.
 
-## Приоритет исправления, без фантазии о данных
+**Not complete:** persistent revalidated Recent, genuine bundled demo, exact artifact document tabs/split, Back/Forward and F12 exact mapping, resizing/keyboard+UIA QA; qualified verification/physical flows require upstream contracts.
 
-1. Unified first-run / actionable empty state + Stage Overview facets.
-2. Loaded-project snapshots for real producer sample, measured viewport content.
-3. Native graph and RTL code viewers.
-4. Bounded indexed timing canvas / signal tree.
-5. Binding matrix and verification evidence table.
-6. Pass timeline only after producer reports.
-7. Physical report schema first, dashboard second.
+## Trust and release gate
 
-Существующий старший WinUI имеет ряд bounded readers/tool adapters;
-их можно повторно использовать через существующие библиотечные контракты,
-а не копированием собственного EDA execution engine.
+Viewer presence ≠ stage execution or hardware qualification; observed tool output ≠ accepted evidence. Normal Studio import must remain read-only. Test-only fixtures are not a demonstration dataset. 1366×768/1440×900, DPI 100–200%, keyboard focus/Narrator, real HybridCPU publication, wrong hash/stale/cancelled and zero unsolicited EDA processes require **native QA evidence** before this phase can be marked complete.

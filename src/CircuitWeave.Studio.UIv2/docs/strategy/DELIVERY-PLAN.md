@@ -1,6 +1,6 @@
 # Приоритеты реализации и границы последовательных PR
 
-Этот документ — roadmap предложений, не фиксация выполненных задач.
+Этот документ задаёт целевой roadmap; **фактический срез объединённых исходников и незакрытых gate** см. в [PHASE_PROGRESS](PHASE_PROGRESS.md) (17.11.2026, PR #20 merged). UXV2-DOCS MRU/keyboard/quick navigation — source-in-PR, не Windows-QA-accepted. Ни одна стадия не считается исполненной по наличию viewer.
 Разделять независимые UI, producer и security integration PR. Никакого big-bang
 переноса старого Studio и не переписывать StudioWorkbench целиком.
 
