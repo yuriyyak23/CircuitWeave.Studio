@@ -11,7 +11,7 @@ public static class CommandPaletteIndex
         string needle = (query ?? "").Trim();
         if (needle.Length > 128) return [];
         return Enum.GetValues<WorkbenchView>()
-            .Where(view => StageCatalog.Label(view).Contains(needle,
+            .Where(view => view != WorkbenchView.Settings && StageCatalog.Label(view).Contains(needle,
                 StringComparison.OrdinalIgnoreCase))
             .Take(15).ToArray();
     }
