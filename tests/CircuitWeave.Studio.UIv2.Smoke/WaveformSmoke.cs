@@ -196,8 +196,8 @@ internal static class WaveformSmoke
                 rows[0].ValueAt(25) == "0",
                 "S06 exact carry-in and alias code identity");
             check(rows[2].CarryIn.Complete && rows[2].CarryIn.Transition is null &&
-                rows[2].ValueAt(25) is null && rows[2].ValueAt(30) == "10xz" &&
-                rows[0].ValueAt(40) == "z",
+                rows[2].ValueAt(25) is null && rows[2].ValueAt(30) == "10XZ" &&
+                rows[0].ValueAt(40) == "Z",
                 "S06 unknown before sample and exact X/Z bus/edge");
             check(WaveformIndexedViewport.FormatTick(25, pinned.Index.Timescale) == "25 ns" &&
                 WaveformIndexedViewport.FormatTick(25, null) == "25 ticks" &&
@@ -239,7 +239,7 @@ internal static class WaveformSmoke
                 tailValue.Transition.Value == "0",
                 "S06 exact cursor probes beyond first 100-row page without interpolation");
             check(busBefore.Complete && busBefore.Transition is null &&
-                busAfter.Complete && busAfter.Transition?.Value == "10xz" &&
+                busAfter.Complete && busAfter.Transition?.Value == "10XZ" &&
                 WaveformCursorResolution.FromProbe(new VcdIndexedCarryIn(null, false), 30).State ==
                     WaveformCursorState.Unresolved,
                 "S06 exact vector X/Z and incomplete index state remain distinct");
