@@ -28,44 +28,72 @@ public static class OptimizationWorkbenchProjector
     public const int MaxHitsPerArtifact = 24;
     public const int MaxCopyLines = 128;
 
+    /// <summary>
+    /// Distributes the capped global result budget across independently admitted
+    /// document keys. Previously the first four noisy captures could exhaust all
+    /// 96 results and hide every match in later captures.
+    /// </summary>
     public static IReadOnlyList<OptimizationGlobalHit> SearchAll(
         IEnumerable<OptimizationPreviewDocument> documents, string? query,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(documents);
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(query) ||
             query.Length > OptimizationPreviewProjector.MaxSearchLength) return [];
-        List<OptimizationGlobalHit> hits = new List<OptimizationGlobalHit>();
+
+        List<IReadOnlyList<OptimizationGlobalHit>> buckets = [];
+        HashSet<OptimizationViewerKey> unique = [];
+        OptimizationViewerKey? acceptedScope = null;
         foreach (OptimizationPreviewDocument? doc in documents.Take(OptimizationPreviewProjector.MaxArtifacts))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!doc.HasText || !OptimizationPreviewProjector.IsSha256(doc.Key.Sha256))
+            if (doc is null || !doc.HasText ||
+                !OptimizationPreviewProjector.IsSha256(doc.Key.Sha256) ||
+                doc.Key.ViewKind != OptimizationViewerKey.MlirText ||
+                string.IsNullOrWhiteSpace(doc.Key.ProjectId) ||
+                doc.Key.AcceptedRevision < 0 ||
+                !unique.Add(doc.Key)) continue;
+            if (acceptedScope is not null &&
+                (acceptedScope.ProjectId != doc.Key.ProjectId ||
+                 acceptedScope.AcceptedRevision != doc.Key.AcceptedRevision))
                 continue;
-            int local = 0, markerIndex = 0;
+            acceptedScope ??= doc.Key;
+
+            List<OptimizationGlobalHit> localHits = [];
+            int markerIndex = 0;
             string group = "No lexical module marker";
             foreach (OptimizationTextLine line in doc.Lines)
             {
-                if (local >= MaxHitsPerArtifact) break;
                 if ((line.Number & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
                 while (markerIndex < doc.Markers.Count &&
                        doc.Markers[markerIndex].Line <= line.Number)
                     group = doc.Markers[markerIndex++].Label;
                 int from = 0;
-                while (from < line.Text.Length)
+                while (from < line.Text.Length && localHits.Count < MaxHitsPerArtifact)
                 {
                     int index = line.Text.IndexOf(query, from, StringComparison.OrdinalIgnoreCase);
                     if (index < 0) break;
                     int begin = Math.Max(0, index - 18);
-                    hits.Add(new(doc.Key, line.Number, index + 1,
+                    localHits.Add(new(doc.Key, line.Number, index + 1,
                         line.Text.Substring(begin, Math.Min(80, line.Text.Length - begin)), group));
-                    local++;
-                    if (hits.Count >= MaxGlobalHits) return hits.AsReadOnly();
-                    if (local >= MaxHitsPerArtifact) break;
                     from = index + Math.Max(1, query.Length);
                 }
+                if (localHits.Count >= MaxHitsPerArtifact) break;
             }
+            if (localHits.Count > 0) buckets.Add(localHits);
         }
-        return hits.AsReadOnly();
+
+        // Round-robin produces stable, fair sample coverage without claiming
+        // an exhaustive index of unseen lines or uninspected artifacts.
+        List<OptimizationGlobalHit> result = [];
+        for (int depth = 0; depth < MaxHitsPerArtifact && result.Count < MaxGlobalHits; depth++)
+            foreach (IReadOnlyList<OptimizationGlobalHit> bucket in buckets)
+            {
+                if (depth < bucket.Count) result.Add(bucket[depth]);
+                if (result.Count == MaxGlobalHits) return result.AsReadOnly();
+            }
+        return result.AsReadOnly();
     }
 
     public static OptimizationTextComparison ComparePage(
@@ -136,11 +164,19 @@ public static class OptimizationWorkbenchProjector
             !OptimizationPreviewProjector.IsSha256(doc.Key.Sha256))
             return false;
         OptimizationTextLine[] lines = doc.Lines.Skip(first - 1).Take(last - first + 1).ToArray();
-        if (lines.Length > 1 && lines.Any(l => l.Partial)) return false;
+        if (lines.Length > 1 && lines.Any(l => l.Partial) ||
+            lines.Any(l => l.Text.Length > OptimizationPreviewProjector.MaxLineCharacters ||
+                (l.Text.Contains('\r') || l.Text.Contains('\n')) ||
+                l.Offset < 0 || l.OriginalLength < l.Text.Length))
+            return false;
         StringBuilder builder = new StringBuilder();
         builder.AppendLine("// UI-DERIVED READ-ONLY MLIR DISPLAY; NOT original bytes or verification");
-        builder.AppendLine("// Project: " + doc.Key.ProjectId + " | revision: " + doc.Key.AcceptedRevision);
-        builder.AppendLine("// Artifact: " + doc.Key.ArtifactId + " | inspected SHA-256: " + doc.Key.Sha256);
+        builder.AppendLine("// Project: " +
+            OptimizationNavigationProjection.SafeIdentity(doc.Key.ProjectId) +
+            " | revision: " + doc.Key.AcceptedRevision);
+        builder.AppendLine("// Artifact: " +
+            OptimizationNavigationProjection.SafeIdentity(doc.Key.ArtifactId) +
+            " | inspected SHA-256: " + doc.Key.Sha256);
         builder.AppendLine("// Status: inspected artifact / execution NotRun / evidence Unqualified");
         builder.AppendLine("// Lines: " + first + "-" + last +
             (lines.Any(l => l.Partial) ? " / PARTIAL PREFIX ONLY" : ""));
@@ -293,9 +329,11 @@ public static class OptimizationNavigationProjection
                 row.Kind is not ("Unchanged text" or "Left only / unpaired" or
                     "Right only / unpaired") ||
                 row.Left is { } left && (left.Offset < 0 ||
-                    left.Text.Length > OptimizationPreviewProjector.MaxLineCharacters) ||
+                    left.Text.Length > OptimizationPreviewProjector.MaxLineCharacters ||
+                    left.Text.Contains('\r') || left.Text.Contains('\n')) ||
                 row.Right is { } right && (right.Offset < 0 ||
-                    right.Text.Length > OptimizationPreviewProjector.MaxLineCharacters))
+                    right.Text.Length > OptimizationPreviewProjector.MaxLineCharacters ||
+                    right.Text.Contains('\r') || right.Text.Contains('\n')))
                 return false;
         }
 
@@ -319,7 +357,7 @@ public static class OptimizationNavigationProjection
         return true;
     }
 
-    private static string SafeIdentity(string value)
+    internal static string SafeIdentity(string value)
     {
         const int max = 256;
         StringBuilder cleaned = new StringBuilder(Math.Min(value.Length, max));
@@ -332,4 +370,107 @@ public static class OptimizationNavigationProjection
         line is null ? "(not paired in displayed window)" :
             "L" + line.Number + " @" + line.Offset + ": " + line.Text +
             (line.Partial ? " [PARTIAL decoded prefix]" : "");
+}
+
+
+/// <summary>Filter only the first inspected artifact inventory already captured by UIv2.</summary>
+public enum OptimizationCatalogMode { All, Decoded, Unsupported }
+
+public static class OptimizationCatalogProjection
+{
+    public const int MaxFilterLength = 128;
+
+    public static IReadOnlyList<OptimizationPreviewDocument> Filter(
+        IReadOnlyList<OptimizationPreviewDocument> documents, string? term,
+        OptimizationCatalogMode mode)
+    {
+        ArgumentNullException.ThrowIfNull(documents);
+        if (!Enum.IsDefined(mode) || term is { Length: > MaxFilterLength })
+            return [];
+        string match = term?.Trim() ?? "";
+        return documents.Take(OptimizationPreviewProjector.MaxArtifacts)
+            .Where(doc => (mode == OptimizationCatalogMode.All ||
+                (mode == OptimizationCatalogMode.Decoded && doc.HasText) ||
+                (mode == OptimizationCatalogMode.Unsupported && !doc.HasText)) &&
+                doc.Key.ArtifactId is { } artifactId &&
+                (match.Length == 0 ||
+                 artifactId.Contains(match, StringComparison.OrdinalIgnoreCase)))
+            .ToArray();
+    }
+}
+
+/// <summary>
+/// An offset in the loader-decoded UTF-16 text. It is never a byte address in
+/// the original MLIR, IR node identifier or source-map correspondence.
+/// </summary>
+public enum OptimizationOffsetStatus
+{
+    Found,
+    HiddenPrefix,
+    Separator,
+    OutsideCapture,
+    Unavailable
+}
+
+public sealed record OptimizationOffsetLocation(
+    OptimizationOffsetStatus Status, int Line, int Column, string Reason)
+{
+    public bool CanNavigate => Status == OptimizationOffsetStatus.Found;
+}
+
+public static class OptimizationTextNavigator
+{
+    public static OptimizationOffsetLocation Locate(
+        OptimizationPreviewDocument document, int utf16Offset)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        static OptimizationOffsetLocation Refuse(OptimizationOffsetStatus status, string reason) =>
+            new(status, 0, 0, reason);
+        if (!document.HasText || !OptimizationPreviewProjector.IsSha256(document.Key.Sha256) ||
+            document.Key.ViewKind != OptimizationViewerKey.MlirText ||
+            document.Lines.Count == 0)
+            return Refuse(OptimizationOffsetStatus.Unavailable,
+                "No inspected, decoded MLIR preview with a valid exact document identity.");
+        if (utf16Offset < 0)
+            return Refuse(OptimizationOffsetStatus.OutsideCapture,
+                "Negative decoded UTF-16 offset is outside the inspected preview.");
+
+        // Exact-offset lookup over the at-most-20,000 monotonic decoded lines.
+        int low = 0, high = document.Lines.Count - 1, found = -1;
+        while (low <= high)
+        {
+            int mid = low + (high - low) / 2;
+            if (document.Lines[mid].Offset <= utf16Offset)
+            {
+                found = mid;
+                low = mid + 1;
+            }
+            else high = mid - 1;
+        }
+        if (found < 0)
+            return Refuse(OptimizationOffsetStatus.OutsideCapture,
+                "Offset precedes the captured decoded text.");
+        OptimizationTextLine line = document.Lines[found];
+        if (line.Offset < 0 || line.OriginalLength < 0 || line.Number != found + 1 ||
+            line.Text.Length > OptimizationPreviewProjector.MaxLineCharacters ||
+            line.Text.Length > line.OriginalLength ||
+            found > 0 && document.Lines[found - 1].Offset >= line.Offset)
+            return Refuse(OptimizationOffsetStatus.Unavailable,
+                "Malformed decoded line coordinates; navigation refused.");
+
+        int relative = utf16Offset - line.Offset;
+        if (relative < line.Text.Length || line.Text.Length == 0 &&
+            relative == 0 && !line.Partial)
+            return new(OptimizationOffsetStatus.Found, line.Number, relative + 1,
+                "Exact decoded UTF-16 coordinate, not an original-byte offset.");
+        if (relative < line.OriginalLength)
+            return Refuse(OptimizationOffsetStatus.HiddenPrefix,
+                "Offset is inside a shortened decoded line beyond the displayed 384-character prefix.");
+        if (found + 1 < document.Lines.Count &&
+            utf16Offset < document.Lines[found + 1].Offset)
+            return Refuse(OptimizationOffsetStatus.Separator,
+                "Offset points to a line separator, not visible decoded MLIR text.");
+        return Refuse(OptimizationOffsetStatus.OutsideCapture,
+            "Offset is beyond visible decoded MLIR characters; truncated or unavailable text is not guessed.");
+    }
 }

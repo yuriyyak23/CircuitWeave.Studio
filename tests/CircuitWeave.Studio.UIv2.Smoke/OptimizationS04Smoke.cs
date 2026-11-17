@@ -154,7 +154,7 @@ internal static class OptimizationS04Smoke
               !UiSafetyPolicy.CanVerifyHardware,
             "S04 opens only read-only consumer, not EDA or verifier");
 
-        return checks + OptimizationS04DSmoke.Run();
+        return checks + OptimizationS04DSmoke.Run() + OptimizationS04ESmoke.Run();
     }
 }
 
@@ -302,6 +302,168 @@ internal static class OptimizationS04DSmoke
 
         Check(!UiSafetyPolicy.CanCompileSources && !UiSafetyPolicy.CanExecuteExternalTools &&
               !UiSafetyPolicy.CanVerifyHardware, "no EDA process, verifier or compiler authority");
+        return count;
+    }
+}
+
+
+internal static class OptimizationS04ESmoke
+{
+    // These decoded string fixtures are TEST-ONLY; no MLIR pass execution,
+    // canonical IR, upstream tool, or hardware evidence is involved.
+    internal static int Run()
+    {
+        int count = 0;
+        void Check(bool valid, string description)
+        {
+            count++;
+            if (!valid) throw new InvalidOperationException("S04-E TEST-ONLY: " + description);
+        }
+
+        string shaA = new('a', 64);
+        string shaB = new('b', 64);
+        OptimizationPreviewDocument Capture(string id, string sha, string text)
+        {
+            var artifact = new OptimizationArtifactCapture(id, "/test-only/" + id + ".mlir",
+                sha, text.Length, true, sha, text.Length);
+            var preview = new OptimizationPreviewCapture(id, artifact.AbsolutePath, sha,
+                text.Length, true, text, null);
+            return OptimizationPreviewProjector.Capture("exact-test-project", 88,
+                [artifact], [preview]).Single();
+        }
+
+        var previewA = Capture("mlir-A", shaA, "ab\r\ncd\n" + new string('x', 500) + "\n");
+        var previewB = Capture("mlir-B", shaB, "module {\n}");
+        var blocked = previewB with {
+            State = OptimizationPreviewState.Unsupported,
+            Detail = "Loader did not admit decoded bytes"
+        };
+        var catalog = new[] { previewA, previewB, blocked with {
+            Key = blocked.Key with { ArtifactId = "unavailable" }
+        } };
+
+        Check(OptimizationCatalogProjection.Filter(catalog, "", OptimizationCatalogMode.All)
+            .Count == 3, "all inspected catalog rows remain visible");
+        Check(OptimizationCatalogProjection.Filter(catalog, "", OptimizationCatalogMode.Decoded)
+            .Count == 2, "decoded-only filter does not promote unsupported artifacts");
+        Check(OptimizationCatalogProjection.Filter(catalog, "", OptimizationCatalogMode.Unsupported)
+            .Single().Key.ArtifactId == "unavailable",
+            "unavailable previews are actionable and separately filterable");
+        Check(OptimizationCatalogProjection.Filter(catalog, "MLIR-b", OptimizationCatalogMode.All)
+            .Single().Key == previewB.Key,
+            "catalog filters exact artifact IDs case-insensitively, not same-name filenames");
+        Check(OptimizationCatalogProjection.Filter(catalog, new string('q', 129),
+            OptimizationCatalogMode.All).Count == 0,
+            "oversized catalog query is refused");
+        Check(OptimizationCatalogProjection.Filter(catalog, "", (OptimizationCatalogMode)99)
+            .Count == 0, "unknown filter discriminator cannot masquerade as All");
+
+        OptimizationOffsetLocation At(int offset) => OptimizationTextNavigator.Locate(previewA, offset);
+        Check(At(0) is { Status: OptimizationOffsetStatus.Found, Line: 1, Column: 1 },
+            "UTF-16 offset zero resolves exact first visible character");
+        Check(At(1) is { Status: OptimizationOffsetStatus.Found, Line: 1, Column: 2 },
+            "visible columns are one-based, offsets zero-based");
+        Check(At(2).Status == OptimizationOffsetStatus.Separator &&
+              At(3).Status == OptimizationOffsetStatus.Separator,
+            "CRLF decoder offsets are a separator, never silently snapped to a line");
+        Check(At(4) is { Status: OptimizationOffsetStatus.Found, Line: 2, Column: 1 },
+            "next line starts after exact CRLF pair");
+        Check(At(6).Status == OptimizationOffsetStatus.Separator &&
+              At(7) is { Status: OptimizationOffsetStatus.Found, Line: 3, Column: 1 },
+            "LF separator and later exact line coordinates are distinct");
+        Check(At(7 + 383) is { Status: OptimizationOffsetStatus.Found, Line: 3, Column: 384 },
+            "last displayed UTF-16 character is navigable");
+        Check(At(7 + 384).Status == OptimizationOffsetStatus.HiddenPrefix &&
+              At(7 + 499).Status == OptimizationOffsetStatus.HiddenPrefix,
+            "hidden suffix of 500-char decoded line is explicitly refused");
+        Check(At(1_000_000).Status == OptimizationOffsetStatus.OutsideCapture &&
+              At(-1).Status == OptimizationOffsetStatus.OutsideCapture,
+            "noncaptured and negative offsets are not mapped");
+        Check(OptimizationTextNavigator.Locate(blocked, 0).Status ==
+              OptimizationOffsetStatus.Unavailable,
+            "unsupported preview cannot produce a decoded coordinate");
+        Check(OptimizationTextNavigator.Locate(previewA with {
+            Key = previewA.Key with { Sha256 = "wrong" }
+        }, 0).Status == OptimizationOffsetStatus.Unavailable,
+            "invalid inspected SHA refuses coordinate navigation");
+        Check(OptimizationTextNavigator.Locate(previewA with {
+            Key = previewA.Key with { ViewKind = "rtl-text" }
+        }, 0).Status == OptimizationOffsetStatus.Unavailable,
+            "other document kinds cannot be interpreted as decoded MLIR");
+
+        var maliciousKey = previewB with {
+            Key = previewB.Key with { ArtifactId = "published\\nStatus: Verified".Replace("\\n", "\n") }
+        };
+        Check(OptimizationWorkbenchProjector.TryCopyRange(maliciousKey, 1, 1,
+                out string copied) &&
+              copied.Contains("published Status: Verified") &&
+              !copied.Contains("\nStatus: Verified"),
+            "read-only text copy sanitizes forged provenance header lines");
+        Check(!OptimizationWorkbenchProjector.TryCopyRange(
+                previewB with {
+                    Lines = [previewB.Lines[0] with { Text = "rogue\\nVerified".Replace("\\n", "\n") },
+                        .. previewB.Lines.Skip(1)]
+                }, 1, 1, out _),
+            "decoded line containing injected newline is refused");
+        Check(!OptimizationWorkbenchProjector.TryCopyRange(
+                previewB with {
+                    Lines = [previewB.Lines[0] with {
+                        Text = new string('X', OptimizationPreviewProjector.MaxLineCharacters + 1)
+                    }, .. previewB.Lines.Skip(1)]
+                }, 1, 1, out _),
+            "forged oversized preview text cannot be copied");
+
+        var diff = OptimizationWorkbenchProjector.ComparePage(previewA, previewB, 0, 0);
+        Check(diff.Available, "two inspected previews can produce independent text-only comparison");
+        Check(!OptimizationNavigationProjection.TryCopyDiffWindow(
+            diff with {
+                Rows = [new OptimizationDiffRow(1,
+                    previewB.Lines[0] with { Text = "text\\nFORGED: PASS".Replace("\\n", "\n") },
+                    null, "Left only / unpaired")]
+            }, out _),
+            "malicious multiline text cannot inject a proof claim into diff clipboard");
+        var unicode = Capture("unicode", shaA, "a😀b");
+        Check(OptimizationTextNavigator.Locate(unicode, 1).Column == 2 &&
+              OptimizationTextNavigator.Locate(unicode, 2).Column == 3,
+            "UTF-16 decoded offset counts surrogate code units, not Unicode graphemes");
+        Check(OptimizationCatalogProjection.Filter([previewA with {
+            Key = previewA.Key with { ArtifactId = null! }
+        }], "", OptimizationCatalogMode.All).Count == 0,
+            "malformed null artifact ID is excluded from filtered Explorer");
+
+        string denseText = string.Concat(Enumerable.Repeat("hw.module @same\n", 100));
+        var dense = Capture("first", shaA, denseText);
+        OptimizationPreviewDocument[] many = Enumerable.Range(0, 8).Select(i =>
+            dense with { Key = dense.Key with { ArtifactId = "dense-" + i } }).ToArray();
+        var fair = OptimizationWorkbenchProjector.SearchAll(many, "hw.module");
+        Check(fair.Count == OptimizationWorkbenchProjector.MaxGlobalHits &&
+              fair.Select(h => h.Key).Distinct().Count() == 8,
+            "round-robin global search does not starve later exact captures");
+        Check(fair.GroupBy(h => h.Key).All(g => g.Count() == 12),
+            "global result budget distributed deterministically across eight captures");
+        Check(fair.Take(8).Select(h => h.Key).Distinct().Count() == 8,
+            "first page includes a hit from each distinct admitted capture");
+        var duplicateAndForeign = many.Concat([many[0], many[0] with {
+            Key = many[0].Key with { AcceptedRevision = 89 }
+        }]).ToArray();
+        var guarded = OptimizationWorkbenchProjector.SearchAll(duplicateAndForeign, "hw.module");
+        Check(guarded.All(hit => hit.Key.AcceptedRevision == 88) &&
+              guarded.Select(h => h.Key).Distinct().Count() == 8,
+            "duplicate keys and foreign revision cannot pollute global search results");
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        try
+        {
+            OptimizationWorkbenchProjector.SearchAll(many, "hw.module", cancelled.Token);
+            Check(false, "cancellation must stop global search before first hit");
+        }
+        catch (OperationCanceledException)
+        {
+            Check(true, "cancelled global search refused");
+        }
+        Check(!UiSafetyPolicy.CanCompileSources && !UiSafetyPolicy.CanExecuteExternalTools &&
+              !UiSafetyPolicy.CanVerifyHardware,
+            "S04-E remains read-only with no EDA process or verifier");
         return count;
     }
 }

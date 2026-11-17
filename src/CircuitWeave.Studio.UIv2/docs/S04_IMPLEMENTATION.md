@@ -246,3 +246,154 @@ The initial pull-request head triggered two workflows:
 - [External tools no-EDA validation #44145259780](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44145259780): **Failed (cause unknown)** with likewise no steps or downloadable job log. This is NOT evidence of an actual EDA process launch.
 
 This initial result applies to the then-current PR head `926f4c6fd3a669e02df35d42c6b40d6049d60f25`. Later commits require their own workflow review. The local Windows GUI, p95, screenshot and UIA gates remain **NotRun**. The PR remains **Draft**, not accepted for merge on these inconclusive CI failures.
+
+
+---
+
+# S04-E · Exact MLIR review navigation, fair search and filtered Explorer
+
+**Baseline:** `master` commit `7bcc4c2c6a28d7d10971577e55ea5398980f77c9`
+after merged PR #25. **Date:** 2026-11-17. **Owner:** CircuitWeave.Studio
+UIv2 consumer only. Changes are proposed in a separate **Draft PR**; this
+ledger is the implementation record, not proof that the PR is merged.
+A user reports that the application launches after the prior merge; this
+is not the same as recorded screenshot, keyboard or accessibility acceptance.
+
+## Source-of-truth preconditions rechecked
+
+- `StudioWorkspaceSession.Artifacts`: inspected artifact IDs/kinds,
+  loader-checked original SHA-256, declared metadata and actual sizes;
+  `MlirPreviews`: at most 8 captured decoded UTF-8 previews, limited
+  to 1 MB, with `UnavailableReason` when the loader refuses decoding.
+  UIv2 never reads an arbitrary MLIR file in response to search/navigation.
+- `OptimizationPreviewDocument`: identity is projectId + accepted revision +
+  artifactId + inspected SHA + view kind. Text lines carry **decoded UTF-16**
+  offset, original decoded line length and a partial flag. This offset is
+  *not* an original MLIR byte position, canonical IR element ID, source map,
+  or pass attribution.
+- Neither `HardwarePassPlan.Waves` nor producer-local cache hashes / EXT16
+  candidate receipts constitute an accepted executed pass journal. There is
+  no `StudioWorkspaceSession.PassExecutionJournal`; S04-C is still **Blocked**.
+
+## Operator-visible behavior
+
+1. **Filtered inspected catalog.** Search by exact artifact ID fragment
+   (case-insensitive, bounded to 128 characters) and cycle All / Decoded /
+   Unsupported. Preserve exact capture tabs when a filter hides their
+   Explorer entry; show an explicit explanation. Limit remains the first
+   96 inspected MLIR artifacts, with total inventory and filtered counts.
+   This does not claim full text search of uninspected files.
+2. **Fair find-all** across at most 96 inspected capture entries and their
+   loader-supplied decoded text. At most 24 matched snippets per artifact,
+   then round-robin across distinct exact identities up to 96 total hits.
+   Previously four dense captures could fill all 96 slots and mask later
+   captures. Now the first page can include later captures even at cap.
+   Duplicate exact keys and foreign accepted revisions are not pooled.
+   The result is a **fair bounded sample**, not an exhaustive index.
+3. **Decoded UTF-16 offset lookup** in the Inspector. A bounded binary
+   search resolves only visible decoded characters to line + column.
+   CR/LF separators, nonvisible tails beyond the 384-character preview
+   prefix, negative/out-of-capture coordinates, wrong SHA, unsupported
+   view kind and absent decoded content return explicit refusal reasons.
+   No automatic nearest-line guess, filesystem access, or byte offset claim.
+4. **Independent diff selection.** The code-line selection and comparison
+   window's local LCS row are separate state fields. Selecting an unpaired
+   row no longer causes Inspector to present its row number as a source
+   MLIR line coordinate. Inspector shows individual LEFT/RIGHT decoded
+   offsets only for available displayed rows. Page/mode changes reset the
+   comparison row; Go UTF-16 returns to text mode.
+5. **Clipboard hardening.** Single-capture copy now sanitizes untrusted
+   project/artifact names as the independent diff copy already did, rejects
+   decoded lines that contain embedded line breaks or exceed 384 visible
+   characters, and continues to carry `UI-DERIVED / execution NotRun /
+   evidence Unqualified` labeling. Neither copy path exports original
+   immutable bytes.
+
+## Implementation and unchanged ownership
+
+| Changed source | Purpose |
+|---|---|
+| `Optimization/OptimizationWorkbenchProjector.cs` | Round-robin capped SearchAll, pure `OptimizationCatalogProjection` and `OptimizationTextNavigator`, single-capture clipboard sanitization |
+| `Views/OptimizationWorkspacePage.cs` | Artifact filtering, separate text/diff selection, source offsets and UTF-16 Go control |
+| `tests/CircuitWeave.Studio.UIv2.Smoke/OptimizationS04Smoke.cs` | Additional S04-E TEST-ONLY negative and fairness fixtures |
+| `docs/strategy/04-OPTIMIZATION.md` | Updated phase table, trust/acceptance gates and future producer dependency |
+| `docs/strategy/CURRENT-TO-TARGET.md` | S04 actual workspace state vs producer-blocked timeline |
+| `docs/S04_IMPLEMENTATION.md` | This cumulative phase status and acceptance ledger |
+
+`CircuitWeave/Core`, `StudioWorkspaceLoader`,
+`StudioWorkspaceSession`, old WinUI, ToolBridge, global shell/routes,
+and other S01–S08 pages are unchanged. Smoke runner `Program.cs` and
+`.csproj` are unchanged to limit parallel PR merge conflicts.
+
+## Test-only fixtures added (not hardware proof)
+
+- 8 saturated independent MLIR document identities sharing lexical text:
+  global search cap 96 must distribute 12 hits to each, with the first
+  8 results covering all 8 captures. Duplicate keys / different revision
+  must not pollute results. Cancellation is tested before the first match.
+- Inspected/decoded/unavailable catalog filters, case-insensitive ID search,
+  overlong filter query and unknown mode.
+- UTF-16 offset 0/1; CRLF/LF separator positions; line 3 at offset 7;
+  384th visible code unit; hidden 385th–500th character; negative/oversized
+  positions; malformed SHA, unsupported view kind, absent decoded bytes.
+- Single-capture clipboard origin names with untrusted newlines, malformed
+  decoded line boundaries and overlong line must be sanitized or refused.
+- Existing tests continue to cover search copy, LCS windows, tab identity,
+  truncated previews and no-EDA capability guards.
+
+## Acceptance ledger (on current PR, not retroactive)
+
+| Gate | Status | Meaning |
+|---|---|---|
+| Source/strategy review | Completed | Current master and source contracts were inspected |
+| S04-E code & TEST-ONLY fixtures | Implemented, smoke NotRun locally | Review and Windows build still needed |
+| .NET 11 Release x64 build | NotRun locally | No `dotnet`/Windows WinUI environment in authoring container |
+| Native UI acceptance | NotRun | 1366×768, 1440×900, DPI/theme/High Contrast, keyboard, Narrator/UIA |
+| Performance | NotRun | No measured p95, RSS or large-project Windows benchmark |
+| Runtime no-EDA instrumentation | NotRun | Static diff adds no `Process.Start`, `File.Read` or EDA host |
+| Execution journal, linked pass before/after | Blocked | Missing producer publication + strict Integration admission |
+| Semantic preservation / PPA proof | Unqualified/NotRun | Independent verifier and physical reports required |
+
+From repository root on Windows 11 x64 with .NET 11:
+
+```powershell
+dotnet restore CircuitWeave.Studio.UIv2.slnx
+dotnet build CircuitWeave.Studio.UIv2.slnx -c Release -p:Platform=x64 --no-restore
+dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release
+dotnet run --project src/CircuitWeave.Studio.UIv2 -c Release -- --project C:\accepted\studio.project.json
+```
+
+Native acceptance: open actual accepted HybridCPU MLIR; filter Decoded /
+Unsupported and confirm counts; search many same-name modules and ensure
+late-capture results appear despite saturation; go to decoded offset
+including rejected CRLF and hidden suffix; inspect LEFT/RIGHT diff offsets
+with no accidental source-line pairing; switch project or revision while a
+worker searches; keyboard/copy/High Contrast; benchmark large preview.
+Observe no unsolicited compiler/EDA child processes. Record screenshot,
+UIA/Narrator, perf and process evidence separately from the build result.
+
+The next step remains **S04-C real Pass Timeline only after a normative
+producer-owned `pass-execution-journal/v1`** and fail-closed Integration
+admission. Nothing in this UI diff can establish execution chronology,
+semantic equivalence, frequency, area, power, or tapeout readiness.
+
+
+## GitHub Actions result on initial S04-E Draft head
+
+Initial [Draft PR #32](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/32)
+head `7cf479e76f9535d746fb5222383d35f09824cf6f`,
+observed 2026-11-17:
+
+- [UIv2 Windows build and smoke #44159698499](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44159698499):
+  **Failed; cause unknown**. Job 134309877266 has `steps=null` and
+  `logs_url=null`; step API returned `[]`, job log returned 404
+  `BlobNotFound`.
+- [External tools no-EDA validation #44159698525](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44159698525):
+  **Failed; cause unknown**. Job 134309878285 likewise has no steps or
+  logs and returned 404 `BlobNotFound`.
+
+These observations **do not establish a compiler error or an EDA process
+launch**. Both workflows need actionable job-step evidence; final document
+and metadata-only edits require checking the latest PR head again.
+No Build/Smoke PASS, GUI screenshot, UIA/Narrator, perf p95/RSS or
+runtime process instrumentation has been claimed. Keep PR #32 **Draft**.

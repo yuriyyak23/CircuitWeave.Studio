@@ -34,6 +34,15 @@ Pure .NET smoke tests (no GUI assertions):
 
 ## Current limitations (do not misrepresent as implemented)
 
+- S04 Optimization exposes loader-inspected, read-only MLIR previews with exact
+  artifact identity, bounded editor/outline, catalog filters, fair capped search,
+  independent *text-only* comparison and decoded UTF-16 offset navigation
+  (S04-E is in a separate PR). **No accepted executed pass journal exists**:
+  genuine pass chronology, canonical linked before/after and performance claims
+  remain blocked on producer-owned publication and strict Integration admission.
+  See [S04 strategy](docs/strategy/04-OPTIMIZATION.md) and
+  [S04 implementation ledger](docs/S04_IMPLEMENTATION.md).
+
 - Physical S08-II now adds a searchable, paged accepted-manifest candidate table,
   exact provenance Inspector and a conditional read-only EXT13 host-pinned WNS/TNS
   and area/utilization projection with strict comparable-run guard. The **current
