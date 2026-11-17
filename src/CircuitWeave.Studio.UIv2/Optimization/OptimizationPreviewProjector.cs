@@ -176,7 +176,11 @@ public static class OptimizationPreviewProjector
         {
             if ((lines.Count & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
             int first = cursor;
-            while (cursor < limit && text[cursor] is not ('\r' or '\n')) cursor++;
+            while (cursor < limit && text[cursor] is not ('\r' or '\n'))
+            {
+                if ((cursor & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
+                cursor++;
+            }
             int fullLength = cursor - first;
             int visibleLength = Math.Min(fullLength, MaxLineCharacters);
             if (visibleLength > 0 && visibleLength < fullLength &&
