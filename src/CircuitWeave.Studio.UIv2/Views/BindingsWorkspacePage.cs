@@ -50,9 +50,10 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
         Element Compare() => Component<BindingsLockComparePanel, BindingsCompareProps>(
             new(session, Props.Stale, Props.Revision));
         // One compact native view selector, not an additional browser-like command ribbon.
-        string[] s02Views = ["Contract Matrix", "Compare admitted locks", "Diagnostic triage"];
+        string[] s02Views = ["Contract Matrix", "Compare admitted locks", "Diagnostic triage",
+            "Passive CSR / IP captures"];
         Element ModePicker() => HStack(9,
-            ComboBox(s02Views, Math.Clamp(mode, 0, 2), setMode)
+            ComboBox(s02Views, Math.Clamp(mode, 0, 3), setMode)
                 .Width(220).AutomationName("Bindings and IP workspace view"),
             TextBlock("Accepted v0.2 authoring / v0.1 lock · not independently qualified")
                 .FontSize(11).Opacity(0.7));
@@ -174,6 +175,13 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                         "use Matrix search for exact identities.").FontSize(11)
                     : Empty()
             ).Padding(8)).Height(420)).Width(485);
+
+        if (mode == 3)
+            return VStack(8,
+                WorkspaceChrome.Header("Bindings & IP", "Importer-admitted passive captures", false),
+                ModePicker(),
+                Component<BindingsPassiveCapturePanel, SessionPageProps>(
+                    new(session, Props.Stale, Props.Revision)));
 
         if (mode == 2)
             return VStack(7,
