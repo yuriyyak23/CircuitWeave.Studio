@@ -22,7 +22,8 @@ internal static class HwirGraphProjection
     internal sealed record PlacedEdge(StudioGraphEdge Edge, PlacedNode From, PlacedNode To);
     internal sealed record Slice(
         IReadOnlyList<PlacedNode> Nodes, IReadOnlyList<PlacedEdge> Edges,
-        int MatchedNodes, int MatchedEdges, bool Truncated, bool FocusTruncated);
+        int MatchedNodes, int MatchedEdges, bool Truncated, bool FocusTruncated,
+        int WindowStart = 0);
 
     internal sealed class Index
     {
@@ -193,7 +194,7 @@ internal static class HwirGraphProjection
             FocusDirection direction = FocusDirection.Both,
             Func<StudioGraphNode, bool>? nodeFilter = null,
             StudioGraphEdgeKind? edgeKindFilter = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default, int windowOffset = 0)
         {
             cancellationToken.ThrowIfCancellationRequested();
             HashSet<string>? reachable = null;
@@ -245,11 +246,43 @@ internal static class HwirGraphProjection
             if (groupFilter is not null)
                 filtered = filtered.Where(n => string.Equals(Group(n, groupBy), groupFilter, StringComparison.Ordinal));
             filtered = filtered.Where(n => !collapsed.Contains(Group(n, groupBy)));
-            // Enumerate only MaxVisibleNodes + 1. Canvas controls never scale with the complete graph.
-            StudioGraphNode[] visible = filtered.Take(MaxVisibleNodes + 1).ToArray();
+            // Count matching unique published IDs without building an unbounded
+            // UI list. Pagination starts at a multiple of the native node budget.
+            // Index and project callers perform this scan on a cancellable worker.
+            int totalMatches = 0;
+            int requestedStart = Math.Max(0, windowOffset) /
+                MaxVisibleNodes * MaxVisibleNodes;
+            List<StudioGraphNode> window = new(MaxVisibleNodes);
+            foreach (StudioGraphNode node in filtered)
+            {
+                if ((totalMatches & 255) == 0)
+                    cancellationToken.ThrowIfCancellationRequested();
+                if (totalMatches >= requestedStart && window.Count < MaxVisibleNodes)
+                    window.Add(node);
+                totalMatches++;
+            }
             cancellationToken.ThrowIfCancellationRequested();
-            bool clippedNodes = visible.Length > MaxVisibleNodes;
-            if (clippedNodes) visible = visible[..MaxVisibleNodes];
+            int lastStart = totalMatches == 0 ? 0 :
+                ((totalMatches - 1) / MaxVisibleNodes) * MaxVisibleNodes;
+            int actualStart = Math.Min(requestedStart, lastStart);
+            // A scope/filter change may leave the old offset past the final
+            // page. Clamp to the real last window, rather than showing
+            // a misleading empty diagram despite available published nodes.
+            if (actualStart != requestedStart)
+            {
+                window.Clear();
+                int position = 0;
+                foreach (StudioGraphNode node in filtered)
+                {
+                    if ((position & 255) == 0)
+                        cancellationToken.ThrowIfCancellationRequested();
+                    if (position >= actualStart && window.Count < MaxVisibleNodes)
+                        window.Add(node);
+                    position++;
+                    if (window.Count == MaxVisibleNodes) break;
+                }
+            }
+            StudioGraphNode[] visible = window.ToArray();
             PlacedNode[] placed = visible.Select((n, i) =>
                 new PlacedNode(n, Group(n, groupBy), 24 + (i % 4) * 214,
                     24 + (i / 4) * 84)).ToArray();
@@ -269,8 +302,10 @@ internal static class HwirGraphProjection
                 if (links.Count < MaxVisibleEdges)
                     links.Add(new PlacedEdge(edge, from, to));
             }
-            return new Slice(placed, links, placed.Length + (clippedNodes ? 1 : 0),
-                matchedEdges, clippedNodes || matchedEdges > MaxVisibleEdges, focusTruncated);
+            return new Slice(placed, links, totalMatches,
+                matchedEdges, totalMatches > MaxVisibleNodes ||
+                    matchedEdges > MaxVisibleEdges || focusTruncated,
+                focusTruncated, actualStart);
         }
 
         // Count unique published incident edges. A self-loop must not be counted
