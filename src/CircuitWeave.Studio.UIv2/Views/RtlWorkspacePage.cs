@@ -9,6 +9,8 @@ using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Xaml;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.System;
+using Windows.UI.Core;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Views;
@@ -37,6 +39,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         var (loaded, setLoaded) = UseState<RtlNetlistLoaded?>(null);
         var (netlistError, setNetlistError) = UseState<string?>(null);
         var (netlistBusy, setNetlistBusy) = UseState(false);
+        var searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         var session = Props.Session;
         long revision = Props.Revision;
 
@@ -311,6 +314,25 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             );
         }
 
+        void OnKey(object _, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+        {
+            bool ctrl = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
+                VirtualKey.Control) & CoreVirtualKeyStates.Down) != 0;
+            bool shift = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
+                VirtualKey.Shift) & CoreVirtualKeyStates.Down) != 0;
+            if (state.Mode != "Code") return;
+            if (ctrl && e.Key == VirtualKey.F)
+            {
+                searchRef.Current?.Focus(FocusState.Programmatic);
+                e.Handled = true;
+            }
+            else if (e.Key == VirtualKey.F3)
+            {
+                Find(shift);
+                e.Handled = true;
+            }
+        }
+
         return Grid(columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto, GridSize.Auto],
             HStack(12,
@@ -397,7 +419,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                     {
                                         Query = value.Length > 128 ? value[..128] : value,
                                         SearchIndex = -1, Notice = ""
-                                    }), placeholderText: "Find").Width(150)
+                                    }), placeholderText: "Find").Ref(searchRef).Width(150)
                                         .AutomationName("Find RTL literal text; Ctrl+F target"),
                                     Button("◀", () => Find(true)).IsEnabled(hits.Count > 0)
                                         .AutomationName("Find previous RTL occurrence"),
@@ -510,7 +532,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 ).Padding(4).Grid(row: 2, column: 0),
             TextBlock("Read-only immutable publication · displayed text is bounded · no synthesis, no verification proof.")
                 .FontSize(10).Opacity(0.65).Padding(4).Grid(row: 3, column: 0)
-        );
+        ).OnPreviewKeyDown(OnKey);
     }
 
     private static string Bits(IReadOnlyList<SchematicBit> bits) =>
