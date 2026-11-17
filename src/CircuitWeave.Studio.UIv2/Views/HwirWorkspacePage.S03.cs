@@ -1,0 +1,439 @@
+using System.Numerics;
+using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.UIv2.Graph;
+using CircuitWeave.Studio.UIv2.Pages;
+using CircuitWeave.Studio.UIv2.Safety;
+using CircuitWeave.Studio.WinUI.Components;
+using Microsoft.UI.Reactor;
+using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hooks;
+using Microsoft.UI.Xaml.Media;
+using Windows.System;
+using Windows.UI.Core;
+using static Microsoft.UI.Reactor.Factories;
+
+namespace CircuitWeave.Studio.UIv2.Views;
+
+internal sealed record S03IndexResult(HwirGraphCapture Capture,
+    HwirGraphProjection.Index? Index, string? Error);
+
+internal sealed record S03ProjectionRequest(
+    HwirGraphProjection.Index Index, string? SelectedId, string Search,
+    HwirGraphProjection.GroupBy Group, string? GroupFilter,
+    IReadOnlySet<string> Collapsed, bool Focus, int Depth,
+    bool SelectedEdgesOnly, int TypedFilter);
+
+internal sealed record S03ProjectionResult(S03ProjectionRequest Request,
+    HwirGraphProjection.Slice? Slice, string? Error);
+
+/// <summary>
+/// Read-only native viewport. Only the pinned accepted graph is drawn;
+/// no ambient Graphviz launch, HDL parsing, or trust/proof promotion.
+/// </summary>
+internal sealed class HwirWorkspacePage : Component<HwirPageProps>
+{
+    private const double SurfaceWidth = 930;
+    private const double SurfaceHeight = 510;
+
+    public override Element Render()
+    {
+        var (mode, setMode) = UseState(0); // Graph / Hierarchy / Table
+        var (grouping, setGrouping) = UseState(0); // Module / Kind / Instance
+        var (search, setSearch) = UseState("");
+        var (groupFilter, setGroupFilter) = UseState<string?>(null);
+        var (collapsed, setCollapsed) =
+            UseState<IReadOnlySet<string>>(new HashSet<string>(StringComparer.Ordinal));
+        var (focus, setFocus) = UseState(false);
+        var (depth, setDepth) = UseState(1);
+        var (typedFilter, setTypedFilter) = UseState(0); // All / Ports / Clock / Reset
+        var (selectedEdgesOnly, setSelectedEdgesOnly) = UseState(false);
+        var (zoom, setZoom) = UseState(0.85);
+        var (panX, setPanX) = UseState(0d);
+        var (panY, setPanY) = UseState(0d);
+        var (outlinePage, setOutlinePage) = UseState(0);
+        var (tablePage, setTablePage) = UseState(0);
+        var (notice, setNotice) = UseState("");
+        var (indexed, setIndexed) = UseState<S03IndexResult?>(null);
+        var (projected, setProjected) = UseState<S03ProjectionResult?>(null);
+        var surfaceRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.Canvas>();
+        var searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
+
+        var (capture, captureReason) = UseMemo(
+            () => HwirGraphCapture.Inspect(Props.Session, Props.Revision),
+            new object[] { Props.Session!, Props.Revision });
+
+        // The accepted byte identity (not just a module name) owns every worker.
+        UseEffect(() =>
+        {
+            if (capture is null) return () => { };
+            CancellationTokenSource stop = new();
+            _ = Task.Run(() =>
+            {
+                HwirGraphProjection.Index? index = null;
+                string? error = null;
+                try { index = HwirGraphProjection.Index.Create(capture.Graph, stop.Token); }
+                catch (OperationCanceledException) { return; }
+                catch (Exception ex) { error = ex.GetType().Name; }
+                if (stop.IsCancellationRequested) return;
+                ReactorApp.UIDispatcher?.TryEnqueue(() =>
+                {
+                    if (!stop.IsCancellationRequested &&
+                        capture.IsCurrent(Props.Session, Props.Revision))
+                        setIndexed(new S03IndexResult(capture, index, error));
+                });
+            }, stop.Token);
+            return () => stop.Cancel();
+        }, new object[] { capture! });
+
+        HwirGraphProjection.Index? index =
+            ReferenceEquals(indexed?.Capture, capture) ? indexed?.Index : null;
+        var group = (HwirGraphProjection.GroupBy)Math.Clamp(grouping, 0, 2);
+        S03ProjectionRequest? request = UseMemo(
+            () => index is null ? null :
+                new S03ProjectionRequest(index, Props.SelectedId, search, group,
+                    groupFilter, collapsed, focus, depth, selectedEdgesOnly, typedFilter),
+            new object[] { index!, Props.SelectedId!, search, group, groupFilter!,
+                collapsed, focus, depth, selectedEdgesOnly, typedFilter });
+
+        // Projection scans and layout are off the Reactor Render/UI thread.
+        // Both the query and the capture are checked before accepting callbacks.
+        UseEffect(() =>
+        {
+            if (request is null || capture is null) return () => { };
+            CancellationTokenSource stop = new();
+            _ = Task.Run(() =>
+            {
+                HwirGraphProjection.Slice? slice = null;
+                string? error = null;
+                try
+                {
+                    Func<StudioGraphNode, bool>? nodes = request.TypedFilter == 1
+                        ? n => n.Kind is StudioGraphNodeKind.InputPort or StudioGraphNodeKind.OutputPort
+                        : null;
+                    StudioGraphEdgeKind? edges = request.TypedFilter switch
+                    {
+                        2 => StudioGraphEdgeKind.Clock,
+                        3 => StudioGraphEdgeKind.Reset,
+                        _ => null
+                    };
+                    slice = request.Index.Project(request.SelectedId, request.Search,
+                        request.Group, request.Collapsed, request.Depth,
+                        request.Focus, request.SelectedEdgesOnly, request.GroupFilter,
+                        HwirGraphProjection.FocusDirection.Both, nodes, edges, stop.Token);
+                }
+                catch (OperationCanceledException) { return; }
+                catch (Exception ex) { error = ex.GetType().Name; }
+                if (stop.IsCancellationRequested) return;
+                ReactorApp.UIDispatcher?.TryEnqueue(() =>
+                {
+                    if (!stop.IsCancellationRequested &&
+                        capture.IsCurrent(Props.Session, Props.Revision))
+                        setProjected(new S03ProjectionResult(request, slice, error));
+                });
+            }, stop.Token);
+            return () => stop.Cancel();
+        }, new object[] { request! });
+
+        HwirGraphProjection.Slice? view = ReferenceEquals(projected?.Request, request)
+            ? projected?.Slice : null;
+
+        void Select(string id)
+        {
+            if (Props.Stale || capture is null ||
+                !capture.IsCurrent(Props.Session, Props.Revision) ||
+                index?.Find(id) is null) return;
+            Props.SelectNode(id);
+        }
+
+        void Fit()
+        {
+            int rows = (view?.Nodes.Count ?? 0) is > 0 ? (view!.Nodes.Count + 3) / 4 : 1;
+            setZoom(Math.Clamp(Math.Min(0.95, 450.0 / (rows * 84 + 48)), 0.35, 2));
+            setPanX(0);
+            setPanY(0);
+        }
+
+        void FindNode()
+        {
+            var hit = index?.Search(search);
+            if (hit is null) { setNotice("No exact published node matching search."); return; }
+            setSearch(hit.Id);
+            setGroupFilter(null);
+            setFocus(true);
+            setDepth(0);
+            setPanX(0);
+            setPanY(0);
+            Select(hit.Id);
+            setNotice("Exact-ID focus; candidate graph, not independently verified.");
+        }
+
+        void ToggleGroup(string name)
+        {
+            HashSet<string> next = new(collapsed, StringComparer.Ordinal);
+            if (!next.Add(name)) next.Remove(name);
+            setCollapsed(next);
+        }
+
+        Element Draw(HwirGraphProjection.Slice slice)
+        {
+            List<Element> shapes = new();
+            SolidColorBrush normal = new(Microsoft.UI.Colors.Gray);
+            SolidColorBrush into = new(Microsoft.UI.Colors.DarkOrange);
+            SolidColorBrush outOf = new(Microsoft.UI.Colors.DodgerBlue);
+            foreach (var link in slice.Edges)
+            {
+                bool input = link.Edge.ToId == Props.SelectedId;
+                bool output = link.Edge.FromId == Props.SelectedId;
+                var stroke = input ? into : output ? outOf : normal;
+                double thick = input || output ? 2.7 : 1.4;
+                double x1 = (link.From.X + 92) * zoom + panX;
+                double y1 = (link.From.Y + 22) * zoom + panY;
+                double x2 = (link.To.X + 92) * zoom + panX;
+                double y2 = (link.To.Y + 22) * zoom + panY;
+                if (link.From.Node.Id == link.To.Node.Id)
+                {
+                    double top = y1 - 30 * zoom;
+                    shapes.Add(Line(x1, y1, x1 + 62 * zoom, top)
+                        .Stroke(stroke).StrokeThickness(thick).WithKey("loop-a:" + link.Edge.Id));
+                    shapes.Add(Line(x1 + 62 * zoom, top, x1 + 88 * zoom, top)
+                        .Stroke(stroke).StrokeThickness(thick).WithKey("loop-b:" + link.Edge.Id));
+                    shapes.Add(Line(x1 + 88 * zoom, top, x1, y1)
+                        .Stroke(stroke).StrokeThickness(thick).WithKey("loop-c:" + link.Edge.Id));
+                }
+                else
+                {
+                    shapes.Add(Line(x1, y1, x2, y2).Stroke(stroke)
+                        .StrokeThickness(thick).WithKey("edge:" + link.Edge.Id));
+                    // An arrowhead is a marker for this same published directed edge,
+                    // not a newly inferred signal or a crossing junction.
+                    double angle = Math.Atan2(y2 - y1, x2 - x1);
+                    double ax = x2 - Math.Cos(angle) * 35 * zoom;
+                    double ay = y2 - Math.Sin(angle) * 25 * zoom;
+                    double wing = 8 * zoom;
+                    shapes.Add(Line(ax, ay,
+                        ax - Math.Cos(angle - 0.55) * wing,
+                        ay - Math.Sin(angle - 0.55) * wing)
+                        .Stroke(stroke).StrokeThickness(thick).WithKey("arrow-a:" + link.Edge.Id));
+                    shapes.Add(Line(ax, ay,
+                        ax - Math.Cos(angle + 0.55) * wing,
+                        ay - Math.Sin(angle + 0.55) * wing)
+                        .Stroke(stroke).StrokeThickness(thick).WithKey("arrow-b:" + link.Edge.Id));
+                }
+            }
+            foreach (var placed in slice.Nodes)
+            {
+                var node = placed.Node;
+                string label = UiSafetyPolicy.Preview(node.DisplayName, 25).Replace('\n', ' ');
+                string prefix = node.Kind == StudioGraphNodeKind.Unknown ? "[Unknown] "
+                    : "[" + node.Kind + "] ";
+                shapes.Add(Button(
+                    (Props.SelectedId == node.Id ? "● " : "") + prefix + label,
+                    () =>
+                    {
+                        Select(node.Id);
+                        setPanX(Math.Clamp(410 - (placed.X + 92) * zoom, -1700, 1700));
+                        setPanY(Math.Clamp(220 - (placed.Y + 22) * zoom, -1200, 1200));
+                    })
+                    .Width(184 * zoom).Height(48 * zoom)
+                    .Canvas(placed.X * zoom + panX, placed.Y * zoom + panY)
+                    .AutomationName("HWIR " + node.Kind + " " + UiSafetyPolicy.Preview(node.Id, 100) +
+                        (Props.SelectedId == node.Id ? ", selected" : ""))
+                    .ToolTip("Published ID: " + UiSafetyPolicy.Preview(node.Id, 120) +
+                        " · structural observation only")
+                    .WithKey("node:" + node.Id));
+            }
+            shapes.Add(TextBlock("STRUCTURAL VIEW · NOT PHYSICAL PLACEMENT · NOT VERIFIED")
+                .FontSize(11).Canvas(12, SurfaceHeight - 25).WithKey("watermark"));
+
+            return ScrollView(
+                Canvas(shapes.ToArray()).Width(SurfaceWidth).Height(SurfaceHeight)
+                    .Background(Theme.LayerFill).Ref(surfaceRef)
+                    .OnPointerWheelChanged((_, e) =>
+                    {
+                        if (surfaceRef.Current is not { } surface) return;
+                        int delta = e.GetCurrentPoint(surface).Properties.MouseWheelDelta;
+                        if (delta == 0) return;
+                        setZoom(Math.Clamp(zoom + (delta > 0 ? 0.12 : -0.12), 0.35, 2));
+                        e.Handled = true;
+                    })
+                    .OnPan(
+                        onChanged: g =>
+                        {
+                            if (surfaceRef.Current is { } surface)
+                                surface.Translation = new Vector3(
+                                    (float)Math.Clamp(g.Translation.X, -1700, 1700),
+                                    (float)Math.Clamp(g.Translation.Y, -1200, 1200), 0);
+                        },
+                        onEnded: g =>
+                        {
+                            setPanX(Math.Clamp(panX + g.Translation.X, -1700, 1700));
+                            setPanY(Math.Clamp(panY + g.Translation.Y, -1200, 1200));
+                            if (surfaceRef.Current is { } surface)
+                                surface.Translation = Vector3.Zero;
+                        },
+                        minimumDistance: 8, withInertia: false)
+            ).Height(SurfaceHeight + 8);
+        }
+
+        Element RenderHierarchy()
+        {
+            if (index is null) return WorkspaceChrome.Empty("Indexing", "Read-only graph index is pending.");
+            int count = index.GroupCount(group);
+            int last = Math.Max(0, (count - 1) / 24);
+            int page = Math.Clamp(outlinePage, 0, last);
+            var outline = index.GroupOutline(group, page * 24, 24);
+            return VStack(9,
+                HStack(7, Button("By module", () => { setGrouping(0); setOutlinePage(0); }),
+                    Button("By kind", () => { setGrouping(1); setOutlinePage(0); }),
+                    Button("Instances", () => { setGrouping(2); setOutlinePage(0); }),
+                    Button("All groups", () => { setGroupFilter(null); setCollapsed(new HashSet<string>()); })),
+                HStack(9,
+                    Button("Previous", () => setOutlinePage(page - 1)).IsEnabled(page > 0),
+                    TextBlock($"Groups {page + 1}/{last + 1} · {count} indexed"),
+                    Button("Next", () => setOutlinePage(page + 1)).IsEnabled(page < last)),
+                ScrollView(VStack(4,
+                    ForEach(outline, item =>
+                        Button((item.Group == groupFilter ? "● " : "") +
+                            UiSafetyPolicy.Preview(item.Group, 52) + " (" + item.Count + ")",
+                            () => { setGroupFilter(item.Group); setMode(0); setFocus(false); })
+                            .AutomationName("Inspect published HWIR group " +
+                                UiSafetyPolicy.Preview(item.Group, 80))
+                            .WithKey("group:" + item.Group))
+                )).Height(400),
+                TextBlock("Module definitions and instances are distinct; a group is not an inferred electrical connection.")
+                    .Opacity(0.7));
+        }
+
+        Element RenderTable(HwirGraphProjection.Slice slice)
+        {
+            var rows = slice.Nodes.Skip(tablePage * 20).Take(20).ToArray();
+            int last = Math.Max(0, (slice.Nodes.Count - 1) / 20);
+            return VStack(8,
+                HStack(10,
+                    TextBlock($"Published subset · {slice.Nodes.Count} nodes · {slice.Edges.Count} directed edges").Bold(),
+                    Button("Previous", () => setTablePage(Math.Max(0, tablePage - 1))
+                        .IsEnabled(tablePage > 0),
+                    Button("Next", () => setTablePage(Math.Min(last, tablePage + 1))
+                        .IsEnabled(tablePage < last)),
+                ScrollView(VStack(4,
+                    ForEach(rows, item =>
+                        Button(HStack(9,
+                            TextBlock(item.Node.Id == Props.SelectedId ? "●" : "○"),
+                            TextBlock(UiSafetyPolicy.Preview(item.Node.Id, 60)).Width(260),
+                            TextBlock(item.Node.Kind.ToString()).Width(110),
+                            TextBlock(UiSafetyPolicy.Preview(item.Node.Width, 30))),
+                            () => Select(item.Node.Id))
+                            .AutomationName("Inspect HWIR node " + UiSafetyPolicy.Preview(item.Node.Id, 100))
+                            .WithKey("row:" + item.Node.Id))
+                )).Height(425));
+        }
+
+        Element body;
+        if (capture is null)
+            body = WorkspaceChrome.Empty("HWIR unavailable", captureReason);
+        else if (index is null)
+            body = WorkspaceChrome.Empty(
+                indexed is not null && ReferenceEquals(indexed.Capture, capture) &&
+                indexed.Error is not null ? "Graph rejected" : "Preparing graph",
+                indexed is not null && ReferenceEquals(indexed.Capture, capture) &&
+                indexed.Error is not null ? indexed.Error : "Bounded background index; no EDA process launched.");
+        else if (mode == 1)
+            body = RenderHierarchy();
+        else if (view is null)
+            body = WorkspaceChrome.Empty(
+                projected is not null && ReferenceEquals(projected.Request, request) &&
+                projected.Error is not null ? "Projection rejected" : "Preparing visible slice",
+                projected is not null && ReferenceEquals(projected.Request, request) &&
+                projected.Error is not null ? projected.Error : "Cancellable deterministic local layout; no Graphviz required.");
+        else
+            body = mode == 0 ? Draw(view) : RenderTable(view);
+
+        Element toolbar = HStack(6,
+            Button("Graph", () => setMode(0)).AutomationName("HWIR graph view"),
+            Button("Hierarchy", () => setMode(1)).AutomationName("HWIR hierarchy view"),
+            Button("Table", () => { setMode(2); setTablePage(0); }).AutomationName("HWIR table fallback"),
+            TextBox(search, value => setSearch(value.Length > 128 ? value[..128] : value),
+                placeholderText: "Node ID or name").Width(185).Ref(searchRef)
+                .AutomationName("Search published HWIR nodes, Control F"),
+            Button("Find", FindNode).IsEnabled(index is not null),
+            Button("Fit", Fit).AutomationName("Fit visible graph"),
+            Button("−", () => setZoom(Math.Clamp(zoom - 0.1, 0.35, 2))),
+            Button("+", () => setZoom(Math.Clamp(zoom + 0.1, 0.35, 2))));
+
+        Element filters = HStack(7,
+            Button("Top module", () =>
+            {
+                if (capture is null) return;
+                string top = capture.Graph.TopModuleId;
+                setGrouping(0);
+                setGroupFilter(top.StartsWith("module:", StringComparison.Ordinal)
+                    ? top["module:".Length..] : top);
+                setFocus(false);
+                setMode(0);
+            }).IsEnabled(capture is not null && index is not null),
+            Button(focus ? "Neighbourhood on" : "Neighbourhood off",
+                () => setFocus(!focus)).IsEnabled(Props.SelectedId is not null),
+            Button("Depth " + depth, () => setDepth((depth + 1) % 4)),
+            Button(typedFilter switch { 1 => "Ports", 2 => "Clock edges",
+                3 => "Reset edges", _ => "All kinds" },
+                () => setTypedFilter((typedFilter + 1) % 4)),
+            Button(selectedEdgesOnly ? "Selected edges" : "All visible edges",
+                () => setSelectedEdgesOnly(!selectedEdgesOnly)),
+            Button("Clear filters", () =>
+            {
+                setSearch(""); setGroupFilter(null); setFocus(false);
+                setTypedFilter(0); setSelectedEdgesOnly(false);
+                setCollapsed(new HashSet<string>(StringComparer.Ordinal));
+            }));
+
+        void OnKey(object _, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+        {
+            bool ctrl = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
+                VirtualKey.Control) & CoreVirtualKeyStates.Down) != 0;
+            if (ctrl && e.Key == VirtualKey.F)
+            {
+                searchRef.Current?.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+                e.Handled = true;
+                return;
+            }
+            if (e.OriginalSource is Microsoft.UI.Xaml.Controls.TextBox ||
+                view is null || mode != 0 || view.Nodes.Count == 0) return;
+            if (e.Key is not (VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down))
+                return;
+            int at = Array.FindIndex(view.Nodes.ToArray(), n => n.Node.Id == Props.SelectedId);
+            int delta = e.Key switch
+            {
+                VirtualKey.Left => -1, VirtualKey.Right => 1,
+                VirtualKey.Up => -4, _ => 4
+            };
+            Select(view.Nodes[Math.Clamp(at + delta, 0, view.Nodes.Count - 1)].Node.Id);
+            e.Handled = true;
+        }
+
+        return Grid(
+            columns: [GridSize.Star()],
+            rows: [GridSize.Auto, GridSize.Auto, GridSize.Star()],
+            VStack(4,
+                HStack(12,
+                    TextBlock("HWIR · " + (capture is null ? "No artifact" :
+                        UiSafetyPolicy.Preview(capture.Graph.Title, 75))).Bold().FontSize(19),
+                    TextBlock(Props.Stale ? "STALE" : "StructuralOnly · Unqualified")
+                        .FontSize(11).Opacity(0.7)),
+                toolbar, filters).Padding(8).Grid(row: 0, column: 0),
+            body.Grid(row: 1, column: 0),
+            VStack(4,
+                TextBlock(view is null
+                    ? captureReason
+                    : $"Visible: {view.Nodes.Count}/{index?.PublishedNodeCount} nodes; " +
+                      $"{view.Edges.Count}/{index?.ValidEdgeCount} directed edges" +
+                      (view.Truncated ? " · BOUNDED" : "") +
+                      (view.FocusTruncated ? " · focus capped" : ""))
+                    .FontSize(11),
+                TextBlock(index is null ? "Layout: deterministic local (pending)" :
+                    $"Layout: deterministic local · graph issues: {index.IssueCount} · Graphviz not invoked")
+                    .FontSize(11).Opacity(0.75),
+                TextBlock(notice).FontSize(11).Opacity(0.75)
+            ).Padding(8).Grid(row: 2, column: 0)
+        ).OnPreviewKeyDown(OnKey);
+    }
+}
