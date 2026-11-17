@@ -92,7 +92,10 @@ appears without independently grounded evidence.
 3. Выбор новой пары удаляет прежний Inspector selection **до** чтения. Только
    результат того же `StudioWorkspaceSession` и revision допускается в
    общую Contract Matrix/Inspector; отмена или открытие другой публикации
-   инвалидируют запрос. Нет выбранного lock — только когда accepted locks = 0.
+   инвалидируют запрос. Нативная кнопка **Cancel read** отменяет выбор,
+   очищает старый Inspector и выдаёт явный `S02_CHOICE_CANCELED`; устаревшее
+   завершение не может вернуть матрицу. Нет выбранного lock — только когда
+   accepted locks = 0.
 4. Triage/Compare продолжает работать с отдельными источниками: triage по
    активной принятой матрице; compare независимо читает обе выбранные A/B
    пары. Ни одно действие не превращает declared `verified` в Verified.
