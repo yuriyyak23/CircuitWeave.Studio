@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.State;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Safety;
 using Microsoft.UI.Reactor;
@@ -8,7 +9,8 @@ using static Microsoft.UI.Reactor.Factories;
 namespace CircuitWeave.Studio.UIv2.Pages;
 
 internal sealed record OverviewProps(StudioWorkspaceSession? Session,
-    Action<WorkbenchView> Navigate, Action OpenPublication, bool Stale, long Revision);
+    Action<WorkbenchView> Navigate, Action OpenPublication, bool Stale, long Revision,
+    Action<StudioArtifactInspection> OpenArtifact);
 
 /// <summary>Four independent status axes; only accepted, read-only inputs are surfaced.</summary>
 internal sealed class ProjectOverviewPage : Component<OverviewProps>
@@ -79,6 +81,20 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                 TextBlock("VIEW").Width(75).FontSize(11)
             ).Opacity(0.7).Padding(7),
             ForEach(rows, Row),
+            Props.Session is null ? Empty() : VStack(7,
+                TextBlock("Exact admitted artifacts · separate document tabs").Bold().FontSize(14),
+                TextBlock("Open only exact SHA/byte-length admissions; a stage tab is not an artifact tab.")
+                    .FontSize(11),
+                ForEach(Props.Session.Artifacts.Take(16).Where(x =>
+                    ArtifactDocumentIdentity.Capture(Props.Session, Props.Revision, x) is not null),
+                    item => Button(item.Artifact.Kind + " · " + item.Artifact.Id,
+                        () => Props.OpenArtifact(item))
+                        .AutomationName("Open exact inspected artifact " + item.Artifact.Id)
+                        .WithKey(item.Artifact.Id)),
+                Props.Session.Artifacts.Count > 16
+                    ? TextBlock("Only the first 16 inspected artifacts are shown in this bounded picker.")
+                        .FontSize(11) : Empty()
+            ),
             TextBlock("Presence means inspected data only. Execution needs scoped producer observations; " +
                 "evidence needs independent authority; tool readiness needs an approved profile.")
                 .FontSize(11).Opacity(0.7).Padding(4)
