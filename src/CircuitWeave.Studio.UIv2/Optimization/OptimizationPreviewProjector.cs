@@ -74,7 +74,7 @@ public static class OptimizationPreviewProjector
         ArgumentNullException.ThrowIfNull(artifacts);
         var source = artifacts.Take(MaxArtifacts).ToArray();
         var captured = (previews ?? []).Take(MaxArtifacts + 1).ToArray();
-        var counts = source.GroupBy(a => a.ArtifactId, StringComparer.Ordinal)
+        var counts = source.GroupBy(a => a.ArtifactId ?? "", StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         var result = new List<OptimizationPreviewDocument>(source.Length);
 
@@ -95,7 +95,7 @@ public static class OptimizationPreviewProjector
                 continue;
             }
 
-            if (counts[artifact.ArtifactId] != 1)
+            if (counts[artifact.ArtifactId ?? ""] != 1)
             {
                 result.Add(Refuse("Ambiguous duplicate MLIR artifact ID; selection blocked."));
                 continue;
@@ -152,7 +152,7 @@ public static class OptimizationPreviewProjector
             result.Add(ProjectText(key, artifact, preview.Text));
         }
 
-        return result;
+        return result.AsReadOnly();
     }
 
     private static OptimizationPreviewDocument ProjectText(
@@ -166,6 +166,7 @@ public static class OptimizationPreviewProjector
         var lines = new List<OptimizationTextLine>();
         var markers = new List<OptimizationLexicalMarker>();
         int cursor = 0;
+        bool clippedLine = false;
         while (cursor < limit && lines.Count < MaxLines)
         {
             int first = cursor;
@@ -175,6 +176,7 @@ public static class OptimizationPreviewProjector
             if (visibleLength > 0 && visibleLength < fullLength &&
                 char.IsHighSurrogate(text[first + visibleLength - 1]) &&
                 char.IsLowSurrogate(text[first + visibleLength])) visibleLength--;
+            if (visibleLength < fullLength) clippedLine = true;
             string visible = text.Substring(first, visibleLength);
             int lineNumber = lines.Count + 1;
             lines.Add(new(lineNumber, visible));
@@ -186,13 +188,12 @@ public static class OptimizationPreviewProjector
             if (cursor < limit && text[cursor] == '\n') cursor++;
         }
         if (lines.Count == 0) lines.Add(new(1, ""));
-        bool truncated = limit < text.Length || cursor < limit ||
-            lines.Any(x => x.Text.Length == MaxLineCharacters);
+        bool truncated = limit < text.Length || cursor < limit || clippedLine;
 
         return new(key, artifact.AbsolutePath, artifact.ActualSize, artifact.HasDeclaredDigest,
             OptimizationPreviewState.Inspected,
             "Accepted MLIR bytes · lexical outline only · execution NotRun / no admitted pass journal",
-            lines, markers, truncated);
+            lines.AsReadOnly(), markers.AsReadOnly(), truncated);
     }
 
     private static bool IsLexicalMarker(string line)
@@ -236,7 +237,7 @@ public static class OptimizationPreviewProjector
             }
             if (hits.Count == MaxHits) break;
         }
-        return hits;
+        return hits.AsReadOnly();
     }
 
     public static bool IsSha256(string? digest) =>
