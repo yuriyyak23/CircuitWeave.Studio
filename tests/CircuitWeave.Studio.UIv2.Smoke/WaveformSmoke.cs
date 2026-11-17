@@ -222,6 +222,51 @@ internal static class WaveformSmoke
                     WaveformCursorState.Unresolved,
                 "S06 partial tail and outside-window cursor never gain fabricated values");
 
+            // Every edge query uses the same pinned on-disk bytes. Neither
+            // missing events nor an exhausted 100-event UI page imply a signal.
+            VcdIndexedAdjacent beforeFirst = await PinnedVcdSummary.ReadAdjacentAsync(
+                pinned, "top.a", 10, forward: false);
+            VcdIndexedAdjacent tiedBefore = await PinnedVcdSummary.ReadAdjacentAsync(
+                pinned, "top.alias", 20, forward: false);
+            VcdIndexedAdjacent tiedAfter = await PinnedVcdSummary.ReadAdjacentAsync(
+                pinned, "top.alias", 20, forward: true);
+            VcdIndexedAdjacent inGap = await PinnedVcdSummary.ReadAdjacentAsync(
+                pinned, "top.a", 49, forward: true);
+            VcdIndexedAdjacent acrossPages = await PinnedVcdSummary.ReadAdjacentAsync(
+                pinned, "top.a", 149, forward: true);
+            VcdIndexedAdjacent backAcross = await PinnedVcdSummary.ReadAdjacentAsync(
+                pinned, "top.a", 149, forward: false);
+            VcdIndexedAdjacent end = await PinnedVcdSummary.ReadAdjacentAsync(
+                pinned, "top.a", 210, forward: true);
+            VcdIndexedAdjacent quiet = await PinnedVcdSummary.ReadAdjacentAsync(
+                pinned, "top.bus", 30, forward: true);
+            VcdIndexedAdjacent quietEnd = await PinnedVcdSummary.ReadAdjacentAsync(
+                pinned, "top.bus", 45, forward: true);
+            check(beforeFirst.Complete && beforeFirst.Transition is null &&
+                tiedBefore.Complete && tiedBefore.Transition?.Timestamp == 10 &&
+                tiedAfter.Complete && tiedAfter.Transition?.Timestamp == 40,
+                "S06 prev/next excludes current tick and same-tick aliases");
+            check(inGap.Complete && inGap.Transition?.Timestamp == 50 &&
+                acrossPages.Complete && acrossPages.Transition?.Timestamp == 150 &&
+                backAcross.Complete && backAcross.Transition?.Timestamp == 148,
+                "S06 indexed edge navigation spans outside first 100-event viewport");
+            check(end.Complete && end.Transition is null &&
+                quiet.Complete && quiet.Transition?.Timestamp == 45 &&
+                quietEnd.Complete && quietEnd.Transition is null,
+                "S06 true end-of-trace and quiet-signal gaps are not interpolated");
+            using var edgeCancelled = new CancellationTokenSource();
+            edgeCancelled.Cancel();
+            bool edgeStopped = false;
+            try { _ = await PinnedVcdSummary.ReadAdjacentAsync(
+                pinned, "top.a", 80, true, edgeCancelled.Token); }
+            catch (OperationCanceledException) { edgeStopped = true; }
+            check(edgeStopped, "S06 cancelled edge query never returns a stale timestamp");
+            bool badEdgeName = false;
+            try { _ = await PinnedVcdSummary.ReadAdjacentAsync(
+                pinned, "TOP.A", 20, true); }
+            catch (InvalidDataException) { badEdgeName = true; }
+            check(badEdgeName, "S06 edge search refuses non-exact signal identity");
+
             VcdIndexedCarryIn beginning = await PinnedVcdSummary.ReadCursorAsync(pinned, "top.a", 0);
             VcdIndexedCarryIn tied = await PinnedVcdSummary.ReadCursorAsync(pinned, "top.alias", 20);
             VcdIndexedCarryIn tailValue = await PinnedVcdSummary.ReadCursorAsync(pinned, "top.a", 210);
@@ -365,6 +410,10 @@ internal static class WaveformSmoke
             try { _ = await PinnedVcdSummary.ReadCursorAsync(pinned, "top.a", 20); }
             catch (InvalidDataException) { staleCursorRefused = true; }
             check(staleCursorRefused, "S06 exact cursor also refuses stale SHA after mutation");
+            bool staleEdgeRefused = false;
+            try { _ = await PinnedVcdSummary.ReadAdjacentAsync(pinned, "top.a", 50, true); }
+            catch (InvalidDataException) { staleEdgeRefused = true; }
+            check(staleEdgeRefused, "S06 adjacent edge also refuses mutated pinned VCD bytes");
             string hugePath = Path.GetFullPath(Path.Combine(directory, "max-tick.vcd"));
             await File.WriteAllTextAsync(hugePath,
                 header + "#18446744073709551615\n1!\n", Encoding.ASCII);
@@ -378,6 +427,16 @@ internal static class WaveformSmoke
                 atMax.Transition.Value == "1" &&
                 beforeMax.Complete && beforeMax.Transition is null,
                 "S06 exact cursor handles uint64 max without +1 overflow");
+            VcdIndexedAdjacent intoMax = await PinnedVcdSummary.ReadAdjacentAsync(
+                maxPinned, "top.a", ulong.MaxValue - 1, true);
+            VcdIndexedAdjacent afterMax = await PinnedVcdSummary.ReadAdjacentAsync(
+                maxPinned, "top.a", ulong.MaxValue, true);
+            VcdIndexedAdjacent beforeMaxEdge = await PinnedVcdSummary.ReadAdjacentAsync(
+                maxPinned, "top.a", ulong.MaxValue, false);
+            check(intoMax.Complete && intoMax.Transition?.Timestamp == ulong.MaxValue &&
+                afterMax.Complete && afterMax.Transition is null &&
+                beforeMaxEdge.Complete && beforeMaxEdge.Transition is null,
+                "S06 prev/next handles uint64 max without overflow or phantom edge");
 
             var noScale = Path.GetFullPath(Path.Combine(directory, "without-timescale.vcd"));
             await File.WriteAllTextAsync(noScale,
