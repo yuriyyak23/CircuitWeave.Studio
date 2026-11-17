@@ -65,3 +65,13 @@ Windows x64 commands from repository root:
 - UXV2-DOCS: global artifact tabs, split view, MRU, native focus restoration remain separate shell-owned work.
 
 **Do not mark the overall stage Done or the PR merged without native QA.** SHA, producer-reported status, visual tabs and compiler-like text cannot confer Verified.
+
+
+## Final source-tab identity and render-budget review
+
+Additional fail-closed review made these corrections before PR:
+- SourceEditorUiState.OpenDocument independently checks exact assembly, full type, full Member.Id, file path, source raw SHA and entry key against the supplied accepted SourceDocumentIdentity, even if a caller bypasses the native selection action. This is defense in depth; the UI additionally captures identity from the accepted loader session.
+- Closing the active file tab updates the existing global source Inspector to the newly active exact selection, or clears it. Closing an inactive tab leaves the Inspector selection unchanged.
+- SourceWorkspaceIndex.FindUniqueByKey provides a bounded O(1) exact identity map over the already capped 25,000 entries; duplicate keys are quarantined and return null, never the first same-named record.
+- The native file-tab admission state is memoized by accepted session + revision + length-prefixed file key and exact selected entry anchor; editing a file-local search query does not re-scan 25k source symbols just to revalidate four unchanged tabs.
+- New test-only negatives reject forged assembly/full member/raw file SHA, ambiguous duplicate exact key, incorrect accepted revision and source inventory removal. Real WinUI p95 and 25k-symbol UX remain NotRun; these changes are algorithmic limits, not a measured performance result.
