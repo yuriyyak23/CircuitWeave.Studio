@@ -19,6 +19,7 @@ void Check(bool ok, string name)
     if (!ok) throw new InvalidOperationException("UIv2 smoke failed: " + name);
 }
 checks += SourceEditorS01Checks.Run();
+checks += SourceStageThreeChecks.Run();
 Check(StageCatalog.All.Count == 8, "stage count");
 Check(StageCatalog.All.Select(s => s.View).Distinct().Count() == 8, "unique routes");
 Check(StageCatalog.All.Select(s => s.Id).SequenceEqual(Enum.GetValues<StageId>()), "stage order");
