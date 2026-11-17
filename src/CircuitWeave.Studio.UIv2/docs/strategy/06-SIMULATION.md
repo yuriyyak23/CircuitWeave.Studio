@@ -1,0 +1,81 @@
+# S06 · Simulation & Waveforms — стратегия
+
+**Цель.** Инструмент исследования временного поведения, сравнения
+retire/cycle observations и поиска first mismatch. Источник графика —
+только опубликованные наблюдения с их реальными временны́ми единицами,
+а не вычисленные UI "правильные" значения.
+
+## Input scope
+
+UIv2: StudioWorkspaceSession.Signals/Timeline/RetireTraces,
+published VCD/FST artifact references and exact inspections.
+Studio Traces: VCD header, bounded preview, indexed time queries,
+candidate retire alignment.
+Producer/RTL simulator: actual run identity (RTL digest, stimulus,
+clock/reset, toolchain/config, timescale and start/end provenance);
+do not infer this run from a bundled sample VCD.
+
+## Экран — инженерная временная диаграмма
+
+Слева signal tree/search, selected/pinned rows, width/type and
+grouping. Центр занимает **time ruler + waveform rows**, синхронные
+scroll/zoom, cursor and A/B markers, previous/next observed edge.
+Справа inspector: exact signal ID, VCD code, value at cursor,
+Unknown before initial sample, timestamp and source relation (if known).
+Снизу Events / Retire / First Mismatch / Diagnostics, отдельная
+панель external viewer. Timebase conversion only when timescale
+published and parsed; otherwise "ticks", not invented ns.
+
+Waveform projection draws step changes at observed timestamps; no
+interpolation between samples, unsupported vector values remain
+X/Z/unknown, aliases share observed code only where provided. Plot
+redraw must use bounded viewport from indexed data, not all events
+over 100k native controls. Multiple signals use one ruler and
+one logical horizontal time interval. No text-first screen with
+the plot below long explanations.
+
+## Scenarios
+
+1. Open waveform tab with known published VCD; show top 8 signals
+   and visible ruler immediately; choose/filter/pin actual signals.
+2. Zoom to cursor, jump to exact timestamp, inspect unknown states.
+3. Compare Golden vs RTL retire traces as **candidate alignment**
+   with independently supplied mapping and explicit mismatch;
+   never promote this comparison to proof.
+4. Open approved GTKWave / Surfer externally using exact captured
+   VCD identity + pinned runtime, explicit one-use approval and
+   staging/cleanup controls provided by existing ToolCenter/bridge.
+5. Export SVG/CSV of visible observations labeled "UI visualization,
+   not simulation evidence"; do not write into immutable publication.
+
+## Separate source categories
+
+- Published workspace VCD: manifest-linked, hash-checked; run metadata
+  may still be missing.
+- Operator-selected file: separately inspected local selection,
+  not claimed to belong to current project.
+- Bundled sample VCD: explicitly **Demo**, not real simulation result.
+
+## Evidence, tool and negative gates
+
+Actual compile/run (Icarus/Verilator/vvp) is producer/approved tool work;
+the UI cannot launch it by tab navigation. No clock/retire
+equivalence without independent verifier. No generated clock from
+transitions, no invented time units. Stale viewer consent, changed
+VCD bytes, missing index, impossible cursor, alias mismatch,
+truncated/dense rows, huge file, missing timebase, cancelled query:
+explicit failure/Unknown with prior snapshot preserved.
+
+## Phases / DoD
+
+**S06-A** signal tree+timing canvas (bounded preview);
+**S06-B** indexed time window, cursor/markers, virtual rows;
+**S06-C** retire/cycle inspection + candidate first mismatch;
+**S06-D** approved external viewer handoff;
+**S06-E** scale, keyboard/UIA, no-tool-launch QA.
+
+Done: waveform visible before vertical scrolling at 1440×900,
+8+ pinned observed rows share ruler, zoom/pan preserve exact ticks,
+dense-100k preview does not freeze dispatcher, no sample mistaken
+for verified RTL execution. Studio P6/P7/P8 are upstream integration
+references; complex FST/GHW delegated to external tools.
