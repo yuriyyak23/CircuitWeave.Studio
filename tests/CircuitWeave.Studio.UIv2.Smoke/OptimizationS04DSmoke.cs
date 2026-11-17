@@ -61,6 +61,13 @@ internal static class OptimizationS04DSmoke
         Check(!OptimizationNavigationProjection.TryCopyDiffWindow(
                 diff with { Available = false }, out _),
             "absent comparison cannot become a valid clipboard export");
+        var injectedLabel = diff with {
+            LeftKey = diff.LeftKey with { ArtifactId = "left\\nFORGED: Verified".Replace("\\n", "\n") }
+        };
+        Check(OptimizationNavigationProjection.TryCopyDiffWindow(injectedLabel, out string safe) &&
+              !safe.Contains("\nFORGED: Verified") &&
+              safe.Contains("left FORGED: Verified"),
+            "untrusted artifact names cannot inject new-line proof claims in diff exports");
         Check(!OptimizationNavigationProjection.TryCopyDiffWindow(
                 diff with { Rows = Enumerable.Range(0,
                     2 * OptimizationPreviewProjector.PageLines + 1)
