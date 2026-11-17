@@ -1,17 +1,76 @@
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Bindings;
+using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Safety;
+using CircuitWeave.Studio.UIv2.Views;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Panels;
 
-internal sealed record ObjectInspectorProps(StudioWorkspaceSession? Session, string? NodeId);
+internal sealed record ObjectInspectorProps(StudioWorkspaceSession? Session, string? NodeId,
+    BindingMatrixSnapshot? Bindings, BindingRowSelection? SelectedBinding, long Revision,
+    WorkbenchView Active, bool Stale);
 
 internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
 {
     public override Element Render()
     {
+        if (Props.Active == WorkbenchView.Bindings)
+        {
+            BindingMatrixRow? row = Props.Stale ? null :
+                Props.SelectedBinding?.Resolve(Props.Bindings, Props.Revision);
+            var entry = row?.Entry;
+            return VStack(6,
+                TextBlock("BINDING INSPECTOR").Bold().FontSize(13).Padding(12),
+                row is null || entry is null
+                    ? TextBlock(Props.Stale
+                        ? "STALE · selection disabled until revalidation."
+                        : "Select a Contract Matrix row for exact source and lock identity.").Padding(12)
+                    : ScrollView(VStack(5,
+                        TextBlock(UiSafetyPolicy.Preview(entry.BindingId, 160)).Bold(),
+                        WorkspaceChrome.Line("Display state", row.Resolution.ToString()),
+                        WorkspaceChrome.Line("Reason code", row.ReasonCode),
+                        TextBlock("Reason: " + UiSafetyPolicy.Preview(row.Reason, 350)),
+                        WorkspaceChrome.Line("Evidence", "UNQUALIFIED · independent verification NotRun"),
+                        WorkspaceChrome.Line("Authoring status", entry.DeclaredManifestStatus),
+                        WorkspaceChrome.Line("Lock comparison", entry.LockMatch.ToString()),
+                        WorkspaceChrome.Line("Source symbol", entry.Source.ExactSymbol),
+                        WorkspaceChrome.Line("Assembly", entry.Source.Assembly),
+                        WorkspaceChrome.Line("Repository", entry.Source.Repository),
+                        WorkspaceChrome.Line("Commit", entry.Source.Commit),
+                        WorkspaceChrome.Line("Source path", entry.Source.RelativePath),
+                        WorkspaceChrome.Line("Source digest", entry.Source.SourceDigest),
+                        WorkspaceChrome.Line("Symbol digest", entry.Source.SymbolDigest),
+                        WorkspaceChrome.Line("Module", entry.Hardware.ModuleName),
+                        WorkspaceChrome.Line("Semantic ID", entry.Hardware.SemanticId),
+                        WorkspaceChrome.Line("Width", entry.Hardware.ResultWidth?.ToString()),
+                        WorkspaceChrome.Line("Clock / reset", entry.Hardware.Clock + " / " + entry.Hardware.Reset),
+                        WorkspaceChrome.Line("Latency / II", entry.Hardware.LatencyCycles + " / " +
+                            entry.Hardware.InitiationInterval),
+                        WorkspaceChrome.Line("Provider", entry.Implementation.ProviderId),
+                        WorkspaceChrome.Line("Provider version", entry.Implementation.ProviderVersion),
+                        WorkspaceChrome.Line("Implementation", entry.Implementation.Kind +
+                            " / " + entry.Implementation.ModuleTop),
+                        WorkspaceChrome.Line("Policy target", entry.Policy.Target),
+                        WorkspaceChrome.Line("Required ladder", string.Join(", ", entry.Policy.RequiredLadder)),
+                        WorkspaceChrome.Line("Manifest artifact", row.ManifestArtifactId),
+                        WorkspaceChrome.Line("Manifest SHA-256", row.ManifestSha256),
+                        WorkspaceChrome.Line("Lock artifact", Props.Bindings?.LockArtifactId),
+                        WorkspaceChrome.Line("Lock SHA-256", Props.Bindings?.LockSha256),
+                        WorkspaceChrome.Line("Lock symbol", entry.Lock?.SourceSymbolDigest),
+                        WorkspaceChrome.Line("Lock semantic", entry.Lock?.SemanticContractDigest),
+                        WorkspaceChrome.Line("Lock implementation", entry.Lock?.ImplementationDigest),
+                        TextBlock("Typed ports, protocol, provider license and independent IP qualification " +
+                            "are not published by the v0.2 reader. Exact cross-probe unavailable.")
+                            .FontSize(12),
+                        TextBlock("No authoring evidence, matching digest or viewer action grants Verified.")
+                            .FontSize(12)
+                    ).Padding(10))
+            );
+        }
+
         var node = Props.Session?.Graph.Nodes.FirstOrDefault(n => n.Id == Props.NodeId);
         return VStack(8,
             TextBlock("INSPECTOR").Bold().FontSize(13).Padding(12),
@@ -35,4 +94,3 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
         );
     }
 }
-
