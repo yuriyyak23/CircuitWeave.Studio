@@ -1,0 +1,132 @@
+using System.Globalization;
+using System.Numerics;
+using CircuitWeave.Studio.Traces;
+using CircuitWeave.Studio.Traces.VcdIndex;
+
+namespace CircuitWeave.Studio.UIv2.Waveforms;
+
+/// <summary>
+/// Pure, bounded projection of a SHA-revalidated, single-window indexed batch.
+/// No IO, no extrapolation, no UI thread work beyond rendering <= 8 prepared rows.
+/// </summary>
+public static class WaveformIndexedViewport
+{
+    public const int RowsPerPage = 8;
+    public const int MaxPinned = 64;
+
+    public static IReadOnlyList<WaveformIndexedRow> Project(
+        VcdViewportSnapshot source, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (source.Start > source.End || source.Rows.Count is < 1 or > 16)
+            throw new InvalidDataException("Indexed viewport is invalid or unbounded.");
+        var window = new WaveformTickWindow(source.Start, source.End);
+        var rows = new List<WaveformIndexedRow>(source.Rows.Count);
+        foreach (VcdViewportRow row in source.Rows)
+        {
+            token.ThrowIfCancellationRequested();
+            var signal = row.Signal;
+            var carry = row.CarryIn;
+            if (carry.Transition is { } predecessor &&
+                (!carry.Complete || predecessor.Timestamp >= source.Start ||
+                 predecessor.VcdCode != signal.VcdCode ||
+                 predecessor.Value.Length != signal.Width))
+                throw new InvalidDataException("Invalid indexed VCD predecessor.");
+            if (!carry.Complete && carry.Transition is not null)
+                throw new InvalidDataException("Incomplete predecessor cannot assert a value.");
+            ulong last = 0;
+            bool haveLast = false;
+            foreach (StudioVcdTransition t in row.Page.Transitions)
+            {
+                token.ThrowIfCancellationRequested();
+                if (t.HierarchicalName != signal.HierarchicalName || t.VcdCode != signal.VcdCode ||
+                    t.Value is null || t.Value.Length != signal.Width ||
+                    t.Timestamp < source.Start || t.Timestamp > source.End ||
+                    (haveLast && t.Timestamp < last))
+                    throw new InvalidDataException("Indexed row disagrees with exact VCD identity/time/width.");
+                last = t.Timestamp;
+                haveLast = true;
+            }
+            bool complete = row.Page.NextCursor is null;
+            bool dense = !complete ||
+                row.Page.Transitions.Count > WaveformPreviewIndex.MaxVisibleTransitionsPerRow;
+            string? value = carry.Complete ? carry.Transition?.Value : null;
+            var segments = new List<WaveformSegment>();
+            if (!dense)
+            {
+                ulong from = source.Start;
+                foreach (StudioVcdTransition t in row.Page.Transitions)
+                {
+                    if (t.Timestamp > from) segments.Add(new(from, t.Timestamp, value));
+                    from = t.Timestamp;
+                    value = t.Value;
+                }
+                if (from < source.End) segments.Add(new(from, source.End, value));
+            }
+            var plot = new WaveformPreviewRow(signal, segments,
+                dense ? [] : row.Page.Transitions, dense,
+                row.Page.Transitions.Count, carry.Complete ? carry.Transition?.Value : null);
+            rows.Add(new WaveformIndexedRow(window, signal, plot, row.Page.Transitions,
+                carry, complete, row.Page.NextCursor));
+        }
+        return rows;
+    }
+
+    public static string FormatTick(ulong tick, VcdTimescale? timescale)
+    {
+        if (timescale is null || timescale.FemtosecondsPerTick == 0)
+            return tick.ToString(CultureInfo.InvariantCulture) + " ticks";
+        BigInteger fs = (BigInteger)tick * timescale.FemtosecondsPerTick;
+        (string Unit, long Scale)[] units =
+        [
+            ("s", 1_000_000_000_000_000L),
+            ("ms", 1_000_000_000_000L),
+            ("µs", 1_000_000_000L),
+            ("ns", 1_000_000L),
+            ("ps", 1_000L),
+            ("fs", 1L)
+        ];
+        foreach (var (unit, scale) in units)
+        {
+            if (fs % scale == 0 && (fs >= scale || scale == 1))
+                return (fs / scale).ToString(CultureInfo.InvariantCulture) + " " + unit;
+        }
+        throw new InvalidDataException("Unsupported VCD timebase.");
+    }
+}
+
+/// <summary>
+/// Page completeness and carry-in completeness are independent. A partial
+/// continuation may hide another event at the last displayed tick, so its
+/// last tick and subsequent values must NOT be asserted as final.
+/// </summary>
+public sealed record WaveformIndexedRow(
+    WaveformTickWindow Window,
+    StudioSignalDescription Signal,
+    WaveformPreviewRow Plot,
+    IReadOnlyList<StudioVcdTransition> ObservedPage,
+    VcdIndexedCarryIn CarryIn,
+    bool PageComplete,
+    VcdRangeCursor? NextCursor)
+{
+    public string? ValueAt(ulong tick)
+    {
+        if (tick < Window.Start || tick > Window.End) return null;
+        if (!PageComplete &&
+            (ObservedPage.Count == 0 || tick >= ObservedPage[^1].Timestamp))
+            return null;
+        string? value = CarryIn.Complete ? CarryIn.Transition?.Value : null;
+        foreach (var change in ObservedPage)
+        {
+            if (change.Timestamp > tick) break;
+            value = change.Value;
+        }
+        return value;
+    }
+
+    public string Completeness => !CarryIn.Complete
+        ? "Carry-in Unavailable (bounded scan); earlier value Unknown"
+        : !PageComplete ? "PARTIAL: more indexed events; unshown interval Unknown"
+        : Plot.Dense ? "DENSE: exact page available; zoom to draw all edges"
+        : "Complete indexed window";
+}
