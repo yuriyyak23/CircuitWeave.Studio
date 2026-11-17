@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.UIv2.Navigation;
+using CircuitWeave.Studio.UIv2.Localization;
 
 namespace CircuitWeave.Studio.UIv2.Commands;
 
@@ -15,11 +16,11 @@ public static class CommandPaletteIndex
             .Take(15).ToArray();
     }
 
-    public static IReadOnlyList<StudioCommandId> FindCommands(string query)
+    public static IReadOnlyList<StudioCommandId> FindCommands(string query, UiLanguage language = UiLanguage.English)
     {
         string needle = (query ?? "").Trim();
         if (needle.Length > 128) return [];
-        return Allowed.Where(cmd => StudioCommandDescriptions.Name(cmd).Contains(
+        return Allowed.Where(cmd => StudioCommandDescriptions.Name(cmd, language).Contains(
                 needle, StringComparison.OrdinalIgnoreCase))
             .Take(12).ToArray();
     }
@@ -37,6 +38,7 @@ public static class CommandPaletteIndex
         StudioCommandId.ToggleOutput,
         StudioCommandId.CloseDocument,
         StudioCommandId.OpenToolCenter,
-        StudioCommandId.InspectDiagnostics
+        StudioCommandId.InspectDiagnostics,
+        StudioCommandId.OpenSettings
     ];
 }
