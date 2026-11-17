@@ -56,6 +56,14 @@ internal static class SourceStageFourChecks
             session.SourceInventory, session.CapturedSourceTexts);
         SourceOutlineEntry a = index.FindExact("Fixture.Assembly", "Example.Symbol", memberA).Single();
         SourceOutlineEntry b = index.FindExact("Fixture.Assembly", "Example.Symbol", memberB).Single();
+        Check(index.FindUniqueByKey(a.Key) == a &&
+            index.FindUniqueByKey("missing-id") is null,
+            "O(1) source-key lookup accepts unique exact member only");
+        var duplicated = inventory with { Symbols = [symbol, symbol] };
+        var duplicateIndex = SourceWorkspaceIndex.Create(
+            duplicated, session.CapturedSourceTexts);
+        Check(duplicateIndex.FindUniqueByKey(a.Key) is null,
+            "duplicate exact source key is never resolved to first matching row");
         SourceDocumentIdentity? ida = SourceDocumentIdentity.Capture(session, 8, a);
         SourceDocumentIdentity? idb = SourceDocumentIdentity.Capture(session, 8, b);
         Check(ida is not null && idb is not null && ida.MemberId != idb.MemberId,
