@@ -26,6 +26,8 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
         (int page, Action<int>? setPage) = UseState(0);
         (string? reasonCode, Action<string>? setReasonCode) = UseState("");
         (bool providerExact, Action<bool>? setProviderExact) = UseState(false);
+        (string? providerVersion, Action<string>? setProviderVersion) = UseState("");
+        (bool versionExact, Action<bool>? setVersionExact) = UseState(false);
 
         BindingMatrixSnapshot? snapshot = Props.Matrix;
         // Bounded once per accepted snapshot; no grouping/sort work on unrelated Reactor renders.
@@ -59,18 +61,23 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
             setReasonCode(code);
             setProvider("");
             setProviderExact(false);
+            setProviderVersion("");
+            setVersionExact(false);
             setQuery("");
             setFilter("All");
             setPage(0);
             setMode(0);
         }
 
-        void InspectProvider(string id)
+        void InspectProvider(BindingTriageGroup group)
         {
+            string id = group.Key;
             setReasonCode("");
             setQuery("");
             setProvider(id);
             setProviderExact(id.Length != 0);
+            setProviderVersion(group.ProviderVersion ?? "");
+            setVersionExact(true);
             setFilter(id.Length == 0 ? "Provider missing" : "All");
             setPage(0);
             setMode(0);
@@ -92,16 +99,17 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
             ).Padding(3), () =>
             {
                 if (byReason) InspectReason(group.Key);
-                else InspectProvider(group.Key);
+                else InspectProvider(group);
             }).AutomationName((byReason ? "Filter by exact reader or authored reason " :
                     "Filter by exact declared provider ") + UiSafetyPolicy.Preview(group.Label, 100))
-                .WithKey((byReason ? "reason:" : "provider:") + group.Key);
+                .WithKey((byReason ? "reason:" : "provider:") + group.Key +
+                    (byReason ? "" : "|" + group.ProviderVersion));
 
         Element TriageColumn(string title, IReadOnlyList<BindingTriageGroup> groups, bool byReason) =>
             Border(ScrollView(VStack(4,
                 TextBlock(title).Bold().FontSize(14),
                 HStack(8,
-                    TextBlock(byReason ? "Reason code" : "Declared provider ID").Bold().Width(210),
+                    TextBlock(byReason ? "Reason code" : "Provider ID / version").Bold().Width(210),
                     TextBlock("All").Bold().Width(44),
                     TextBlock("Blocked").Bold().Width(56),
                     TextBlock("Unknown").Bold().Width(56),
@@ -133,7 +141,7 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                         ).Padding(7),
                         HStack(10,
                             TriageColumn("Reason codes · reader vs authoring", triage.Reasons, true),
-                            TriageColumn("Declared provider group · not qualified IP", triage.Providers, false)
+                            TriageColumn("Declared provider / version · not qualified IP", triage.Providers, false)
                         ),
                         TextBlock("Choose a group to open its exact matching rows in Contract Matrix. " +
                             "Counters are authoring/reader observations only, NOT independently verified constraints.")
@@ -173,12 +181,14 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
         }
 
         IReadOnlyList<BindingMatrixRow> rows = snapshot.Rows;
-        int matches = BindingMatrixProjection.Count(rows, query, filter, provider, reasonCode, providerExact);
+        int matches = BindingMatrixProjection.Count(rows, query, filter, provider, reasonCode,
+            providerExact, providerVersion, versionExact);
         int pages = Math.Max(1, (matches + BindingMatrixProjection.PageSize - 1) /
             BindingMatrixProjection.PageSize);
         int currentPage = Math.Clamp(page, 0, pages - 1);
         IReadOnlyList<BindingMatrixRow> visible = BindingMatrixProjection.Filter(
-            rows, query, filter, sort, currentPage, provider, descending, reasonCode, providerExact);
+            rows, query, filter, sort, currentPage, provider, descending, reasonCode, providerExact,
+            providerVersion, versionExact);
         BindingMatrixRow? selected = Props.Selected?.Resolve(snapshot, Props.Revision);
 
         void Choose(BindingMatrixRow row) =>
@@ -222,6 +232,8 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                     setProvider(text.Length > BindingMatrixProjection.MaxQuery
                         ? text[..BindingMatrixProjection.MaxQuery] : text);
                     setProviderExact(false);
+                    setProviderVersion("");
+                    setVersionExact(false);
                     setPage(0);
                 }, placeholderText: "Provider ID")
                     .Width(160).AutomationName("Filter binding provider IDs"),
@@ -233,16 +245,19 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                 Button(dense ? "Comfortable rows" : "Compact rows", () => setDense(!dense))
                     .AutomationName("Toggle contract matrix row density")
             ).Padding(5),
-            reasonCode is { Length: > 0 } || providerExact
+            reasonCode is { Length: > 0 } || providerExact || versionExact
                 ? HStack(8,
                     TextBlock(reasonCode is { Length: > 0 }
                         ? "Reason " + UiSafetyPolicy.Preview(reasonCode, 80)
-                        : "Exact provider " + UiSafetyPolicy.Preview(provider, 80)).FontSize(12),
+                        : "Exact declared provider " + UiSafetyPolicy.Preview(provider, 60) +
+                            " / " + UiSafetyPolicy.Preview(providerVersion, 40)).FontSize(12),
                     Button("Clear group filter", () =>
                     {
                         setReasonCode("");
                         setProvider("");
                         setProviderExact(false);
+                        setProviderVersion("");
+                        setVersionExact(false);
                         setFilter("All");
                         setPage(0);
                     }).AutomationName("Clear exact binding triage filter")
