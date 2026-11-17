@@ -26,7 +26,7 @@ public static class RtlDiffProjection
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
         if (!left.CanDisplay || !right.CanDisplay ||
-            !left.Identity.ReadOnly || !right.Identity.ReadOnly ||
+            !ValidIdentity(left) || !ValidIdentity(right) ||
             left.Identity == right.Identity)
             throw new InvalidDataException("Two distinct exact read-only RTL previews are required.");
         var a = RtlTextProjection.Create(left.Text);
@@ -64,6 +64,18 @@ public static class RtlDiffProjection
             }
         }
         return new(left.Identity, right.Identity, rows, partial);
+    }
+
+    private static bool ValidIdentity(RtlArtifactDocument document)
+    {
+        var id = document.Identity;
+        return id.ReadOnly && id.Revision > 0 && document.Size > 0 &&
+            id.ViewKind == "Code" &&
+            !string.IsNullOrWhiteSpace(id.ProjectId) &&
+            !string.IsNullOrWhiteSpace(id.ArtifactId) &&
+            id.Sha256.Length == 64 &&
+            id.Sha256.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f' or
+                >= 'A' and <= 'F');
     }
 
     private static bool Equal(RtlDisplayLine a, RtlDisplayLine b) =>
