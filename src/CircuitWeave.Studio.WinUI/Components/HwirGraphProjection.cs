@@ -22,8 +22,12 @@ internal static class HwirGraphProjection
     internal sealed record PlacedEdge(StudioGraphEdge Edge, PlacedNode From, PlacedNode To);
     internal sealed record Slice(
         IReadOnlyList<PlacedNode> Nodes, IReadOnlyList<PlacedEdge> Edges,
-        int MatchedNodes, int MatchedEdges, bool Truncated, bool FocusTruncated,
-        int WindowStart = 0);
+        int MatchedNodes, int MatchedEdges, bool Truncated, bool FocusTruncated)
+    {
+        // New paging metadata is a non-positional member: keep the legacy
+        // six-value constructor and Deconstruct contract source-compatible.
+        public int WindowStart { get; init; }
+    }
 
     internal sealed class Index
     {
@@ -305,7 +309,7 @@ internal static class HwirGraphProjection
             return new Slice(placed, links, totalMatches,
                 matchedEdges, totalMatches > MaxVisibleNodes ||
                     matchedEdges > MaxVisibleEdges || focusTruncated,
-                focusTruncated, actualStart);
+                focusTruncated) { WindowStart = actualStart };
         }
 
         // Count unique published incident edges. A self-loop must not be counted
