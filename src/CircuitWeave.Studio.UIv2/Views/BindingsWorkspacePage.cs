@@ -102,8 +102,10 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                 else InspectProvider(group);
             }).AutomationName((byReason ? "Filter by exact reader or authored reason " :
                     "Filter by exact declared provider ") + UiSafetyPolicy.Preview(group.Label, 100))
-                .WithKey((byReason ? "reason:" : "provider:") + group.Key +
-                    (byReason ? "" : "|" + group.ProviderVersion));
+                .WithKey(byReason ? "reason:" + group.Key :
+                    // Length prefixes avoid collisions when IDs or versions contain delimiters.
+                    "provider:" + group.Key.Length + ":" + group.Key + ":" +
+                    (group.ProviderVersion ?? "").Length + ":" + group.ProviderVersion);
 
         Element TriageColumn(string title, IReadOnlyList<BindingTriageGroup> groups, bool byReason) =>
             Border(ScrollView(VStack(4,
