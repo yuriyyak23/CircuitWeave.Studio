@@ -1,3 +1,4 @@
+using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 
 namespace CircuitWeave.Studio.UIv2.Source;
@@ -20,10 +21,45 @@ public sealed record SourceOutlineEntry(
 }
 
 public sealed record SourceWorkspaceSelection(
-    string ProjectId, long Revision, SourceOutlineEntry Entry)
+    string ProjectId, long Revision, string ArtifactId, string ArtifactSha256,
+    string ViewKind, SourceOutlineEntry Entry)
 {
-    public bool IsCurrent(string projectId, long revision) =>
-        Revision == revision && string.Equals(ProjectId, projectId, StringComparison.Ordinal);
+    public const string SourceViewKind = "CSharpSource";
+
+    public static SourceWorkspaceSelection? Capture(
+        StudioWorkspaceSession session, long revision, SourceOutlineEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(entry);
+        var kind = entry.TextState == SourceTextState.Available
+            ? StudioArtifactKind.CapturedSources : StudioArtifactKind.SourceInventory;
+        var matching = session.Artifacts.Where(x => x.Artifact.Kind == kind).Take(2).ToArray();
+        if (matching.Length != 1 || !matching[0].HasDeclaredDigest ||
+            !IsDigest(matching[0].ActualSha256)) return null;
+        return new(session.Project.ProjectId, revision, matching[0].Artifact.Id,
+            matching[0].ActualSha256, SourceViewKind, entry);
+    }
+
+    public bool IsCurrent(StudioWorkspaceSession? session, long revision)
+    {
+        if (session is null || revision != Revision ||
+            !string.Equals(session.Project.ProjectId, ProjectId, StringComparison.Ordinal) ||
+            ViewKind != SourceViewKind || !IsDigest(ArtifactSha256)) return false;
+        var kind = Entry.TextState == SourceTextState.Available
+            ? StudioArtifactKind.CapturedSources : StudioArtifactKind.SourceInventory;
+        if (!session.Artifacts.Any(x => x.Artifact.Kind == kind &&
+            x.Artifact.Id == ArtifactId && x.HasDeclaredDigest &&
+            string.Equals(x.ActualSha256, ArtifactSha256, StringComparison.OrdinalIgnoreCase))) return false;
+        if (Entry.FileSha256 is not null &&
+            session.SourceInventory?.CapturedSourceFiles?.Any(x =>
+                string.Equals(x.Path, Entry.File, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(x.Sha256, Entry.FileSha256, StringComparison.OrdinalIgnoreCase)) != true)
+            return false;
+        return true;
+    }
+
+    private static bool IsDigest(string? value) => value is { Length: 64 } &&
+        value.All(char.IsAsciiHexDigit);
 }
 
 /// <summary>
@@ -172,7 +208,7 @@ public static class SourceHwirJump
         SourceWorkspaceSelection? selection, long revision, bool stale)
     {
         if (stale) return "Stale publication: revalidate before navigation.";
-        if (selection is null || !selection.IsCurrent(session.Project.ProjectId, revision))
+        if (selection is null || !selection.IsCurrent(session, revision))
             return "Select a source identity from this accepted revision.";
         if (!selection.Entry.IsMember)
             return "Choose an exact member; type labels are not HWIR identities.";
