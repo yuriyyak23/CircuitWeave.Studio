@@ -117,10 +117,19 @@ public static class ComparisonProjection
                 Sha(a.ActualSha256) ? a.ActualSha256.ToLowerInvariant() : "NotAvailable",
                 a.ActualSize, Exact(a))).ToArray();
         token.ThrowIfCancellationRequested();
+        StudioArtifactInspection[] graphRefs = capture is null ? [] :
+            s.Artifacts.Where(a => a.Artifact.Id == capture.ArtifactId)
+                .Take(2).ToArray();
+        bool exactGraph = capture is not null && graphRefs.Length == 1 &&
+            Exact(graphRefs[0]) &&
+            string.Equals(graphRefs[0].ActualSha256, capture.Sha256,
+                StringComparison.OrdinalIgnoreCase) &&
+            graphRefs[0].ActualSize == capture.Size;
         return new(s.Project.ProjectId, side.AcceptedRevision,
-            capture?.ArtifactId ?? "NotAvailable",
-            capture?.Sha256 ?? "NotAvailable",
-            capture is null ? reason : "Inspected · structural only · NOT VERIFIED",
+            exactGraph ? capture!.ArtifactId : "NotAvailable",
+            exactGraph ? capture!.Sha256 : "NotAvailable",
+            !exactGraph ? "Unqualified graph identity: " + reason :
+                "Exact declared SHA+size · structural only · NOT VERIFIED",
             s.Graph.Nodes.Count, s.Graph.Edges.Count, s.Artifacts.Count,
             s.Artifacts.Count(a => !Exact(a)), rows);
     }
