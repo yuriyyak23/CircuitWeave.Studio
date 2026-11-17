@@ -53,9 +53,12 @@ internal static class ComparisonSmoke
             gate.Cancel();
             ComparisonPair afterCanceledAdmission = gate.IsCurrent(ticket.Epoch, ticket.Token)
                 ? pinned.AcceptSecondary(b, 1) : pinned;
+            ComparisonPair afterCanceledReload = gate.IsCurrent(ticket.Epoch, ticket.Token)
+                ? accepted.AcceptSecondary(a, 2) : accepted;
             Check(ReferenceEquals(afterCanceledAdmission.Primary?.Session, a) &&
                   afterCanceledAdmission.Secondary is null &&
-                  ReferenceEquals(accepted.Primary?.Session, a),
+                  ReferenceEquals(afterCanceledReload.Primary?.Session, a) &&
+                  ReferenceEquals(afterCanceledReload.Secondary?.Session, b),
                 "cancelled comparison leaves primary pin and previously accepted pair intact");
         }
 
