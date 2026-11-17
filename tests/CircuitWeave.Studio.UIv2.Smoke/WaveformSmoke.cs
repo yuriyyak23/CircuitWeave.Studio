@@ -339,6 +339,11 @@ internal static class WaveformSmoke
             }
             catch (OperationCanceledException) { stopped = true; }
             check(stopped, "S06 cancelled grouped query never commits");
+            bool badIdentityRefused = false;
+            try { _ = await PinnedVcdSummary.ReadCursorAsync(pinned, "TOP.A", 20); }
+            catch (InvalidDataException) { badIdentityRefused = true; }
+            check(badIdentityRefused, "S06 cursor never resolves signal by case or approximate name");
+
             bool wrongDigest = false;
             try
             {
@@ -360,11 +365,6 @@ internal static class WaveformSmoke
             try { _ = await PinnedVcdSummary.ReadCursorAsync(pinned, "top.a", 20); }
             catch (InvalidDataException) { staleCursorRefused = true; }
             check(staleCursorRefused, "S06 exact cursor also refuses stale SHA after mutation");
-            bool badIdentityRefused = false;
-            try { _ = await PinnedVcdSummary.ReadCursorAsync(pinned, "TOP.A", 20); }
-            catch (InvalidDataException) { badIdentityRefused = true; }
-            check(badIdentityRefused, "S06 cursor never resolves signal by case or approximate name");
-
             string hugePath = Path.GetFullPath(Path.Combine(directory, "max-tick.vcd"));
             await File.WriteAllTextAsync(hugePath,
                 header + "#18446744073709551615\n1!\n", Encoding.ASCII);
