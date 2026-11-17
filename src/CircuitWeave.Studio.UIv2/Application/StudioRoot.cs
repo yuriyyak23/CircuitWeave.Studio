@@ -165,11 +165,16 @@ internal sealed class StudioRoot : Component
             UiLayoutProfile? profile = UiLayoutStore.Load();
             DocumentWorkspace restored = UiLayoutStore.Restore(docs, workspace, profile);
             setDocs(restored);
-            setLayout(profile is not null && profile.ProjectId == docs.ProjectId
-                ? profile.Layout.Normalize() : new UiLayoutState());
-            setMessage(profile is null || profile.ProjectId != docs.ProjectId
-                ? "Invalid/missing layout: safe defaults restored."
-                : "UI-only layout requested; each artifact revalidated against accepted bytes.");
+            bool admitted = profile is not null && profile.ProjectId == docs.ProjectId &&
+                restored.Artifacts.Tabs.Count == profile.Artifacts.Count &&
+                (profile.ActiveId is null ||
+                 restored.ActiveArtifact?.ArtifactId == profile.ActiveId) &&
+                (profile.SecondaryId is null ||
+                 restored.Artifacts.Secondary?.ArtifactId == profile.SecondaryId);
+            setLayout(admitted ? profile!.Layout.Normalize() : new UiLayoutState());
+            setMessage(admitted
+                ? "UI-only layout restored after exact current-session revalidation."
+                : "Invalid/missing layout or artifact identity: safe defaults restored.");
         }
         void ResetUiLayout()
         {
