@@ -87,7 +87,7 @@ references; complex FST/GHW delegated to external tools.
 `7bcc4c2c6a28d7d10971577e55ea5398980f77c9`. Влитые
 инкременты: [S06-B indexed viewport, PR #18](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/18),
 [S06-B cursor/search, PR #24](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/24).
-Следующий S06-B/S06-E инкремент — **Draft PR**, см.
+Следующий S06-B/S06-E инкремент — [**Draft PR #27**](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/27), см.
 [Stage IV implementation & evidence](../implementation/S06_STAGE_IV_EDGE_NAVIGATION.md).
 Исходная стратегия остаётся нормативной целью; запись Draft не равна мерджу
 или выполненному native acceptance.
