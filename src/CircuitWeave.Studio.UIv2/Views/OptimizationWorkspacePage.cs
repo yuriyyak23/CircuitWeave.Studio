@@ -167,7 +167,11 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         void Jump(int line)
         {
             if (current is null || !current.HasText ||
-                line < 1 || line > current.Lines.Count) return;
+                line < 1 || line > current.Lines.Count)
+            {
+                setState(stored with { Notice = "Line outside the captured MLIR preview; nothing selected." });
+                return;
+            }
             setState(stored with
             {
                 LeftPage = (line - 1) / OptimizationPreviewProjector.PageLines,
@@ -416,7 +420,9 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                         " SHA " + key.Sha256)
                                     .WithKey("tab:" + index),
                                 Button("×", () => setState(stored with {
-                                    Tabs = stored.Tabs.Close(key, documents), Mode = "Text"
+                                    Tabs = stored.Tabs.Close(key, documents),
+                                    Mode = "Text", LeftPage = 0, RightPage = 0,
+                                    MarkerPage = 0, SelectedRow = 0, DifferencesOnly = false
                                 })).AutomationName("Close MLIR document tab " +
                                     key.ArtifactId).WithKey("close:" + index)
                             ).WithKey(key.ProjectId + ":" + key.AcceptedRevision + ":" +
@@ -429,16 +435,19 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                     HStack(5,
                         TextBox(stored.Query, value => setState(stored with {
                             Query = value.Length > OptimizationPreviewProjector.MaxSearchLength
-                                ? value[..OptimizationPreviewProjector.MaxSearchLength] : value
+                                ? value[..OptimizationPreviewProjector.MaxSearchLength] : value,
+                            HitPage = 0
                         }), placeholderText: "Search decoded MLIR").Width(200)
                             .AutomationName("Find text in accepted MLIR"),
                         Button(stored.AllCaptures ? "All captures" : "Current capture",
-                            () => setState(stored with { AllCaptures = !stored.AllCaptures }))
+                            () => setState(stored with {
+                                AllCaptures = !stored.AllCaptures, HitPage = 0
+                            }))
                             .AutomationName("Toggle search all accepted MLIR captures"),
                         Button(stored.Mode == "Compare" ? "Text" : "Compare",
                             () => setState(stored with {
                                 Mode = stored.Mode == "Compare" ? "Text" : "Compare",
-                                SelectedRow = 0
+                                SelectedRow = 0, DifferencesOnly = false
                             })).AutomationName("Toggle independent MLIR text comparison"),
                         TextBox(stored.GoTo, value => setState(stored with {
                             GoTo = value.Length > 8 ? value[..8] : value
