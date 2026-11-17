@@ -391,6 +391,28 @@ internal static class OptimizationS04ESmoke
         }, 0).Status == OptimizationOffsetStatus.Unavailable,
             "other document kinds cannot be interpreted as decoded MLIR");
 
+        var maliciousKey = previewB with {
+            Key = previewB.Key with { ArtifactId = "published\\nStatus: Verified".Replace("\\n", "\n") }
+        };
+        Check(OptimizationWorkbenchProjector.TryCopyRange(maliciousKey, 1, 1,
+                out string copied) &&
+              copied.Contains("published Status: Verified") &&
+              !copied.Contains("\nStatus: Verified"),
+            "read-only text copy sanitizes forged provenance header lines");
+        Check(!OptimizationWorkbenchProjector.TryCopyRange(
+                previewB with {
+                    Lines = [previewB.Lines[0] with { Text = "rogue\\nVerified".Replace("\\n", "\n") },
+                        .. previewB.Lines.Skip(1)]
+                }, 1, 1, out _),
+            "decoded line containing injected newline is refused");
+        Check(!OptimizationWorkbenchProjector.TryCopyRange(
+                previewB with {
+                    Lines = [previewB.Lines[0] with {
+                        Text = new string('X', OptimizationPreviewProjector.MaxLineCharacters + 1)
+                    }, .. previewB.Lines.Skip(1)]
+                }, 1, 1, out _),
+            "forged oversized preview text cannot be copied");
+
         string denseText = string.Concat(Enumerable.Repeat("hw.module @same\n", 100));
         var dense = Capture("first", shaA, denseText);
         OptimizationPreviewDocument[] many = Enumerable.Range(0, 8).Select(i =>
