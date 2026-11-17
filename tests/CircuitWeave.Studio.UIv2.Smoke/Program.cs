@@ -6,6 +6,7 @@ using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.State;
 using CircuitWeave.Studio.UIv2.Integrations;
+using CircuitWeave.Studio.UIv2.Optimization;
 
 int checks = 0;
 void Check(bool ok, string name)
@@ -177,5 +178,79 @@ Check(SourceHwirJump.BlockReason(testSession,
 Check(SourceHwirJump.BlockReason(testSession with { SourceMap = null },
     sourceSelection, 8, false).Contains("No accepted"),
     "absent source map blocks jump");
+
+/* S04 test-only synthetic fixtures. Never represent a producer run or hardware proof. */
+const string MlirPath = "/test-only/accepted/input.mlir";
+string goodDigest = new string('a', 64);
+string badDigest = new string('b', 64);
+string mlirText = "module {\\n  hw.module @Leaf() {\\n    hw.output\\n  }\\n}\\n"
+    .Replace("\\n", "\n");
+var inspectedMlir = new OptimizationArtifactCapture(
+    "mlir-a", MlirPath, goodDigest, 77, true, goodDigest, 77);
+var capturedMlir = new OptimizationPreviewCapture(
+    "mlir-a", MlirPath, goodDigest, 77, true, mlirText, null);
+OptimizationPreviewDocument ProjectOne(
+    OptimizationArtifactCapture artifact, params OptimizationPreviewCapture[] previews) =>
+    OptimizationPreviewProjector.Capture("project-a", 11, [artifact], previews).Single();
+
+var renderedMlir = ProjectOne(inspectedMlir, capturedMlir);
+Check(renderedMlir.HasText, "S04 admitted MLIR preview visible");
+Check(renderedMlir.Markers.Count == 2, "S04 lexical module grouping");
+Check(renderedMlir.Lines.Count >= 3, "S04 bounded decoded rows");
+Check(OptimizationPreviewProjector.Search(renderedMlir, "hw.module").Count == 1,
+    "S04 search captured text");
+Check(OptimizationPreviewProjector.Page(renderedMlir, 999).Count > 0,
+    "S04 bounded page clamping");
+Check(renderedMlir.Detail.Contains("no admitted pass journal", StringComparison.Ordinal),
+    "S04 no fake pass timeline from MLIR blob");
+Check(!renderedMlir.Detail.Contains("Completed", StringComparison.Ordinal),
+    "S04 no invented pass completion");
+Check(renderedMlir.Key.IsCurrent("project-a", 11, "mlir-a", goodDigest),
+    "S04 exact artifact view identity");
+Check(!renderedMlir.Key.IsCurrent("project-a", 12, "mlir-a", goodDigest),
+    "S04 stale accepted revision rejected");
+Check(!renderedMlir.Key.IsCurrent("project-b", 11, "mlir-a", goodDigest),
+    "S04 cross-project selection rejected");
+Check(!renderedMlir.Key.IsCurrent("project-a", 11, "mlir-a", badDigest),
+    "S04 wrong SHA rejected");
+Check(!renderedMlir.Key.IsCurrent("project-a", 11, "mlir-a", goodDigest, "pass-diff"),
+    "S04 view kind is part of key");
+
+Check(!ProjectOne(inspectedMlir).HasText, "S04 no preview is not a pass history");
+Check(!ProjectOne(inspectedMlir, capturedMlir with { Sha256 = badDigest }).HasText,
+    "S04 MLIR preview mismatch rejected");
+Check(!ProjectOne(inspectedMlir, capturedMlir with { Size = 78 }).HasText,
+    "S04 changed MLIR byte length rejected");
+Check(!ProjectOne(inspectedMlir, capturedMlir with { AbsolutePath = "/test-only/other" }).HasText,
+    "S04 foreign preview path rejected");
+Check(!ProjectOne(inspectedMlir, capturedMlir, capturedMlir).HasText,
+    "S04 ambiguous duplicate previews rejected");
+Check(!ProjectOne(inspectedMlir with { DeclaredSha256 = badDigest }, capturedMlir).HasText,
+    "S04 declared/observed digest mismatch rejected");
+Check(!ProjectOne(inspectedMlir with { DeclaredSize = 78 }, capturedMlir).HasText,
+    "S04 declared/observed size mismatch rejected");
+Check(!ProjectOne(inspectedMlir with { ActualSha256 = "no sha" }, capturedMlir).HasText,
+    "S04 invalid inspected digest rejected");
+Check(!ProjectOne(inspectedMlir, capturedMlir with { Text = null, UnavailableReason = "Too large" }).HasText,
+    "S04 loader-unavailable text remains unsupported");
+var duplicateArtifacts = OptimizationPreviewProjector.Capture(
+    "project-a", 11, [inspectedMlir, inspectedMlir], [capturedMlir]);
+Check(duplicateArtifacts.Count == 2 && duplicateArtifacts.All(d => !d.HasText),
+    "S04 ambiguous artifact identities cannot be used");
+
+var longMlir = ProjectOne(inspectedMlir,
+    capturedMlir with { Text = new string('q', 60_000) });
+Check(longMlir.Truncated, "S04 large MLIR bounded and labeled");
+Check(longMlir.Lines[0].Text.Length <= OptimizationPreviewProjector.MaxLineCharacters,
+    "S04 per-line projection bounded");
+var denseMlir = ProjectOne(inspectedMlir,
+    capturedMlir with { Text = string.Concat(Enumerable.Repeat("hw.module @x\\n", 1200))
+        .Replace("\\n", "\n") });
+Check(denseMlir.Markers.Count <= OptimizationPreviewProjector.MaxMarkers,
+    "S04 lexical module markers capped");
+Check(OptimizationPreviewProjector.Search(denseMlir, "hw.module").Count <=
+    OptimizationPreviewProjector.MaxHits, "S04 search results capped");
+Check(OptimizationPreviewProjector.Search(denseMlir, new string('a', 129)).Count == 0,
+    "S04 overlong search fails closed");
 
 Console.WriteLine("UIv2 pure contract smoke: " + checks + " checks passed (no Windows GUI tested).");
