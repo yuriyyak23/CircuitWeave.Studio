@@ -49,6 +49,8 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         Element reports = VStack(8,
             TextBlock("Manifest physical-format candidates · NOT admitted reports")
                 .Bold().FontSize(16),
+            TextBlock("Accepted project ID: " + UiSafetyPolicy.Preview(data.ProjectId, 120))
+                .FontSize(11).Opacity(0.7),
             TextBlock("NoAdapter: target, mode, corner, SDC, library, tool-run identity and units are not independently bound. No metric admission or signoff."),
             TextBlock("Observed " + data.TotalReportCandidates +
                 " candidate(s)" + (data.InventoryIncomplete
