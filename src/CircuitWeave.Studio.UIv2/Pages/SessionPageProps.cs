@@ -16,5 +16,6 @@ internal sealed record SourcePageProps(StudioWorkspaceSession? Session, bool Sta
 internal sealed record BindingsPageProps(StudioWorkspaceSession? Session,
     BindingMatrixSnapshot? Matrix, bool Stale, long Revision,
     BindingRowSelection? Selected, Action<BindingRowSelection> Select,
-    Action<WorkbenchView> Navigate);
+    Action<WorkbenchView> Navigate,
+    Action<string, string?> SelectArtifacts, bool ArtifactChoiceBusy);
 internal sealed record RtlPageProps(StudioWorkspaceSession? Session, bool Stale, long Revision);
