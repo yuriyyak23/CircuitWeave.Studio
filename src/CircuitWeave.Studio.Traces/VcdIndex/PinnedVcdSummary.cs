@@ -83,6 +83,28 @@ public static class PinnedVcdSummary
     }
 
     /// <summary>
+    /// Exact observed neighbor query; a complete null means confirmed boundary,
+    /// an incomplete null means the 32 MiB scan was insufficient. A full-file
+    /// SHA check surrounds the read; neither answer is verification evidence.
+    /// </summary>
+    public static async Task<VcdIndexedAdjacent> ReadAdjacentAsync(PinnedVcdIndex pinned,
+        string exactSignalId, ulong tick, bool forward, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(pinned);
+        if (string.IsNullOrWhiteSpace(exactSignalId) || tick > pinned.Index.LastTimestamp)
+            throw new InvalidDataException("An exact signal and in-range edge tick are required.");
+        token.ThrowIfCancellationRequested();
+        await RequireCurrentAsync(pinned.Path, pinned.Sha256, token).ConfigureAwait(false);
+        StudioLoadResult<VcdIndexedAdjacent> candidate = await new VcdIndexedReader()
+            .ReadAdjacentAsync(pinned.Index, exactSignalId, tick, forward, token)
+            .ConfigureAwait(false);
+        if (candidate.Value is null)
+            throw new InvalidDataException(candidate.Error ?? "Cannot inspect indexed VCD neighbor.");
+        await RequireCurrentAsync(pinned.Path, pinned.Sha256, token).ConfigureAwait(false);
+        return candidate.Value;
+    }
+
+    /// <summary>
     /// Atomically acquire 1-16 exact rows for one shared viewport, with known/unknown
     /// predecessor semantics. Two worker reads at most; a single full SHA before
     /// and after the batch, never one full hash for each row or in UI Render.
