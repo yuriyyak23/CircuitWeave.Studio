@@ -59,6 +59,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         (RtlIndexedSearchCapture? searched, Action<RtlIndexedSearchCapture?>? setSearched) =
             UseState<RtlIndexedSearchCapture?>(null);
         (bool searchBusy, Action<bool>? setSearchBusy) = UseState(false);
+        (string indexStatus, Action<string>? setIndexStatus) = UseState("NotRun");
+        ElementRef<TextBox> lineRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         StudioWorkspaceSession? session = Props.Session;
         long revision = Props.Revision;
@@ -99,6 +101,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             setIndexed(null);
             setSearched(null);
             setSearchBusy(false);
+            setIndexStatus(session is null ? "NoProject" : Props.Stale ? "Stale" :
+                selected?.CanDisplay != true ? "Blocked" : "Indexing");
             if (session is null || selected?.CanDisplay != true || Props.Stale)
                 return () =>
                 {
@@ -119,13 +123,20 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                         ReferenceEquals(_textIndexRequest, request) &&
                         ReferenceEquals(Props.Session, session) &&
                         Props.Revision == revision && !Props.Stale)
+                    {
                         setIndexed(new RtlIndexedTextCapture(
                             session, revision, document.Identity, projection));
+                        setIndexStatus("Indexed");
+                    }
                 }
                 catch (OperationCanceledException) when (request.IsCancellationRequested) { }
                 catch (InvalidDataException)
                 {
                     // The original 65k prefix remains a safe, explicitly partial fallback.
+                    if (!request.IsCancellationRequested &&
+                        ReferenceEquals(_textIndexRequest, request) &&
+                        ReferenceEquals(Props.Session, session) && Props.Revision == revision)
+                        setIndexStatus("Blocked");
                 }
                 finally
                 {
@@ -234,6 +245,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             _textSearchRequest = request;
             setSearched(null);
             setSearchBusy(true);
+            setState(state with { SearchIndex = -1 });
             RtlIndexedTextCapture capture = full;
             string query = state.Query;
             try
@@ -618,6 +630,17 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 searchRef.Current?.Focus(FocusState.Programmatic);
                 e.Handled = true;
             }
+            else if (ctrl && e.Key == VirtualKey.G)
+            {
+                lineRef.Current?.Focus(FocusState.Programmatic);
+                e.Handled = true;
+            }
+            else if (ctrl && e.Key == VirtualKey.Enter &&
+                full is not null && !searchBusy)
+            {
+                _ = SearchAllAsync();
+                e.Handled = true;
+            }
             else if (e.Key == VirtualKey.F3)
             {
                 Find(shift);
@@ -762,7 +785,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                     TextBox(state.GoTo, value => setState(state with
                                     {
                                         GoTo = value.Length > 8 ? value[..8] : value
-                                    }), placeholderText: "Line").Width(55),
+                                    }), placeholderText: "Line").Ref(lineRef).Width(55)
+                                        .AutomationName("Go to accepted RTL preview line; Ctrl+G target"),
                                     Button("Go", () =>
                                     {
                                         if (code is not null &&
@@ -799,7 +823,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                             RtlTextProjection.LinesPerPage, lineCount) +
                                         " / " + lineCount +
                                         (textPartial ? " · PARTIAL" : "") +
-                                        (full is null ? " · prefix (indexing)" : " · indexed preview")),
+                                        (full is null ? " · prefix (" + indexStatus + ")"
+                                            : " · indexed preview")),
                                     TextBlock(fullSearch is not null
                                         ? "Full search " + hits.Count +
                                             (fullSearch.Result.HitLimitReached ? "+ (limit 80)" : "") +
