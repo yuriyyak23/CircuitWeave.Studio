@@ -1,6 +1,10 @@
 # Графы, идентификаторы, иерархия
 
-**Статус:** архитектурный контракт v0.1 для Studio; не утверждает готовность FPGA/RTL.\n\n**Связь:** [Whitebook index](README.md) · [Roadmap](../roadmap/README.md) · [ADRs](../adr/README.md)\n\n## Назначение и семантика
+**Статус:** архитектурный контракт v0.1 для Studio; не утверждает готовность FPGA/RTL.
+
+**Связь:** [Whitebook index](README.md) · [Roadmap](../roadmap/README.md) · [ADRs](../adr/README.md)
+
+## Назначение и семантика
 
 Формат `cwstudio.graph/v1` содержит SnapshotId, TopModuleId, Nodes, Edges, SourceLocation, Provenance и Trust. NodeId должен быть глобально уникален внутри snapshot, edge endpoints разрешимы, список имен и разрядностей представляется текстом без догадок. Иерархия модулей не тождественна логическому netlist; Studio хранит Kind: Module, Instance, Port, Operation, Register, Memory, Channel, IpBlock.
 

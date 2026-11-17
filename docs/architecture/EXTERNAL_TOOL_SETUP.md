@@ -15,7 +15,7 @@ From the Studio checkout on Windows:
 # Verify receipts and discovered files; -Probe explicitly runs tool probes.
 .\CircuitWeave_External_Tools_Install\scripts\Verify-Windows.ps1
 
-# Hash discovered native executables plus the GTKWave direct runtime DLL set.
+# Generate executable pins and supported provider runtime inventories.
 .\eng\external-tools\New-ExternalToolProfile.ps1
 
 # Exercise PE and report fixtures without launching EDA tools.
@@ -28,11 +28,6 @@ there explicitly (the script hashes executable bytes but does not launch them):
 ```powershell
 .\eng\external-tools\New-ExternalToolProfile.ps1 -OutputPath "$env:LOCALAPPDATA\CircuitWeaveStudio\external-tools.local.json"
 ```
-
-If the machine's PowerShell execution policy blocks repository scripts, invoke
-the same explicit command with `powershell -NoProfile -ExecutionPolicy Bypass
--File <script>`; this is a per-process policy choice, not a system-policy
-change.
 
 `config/external-tools.local.json` is intentionally ignored by Git because it
 contains machine-local absolute paths.  Its committed shape is documented in
@@ -196,13 +191,6 @@ Install tools into the selected ExTool destination, inspect the generated
 profile before enabling a supported action. Downloads alone do not become
 provider registrations or approvals.
 
-The current checked-in downloader report lists OSS CAD Suite 2026-11-12,
-CIRCT firtool-1.163.0, and slang-server v0.3.1 as upstream-checksummed
-archives, with Verible download error `WinError 10054`. The main ExTool
-installation report still declares OSS CAD Suite 2026-11-10. The newer bundle
-is not installed or registered in Studio; inspect and install it explicitly if
-that version is desired, then regenerate and inspect the user-local pins.
+The optional `graphvizRuntime` section binds `dot.exe`, direct DLLs in its `bin`, and every bounded file under the explicitly pinned `pluginDirectory` (the trusted `GVBINDIR`). Startup and `--validate-profile` compare the current inventory and aggregate identity; the shared host does not register Graphviz without this map, and supplies `GVBINDIR` from this trusted profile only. `New-ExternalToolProfile.ps1` emits this section only when the installation report declares Graphviz; it never infers a tool from downloader metadata or source files. This bounded identity is not complete Windows loader closure, publisher authentication, or process isolation; source execution safety and host UI consent remain separate requirements.
 
-The optional `graphvizRuntime` section binds `dot.exe`, direct DLLs in its `bin`, and every bounded file under the explicitly pinned `pluginDirectory` (the trusted `GVBINDIR`). Startup and `--validate-profile` compare the current inventory and aggregate identity; the shared host does not register Graphviz without this map, and supplies `GVBINDIR` from this trusted profile only. `New-ExternalToolProfile.ps1` emits this section only when the installation report declares Graphviz; it never infers a tool from downloader metadata or source files. Current primary and `final` reports have no Graphviz declaration, so the Graphviz-positive generator branch and real runtime remain unverified. This bounded identity is not complete Windows loader closure, publisher authentication, or process isolation; source execution safety and host UI consent remain separate requirements.
-
-Graphviz's compiled limits are 30 seconds, 1 MiB per output stream, 4 MiB input and 4 MiB artifact. The host rechecks the selected inventory before and after each fixed version/render action; this narrows stale-runtime windows but does not remove the process-start TOCTOU or establish an execution boundary.
+The Graphviz host allows 30 seconds per action. Version output is capped at 16 KiB per stream. Render accepts up to 16 MiB of DOT and caps output at 1 MiB per stream. The host rechecks the selected inventory before and after each fixed version/render action; this narrows stale-runtime windows but does not remove the process-start TOCTOU or establish an execution boundary.

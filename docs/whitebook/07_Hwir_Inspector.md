@@ -1,6 +1,10 @@
 # Импорт HWIR и диагностик
 
-**Статус:** архитектурный контракт v0.1 для Studio; не утверждает готовность FPGA/RTL.\n\n**Связь:** [Whitebook index](README.md) · [Roadmap](../roadmap/README.md) · [ADRs](../adr/README.md)\n\n## Назначение и семантика
+**Статус:** архитектурный контракт v0.1 для Studio; не утверждает готовность FPGA/RTL.
+
+**Связь:** [Whitebook index](README.md) · [Roadmap](../roadmap/README.md) · [ADRs](../adr/README.md)
+
+## Назначение и семантика
 
 HwirGraphImport принимает только envelope `hwir/v0.1` с modules, id, ports, nodes и instances. Он отображает структурную проекцию: modules, портовые узлы, операции и hierarchy references, и всегда выставляет StructuralOnly. Он не знает все semantics signedness/X/reset и не заменяет FailClosedHardwareIrValidator. Порт/operation name из JSON нельзя интерпретировать как принятый RTL.
 
@@ -10,4 +14,4 @@ HwirGraphImport принимает только envelope `hwir/v0.1` с modules,
 
 ## Граница ответственности / Gate
 
-Первый интеграционный gate: импорт реального кандидата AddWord из CircuitWeave и просмотр origin, когда frontend станет работоспособным.
+Проверка совместимости с реальными публикациями CircuitWeave описана в [EXT08](../implementation/EXT08_ProducerBundleProbe.md).

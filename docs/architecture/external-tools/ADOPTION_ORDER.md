@@ -1,3 +1,3 @@
-# Порядок интеграции
+# External tools adoption order
 
-Актуальный порядок и критерии — в [roadmap](../../roadmap/External_Tools_Adoption_2026-11-10.md) и [плане рефакторинга](../../roadmap/External_Tools_Refactor_Plan.md). Исторические идентификаторы STX заменены на ST-EXT-00–08.
+Use the [adoption roadmap](../../roadmap/External_Tools_Adoption_2026-11-10.md) for the scope and gates, and the [integration queue](../../roadmap/External_Tools_Integration_Queue.md) for priorities and open work.

@@ -1,6 +1,10 @@
 # Source-to-HWIR-to-RTL навигация
 
-**Статус:** архитектурный контракт v0.1 для Studio; не утверждает готовность FPGA/RTL.\n\n**Связь:** [Whitebook index](README.md) · [Roadmap](../roadmap/README.md) · [ADRs](../adr/README.md)\n\n## Назначение и семантика
+**Статус:** архитектурный контракт v0.1 для Studio; не утверждает готовность FPGA/RTL.
+
+**Связь:** [Whitebook index](README.md) · [Roadmap](../roadmap/README.md) · [ADRs](../adr/README.md)
+
+## Назначение и семантика
 
 Каждый отображаемый сигнал должен иметь цепочку происхождения: C# source location → Roslyn symbol identity → HWIR node ID → MLIR operation → RTL module/net/signal → verification signal. Ссылки обязаны использовать source commit, source digest, bindings.lock, HWIR digest, toolchain digest. Studio может отображать частичную цепочку как partial provenance, но не придумывать недостающие соответствия.
 

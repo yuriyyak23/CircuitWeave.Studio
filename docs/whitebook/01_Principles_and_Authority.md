@@ -1,6 +1,10 @@
 # Семантические владельцы и архитектурные принципы
 
-**Статус:** архитектурный контракт v0.1 для Studio; не утверждает готовность FPGA/RTL.\n\n**Связь:** [Whitebook index](README.md) · [Roadmap](../roadmap/README.md) · [ADRs](../adr/README.md)\n\n## Назначение и семантика
+**Статус:** архитектурный контракт v0.1 для Studio; не утверждает готовность FPGA/RTL.
+
+**Связь:** [Whitebook index](README.md) · [Roadmap](../roadmap/README.md) · [ADRs](../adr/README.md)
+
+## Назначение и семантика
 
 Golden ISE задаёт эталонную функцию и архитектурно наблюдаемые эффекты. CircuitWeave компилирует и проверяет аппаратные представления. CircuitWeave Studio получает готовые *неизменяемые* артефакты: HwComponent description, HWIR, SystemVerilog, source maps, waveform и отчёты верификации. Studio не исполняет произвольный исходный C# и не инициирует Golden CPU step при React Render.
 

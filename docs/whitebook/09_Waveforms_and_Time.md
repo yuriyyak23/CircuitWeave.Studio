@@ -1,6 +1,10 @@
 # VCD/FST и временное поведение
 
-**Статус:** архитектурный контракт v0.1 для Studio; не утверждает готовность FPGA/RTL.\n\n**Связь:** [Whitebook index](README.md) · [Roadmap](../roadmap/README.md) · [ADRs](../adr/README.md)\n\n## Назначение и семантика
+**Статус:** архитектурный контракт v0.1 для Studio; не утверждает готовность FPGA/RTL.
+
+**Связь:** [Whitebook index](README.md) · [Roadmap](../roadmap/README.md) · [ADRs](../adr/README.md)
+
+## Назначение и семантика
 
 Для небольших схем WaveDrom показывает документированные handshake timing diagrams. Реальные симуляционные трассы исходят из независимых Verilator/cocotb/других RTL tools и сериализуются в VCD/FST. Surfer/GTKWave используются как внешние viewers либо протоколируются в UI. VcdCatalogReader сейчас разбирает только signal declarations из VCD header с ограничением размеров.
 

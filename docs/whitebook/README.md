@@ -1,6 +1,6 @@
 # CircuitWeave Studio — Whitebook v0.1
 
-Цель: независимо от компилятора показать C# hardware structure, typed HWIR, RTL-schematics, waveform/retire traces и evidence в WinUI 3 / Microsoft.UI.Reactor на .NET 11. Статус — architecture-first skeleton.
+Цель: независимо от компилятора показать C# hardware structure, typed HWIR, RTL-schematics, waveform/retire traces и evidence в WinUI 3 / Microsoft.UI.Reactor на .NET 11. Whitebook фиксирует принципы и границы архитектуры. Текущее состояние работ описано в [roadmap](../roadmap/README.md).
 
 ## Принцип принадлежности семантики
 

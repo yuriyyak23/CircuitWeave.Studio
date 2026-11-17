@@ -8,7 +8,7 @@
 
 ## Встраивание и реализация
 
-Риски: preview API Reactor, неопределённые зависимости WinAppSDK при .NET11, отсутствие реального CircuitWeave RTL, несовпадение названий сигналов после synthesis, gate equivalence при оптимизациях, стоимость rendering. Митигации: adapter isolation, exact schema + evidence, separate Windows CI, fallback textual view, qualified tool profiles, performance budgets.
+Границы запуска инструментов, допуска артефактов и работы с чужими результатами описаны в [контракте публикации и запуска](../architecture/FILE_PUBLICATION_AND_LAUNCH.md) и [требованиях к изоляции](../architecture/external-tools/SECURITY_GATES.md). Для привязки сигналов после synthesis требуется подтверждённая карта. Для больших входов применяются [лимиты графов и артефактов](../implementation/EXT11_Performance.md).
 
 ## Ограничения и приёмка
 

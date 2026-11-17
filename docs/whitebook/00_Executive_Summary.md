@@ -1,6 +1,10 @@
 # Назначение и границы CircuitWeave Studio
 
-**Статус:** архитектурный контракт v0.1 для Studio; не утверждает готовность FPGA/RTL.\n\n**Связь:** [Whitebook index](README.md) · [Roadmap](../roadmap/README.md) · [ADRs](../adr/README.md)\n\n## Назначение и семантика
+**Статус:** архитектурный контракт v0.1 для Studio; не утверждает готовность FPGA/RTL.
+
+**Связь:** [Whitebook index](README.md) · [Roadmap](../roadmap/README.md) · [ADRs](../adr/README.md)
+
+## Назначение и семантика
 
 CircuitWeave Studio — настольная среда чтения, навигации и визуального анализа артефактов компилятора CircuitWeave для HybridCPU-v2. Целевая платформа .NET 11 / WinUI 3 / Microsoft.UI.Reactor. Studio не является вторым RTL-компилятором, самостоятельным Verilog-симулятором или формальным верификатором; её задача — представить результаты внешнего компиляционного процесса без изменения аппаратной семантики.
 
