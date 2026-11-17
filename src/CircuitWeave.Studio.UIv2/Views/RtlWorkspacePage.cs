@@ -137,7 +137,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             _ = BuildIndexAsync();
             return () =>
             {
-                request.Cancel();
+                if (ReferenceEquals(_textIndexRequest, request))
+                    _textIndexRequest?.Cancel();
                 _textSearchRequest?.Cancel();
             };
         }, session, revision, selected?.Identity, selected?.Text, Props.Stale);
@@ -187,11 +188,12 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
 
         void Jump(int line)
         {
-            if (code is null || line < 1 || line > code.Lines.Count) return;
+            if (code is null || line < 1 || line > lineCount) return;
             setState(state with
             {
                 Page = (line - 1) / RtlTextProjection.LinesPerPage,
-                SelectedLine = line, Mode = "Code", Notice = "Decoded line " + line
+                SelectedLine = line, SelectedColumn = 1,
+                Mode = "Code", Notice = "Decoded preview line " + line
             });
         }
 
@@ -199,7 +201,10 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         {
             if (hits.Count == 0)
             {
-                setState(state with { Notice = "No match in displayed bounded text." });
+                setState(state with { Notice = full is null
+                    ? "No match in bounded preview prefix."
+                    : fullSearch is null ? "Click Search all to scan admitted preview."
+                    : "No literal match in indexed admitted preview." });
                 return;
             }
             int next = backward
@@ -209,10 +214,48 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             setState(state with
             {
                 SearchIndex = next, SelectedLine = hit.Line,
+                SelectedColumn = hit.Column,
                 Page = (hit.Line - 1) / RtlTextProjection.LinesPerPage,
                 Mode = "Code", Notice = "Match " + (next + 1) + "/" + hits.Count +
                     " · line " + hit.Line + ":" + hit.Column
             });
+        }
+
+        async Task SearchAllAsync()
+        {
+            if (full is null || string.IsNullOrWhiteSpace(state.Query) ||
+                state.Query.Length > 128 || Props.Stale)
+            {
+                setState(state with { Notice = "Full text search requires a current indexed preview and a query." });
+                return;
+            }
+            _textSearchRequest?.Cancel();
+            var request = new CancellationTokenSource();
+            _textSearchRequest = request;
+            setSearched(null);
+            setSearchBusy(true);
+            RtlIndexedTextCapture capture = full;
+            string query = state.Query;
+            try
+            {
+                RtlIndexedSearchResult result = await Task.Run(
+                    () => capture.Index.Search(query, request.Token), request.Token);
+                if (!request.IsCancellationRequested &&
+                    ReferenceEquals(_textSearchRequest, request) &&
+                    capture.IsCurrent(Props.Session, Props.Revision,
+                        selected?.Identity, Props.Stale))
+                    setSearched(new RtlIndexedSearchCapture(capture, query, result));
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+            finally
+            {
+                if (ReferenceEquals(_textSearchRequest, request))
+                {
+                    _textSearchRequest = null;
+                    setSearchBusy(false);
+                }
+                request.Dispose();
+            }
         }
 
         void CopyVisible()
@@ -221,10 +264,10 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             try
             {
                 DataPackage clipboard = new DataPackage();
-                clipboard.SetText("// CANDIDATE / UNQUALIFIED · bounded displayed text only\n" +
-                    code.CopyDisplayedPage(page));
+                clipboard.SetText("// CANDIDATE / UNQUALIFIED · displayed line windows, not original bytes\n" +
+                    (window?.VisibleText ?? code.CopyDisplayedPage(page)));
                 Clipboard.SetContent(clipboard);
-                setState(state with { Notice = "Copied displayed page; not original bytes." });
+                setState(state with { Notice = "Copied displayed line windows; not original bytes." });
             }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or
                 InvalidOperationException or UnauthorizedAccessException)
@@ -353,11 +396,11 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             if (code is null)
                 return WorkspaceChrome.Empty("RTL preview blocked",
                     selected?.UnavailableReason ?? "No exact inspected UTF-8 preview.");
-            IReadOnlyList<RtlDisplayLine> lines = code.Page(page);
+            IReadOnlyList<RtlDisplayLine> lines = window?.Lines ?? code.Page(page);
             string gutter = string.Join("\n", lines.Select(x =>
                 x.Number == state.SelectedLine ? ">" + x.Number.ToString().PadLeft(4) :
                     " " + x.Number.ToString().PadLeft(4)));
-            string text = code.CopyDisplayedPage(page);
+            string text = window?.VisibleText ?? code.CopyDisplayedPage(page);
             // Both native controls have identical font/line layout and are scrolled
             // by ONE outer ScrollView; the main text remains selectable/caret-aware.
             return ScrollView(Grid(
