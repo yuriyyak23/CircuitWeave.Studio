@@ -108,6 +108,50 @@ Check(new SelectionIdentity("p", 2, "n").IsCurrent("p", 2, ["n"]), "exact node")
 Check(!new SelectionIdentity("p", 2, "n").IsCurrent("p", 3, ["n"]), "old selection");
 Check(!new ArtifactDocumentIdentity("p", 2, "a", new string('1',64))
     .IsCurrent("p", 2, "a", new string('2',64)), "wrong artifact digest");
+// UXV2-DOCS exact artifact tabs: three targeted state/identity negatives.
+// Synthetic test-only inspected records are NOT hardware evidence.
+var exactSha = new string('a', 64);
+var otherSha = new string('b', 64);
+var declaredRtl = new StudioArtifactReference(
+    "rtl-a", StudioArtifactKind.SystemVerilog, "rtl-a.sv", exactSha, 42);
+var declaredOther = new StudioArtifactReference(
+    "rtl-b", StudioArtifactKind.SystemVerilog, "rtl-b.sv", otherSha, 40);
+var inspectedRtl = new StudioArtifactInspection(
+    declaredRtl, "C:\\fixture\\rtl-a.sv", exactSha, true, 42);
+var inspectedOther = new StudioArtifactInspection(
+    declaredOther, "C:\\fixture\\rtl-b.sv", otherSha, true, 40);
+var artifactSession = new StudioWorkspaceSession(
+    "C:\\fixture\\studio.project.json",
+    new StudioProjectManifest(StudioContractVersions.Project, "p", "TEST-ONLY",
+        [declaredRtl, declaredOther]),
+    new StudioGraphSnapshot(StudioContractVersions.Graph, "p", "top", "TEST-ONLY", [], []),
+    [inspectedRtl, inspectedOther], null, null, null, null, []);
+var artifactDocs = DocumentWorkspace.Initial.NewSnapshot("p");
+var artifactA = ArtifactDocumentIdentity.Capture(artifactSession, artifactDocs.Revision, inspectedRtl)!;
+var artifactB = ArtifactDocumentIdentity.Capture(artifactSession, artifactDocs.Revision, inspectedOther)!;
+Check(artifactA is not null && artifactB is not null &&
+    !(artifactA with { Sha256 = otherSha }).IsAdmitted(artifactSession, artifactDocs.Revision) &&
+    !(artifactA with { Revision = artifactDocs.Revision - 1 }).IsAdmitted(
+        artifactSession, artifactDocs.Revision) &&
+    !artifactA.IsAdmitted(artifactSession with
+        { Artifacts = [inspectedRtl, inspectedRtl, inspectedOther] }, artifactDocs.Revision),
+    "UXV2-DOCS wrong SHA, stale revision and duplicate inspection fail closed");
+artifactDocs = artifactDocs.OpenArtifact(artifactSession, artifactA)
+    .OpenArtifact(artifactSession, artifactB)
+    .SelectArtifactLine(artifactB, 2, 5)
+    .ToggleArtifactSplit();
+var splitClosed = artifactDocs.CloseArtifact(artifactA);
+Check(artifactDocs.Artifacts.Secondary == artifactA &&
+    splitClosed.Artifacts.Secondary is null &&
+    splitClosed.ActiveArtifact == artifactB &&
+    splitClosed.Artifacts.LineFor(artifactB) == 2,
+    "UXV2-DOCS close secondary split falls back without leaking selection");
+var badLayout = UiLayoutStore.Parse("{\\\"Version\\\":1,\\\"Artifacts\\\":true}");
+var resetLayout = UiLayoutStore.Restore(artifactDocs, artifactSession, badLayout);
+Check(badLayout is null && resetLayout.Revision == artifactDocs.Revision &&
+    resetLayout.Artifacts.Tabs.Count == 0 && resetLayout.ActiveArtifact is null,
+    "UXV2-DOCS malformed persisted layout safely resets at current epoch");
+
 using var gate = new ProjectLoadGate();
 var t1 = gate.Begin();
 Check(gate.IsCurrent(t1.Epoch, t1.Token), "active load");
