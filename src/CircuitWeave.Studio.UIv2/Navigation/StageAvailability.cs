@@ -24,13 +24,15 @@ public static class StageAvailabilityProjector
             StageId.Simulation => Count(session, StudioArtifactKind.VcdWaveform,
                 StudioArtifactKind.FstWaveform, StudioArtifactKind.RetireTrace),
             StageId.Verification => Count(session, StudioArtifactKind.VerificationReport),
-            StageId.Physical => Count(session, StudioArtifactKind.YosysNetlist),
+            StageId.Physical => 0,
             _ => 0
         };
         return new(stage, found > 0 ? StageDataState.AvailableUnqualified :
             StageDataState.NoArtifact, found, found > 0
             ? "Published data available · NOT a verified execution result."
-            : "No matching admitted artifact in this snapshot.");
+            : stage == StageId.Physical
+                ? "Physical report admission is not connected in UIv2; no signoff can be inferred."
+                : "No matching admitted artifact in this snapshot.");
     }
 
     private static int Count(StudioWorkspaceSession s, params StudioArtifactKind[] kinds) =>
