@@ -166,7 +166,7 @@ public static class OptimizationWorkbenchProjector
         OptimizationTextLine[] lines = doc.Lines.Skip(first - 1).Take(last - first + 1).ToArray();
         if (lines.Length > 1 && lines.Any(l => l.Partial) ||
             lines.Any(l => l.Text.Length > OptimizationPreviewProjector.MaxLineCharacters ||
-                l.Text.IndexOfAny(['\\r', '\\n']) >= 0 ||
+                l.Text.IndexOfAny(['\r', '\n']) >= 0 ||
                 l.Offset < 0 || l.OriginalLength < l.Text.Length))
             return false;
         StringBuilder builder = new StringBuilder();
