@@ -192,6 +192,13 @@ internal static class RtlS05Smoke
         });
         Check(excessiveLines.LineCount == RtlIndexedTextProjection.MaxIndexedLines &&
               excessiveLines.Partial, "line count budget is bounded and marked partial");
+        var exactlyBudgetedLines = RtlIndexedTextProjection.Build(farDocument with {
+            Text = string.Concat(Enumerable.Repeat("x\n",
+                RtlIndexedTextProjection.MaxIndexedLines))
+        });
+        Check(exactlyBudgetedLines.LineCount == RtlIndexedTextProjection.MaxIndexedLines &&
+              exactlyBudgetedLines.Partial,
+              "terminal empty line omitted by max-line budget is explicitly PARTIAL");
         Check(RtlIndexedTextProjection.Build(farDocument with { Text = "a\r\n" })
               .LineCount == 2, "trailing CRLF retains terminal empty line");
         try
