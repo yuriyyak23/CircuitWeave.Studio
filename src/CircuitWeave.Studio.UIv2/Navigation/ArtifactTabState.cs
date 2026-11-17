@@ -67,7 +67,9 @@ public sealed record ArtifactTabState(
             Mru = Mru.Where(k => k != key).ToArray(),
             ClosedMru = [key, .. ClosedMru.Where(k => k != key).Take(MaxClosed - 1)],
             SelectedLines = lines,
-            Secondary = Secondary == key ? null : Secondary
+            Secondary = Secondary == key
+                ? remaining.Select(t => t.Key).FirstOrDefault(k => k != next)
+                : Secondary
         }).EnsureSplit();
     }
 
