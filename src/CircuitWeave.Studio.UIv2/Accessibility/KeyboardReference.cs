@@ -15,7 +15,9 @@ public static class KeyboardReference
             ["Ctrl+W"] = "Close active non-Overview document",
             ["Ctrl+P"] = "Quick Open known views",
             ["Ctrl+Shift+P"] = "UI-only Command Palette",
-            ["Esc"] = "Dismiss quick navigation when open"
+            ["Esc"] = "Dismiss quick navigation when open",
+            ["Alt+Left"] = "Back in open stage tab history",
+            ["Alt+Right"] = "Forward in open stage tab history"
         };
 
     public static IReadOnlyDictionary<string, string> Planned { get; } =
@@ -25,6 +27,8 @@ public static class KeyboardReference
             ["Ctrl+Tab"] = "Next document",
             ["Ctrl+Shift+Tab"] = "Previous document",
             ["Ctrl+W"] = "Close active document",
+            ["Alt+Left"] = "Back in open stage tab history",
+            ["Alt+Right"] = "Forward in open stage tab history",
             ["Ctrl+Shift+P"] = "Commands",
             ["Ctrl+F"] = "Find in active document",
             ["F12"] = "Go to exact published source location only"

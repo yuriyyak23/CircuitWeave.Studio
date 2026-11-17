@@ -15,7 +15,7 @@
 | Недавно открытые проекты | Не реализовано (нет revalidation-safe persistent history) | Хранилище/приватность, повторный digest check |
 | Встроенная демонстрация | Отсутствует; тестовые DTO не показываются как данные устройства | Настоящие отдельно маркированные байты и manifest |
 | Artifact-document tabs по (project/revision/artifactId/digest/viewKind), split и docking | Не реализовано на общем shell; stage-level viewers могут иметь свой selection | Отдельный identity/tab UX PR, native acceptance |
-| Глобальные Back/Forward, F12, Ctrl+F cross-workspace | Отложено; F12 недопустим без exact source map; Ctrl+F уже локален в S01/S05 | Отдельные scope и focus contracts, mapping proof |
+| Глобальные Back/Forward, F12, Ctrl+F cross-workspace | Back/Forward и Alt+Left/Right добавлены в исходники PR #28 с bounded navigation history; **native QA NotRun**. F12 остаётся заблокированным без exact source-map, Ctrl+F — локальный | Проверка Windows input/focus и mapping proof для F12 |
 
 Новый UXV2-DOCS предлагает `Ctrl+O`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+W`, `Ctrl+P`, `Ctrl+Shift+P`, `Esc` (только для открытой панели), MRU на 16 tab slots с reset при принятии новой публикации, UI-only searchable palette. KeyboardReference перечисляет **связанный в коде**, а не проверенный нативно набор. Shortcut не запускает EDA, не сканирует файловую систему и не повышает trust.
 
@@ -48,3 +48,12 @@
 - **Smoke:** UXV2-DOCS дополняет portable test harness 14 TEST-ONLY assertions, но до реально выполненного процесса статус **NotRun**.
 - **Native Windows & security:** новая итерация **NotRun**. Исторические GitHub Actions падали до исполнения шагов и сами по себе не являются компиляторской диагностикой.
 - **Evidence:** независимо подтверждённый verifier и физический signoff **Blocked** до версионированных producer contracts/authority.
+
+## UXV2-DOCS II: интеграция после параллельного shell MRU/Palette
+
+PR #28 переработан поверх текущего master без второго keyboard router.
+Сохранены существующие `CycleRecent`, Ctrl+P/Shift+P, palette UI и S02
+async choice gate; добавлены Back/Forward, Alt+Left/Right, stage key
+`(projectId, revision, view)`, guards текущего accepted snapshot и
+тестовые отрицательные сценарии. Это **изменения исходников**, а не
+подтверждённая Windows QA. Подробности: [phase ledger](../implementation/UXV2_DOCS_PHASE_II.md).

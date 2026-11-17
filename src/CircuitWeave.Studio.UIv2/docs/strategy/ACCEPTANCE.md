@@ -23,6 +23,17 @@ This is the acceptance **plan**, not a completion certificate. See [PHASE_PROGRE
 - [ ] Screenshot/benchmark on 1366×768 + 1440×900 and large-project fixture;
       preserve existing Studio regressions.
 
+## UXV2-DOCS Phase II — дополнительные критерии
+
+- [x] Исходники PR #28 разрешены без замены существующих MRU/Quick Open/Command Palette.
+- [x] Синтетические негативные проверки Back/Forward, закрытия вкладок,
+      project/revision и запрещённых клавиш добавлены в portable smoke.
+- [ ] Эти проверки выполнены на реальном .NET 11 Windows раннере.
+- [ ] UIA/Narrator, focus, DPI и zero-process instrumentation подтверждены.
+- [ ] Artifact ID/SHA/view-kind tabs и split/workspace focus приняты.
+
+[Журнал и ограничения](../implementation/UXV2_DOCS_PHASE_II.md).
+
 ## Stage-specific acceptance matrix
 
 | Stage | Positive scenario (requires genuine data) | Mandatory negative scenario | Release gate |

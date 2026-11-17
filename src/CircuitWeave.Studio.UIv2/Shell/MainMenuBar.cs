@@ -10,7 +10,8 @@ internal sealed record MainMenuProps(
     Action ToggleExplorer, Action ToggleInspector, Action ToggleOutput,
     Action CloseActive, bool HasProject, bool Loading,
     Action QuickOpen, Action CommandPalette,
-    Action NextRecent, Action PreviousRecent);
+    Action NextRecent, Action PreviousRecent, Action ReturnRecent,
+    Action Back, Action Forward);
 
 /// <summary>Actual WinUI/Reactor MenuBar; no menu ever replaces the document view.</summary>
 internal sealed class MainMenuBar : Component<MainMenuProps>
@@ -49,6 +50,9 @@ internal sealed class MainMenuBar : Component<MainMenuProps>
         Menu("Window",
             MenuItem("Next recent document · Ctrl+Tab", Props.NextRecent),
             MenuItem("Previous recent document · Ctrl+Shift+Tab", Props.PreviousRecent),
+            MenuItem("Return to recent document", Props.ReturnRecent),
+            MenuItem("Back · Alt+Left", Props.Back),
+            MenuItem("Forward · Alt+Right", Props.Forward),
             MenuItem("Close active document · Ctrl+W", Props.CloseActive),
             MenuSeparator(),
             MenuItem("Project Overview", () => Props.Navigate(WorkbenchView.Overview)),

@@ -62,12 +62,43 @@ internal sealed class StudioRoot : Component
             setPaletteQuery("");
             setPalette(mode);
         }
+        // A TabView/menu callback from the old accepted revision may run after
+        // a new publication was admitted. Guard every document mutation.
+        bool DocumentsCurrent() =>
+            ReferenceEquals(workspace, _acceptedSelectionSession) &&
+            docs.Revision == _acceptedSelectionRevision &&
+            (workspace is null || docs.ProjectId == workspace.Project.ProjectId);
+
         void Open(WorkbenchView view)
         {
+            if (!DocumentsCurrent()) return;
             setDocs(docs.Open(view));
             ClosePalette();
         }
-        void NextRecent(bool backwards) => setDocs(docs.CycleRecent(backwards));
+        void ActivateDocument(WorkbenchView view)
+        {
+            if (DocumentsCurrent()) setDocs(docs.Activate(view));
+        }
+        void CloseDocument(WorkbenchView view)
+        {
+            if (DocumentsCurrent()) setDocs(docs.Close(view));
+        }
+        void NextRecent(bool backwards)
+        {
+            if (DocumentsCurrent()) setDocs(docs.CycleRecent(backwards));
+        }
+        void ReturnRecent()
+        {
+            if (DocumentsCurrent()) setDocs(docs.PreviousDocument());
+        }
+        void GoBack()
+        {
+            if (DocumentsCurrent()) setDocs(docs.Back());
+        }
+        void GoForward()
+        {
+            if (DocumentsCurrent()) setDocs(docs.Forward());
+        }
         void SelectNode(string id)
         {
             // Reject graph callbacks from stale accepted sessions/revisions.
@@ -200,7 +231,7 @@ internal sealed class StudioRoot : Component
                 BindingMatrixSnapshot projection =
                     await _bindingReader.ReadAsync(accepted, ticket.token);
                 if (!_loadGate.IsCurrent(ticket.epoch, ticket.token)) return;
-                DocumentWorkspace nextDocuments = docs.NewSnapshot();
+                DocumentWorkspace nextDocuments = docs.NewSnapshot(accepted.Project.ProjectId);
                 _acceptedSelectionSession = accepted;
                 _acceptedSelectionRevision = nextDocuments.Revision;
                 _suspendSelection = false;
@@ -267,7 +298,7 @@ internal sealed class StudioRoot : Component
             if (path is not null && !busy) _ = OpenAsync(path);
         }
 
-        void CloseActive() => setDocs(docs.Close(docs.Active));
+        void CloseActive() => CloseDocument(docs.Active);
 
         void ExecuteUiCommand(StudioCommandId cmd)
         {
@@ -299,6 +330,8 @@ internal sealed class StudioRoot : Component
                 case WorkspaceShortcut.QuickOpen: ShowPalette(ShellPaletteMode.QuickOpen); break;
                 case WorkspaceShortcut.CommandPalette: ShowPalette(ShellPaletteMode.Commands); break;
                 case WorkspaceShortcut.DismissPalette: ClosePalette(); break;
+                case WorkspaceShortcut.Back: GoBack(); break;
+                case WorkspaceShortcut.Forward: GoForward(); break;
             }
         }
 
@@ -329,15 +362,16 @@ internal sealed class StudioRoot : Component
             () => setOutput(!showOutput), CloseActive, workspace is not null, busy,
             () => ShowPalette(ShellPaletteMode.QuickOpen),
             () => ShowPalette(ShellPaletteMode.Commands),
-            () => NextRecent(false), () => NextRecent(true)));
+            () => NextRecent(false), () => NextRecent(true),
+            ReturnRecent, GoBack, GoForward));
 
         Element toolbar = Component<MainToolbar, MainToolbarProps>(new(
             () => _ = BrowseAsync(), Refresh, Open, workspace is not null,
             busy, workspace?.Project.Title ?? "CircuitWeave Studio UIv2"));
 
         Element documents = Component<DocumentTabHost, DocumentTabProps>(new(
-            docs, active, view => setDocs(docs.Activate(view)),
-            view => setDocs(docs.Close(view))));
+            docs, active, ActivateDocument, CloseDocument))
+            .WithKey("uiv2-docs:" + (docs.ProjectId ?? "no-project") + ":" + docs.Revision);
 
         Element explorer = Component<ProjectExplorerPanel, ProjectExplorerProps>(new(
             workspace, Open, SelectNode, selectedNode));

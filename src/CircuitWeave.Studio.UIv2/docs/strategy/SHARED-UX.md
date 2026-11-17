@@ -47,7 +47,11 @@ Long-form claims — в Details/Evidence. Status bar сообщает факт �
 - Допускается split по двум уже открытым документам с независимой прокруткой.
   Переключение/раскладка не приводит к reread manifest или запуску EDA.
 
-Keyboard target: Ctrl+O, Ctrl+Tab/Shift+Tab, Ctrl+W, Ctrl+P, Ctrl+Shift+P, Ctrl+F, Alt+Left/Right, F12 только при exact mapping. **Источник UXV2-DOCS** связывает Ctrl+O/Tab/Shift+Tab/W/P/Shift+P и Escape панели; Ctrl+F остаётся локальным для редакторов. Alt+Left/Right и F12 **отложены**. UIA/Narrator и нативное поведение **NotRun** до Windows QA.
+Keyboard target: Ctrl+O, Ctrl+Tab/Shift+Tab, Ctrl+W, Ctrl+P, Ctrl+Shift+P, Ctrl+F, Alt+Left/Right, F12 только при exact mapping. **Источник UXV2-DOCS** связывает Ctrl+O/Tab/Shift+Tab/W/P/Shift+P и Escape панели; Ctrl+F остаётся локальным для редакторов. Alt+Left/Right добавлены в предлагаемый PR #28 через существующий
+`WorkspaceShortcutIndex`; Ctrl+Tab сохраняет **MRU**, а не циклический
+порядок визуальных вкладок. F12 **отложен** до exact source mapping.
+Проверка UIA/Narrator и нативного поведения **NotRun** до Windows QA.
+Детали: [UXV2-DOCS Phase II](../implementation/UXV2_DOCS_PHASE_II.md).
 
 ## 4. Первая загрузка и пустой проект
 

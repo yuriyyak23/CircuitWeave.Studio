@@ -17,6 +17,13 @@ focus/MRU/close/split, exact selection, stale rollback; keyboard and Narrator QA
 Blocking quality gates: 1366×768/1440×900, DPI, incorrect SHA, refused project,
 revisions. Ни одна вкладка не начинает EDA.
 
+**PR #28 после разрешения пересечений с master:** сохранены существующие
+MRU, Command Palette и WinUI root. Предложены ограниченная Back/Forward
+история, stage key project/revision, недопуск stale callbacks и native
+Alt+Left/Right. Это **исходный срез, не Windows QA PASS**.
+Подробная [ведомость фазы](../implementation/UXV2_DOCS_PHASE_II.md).
+Artifact SHA-bound tabs, split и восстановление фокуса остаются задачами.
+
 ## P0/P1 — content-first Stage 1, 3, 5, 6
 
 Следующий план, не текущая реализация:

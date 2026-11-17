@@ -4,14 +4,19 @@ namespace CircuitWeave.Studio.UIv2.Commands;
 public enum WorkspaceShortcut
 {
     None, OpenPublication, NextRecent, PreviousRecent, CloseActive,
-    QuickOpen, CommandPalette, DismissPalette
+    QuickOpen, CommandPalette, DismissPalette, Back, Forward
 }
 
 public static class WorkspaceShortcutIndex
 {
     public static WorkspaceShortcut Resolve(string? key, bool ctrl, bool shift, bool alt)
     {
-        if (alt) return WorkspaceShortcut.None;
+        if (alt) return !ctrl && !shift ? key switch
+        {
+            "Left" => WorkspaceShortcut.Back,
+            "Right" => WorkspaceShortcut.Forward,
+            _ => WorkspaceShortcut.None
+        } : WorkspaceShortcut.None;
         if (ctrl) return key switch
         {
             "O" when !shift => WorkspaceShortcut.OpenPublication,
