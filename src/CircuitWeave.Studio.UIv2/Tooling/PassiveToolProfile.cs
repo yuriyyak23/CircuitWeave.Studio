@@ -11,10 +11,10 @@ public sealed record ToolProfileRow(
 
 public sealed record ToolProfileSnapshot(
     ExternalToolStartupSettings? Settings, ToolReadiness Readiness, string ReasonCode,
-    IReadOnlyList<ToolProfileRow> Pins)
+    IReadOnlyList<ToolProfileRow> Pins, string Guidance)
 {
     public static ToolProfileSnapshot NotLoaded { get; } =
-        new(null, ToolReadiness.NotInspected, "TOOL_NOT_RUN", []);
+        new(null, ToolReadiness.NotInspected, "TOOL_NOT_RUN", [], "Open Tool Center to inspect local setup.");
     // This UI has no approved-host adapter. A matching SHA never supplies consent.
     public string Approval => "NotRun";
     public bool CanApproveOrRun => false;
@@ -32,7 +32,8 @@ public static class PassiveToolProfile
         ArgumentNullException.ThrowIfNull(settings);
         if (settings.Profile is null)
             return new(settings, profileFileExists ? ToolReadiness.Blocked : ToolReadiness.NotFound,
-                profileFileExists ? "TOOL_PROFILE_REFUSED" : "TOOL_PROFILE_NOT_FOUND", []);
+                profileFileExists ? "TOOL_PROFILE_REFUSED" : "TOOL_PROFILE_NOT_FOUND", [],
+                ExternalToolSetupGuidance.BuildMessage(AppContext.BaseDirectory, settings));
 
         ToolReadiness state = settings.Problem is null
             ? ToolReadiness.Configured : ToolReadiness.Blocked;
@@ -46,7 +47,8 @@ public static class PassiveToolProfile
                 directory, identity, files);
         }).ToArray();
         return new(settings, state, settings.Problem is null
-            ? "TOOL_PROFILE_CONFIGURED_NOT_APPROVED" : "TOOL_PROFILE_BLOCKED", pins);
+            ? "TOOL_PROFILE_CONFIGURED_NOT_APPROVED" : "TOOL_PROFILE_BLOCKED", pins,
+            ExternalToolSetupGuidance.BuildMessage(AppContext.BaseDirectory, settings));
     }
 
     public static ToolProfileSnapshot MarkStale(ToolProfileSnapshot current) =>
