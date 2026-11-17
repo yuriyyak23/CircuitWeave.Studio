@@ -483,7 +483,7 @@ internal sealed class StudioRoot : Component
                 if (workspace is not null)
                     _ = SelectBindingArtifactsAsync(workspace, docs.Revision, manifestId, lockId);
             }, bindingChoiceBusy, CancelBindingArtifacts,
-            new SettingsSetupProps(wizardDraft ?? preferences, wizardStep, path, inspection,
+            new SettingsSetupProps(wizardDraft ?? preferences, wizardStep, path, setupMessage, inspection,
                 preferences.Recent, step => setWizardStep(step), ChangeDraft,
                 () => _ = BrowseAsync(), recent => _ = OpenAsync(recent),
                 kind => _ = PickSetupPathAsync(kind), () => _ = InspectSetupAsync(),
