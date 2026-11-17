@@ -65,14 +65,17 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             () => selected?.CanDisplay == true ? RtlTextProjection.Create(selected.Text) : null,
             selected?.Identity, selected?.Text);
         int page = Math.Clamp(state.Page, 0, (code?.Pages ?? 1) - 1);
-        var hits = code?.Search(state.Query) ?? [];
-        var markers = code?.TextMarkers() ?? [];
+        var hits = UseMemo(() => code?.Search(state.Query) ?? [],
+            code, state.Query);
+        var markers = UseMemo(() => code?.TextMarkers() ?? [], code);
         RtlArtifactDocument? comparison = documents.FirstOrDefault(
             d => d.Identity == state.CompareDocument && d.CanDisplay && d.Identity != selected?.Identity);
         comparison ??= documents.FirstOrDefault(
             d => d.CanDisplay && d.Identity != selected?.Identity);
-        RtlTextDiff? diff = state.Mode == "Diff" && selected?.CanDisplay == true && comparison is not null
-            ? RtlDiffProjection.Compare(selected, comparison) : null;
+        RtlTextDiff? diff = UseMemo(() =>
+            state.Mode == "Diff" && selected?.CanDisplay == true && comparison is not null
+                ? RtlDiffProjection.Compare(selected, comparison) : null,
+            selected?.Identity, comparison?.Identity, state.Mode);
         int diffPage = Math.Clamp(state.DiffPage, 0, (diff?.Pages ?? 1) - 1);
         var chosenNetlist = netlists.FirstOrDefault(x =>
             x.Identity.ArtifactId == state.NetlistId) ?? netlists.FirstOrDefault();
