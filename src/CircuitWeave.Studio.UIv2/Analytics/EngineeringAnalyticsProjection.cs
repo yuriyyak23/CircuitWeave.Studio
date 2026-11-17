@@ -60,9 +60,19 @@ internal static class EngineeringAnalyticsProjection
         // Reuse S03's canonical/preview identity guard, including top, SHA and size.
         (HwirGraphCapture? graph, string graphReason) =
             HwirGraphCapture.Inspect(session, revision);
-        bool graphCurrent = graph is not null && graph.IsCurrent(session, revision);
-        AnalyticsArtifactOrigin? graphOrigin = graphCurrent ? new(
-            graph!.ArtifactId, "HardwareIr", "", graph.Sha256, graph.Size) : null;
+        // HwirGraphCapture checks the graph contract; analytics additionally
+        // requires an exact declared manifest SHA/length, not just an observed blob.
+        StudioArtifactInspection[] exactGraph = graph is null ? [] : session.Artifacts
+            .Where(a => a.Artifact.Id == graph.ArtifactId &&
+                a.ActualSize == graph.Size &&
+                string.Equals(a.ActualSha256, graph.Sha256,
+                    StringComparison.OrdinalIgnoreCase) && ExactIntegrity(a))
+            .Take(2).ToArray();
+        StudioArtifactInspection? graphArtifact = exactGraph.Length == 1 &&
+            IsUnique(session, exactGraph[0]) ? exactGraph[0] : null;
+        bool graphCurrent = graphArtifact is not null && graph is not null &&
+            graph.IsCurrent(session, revision);
+        AnalyticsArtifactOrigin? graphOrigin = graphCurrent ? Origin(graphArtifact!) : null;
         Add("graph:nodes", "HWIR", "Published nodes",
             graphCurrent ? session.Graph.Nodes.Count : null, "nodes",
             "Exact accepted graph; structural count, not synthesized cells.",
