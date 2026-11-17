@@ -21,7 +21,8 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
         var (page, setPage) = UseState(0);
 
         var snapshot = Props.Matrix;
-        if (Props.Session is null)
+        var session = Props.Session;
+        if (session is null)
             return VStack(8,
                 WorkspaceChrome.Header("Bindings & IP", "Read-only contract inspection", false),
                 WorkspaceChrome.Empty("No project", "Open a validated studio.project.json."));
@@ -33,13 +34,28 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                     "Refresh/revalidate the exact project before inspecting binding identities."));
 
         if (snapshot is null || snapshot.Availability != BindingMatrixAvailability.Inspected)
+        {
+            // Preserve the original S02 artifact-list fallback when the typed
+            // reader cannot inspect this publication. IDs do not imply resolution.
+            var accepted = session.Artifacts.Where(a =>
+                a.Artifact.Kind == CircuitWeave.Studio.Contracts.StudioArtifactKind.HardwareBindings)
+                .Take(20).ToArray();
             return VStack(8,
                 WorkspaceChrome.Header("Bindings & IP", "Accepted manifest / lock projection", false),
                 WorkspaceChrome.Empty(snapshot?.Availability.ToString() ?? "NotRun",
                     UiSafetyPolicy.Preview(snapshot?.Detail ??
                         "Binding inspection has not completed.", 350)),
+                TextBlock("Admitted artifact IDs (fallback only; NOT qualified)").Bold().Padding(8),
+                ForEach(accepted, artifact =>
+                    HStack(10,
+                        TextBlock(UiSafetyPolicy.Preview(artifact.Artifact.Id, 180)).Width(280),
+                        TextBlock(artifact.HasDeclaredDigest
+                            ? "Declared SHA; independently unqualified"
+                            : "No declared SHA; independently unqualified")
+                    ).Padding(5).WithKey(artifact.Artifact.Id)),
                 Button("Tool Center (passive)", () => Props.Navigate(WorkbenchView.Tools))
                     .AutomationName("Open read only Tool Center"));
+        }
 
         var rows = snapshot.Rows;
         int matches = BindingMatrixProjection.Count(rows, query, filter);
