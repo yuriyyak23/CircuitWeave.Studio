@@ -70,6 +70,12 @@ internal static class SourceStageThreeChecks
 
         var index = SourceWorkspaceIndex.Create(session.SourceInventory, session.CapturedSourceTexts);
         var entry = index.FindExact(asm, type, overloadA).Single();
+        var otherOverload = index.FindExact(asm, type, overloadB).Single();
+        Check(ReferenceEquals(index.OpenText(entry), index.OpenText(otherOverload)),
+            "same accepted file shared across different overloads; avoid repeated heavy decoding");
+        Check(index.OpenText(entry) is not null &&
+            index.OpenText(entry)!.Sha256 == hashC,
+            "cached file preserves original raw digest scope");
         SourceSymbolFacts facts = SourceSymbolFacts.Capture(session, 7, entry, stale: false);
         Check(facts.Availability == SourceFactsAvailability.Available &&
             facts.CanCopy && facts.Dependencies.Count == 1,
@@ -174,6 +180,29 @@ internal static class SourceStageThreeChecks
             "new accepted revision resets all mutable editor selection");
         Check(edited.ForQuery(new string('x', 250)).CodeQuery.Length == 128,
             "literal search text is bounded before storing UI state");
+
+        // Cache has a four-document budget and is scoped to one accepted index;
+        // evicted documents must be re-indexed only from the retained decoded capture.
+        var fileNames = Enumerable.Range(0, 6)
+            .Select(i => "captured/Synthetic" + i + ".cs").ToArray();
+        var fileSymbols = fileNames.Select((path, i) =>
+            new StudioSourceInventorySymbol("Fixture.Type" + i, asm, "Class", 0,
+                [new StudioSourceInventoryDeclaration(path, 1, 1, 0)])).ToArray();
+        var fileInventory = inventory with
+        {
+            Symbols = fileSymbols,
+            CapturedSourceFiles = fileNames.Select(p =>
+                new StudioCapturedSourceFile(p, hashC, 12)).ToArray()
+        };
+        var decodedFiles = fileNames.ToDictionary(p => p, p => "class X {}");
+        var cachedIndex = SourceWorkspaceIndex.Create(fileInventory, decodedFiles);
+        var exactFiles = cachedIndex.Entries.Where(e => !e.IsMember).ToArray();
+        var firstDocument = cachedIndex.OpenText(exactFiles[0]);
+        foreach (var fileEntry in exactFiles.Skip(1))
+            Check(cachedIndex.OpenText(fileEntry) is not null,
+                "all independently published captured files remain viewable");
+        Check(!ReferenceEquals(firstDocument, cachedIndex.OpenText(exactFiles[0])),
+            "cache evicts LRU after four distinct accepted files");
 
         // The index must remain bounded without fake omission of accepted content.
         StudioSourceInventorySymbol[] many = Enumerable.Range(0,
