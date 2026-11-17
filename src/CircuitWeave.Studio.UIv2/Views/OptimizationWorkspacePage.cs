@@ -272,10 +272,13 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
             ? searched!.GlobalHits : Array.Empty<OptimizationGlobalHit>();
         IReadOnlyList<OptimizationTextHit> localHits = searchCurrent && !stored.AllCaptures
             ? searched!.LocalHits : Array.Empty<OptimizationTextHit>();
+        IReadOnlyList<OptimizationPreviewDocument> catalog =
+            OptimizationCatalogProjection.Filter(documents,
+                stored.CatalogQuery, stored.CatalogMode);
         int artifactPage = OptimizationNavigationProjection.ClampPage(
-            stored.ArtifactPage, documents.Count, OptimizationNavigationProjection.ArtifactRowsPerPage);
+            stored.ArtifactPage, catalog.Count, OptimizationNavigationProjection.ArtifactRowsPerPage);
         var visibleArtifacts = OptimizationNavigationProjection.Page(
-            documents, artifactPage, OptimizationNavigationProjection.ArtifactRowsPerPage);
+            catalog, artifactPage, OptimizationNavigationProjection.ArtifactRowsPerPage);
         int hitCount = stored.AllCaptures ? globalHits.Count : localHits.Count;
         int hitPage = OptimizationNavigationProjection.ClampPage(
             stored.HitPage, hitCount, OptimizationNavigationProjection.SearchRowsPerPage);
@@ -299,15 +302,16 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         int leftCount = current is null ? 0 : OptimizationPreviewProjector.PageCount(current);
         int rightCount = right is null ? 0 : OptimizationPreviewProjector.PageCount(right);
         string sha = current?.Key.Sha256 ?? "Unavailable";
-        OptimizationTextLine? selectedLine = current?.Lines.FirstOrDefault(
-            line => line.Number == stored.SelectedRow);
+        OptimizationTextLine? selectedLine = stored.Mode == "Text"
+            ? current?.Lines.FirstOrDefault(line => line.Number == stored.SelectedRow)
+            : null;
         int changedRows = OptimizationNavigationProjection.ChangedRows(diff);
         OptimizationDiffRow? selectedDiff = diff?.Rows.FirstOrDefault(
-            row => row.Number == stored.SelectedRow);
+            row => row.Number == stored.SelectedDiffRow);
         var previousChange = OptimizationNavigationProjection.NextChange(
-            diff, stored.SelectedRow, false);
+            diff, stored.SelectedDiffRow, false);
         var nextChange = OptimizationNavigationProjection.NextChange(
-            diff, stored.SelectedRow, true);
+            diff, stored.SelectedDiffRow, true);
         IReadOnlyList<OptimizationDiffRow> visibleDiffRows = diff is { Available: true }
             ? stored.DifferencesOnly
                 ? diff.Rows.Where(r => r.Kind != "Unchanged text").ToArray()
@@ -352,8 +356,29 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                 rows: [GridSize.Star()],
                 Border(ScrollView(VStack(5,
                     TextBlock("Accepted MLIR artifacts").Bold().Padding(5),
-                    TextBlock(documents.Count + " / " + prepared.TotalMlirArtifacts +
-                        " MLIR entries" +
+                    TextBox(stored.CatalogQuery, value => setState(stored with {
+                        CatalogQuery = value.Length > OptimizationCatalogProjection.MaxFilterLength
+                            ? value[..OptimizationCatalogProjection.MaxFilterLength] : value,
+                        ArtifactPage = 0
+                    }), placeholderText: "Filter exact artifact IDs").Width(170)
+                        .AutomationName("Filter inspected MLIR artifact IDs"),
+                    Button("Show: " + stored.CatalogMode, () => setState(stored with {
+                        CatalogMode = stored.CatalogMode switch {
+                            OptimizationCatalogMode.All => OptimizationCatalogMode.Decoded,
+                            OptimizationCatalogMode.Decoded => OptimizationCatalogMode.Unsupported,
+                            _ => OptimizationCatalogMode.All
+                        },
+                        ArtifactPage = 0
+                    })).AutomationName("Cycle MLIR artifact state filter"),
+                    (catalog.Count == 0
+                        ? TextBlock("No inspected artifacts match this filter; clear query or change state.")
+                            .FontSize(11)
+                        : current is not null && !catalog.Any(d => d.Key == current.Key)
+                            ? TextBlock("Active tab is outside Explorer filter; its exact capture remains open.")
+                                .FontSize(11)
+                            : Empty()),
+                    TextBlock(catalog.Count + " matching / " + documents.Count +
+                        " inspected of " + prepared.TotalMlirArtifacts + " MLIR entries" +
                         (prepared.TotalMlirArtifacts > documents.Count
                             ? " · first " + OptimizationPreviewProjector.MaxArtifacts + " only"
                             : "") + " · at most 8 decoded")
@@ -364,13 +389,13 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                         })).IsEnabled(artifactPage > 0)
                             .AutomationName("Previous accepted MLIR artifact group"),
                         TextBlock("Artifacts " + (artifactPage + 1) + "/" +
-                            OptimizationNavigationProjection.PageCount(documents.Count,
+                            OptimizationNavigationProjection.PageCount(catalog.Count,
                                 OptimizationNavigationProjection.ArtifactRowsPerPage))
                             .FontSize(11),
                         Button("▶", () => setState(stored with {
                             ArtifactPage = artifactPage + 1
                         })).IsEnabled(artifactPage + 1 <
-                            OptimizationNavigationProjection.PageCount(documents.Count,
+                            OptimizationNavigationProjection.PageCount(catalog.Count,
                                 OptimizationNavigationProjection.ArtifactRowsPerPage))
                             .AutomationName("Next accepted MLIR artifact group")),
                     ForEach(visibleArtifacts, (document, index) =>
@@ -386,7 +411,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                             {
                                 Tabs = stored.Tabs.PinComparison(document.Key, documents),
                                 Mode = "Compare", RightPage = 0, SelectedRow = 0,
-                                DifferencesOnly = false,
+                                SelectedDiffRow = 0, DifferencesOnly = false,
                                 Notice = "Independent captures only; no pass relation."
                             })).IsEnabled(document.HasText && current?.HasText == true &&
                                 document.Key != current.Key)
@@ -431,7 +456,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                         hit.Key.ArtifactId + " line " + hit.Line +
                                         " column " + hit.Column)
                                     .WithKey("global:" + hitPage + ":" + index)),
-                            TextBlock("Lexical grouping · max " +
+                            TextBlock("Fairly sampled across decoded captures · max " +
                                 OptimizationWorkbenchProjector.MaxGlobalHits +
                                 " hits across captures").FontSize(11).Opacity(0.7))
                         : VStack(2,
