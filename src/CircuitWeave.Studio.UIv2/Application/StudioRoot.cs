@@ -120,7 +120,7 @@ internal sealed class StudioRoot : Component
         }, "startup-only");
 
         Element active = WorkspaceRouter.Render(docs.Active, workspace, Open, () => _ = BrowseAsync(),
-            selectedNode, SelectNode, stale);
+            selectedNode, SelectNode, stale, docs.Revision);
 
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
             () => _ = BrowseAsync(), Refresh, Cancel, Open,
