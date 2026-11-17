@@ -84,8 +84,23 @@ public static class OptimizationNavigationProjection
             !OptimizationPreviewProjector.IsSha256(diff.RightKey.Sha256) ||
             diff.LeftKey.ViewKind != OptimizationViewerKey.MlirText ||
             diff.RightKey.ViewKind != OptimizationViewerKey.MlirText ||
-            diff.Rows.Count > 2 * OptimizationPreviewProjector.PageLines)
+            diff.Rows.Count is 0 or > (2 * OptimizationPreviewProjector.PageLines))
             return false;
+
+        // Refuse malformed/oversize display rows even when this helper is
+        // called without the normal bounded ComparePage producer.
+        for (int i = 0; i < diff.Rows.Count; i++)
+        {
+            OptimizationDiffRow row = diff.Rows[i];
+            if (row.Number != i + 1 ||
+                row.Kind is not ("Unchanged text" or "Left only / unpaired" or
+                    "Right only / unpaired") ||
+                row.Left is { } left && (left.Offset < 0 ||
+                    left.Text.Length > OptimizationPreviewProjector.MaxLineCharacters) ||
+                row.Right is { } right && (right.Offset < 0 ||
+                    right.Text.Length > OptimizationPreviewProjector.MaxLineCharacters))
+                return false;
+        }
 
         StringBuilder report = new StringBuilder();
         report.AppendLine("UI-DERIVED independent MLIR text comparison (displayed windows ONLY)");
