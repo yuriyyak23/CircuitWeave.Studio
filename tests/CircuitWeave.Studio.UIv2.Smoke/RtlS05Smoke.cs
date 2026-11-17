@@ -252,6 +252,37 @@ internal static class RtlS05Smoke
             };
             Check(RtlModuleBitIndex.Build(constantModule).BitCount == 1,
                   "constant 0 is not indexed as an invented Yosys net");
+            var cellModule = admittedModule with
+            {
+                Cells = [new CircuitWeave.Studio.Schematic.SchematicCell(
+                    "cell:0", "u0", "$pos", null,
+                    [new CircuitWeave.Studio.Schematic.SchematicPin(
+                        "cell:0/pin:A", "A",
+                        CircuitWeave.Studio.Schematic.SchematicDirection.Input,
+                        [new CircuitWeave.Studio.Schematic.SchematicBit("net-bit-2", 2, null)])],
+                    new Dictionary<string, long>(), false)]
+            };
+            var cellIndex = RtlModuleBitIndex.Build(cellModule);
+            Check(cellIndex.TryFind(2, out var pinRow) && pinRow is not null &&
+                  pinRow.PortReferences == 2 && pinRow.PinReferences == 1 &&
+                  pinRow.AliasReferences == 1,
+                  "cell pin and port refs retain separate observed counts");
+            Check(cellIndex.Inspect(2).Endpoints.Any(x =>
+                  x.Contains("u0", StringComparison.Ordinal)),
+                  "cell pin endpoint is visible from the existing schematic consumer");
+            var manyAliases = Enumerable.Range(0, 25)
+                .Select(i => new CircuitWeave.Studio.Schematic.SchematicNet(
+                    "net:" + i, false,
+                    new CircuitWeave.Studio.Schematic.SchematicVector(
+                        "alias" + i, 0, false, false,
+                        [new CircuitWeave.Studio.Schematic.SchematicBit("shared", 2, null)])))
+                .ToArray();
+            var aliasModule = admittedModule with { Nets = manyAliases };
+            var aliasDetail = RtlModuleBitIndex.Build(aliasModule).Inspect(2);
+            Check(aliasDetail.AliasCount == 25 &&
+                  aliasDetail.Aliases.Count == 20 &&
+                  aliasDetail.AliasPreviewPartial,
+                  "bounded alias preview retains exact total and never invents connectivity");
             var manyPorts = Enumerable.Range(0, 45).Select(i =>
                 new CircuitWeave.Studio.Schematic.SchematicPort(
                     "port:" + i, CircuitWeave.Studio.Schematic.SchematicDirection.Input,
