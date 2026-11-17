@@ -85,8 +85,8 @@ internal static class HwirGraphProjection
             foreach (StudioGraphNode node in graph.Nodes)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (node is null || node.DisplayName is null)
-                    throw new ArgumentException("Null node or display name in HWIR graph.", nameof(graph));
+                if (node is null || node.DisplayName is null || !Enum.IsDefined(node.Kind))
+                    throw new ArgumentException("Null node, unknown kind or missing display name in HWIR graph.", nameof(graph));
                 if (!string.IsNullOrWhiteSpace(node.Id))
                     nodeMultiplicity[node.Id] = nodeMultiplicity.GetValueOrDefault(node.Id) + 1;
             }
@@ -101,8 +101,8 @@ internal static class HwirGraphProjection
             foreach (StudioGraphEdge edge in graph.Edges)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (edge is null)
-                    throw new ArgumentException("Null edge in HWIR graph.", nameof(graph));
+                if (edge is null || !Enum.IsDefined(edge.Kind))
+                    throw new ArgumentException("Null edge or unknown edge kind in HWIR graph.", nameof(graph));
                 if (!string.IsNullOrWhiteSpace(edge.Id))
                     edgeMultiplicity[edge.Id] = edgeMultiplicity.GetValueOrDefault(edge.Id) + 1;
             }
