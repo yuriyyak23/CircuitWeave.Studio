@@ -9,7 +9,7 @@
 |---|---|---|---|
 | S01 C# | SourceWorkspacePage выводит bounded symbols; при отсутствии SourceInventory — empty | Read-only code editor, tree/filter, exact definition | Actual captured text/qualified source mapping |
 | S02 Bindings | BindingsWorkspacePage перечисляет admitted HardwareBindings artifacts | Matrix locks/ports/clock/protocol/qualifications | Typed binding resolution evidence |
-| S03 HWIR | HwirWorkspacePage: bounded Graph.Nodes tabular preview, Inspector ID | Content-first interactive typed graph, hierarchy, Canvas | Graph projection/layout, canonical semantics for proofs |
+| S03 HWIR | PR #16/#19 merged: native bounded graph, directional layout, inspector, group hierarchy/table, 56/96 budget and window pager; Stage IV adds cancellable Find/Next/Previous and ID-focused keyboard navigation (Draft/QA NotRun) | Native screenshots/UIA/DPI/p95, per-artifact viewport state; producer-bound instance topology/typed pin details; optional approved Graphviz | Canonical/exact HWIR→Source/RTL relation; one-use approved external host |
 | S04 Optimization | OptimizationWorkspacePage перечисляет MLIR artifact sizes | True pass chronology and immutable diff | Producer pass reports with input/output hashes |
 | S05 RTL | RtlWorkspacePage показывает bounded RTL text | Syntax-aware read-only editor, module tree, diagnostics | Verified mapping upstream; source execution gates |
 | S06 Simulation | SimulationWorkspacePage показывает первые точные VCD tick transitions текстом | Actual aligned ruler/rows, indexed viewport, retire views | Timescale/index and real simulator provenance |
@@ -44,3 +44,5 @@ design. Не добавлять в UI имитацию прогресса "8/8" 
 Существующий старший WinUI имеет ряд bounded readers/tool adapters;
 их можно повторно использовать через существующие библиотечные контракты,
 а не копированием собственного EDA execution engine.
+
+> S03 source row refreshed on 17 November 2026 against master 7bcc4c2c6a28d7d10971577e55ea5398980f77c9; other stage rows retain the original planning snapshot. See [S03 strategy](03-HWIR.md) and [Stage IV QA ledger](../S03_STAGEIV.md).
