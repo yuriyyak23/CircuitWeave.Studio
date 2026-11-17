@@ -147,7 +147,7 @@ public static class UiPreferenceStore
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException
-            or ArgumentException or NotSupportedException or JsonException)
+            or ArgumentException or NotSupportedException or JsonException or InvalidDataException)
         {
             reason = ex is UnauthorizedAccessException or SecurityException ? "Access denied" :
                 ex is InvalidDataException or JsonException ? "Invalid local settings" :
