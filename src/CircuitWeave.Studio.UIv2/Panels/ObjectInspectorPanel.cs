@@ -20,7 +20,7 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
         if (Props.Active == WorkbenchView.Sources)
         {
             if (Props.Session is null || chosen is null ||
-                !chosen.IsCurrent(Props.Session.Project.ProjectId, Props.Revision))
+                !chosen.IsCurrent(Props.Session, Props.Revision))
                 return VStack(8,
                     TextBlock("SOURCE INSPECTOR").Bold().FontSize(13).Padding(12),
                     TextBlock("Choose a source entry and select Details. No source admission is inferred.")
