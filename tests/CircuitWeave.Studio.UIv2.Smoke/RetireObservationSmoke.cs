@@ -1,0 +1,53 @@
+using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Traces;
+using CircuitWeave.Studio.UIv2.Waveforms;
+
+internal static class RetireObservationSmoke
+{
+    internal static void Run(Action<bool, string> check)
+    {
+        StudioGraphSnapshot graph = new("test-graph/v1", "test-snapshot", "cpu",
+            "TEST ONLY", [new StudioGraphNode("cpu", "cpu", StudioGraphNodeKind.Module)], []);
+        StudioRetireEvent missingTime = new(1, null, 0, "0x10", "0x13", "",
+            "", "", "");
+        StudioRetireEvent rtlClock = new(1, 1000, 0, "0x10", "0x13", "dispatch",
+            "", "", "");
+        StudioRetireTraceDocument golden = new(StudioCandidateRetireTraceReader.Schema,
+            "golden", "candidateUnqualified", null, [missingTime]);
+        StudioRetireTraceDocument rtl = new(StudioCandidateRetireTraceReader.Schema,
+            "rtl", "candidateUnqualified", null, [rtlClock]);
+        RetireObservationSnapshot accepted =
+            RetireObservationProjection.Capture(graph, [golden, rtl]);
+
+        check(accepted.Events.Count == 2 &&
+            accepted.Events[0].Cycle is null &&
+            RetireObservationProjection.Query(accepted,
+                new RetireQuery(TraceOrdinal: 0)).Rows.Single().Cycle is null,
+            "S06 missing retire cycle remains Unknown, never zero");
+
+        RetireQueryPage denied = RetireObservationProjection.Query(accepted,
+            new RetireQuery(Timeline: true));
+        RetireQueryPage isolated = RetireObservationProjection.Query(accepted,
+            new RetireQuery(TraceOrdinal: 1, Timeline: true));
+        check(denied.Rows.Count == 0 && denied.Blocked is not null &&
+            isolated.Matches == 1 && isolated.Rows.Single().SourceKind == "rtl" &&
+            isolated.Rows.Single().Cycle == 1000,
+            "S06 unrelated golden and RTL clock domains never align by cycle");
+
+        using CancellationTokenSource stop = new();
+        stop.Cancel();
+        bool cancelled = false;
+        try
+        {
+            _ = RetireObservationProjection.Query(accepted,
+                new RetireQuery(), stop.Token);
+        }
+        catch (OperationCanceledException) { cancelled = true; }
+        check(cancelled &&
+            !RetireObservationProjection.CanCommit(
+                new(null, 5), new(null, 6), cancelled: true, stale: true),
+            "S06 cancelled/stale retire callback cannot replace a newer snapshot");
+        // Existing WaveformSmoke.Run already asserts cancelled VCD viewport reads,
+        // mutated VCD SHA rejection, and cancelled signal browsing.
+    }
+}
