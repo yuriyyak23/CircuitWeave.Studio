@@ -21,7 +21,7 @@ internal sealed record S03ProjectionRequest(
     HwirGraphProjection.Index Index, string? SelectedId, string Search,
     HwirGraphProjection.GroupBy Group, string? GroupFilter,
     IReadOnlySet<string> Collapsed, bool Focus, int Depth,
-    bool SelectedEdgesOnly, int TypedFilter);
+    bool SelectedEdgesOnly, int TypedFilter, int FocusDirection);
 
 internal sealed record S03ProjectionResult(S03ProjectionRequest Request,
     HwirGraphProjection.Slice? Slice, string? Error);
@@ -32,8 +32,8 @@ internal sealed record S03ProjectionResult(S03ProjectionRequest Request,
 /// </summary>
 internal sealed class HwirWorkspacePage : Component<HwirPageProps>
 {
-    private const double SurfaceWidth = 930;
-    private const double SurfaceHeight = 510;
+    private const double InitialViewportWidth = 930;
+    private const double InitialViewportHeight = 510;
 
     public override Element Render()
     {
@@ -47,7 +47,14 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
         var (depth, setDepth) = UseState(1);
         var (typedFilter, setTypedFilter) = UseState(0); // All / Ports / Clock / Reset
         var (selectedEdgesOnly, setSelectedEdgesOnly) = UseState(false);
-        var (zoom, setZoom) = UseState(0.85);
+        var (focusDirection, setFocusDirection) = UseState(0);
+        var (showFilters, setShowFilters) = UseState(false);
+        var (inspectorOpen, setInspectorOpen) = UseState(false);
+        var (selectedEdgeId, setSelectedEdgeId) = UseState<string?>(null);
+        var (autoFit, setAutoFit) = UseState(true);
+        var (viewportWidth, setViewportWidth) = UseState(InitialViewportWidth);
+        var (viewportHeight, setViewportHeight) = UseState(InitialViewportHeight);
+        var (zoom, setZoom) = UseState(1.0);
         var (panX, setPanX) = UseState(0d);
         var (panY, setPanY) = UseState(0d);
         var (outlinePage, setOutlinePage) = UseState(0);
@@ -90,10 +97,13 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
         var group = (HwirGraphProjection.GroupBy)Math.Clamp(grouping, 0, 2);
         S03ProjectionRequest? request = UseMemo(
             () => index is null ? null :
-                new S03ProjectionRequest(index, Props.SelectedId, search, group,
-                    groupFilter, collapsed, focus, depth, selectedEdgesOnly, typedFilter),
+                // Search is an action, not a filter that can hide the selected
+                // fan-in/fan-out path. Use explicit bounded group/kind filters.
+                new S03ProjectionRequest(index, Props.SelectedId, "", group,
+                    groupFilter, collapsed, focus, depth, selectedEdgesOnly, typedFilter,
+                    focusDirection),
             new object[] { index!, Props.SelectedId!, search, group, groupFilter!,
-                collapsed, focus, depth, selectedEdgesOnly, typedFilter });
+                collapsed, focus, depth, selectedEdgesOnly, typedFilter, focusDirection });
 
         // Projection scans and layout are off the Reactor Render/UI thread.
         // Both the query and the capture are checked before accepting callbacks.
@@ -119,7 +129,9 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                     slice = request.Index.Project(request.SelectedId, request.Search,
                         request.Group, request.Collapsed, request.Depth,
                         request.Focus, request.SelectedEdgesOnly, request.GroupFilter,
-                        HwirGraphProjection.FocusDirection.Both, nodes, edges, stop.Token);
+                        (HwirGraphProjection.FocusDirection)Math.Clamp(
+                            request.FocusDirection, 0, 2), nodes, edges, stop.Token);
+                    slice = HwirDirectedLayout.Arrange(slice, stop.Token);
                 }
                 catch (OperationCanceledException) { return; }
                 catch (Exception ex) { error = ex.GetType().Name; }
@@ -137,6 +149,20 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
         HwirGraphProjection.Slice? view = ReferenceEquals(projected?.Request, request)
             ? projected?.Slice : null;
 
+        // Fit only the immutable, already projected slice. Resizing the native
+        // editor re-fits while auto-fit is armed; manual zoom/pan disarms it.
+        UseEffect(() =>
+        {
+            if (view is not null && autoFit && mode == 0)
+            {
+                var fit = HwirDirectedLayout.Fit(view, viewportWidth, viewportHeight);
+                setZoom(fit.Zoom);
+                setPanX(fit.PanX);
+                setPanY(fit.PanY);
+            }
+            return () => { };
+        }, new object[] { view!, autoFit, viewportWidth, viewportHeight, mode });
+
         void Select(string id)
         {
             if (Props.Stale || capture is null ||
@@ -147,10 +173,12 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
 
         void Fit()
         {
-            int rows = (view?.Nodes.Count ?? 0) is > 0 ? (view!.Nodes.Count + 3) / 4 : 1;
-            setZoom(Math.Clamp(Math.Min(0.95, 450.0 / (rows * 84 + 48)), 0.35, 2));
-            setPanX(0);
-            setPanY(0);
+            if (view is null) return;
+            var fit = HwirDirectedLayout.Fit(view, viewportWidth, viewportHeight);
+            setAutoFit(true);
+            setZoom(fit.Zoom);
+            setPanX(fit.PanX);
+            setPanY(fit.PanY);
         }
 
         void FindNode()
@@ -160,11 +188,12 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             setSearch(hit.Id);
             setGroupFilter(null);
             setFocus(true);
-            setDepth(0);
+            setDepth(2);
+            setAutoFit(true);
             setPanX(0);
             setPanY(0);
             Select(hit.Id);
-            setNotice("Exact-ID focus; candidate graph, not independently verified.");
+            setNotice("Published unique-ID focus; structural only, not independently verified.");
         }
 
         void ToggleGroup(string name)
@@ -366,8 +395,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 if (capture is null) return;
                 string top = capture.Graph.TopModuleId;
                 setGrouping(0);
-                setGroupFilter(top.StartsWith("module:", StringComparison.Ordinal)
-                    ? top["module:".Length..] : top);
+                setGroupFilter(top); // exact published module ID, never strip prefix
                 setFocus(false);
                 setMode(0);
             }).IsEnabled(capture is not null && index is not null),
