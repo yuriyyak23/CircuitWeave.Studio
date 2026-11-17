@@ -40,7 +40,8 @@ internal static class WorkspaceRouter
         WorkbenchView.Verification => Microsoft.UI.Reactor.Factories.Component<
             VerificationWorkspacePage, SessionPageProps>(new(session, stale, revision)),
         WorkbenchView.Physical => Microsoft.UI.Reactor.Factories.Component<
-            PhysicalWorkspacePage, PhysicalPageProps>(new(session, stale, navigate)),
+            PhysicalWorkspacePage, PhysicalPageProps>(new(session, stale, navigate, revision))
+            .WithKey("s08:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Tools => Microsoft.UI.Reactor.Factories.Component<
             ToolCenterWorkspacePage, SessionPageProps>(new(session, stale)),
         WorkbenchView.Diagnostics => Microsoft.UI.Reactor.Factories.Component<
