@@ -47,8 +47,10 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                     Button("Details", () => Props.ShowSourceDetails(null))
                 )).Padding(16);
 
-        var matching = index.Find(symbolSearch);
-        var tree = index.VisibleTree(symbolSearch, collapsed);
+        var matching = UseMemo(() => index.Find(symbolSearch),
+            new object[] { index, symbolSearch });
+        var tree = UseMemo(() => index.VisibleTree(symbolSearch, collapsed),
+            new object[] { index, symbolSearch, collapsed });
         SourceOutlineEntry? selected = selectedRevision == Props.Revision
             ? index.Entries.FirstOrDefault(e => e.Key == selectedKey)
             : null;
@@ -196,6 +198,8 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                                 .Width(63),
                             TextBlock(UiSafetyPolicy.Preview(line.Text.Replace("\t", "    "), 900))
                                 .FontFamily("Cascadia Mono").FontSize(fontSize)
+                                .IsTextSelectionEnabled()
+                                .AutomationName("Captured code line " + line.Number)
                         ).Padding(2);
                     },
                     getItemKey: i => preview[i].Number.ToString(),
