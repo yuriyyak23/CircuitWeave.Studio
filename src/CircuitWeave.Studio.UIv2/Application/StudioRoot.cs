@@ -3,6 +3,7 @@ using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Panels;
 using CircuitWeave.Studio.UIv2.Services;
+using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.UIv2.Shell;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
@@ -25,6 +26,7 @@ internal sealed class StudioRoot : Component
         var (workspace, setWorkspace) = UseState<StudioWorkspaceSession?>(null);
         var (docs, setDocs) = UseState(DocumentWorkspace.Initial);
         var (selectedNode, setSelectedNode) = UseState<string?>(null);
+        var (selectedSource, setSelectedSource) = UseState<SourceWorkspaceSelection?>(null);
         var (showExplorer, setExplorer) = UseState(true);
         var (showInspector, setInspector) = UseState(false);
         var (showOutput, setOutput) = UseState(false);
@@ -38,6 +40,15 @@ internal sealed class StudioRoot : Component
         {
             if (workspace is not null && workspace.Graph.Nodes.Any(n => n.Id == id))
                 setSelectedNode(id);
+        }
+
+        void ShowSourceDetails(SourceWorkspaceSelection? selection)
+        {
+            if (selection is not null &&
+                (workspace is null ||
+                 !selection.IsCurrent(workspace.Project.ProjectId, docs.Revision))) return;
+            setSelectedSource(selection);
+            setInspector(true);
         }
 
         async Task OpenAsync(string candidate)
@@ -63,6 +74,7 @@ internal sealed class StudioRoot : Component
                 setPath(accepted.ProjectPath);
                 setDocs(docs.NewSnapshot());
                 setSelectedNode(null);
+                setSelectedSource(null);
                 setStale(false);
                 setMessage("Validated publication bytes · Structural only · NOT VERIFIED");
             }
@@ -120,7 +132,7 @@ internal sealed class StudioRoot : Component
         }, "startup-only");
 
         Element active = WorkspaceRouter.Render(docs.Active, workspace, Open, () => _ = BrowseAsync(),
-            selectedNode, SelectNode, stale);
+            selectedNode, SelectNode, stale, docs.Revision, ShowSourceDetails);
 
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
             () => _ = BrowseAsync(), Refresh, Cancel, Open,
@@ -138,7 +150,7 @@ internal sealed class StudioRoot : Component
         Element explorer = Component<ProjectExplorerPanel, ProjectExplorerProps>(new(
             workspace, Open, SelectNode, selectedNode));
         Element inspector = Component<ObjectInspectorPanel, ObjectInspectorProps>(new(
-            workspace, selectedNode));
+            workspace, selectedNode, selectedSource, docs.Revision, docs.Active));
         Element output = Component<OutputPanel, OutputProps>(new(workspace, message));
         Element status = Component<StatusBar, StatusBarProps>(new(
             workspace?.Project.Title ?? "No project", docs.Revision,
