@@ -28,6 +28,8 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
         (bool providerExact, Action<bool>? setProviderExact) = UseState(false);
         (string? providerVersion, Action<string>? setProviderVersion) = UseState("");
         (bool versionExact, Action<bool>? setVersionExact) = UseState(false);
+        (int chosenManifest, Action<int>? setChosenManifest) = UseState(0);
+        (int chosenLock, Action<int>? setChosenLock) = UseState(0);
 
         BindingMatrixSnapshot? snapshot = Props.Matrix;
         // Bounded once per accepted snapshot; no grouping/sort work on unrelated Reactor renders.
@@ -54,6 +56,47 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                 .Width(220).AutomationName("Bindings and IP workspace view"),
             TextBlock("Accepted v0.2 authoring / v0.1 lock · not independently qualified")
                 .FontSize(11).Opacity(0.7));
+
+        // A multi-artifact publication is not an invitation to join locks by filename
+        // or first-match. This picker only lists the loader-accepted IDs.
+        var choices = BindingArtifactSelection.Inventory(session);
+        bool hasChoices = choices.Manifests.Length > 1 || choices.Locks.Length > 1 ||
+            choices.Refusal is not null;
+        string[] manifestLabels = choices.Manifests.Select((x, i) =>
+            (i + 1) + ". " + UiSafetyPolicy.Preview(x.Artifact.Id, 52) +
+            " · " + UiSafetyPolicy.Preview(x.ActualSha256, 12)).ToArray();
+        string[] lockLabels = choices.Locks.Select((x, i) =>
+            (i + 1) + ". " + UiSafetyPolicy.Preview(x.Artifact.Id, 52) +
+            " · " + UiSafetyPolicy.Preview(x.ActualSha256, 12)).ToArray();
+        int selectedManifest = choices.Manifests.Length == 0 ? 0 :
+            Math.Clamp(chosenManifest, 0, choices.Manifests.Length - 1);
+        int selectedLock = choices.Locks.Length == 0 ? 0 :
+            Math.Clamp(chosenLock, 0, choices.Locks.Length - 1);
+        Element ArtifactPicker() => !hasChoices ? Empty() :
+            choices.Refusal is not null
+                ? TextBlock(UiSafetyPolicy.Preview(choices.Refusal, 250))
+                    .FontSize(12).Padding(6)
+                : HStack(9,
+                    TextBlock("Accepted artifact pair (explicit only)").Bold().FontSize(11),
+                    ComboBox(manifestLabels, selectedManifest, setChosenManifest)
+                        .Header("Manifest ID / SHA").Width(210)
+                        .AutomationName("Select exact admitted bindings manifest"),
+                    choices.Locks.Length == 0
+                        ? TextBlock("Lock: none published · unqualified").FontSize(11)
+                        : ComboBox(lockLabels, selectedLock, setChosenLock)
+                            .Header("Lock ID / SHA").Width(210)
+                            .AutomationName("Select exact admitted bindings lock"),
+                    Button(Props.ArtifactChoiceBusy ? "Reading…" : "Inspect pair", () =>
+                        Props.SelectArtifacts(
+                            choices.Manifests[selectedManifest].Artifact.Id,
+                            choices.Locks.Length == 0 ? null :
+                                choices.Locks[selectedLock].Artifact.Id))
+                        .IsEnabled(!Props.ArtifactChoiceBusy)
+                        .AutomationName("Recheck explicitly chosen manifest and lock bytes"),
+                    Button("Cancel read", Props.CancelArtifactChoice)
+                        .IsEnabled(Props.ArtifactChoiceBusy)
+                        .AutomationName("Cancel explicit binding artifact read and clear old matrix")
+                ).Padding(5);
 
         void InspectReason(string code)
         {
@@ -128,6 +171,7 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
             return VStack(7,
                 WorkspaceChrome.Header("Bindings & IP", "Accepted authoring diagnostics · no IP resolver", false),
                 ModePicker(),
+                ArtifactPicker(),
                 snapshot?.Availability != BindingMatrixAvailability.Inspected
                     ? WorkspaceChrome.Empty(snapshot?.Availability.ToString() ?? "NotRun",
                         UiSafetyPolicy.Preview(snapshot?.Detail ?? "No admitted bindings.", 250))
@@ -164,6 +208,7 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
             return VStack(8,
                 WorkspaceChrome.Header("Bindings & IP", "Contract Matrix", false),
                 ModePicker(),
+                ArtifactPicker(),
                 WorkspaceChrome.Empty(snapshot?.Availability.ToString() ?? "NotRun",
                     UiSafetyPolicy.Preview(snapshot?.Detail ??
                         "Binding inspection has not completed.", 350)),
@@ -175,7 +220,10 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                             ? "Byte integrity observed · unqualified"
                             : "Unpinned · unqualified")
                     ).Padding(5).WithKey(artifact.Artifact.Id)),
-                TextBlock("For multiple locks, use explicit A/B comparison; no automatic lock choice.")
+                TextBlock(hasChoices
+                    ? "Choose an exact manifest/lock pair above, then Inspect pair. " +
+                        "A/B Compare is a separate read-only operation."
+                    : "No inspectable manifest/lock pair. Verify the accepted publication and pins.")
                     .FontSize(12),
                 Button("Tool Center catalog (passive)", () => Props.Navigate(WorkbenchView.Tools))
                     .AutomationName("Open read only Tool Center"));
@@ -220,6 +268,12 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
         return VStack(5,
             WorkspaceChrome.Header("Bindings & IP", "Contract Matrix · declared intent, not resolved IP", false),
             ModePicker(),
+            ArtifactPicker(),
+            TextBlock("Inspected authoring: " +
+                UiSafetyPolicy.Preview(snapshot.ManifestArtifactId, 85) + " · SHA " +
+                UiSafetyPolicy.Preview(snapshot.ManifestSha256, 16) +
+                " · lock " + UiSafetyPolicy.Preview(snapshot.LockArtifactId ?? "not published", 75) +
+                " · never independently qualified").FontSize(11).Opacity(0.7),
             HStack(7,
                 TextBox(query, text =>
                 {

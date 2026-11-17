@@ -2,7 +2,7 @@ using CircuitWeave.Studio.UIv2.Navigation;
 
 namespace CircuitWeave.Studio.UIv2.Commands;
 
-/// <summary>Search only UI routes. Never return project-supplied executable actions.</summary>
+/// <summary>Bounded routes and allowlisted native UI commands; never file/EDA search.</summary>
 public static class CommandPaletteIndex
 {
     public static IReadOnlyList<WorkbenchView> Find(string query)
@@ -14,5 +14,29 @@ public static class CommandPaletteIndex
                 StringComparison.OrdinalIgnoreCase))
             .Take(15).ToArray();
     }
-}
 
+    public static IReadOnlyList<StudioCommandId> FindCommands(string query)
+    {
+        string needle = (query ?? "").Trim();
+        if (needle.Length > 128) return [];
+        return Allowed.Where(cmd => StudioCommandDescriptions.Name(cmd).Contains(
+                needle, StringComparison.OrdinalIgnoreCase))
+            .Take(12).ToArray();
+    }
+
+    // Deliberately omit Find (view-local search), QuickOpen (mode switch) and
+    // any native tool operation. Commands must be explicitly mapped in StudioRoot.
+    private static readonly StudioCommandId[] Allowed =
+    [
+        StudioCommandId.OpenPublication,
+        StudioCommandId.RefreshPublication,
+        StudioCommandId.CancelLoad,
+        StudioCommandId.OpenOverview,
+        StudioCommandId.ToggleExplorer,
+        StudioCommandId.ToggleInspector,
+        StudioCommandId.ToggleOutput,
+        StudioCommandId.CloseDocument,
+        StudioCommandId.OpenToolCenter,
+        StudioCommandId.InspectDiagnostics
+    ];
+}

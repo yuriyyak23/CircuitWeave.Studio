@@ -27,13 +27,15 @@ Studio — desktop engineering workbench над опубликованными �
 Pipeline — ориентир для пользователя. Из него не выводится, что компиляция целиком существует,
 все переходы возможны или verification уже проведена.
 
+**Состояние source code на 17.11.2026:** [актуальный прогресс и открытые задачи фазы](PHASE_PROGRESS.md). Ранее приведённые макеты и приоритеты — целевые; PR #20 объединён, UXV2-DOCS предлагается к ревью отдельно. Нативная QA и независимое evidence не следуют из слияния.
+
 ## Общие документы
 
 - [IDE shell and user journeys](SHARED-UX.md) — layout, вкладки, навигация, первый запуск, виды.
 - [Publication and trust semantics](DATA-AND-TRUST.md) — контракт данных, статусы, блокировки, инструменты.
 - [Delivery sequence and dependencies](DELIVERY-PLAN.md) — PR-пакеты, границы и порядок.
 - [Acceptance and negative QA matrix](ACCEPTANCE.md) — измеримые критерии.
-- [S06: фактический прогресс и отрицательные проверки](../implementation/S06_STAGE_IV_EDGE_NAVIGATION.md) — S06-A/B после слияний #18/#24, индексированный Prev/Next в Draft, S06-C/D blocked, S06-E частично; без ложных PASS.
+- [S06 Stage IV](../implementation/S06_STAGE_IV_EDGE_NAVIGATION.md) — индексированный Prev/Next, source slice; Windows native QA NotRun.
 
 ## Основание
 

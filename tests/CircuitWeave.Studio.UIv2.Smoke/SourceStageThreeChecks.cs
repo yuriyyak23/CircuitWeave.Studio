@@ -218,6 +218,6 @@ internal static class SourceStageThreeChecks
         var dense = SourceWorkspaceIndex.Create(inventory with { Symbols = many }, null);
         Check(dense.Truncated && dense.Entries.Count == SourceWorkspaceIndex.MaximumEntries,
             "25,000-entry cap is explicitly surfaced, not treated as a complete inventory");
-        return count;
+        return count + SourceStageFourChecks.Run();
     }
 }

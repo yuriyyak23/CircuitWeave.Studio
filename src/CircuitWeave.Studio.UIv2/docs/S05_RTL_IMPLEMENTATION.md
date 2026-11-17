@@ -1,5 +1,14 @@
 # S05 RTL workspace — first bounded slice (Draft, 2026-11-17)
 
+> **Исторический baseline:** это отчёт первой итерации, а не текущее
+> состояние S05. Сводка последующих изменений и незакрытых QA-гейтов:
+> [Phase II](S05_RTL_PHASE_II.md) (merged PR #12),
+> [Phase III](S05_RTL_PHASE_III.md) (merged PR #22),
+> [Phase IV](S05_RTL_PHASE_IV.md) (proposed full-preview indexed editor),
+> [актуализированная стратегия S05](strategy/05-RTL.md).
+> Ни один из отчётов сам по себе не подтверждает Windows native acceptance.
+
+
 ## Ownership and baseline
 
 Only `CircuitWeave.Studio` is changed. Base: `master`. The standalone .NET 11 / WinUI 3 / Microsoft.UI.Reactor 0.1.0-preview.18 / Windows App SDK 2.6.6-experimental UIv2 remains parallel to the existing WinUI application. This document records **implementation in this branch, not native validation**.
