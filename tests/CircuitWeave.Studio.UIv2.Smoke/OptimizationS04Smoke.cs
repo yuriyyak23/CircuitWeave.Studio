@@ -413,6 +413,24 @@ internal static class OptimizationS04ESmoke
                 }, 1, 1, out _),
             "forged oversized preview text cannot be copied");
 
+        var diff = OptimizationWorkbenchProjector.ComparePage(previewA, previewB, 0, 0);
+        Check(diff.Available, "two inspected previews can produce independent text-only comparison");
+        Check(!OptimizationNavigationProjection.TryCopyDiffWindow(
+            diff with {
+                Rows = [new OptimizationDiffRow(1,
+                    previewB.Lines[0] with { Text = "text\\nFORGED: PASS".Replace("\\n", "\n") },
+                    null, "Left only / unpaired")]
+            }, out _),
+            "malicious multiline text cannot inject a proof claim into diff clipboard");
+        var unicode = Capture("unicode", shaA, "a😀b");
+        Check(OptimizationTextNavigator.Locate(unicode, 1).Column == 2 &&
+              OptimizationTextNavigator.Locate(unicode, 2).Column == 3,
+            "UTF-16 decoded offset counts surrogate code units, not Unicode graphemes");
+        Check(OptimizationCatalogProjection.Filter([previewA with {
+            Key = previewA.Key with { ArtifactId = null! }
+        }], "", OptimizationCatalogMode.All).Count == 0,
+            "malformed null artifact ID is excluded from filtered Explorer");
+
         string denseText = string.Concat(Enumerable.Repeat("hw.module @same\n", 100));
         var dense = Capture("first", shaA, denseText);
         OptimizationPreviewDocument[] many = Enumerable.Range(0, 8).Select(i =>
