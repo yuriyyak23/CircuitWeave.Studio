@@ -123,6 +123,18 @@ internal static class RtlS05Smoke
               "two exact independently pinned diff identities, textual difference");
         Check(diff.Rows.Count <= RtlDiffProjection.MaxLinesPerSide * 2 &&
               diff.Pages > 0, "bounded diff rows");
+        var sameArtifactNextRevision = right with
+        {
+            Identity = left.Identity with { Revision = 3, Sha256 = DigestB }
+        };
+        Check(RtlDiffProjection.Compare(left, sameArtifactNextRevision).Right ==
+              sameArtifactNextRevision.Identity,
+              "same artifact name in new revision retains independent digest and scope");
+        var truncatedA = left with { Text = new string('z', 600) };
+        var truncatedB = right with { Text = new string('z', 600) };
+        Check(RtlDiffProjection.Compare(truncatedA, truncatedB).Rows
+              .All(row => row.Kind != "Same text"),
+              "two identically truncated lines do not falsely match as complete");
         var previousRevision = right with {
             Identity = right.Identity with { Revision = 1, ProjectId = "another-project" }
         };
