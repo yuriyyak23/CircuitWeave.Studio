@@ -253,4 +253,5 @@ Check(OptimizationPreviewProjector.Search(denseMlir, "hw.module").Count <=
 Check(OptimizationPreviewProjector.Search(denseMlir, new string('a', 129)).Count == 0,
     "S04 overlong search fails closed");
 
+BindingMatrixChecks.Run(Check);
 Console.WriteLine("UIv2 pure contract smoke: " + checks + " checks passed (no Windows GUI tested).");
