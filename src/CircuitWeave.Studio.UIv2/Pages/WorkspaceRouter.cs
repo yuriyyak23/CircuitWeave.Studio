@@ -16,7 +16,8 @@ internal static class WorkspaceRouter
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse)),
         WorkbenchView.Sources => Microsoft.UI.Reactor.Factories.Component<
-            SourceWorkspacePage, SourcePageProps>(new(session, stale, revision, browse, showSourceDetails)),
+            SourceWorkspacePage, SourcePageProps>(new(session, stale, revision, browse, showSourceDetails))
+            .WithKey("s01:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Bindings => Microsoft.UI.Reactor.Factories.Component<
             BindingsWorkspacePage, SessionPageProps>(new(session, stale)),
         WorkbenchView.Hwir => Microsoft.UI.Reactor.Factories.Component<
