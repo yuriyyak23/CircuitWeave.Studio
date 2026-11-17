@@ -61,3 +61,55 @@ Done when a hardware engineer can explain why each binding is usable or
 blocked from the table without inspecting raw JSON, and no "Verified"
 appears without independently grounded evidence.
 Связанные core роли: P01, P02, P11; Studio BindingsExplorer/IP Providers.
+
+## Фактический прогресс S02 — 17 ноября 2026
+
+> Этот раздел — инвентаризация реализованных *read-only UI-проекций*, а не
+> свидетельство исполнения EDA, квалификации IP или успешной Windows-приёмки.
+> Актуализировано после реализации исходников S02, итерация IV.
+> [Технический отчёт IV](../S02_FUNCTIONAL_IV.md),
+> [отчёт III](../S02_FUNCTIONAL_III.md),
+> [отчёт II](../S02_FUNCTIONAL_II.md).
+
+| Доставка | Факт в исходниках | Остаточный gate |
+|---|---|---|
+| S02-A: Contract Matrix | **Source implemented / QA partial**. Строгий `hwbindings/v0.2` + lock `v0.1`, SHA/size и точные bindingId; 35 строк/страница, сортировки, фильтры, Inspector, authoring/reader причины. В IV добавлен **явный выбор принятой пары manifest/lock** при нескольких артефактах, без угадывания связей и без переноса старого выбора. | Windows build/smoke и native GUI; handle-pinned immutable reader capture как отдельная security integration |
+| S02-B: диагностика и зависимости | **Partial**. Bounded triage по причинам и `ProviderId + ProviderVersion`; каждая запись Unqualified. Есть reader lock drift/missing/uncheckable и producer-authored blocker text с раздельным origin. | Настоящие producer-owned dependency edges, typed diagnostic codes для width/clock/protocol/license и независимая квалификация |
+| S02-C: IP/Source/HWIR cross-probe | **Blocked**. Ручной переход к соседней стадии явно помечен как manual. Имён недостаточно для exact relation. Существующие passive provider tools не перенесены в новый executor. | Versioned `bindingId + source identity + HWIR identity + оба artifact SHA`, отдельно независимо проверенные provider/evidence scope |
+| S02-A/B: Compare accepted locks | **Source implemented / QA partial**. Явные A/B lock IDs внутри одного принятого project, отдельные digest-проверки, изменения +/−/Δ и exact-ID контекст обоих принятых manifest, без сведения scope к «совместимо». | Реальная публикация с двумя проверяемыми locks, Windows QA/throughput; cross-project semantics запрещены |
+| S02-D: native acceptance | **NotRun (у исполнителя)**. Smoke-fixtures и негативные проверки написаны, но без подтверждённого локального .NET/WinUI прогона. | Windows x64 build+smoke, keyboard/focus/UIA/Narrator/HC/DPI 100–200%, 1366×768/1440×900, p95/RSS и zero unexpected EDA process trace |
+
+### Последовательность пользовательского сценария после IV
+
+1. Открыть **принятую** `studio.project.json` — только loader формирует
+   `StudioWorkspaceSession`. Если опубликован однозначный manifest/lock,
+   прежний auto-inspect сохраняется.
+2. Если несколько принятых manifest либо locks, Contract Matrix показывает
+   **явный** выбор artifact ID с короткой SHA-подсказкой. `Inspect pair`
+   повторно проверяет declared SHA-256 + byte length каждого выбранного файла
+   через существующий bounded reader; никакого automatic `first`, поиска
+   `lock` по имени или кандидатов из workspace.
+3. Выбор новой пары удаляет прежний Inspector selection **до** чтения. Только
+   результат того же `StudioWorkspaceSession` и revision допускается в
+   общую Contract Matrix/Inspector; отмена или открытие другой публикации
+   инвалидируют запрос. Нет выбранного lock — только когда accepted locks = 0.
+4. Triage/Compare продолжает работать с отдельными источниками: triage по
+   активной принятой матрице; compare независимо читает обе выбранные A/B
+   пары. Ни одно действие не превращает declared `verified` в Verified.
+
+### Незаполненные контракты и границы
+
+- Schema-producer: typed `hwbindings/v0.3`, lock `v0.2`, exact
+  binding→source/HWIR и provider/version/license/clock/reset/ports/protocol
+  + структурированные диагностики (resolver/evidence authority принадлежит Core).
+- Runtime: строгий handle-pinned capture вместо повторного `OpenAsync`
+  исходного принятого пути. Нынешний reader повторно сверяет SHA и size,
+  но это *не* полноценный race-proof immutable handle.
+- S02 UI остаётся без собственного resolver, генератора, проверки RTL,
+  IP package manager, auto-fetch, YAML/SystemRDL hook или EDA executor.
+- Факт запуска программы после предыдущих PR не доказывает прохождение
+  отдельного IV smoke, security/trust gate или native accessibility.
+
+**Важно:** "viewer source implemented" не равнозначно `S02 Done`.
+До завершения producer contracts и нативных QA S02-B/C/D остаются
+**Partial/Blocked/NotRun**.
