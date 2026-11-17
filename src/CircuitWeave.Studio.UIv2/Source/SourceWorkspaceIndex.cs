@@ -1,5 +1,6 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
+using System.Runtime.CompilerServices;
 
 namespace CircuitWeave.Studio.UIv2.Source;
 
@@ -73,6 +74,16 @@ public sealed record SourceWorkspaceSelection(
 public sealed class SourceWorkspaceIndex
 {
     public const int MaximumEntries = 25_000;
+    // One immutable accepted-session instance owns one index across stage TabView
+    // remounts. Weak keys release the projection when a project is replaced.
+    // Never join by project title/id or hold a global strong session reference.
+    private static readonly ConditionalWeakTable<StudioWorkspaceSession, SourceWorkspaceIndex>
+        AcceptedIndexes = new();
+
+    public static SourceWorkspaceIndex ForAcceptedSession(StudioWorkspaceSession? session) =>
+        session is null ? Create(null, null) : AcceptedIndexes.GetValue(
+            session, s => Create(s.SourceInventory, s.CapturedSourceTexts));
+
     private readonly IReadOnlyDictionary<string, string>? _captured;
     private readonly IReadOnlyList<SourceOutlineEntry> _entries;
     private readonly HashSet<SourceOutlineEntry> _entryMembership;
