@@ -194,7 +194,9 @@ public sealed record OptimizationDocumentTabs(
         IReadOnlyList<OptimizationPreviewDocument> documents)
     {
         var open = Open.Where(k => k != key && Admitted(k, documents)).ToArray();
-        return new(open, Active == key ? open.LastOrDefault() : Active,
-            Comparison == key ? null : Comparison);
+        var active = Active == key ? open.LastOrDefault() : Active;
+        var comparison = Comparison == key || Comparison == active ||
+            Comparison is { } peer && !Admitted(peer, documents) ? null : Comparison;
+        return new(open, active, comparison);
     }
 }
