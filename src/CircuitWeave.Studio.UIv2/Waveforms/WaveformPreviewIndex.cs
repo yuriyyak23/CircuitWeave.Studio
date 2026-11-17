@@ -60,14 +60,20 @@ public sealed class WaveformPreviewIndex
     public const int MaxVisibleTransitionsPerRow = 96;
     public const int CanvasWidth = 580;
     private readonly IReadOnlyDictionary<string, StudioVcdTransition[]> _byCode;
+    private readonly IReadOnlyDictionary<string, StudioSignalDescription> _byName;
 
     private WaveformPreviewIndex(StudioVcdTimeline source, ulong previewEnd,
-        IReadOnlyDictionary<string, StudioVcdTransition[]> byCode)
+        IReadOnlyDictionary<string, StudioVcdTransition[]> byCode,
+        IReadOnlyDictionary<string, StudioSignalDescription> byName)
     {
         Source = source;
         PreviewEnd = previewEnd;
         _byCode = byCode;
+        _byName = byName;
     }
+
+    public StudioSignalDescription? FindSignal(string name) =>
+        _byName.TryGetValue(name, out var signal) ? signal : null;
 
     public StudioVcdTimeline Source { get; }
     public ulong PreviewEnd { get; }
@@ -79,6 +85,7 @@ public sealed class WaveformPreviewIndex
         if (source.Transitions.Count > VcdTimelineReader.MaxPreviewTransitions)
             throw new InvalidDataException("Published preview exceeds reader bound.");
         var widths = new Dictionary<string, int>(StringComparer.Ordinal);
+        var byName = new Dictionary<string, StudioSignalDescription>(StringComparer.Ordinal);
         foreach (StudioSignalDescription declaration in source.Catalog.Signals)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -86,6 +93,8 @@ public sealed class WaveformPreviewIndex
                 existing != declaration.Width)
                 throw new InvalidDataException("Conflicting width for aliased VCD code.");
             widths[declaration.VcdCode] = declaration.Width;
+            if (!byName.TryAdd(declaration.HierarchicalName, declaration))
+                throw new InvalidDataException("Duplicate exact VCD signal identity.");
         }
 
         var grouped = new Dictionary<string, List<StudioVcdTransition>>(StringComparer.Ordinal);
@@ -110,7 +119,8 @@ public sealed class WaveformPreviewIndex
         // A truncated preview does NOT cover the full source LastTimestamp.
         ulong observedEnd = source.Truncated ? (hasPrevious ? previous : 0UL) : source.LastTimestamp;
         return new(source, observedEnd,
-            grouped.ToDictionary(pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.Ordinal));
+            grouped.ToDictionary(pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.Ordinal),
+            byName);
     }
 
     private StudioVcdTransition[] Get(string code) =>
