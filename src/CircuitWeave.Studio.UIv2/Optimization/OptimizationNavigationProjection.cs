@@ -90,11 +90,11 @@ public static class OptimizationNavigationProjection
         StringBuilder report = new StringBuilder();
         report.AppendLine("UI-DERIVED independent MLIR text comparison (displayed windows ONLY)");
         report.AppendLine("No observed pass order, before/after, node correspondence, verification or PPA.");
-        report.AppendLine("Project: " + diff.LeftKey.ProjectId +
+        report.AppendLine("Project: " + SafeIdentity(diff.LeftKey.ProjectId) +
             " | accepted revision: " + diff.LeftKey.AcceptedRevision);
-        report.AppendLine("LEFT artifact: " + diff.LeftKey.ArtifactId +
+        report.AppendLine("LEFT artifact: " + SafeIdentity(diff.LeftKey.ArtifactId) +
             " | inspected SHA-256: " + diff.LeftKey.Sha256);
-        report.AppendLine("RIGHT artifact: " + diff.RightKey.ArtifactId +
+        report.AppendLine("RIGHT artifact: " + SafeIdentity(diff.RightKey.ArtifactId) +
             " | inspected SHA-256: " + diff.RightKey.Sha256);
         report.AppendLine("Window-local unpaired text rows: " + ChangedRows(diff));
         foreach (OptimizationDiffRow row in diff.Rows)
@@ -105,6 +105,15 @@ public static class OptimizationNavigationProjection
         }
         text = report.ToString();
         return true;
+    }
+
+    private static string SafeIdentity(string value)
+    {
+        const int max = 256;
+        StringBuilder cleaned = new StringBuilder(Math.Min(value.Length, max));
+        for (int i = 0; i < Math.Min(value.Length, max); i++)
+            cleaned.Append(char.IsControl(value[i]) ? ' ' : value[i]);
+        return cleaned.ToString() + (value.Length > max ? " [ID truncated]" : "");
     }
 
     private static string Display(OptimizationTextLine? line) =>
