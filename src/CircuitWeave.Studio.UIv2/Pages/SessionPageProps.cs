@@ -11,7 +11,8 @@ internal sealed record HwirPageProps(StudioWorkspaceSession? Session, bool Stale
     string? SelectedId, Action<string> SelectNode, long Revision);
 internal sealed record SourcePageProps(StudioWorkspaceSession? Session, bool Stale,
     long Revision, Action OpenPublication, Action<SourceWorkspaceSelection?> ShowSourceDetails,
-    SourceComparisonPin? Pinned, Action<SourceComparisonPin?> Pin);
+    SourceComparisonPin? Pinned, Action<SourceComparisonPin?> Pin,
+    SourceEditorUiState EditorState, Action<SourceEditorUiState> SaveEditorState);
 internal sealed record BindingsPageProps(StudioWorkspaceSession? Session,
     BindingMatrixSnapshot? Matrix, bool Stale, long Revision,
     BindingRowSelection? Selected, Action<BindingRowSelection> Select,

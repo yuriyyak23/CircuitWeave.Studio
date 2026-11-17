@@ -22,24 +22,41 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
 {
     public override Element Render()
     {
-        (string? symbolSearch, Action<string>? setSymbolSearch) = UseState("");
-        (HashSet<string>? collapsed, Action<HashSet<string>>? setCollapsed) = UseState(new HashSet<string>(StringComparer.Ordinal));
-        (string? selectedKey, Action<string?>? setSelectedKey) = UseState<string?>(null);
-        (string? codeSearch, Action<string>? setCodeSearch) = UseState("");
-        (string? goToLine, Action<string>? setGoToLine) = UseState("");
-        (int firstLine, Action<int>? setFirstLine) = UseState(1);
-        (int activeLine, Action<int>? setActiveLine) = UseState(1);
-        (int activeColumn, Action<int>? setActiveColumn) = UseState(0);
-        (double fontSize, Action<double>? setFontSize) = UseState(13.0);
-        (bool groupFiles, Action<bool>? setGroupFiles) = UseState(false);
-        (bool blockingOnly, Action<bool>? setBlockingOnly) = UseState(false);
-        (bool compareOpen, Action<bool>? setCompareOpen) = UseState(false);
-        (bool hitsOpen, Action<bool>? setHitsOpen) = UseState(false);
-        (string? notice, Action<string>? setNotice) = UseState("");
-        ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
+        // The stage TabView currently unmounts inactive pages. All user navigation
+        // stays in the shell and is keyed by the ACCEPTED project/revision.
+        SourceEditorUiState editor = Props.EditorState.IsCurrent(
+            Props.Session?.Project.ProjectId, Props.Revision)
+            ? Props.EditorState
+            : SourceEditorUiState.Initial(Props.Session?.Project.ProjectId, Props.Revision);
+        string symbolSearch = editor.SymbolQuery;
+        IReadOnlySet<string> collapsed = editor.Collapsed ?? new HashSet<string>(StringComparer.Ordinal);
+        string? selectedKey = editor.SelectedKey;
+        string codeSearch = editor.CodeQuery;
+        string goToLine = editor.GoToText;
+        int firstLine = editor.FirstLine;
+        int activeLine = editor.ActiveLine;
+        int activeColumn = editor.ActiveColumn;
+        double fontSize = editor.FontSize;
+        bool groupFiles = editor.GroupFiles;
+        bool blockingOnly = editor.BlockingOnly;
+        bool compareOpen = editor.CompareOpen;
+        bool hitsOpen = editor.HitsOpen;
+        string notice = editor.Notice;
 
-        SourceWorkspaceIndex index = UseMemo(() => SourceWorkspaceIndex.Create(
-            Props.Session?.SourceInventory, Props.Session?.CapturedSourceTexts),
+        void Save(SourceEditorUiState next) => Props.SaveEditorState(next);
+        void setSymbolSearch(string value) => Save(editor with { SymbolQuery = value });
+        void setGoToLine(string value) => Save(editor with { GoToText = value });
+        void setFontSize(double value) => Save(editor with { FontSize = value });
+        void setGroupFiles(bool value) => Save(editor with { GroupFiles = value });
+        void setBlockingOnly(bool value) => Save(editor with { BlockingOnly = value });
+        void setCompareOpen(bool value) => Save(editor with { CompareOpen = value });
+        void setHitsOpen(bool value) => Save(editor with { HitsOpen = value });
+        void setNotice(string value) => Save(editor with { Notice = value });
+        ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
+        ElementRef<TextBox> outlineRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
+
+        SourceWorkspaceIndex index = UseMemo(() =>
+            SourceWorkspaceIndex.ForAcceptedSession(Props.Session),
             new object[] { Props.Session!, Props.Revision });
 
         if (Props.Session is null)
@@ -86,12 +103,15 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         string block = SourceHwirJump.BlockReason(Props.Session, selection,
             Props.Revision, Props.Stale);
 
+        SourceSymbolFacts facts = UseMemo(() => SourceSymbolFacts.Capture(
+            Props.Session, Props.Revision, selected, Props.Stale),
+            new object[] { Props.Session!, Props.Revision, selected?.Key ?? "", Props.Stale });
         SourceComparisonPin? currentPin = SourceComparisonPin.Capture(identity, document);
         SourceComparisonResult? difference = UseMemo(() => compareOpen
             ? SourceComparisonResult.Compare(Props.Pinned, currentPin) : null,
             new object[] { compareOpen, Props.Pinned!, currentPin! });
 
-        void GoTo(int line, int column = 0)
+        void GoTo(int line, int column = 0, bool hideHits = false)
         {
             if (document is null) return;
             if (line < 1 || line > document.Lines.Count)
@@ -99,23 +119,22 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 setNotice("Line is outside the bounded accepted text projection.");
                 return;
             }
-            setFirstLine(Math.Max(1, line - 3));
-            setActiveLine(line);
-            setActiveColumn(column);
-            setNotice("Decoded captured-source coordinate " + line + ":" +
-                Math.Max(1, column) + " · local view only.");
+            Save(editor.GoTo(line, column) with
+            {
+                HitsOpen = hideHits ? false : editor.HitsOpen,
+                Notice = "Decoded captured-source coordinate " + line + ":" +
+                    Math.Max(1, column) + " · local view only."
+            });
         }
 
         void Select(SourceOutlineEntry entry)
         {
-            setSelectedKey(entry.Key);
-            setFirstLine(Math.Max(1, entry.Line ?? 1));
-            setActiveLine(entry.Line ?? 1);
-            setActiveColumn(entry.Column ?? 0);
-            setGoToLine("");
-            setNotice(index.IsAmbiguous(entry)
-                ? "Duplicate exact symbol/location identity. Source opening is blocked."
-                : "Selected exact published assembly/type/member/location.");
+            Save(editor.Select(entry) with
+            {
+                Notice = index.IsAmbiguous(entry)
+                    ? "Duplicate exact symbol/location identity. Source opening is blocked."
+                    : "Selected exact published assembly/type/member/location."
+            });
             Props.ShowSourceDetails(SourceWorkspaceSelection.Capture(
                 Props.Session, Props.Revision, entry));
         }
@@ -124,7 +143,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         {
             HashSet<string> next = new HashSet<string>(collapsed, StringComparer.Ordinal);
             if (!next.Add(key)) next.Remove(key);
-            setCollapsed(next);
+            Save(editor with { Collapsed = next });
         }
 
         void Find(bool backward)
@@ -159,12 +178,37 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             { setNotice("Clipboard unavailable: " + ex.GetType().Name); }
         }
 
+        void CopyFacts()
+        {
+            if (!facts.CanCopy || Props.Stale) return;
+            try
+            {
+                DataPackage package = new DataPackage();
+                package.SetText(facts.CopyText());
+                Clipboard.SetContent(package);
+                setNotice("Copied exact accepted source-only observations · not Roslyn admission/evidence.");
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or
+                InvalidOperationException or UnauthorizedAccessException)
+            {
+                setNotice("Clipboard unavailable: " + ex.GetType().Name);
+            }
+        }
+
         void OnKey(object _, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs args)
         {
             bool ctrl = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
                 VirtualKey.Control) & CoreVirtualKeyStates.Down) != 0;
             bool shift = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
                 VirtualKey.Shift) & CoreVirtualKeyStates.Down) != 0;
+            if (ctrl && shift && args.Key == VirtualKey.O)
+            {
+                if (editor.OutlineVisible)
+                    outlineRef.Current?.Focus(FocusState.Programmatic);
+                else Save(editor with { OutlineVisible = true });
+                args.Handled = true;
+                return;
+            }
             if (ctrl && args.Key == VirtualKey.F)
             {
                 searchRef.Current?.Focus(FocusState.Programmatic);
@@ -190,7 +234,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             TextBlock("SOURCE OUTLINE").Bold().FontSize(12).Padding(6).Grid(row: 0, column: 0),
             TextBox(symbolSearch, value =>
                 setSymbolSearch(value.Length > 256 ? value[..256] : value),
-                placeholderText: "Assembly / full member ID / file")
+                placeholderText: "Assembly / full member ID / file").Ref(outlineRef)
                 .AutomationName("Search exact C# symbol IDs, assemblies and files")
                 .Grid(row: 1, column: 0),
             VStack(4,
@@ -255,6 +299,9 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Auto, GridSize.Star(), GridSize.Auto],
             HStack(8,
+                Button(editor.OutlineVisible ? "Hide outline" : "Show outline",
+                    () => Save(editor with { OutlineVisible = !editor.OutlineVisible }))
+                    .AutomationName("Toggle C# symbols outline pane"),
                 TextBlock(selected is null ? "Captured C#" :
                     UiSafetyPolicy.Preview(selected.File is null ?
                         selected.Label : System.IO.Path.GetFileName(selected.File), 65))
@@ -266,9 +313,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             HStack(6,
                 TextBox(codeSearch, value =>
                 {
-                    setCodeSearch(value.Length > 128 ? value[..128] : value);
-                    setHitsOpen(false);
-                    setActiveColumn(0);
+                    Save(editor.ForQuery(value));
                 }, placeholderText: "Find text · Ctrl+F / F3")
                     .Width(190).Ref(searchRef)
                     .AutomationName("Find literal text in captured C# editor"),
@@ -311,6 +356,9 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                     () => setCompareOpen(!compareOpen))
                     .IsEnabled(Props.Pinned is not null)
                     .AutomationName("Compare two independently accepted exact C# source identities"),
+                Button(editor.FactsVisible ? "Hide facts" : "Facts",
+                    () => Save(editor with { FactsVisible = !editor.FactsVisible }))
+                    .AutomationName("Toggle exact published source-only facts pane"),
                 Button("Details", () => Props.ShowSourceDetails(selection))
                     .IsEnabled(selection is not null)
                     .AutomationName("Open exact source provenance in global Inspector"),
@@ -369,7 +417,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                         columns: [GridSize.Star()],
                         rows: [GridSize.Star()],
                         Border(VirtualList(
-                            itemCount: hitsOpen ? Math.Min(60, hits.Count) : visible.Count,
+                            itemCount: hitsOpen ? hits.Count : visible.Count,
                             renderItem: i =>
                             {
                                 if (hitsOpen)
@@ -379,8 +427,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                                         UiSafetyPolicy.Preview(hit.Preview, 135),
                                         () =>
                                         {
-                                            GoTo(hit.Line, hit.Column);
-                                            setHitsOpen(false);
+                                            GoTo(hit.Line, hit.Column, hideHits: true);
                                         }).AutomationName("Go to source search hit " +
                                             hit.Line + ":" + hit.Column);
                                 }
@@ -403,7 +450,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                                 ).Padding(1);
                             },
                             getItemKey: i => hitsOpen
-                                ? "hit:" + hits[i].Line + ":" + hits[i].Column
+                                ? "hit:" + i + ":" + hits[i].Line + ":" + hits[i].Column
                                 : "line:" + visible[i].Number,
                             itemHeight: Math.Max(28, fontSize + 14))
                             .AutomationName(hitsOpen ? "Search results" :
@@ -427,11 +474,42 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             ).Padding(4).Grid(row: 4, column: 0)
         ).Padding(6);
 
+        // Context stays below the editor, not in a second page or toolbar.
+        // Its limited height leaves the captured C# as the dominant visual surface.
+        Element factsPanel = Border(ScrollView(VStack(5,
+            HStack(10,
+                TextBlock("PUBLISHED SOURCE FACTS · NOT ROSLYN ADMISSION")
+                    .Bold().FontSize(12),
+                Button("Copy facts", CopyFacts).IsEnabled(facts.CanCopy && !Props.Stale)
+                    .AutomationName("Copy exact source-only producer observations")),
+            TextBlock(facts.Reason).FontSize(11),
+            ForEach(facts.Properties.Take(16).ToArray(), (fact, i) =>
+                TextBlock(fact.Label + ": " +
+                    UiSafetyPolicy.Preview(fact.Value, 175))
+                    .FontSize(11).IsTextSelectionEnabled().WithKey("fact:" + i)),
+            ForEach(facts.Dependencies.Take(8).ToArray(), (dependency, i) =>
+                TextBlock("Observed edge " + dependency.Kind + " → " +
+                    UiSafetyPolicy.Preview(dependency.Assembly + "/" + dependency.Target, 130) +
+                    " @ " + UiSafetyPolicy.Preview(dependency.File, 65) +
+                    ":" + dependency.Line).FontSize(11)
+                    .WithKey("dep:" + i))
+        ).Padding(8))).Background(Theme.CardBackground)
+            .AutomationName("Bounded source-only compiler facts; not verification");
+        Element editorArea = editor.FactsVisible
+            ? Grid(
+                columns: [GridSize.Star()],
+                rows: [GridSize.Star(), GridSize.Px(170)],
+                code.Grid(row: 0, column: 0),
+                factsPanel.Grid(row: 1, column: 0))
+            : code;
+
         return Grid(
-            columns: [GridSize.Px(295), GridSize.Star()],
+            columns: [GridSize.Px(editor.OutlineVisible ? 295 : 0), GridSize.Star()],
             rows: [GridSize.Star()],
-            Border(outline).Background(Theme.CardBackground).Grid(row: 0, column: 0),
-            code.Grid(row: 0, column: 1)
+            editor.OutlineVisible
+                ? Border(outline).Background(Theme.CardBackground).Grid(row: 0, column: 0)
+                : Empty(),
+            editorArea.Grid(row: 0, column: 1)
         ).VAlign(VerticalAlignment.Stretch)
             .OnPreviewKeyDown(OnKey);
     }

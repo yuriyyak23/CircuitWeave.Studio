@@ -36,6 +36,8 @@ internal sealed class StudioRoot : Component
         (string? selectedNode, Action<string?>? setSelectedNode) = UseState<string?>(null);
         (SourceWorkspaceSelection? selectedSource, Action<SourceWorkspaceSelection?>? setSelectedSource) = UseState<SourceWorkspaceSelection?>(null);
         (SourceComparisonPin? pinnedSource, Action<SourceComparisonPin?>? pinSource) = UseState<SourceComparisonPin?>(null);
+        (SourceEditorUiState? sourceEditor, Action<SourceEditorUiState>? setSourceEditor) =
+            UseState(SourceEditorUiState.Initial(null, 0));
         (bool showExplorer, Action<bool>? setExplorer) = UseState(true);
         (bool showInspector, Action<bool>? setInspector) = UseState(false);
         (bool showOutput, Action<bool>? setOutput) = UseState(false);
@@ -63,6 +65,15 @@ internal sealed class StudioRoot : Component
                 setSelectedBinding(selection);
                 setInspector(true);
             }
+        }
+
+        void SaveSourceEditor(SourceEditorUiState next)
+        {
+            // Old callbacks from a discarded page/revision cannot change the active editor.
+            if (workspace is not null && ReferenceEquals(workspace, _acceptedSelectionSession) &&
+                docs.Revision == _acceptedSelectionRevision &&
+                next.IsCurrent(workspace.Project.ProjectId, docs.Revision))
+                setSourceEditor(next);
         }
 
         void ShowSourceDetails(SourceWorkspaceSelection? selection)
@@ -106,6 +117,7 @@ internal sealed class StudioRoot : Component
                 if (pinnedSource is not null &&
                     pinnedSource.Identity.ProjectId != accepted.Project.ProjectId)
                     pinSource(null);
+                setSourceEditor(SourceEditorUiState.Initial(accepted.Project.ProjectId, nextDocuments.Revision));
                 setWorkspace(accepted);
                 setBindings(projection);
                 setPath(accepted.ProjectPath);
@@ -173,7 +185,8 @@ internal sealed class StudioRoot : Component
 
         Element active = WorkspaceRouter.Render(docs.Active, workspace, Open, () => _ = BrowseAsync(),
             selectedNode, SelectNode, stale, docs.Revision, ShowSourceDetails,
-            bindings, selectedBinding, SelectBinding, pinnedSource, pinSource);
+            bindings, selectedBinding, SelectBinding, pinnedSource, pinSource,
+            sourceEditor, SaveSourceEditor);
 
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
             () => _ = BrowseAsync(), Refresh, Cancel, Open,
