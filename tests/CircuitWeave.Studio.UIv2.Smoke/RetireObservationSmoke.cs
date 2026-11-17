@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.Traces;
 using CircuitWeave.Studio.UIv2.Waveforms;
 
