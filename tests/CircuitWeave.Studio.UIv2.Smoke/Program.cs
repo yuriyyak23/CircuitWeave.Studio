@@ -254,4 +254,5 @@ Check(OptimizationPreviewProjector.Search(denseMlir, new string('a', 129)).Count
     "S04 overlong search fails closed");
 
 BindingMatrixChecks.Run(Check);
+checks += RtlS05Smoke.Run();
 Console.WriteLine("UIv2 pure contract smoke: " + checks + " checks passed (no Windows GUI tested).");
