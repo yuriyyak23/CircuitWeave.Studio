@@ -102,7 +102,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 new S03ProjectionRequest(index, Props.SelectedId, "", group,
                     groupFilter, collapsed, focus, depth, selectedEdgesOnly, typedFilter,
                     focusDirection),
-            new object[] { index!, Props.SelectedId!, search, group, groupFilter!,
+            new object[] { index!, Props.SelectedId!, group, groupFilter!,
                 collapsed, focus, depth, selectedEdgesOnly, typedFilter, focusDirection });
 
         // Projection scans and layout are off the Reactor Render/UI thread.
@@ -477,41 +477,69 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             body = mode == 0 ? Draw(view) : RenderTable(view);
 
         Element toolbar = HStack(6,
-            Button("Graph", () => setMode(0)).AutomationName("HWIR graph view"),
-            Button("Hierarchy", () => setMode(1)).AutomationName("HWIR hierarchy view"),
-            Button("Table", () => { setMode(2); setTablePage(0); }).AutomationName("HWIR table fallback"),
+            Button("Graph", () => { setMode(0); setAutoFit(true); })
+                .AutomationName("HWIR graph view"),
+            Button("Hierarchy", () => setMode(1))
+                .AutomationName("HWIR hierarchy view"),
+            Button("Table", () => { setMode(2); setTablePage(0); })
+                .AutomationName("HWIR table view"),
             TextBox(search, value => setSearch(value.Length > 128 ? value[..128] : value),
-                placeholderText: "Node ID or name").Width(185).Ref(searchRef)
-                .AutomationName("Search published HWIR nodes, Control F"),
+                placeholderText: "Published ID / name").Width(170).Ref(searchRef)
+                .AutomationName("Search published HWIR, Control F"),
             Button("Find", FindNode).IsEnabled(index is not null),
-            Button("Fit", Fit).AutomationName("Fit visible graph"),
-            Button("−", () => setZoom(Math.Clamp(zoom - 0.1, 0.35, 2))),
-            Button("+", () => setZoom(Math.Clamp(zoom + 0.1, 0.35, 2))));
-
-        Element filters = HStack(7,
-            Button("Top module", () =>
+            Button("Fit", Fit).IsEnabled(view is not null),
+            Button("−", () =>
+            {
+                setAutoFit(false);
+                var next = HwirDirectedLayout.ZoomAt(new(zoom, panX, panY),
+                    viewportWidth / 2, viewportHeight / 2, 1 / 1.12);
+                setZoom(next.Zoom); setPanX(next.PanX); setPanY(next.PanY);
+            }).AutomationName("Zoom out HWIR"),
+            Button("+", () =>
+            {
+                setAutoFit(false);
+                var next = HwirDirectedLayout.ZoomAt(new(zoom, panX, panY),
+                    viewportWidth / 2, viewportHeight / 2, 1.12);
+                setZoom(next.Zoom); setPanX(next.PanX); setPanY(next.PanY);
+            }).AutomationName("Zoom in HWIR"),
+            Button("Top scope", () =>
             {
                 if (capture is null) return;
                 string top = capture.Graph.TopModuleId;
                 setGrouping(0);
-                setGroupFilter(top); // exact published module ID, never strip prefix
-                setFocus(false);
-                setMode(0);
+                // The importer keeps child ModuleId in unprefixed producer form.
+                setGroupFilter(top.StartsWith("module:", StringComparison.Ordinal)
+                    ? top["module:".Length..] : top);
+                setFocus(false); setAutoFit(true); setMode(0);
             }).IsEnabled(capture is not null && index is not null),
-            Button(focus ? "Neighbourhood on" : "Neighbourhood off",
-                () => setFocus(!focus)).IsEnabled(Props.SelectedId is not null),
+            Button(focus ? "Local" : "All", () => { setFocus(!focus); setAutoFit(true); })
+                .AutomationName("Toggle bounded graph neighbourhood")
+                .IsEnabled(Props.SelectedId is not null),
+            Button("Filters" + (showFilters ? " ▴" : " ▾"),
+                () => setShowFilters(!showFilters))
+                .AutomationName("Show HWIR graph filters"),
+            Button(inspectorOpen ? "Hide details" : "Inspect",
+                () => setInspectorOpen(!inspectorOpen))
+                .AutomationName("Toggle HWIR context inspector"));
+
+        Element filters = showFilters ? HStack(7,
             Button("Depth " + depth, () => setDepth((depth + 1) % 4)),
-            Button(typedFilter switch { 1 => "Ports", 2 => "Clock edges",
-                3 => "Reset edges", _ => "All kinds" },
-                () => setTypedFilter((typedFilter + 1) % 4)),
-            Button(selectedEdgesOnly ? "Selected edges" : "All visible edges",
+            Button(focusDirection switch
+                { 1 => "Fan-in", 2 => "Fan-out", _ => "Both directions" },
+                () => setFocusDirection((focusDirection + 1) % 3)),
+            Button(typedFilter switch
+                { 1 => "Ports", 2 => "Clock edges", 3 => "Reset edges", _ => "All types" },
+                () => { setTypedFilter((typedFilter + 1) % 4); setAutoFit(true); }),
+            Button(selectedEdgesOnly ? "Selected edges" : "All edges",
                 () => setSelectedEdgesOnly(!selectedEdgesOnly)),
             Button("Clear filters", () =>
             {
-                setSearch(""); setGroupFilter(null); setFocus(false);
+                setSearch(""); setGrouping(0); setGroupFilter(null);
+                setFocus(false); setDepth(1); setFocusDirection(0);
                 setTypedFilter(0); setSelectedEdgesOnly(false);
                 setCollapsed(new HashSet<string>(StringComparer.Ordinal));
-            }));
+                setAutoFit(true);
+            })) : Empty();
 
         void OnKey(object _, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
         {
@@ -539,14 +567,14 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
 
         return Grid(
             columns: [GridSize.Star()],
-            rows: [GridSize.Auto, GridSize.Auto, GridSize.Star()],
+            rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
             VStack(4,
                 HStack(12,
                     TextBlock("HWIR · " + (capture is null ? "No artifact" :
-                        UiSafetyPolicy.Preview(capture.Graph.Title, 75))).Bold().FontSize(19),
+                        UiSafetyPolicy.Preview(capture.Graph.Title, 75))).Bold().FontSize(16),
                     TextBlock(Props.Stale ? "STALE" : "StructuralOnly · Unqualified")
                         .FontSize(11).Opacity(0.7)),
-                toolbar, filters).Padding(8).Grid(row: 0, column: 0),
+                toolbar, filters).Padding(6).Grid(row: 0, column: 0),
             body.Grid(row: 1, column: 0),
             VStack(4,
                 TextBlock(view is null
@@ -560,7 +588,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                     $"Layout: deterministic local · graph issues: {index.IssueCount} · Graphviz not invoked")
                     .FontSize(11).Opacity(0.75),
                 TextBlock(notice).FontSize(11).Opacity(0.75)
-            ).Padding(8).Grid(row: 2, column: 0)
+            ).Padding(5).Grid(row: 2, column: 0)
         ).OnPreviewKeyDown(OnKey);
     }
 }
