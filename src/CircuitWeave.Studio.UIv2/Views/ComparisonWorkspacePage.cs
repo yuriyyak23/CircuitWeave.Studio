@@ -21,10 +21,15 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
     public override Element Render()
     {
         ComparisonInventory? inventory = Props.Inventory;
-        Element Side(string title, ComparisonSideInventory? s) =>
+        Element Side(string title, SnapshotSide? pin, ComparisonSideInventory? s) =>
             Border(VStack(5,
                 TextBlock(title).Bold().FontSize(16),
-                s is null ? TextBlock("No independently admitted publication.")
+                s is null ? (pin is null
+                    ? TextBlock("No independently admitted publication.")
+                    : TextBlock("Pinned admitted project " +
+                        UiSafetyPolicy.Preview(pin.ProjectId, 80) +
+                        " · UI revision " + pin.AcceptedRevision +
+                        " · awaiting independently validated secondary."))
                     : VStack(5,
                         TextBlock("Project: " + UiSafetyPolicy.Preview(s.ProjectId, 80)),
                         TextBlock("UI revision: " + s.Revision),
@@ -70,8 +75,8 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
                 ? TextBlock("HISTORICAL PRIMARY PIN · not the current accepted root publication. Explicit re-pin to replace.")
                 : Empty(),
             HStack(10,
-                Side("PRIMARY · independently loaded", inventory?.Primary),
-                Side("SECONDARY · independently loaded", inventory?.Secondary)),
+                Side("PRIMARY · independently loaded", Props.Pair.Primary, inventory?.Primary),
+                Side("SECONDARY · independently loaded", Props.Pair.Secondary, inventory?.Secondary)),
             inventory is null
                 ? TextBlock("Pin primary, then explicitly choose a second studio.project.json. No guessed snapshot relation.")
                 : VStack(6,
