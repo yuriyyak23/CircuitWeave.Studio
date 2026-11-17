@@ -40,8 +40,8 @@ public static class PhysicalWorkspaceProjection
     // Never parse the files or infer target/corner/SDC/lib from a media-type label.
     public static bool IsKnownPhysicalCandidate(StudioArtifactReference artifact) =>
         artifact.Kind == StudioArtifactKind.VerificationReport &&
-        artifact.MediaType is "opensta/wns-tns-text/v1" or
-            "openroad/placement-text/v1" or "nextpnr/fpga-text/v1";
+        artifact.MediaType is ("opensta/wns-tns-text/v1" or
+            "openroad/placement-text/v1" or "nextpnr/fpga-text/v1");
 
     public static PhysicalWorkspaceData Build(StudioWorkspaceSession? session, bool stale)
     {
