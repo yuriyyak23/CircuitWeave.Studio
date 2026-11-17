@@ -33,15 +33,15 @@ IP resolver, filesystem picker, scripts, HTTP fetch, tool host or EDA launch.
 ### 1. Diagnostic triage (read-only S02 mode)
 
 - A new S02 mode displays two compact counted tables: **exact reason codes**
-  with reader-vs-author origin, and **declared provider ID groups**.
+  with reader-vs-author origin, and **declared provider ID/version groups**.
 - Blocked/Unknown/Proposed counts and reader lock issues are derived from
   the already-accepted bounded v0.2 `BindingMatrixSnapshot`. No inferred
   IP compatibility, missing port, protocol reason or qualification.
 - Clicking a reason opens Contract Matrix on that **exact code**; clicking
-  a provider uses **ordinal exact ID**, rather than a prefix/similar-name match.
+  a provider uses **ordinal exact ID and exact declared version**, rather than a prefix/similar-name match.
   A provider-less row gets the dedicated `Provider missing` filter.
 - Exact group filters have a one-click clear operation. Free-text provider
-  search remains substring matching, explicitly distinct from the group jump.
+  search remains substring matching, explicitly distinct from the exact ID/version group jump.
 - The grouping projection is bounded by the existing 4,096-row table limit,
   memoized by snapshot, deterministic, and shows at most 16 groups per pane.
   Overflow is disclosed, not silently categorized or treated as proof.
@@ -66,7 +66,7 @@ The prior test had `large.Rows.Count == BindingMatrixProjection.MaxRows`
 for a 2,000-row fixture even though `MaxRows` was raised to 4,096.
 It now asserts exactly 2,000 rows and independently tests the 4,097-row
 limit. Additional synthetic tests cover grouping totals/order, exact
-reason/provider drill-down, prefix-collision, missing provider, blocked
+reason/provider drill-down, prefix-collision and version-collision, missing provider, blocked
 publication, duplicate binding ID, stale manifest SHA, missing side
 context and no elevation to `Qualified`.
 
