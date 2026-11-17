@@ -56,10 +56,10 @@ A future independent accepted document must include schema/version, project ID, 
 
 ## Security and acceptance evidence
 
-- **Build:** NotRun locally: this execution environment has no `dotnet` installation and no Windows WinUI runtime. Suggested Windows command: `dotnet restore CircuitWeave.Studio.UIv2.slnx && dotnet build CircuitWeave.Studio.UIv2.slnx -c Release -p:Platform=x64`.
+- **Build:** NotRun locally: this execution environment has no `dotnet` installation and no Windows WinUI runtime. Initial GitHub Windows build workflow [run 44145701823](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44145701823) reported **Failed** within seconds, but the connector returned **no job steps** and job-log download returned HTTP 404 BlobNotFound. **Cause unknown; not a compiler diagnostic or smoke failure.** Suggested Windows command: `dotnet restore CircuitWeave.Studio.UIv2.slnx && dotnet build CircuitWeave.Studio.UIv2.slnx -c Release -p:Platform=x64`.
 - **Smoke:** NotRun locally. Suggested: `dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release`, plus existing `CircuitWeave.Studio.VcdIndex.Smoke` and `CircuitWeave.Studio.Smoke`. A green workflow is evidence only for steps actually executed.
 - **Windows GUI:** NotRun. Run accepted HybridCPU publication, screenshot 1440x900/1366x768, DPI 100/125/150/200, Dark/Light/High Contrast, keyboard/UIA/Narrator, horizontal/vertical scroll, multi-row zoom/pan, 8–16 pins, cancellation/re-open, selected exact value, p95 and RSS measurements. Before/after screenshots currently unavailable.
-- **Security/Tool:** No new process or registry code. Native no-EDA-process instrumentation NotRun. Existing `ExternalViewerPolicy` test refuses launch.
+- **Security/Tool:** No new process or registry code. Initial [external-tools workflow run 44145701876](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44145701876) reported **Failed** without reported job steps/log (404 BlobNotFound). Root cause unknown; no negative-tool test result can be inferred. Native no-EDA-process instrumentation NotRun. Existing `ExternalViewerPolicy` test code refuses launch.
 - **Evidence:** Synthetic smoke data must not be reported as producer hardware or verified simulation. Completion labels require independent Windows execution and observability.
 
 ## Operator tasks for native acceptance
