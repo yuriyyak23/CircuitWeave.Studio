@@ -7,6 +7,8 @@ using CircuitWeave.Studio.UIv2.Panels;
 using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.UIv2.Shell;
+using CircuitWeave.Studio.UIv2.Tooling;
+using CircuitWeave.Studio.ToolProviders.External;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
@@ -25,6 +27,8 @@ internal sealed class StudioRoot : Component
     private readonly AcceptedBindingsReader _bindingReader = new();
     private readonly ProjectLoadGate _loadGate = new();
     private readonly ProjectLoadGate _bindingChoiceGate = new();
+    private readonly ProjectLoadGate _toolSettingsGate = new();
+    private readonly ProjectLoadGate _toolInspectionGate = new();
     private StudioWorkspaceSession? _acceptedSelectionSession;
     private long _acceptedSelectionRevision;
     private bool _suspendSelection;
@@ -33,6 +37,9 @@ internal sealed class StudioRoot : Component
     {
         (StudioWorkspaceSession? workspace, Action<StudioWorkspaceSession?>? setWorkspace) = UseState<StudioWorkspaceSession?>(null);
         (BindingMatrixSnapshot? bindings, Action<BindingMatrixSnapshot?>? setBindings) = UseState<BindingMatrixSnapshot?>(null);
+        (ToolProfileSnapshot tools, Action<ToolProfileSnapshot>? setTools) = UseState(ToolProfileSnapshot.NotLoaded);
+        (bool toolsLoading, Action<bool>? setToolsLoading) = UseState(false);
+        (bool toolInspecting, Action<bool>? setToolInspecting) = UseState(false);
         (BindingRowSelection? selectedBinding, Action<BindingRowSelection?>? setSelectedBinding) = UseState<BindingRowSelection?>(null);
         (DocumentWorkspace? docs, Action<DocumentWorkspace>? setDocs) = UseState(DocumentWorkspace.Initial);
         (string? selectedNode, Action<string?>? setSelectedNode) = UseState<string?>(null);
@@ -269,6 +276,104 @@ internal sealed class StudioRoot : Component
             }
         }
 
+
+        // Tool setup is machine-local and independent of an accepted hardware publication.
+        // Reads are cancellable and cannot publish a superseded profile or inspected pin.
+        async Task LoadToolsAsync(string? selectedProfile)
+        {
+            _toolInspectionGate.Cancel();
+            setToolInspecting(false);
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _toolSettingsGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setToolsLoading(true);
+            setTools(PassiveToolProfile.MarkStale(tools));
+            try
+            {
+                ExternalToolStartupSettings settings =
+                    await ExternalToolStartupSettingsLoader.LoadForInspectionAsync(
+                        AppContext.BaseDirectory, selectedProfile, ticket.Token);
+                if (!_toolSettingsGate.IsCurrent(ticket.Epoch, ticket.Token)) return;
+                bool exists = !string.IsNullOrWhiteSpace(settings.ProfilePath) &&
+                    File.Exists(settings.ProfilePath);
+                setTools(PassiveToolProfile.FromSettings(settings, exists));
+            }
+            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                System.Security.SecurityException or ArgumentException or InvalidDataException or
+                NotSupportedException or System.Text.Json.JsonException)
+            {
+                if (_toolSettingsGate.IsCurrent(ticket.Epoch, ticket.Token))
+                    setTools(new ToolProfileSnapshot(null, ToolReadiness.Blocked,
+                        "TOOL_SETTINGS_REFUSED_" + ex.GetType().Name, [],
+                        "Read-only local setup failed; no tool was launched."));
+            }
+            finally
+            {
+                if (_toolSettingsGate.IsCurrent(ticket.Epoch, ticket.Token)) setToolsLoading(false);
+            }
+        }
+
+        async Task InspectToolAsync(string id)
+        {
+            if (toolsLoading || toolInspecting ||
+                tools.Readiness != ToolReadiness.Configured) return;
+            ToolProfileSnapshot expected = tools;
+            ToolProfileRow? pin = expected.Pins.SingleOrDefault(row =>
+                string.Equals(row.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (pin is null) return;
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _toolInspectionGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setToolInspecting(true);
+            try
+            {
+                // This checks pinned executable bytes/PE only; no version probe or host session.
+                var binary = await DeclaredExecutableInspector.InspectPinnedAsync(
+                    pin.ExecutablePath, pin.ExecutableSha256, ticket.Token);
+                if (_toolInspectionGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                    ReferenceEquals(tools, expected) && !toolsLoading)
+                    setTools(PassiveToolProfile.RecordInspection(expected, id, binary));
+            }
+            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                System.Security.SecurityException or ArgumentException or InvalidDataException or
+                NotSupportedException or System.Security.Cryptography.CryptographicException)
+            {
+                if (_toolInspectionGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                    ReferenceEquals(tools, expected))
+                    setTools(PassiveToolProfile.RefuseInspection(expected, id,
+                        ex is InvalidDataException ? "TOOL_SHA_MISMATCH_OR_INVALID" :
+                        "TOOL_EXECUTABLE_UNAVAILABLE_OR_REFUSED"));
+            }
+            finally
+            {
+                if (_toolInspectionGate.IsCurrent(ticket.Epoch, ticket.Token)) setToolInspecting(false);
+            }
+        }
+
+        async Task BrowseToolsAsync()
+        {
+            try
+            {
+                string? chosen = await ProjectPicker.PickToolProfileAsync();
+                if (chosen is not null) await LoadToolsAsync(chosen);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidDataException or
+                UnauthorizedAccessException or InvalidOperationException or
+                System.Runtime.InteropServices.COMException)
+            {
+                setMessage("Local tool profile chooser refused: " + ex.GetType().Name);
+            }
+        }
+
+        void CancelToolInspection()
+        {
+            _toolInspectionGate.Cancel();
+            setToolInspecting(false);
+            // Approval remains NotRun. No host action or process was started.
+        }
+
         async Task BrowseAsync()
         {
             try
@@ -337,12 +442,15 @@ internal sealed class StudioRoot : Component
 
         UseEffect(() =>
         {
+            _ = LoadToolsAsync(StartupOptions.InitialToolProfile);
             if (StartupOptions.InitialProject is { } initial)
                 _ = OpenAsync(initial);
             return () =>
             {
                 _bindingChoiceGate.Dispose();
                 _loadGate.Dispose();
+                _toolInspectionGate.Dispose();
+                _toolSettingsGate.Dispose();
             };
         }, "startup-only");
 
@@ -354,7 +462,11 @@ internal sealed class StudioRoot : Component
             {
                 if (workspace is not null)
                     _ = SelectBindingArtifactsAsync(workspace, docs.Revision, manifestId, lockId);
-            }, bindingChoiceBusy, CancelBindingArtifacts);
+            }, bindingChoiceBusy, CancelBindingArtifacts,
+            tools, toolsLoading, toolInspecting,
+            () => _ = BrowseToolsAsync(),
+            () => _ = LoadToolsAsync(tools.Settings?.ProfilePath),
+            id => _ = InspectToolAsync(id), CancelToolInspection);
 
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
             () => _ = BrowseAsync(), Refresh, Cancel, Open,
