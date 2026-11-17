@@ -58,6 +58,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         (ulong? markerA, Action<ulong?> setMarkerA) = UseState<ulong?>(null);
         (ulong? markerB, Action<ulong?> setMarkerB) = UseState<ulong?>(null);
         (string tickInput, Action<string> setTickInput) = UseState("0");
+        (double plotWidth, Action<double> setPlotWidth) =
+            UseState((double)WaveformPreviewIndex.CanvasWidth);
         (bool textFallback, Action<bool> setTextFallback) = UseState(false);
         (PinnedVcdIndex? index, Action<PinnedVcdIndex?> setIndex) = UseState<PinnedVcdIndex?>(null);
         (ExactPage? exactPage, Action<ExactPage?> setExactPage) = UseState<ExactPage?>(null);
@@ -570,10 +572,13 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 ? "PARTIAL or unknown carry-in — zoom for exact intervals"
                                                 : "SHA-checked multirow index")
                                             .FontSize(11).Opacity(0.75)),
-                                    HStack(6,
+                                    Grid(
+                                        columns: [GridSize.Px(194), GridSize.Star()],
+                                        rows: [GridSize.Auto],
                                         SignalBrowser(hierarchy!, choices, hasNextSignals, browser is null, pinNames,
                                             signalPage, scopePage, scope, query,
-                                            setQuery, setSignalPage, setScopePage, setScope, Pin),
+                                            setQuery, setSignalPage, setScopePage, setScope, Pin)
+                                            .Grid(row: 0, column: 0),
                                         VStack(4,
                                             HStack(6,
                                                 TextBlock("Pinned " + pinNames.Length + " · rows " +
@@ -590,7 +595,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 HStack(0,
                                                     TextBlock("SIGNAL / CODE / WIDTH").Width(225)
                                                         .Bold().FontSize(11),
-                                                    DrawRuler(visible, at, markerA, markerB, timebase)),
+                                                    DrawRuler(visible, at, markerA, markerB,
+                                                        timebase, plotWidth)),
                                                 ForEach(plots, plot =>
                                                     HStack(1,
                                                         Button(UiSafetyPolicy.Preview(plot.Signal.HierarchicalName, 20) +
@@ -610,7 +616,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                         DrawWaveform(plot, visible, at, markerA, markerB,
                                                             exact?.Rows.FirstOrDefault(r =>
                                                                 r.Signal.HierarchicalName ==
-                                                                    plot.Signal.HierarchicalName)?.Completeness))
+                                                                    plot.Signal.HierarchicalName)?.Completeness,
+                                                            plotWidth))
                                                         .WithKey(plot.Signal.HierarchicalName + "|" + plot.Signal.VcdCode)),
                                                 plots.Length == 0
                                                     ? TextBlock(checkedIndex is not null
@@ -618,6 +625,13 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                         "No pinned signals on this page.")
                                                     : Empty()
                                             )).Height(370)).Background(Theme.CardBackground)
+                                                .OnSizeChanged((_, args) =>
+                                                {
+                                                    double width = args.NewSize.Width - 225;
+                                                    if (double.IsFinite(width) && width >= 300 &&
+                                                        Math.Abs(width - plotWidth) >= 20)
+                                                        setPlotWidth(Math.Clamp(width, 300, 1600));
+                                                })
                                                 .AutomationName("Synchronized read-only waveform ruler and indexed rows"),
                                             HStack(6,
                                                 TextBlock("Cursor " + WaveformIndexedViewport.FormatTick(at, timebase))
@@ -652,7 +666,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                         .FontSize(11).Opacity(0.72)),
                                             TextBlock(active is null ? "" : hierarchy!.AliasNotice(active.VcdCode))
                                                 .FontSize(11).Opacity(0.75)
-                                        )
+                                        ).Grid(row: 0, column: 1)
                                     ),
                                     HStack(6,
                                         Button("Read selected page", () => _ = ReadExactAsync(null))
@@ -669,7 +683,16 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 setBookmarks([.. bookmarks, at]);
                                         }).AutomationName("Bookmark raw tick in current snapshot"),
                                         Button("Range start", () => setRangeStart(at)),
-                                        Button("Range end", () => setRangeEnd(at))),
+                                        Button("Range end", () => setRangeEnd(at)),
+                                        Button("Zoom range", () =>
+                                        {
+                                            if (rangeStart is { } from && rangeEnd is { } to &&
+                                                from != to && from <= last && to <= last)
+                                                setWindow(new WaveformTickWindow(
+                                                    Math.Min(from, to), Math.Max(from, to)));
+                                        }).IsEnabled(rangeStart is not null && rangeEnd is not null &&
+                                            rangeStart != rangeEnd)
+                                            .AutomationName("Zoom shared waveform time axis to selected raw-tick range")),
                                     HStack(5,
                                         ForEach(bookmarks.Take(8), tick =>
                                             Button("@" + tick, () => Seek(tick))
@@ -777,13 +800,13 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     }
 
     private static Element DrawRuler(WaveformTickWindow window, ulong cursor, ulong? a,
-        ulong? b, VcdTimescale? timebase)
+        ulong? b, VcdTimescale? timebase, double width)
     {
         List<Element> elements = new List<Element>(18);
         for (int i = 0; i <= 4; i++)
         {
             ulong tick = window.Start + (ulong)((decimal)window.Span * i / 4);
-            double x = WaveformPreviewIndex.X(tick, window);
+            double x = WaveformPreviewIndex.X(tick, window, (int)width);
             elements.Add(Line(x, 16, x, 32).Stroke(Pen("TextFillColorPrimaryBrush")));
             string exactLabel = WaveformIndexedViewport.FormatTick(tick, timebase);
             elements.Add(TextBlock(UiSafetyPolicy.Preview(exactLabel, 18)).FontSize(10)
@@ -791,13 +814,13 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                     Microsoft.UI.Xaml.Controls.Canvas.SetLeft(
                         (Microsoft.UI.Xaml.UIElement)c, Math.Max(0, x - 10))));
         }
-        Markers(elements, window, cursor, a, b);
-        return Canvas(elements.ToArray()).Width(WaveformPreviewIndex.CanvasWidth).Height(36)
+        Markers(elements, window, cursor, a, b, width);
+        return Canvas(elements.ToArray()).Width(width).Height(36)
             .AutomationName("Shared VCD tick ruler");
     }
 
     private static Element DrawWaveform(WaveformPreviewRow row, WaveformTickWindow window,
-        ulong cursor, ulong? a, ulong? b, string? indexedStatus)
+        ulong cursor, ulong? a, ulong? b, string? indexedStatus, double width)
     {
         List<Element> elements = new List<Element>();
         if (row.Dense)
@@ -807,8 +830,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         {
             foreach (WaveformSegment span in row.Segments)
             {
-                double x1 = WaveformPreviewIndex.X(span.Start, window);
-                double x2 = WaveformPreviewIndex.X(span.End, window);
+                double x1 = WaveformPreviewIndex.X(span.Start, window, (int)width);
+                double x2 = WaveformPreviewIndex.X(span.End, window, (int)width);
                 string logic = WaveformPreviewIndex.Logic(span.Value, row.Signal.Width);
                 double y = logic == "1" ? 3 : logic == "0" ? 29 : 16;
                 elements.Add(Line(x1, y, x2, y).Stroke(Pen("TextFillColorPrimaryBrush"))
@@ -819,25 +842,25 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             }
             foreach (StudioVcdTransition transition in row.Changes)
             {
-                double x = WaveformPreviewIndex.X(transition.Timestamp, window);
+                double x = WaveformPreviewIndex.X(transition.Timestamp, window, (int)width);
                 elements.Add(Line(x, 3, x, 29).Stroke(Pen("SystemAccentColorBrush"))
                     .StrokeThickness(1));
             }
         }
-        Markers(elements, window, cursor, a, b);
-        return Canvas(elements.ToArray()).Width(WaveformPreviewIndex.CanvasWidth).Height(36)
+        Markers(elements, window, cursor, a, b, width);
+        return Canvas(elements.ToArray()).Width(width).Height(36)
             .AutomationName("Waveform " + row.Signal.HierarchicalName +
                 ", " + row.ObservedTransitions + " exact observed changes" +
                 (row.Dense ? ", dense / partial; no interpolated edges" : ""));
     }
 
     private static void Markers(List<Element> elements, WaveformTickWindow window,
-        ulong cursor, ulong? a, ulong? b)
+        ulong cursor, ulong? a, ulong? b, double width)
     {
         foreach (ulong? tick in new ulong?[] { cursor, a, b })
         {
             if (tick is not { } value || value < window.Start || value > window.End) continue;
-            double x = WaveformPreviewIndex.X(value, window);
+            double x = WaveformPreviewIndex.X(value, window, (int)width);
             elements.Add(Line(x, 0, x, 34).Stroke(Pen("SystemAccentColorBrush"))
                 .StrokeThickness(1));
         }
