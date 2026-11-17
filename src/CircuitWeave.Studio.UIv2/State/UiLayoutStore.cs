@@ -92,7 +92,7 @@ public static class UiLayoutStore
         foreach (UiArtifactTabPreference saved in profile.Artifacts)
         {
             var key = new ArtifactDocumentIdentity(docs.ProjectId!, docs.Revision,
-                saved.ArtifactId, saved.Sha256, saved.ViewKind);
+                saved.ArtifactId, saved.Sha256.ToLowerInvariant(), saved.ViewKind);
             if (!key.IsAdmitted(session, docs.Revision)) return fallback;
             next = next.OpenArtifact(session, key);
             if (saved.Pinned) next = next.PinArtifact(key);
