@@ -9,7 +9,7 @@ internal static class WorkspaceRouter
 {
     internal static Element Render(WorkbenchView view, StudioWorkspaceSession? session,
         Action<WorkbenchView> navigate, Action browse, string? selectedNode,
-        Action<string> selectNode, bool stale) => view switch
+        Action<string> selectNode, bool stale, long revision) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse)),
@@ -18,7 +18,7 @@ internal static class WorkspaceRouter
         WorkbenchView.Bindings => Microsoft.UI.Reactor.Factories.Component<
             BindingsWorkspacePage, SessionPageProps>(new(session, stale)),
         WorkbenchView.Hwir => Microsoft.UI.Reactor.Factories.Component<
-            HwirWorkspacePage, HwirPageProps>(new(session, stale, selectedNode, selectNode)),
+            HwirWorkspacePage, HwirPageProps>(new(session, stale, selectedNode, selectNode, revision)),
         WorkbenchView.Optimization => Microsoft.UI.Reactor.Factories.Component<
             OptimizationWorkspacePage, SessionPageProps>(new(session, stale)),
         WorkbenchView.Rtl => Microsoft.UI.Reactor.Factories.Component<
