@@ -361,3 +361,105 @@ public static class OptimizationNavigationProjection
             "L" + line.Number + " @" + line.Offset + ": " + line.Text +
             (line.Partial ? " [PARTIAL decoded prefix]" : "");
 }
+
+
+/// <summary>Filter only the first inspected artifact inventory already captured by UIv2.</summary>
+public enum OptimizationCatalogMode { All, Decoded, Unsupported }
+
+public static class OptimizationCatalogProjection
+{
+    public const int MaxFilterLength = 128;
+
+    public static IReadOnlyList<OptimizationPreviewDocument> Filter(
+        IReadOnlyList<OptimizationPreviewDocument> documents, string? term,
+        OptimizationCatalogMode mode)
+    {
+        ArgumentNullException.ThrowIfNull(documents);
+        if (!Enum.IsDefined(mode) || term is { Length: > MaxFilterLength })
+            return [];
+        string match = term?.Trim() ?? "";
+        return documents.Take(OptimizationPreviewProjector.MaxArtifacts)
+            .Where(doc => (mode == OptimizationCatalogMode.All ||
+                (mode == OptimizationCatalogMode.Decoded && doc.HasText) ||
+                (mode == OptimizationCatalogMode.Unsupported && !doc.HasText)) &&
+                (match.Length == 0 ||
+                 doc.Key.ArtifactId.Contains(match, StringComparison.OrdinalIgnoreCase)))
+            .ToArray();
+    }
+}
+
+/// <summary>
+/// An offset in the loader-decoded UTF-16 text. It is never a byte address in
+/// the original MLIR, IR node identifier or source-map correspondence.
+/// </summary>
+public enum OptimizationOffsetStatus
+{
+    Found,
+    HiddenPrefix,
+    Separator,
+    OutsideCapture,
+    Unavailable
+}
+
+public sealed record OptimizationOffsetLocation(
+    OptimizationOffsetStatus Status, int Line, int Column, string Reason)
+{
+    public bool CanNavigate => Status == OptimizationOffsetStatus.Found;
+}
+
+public static class OptimizationTextNavigator
+{
+    public static OptimizationOffsetLocation Locate(
+        OptimizationPreviewDocument document, int utf16Offset)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        static OptimizationOffsetLocation Refuse(OptimizationOffsetStatus status, string reason) =>
+            new(status, 0, 0, reason);
+        if (!document.HasText || !OptimizationPreviewProjector.IsSha256(document.Key.Sha256) ||
+            document.Key.ViewKind != OptimizationViewerKey.MlirText ||
+            document.Lines.Count == 0)
+            return Refuse(OptimizationOffsetStatus.Unavailable,
+                "No inspected, decoded MLIR preview with a valid exact document identity.");
+        if (utf16Offset < 0)
+            return Refuse(OptimizationOffsetStatus.OutsideCapture,
+                "Negative decoded UTF-16 offset is outside the inspected preview.");
+
+        // Exact-offset lookup over the at-most-20,000 monotonic decoded lines.
+        int low = 0, high = document.Lines.Count - 1, found = -1;
+        while (low <= high)
+        {
+            int mid = low + (high - low) / 2;
+            if (document.Lines[mid].Offset <= utf16Offset)
+            {
+                found = mid;
+                low = mid + 1;
+            }
+            else high = mid - 1;
+        }
+        if (found < 0)
+            return Refuse(OptimizationOffsetStatus.OutsideCapture,
+                "Offset precedes the captured decoded text.");
+        OptimizationTextLine line = document.Lines[found];
+        if (line.Offset < 0 || line.OriginalLength < 0 || line.Number != found + 1 ||
+            line.Text.Length > OptimizationPreviewProjector.MaxLineCharacters ||
+            line.Text.Length > line.OriginalLength ||
+            found > 0 && document.Lines[found - 1].Offset >= line.Offset)
+            return Refuse(OptimizationOffsetStatus.Unavailable,
+                "Malformed decoded line coordinates; navigation refused.");
+
+        int relative = utf16Offset - line.Offset;
+        if (relative < line.Text.Length || line.Text.Length == 0 &&
+            relative == 0 && !line.Partial)
+            return new(OptimizationOffsetStatus.Found, line.Number, relative + 1,
+                "Exact decoded UTF-16 coordinate, not an original-byte offset.");
+        if (relative < line.OriginalLength)
+            return Refuse(OptimizationOffsetStatus.HiddenPrefix,
+                "Offset is inside a shortened decoded line beyond the displayed 384-character prefix.");
+        if (found + 1 < document.Lines.Count &&
+            utf16Offset < document.Lines[found + 1].Offset)
+            return Refuse(OptimizationOffsetStatus.Separator,
+                "Offset points to a line separator, not visible decoded MLIR text.");
+        return Refuse(OptimizationOffsetStatus.OutsideCapture,
+            "Offset is beyond visible decoded MLIR characters; truncated or unavailable text is not guessed.");
+    }
+}
