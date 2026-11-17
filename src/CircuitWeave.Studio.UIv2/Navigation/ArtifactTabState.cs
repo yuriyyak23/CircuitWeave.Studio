@@ -28,6 +28,7 @@ public sealed record ArtifactTabState(
         ArtifactDocumentIdentity key)
     {
         if (!key.IsAdmitted(session, revision)) return this;
+        key = key with { Sha256 = key.Sha256.ToLowerInvariant() };
         if (Tabs.Any(t => t.Key == key)) return Activate(session, revision, key);
         if (Tabs.Count >= MaxTabs) return this;
         return (this with
@@ -40,8 +41,9 @@ public sealed record ArtifactTabState(
     public ArtifactTabState Activate(StudioWorkspaceSession? session, long revision,
         ArtifactDocumentIdentity key)
     {
-        if (!key.IsAdmitted(session, revision) || !Tabs.Any(t => t.Key == key))
-            return this;
+        if (!key.IsAdmitted(session, revision)) return this;
+        key = key with { Sha256 = key.Sha256.ToLowerInvariant() };
+        if (!Tabs.Any(t => t.Key == key)) return this;
         return (this with
         {
             Active = key,
