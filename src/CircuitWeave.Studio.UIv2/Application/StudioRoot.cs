@@ -1,6 +1,8 @@
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Bindings;
 using CircuitWeave.Studio.UIv2.Commands;
+using CircuitWeave.Studio.UIv2.Comparison;
+using Windows.ApplicationModel.DataTransfer;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Panels;
@@ -25,6 +27,7 @@ internal sealed class StudioRoot : Component
     private readonly AcceptedBindingsReader _bindingReader = new();
     private readonly ProjectLoadGate _loadGate = new();
     private readonly ProjectLoadGate _bindingChoiceGate = new();
+    private readonly ProjectLoadGate _comparisonGate = new();
     private StudioWorkspaceSession? _acceptedSelectionSession;
     private long _acceptedSelectionRevision;
     private bool _suspendSelection;
@@ -51,6 +54,15 @@ internal sealed class StudioRoot : Component
         (ShellPaletteMode palette, Action<ShellPaletteMode>? setPalette) =
             UseState(ShellPaletteMode.Closed);
         (string paletteQuery, Action<string>? setPaletteQuery) = UseState("");
+        (ComparisonPair? comparePair, Action<ComparisonPair>? setComparePair) =
+            UseState(ComparisonPair.Empty);
+        (ComparisonInventory? compareInventory, Action<ComparisonInventory?>? setCompareInventory) =
+            UseState<ComparisonInventory?>(null);
+        (bool comparisonBusy, Action<bool>? setComparisonBusy) = UseState(false);
+        (bool previewComparison, Action<bool>? setPreviewComparison) = UseState(false);
+        (string comparisonStatus, Action<string>? setComparisonStatus) =
+            UseState("Pin the current admitted project, then independently validate the secondary.");
+        ComparisonPair pair = comparePair ?? ComparisonPair.Empty;
 
         void ClosePalette()
         {
@@ -204,6 +216,124 @@ internal sealed class StudioRoot : Component
             }
         }
 
+
+        void PinComparisonPrimary()
+        {
+            if (workspace is null || stale || !DocumentsCurrent() ||
+                !ReferenceEquals(workspace, _acceptedSelectionSession)) return;
+            _comparisonGate.Cancel();
+            setComparisonBusy(false);
+            setComparePair(pair.PinPrimary(workspace, docs.Revision));
+            setCompareInventory(null);
+            setPreviewComparison(false);
+            setComparisonStatus("Primary pinned from the current admitted session. Choose a secondary publication.");
+        }
+
+        async Task OpenComparisonAsync(string candidate)
+        {
+            if (pair.Primary is null || comparisonBusy) return;
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _comparisonGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setComparisonBusy(true);
+            setComparisonStatus("Independently validating secondary publication…");
+            try
+            {
+                StudioLoadResult<StudioWorkspaceSession> admitted =
+                    await _gateway.OpenAsync(candidate, ticket.Token);
+                if (!_comparisonGate.IsCurrent(ticket.Epoch, ticket.Token)) return;
+                if (!admitted.Success || admitted.Value is null)
+                {
+                    setComparisonStatus("REFUSED secondary · previous admitted pair retained; freshness unknown. " +
+                        (admitted.Error ?? "No accepted session."));
+                    return;
+                }
+                long nextRevision = (pair.Secondary?.AcceptedRevision ?? 0) + 1;
+                ComparisonPair candidatePair = pair.AcceptSecondary(admitted.Value, nextRevision);
+                ComparisonInventory next = await Task.Run(() => ComparisonProjection.Build(
+                    new ComparisonScope(candidatePair.Primary!, candidatePair.Secondary!),
+                    ticket.Token), ticket.Token);
+                if (!_comparisonGate.IsCurrent(ticket.Epoch, ticket.Token)) return;
+                setComparePair(candidatePair);
+                setCompareInventory(next);
+                setPreviewComparison(false);
+                setComparisonStatus("Two separately admitted immutable sessions · structural inventory only · NOT VERIFIED.");
+            }
+            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                if (_comparisonGate.IsCurrent(ticket.Epoch, ticket.Token))
+                    setComparisonStatus("REFUSED secondary · previous pair retained · " + ex.GetType().Name);
+            }
+            finally
+            {
+                if (_comparisonGate.IsCurrent(ticket.Epoch, ticket.Token))
+                    setComparisonBusy(false);
+            }
+        }
+
+        async Task BrowseComparisonAsync()
+        {
+            if (pair.Primary is null || comparisonBusy) return;
+            try
+            {
+                string? chosen = await ProjectPicker.PickAsync();
+                if (chosen is not null) await OpenComparisonAsync(chosen);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidDataException or
+                UnauthorizedAccessException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+            {
+                setComparisonStatus("Secondary picker canceled/refused · prior pins retained · " +
+                    ex.GetType().Name);
+            }
+        }
+
+        void CancelComparison()
+        {
+            _comparisonGate.Cancel();
+            setComparisonBusy(false);
+            setComparisonStatus("Secondary load canceled · both previously admitted pins retained.");
+        }
+
+        void SwapComparison()
+        {
+            if (comparisonBusy || pair.Primary is null || pair.Secondary is null ||
+                compareInventory is null) return;
+            _comparisonGate.Cancel();
+            setComparePair(pair.Swap());
+            setCompareInventory(compareInventory.Swap());
+            setPreviewComparison(false);
+            setComparisonStatus("Sides swapped · each session retains its own admission and revision.");
+        }
+
+        void ResetComparison()
+        {
+            _comparisonGate.Cancel();
+            setComparisonBusy(false);
+            setComparePair(pair.Reset());
+            setCompareInventory(null);
+            setPreviewComparison(false);
+            setComparisonStatus("Pins reset · no publication files changed.");
+        }
+
+        void CopyComparisonPreview()
+        {
+            if (!previewComparison || compareInventory is null ||
+                pair.Primary is null || pair.Secondary is null || comparisonBusy) return;
+            try
+            {
+                bool historical = !pair.Primary.IsCurrent(workspace, docs.Revision) || stale;
+                DataPackage data = new();
+                data.SetText(compareInventory.PreviewMarkdown(historical));
+                Clipboard.SetContent(data);
+                setComparisonStatus("Explicit clipboard copy · redacted UI review only · NOT SIGNOFF.");
+            }
+            catch (Exception ex)
+            {
+                setComparisonStatus("Clipboard unavailable · no file written · " + ex.GetType().Name);
+            }
+        }
+
         async Task OpenAsync(string candidate)
         {
             _bindingChoiceGate.Cancel();
@@ -342,9 +472,20 @@ internal sealed class StudioRoot : Component
             return () =>
             {
                 _bindingChoiceGate.Dispose();
+                _comparisonGate.Dispose();
                 _loadGate.Dispose();
             };
         }, "startup-only");
+
+        bool primaryCurrent = pair.Primary?.IsCurrent(workspace, docs.Revision) == true && !stale;
+        ComparisonPageProps compareProps = new(
+            pair, compareInventory, primaryCurrent,
+            workspace is not null && !stale && DocumentsCurrent(),
+            comparisonBusy, comparisonStatus, previewComparison,
+            PinComparisonPrimary, () => _ = BrowseComparisonAsync(),
+            CancelComparison, SwapComparison, ResetComparison,
+            () => { if (compareInventory is not null) setPreviewComparison(true); },
+            CopyComparisonPreview);
 
         Element active = WorkspaceRouter.Render(docs.Active, workspace, Open, () => _ = BrowseAsync(),
             selectedNode, SelectNode, stale, docs.Revision, ShowSourceDetails,
@@ -354,7 +495,7 @@ internal sealed class StudioRoot : Component
             {
                 if (workspace is not null)
                     _ = SelectBindingArtifactsAsync(workspace, docs.Revision, manifestId, lockId);
-            }, bindingChoiceBusy, CancelBindingArtifacts);
+            }, bindingChoiceBusy, CancelBindingArtifacts, compareProps);
 
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
             () => _ = BrowseAsync(), Refresh, Cancel, Open,
