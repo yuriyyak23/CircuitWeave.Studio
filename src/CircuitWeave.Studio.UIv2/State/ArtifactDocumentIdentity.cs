@@ -19,7 +19,7 @@ public sealed record ArtifactDocumentIdentity(
         if (session is null || revision < 1 || Revision != revision ||
             !string.Equals(ProjectId, session.Project.ProjectId, StringComparison.Ordinal) ||
             ArtifactId is not { Length: > 0 and <= 256 } ||
-            Sha256.Length != 64 || !Sha256.All(char.IsAsciiHexDigit) ||
+            Sha256 is not { Length: 64 } || !Sha256.All(char.IsAsciiHexDigit) ||
             !Enum.TryParse(ViewKind, false, out StudioArtifactKind kind) ||
             !Enum.IsDefined(kind))
             return false;
@@ -45,7 +45,8 @@ public sealed record ArtifactDocumentIdentity(
     public static ArtifactDocumentIdentity? Capture(
         StudioWorkspaceSession? session, long revision, StudioArtifactInspection inspection)
     {
-        if (session is null || inspection is null) return null;
+        if (session is null || inspection is null ||
+            !session.Artifacts.Contains(inspection)) return null;
         var key = new ArtifactDocumentIdentity(session.Project.ProjectId,
             revision, inspection.Artifact.Id, inspection.ActualSha256,
             inspection.Artifact.Kind.ToString());
