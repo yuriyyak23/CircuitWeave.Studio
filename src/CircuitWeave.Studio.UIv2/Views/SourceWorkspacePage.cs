@@ -53,6 +53,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         void setHitsOpen(bool value) => Save(editor with { HitsOpen = value });
         void setNotice(string value) => Save(editor with { Notice = value });
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
+        ElementRef<TextBox> outlineRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
 
         SourceWorkspaceIndex index = UseMemo(() => SourceWorkspaceIndex.Create(
             Props.Session?.SourceInventory, Props.Session?.CapturedSourceTexts),
@@ -102,6 +103,9 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         string block = SourceHwirJump.BlockReason(Props.Session, selection,
             Props.Revision, Props.Stale);
 
+        SourceSymbolFacts facts = UseMemo(() => SourceSymbolFacts.Capture(
+            Props.Session, Props.Revision, selected, Props.Stale),
+            new object[] { Props.Session!, Props.Revision, selected?.Key ?? "", Props.Stale });
         SourceComparisonPin? currentPin = SourceComparisonPin.Capture(identity, document);
         SourceComparisonResult? difference = UseMemo(() => compareOpen
             ? SourceComparisonResult.Compare(Props.Pinned, currentPin) : null,
@@ -174,12 +178,37 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             { setNotice("Clipboard unavailable: " + ex.GetType().Name); }
         }
 
+        void CopyFacts()
+        {
+            if (!facts.CanCopy || Props.Stale) return;
+            try
+            {
+                DataPackage package = new DataPackage();
+                package.SetText(facts.CopyText());
+                Clipboard.SetContent(package);
+                setNotice("Copied exact accepted source-only observations · not Roslyn admission/evidence.");
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or
+                InvalidOperationException or UnauthorizedAccessException)
+            {
+                setNotice("Clipboard unavailable: " + ex.GetType().Name);
+            }
+        }
+
         void OnKey(object _, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs args)
         {
             bool ctrl = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
                 VirtualKey.Control) & CoreVirtualKeyStates.Down) != 0;
             bool shift = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
                 VirtualKey.Shift) & CoreVirtualKeyStates.Down) != 0;
+            if (ctrl && shift && args.Key == VirtualKey.O)
+            {
+                if (editor.OutlineVisible)
+                    outlineRef.Current?.Focus(FocusState.Programmatic);
+                else Save(editor with { OutlineVisible = true });
+                args.Handled = true;
+                return;
+            }
             if (ctrl && args.Key == VirtualKey.F)
             {
                 searchRef.Current?.Focus(FocusState.Programmatic);
@@ -205,7 +234,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             TextBlock("SOURCE OUTLINE").Bold().FontSize(12).Padding(6).Grid(row: 0, column: 0),
             TextBox(symbolSearch, value =>
                 setSymbolSearch(value.Length > 256 ? value[..256] : value),
-                placeholderText: "Assembly / full member ID / file")
+                placeholderText: "Assembly / full member ID / file").Ref(outlineRef)
                 .AutomationName("Search exact C# symbol IDs, assemblies and files")
                 .Grid(row: 1, column: 0),
             VStack(4,
@@ -270,6 +299,9 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Auto, GridSize.Star(), GridSize.Auto],
             HStack(8,
+                Button(editor.OutlineVisible ? "Hide outline" : "Show outline",
+                    () => Save(editor with { OutlineVisible = !editor.OutlineVisible }))
+                    .AutomationName("Toggle C# symbols outline pane"),
                 TextBlock(selected is null ? "Captured C#" :
                     UiSafetyPolicy.Preview(selected.File is null ?
                         selected.Label : System.IO.Path.GetFileName(selected.File), 65))
@@ -324,6 +356,9 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                     () => setCompareOpen(!compareOpen))
                     .IsEnabled(Props.Pinned is not null)
                     .AutomationName("Compare two independently accepted exact C# source identities"),
+                Button(editor.FactsVisible ? "Hide facts" : "Facts",
+                    () => Save(editor with { FactsVisible = !editor.FactsVisible }))
+                    .AutomationName("Toggle exact published source-only facts pane"),
                 Button("Details", () => Props.ShowSourceDetails(selection))
                     .IsEnabled(selection is not null)
                     .AutomationName("Open exact source provenance in global Inspector"),
@@ -439,11 +474,42 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             ).Padding(4).Grid(row: 4, column: 0)
         ).Padding(6);
 
+        // Context stays below the editor, not in a second page or toolbar.
+        // Its limited height leaves the captured C# as the dominant visual surface.
+        Element factsPanel = Border(ScrollView(VStack(5,
+            HStack(10,
+                TextBlock("PUBLISHED SOURCE FACTS · NOT ROSLYN ADMISSION")
+                    .Bold().FontSize(12),
+                Button("Copy facts", CopyFacts).IsEnabled(facts.CanCopy && !Props.Stale)
+                    .AutomationName("Copy exact source-only producer observations")),
+            TextBlock(facts.Reason).FontSize(11),
+            ForEach(facts.Properties.Take(12).ToArray(), (fact, i) =>
+                TextBlock(fact.Label + ": " +
+                    UiSafetyPolicy.Preview(fact.Value, 175))
+                    .FontSize(11).IsTextSelectionEnabled().WithKey("fact:" + i)),
+            ForEach(facts.Dependencies.Take(8).ToArray(), (dependency, i) =>
+                TextBlock("Observed edge " + dependency.Kind + " → " +
+                    UiSafetyPolicy.Preview(dependency.Assembly + "/" + dependency.Target, 130) +
+                    " @ " + UiSafetyPolicy.Preview(dependency.File, 65) +
+                    ":" + dependency.Line).FontSize(11)
+                    .WithKey("dep:" + i))
+        ).Padding(8))).Background(Theme.CardBackground)
+            .AutomationName("Bounded source-only compiler facts; not verification");
+        Element editorArea = editor.FactsVisible
+            ? Grid(
+                columns: [GridSize.Star()],
+                rows: [GridSize.Star(), GridSize.Px(170)],
+                code.Grid(row: 0, column: 0),
+                factsPanel.Grid(row: 1, column: 0))
+            : code;
+
         return Grid(
-            columns: [GridSize.Px(295), GridSize.Star()],
+            columns: [GridSize.Px(editor.OutlineVisible ? 295 : 0), GridSize.Star()],
             rows: [GridSize.Star()],
-            Border(outline).Background(Theme.CardBackground).Grid(row: 0, column: 0),
-            code.Grid(row: 0, column: 1)
+            editor.OutlineVisible
+                ? Border(outline).Background(Theme.CardBackground).Grid(row: 0, column: 0)
+                : Empty(),
+            editorArea.Grid(row: 0, column: 1)
         ).VAlign(VerticalAlignment.Stretch)
             .OnPreviewKeyDown(OnKey);
     }
