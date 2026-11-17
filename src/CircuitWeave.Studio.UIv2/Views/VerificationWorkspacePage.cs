@@ -147,7 +147,7 @@ internal sealed class VerificationWorkspacePage : Component<SessionPageProps>
                             ForEach(visible, Row),
                             WorkspaceChrome.Disclaimer()
                         ).Padding(6)).Grid(row: 0, column: 0),
-                        Detail(current).Grid(row: 0, column: 1)
+                        VStack(Detail(current)).Grid(row: 0, column: 1)
                     ).Height(410))
         );
     }
