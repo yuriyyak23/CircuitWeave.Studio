@@ -7,7 +7,7 @@
 | S01 C# | Accepted captured-source editor, tree, bounded search, source-only facts | Native scrolling/selection, exact artifact document tab | Roslyn per-member source→HWIR authority |
 | S02 Bindings | Dense matrix, triage, lock diff, negative reasons | Native large-table keyboard navigation and blocked scope UX | resolver/evidence/qualified IP |
 | S03 HWIR | Bounded directed graph, hierarchy/table, exact HWIR admission | 10k-node large dataset viewport, graph focus/MRU | Canonical semantic and mapping provenance |
-| S04 Optimization | Read-only accepted MLIR workbench: SHA-exact tabs, bounded text/lexical outline, paged inspected Explorer, fair capped find, independent LCS text diff, UTF-16 decoded offset navigation (S04-E Draft) | Producer-linked chronological pass DAG, canonical input/output and exact linked before/after | Versioned executed pass journal, strict Integration admission; native Windows QA still NotRun |
+| S04 Optimization | Read-only MLIR workbench, independent pinned diff, search/paging | Producer pass timeline integration only from actual journal | Exact pass in/out digests, ordered pass receipt |
 | S05 RTL | Read-only SystemVerilog editor, netlist bit connectivity, diagnostics | Exact RTL signal navigation/visibility in artifact tabs | Accepted RTL↔source proof and safe external gate |
 | S06 Simulation | VCD indexed waveform, cursor tick, ruler and signal search | Large dataset, FST and retire alignment | Trusted VCD/retire/clock/Golden identity |
 | S07 Verification | Bounded evidence matrix, formal report inspection and compare | Qualified assumptions/witness first mismatch only with true scope | Independent verifier |
