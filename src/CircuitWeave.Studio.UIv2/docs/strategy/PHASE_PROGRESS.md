@@ -57,3 +57,17 @@ async choice gate; добавлены Back/Forward, Alt+Left/Right, stage key
 `(projectId, revision, view)`, guards текущего accepted snapshot и
 тестовые отрицательные сценарии. Это **изменения исходников**, а не
 подтверждённая Windows QA. Подробности: [phase ledger](../implementation/UXV2_DOCS_PHASE_II.md).
+
+## UXV2-DOCS III (18.11.2026, source in Draft PR; NOT merged)
+
+Based on `master` `9eb44128`. UIv2 now proposes SHA/size/kind-bound
+artifact tabs alongside existing stage tabs, bounded pin/reorder/closed-tab
+MRU, split with independent exact RTL line selection, and explicit
+settings save/restore revalidated against the current accepted session.
+Project Overview is the admitted-artifact picker; the original source editor's
+inner C# tabs are not duplicated. Other artifact types show NoData when
+there is no exact artifact viewer. Only three targeted portable Smoke assertions
+were added. **Build/smoke execution and native Windows/UIA/Narrator/High
+Contrast/DPI are NotRun until recorded evidence; not release acceptance.**
+See [increment ledger](../implementation/UXV2_DOCS_ARTIFACT_TABS_2026-11-18.md).
+
