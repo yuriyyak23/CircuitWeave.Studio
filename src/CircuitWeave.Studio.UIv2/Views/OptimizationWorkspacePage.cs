@@ -16,6 +16,10 @@ internal sealed record OptimizationPrepared(
     StudioWorkspaceSession Session, long Revision,
     IReadOnlyList<OptimizationPreviewDocument> Documents, string? Error = null);
 
+internal sealed record OptimizationSearchBatch(
+    StudioWorkspaceSession Session, long Revision, string Query,
+    IReadOnlyList<OptimizationGlobalHit> Hits);
+
 internal sealed record OptimizationUiState(
     OptimizationDocumentTabs Tabs, string Query = "", bool AllCaptures = false,
     string Mode = "Text", int LeftPage = 0, int RightPage = 0,
@@ -33,7 +37,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
     {
         var (prepared, setPrepared) = UseState<OptimizationPrepared?>(null);
         var (stored, setState) = UseState(new OptimizationUiState(OptimizationDocumentTabs.Empty));
-        var (searched, setSearched) = UseState<IReadOnlyList<OptimizationGlobalHit>>([]);
+        var (searched, setSearched) = UseState<OptimizationSearchBatch?>(null);
 
         StudioWorkspaceSession? session = Props.Session;
         long revision = Props.Revision;
@@ -41,7 +45,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         {
             var cancellation = new CancellationTokenSource();
             setPrepared(null);
-            setSearched([]);
+            setSearched(null);
             setState(new OptimizationUiState(OptimizationDocumentTabs.Empty));
             if (session is not null && !Props.Stale)
             {
@@ -105,7 +109,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         UseEffect(() =>
         {
             var cancellation = new CancellationTokenSource();
-            setSearched([]);
+            setSearched(null);
             if (stored.AllCaptures && stored.Query.Length > 0 && documents.Count > 0)
             {
                 _ = Task.Run(() =>
@@ -123,7 +127,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                         if (!cancellation.IsCancellationRequested &&
                             ReferenceEquals(Props.Session, session) &&
                             Props.Revision == revision && !Props.Stale)
-                            setSearched(hits);
+                            setSearched(new OptimizationSearchBatch(session!, revision, stored.Query, hits));
                     });
                 }, cancellation.Token);
             }
@@ -205,6 +209,11 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                     "The accepted publication contains no inspected MLIR artifacts. Publish an MLIR artifact in CircuitWeave and reopen it through File > Open."),
                 NoHistory());
 
+        IReadOnlyList<OptimizationGlobalHit> globalHits =
+            searched is not null && ReferenceEquals(searched.Session, session) &&
+            searched.Revision == revision &&
+            string.Equals(searched.Query, stored.Query, StringComparison.Ordinal) &&
+            stored.AllCaptures ? searched.Hits : Array.Empty<OptimizationGlobalHit>();
         IReadOnlyList<OptimizationTextHit> localHits = current is not null && !stored.AllCaptures
             ? OptimizationPreviewProjector.Search(current, stored.Query) :
                 Array.Empty<OptimizationTextHit>();
@@ -265,7 +274,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                         : Empty(),
                     stored.AllCaptures
                         ? VStack(2,
-                            ForEach(searched.Take(OptimizationWorkbenchProjector.MaxGlobalHits),
+                            ForEach(globalHits.Take(OptimizationWorkbenchProjector.MaxGlobalHits),
                                 (hit, index) =>
                                     Button(UiSafetyPolicy.Preview(hit.Key.ArtifactId, 30) +
                                         " L" + hit.Line + ":" + hit.Column +
