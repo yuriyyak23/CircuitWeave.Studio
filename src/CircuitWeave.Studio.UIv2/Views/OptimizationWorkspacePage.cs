@@ -269,8 +269,10 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         OptimizationTextLine? selectedLine = current?.Lines.FirstOrDefault(
             line => line.Number == stored.SelectedRow);
         int changedRows = OptimizationNavigationProjection.ChangedRows(diff);
+        OptimizationDiffRow? selectedDiff = diff?.Rows.FirstOrDefault(
+            row => row.Number == stored.SelectedRow);
         var previousChange = OptimizationNavigationProjection.NextChange(
-            diff, stored.SelectedRow == 0 ? int.MaxValue : stored.SelectedRow, false);
+            diff, stored.SelectedRow, false);
         var nextChange = OptimizationNavigationProjection.NextChange(
             diff, stored.SelectedRow, true);
         IReadOnlyList<OptimizationDiffRow> visibleDiffRows = diff is { Available: true }
@@ -467,9 +469,42 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                         UiSafetyPolicy.Preview(current!.Key.ArtifactId, 32)).Bold(),
                                     TextBlock("INDEPENDENT RIGHT · " +
                                         UiSafetyPolicy.Preview(right!.Key.ArtifactId, 32)).Bold()),
-                                TextBlock("Window-local lexical alignment · no pass before/after; unpaired lines are not stable node mappings.")
+                                TextBlock("Independent displayed page windows; no pass order or canonical node mapping.")
                                     .FontSize(11),
-                                ForEach(diff.Rows, row =>
+                                HStack(6,
+                                    TextBlock(changedRows + " unpaired text rows / " +
+                                        diff.Rows.Count + " displayed alignment rows")
+                                        .FontSize(11),
+                                    Button("◀ Difference", () => setState(stored with {
+                                        SelectedRow = previousChange!.Number
+                                    })).IsEnabled(previousChange is not null)
+                                        .AutomationName("Previous displayed unpaired MLIR text row"),
+                                    Button("Difference ▶", () => setState(stored with {
+                                        SelectedRow = nextChange!.Number
+                                    })).IsEnabled(nextChange is not null)
+                                        .AutomationName("Next displayed unpaired MLIR text row"),
+                                    Button(stored.DifferencesOnly ? "All rows" : "Differences only",
+                                        () => setState(stored with {
+                                            DifferencesOnly = !stored.DifferencesOnly
+                                        })).AutomationName("Toggle unpaired displayed MLIR text rows"),
+                                    Button("Copy diff", CopyDiff)
+                                        .AutomationName("Copy independent MLIR diff with both artifact SHA digests")),
+                                selectedDiff is null
+                                    ? TextBlock("Select a row or navigate unpaired text. This is not a pass result.")
+                                        .FontSize(11).Opacity(0.7)
+                                    : VStack(2,
+                                        TextBlock("Selected window row " + selectedDiff.Number +
+                                            " · " + selectedDiff.Kind).FontSize(11).Bold(),
+                                        TextBlock("L " + (selectedDiff.Left?.Number.ToString() ?? "—") +
+                                            ": " + UiSafetyPolicy.Preview(selectedDiff.Left?.Text, 110) +
+                                            "  |  R " + (selectedDiff.Right?.Number.ToString() ?? "—") +
+                                            ": " + UiSafetyPolicy.Preview(selectedDiff.Right?.Text, 110))
+                                            .FontFamily("Cascadia Mono").FontSize(11).IsTextSelectionEnabled()),
+                                visibleDiffRows.Count == 0
+                                    ? TextBlock("No unpaired displayed text rows in this window; not evidence of equivalence.")
+                                        .FontSize(11)
+                                    : Empty(),
+                                ForEach(visibleDiffRows, row =>
                                     Grid(columns: [GridSize.Star(), GridSize.Star()],
                                         rows: [GridSize.Auto],
                                         DiffCell(row.Left, row.Kind, row.Number,
