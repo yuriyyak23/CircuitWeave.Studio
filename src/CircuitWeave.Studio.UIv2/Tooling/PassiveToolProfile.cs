@@ -112,21 +112,21 @@ public static class PassiveToolProfile
         return id.ToLowerInvariant() switch
         {
             "gtkwave" when profile.GtkWaveRuntime is { } r =>
-                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.Take(1025).ToArray()),
+                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray()),
             "oss-cad-suite" when profile.YosysRuntime is { } r =>
-                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.Take(1025).ToArray()),
+                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray()),
             "circt" when profile.CirctRuntime is { } r =>
-                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.Take(1025).ToArray()),
+                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray()),
             "circt-firtool" when profile.CirctFirtoolRuntime is { } r =>
-                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.Take(1025).ToArray()),
+                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray()),
             "graphviz" when profile.GraphvizRuntime is { } r =>
-                (r.PluginDirectory, r.IdentitySha256, r.FileSha256.Take(1025).ToArray()),
+                (r.PluginDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray()),
             "vvp" when profile.VvpRuntime is { } r =>
-                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.Take(1025).ToArray()),
+                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray()),
             "iverilog" when profile.IverilogRuntime is { } r =>
-                (r.SuiteRoot, r.IdentitySha256, r.FileSha256.Take(1025).ToArray()),
+                (r.SuiteRoot, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray()),
             "verilator" when profile.VerilatorRuntime is { } r =>
-                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.Take(1025).ToArray()),
+                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray()),
             _ => (null, null, Array.Empty<KeyValuePair<string, string>>())
         };
     }
