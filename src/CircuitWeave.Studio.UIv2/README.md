@@ -34,13 +34,7 @@ Pure .NET smoke tests (no GUI assertions):
 
 ## Current limitations (do not misrepresent as implemented)
 
-- Physical S08 offers an accepted-session prerequisites panel and bounded
-  manifest candidate inventory only. There is no admitted physical report
-  adapter, PPA metric, timing path table, comparison or signoff claim; see
-  [S08 contract dependency](docs/strategy/08-PHYSICAL-CONTRACT-PROPOSAL.md).
-
-
-- Waveforms show bounded **exact observed transitions**, not a mature plotted timing canvas.
+- S06 now has a native **bounded VCD tick waveform canvas** with eight visible/pinned rows, shared ruler, cursor A/B, zoom/pan, and an optional explicit SHA-checked indexed signal page. This is **not** a fully virtualized indexed multi-row viewer, a simulator, or hardware proof. See [S06 implementation status](docs/implementation/S06_WAVEFORM_VERTICAL_SLICE.md).
 - HWIR S03 now has a proposed native, bounded Graph / Hierarchy / Table slice
   over the existing shared pure graph projection. Windows build, 10k-node UI
   responsiveness, screenshots, DPI/UIA/Narrator and High Contrast are **NotRun**

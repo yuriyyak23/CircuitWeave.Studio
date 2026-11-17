@@ -1,0 +1,223 @@
+using System.Globalization;
+using CircuitWeave.Studio.Traces;
+
+namespace CircuitWeave.Studio.UIv2.Waveforms;
+
+/// <summary>UI-only observation segment. Null is Unknown, never inferred zero.</summary>
+public sealed record WaveformSegment(ulong Start, ulong End, string? Value);
+
+public sealed record WaveformPreviewRow(
+    StudioSignalDescription Signal,
+    IReadOnlyList<WaveformSegment> Segments,
+    IReadOnlyList<StudioVcdTransition> Changes,
+    bool Dense,
+    int ObservedTransitions,
+    string? ValueAtStart);
+
+/// <summary>Inclusive, exact VCD tick interval; zero-duration captures stay zero-duration.</summary>
+public readonly record struct WaveformTickWindow(ulong Start, ulong End)
+{
+    public ulong Span => End - Start;
+
+    public static WaveformTickWindow Fit(ulong last) => new(0, last);
+
+    public WaveformTickWindow Zoom(ulong anchor, ulong last, bool inward)
+    {
+        if (End < Start || End > last) throw new ArgumentOutOfRangeException(nameof(last));
+        ulong oldSpan = Span;
+        if (oldSpan == 0 || last == 0) return this;
+        ulong size = inward ? Math.Max(1UL, oldSpan / 2) :
+            oldSpan > last / 2 ? last : oldSpan * 2;
+        if (size == oldSpan) return this;
+        anchor = Math.Clamp(anchor, Start, End);
+        // Use decimal so ulong.MaxValue and one-tick windows never wrap or lose tick precision.
+        ulong relative = (ulong)((decimal)(anchor - Start) * size / oldSpan);
+        ulong begin = anchor - Math.Min(relative, anchor);
+        begin = Math.Min(begin, last - size);
+        return new(begin, begin + size);
+    }
+
+    public WaveformTickWindow Pan(ulong last, bool right)
+    {
+        if (End < Start || End > last) throw new ArgumentOutOfRangeException(nameof(last));
+        ulong shift = Math.Max(1UL, Span / 2);
+        ulong maxStart = last - Span;
+        ulong begin = right
+            ? (maxStart - Start < shift ? maxStart : Start + shift)
+            : (Start < shift ? 0 : Start - shift);
+        return new(begin, begin + Span);
+    }
+}
+
+/// <summary>
+/// Bounded snapshot of the admitted 100k-event preview. Grouping and sorting belong on
+/// a worker, NOT in Reactor Render. Aliases use VcdCode; signal names are labels only.
+/// Dense intervals are not silently decimated into false hardware edges.
+/// </summary>
+public sealed class WaveformPreviewIndex
+{
+    public const int VisibleRows = 8;
+    public const int MaxVisibleTransitionsPerRow = 96;
+    public const int CanvasWidth = 580;
+    private readonly IReadOnlyDictionary<string, StudioVcdTransition[]> _byCode;
+    private readonly IReadOnlyDictionary<string, StudioSignalDescription> _byName;
+
+    private WaveformPreviewIndex(StudioVcdTimeline source, ulong previewEnd,
+        IReadOnlyDictionary<string, StudioVcdTransition[]> byCode,
+        IReadOnlyDictionary<string, StudioSignalDescription> byName)
+    {
+        Source = source;
+        PreviewEnd = previewEnd;
+        _byCode = byCode;
+        _byName = byName;
+    }
+
+    public StudioSignalDescription? FindSignal(string name) =>
+        _byName.TryGetValue(name, out var signal) ? signal : null;
+
+    public StudioVcdTimeline Source { get; }
+    public ulong PreviewEnd { get; }
+
+    public static WaveformPreviewIndex Create(StudioVcdTimeline source,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (source.Transitions.Count > VcdTimelineReader.MaxPreviewTransitions)
+            throw new InvalidDataException("Published preview exceeds reader bound.");
+        var widths = new Dictionary<string, int>(StringComparer.Ordinal);
+        var byName = new Dictionary<string, StudioSignalDescription>(StringComparer.Ordinal);
+        foreach (StudioSignalDescription declaration in source.Catalog.Signals)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (widths.TryGetValue(declaration.VcdCode, out var existing) &&
+                existing != declaration.Width)
+                throw new InvalidDataException("Conflicting width for aliased VCD code.");
+            widths[declaration.VcdCode] = declaration.Width;
+            if (!byName.TryAdd(declaration.HierarchicalName, declaration))
+                throw new InvalidDataException("Duplicate exact VCD signal identity.");
+        }
+
+        var grouped = new Dictionary<string, List<StudioVcdTransition>>(StringComparer.Ordinal);
+        ulong previous = 0;
+        bool hasPrevious = false;
+        foreach (StudioVcdTransition change in source.Transitions)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (hasPrevious && change.Timestamp < previous)
+                throw new InvalidDataException("VCD preview timestamps are not ordered.");
+            if (change.Timestamp > source.LastTimestamp ||
+                !widths.TryGetValue(change.VcdCode, out int width) ||
+                change.Value is null || change.Value.Length != width)
+                throw new InvalidDataException("VCD preview transition disagrees with admitted catalog.");
+            previous = change.Timestamp;
+            hasPrevious = true;
+            if (!grouped.TryGetValue(change.VcdCode, out var list))
+                grouped.Add(change.VcdCode, list = new List<StudioVcdTransition>());
+            list.Add(change);
+        }
+
+        // A truncated preview does NOT cover the full source LastTimestamp.
+        ulong observedEnd = source.Truncated ? (hasPrevious ? previous : 0UL) : source.LastTimestamp;
+        return new(source, observedEnd,
+            grouped.ToDictionary(pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.Ordinal),
+            byName);
+    }
+
+    private StudioVcdTransition[] Get(string code) =>
+        _byCode.TryGetValue(code, out var rows) ? rows : [];
+
+    private static int Lower(StudioVcdTransition[] data, ulong timestamp)
+    {
+        int low = 0, high = data.Length;
+        while (low < high)
+        {
+            int mid = low + (high - low) / 2;
+            if (data[mid].Timestamp < timestamp) low = mid + 1;
+            else high = mid;
+        }
+        return low;
+    }
+
+    private static int Upper(StudioVcdTransition[] data, ulong timestamp)
+    {
+        int low = 0, high = data.Length;
+        while (low < high)
+        {
+            int mid = low + (high - low) / 2;
+            if (data[mid].Timestamp <= timestamp) low = mid + 1;
+            else high = mid;
+        }
+        return low;
+    }
+
+    public StudioVcdTransition? AtOrBefore(string code, ulong tick)
+    {
+        StudioVcdTransition[] changes = Get(code);
+        int i = Upper(changes, tick);
+        return i == 0 ? null : changes[i - 1];
+    }
+
+    public StudioVcdTransition? Adjacent(string code, ulong tick, bool forward)
+    {
+        StudioVcdTransition[] changes = Get(code);
+        int i = forward ? Upper(changes, tick) : Lower(changes, tick) - 1;
+        return i >= 0 && i < changes.Length ? changes[i] : null;
+    }
+
+    public WaveformPreviewRow Slice(StudioSignalDescription signal, WaveformTickWindow window)
+    {
+        if (window.End < window.Start || window.End > PreviewEnd)
+            throw new ArgumentOutOfRangeException(nameof(window));
+        StudioVcdTransition[] data = Get(signal.VcdCode);
+        int first = Lower(data, window.Start), beyond = Upper(data, window.End);
+        int count = beyond - first;
+        string? before = AtOrBefore(signal.VcdCode, window.Start)?.Value;
+        if (count > MaxVisibleTransitionsPerRow)
+            return new(signal, [], [], true, count, before);
+
+        var spans = new List<WaveformSegment>(count + 1);
+        var changes = new List<StudioVcdTransition>(count);
+        ulong from = window.Start;
+        string? value = before;
+        for (int i = first; i < beyond; i++)
+        {
+            StudioVcdTransition t = data[i];
+            if (t.Timestamp > from) spans.Add(new(from, t.Timestamp, value));
+            changes.Add(t);
+            from = t.Timestamp;
+            value = t.Value; // includes ordered same-tick changes (no fake duration)
+        }
+        if (from < window.End) spans.Add(new(from, window.End, value));
+        return new(signal, spans, changes, false, count, before);
+    }
+
+    public static double X(ulong timestamp, WaveformTickWindow window, int width = CanvasWidth)
+    {
+        if (window.End <= window.Start) return 0;
+        if (timestamp <= window.Start) return 0;
+        if (timestamp >= window.End) return width;
+        return (double)((decimal)(timestamp - window.Start) / window.Span * width);
+    }
+
+    public static string Logic(string? bits, int width)
+    {
+        if (bits is null) return "?";
+        if (width == 1 && bits == "0") return "0";
+        if (width == 1 && bits == "1") return "1";
+        bool x = bits.Any(c => c is 'x' or 'X');
+        bool z = bits.Any(c => c is 'z' or 'Z');
+        if (x && z) return "X/Z";
+        if (x) return "X";
+        if (z) return "Z";
+        return width > 1 && bits.Length == width && bits.All(c => c is '0' or '1')
+            ? "BUS" : "?";
+    }
+
+    public static bool TryTick(string? input, ulong last, out ulong tick)
+    {
+        tick = 0;
+        return !string.IsNullOrWhiteSpace(input) && input.Length <= 20 &&
+            ulong.TryParse(input, NumberStyles.None, CultureInfo.InvariantCulture, out tick) &&
+            tick <= last;
+    }
+}
