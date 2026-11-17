@@ -154,12 +154,20 @@ internal sealed class VerificationWorkspacePage : Component<SessionPageProps>
                         .Width(198).FontSize(11),
                     TextBlock("Independent: " + UiSafetyPolicy.Preview(row.IndependentEvidence, 48))
                         .Width(198).FontSize(11)),
-                TextBlock(UiSafetyPolicy.Preview(row.FailReason, 150))
-                    .FontSize(11).Opacity(0.78)
+                HStack(8,
+                    TextBlock(UiSafetyPolicy.Preview(row.FailReason, 104))
+                        .Width(330).FontSize(11).Opacity(0.78),
+                    TextBlock("IDs: " + UiSafetyPolicy.Preview(row.ArtifactIds, 60))
+                        .FontSize(11).Opacity(0.74))
             ).Padding(6), () => Choose(row))
                 .AutomationName("Select evidence row " + UiSafetyPolicy.Preview(row.Claim, 65) +
                     ", " + row.Status + ", " + UiSafetyPolicy.Preview(row.ArtifactIds, 65))
                 .WithKey(row.Key);
+
+        Element Field(string name, string? value) => VStack(2,
+            TextBlock(name).Bold().FontSize(11),
+            TextBlock(UiSafetyPolicy.Preview(value, 170)).FontSize(12)
+        ).Padding(4);
 
         Element Detail(EvidenceMatrixRow? row) => row is null
             ? VStack(8,
@@ -170,28 +178,31 @@ internal sealed class VerificationWorkspacePage : Component<SessionPageProps>
                     .FontSize(12).Opacity(0.7)).Padding(8)
             : VStack(4,
                 TextBlock("Evidence Inspector · read-only").Bold().FontSize(16),
-                WorkspaceChrome.Line("Artifact", row.ArtifactState.ToString()),
-                WorkspaceChrome.Line("Evidence", row.Status.ToString()),
-                WorkspaceChrome.Line("Claim", row.Claim),
-                WorkspaceChrome.Line("Scope", row.Scope),
-                WorkspaceChrome.Line("Method", row.Method.ToString()),
-                WorkspaceChrome.Line("Producer", row.ProducerReport),
-                WorkspaceChrome.Line("Independent", row.IndependentEvidence),
-                WorkspaceChrome.Line("Verifier", row.IndependentVerifier),
-                WorkspaceChrome.Line("Golden SHA", row.GoldenDigest),
-                WorkspaceChrome.Line("Source SHA", row.SourceDigest),
-                WorkspaceChrome.Line("HWIR SHA", row.HwirDigest),
-                WorkspaceChrome.Line("RTL SHA", row.RtlDigest),
-                WorkspaceChrome.Line("Target", row.Target),
-                WorkspaceChrome.Line("Tool", row.Tool),
-                WorkspaceChrome.Line("Toolchain SHA", row.ToolchainDigest),
-                WorkspaceChrome.Line("Lock SHA", row.LockDigest),
-                WorkspaceChrome.Line("Report SHA", row.ReportSha256),
-                WorkspaceChrome.Line("Bytes", row.Bytes?.ToString() ?? "Unknown"),
-                WorkspaceChrome.Line("Assumptions", row.Assumptions),
-                WorkspaceChrome.Line("Coverage/bound", row.Coverage),
-                WorkspaceChrome.Line("Witness", row.Counterexample),
-                WorkspaceChrome.Line("Artifact IDs", row.ArtifactIds),
+                Field("Artifact", row.ArtifactState.ToString()),
+                Field("Evidence", row.Status.ToString()),
+                Field("Claim", row.Claim),
+                Field("Scope", row.Scope),
+                Field("Method", row.Method.ToString()),
+                Field("Producer", row.ProducerReport),
+                Field("Independent", row.IndependentEvidence),
+                TextBlock("Scope / verifier").Bold().FontSize(13).Padding(4),
+                Field("Verifier", row.IndependentVerifier),
+                TextBlock("Digest-bound inputs · provenance hints").Bold().FontSize(13).Padding(4),
+                Field("Golden SHA", row.GoldenDigest),
+                Field("Source SHA", row.SourceDigest),
+                Field("HWIR SHA", row.HwirDigest),
+                Field("RTL SHA", row.RtlDigest),
+                Field("Target", row.Target),
+                Field("Tool", row.Tool),
+                Field("Toolchain SHA", row.ToolchainDigest),
+                Field("Lock SHA", row.LockDigest),
+                Field("Report SHA", row.ReportSha256),
+                Field("Bytes", row.Bytes?.ToString() ?? "Unknown"),
+                TextBlock("Assumptions / witness / diagnostics").Bold().FontSize(13).Padding(4),
+                Field("Assumptions", row.Assumptions),
+                Field("Coverage/bound", row.Coverage),
+                Field("Witness", row.Counterexample),
+                Field("Artifact IDs", row.ArtifactIds),
                 TextBlock("First mismatch: " + row.MismatchLink).FontSize(12),
                 TextBlock("Reason: " + UiSafetyPolicy.Preview(row.FailReason, 420))
                     .FontSize(12),
@@ -270,6 +281,20 @@ internal sealed class VerificationWorkspacePage : Component<SessionPageProps>
                     " · only current: " + comparison.OnlyRight),
                 TextBlock(comparison.SameProject ? "Same project ID" :
                     "Different project IDs · no claims joined"),
+                TextBlock("Metadata deltas for exactly matched report bytes: " +
+                    comparison.ChangedRows.Count).FontSize(12),
+                ForEach(comparison.ChangedRows.Take(12), (difference, index) =>
+                    VStack(3,
+                        TextBlock("Artifact " +
+                            UiSafetyPolicy.Preview(difference.ArtifactId, 95)).Bold().FontSize(12),
+                        TextBlock("Method: " + difference.MethodBefore + " → " +
+                            difference.MethodAfter + " · Status: " +
+                            difference.StatusBefore + " → " + difference.StatusAfter)
+                            .FontSize(12),
+                        TextBlock("Scope: " + UiSafetyPolicy.Preview(difference.ScopeBefore, 60) +
+                            " → " + UiSafetyPolicy.Preview(difference.ScopeAfter, 60))
+                            .FontSize(11)
+                    ).WithKey("delta-" + index)),
                 TextBlock(comparison.Explanation).FontSize(12)),
             TextBlock("A changed digest is unmatched; same-named PASS claims are not equivalent.")
                 .FontSize(12).Opacity(0.7)).Padding(16);

@@ -4,8 +4,15 @@ namespace CircuitWeave.Studio.UIv2.Evidence;
 public sealed record EvidenceTablePage(IReadOnlyList<EvidenceMatrixRow> Rows,
     int Matches, int Page, int Pages);
 
+public sealed record EvidenceReportDelta(string ArtifactId, string Sha256,
+    string MethodBefore, string MethodAfter, string ScopeBefore, string ScopeAfter,
+    string StatusBefore, string StatusAfter, string ProducerBefore, string ProducerAfter);
+
 public sealed record EvidenceSnapshotDifference(int ExactMatches, int OnlyLeft,
-    int OnlyRight, bool SameProject, bool SameRevision, string Explanation);
+    int OnlyRight, bool SameProject, bool SameRevision, string Explanation)
+{
+    public IReadOnlyList<EvidenceReportDelta> ChangedRows { get; init; } = [];
+}
 
 public static class EvidenceTableProjection
 {
@@ -51,19 +58,39 @@ public static class EvidenceTableProjection
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
         bool sameProject = string.Equals(left.ProjectId, right.ProjectId, StringComparison.Ordinal);
+        // Duplicated row identities are ambiguous and never joined.
+        static (string ProjectId, string ArtifactId, string Digest, string ViewKind) Key(
+            EvidenceMatrixRow row) =>
+            (row.Identity!.ProjectId, row.Identity.ArtifactId,
+                row.Identity.Sha256.ToLowerInvariant(), row.Identity.ViewKind);
         var a = left.Rows.Where(r => r.Identity is not null)
-            .Select(r => (r.Identity!.ProjectId, r.Identity.ArtifactId,
-                Digest: r.Identity.Sha256.ToLowerInvariant(), r.Identity.ViewKind))
-            .ToHashSet();
+            .GroupBy(Key).Where(g => g.Count() == 1)
+            .ToDictionary(g => g.Key, g => g.First());
         var b = right.Rows.Where(r => r.Identity is not null)
-            .Select(r => (r.Identity!.ProjectId, r.Identity.ArtifactId,
-                Digest: r.Identity.Sha256.ToLowerInvariant(), r.Identity.ViewKind))
-            .ToHashSet();
-        int exact = sameProject ? a.Intersect(b).Count() : 0;
+            .GroupBy(Key).Where(g => g.Count() == 1)
+            .ToDictionary(g => g.Key, g => g.First());
+        int exact = sameProject ? a.Keys.Intersect(b.Keys).Count() : 0;
+        var changes = new List<EvidenceReportDelta>();
+        if (sameProject)
+            foreach (var (key, before) in a)
+            {
+                if (!b.TryGetValue(key, out EvidenceMatrixRow? after)) continue;
+                if (before.Method == after.Method && before.Scope == after.Scope &&
+                    before.Status == after.Status &&
+                    before.ProducerReport == after.ProducerReport) continue;
+                changes.Add(new EvidenceReportDelta(key.ArtifactId, key.Digest,
+                    before.Method.ToString(), after.Method.ToString(),
+                    before.Scope, after.Scope, before.Status.ToString(),
+                    after.Status.ToString(), before.ProducerReport, after.ProducerReport));
+            }
         return new(exact, a.Count - exact, b.Count - exact, sameProject,
             sameProject && left.Revision == right.Revision,
             "Only identical project/artifact/SHA/view identities are comparable. " +
-            "Unmatched or same-named property claims have NO proved relation. " +
-            "Neither side's producer PASS is an independent verdict.");
+            "Unmatched or duplicated claims have NO established identity relation. " +
+            "Statement/scope/status changes are display diffs, not hardware proof.")
+        {
+            ChangedRows = changes.OrderBy(d => d.ArtifactId, StringComparer.Ordinal)
+                .Take(32).ToArray()
+        };
     }
 }

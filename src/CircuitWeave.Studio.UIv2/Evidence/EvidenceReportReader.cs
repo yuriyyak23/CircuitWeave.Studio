@@ -37,7 +37,7 @@ public static class EvidenceReportReader
             relative.Split('/').Any(p => p is "" or "." or "..") ||
             relative.Contains(':') || Path.IsPathFullyQualified(relative))
             throw new InvalidDataException("Report manifest path is not safely relative.");
-        string extension = Path.GetExtension(relative);
+        string extension = Path.GetExtension(relative).ToLowerInvariant();
         if (extension is not (".json" or ".txt" or ".log" or ".list" or ".ids") &&
             !string.Equals(Path.GetFileName(relative), "status", StringComparison.Ordinal))
             throw new InvalidDataException("Report is not a supported bounded text format.");

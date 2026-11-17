@@ -27,6 +27,15 @@ internal static class EvidenceS07Smoke
         check(EvidenceTableProjection.Compare(matrix,
             matrix with { Revision = 8 }).ExactMatches == 1,
             "S07 identical digest-bound report matches across revisions without proof");
+        var metadataChanged = matrix with
+        {
+            Revision = 8,
+            Rows = [row with { Scope = "different bounded scope",
+                ProducerReport = "FAIL (producer)" }]
+        };
+        check(EvidenceTableProjection.Compare(matrix, metadataChanged)
+              .ChangedRows.Count == 1,
+            "S07 exact bytes permit metadata diff but not verdict promotion");
         var altered = matrix with
         {
             Rows = [row with { Identity = id with { Sha256 = otherSha } }],
