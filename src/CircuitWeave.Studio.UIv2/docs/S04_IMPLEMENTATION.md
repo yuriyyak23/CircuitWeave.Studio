@@ -237,3 +237,12 @@ policy identity, failures/timing and producer-owned admission in Studio
 Integration. Only after that separate review is a verified pass-pair timeline
 eligible for a new UI consumer PR. This Studio change does not implement
 or silently activate unsupported journal JSON ingestion.
+
+
+## Draft PR #17 — observable GitHub Actions result (2026-11-17)
+
+The initial pull-request head triggered two workflows:
+- [UIv2 Windows build and smoke #44145259822](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44145259822): **Failed (cause unknown)**. The GitHub job result exposes no steps and the job-log retrieval returned 404 BlobNotFound. Neither a successful restore/build/smoke nor a compiler diagnostic can be claimed from that result.
+- [External tools no-EDA validation #44145259780](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44145259780): **Failed (cause unknown)** with likewise no steps or downloadable job log. This is NOT evidence of an actual EDA process launch.
+
+This initial result applies to the then-current PR head `926f4c6fd3a669e02df35d42c6b40d6049d60f25`. Later commits require their own workflow review. The local Windows GUI, p95, screenshot and UIA gates remain **NotRun**. The PR remains **Draft**, not accepted for merge on these inconclusive CI failures.
