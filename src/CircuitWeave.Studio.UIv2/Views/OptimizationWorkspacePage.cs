@@ -576,6 +576,12 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                         "Inspected" : "Unsupported"),
                     Field("Decoded offset", selectedLine?.Offset.ToString()),
                     Field("Line length", selectedLine?.OriginalLength.ToString()),
+                    Field("Selected prefix", selectedLine?.Partial == true
+                        ? "PARTIAL / decoded display only" : "Captured line"),
+                    Field("Diff row", stored.Mode == "Compare"
+                        ? selectedDiff?.Number.ToString() : null),
+                    Field("Text alignment", stored.Mode == "Compare"
+                        ? selectedDiff?.Kind : null),
                     Field("Right capture", stored.Mode == "Compare" ?
                         right?.Key.ArtifactId : null),
                     Field("Right SHA-256", stored.Mode == "Compare" ?
@@ -595,9 +601,24 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                     Button("Copy with provenance", Copy).IsEnabled(
                         current?.HasText == true && stored.Mode == "Text")
                         .AutomationName("Copy MLIR selected decoded lines and artifact SHA"),
-                    TextBlock("Lexical module/function markers · not semantic IDs")
-                        .FontSize(11),
-                    ForEach(current?.Markers.Take(24) ?? Array.Empty<OptimizationLexicalMarker>(), marker =>
+                    TextBlock("Lexical module/function markers (" + markers.Count +
+                        ") · not semantic IDs").FontSize(11),
+                    HStack(4,
+                        Button("◀", () => setState(stored with {
+                            MarkerPage = markerPage - 1
+                        })).IsEnabled(markerPage > 0)
+                            .AutomationName("Previous MLIR lexical marker page"),
+                        TextBlock((markerPage + 1) + "/" +
+                            OptimizationNavigationProjection.PageCount(markers.Count,
+                                OptimizationNavigationProjection.MarkerRowsPerPage))
+                            .FontSize(11),
+                        Button("▶", () => setState(stored with {
+                            MarkerPage = markerPage + 1
+                        })).IsEnabled(markerPage + 1 <
+                            OptimizationNavigationProjection.PageCount(markers.Count,
+                                OptimizationNavigationProjection.MarkerRowsPerPage))
+                            .AutomationName("Next MLIR lexical marker page")),
+                    ForEach(visibleMarkers, marker =>
                         Button("L" + marker.Line + " · " +
                             UiSafetyPolicy.Preview(marker.Label, 60), () => Jump(marker.Line))
                             .AutomationName("Jump to lexical MLIR marker " + marker.Line)
