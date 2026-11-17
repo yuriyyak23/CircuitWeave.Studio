@@ -26,7 +26,7 @@ On success loading a new accepted publication, SourceEditorUiState.Initial clear
 - Source/SourceEditorUiState.cs: bounded four-tab OpenDocument/ActivateDocument/CycleDocument/CloseDocument and RememberActiveDocument
 - Views/SourceWorkspacePage.cs: source-file strip with accessible file buttons, close actions, Ctrl+PageUp/PageDown, gated exact accepted source selection
 - tests/CircuitWeave.Studio.UIv2.Smoke/SourceStageFourChecks.cs: test-only file-tab model negative matrix
-- tests/CircuitWeave.Studio.UIv2.Smoke/Program.cs and .csproj: smoke registration and production model link
+- tests/CircuitWeave.Studio.UIv2.Smoke/SourceStageThreeChecks.cs and .csproj: Stage III chains the Stage IV suite; project links the production model
 - docs/strategy/01-SOURCES.md: updated authoritative S01 implementation checkpoint and next steps
 - docs/S01_STAGE_IV_EVIDENCE.md: this current ledger
 
