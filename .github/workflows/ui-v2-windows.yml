@@ -1,0 +1,30 @@
+name: UIv2 Windows build and smoke
+
+on:
+  pull_request:
+    paths:
+      - 'src/CircuitWeave.Studio.UIv2/**'
+      - 'tests/CircuitWeave.Studio.UIv2.Smoke/**'
+      - 'CircuitWeave.Studio.UIv2.slnx'
+      - '.github/workflows/ui-v2-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup .NET 11
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+      - name: Restore UIv2
+        run: dotnet restore CircuitWeave.Studio.UIv2.slnx
+      - name: Build UIv2 Release x64
+        run: dotnet build CircuitWeave.Studio.UIv2.slnx -c Release -p:Platform=x64 --no-restore
+      - name: Pure contract smoke
+        run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release

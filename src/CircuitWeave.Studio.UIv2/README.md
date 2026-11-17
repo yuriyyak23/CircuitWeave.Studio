@@ -39,7 +39,7 @@ Pure .NET smoke tests (no GUI assertions):
   Graphviz integration is still planned for this separate UIv2.
 - No docking splitter persistence, advanced editor, FST indexing, cross-probe,
   formal execution, physical signoff, installer, or native UIA/Narrator qualification.
-- No Windows CI/build/test was executed while creating this initial scaffold.
+- No native Windows build or UIA tests were executed while creating this scaffold; the PR contains a dedicated Windows build/smoke workflow for follow-up verification.
 - Never infer hardware correctness from accepted bytes, tool versions, UI navigation,
   sample traces, producer receipts or an external viewer opening.
 

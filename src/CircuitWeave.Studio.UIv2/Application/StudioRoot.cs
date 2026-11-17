@@ -6,6 +6,7 @@ using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.Shell;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hooks;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Application;

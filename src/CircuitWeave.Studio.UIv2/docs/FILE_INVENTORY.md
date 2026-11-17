@@ -21,6 +21,14 @@ engineering IDE is finished. All future modules are listed in IMPLEMENTATION_ROA
 | Tests | tests/CircuitWeave.Studio.UIv2.Smoke | Pure logic smoke, not native GUI |
 | Docs | ARCHITECTURE, UX_REQUIREMENTS, SECURITY, STAGE_MATRIX, ACCEPTANCE, IMPLEMENTATION_ROADMAP, FILE_INVENTORY | Implementation ownership and qualification |
 
+Additional initial data-contract folders: Graph/HwirViewportModel, Waveforms/ObservedTimelineModel,
+Source/SourceDocumentModel, Rtl/RtlDocumentIdentity,
+Traceability/ExactSourceTarget, Evidence/EvidenceDisplayModel,
+Physical/PhysicalReportState, Comparison/ComparisonScope, Review/ReviewBookmark,
+Performance/ViewportBudget, Localization/UiStrings, Qa/ScenarioCatalog,
+Tooling/ToolReadiness, Commands/CommandPaletteIndex and Accessibility/AccessibleLabels.
+These types do not implement native features or grant new authority.
+
 New solution: CircuitWeave.Studio.UIv2.slnx (deliberately does not change
 CircuitWeave.Studio.WinUI.slnx or existing launchers).
 
