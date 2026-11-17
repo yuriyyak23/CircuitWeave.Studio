@@ -30,7 +30,7 @@ internal static class WorkspaceRouter
         WorkbenchView.Bindings => Microsoft.UI.Reactor.Factories.Component<
             BindingsWorkspacePage, BindingsPageProps>(new(
                 session, bindings, stale, revision, selectedBinding, selectBinding, navigate,
-                selectBindingArtifacts, bindingChoiceBusy))
+                selectBindingArtifacts, bindingChoiceBusy, cancelBindingArtifacts))
             .WithKey("bindings:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Hwir => Microsoft.UI.Reactor.Factories.Component<
             HwirWorkspacePage, HwirPageProps>(new(session, stale, selectedNode, selectNode, revision))
