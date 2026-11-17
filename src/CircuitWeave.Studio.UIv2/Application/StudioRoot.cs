@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Bindings;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Panels;
@@ -19,11 +20,14 @@ namespace CircuitWeave.Studio.UIv2.Application;
 internal sealed class StudioRoot : Component
 {
     private readonly ReadOnlyProjectGateway _gateway = new();
+    private readonly AcceptedBindingsReader _bindingReader = new();
     private readonly ProjectLoadGate _loadGate = new();
 
     public override Element Render()
     {
         var (workspace, setWorkspace) = UseState<StudioWorkspaceSession?>(null);
+        var (bindings, setBindings) = UseState<BindingMatrixSnapshot?>(null);
+        var (selectedBinding, setSelectedBinding) = UseState<BindingRowSelection?>(null);
         var (docs, setDocs) = UseState(DocumentWorkspace.Initial);
         var (selectedNode, setSelectedNode) = UseState<string?>(null);
         var (selectedSource, setSelectedSource) = UseState<SourceWorkspaceSelection?>(null);
@@ -40,6 +44,16 @@ internal sealed class StudioRoot : Component
         {
             if (workspace is not null && workspace.Graph.Nodes.Any(n => n.Id == id))
                 setSelectedNode(id);
+        }
+
+        void SelectBinding(BindingRowSelection selection)
+        {
+            if (!stale && selection.Resolve(bindings, docs.Revision) is not null &&
+                workspace is not null && workspace.Project.ProjectId == selection.Document.ProjectId)
+            {
+                setSelectedBinding(selection);
+                setInspector(true);
+            }
         }
 
         void ShowSourceDetails(SourceWorkspaceSelection? selection)
@@ -70,13 +84,21 @@ internal sealed class StudioRoot : Component
                 }
 
                 StudioWorkspaceSession accepted = response.Value;
+                // Read only typed binding artifacts in the already admitted session.
+                // Existing load gate rejects cancelled/superseded reader results.
+                BindingMatrixSnapshot projection =
+                    await _bindingReader.ReadAsync(accepted, ticket.token);
+                if (!_loadGate.IsCurrent(ticket.epoch, ticket.token)) return;
                 setWorkspace(accepted);
+                setBindings(projection);
                 setPath(accepted.ProjectPath);
                 setDocs(docs.NewSnapshot());
                 setSelectedNode(null);
                 setSelectedSource(null);
+                setSelectedBinding(null);
                 setStale(false);
-                setMessage("Validated publication bytes · Structural only · NOT VERIFIED");
+                setMessage("Validated publication bytes · Structural only · NOT VERIFIED · S02 " +
+                    projection.Availability);
             }
             catch (OperationCanceledException) when (ticket.token.IsCancellationRequested)
             {
@@ -132,7 +154,8 @@ internal sealed class StudioRoot : Component
         }, "startup-only");
 
         Element active = WorkspaceRouter.Render(docs.Active, workspace, Open, () => _ = BrowseAsync(),
-            selectedNode, SelectNode, stale, docs.Revision, ShowSourceDetails);
+            selectedNode, SelectNode, stale, docs.Revision, ShowSourceDetails,
+            bindings, selectedBinding, SelectBinding);
 
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
             () => _ = BrowseAsync(), Refresh, Cancel, Open,
@@ -150,7 +173,8 @@ internal sealed class StudioRoot : Component
         Element explorer = Component<ProjectExplorerPanel, ProjectExplorerProps>(new(
             workspace, Open, SelectNode, selectedNode));
         Element inspector = Component<ObjectInspectorPanel, ObjectInspectorProps>(new(
-            workspace, selectedNode, selectedSource, docs.Revision, docs.Active));
+            workspace, selectedNode, selectedSource, docs.Revision, docs.Active,
+            bindings, selectedBinding, stale));
         Element output = Component<OutputPanel, OutputProps>(new(workspace, message));
         Element status = Component<StatusBar, StatusBarProps>(new(
             workspace?.Project.Title ?? "No project", docs.Revision,
