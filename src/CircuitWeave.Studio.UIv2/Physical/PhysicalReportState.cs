@@ -11,7 +11,8 @@ public sealed record PhysicalReportState(
     public static PhysicalReportState NotAvailable { get; } =
         new(null, null, false, false);
 
-    public bool CanDisplayPpa => ReportId is not null && ReportDigest is not null &&
-        HasValidatedUnits && HasValidatedCorner;
+    // Legacy placeholder flags cannot establish target, netlist, constraints,
+    // library, method, run or independently pinned producer identity. Fail closed.
+    public bool CanDisplayPpa => false;
 }
 

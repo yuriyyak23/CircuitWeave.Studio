@@ -39,7 +39,7 @@ internal static class WorkspaceRouter
         WorkbenchView.Verification => Microsoft.UI.Reactor.Factories.Component<
             VerificationWorkspacePage, SessionPageProps>(new(session, stale, revision)),
         WorkbenchView.Physical => Microsoft.UI.Reactor.Factories.Component<
-            PhysicalWorkspacePage, SessionPageProps>(new(session, stale)),
+            PhysicalWorkspacePage, PhysicalPageProps>(new(session, stale, navigate)),
         WorkbenchView.Tools => Microsoft.UI.Reactor.Factories.Component<
             ToolCenterWorkspacePage, SessionPageProps>(new(session, stale)),
         WorkbenchView.Diagnostics => Microsoft.UI.Reactor.Factories.Component<
