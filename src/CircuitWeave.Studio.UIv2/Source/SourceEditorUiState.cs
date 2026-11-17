@@ -22,6 +22,7 @@ public sealed record SourceEditorUiState(
     bool CompareOpen = false,
     bool HitsOpen = false,
     bool OutlineVisible = true,
+    bool FactsVisible = false,
     string Notice = "")
 {
     public static SourceEditorUiState Initial(string? projectId, long revision) =>
