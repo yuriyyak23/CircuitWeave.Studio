@@ -46,7 +46,7 @@ internal sealed class MainMenuBar : Component<MainMenuProps>
             MenuItem("07 · Verification", () => Props.Navigate(WorkbenchView.Verification)),
             MenuItem("08 · Physical Design", () => Props.Navigate(WorkbenchView.Physical))),
         Menu("Tools",
-            MenuItem("Tool Center · read-only inventory", () => Props.Navigate(WorkbenchView.Tools))),
+            MenuItem("Tool Center · passive profile inspector", () => Props.Navigate(WorkbenchView.Tools))),
         Menu("Window",
             MenuItem("Next recent document · Ctrl+Tab", Props.NextRecent),
             MenuItem("Previous recent document · Ctrl+Shift+Tab", Props.PreviousRecent),
