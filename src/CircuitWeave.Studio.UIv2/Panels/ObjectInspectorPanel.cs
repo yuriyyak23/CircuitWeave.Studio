@@ -54,10 +54,16 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                         TextBlock(UiSafetyPolicy.Preview(entry.BindingId, 160)).Bold(),
                         WorkspaceChrome.Line("Display state", row.Resolution.ToString()),
                         WorkspaceChrome.Line("Reason code", row.ReasonCode),
+                        WorkspaceChrome.Line("Reason origin", row.ReasonOrigin),
                         TextBlock("Reason: " + UiSafetyPolicy.Preview(row.Reason, 350)),
+                        TextBlock("Width/clock/reset/latency constraints below are authored intent. " +
+                            "Only lock drift and missing pins are reader-checked; no semantic IP compatibility decision.")
+                            .FontSize(11),
                         WorkspaceChrome.Line("Evidence", "UNQUALIFIED · independent verification NotRun"),
                         WorkspaceChrome.Line("Authoring status", entry.DeclaredManifestStatus),
                         WorkspaceChrome.Line("Lock comparison", entry.LockMatch.ToString()),
+                        WorkspaceChrome.Line("Tool capability", "NotInspected · no execution from S02"),
+                        WorkspaceChrome.Line("Resolution authority", "Unavailable / producer resolver not admitted"),
                         WorkspaceChrome.Line("Source symbol", entry.Source.ExactSymbol),
                         WorkspaceChrome.Line("Assembly", entry.Source.Assembly),
                         WorkspaceChrome.Line("Repository", entry.Source.Repository),
@@ -84,8 +90,10 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                         WorkspaceChrome.Line("Lock symbol", entry.Lock?.SourceSymbolDigest),
                         WorkspaceChrome.Line("Lock semantic", entry.Lock?.SemanticContractDigest),
                         WorkspaceChrome.Line("Lock implementation", entry.Lock?.ImplementationDigest),
-                        TextBlock("Typed ports, protocol, provider license and independent IP qualification " +
-                            "are not published by the v0.2 reader. Exact cross-probe unavailable.")
+                        TextBlock("Exact C# / HWIR cross-probe: Blocked. No published S02 relation " +
+                            "with project/revision, both endpoint IDs and both artifact digests."),
+                        TextBlock("Typed ports, protocol, provider license, dependency edges and independent IP qualification " +
+                            "are not published by the v0.2 reader. No invented mismatch reason.")
                             .FontSize(12),
                         TextBlock("No authoring evidence, matching digest or viewer action grants Verified.")
                             .FontSize(12)
