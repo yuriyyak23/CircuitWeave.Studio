@@ -214,75 +214,172 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 bool input = link.Edge.ToId == Props.SelectedId;
                 bool output = link.Edge.FromId == Props.SelectedId;
                 var stroke = input ? into : output ? outOf : normal;
-                double thick = input || output ? 2.7 : 1.4;
-                double x1 = (link.From.X + 92) * zoom + panX;
-                double y1 = (link.From.Y + 22) * zoom + panY;
-                double x2 = (link.To.X + 92) * zoom + panX;
-                double y2 = (link.To.Y + 22) * zoom + panY;
-                if (link.From.Node.Id == link.To.Node.Id)
+                double thick = input || output || selectedEdgeId == link.Edge.Id ? 2.8 : 1.5;
+                var route = HwirDirectedLayout.Route(link);
+                for (int part = 1; part < route.Count; part++)
                 {
-                    double top = y1 - 30 * zoom;
-                    shapes.Add(Line(x1, y1, x1 + 62 * zoom, top)
-                        .Stroke(stroke).StrokeThickness(thick).WithKey("loop-a:" + link.Edge.Id));
-                    shapes.Add(Line(x1 + 62 * zoom, top, x1 + 88 * zoom, top)
-                        .Stroke(stroke).StrokeThickness(thick).WithKey("loop-b:" + link.Edge.Id));
-                    shapes.Add(Line(x1 + 88 * zoom, top, x1, y1)
-                        .Stroke(stroke).StrokeThickness(thick).WithKey("loop-c:" + link.Edge.Id));
+                    var a = route[part - 1];
+                    var b = route[part];
+                    shapes.Add(Line(a.X * zoom + panX, a.Y * zoom + panY,
+                        b.X * zoom + panX, b.Y * zoom + panY)
+                        .Stroke(stroke).StrokeThickness(thick)
+                        .WithKey("edge:" + link.Edge.Id + ":" + part));
                 }
-                else
-                {
-                    shapes.Add(Line(x1, y1, x2, y2).Stroke(stroke)
-                        .StrokeThickness(thick).WithKey("edge:" + link.Edge.Id));
-                    // An arrowhead is a marker for this same published directed edge,
-                    // not a newly inferred signal or a crossing junction.
-                    double angle = Math.Atan2(y2 - y1, x2 - x1);
-                    double ax = x2 - Math.Cos(angle) * 35 * zoom;
-                    double ay = y2 - Math.Sin(angle) * 25 * zoom;
-                    double wing = 8 * zoom;
-                    shapes.Add(Line(ax, ay,
-                        ax - Math.Cos(angle - 0.55) * wing,
-                        ay - Math.Sin(angle - 0.55) * wing)
-                        .Stroke(stroke).StrokeThickness(thick).WithKey("arrow-a:" + link.Edge.Id));
-                    shapes.Add(Line(ax, ay,
-                        ax - Math.Cos(angle + 0.55) * wing,
-                        ay - Math.Sin(angle + 0.55) * wing)
-                        .Stroke(stroke).StrokeThickness(thick).WithKey("arrow-b:" + link.Edge.Id));
-                }
+                var tip = route[^1];
+                var beforeTip = route[^2];
+                double angle = Math.Atan2(tip.Y - beforeTip.Y, tip.X - beforeTip.X);
+                for (int wing = -1; wing <= 1; wing += 2)
+                    shapes.Add(Line(tip.X * zoom + panX, tip.Y * zoom + panY,
+                        (tip.X - 11 * Math.Cos(angle + wing * 0.58)) * zoom + panX,
+                        (tip.Y - 11 * Math.Sin(angle + wing * 0.58)) * zoom + panY)
+                        .Stroke(stroke).StrokeThickness(thick)
+                        .WithKey("arrow:" + link.Edge.Id + ":" + wing));
+                // Explicit hit target: this button selects the *published* edge,
+                // not a new junction at a line crossing.
+                var hit = route[route.Count / 2];
+                shapes.Add(Button("›", () =>
+                    {
+                        setSelectedEdgeId(link.Edge.Id);
+                        setInspectorOpen(true);
+                    })
+                    .Width(26).Height(26)
+                    .Canvas(hit.X * zoom + panX - 13, hit.Y * zoom + panY - 13)
+                    .AutomationName("Inspect published HWIR edge " +
+                        UiSafetyPolicy.Preview(link.Edge.Id, 100))
+                    .ToolTip("Published " + link.Edge.Kind + " edge " +
+                        UiSafetyPolicy.Preview(link.Edge.Id, 100))
+                    .WithKey("edge-hit:" + link.Edge.Id));
             }
             foreach (var placed in slice.Nodes)
             {
                 var node = placed.Node;
-                string label = UiSafetyPolicy.Preview(node.DisplayName, 25).Replace('\n', ' ');
-                string prefix = node.Kind == StudioGraphNodeKind.Unknown ? "[Unknown] "
-                    : "[" + node.Kind + "] ";
+                string label = UiSafetyPolicy.Preview(node.DisplayName, 26).Replace('\n', ' ');
+                string prefix = node.Kind switch
+                {
+                    StudioGraphNodeKind.InputPort => "IN",
+                    StudioGraphNodeKind.OutputPort => "OUT",
+                    StudioGraphNodeKind.Operation => "OP",
+                    StudioGraphNodeKind.Module => "MODULE",
+                    StudioGraphNodeKind.Instance => "INSTANCE",
+                    _ => node.Kind.ToString()
+                };
                 shapes.Add(Button(
-                    (Props.SelectedId == node.Id ? "● " : "") + prefix + label,
+                    (Props.SelectedId == node.Id ? "● " : "") + prefix + " · " + label,
                     () =>
                     {
                         Select(node.Id);
-                        setPanX(Math.Clamp(410 - (placed.X + 92) * zoom, -1700, 1700));
-                        setPanY(Math.Clamp(220 - (placed.Y + 22) * zoom, -1200, 1200));
+                        setSelectedEdgeId(null);
+                        setInspectorOpen(true);
+                        setAutoFit(false);
+                        setPanX(viewportWidth / 2 - (placed.X +
+                            HwirDirectedLayout.NodeWidth / 2) * zoom);
+                        setPanY(viewportHeight / 2 - (placed.Y +
+                            HwirDirectedLayout.NodeHeight / 2) * zoom);
                     })
-                    .Width(184 * zoom).Height(48 * zoom)
+                    .Width(HwirDirectedLayout.NodeWidth * zoom)
+                    .Height(HwirDirectedLayout.NodeHeight * zoom)
                     .Canvas(placed.X * zoom + panX, placed.Y * zoom + panY)
-                    .AutomationName("HWIR " + node.Kind + " " + UiSafetyPolicy.Preview(node.Id, 100) +
+                    .AutomationName("HWIR " + node.Kind + " " +
+                        UiSafetyPolicy.Preview(node.Id, 100) +
                         (Props.SelectedId == node.Id ? ", selected" : ""))
                     .ToolTip("Published ID: " + UiSafetyPolicy.Preview(node.Id, 120) +
                         " · structural observation only")
                     .WithKey("node:" + node.Id));
             }
-            shapes.Add(TextBlock("STRUCTURAL VIEW · NOT PHYSICAL PLACEMENT · NOT VERIFIED")
-                .FontSize(11).Canvas(12, SurfaceHeight - 25).WithKey("watermark"));
+            shapes.Add(TextBlock("STRUCTURAL · UNQUALIFIED")
+                .FontSize(11).Canvas(12, Math.Max(10, viewportHeight - 26))
+                .WithKey("watermark"));
 
-            return ScrollView(
-                Canvas(shapes.ToArray()).Width(SurfaceWidth).Height(SurfaceHeight)
+            var selectedNode = index?.Find(Props.SelectedId);
+            var selectedEdge = selectedEdgeId is null ? null :
+                slice.Edges.FirstOrDefault(e => e.Edge.Id == selectedEdgeId)?.Edge;
+            Element details;
+            if (selectedEdge is not null)
+                details = VStack(7,
+                    TextBlock("Directed edge").Bold(),
+                    TextBlock("ID: " + selectedEdge.Id)
+                        .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                    TextBlock("Kind: " + selectedEdge.Kind),
+                    TextBlock("Pin / bus width: Unknown (not published)"),
+                    TextBlock("Label: " + (selectedEdge.Label ?? "Unknown")),
+                    Button("From · " + UiSafetyPolicy.Preview(selectedEdge.FromId, 35),
+                        () => { Select(selectedEdge.FromId); setSelectedEdgeId(null); }),
+                    Button("To · " + UiSafetyPolicy.Preview(selectedEdge.ToId, 35),
+                        () => { Select(selectedEdge.ToId); setSelectedEdgeId(null); }));
+            else if (selectedNode is not null)
+            {
+                var incidents = index!.SelectedEdges(selectedNode.Id, 8);
+                details = VStack(7,
+                    TextBlock("Node · " + selectedNode.Kind).Bold(),
+                    TextBlock("ID: " + selectedNode.Id)
+                        .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                    TextBlock("Module: " + (selectedNode.ModuleId ?? "Unknown")),
+                    TextBlock("Width: " + (selectedNode.Width ?? "Unknown")),
+                    TextBlock("Source: candidate hint only · cross-probe unavailable")
+                        .FontSize(11),
+                    TextBlock("Published incident edges: " + index.IncidentEdgeCount(selectedNode.Id)),
+                    ForEach(incidents, edge =>
+                        Button(edge.Kind + " · " + UiSafetyPolicy.Preview(edge.Id, 27), () =>
+                        {
+                            setSelectedEdgeId(edge.Id);
+                            setFocus(true);
+                            setDepth(2);
+                            setGroupFilter(null);
+                            setAutoFit(true);
+                        }).AutomationName("Inspect published edge " +
+                            UiSafetyPolicy.Preview(edge.Id, 100)).WithKey("incident:" + edge.Id)));
+            }
+            else
+                details = TextBlock(selectedEdgeId is null
+                    ? "Select a published node or edge on the canvas."
+                    : "Selected edge is outside the bounded slice; select its endpoint or narrow the scope.");
+            Element inspector = ScrollView(VStack(9,
+                HStack(6, TextBlock("Graph Inspector").Bold(),
+                    Button("×", () => setInspectorOpen(false))
+                        .AutomationName("Close HWIR Inspector")),
+                details,
+                TextBlock("Snapshot: " + UiSafetyPolicy.Preview(
+                    capture?.Graph.SnapshotId, 64)).FontSize(11)
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                TextBlock("Artifact: " + (capture?.ArtifactId ?? "Unknown"))
+                    .FontSize(11),
+                TextBlock("SHA-256: " + (capture?.Sha256 ?? "Unknown"))
+                    .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                TextBlock("Unresolved/ambiguous edges: " + (index?.IssueCount ?? 0))
+                    .FontSize(11),
+                TextBlock("No exact source/RTL relation admitted in this view.")
+                    .FontSize(11).Opacity(0.7)
+            ).Padding(10)).Width(278);
+
+            return Grid(
+                columns: [GridSize.Star(), GridSize.Auto],
+                rows: [GridSize.Star()],
+                Canvas(shapes.ToArray())
                     .Background(Theme.LayerFill).Ref(surfaceRef)
+                    .OnSizeChanged((_, args) =>
+                    {
+                        double width = args.NewSize.Width;
+                        double height = args.NewSize.Height;
+                        if (double.IsFinite(width) && width >= 280 &&
+                            Math.Abs(width - viewportWidth) >= 1)
+                            setViewportWidth(width);
+                        if (double.IsFinite(height) && height >= 220 &&
+                            Math.Abs(height - viewportHeight) >= 1)
+                            setViewportHeight(height);
+                    })
                     .OnPointerWheelChanged((_, e) =>
                     {
                         if (surfaceRef.Current is not { } surface) return;
                         int delta = e.GetCurrentPoint(surface).Properties.MouseWheelDelta;
                         if (delta == 0) return;
-                        setZoom(Math.Clamp(zoom + (delta > 0 ? 0.12 : -0.12), 0.35, 2));
+                        var pointer = e.GetCurrentPoint(surface).Position;
+                        var next = HwirDirectedLayout.ZoomAt(
+                            new(zoom, panX, panY), pointer.X, pointer.Y,
+                            delta > 0 ? 1.12 : 1 / 1.12);
+                        setAutoFit(false);
+                        setZoom(next.Zoom);
+                        setPanX(next.PanX);
+                        setPanY(next.PanY);
                         e.Handled = true;
                     })
                     .OnPan(
@@ -290,18 +387,20 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                         {
                             if (surfaceRef.Current is { } surface)
                                 surface.Translation = new Vector3(
-                                    (float)Math.Clamp(g.Translation.X, -1700, 1700),
-                                    (float)Math.Clamp(g.Translation.Y, -1200, 1200), 0);
+                                    (float)Math.Clamp(g.Translation.X, -20000, 20000),
+                                    (float)Math.Clamp(g.Translation.Y, -20000, 20000), 0);
                         },
                         onEnded: g =>
                         {
-                            setPanX(Math.Clamp(panX + g.Translation.X, -1700, 1700));
-                            setPanY(Math.Clamp(panY + g.Translation.Y, -1200, 1200));
+                            setAutoFit(false);
+                            setPanX(Math.Clamp(panX + g.Translation.X, -20000, 20000));
+                            setPanY(Math.Clamp(panY + g.Translation.Y, -20000, 20000));
                             if (surfaceRef.Current is { } surface)
                                 surface.Translation = Vector3.Zero;
                         },
                         minimumDistance: 8, withInertia: false)
-            ).Height(SurfaceHeight + 8);
+                    .Grid(row: 0, column: 0),
+                (inspectorOpen ? inspector : Empty()).Grid(row: 0, column: 1));
         }
 
         Element RenderHierarchy()
