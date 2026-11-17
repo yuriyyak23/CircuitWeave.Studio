@@ -37,6 +37,10 @@ Pure .NET smoke tests (no GUI assertions):
 - Waveforms show bounded **exact observed transitions**, not a mature plotted timing canvas.
 - HWIR currently shows a structured bounded table; large graph visualization / native
   Graphviz integration is still planned for this separate UIv2.
+- Physical S08 offers an accepted-session prerequisites panel and bounded
+  manifest candidate inventory only. There is no admitted physical report
+  adapter, PPA metric, timing path table, comparison or signoff claim; see
+  [S08 contract dependency](docs/strategy/08-PHYSICAL-CONTRACT-PROPOSAL.md).
 - No docking splitter persistence, advanced editor, FST indexing, cross-probe,
   formal execution, physical signoff, installer, or native UIA/Narrator qualification.
 - No native Windows build or UIA tests were executed while creating this scaffold; the PR contains a dedicated Windows build/smoke workflow for follow-up verification.
