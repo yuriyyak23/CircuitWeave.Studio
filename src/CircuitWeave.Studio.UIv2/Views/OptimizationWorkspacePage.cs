@@ -227,6 +227,8 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         int leftCount = current is null ? 0 : OptimizationPreviewProjector.PageCount(current);
         int rightCount = right is null ? 0 : OptimizationPreviewProjector.PageCount(right);
         string sha = current?.Key.Sha256 ?? "Unavailable";
+        OptimizationTextLine? selectedLine = current?.Lines.FirstOrDefault(
+            line => line.Number == stored.SelectedRow);
 
         return Grid(
             columns: [GridSize.Star()],
@@ -238,7 +240,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                 TextBlock("Pass history unavailable").FontSize(12))
                 .Padding(6).Grid(row: 0, column: 0),
             Grid(
-                columns: [GridSize.Px(194), GridSize.Star(), GridSize.Px(212)],
+                columns: [GridSize.Px(194), GridSize.Star(), GridSize.Px(240)],
                 rows: [GridSize.Star()],
                 Border(ScrollView(VStack(5,
                     TextBlock("Accepted MLIR artifacts").Bold().Padding(5),
@@ -310,7 +312,8 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                     Tabs = stored.Tabs.Close(key, documents), Mode = "Text"
                                 })).AutomationName("Close MLIR document tab " +
                                     key.ArtifactId).WithKey("close:" + index)
-                            ).WithKey("tabgroup:" + index))
+                            ).WithKey(key.ProjectId + ":" + key.AcceptedRevision + ":" +
+                                key.ArtifactId + ":" + key.Sha256))
                     )).Height(42).Set(scroll => {
                         scroll.ContentOrientation = ScrollingContentOrientation.Both;
                         scroll.HorizontalScrollMode = ScrollingScrollMode.Enabled;
@@ -409,20 +412,26 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                 ).Grid(row: 0, column: 1),
                 Border(ScrollView(VStack(6,
                     TextBlock("MLIR Inspector").Bold(),
-                    WorkspaceChrome.Line("Artifact", current?.Key.ArtifactId),
+                    Field("Artifact", current?.Key.ArtifactId),
                     TextBlock("Inspected SHA-256").Bold().FontSize(11),
                     TextBlock(sha).FontFamily("Cascadia Mono").FontSize(11)
                         .IsTextSelectionEnabled(),
-                    WorkspaceChrome.Line("Revision", revision.ToString()),
-                    WorkspaceChrome.Line("Inspected bytes", current?.InspectedSize.ToString()),
-                    WorkspaceChrome.Line("Declared SHA", current?.HasDeclaredDigest == true ?
+                    Field("Revision", revision.ToString()),
+                    Field("Inspected bytes", current?.InspectedSize.ToString()),
+                    Field("Declared SHA", current?.HasDeclaredDigest == true ?
                         "Matched" : "No · inspection only"),
-                    WorkspaceChrome.Line("Origin", current?.OriginPath),
-                    WorkspaceChrome.Line("Artifact", current?.HasText == true ?
+                    Field("Origin", current?.OriginPath),
+                    Field("Artifact state", current?.HasText == true ?
                         "Inspected" : "Unsupported"),
-                    WorkspaceChrome.Line("Execution", "NotRun · journal absent"),
-                    WorkspaceChrome.Line("Evidence", "Unqualified / NotRun"),
-                    WorkspaceChrome.Line("Tool", "NotInspected"),
+                    Field("Decoded offset", selectedLine?.Offset.ToString()),
+                    Field("Line length", selectedLine?.OriginalLength.ToString()),
+                    Field("Right capture", stored.Mode == "Compare" ?
+                        right?.Key.ArtifactId : null),
+                    Field("Right SHA-256", stored.Mode == "Compare" ?
+                        right?.Key.Sha256 : null),
+                    Field("Execution", "NotRun · journal absent"),
+                    Field("Evidence", "Unqualified / NotRun"),
+                    Field("Tool", "NotInspected"),
                     NoHistory(),
                     TextBlock("Copy decoded selection · ≤128 lines").Bold().FontSize(11),
                     HStack(4,
@@ -448,6 +457,12 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                 "UI display only · no implicit EDA process, source resolver, pass execution or hardware proof.")
                 .FontSize(11).Padding(5).Grid(row: 2, column: 0));
     }
+
+    private static Element Field(string label, string? value) =>
+        VStack(2,
+            TextBlock(label).Bold().FontSize(11),
+            TextBlock(UiSafetyPolicy.Preview(value ?? "Unavailable", 160))
+                .FontSize(11).IsTextSelectionEnabled());
 
     private static Element NoHistory() =>
         TextBlock("Pass history unavailable: no admitted versioned execution journal, canonical per-pass input/output SHA pair, timing or completed waves. Producer contract required.")
