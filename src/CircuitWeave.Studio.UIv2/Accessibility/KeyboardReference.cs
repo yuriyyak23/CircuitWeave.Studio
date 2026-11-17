@@ -1,11 +1,23 @@
 namespace CircuitWeave.Studio.UIv2.Accessibility;
 
 /// <summary>
-/// Planned default accelerators. Actual native bindings are phased in with UIA QA;
-/// recording a shortcut here does not imply keyboard acceptance was tested.
+/// Source wiring inventory; native keyboard/UIA/Narrator acceptance remains NotRun.
+/// Shell owns only the listed chords; Ctrl+F belongs to the active editor/view.
 /// </summary>
 public static class KeyboardReference
 {
+    public static IReadOnlyDictionary<string, string> WiredInSource { get; } =
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["Ctrl+O"] = "Native publication picker",
+            ["Ctrl+Tab"] = "Switch to most recently used other document",
+            ["Ctrl+Shift+Tab"] = "Switch to least recent other document",
+            ["Ctrl+W"] = "Close active non-Overview document",
+            ["Ctrl+P"] = "Quick Open known views",
+            ["Ctrl+Shift+P"] = "UI-only Command Palette",
+            ["Esc"] = "Dismiss quick navigation when open"
+        };
+
     public static IReadOnlyDictionary<string, string> Planned { get; } =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
