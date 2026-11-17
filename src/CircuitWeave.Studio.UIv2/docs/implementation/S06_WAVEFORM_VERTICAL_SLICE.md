@@ -16,6 +16,7 @@ This is an **implementation record**, not a statement that the strategy's full S
 
 ## This PR: S06-A preview vertical slice and bounded S06-B inspection
 
+- New `WaveformArtifactAssociation`: unique catalog/name/digest/byte-length match of inspected VCD; duplicate basename, incorrect SHA or size and drift refuse to associate observations with an artifact. This is a byte-identity gate, not source attestation.
 - New pure `WaveformPreviewIndex`: worker-built VCD code index, validates ordered uint64 ticks and declared alias widths, restricts index to 100k published preview transitions; 8 visible rows and max 96 changes/row at Render. Dense intervals are explicitly marked, not falsified by thinning. Same-tick changes are retained in input order.
 - Main `SimulationWorkspacePage` has a tick ruler and native Reactor `Canvas`/`Line` digital waveform rows. Left-side name/code search, 10-row signal pages, eight initially visible/pinned signals, selectable rows, Fit, zoom around cursor, half-window pan, exact-tick Go, observed previous/next event and A/B tick delta. X/Z/Unknown are explicit; aliases share VCD codes; multibit vectors retain their exact raw bits in the inspector. Unknown preceding the first observed transition remains Unknown.
 - All range geometry uses `decimal` ratios and `ulong` timestamps, without floating-point tick addition, rounded integer units or fabricated ns; zero-duration is not expanded. Preview truncation limits the visible range to the final preview event, **not** the full VCD `LastTimestamp`.
@@ -35,9 +36,9 @@ Only `StudioWorkspaceSession.Timeline` and inspected manifest `Artifacts` are re
 - unknown before initial sample; alias code identity; exact X/Z/bus values; same-tick ordering and strict transition navigation;
 - `ulong.MaxValue`, one-tick/zero-tick windows, anchor zoom/pan and no overflow; invalid raw ticks or physical units;
 - truncated preview and zero transitions; dense >96 per-signal changes; bounded 100k timeline; over-cap, unordered, wrong-width and incompatible aliased declarations;
-- canceled worker projection; UIv2 external viewer authorization always false.
+- canceled worker projection; duplicate VCD artifact basename, wrong or missing SHA/size and catalog drift; UIv2 external viewer authorization always false.
 
-**Execution status at authoring:** NotRun (the available runner is not Windows and has no `dotnet` executable). These are authored tests, **not reported passing tests**.
+**Execution status at authoring:** NotRun locally (the available Linux runner has no `dotnet` executable). GitHub Actions reported failure immediately without step details; this cannot be treated as a source-build diagnostic or a passing test. These are authored tests, **not reported passing tests**.
 
 ## Reproduction / release QA
 
@@ -66,8 +67,8 @@ Run negative GUI smoke: NoProject, NoArtifact, stale/wrong SHA or size, canceled
 | Gate | Status | Evidence |
 |---|---|---|
 | GitHub source changes | Implemented, not build-qualified | Commit / PR diff |
-| .NET 11 Release build | **NotRun** | SDK absent in current execution environment |
-| Pure S06 smoke | **NotRun** | Tests authored, no dotnet runner |
+| .NET 11 Release build | **NotRun locally; CI failure, untriaged** | SDK absent locally; GitHub Actions jobs report failure but expose no readable steps/logs |
+| Pure S06 smoke | **NotRun locally; CI failure, untriaged** | Tests authored; GitHub Actions does not expose a passed test result |
 | Windows GUI, screenshot, DPI, UIA/Narrator | **NotRun** | Windows runner/host screenshots unavailable |
 | External GTKWave/Surfer viewer | **Blocked** | No UIv2 approved handoff connected; no launch claim |
 | Independent Golden↔RTL hardware verification | **NotRun / Unqualified** | No independent evidence, no inferred first mismatch |
