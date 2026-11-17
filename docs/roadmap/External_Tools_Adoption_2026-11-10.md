@@ -416,7 +416,7 @@ started. At this point `.github` and workflow YAML were absent, so CI was
 remained `NotRun`; a local security selftest does not qualify package identity,
 signing, clean-image, SBOM/license closure or release CI.
 
-Offline CI configuration follow-up (2026-11-17): added an uncommitted
+Offline CI configuration follow-up (2026-11-17): the current branch contains a
 Windows 2022 workflow with the exact .NET 11.0.100 SDK, existing static
 WinUI/apphost gate, and offline ToolProviders, EXT11, EXT15 and UX11 suites.
 Local matching test commands passed, including ToolProviders 259 assertions
@@ -454,3 +454,12 @@ path/command omission and stale/missing suppression. Studio did not run Icarus;
 claims remain `UNQUALIFIED / StructuralOnly / Formal NotRun`, with no
 C#↔HWIR↔RTL, scheduler, temporal or Golden equivalence. No new UI surface or
 external tool execution was introduced.
+
+EXT11 larger-corpus refresh (2026-11-17): rehashed all eight artifacts in the
+local SMT nomination-repeat publication (57,508,999 declared bytes) and ran
+five fresh benchmark processes pinned to manifest SHA-256
+`d407c8d6d8b980b4f751887e751817b996fb65262e58cef1bfe1f82cd3b78e94`. Admission
+p50/p95 was 2.43/3.75 s; snapshot rehash was 247/304 ms. This is one local
+producer corpus with uncontrolled OS cache, sampled process-only RSS and no
+independent provenance; no VCD, Graphviz, EDA or proof ran. See EXT11 for the
+full ranges and limits.

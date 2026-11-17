@@ -192,3 +192,34 @@ cancellation and VCD-reader boundary checks. The synthetic graph run took 122
 ms with about 13.3 MiB gross allocation; it remains a synthetic control, not
 an EDA performance claim. This test pass complements, but does not promote, the
 five unqualified same-corpus measurements above.
+
+## Larger nomination-repeat corpus observation (2026-11-17)
+
+Rehashed the current `hybridcpu-smt-nomination-repeat` publication before the
+run: manifest SHA-256
+`d407c8d6d8b980b4f751887e751817b996fb65262e58cef1bfe1f82cd3b78e94`, 8
+artifacts and 57,508,999 declared bytes (54.8 MiB). All eight current file sizes
+and SHA-256 values matched their manifest pins. Five fresh `--bench` processes
+on Windows 10.0.26300, win-x64, .NET 11.0.0 / SDK 11.0.100, 16 logical CPUs
+returned `PASS_FOR_MEASURED_STAGES_ONLY` with identical graph identity (4,674
+nodes / 12,170 edges). Median / nearest-rank p95 (maximum of five):
+
+| Stage | p50 | p95 | Range |
+|---|---:|---:|---:|
+| Workspace admission | 2,428 ms | 3,746 ms | 2,289–3,746 ms |
+| Snapshot revalidate and hash | 247 ms | 304 ms | 231–304 ms |
+| Revalidate before cache hit | 256 ms | 371 ms | 204–371 ms |
+| Graph CSR build | 75 ms | 213 ms | 56–213 ms |
+| 64 incident queries via CSR | 4.05 ms | 5.01 ms | 3.14–5.01 ms |
+| 64-query linear baseline | 65.66 ms | 130.56 ms | 37–131 ms |
+| Injected graph cancellation | 2.73 ms | 2.88 ms | 2.63–2.88 ms |
+| Reported rehash throughput | 222 MiB/s | 237 MiB/s | 181–237 MiB/s |
+
+Maximum gross managed allocation during admission was 546 MiB; maximum 20 ms
+sampled process working set across stages was 369 MiB. OS file cache was not
+controlled and short RSS spikes may be missed; these are one-host local
+observations, not a qualified representative EDA corpus, stable latency budget,
+or release evidence. Source provenance remains unestablished by byte pins.
+VCD and Graphviz were `NOT RUN`; no EDA or proof process ran. This adds the
+larger local corpus and same-corpus repeatability signal. Controlled-cache and
+independently sourced corpus measurements remain open.
