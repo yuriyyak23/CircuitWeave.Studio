@@ -15,6 +15,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceSnapshotComparison.cs" Link="SourceSnapshotComparison.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.WinUI/Components/HwirGraphProjection.cs" Link="HwirGraphProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Graph/HwirGraphCapture.cs" Link="HwirGraphCapture.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Graph/HwirDirectedLayout.cs" Link="HwirDirectedLayout.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceWorkspaceIndex.cs" Link="SourceWorkspaceIndex.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlDocumentIdentity.cs" Link="RtlDocumentIdentity.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlWorkspaceProjection.cs" Link="RtlWorkspaceProjection.cs" />
