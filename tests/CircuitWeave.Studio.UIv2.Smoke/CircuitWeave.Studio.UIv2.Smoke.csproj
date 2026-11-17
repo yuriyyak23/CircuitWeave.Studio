@@ -17,8 +17,10 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Integrations/ToolRouteCatalog.cs" Link="ToolRouteCatalog.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Integrations/ExternalViewerContract.cs" Link="ExternalViewerContract.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformPreviewIndex.cs" Link="WaveformPreviewIndex.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformArtifactAssociation.cs" Link="WaveformArtifactAssociation.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/CircuitWeave.Studio.Traces/CircuitWeave.Studio.Traces.csproj" />
+    <ProjectReference Include="../../src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
   </ItemGroup>
 </Project>
