@@ -102,7 +102,7 @@ internal static class SourceStageFourChecks
         Check(back.CodeQuery == "needle" && back.ActiveLine == 37 && back.ActiveColumn == 4 &&
             back.SelectedKey == b.Key, "restores previous file-local exact member and cursor");
         Check(back.CycleDocument(false).SelectedKey == entryTwo.Key &&
-            back.CycleDocument(true).SelectedKey == b.Key,
+            back.CycleDocument(false).CycleDocument(true).SelectedKey == b.Key,
             "Ctrl+PageDown and Ctrl+PageUp file tab cycle has reversible order");
 
         var fileThree = ida! with { FilePath = "Capture/Third.cs", EntryKey = "third" };
