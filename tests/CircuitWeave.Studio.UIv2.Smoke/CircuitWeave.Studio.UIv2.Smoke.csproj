@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
+    <ProjectReference Include="../../src/CircuitWeave.Studio.EvidenceExplorer/CircuitWeave.Studio.EvidenceExplorer.csproj" />
     <ProjectReference Include="../../src/CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
     <ProjectReference Include="../../src/CircuitWeave.Studio.BindingsExplorer/CircuitWeave.Studio.BindingsExplorer.csproj" />
   </ItemGroup>
@@ -29,6 +30,8 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Optimization/OptimizationPreviewProjector.cs" Link="OptimizationPreviewProjector.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Bindings/BindingMatrixProjection.cs" Link="BindingMatrixProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Evidence/EvidenceMatrixProjector.cs" Link="EvidenceMatrixProjector.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Evidence/EvidenceTableProjection.cs" Link="EvidenceTableProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Evidence/EvidenceReportReader.cs" Link="EvidenceReportReader.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Integrations/ExternalViewerContract.cs" Link="ExternalViewerContract.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformPreviewIndex.cs" Link="WaveformPreviewIndex.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformArtifactAssociation.cs" Link="WaveformArtifactAssociation.cs" />
