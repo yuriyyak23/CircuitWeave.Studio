@@ -164,7 +164,7 @@ public sealed record OptimizationDocumentTabs(
 
     private static bool Admitted(OptimizationViewerKey key,
         IReadOnlyList<OptimizationPreviewDocument> documents) =>
-        documents.Any(d => d.HasText && d.Key == key);
+        documents.Count(d => d.Key == key) == 1;
 
     public OptimizationDocumentTabs Select(OptimizationViewerKey key,
         IReadOnlyList<OptimizationPreviewDocument> documents)
@@ -183,7 +183,10 @@ public sealed record OptimizationDocumentTabs(
     public OptimizationDocumentTabs PinComparison(OptimizationViewerKey key,
         IReadOnlyList<OptimizationPreviewDocument> documents) =>
         Active is { } active && active != key && Admitted(active, documents) &&
-        Admitted(key, documents) ? this with { Comparison = key } : this;
+        Admitted(key, documents) &&
+        documents.Any(d => d.Key == active && d.HasText) &&
+        documents.Any(d => d.Key == key && d.HasText)
+            ? this with { Comparison = key } : this;
 
     public OptimizationDocumentTabs Close(OptimizationViewerKey key,
         IReadOnlyList<OptimizationPreviewDocument> documents)
