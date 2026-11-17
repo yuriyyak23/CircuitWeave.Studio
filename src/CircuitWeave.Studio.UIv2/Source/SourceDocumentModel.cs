@@ -150,7 +150,7 @@ public sealed class SourceDocumentModel
     {
         if (string.IsNullOrEmpty(text) || text.Length > 128 || _lines.Length == 0) return null;
         int line = ClampLine(currentLine) - 1;
-        for (int step = 0; step < _lines.Length; step++)
+        for (int step = 0; step <= _lines.Length; step++)
         {
             int index = backward
                 ? (line - step + _lines.Length) % _lines.Length
