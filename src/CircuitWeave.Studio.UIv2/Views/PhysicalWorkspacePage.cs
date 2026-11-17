@@ -1,130 +1,294 @@
+using System.Globalization;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Physical;
 using CircuitWeave.Studio.UIv2.Safety;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
-using Microsoft.UI.Reactor.Hooks;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Views;
 
 internal sealed record PhysicalPageProps(StudioWorkspaceSession? Session, bool Stale,
-    Action<WorkbenchView> Navigate);
+    Action<WorkbenchView> Navigate, long Revision = 0,
+    IReadOnlyList<PhysicalBoundReport>? BoundReports = null);
 
 internal enum PhysicalPane { Overview, Timing, Area, Power, Placement, Routing, DrcLvs, Reports }
 
-/// <summary>Read-only prerequisites first. There is deliberately no STA/PnR parser or executor.</summary>
+/// <summary>
+/// Native read-only physical workbench. The normal loader supplies candidates,
+/// not host-bound reports. There is no parser, tool invocation or signoff in Render.
+/// </summary>
 internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
 {
+    private static readonly string[] Panes =
+        ["Overview", "Timing", "Area", "Power", "Placement", "Routing", "DRC/LVS", "Reports"];
+
     public override Element Render()
     {
-        (PhysicalPane pane, Action<PhysicalPane>? setPane) = UseState(PhysicalPane.Overview);
+        (int paneIndex, Action<int>? setPane) = UseState(0);
+        (string search, Action<string>? setSearch) = UseState("");
+        (int page, Action<int>? setPage) = UseState(0);
+        (PhysicalCandidateSelection? selection, Action<PhysicalCandidateSelection?>? setSelection) =
+            UseState<PhysicalCandidateSelection?>(null);
+        (string runKey, Action<string>? setRunKey) = UseState("");
+        (string leftKey, Action<string>? setLeftKey) = UseState("");
+        (string rightKey, Action<string>? setRightKey) = UseState("");
+
+        PhysicalPane pane = (PhysicalPane)Math.Clamp(paneIndex, 0, Panes.Length - 1);
         PhysicalWorkspaceData data = PhysicalWorkspaceProjection.Build(Props.Session, Props.Stale);
+        PhysicalCandidatePage candidates =
+            PhysicalWorkspaceProjection.SearchCandidates(Props.Session, Props.Stale, search, page);
+        PhysicalObservationData observed = PhysicalObservationProjection.Build(
+            Props.Session, Props.Revision, Props.Stale, Props.BoundReports);
+        var selectedCandidate = candidates.Rows.FirstOrDefault(x =>
+            selection?.IsCurrent(Props.Session, Props.Revision, Props.Stale, x) == true);
+        var selectedRun = observed.Reports.FirstOrDefault(x => x.Key == runKey);
+        var a = observed.Reports.FirstOrDefault(x => x.Key == leftKey);
+        var b = observed.Reports.FirstOrDefault(x => x.Key == rightKey);
+        var commonMetrics = a is null || b is null ? Array.Empty<string>() :
+            a.Metrics.Select(m => m.Name).Intersect(b.Metrics.Select(m => m.Name),
+                StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        var comparison = commonMetrics.Length == 0
+            ? PhysicalObservationProjection.Compare(a, b, "no comparable metric")
+            : PhysicalObservationProjection.Compare(a, b, commonMetrics[0]);
 
-        Element Tab(PhysicalPane target, string label) =>
-            Button((pane == target ? "● " : "") + label, () => setPane?.Invoke(target))
-                .AutomationName("Physical view " + label);
+        Element prerequisiteTable = VStack(5,
+            HStack(8,
+                TextBlock("REQUIRED INPUT").Width(175).Bold(),
+                TextBlock("ARTIFACT STATE").Width(115).Bold(),
+                TextBlock("OBSERVATION / NEXT STEP").Bold()),
+            ForEach(data.Prerequisites, item =>
+                Border(HStack(8,
+                    TextBlock(item.Name).Width(175).Bold(),
+                    TextBlock(item.State.ToString()).Width(115),
+                    VStack(3,
+                        TextBlock(UiSafetyPolicy.Preview(item.Detail, 260)).FontSize(12),
+                        TextBlock(UiSafetyPolicy.Preview(item.NextStep, 170))
+                            .FontSize(11).Opacity(0.7))
+                ).Padding(7)).Background(Theme.CardBackground).WithKey(item.Name)));
 
-        Element overview = VStack(8,
-            TextBlock("Required inputs · accepted publication only").Bold().FontSize(16),
-            ForEach(data.Prerequisites, prerequisite =>
-                Border(VStack(4,
-                    HStack(10,
-                        TextBlock(prerequisite.Name).Bold().Width(185),
-                        TextBlock(prerequisite.State.ToString()).Width(105),
-                        TextBlock(UiSafetyPolicy.Preview(prerequisite.Detail, 260))
-                            .FontSize(12)),
-                    TextBlock("Next: " + UiSafetyPolicy.Preview(prerequisite.NextStep, 230))
-                        .FontSize(11).Opacity(0.75)
-                ).Padding(7)).Background(Theme.CardBackground)
-                    .WithKey(prerequisite.Name)),
-            HStack(10,
-                Button("Inspect RTL stage", () => Props.Navigate(WorkbenchView.Rtl))
-                    .AutomationName("Open RTL stage without running a tool"),
-                Button("Tool Center catalog", () => Props.Navigate(WorkbenchView.Tools))
-                    .AutomationName("Open informational Tool Center catalog"))
-        );
+        Element metricRows(string title, Func<PhysicalObservedMetric, bool> predicate) =>
+            VStack(7,
+                TextBlock(title).Bold().FontSize(17),
+                TextBlock("Observed / Unqualified · independently pinned EXT13 report view. No signoff.")
+                    .FontSize(12).Opacity(0.75),
+                HStack(8,
+                    TextBlock("METRIC").Width(105).Bold(),
+                    TextBlock("VALUE").Width(110).Bold(),
+                    TextBlock("UNIT").Width(65).Bold(),
+                    TextBlock("CORNER / MODE").Bold()),
+                ForEach(observed.Reports.SelectMany(report =>
+                    report.Metrics.Where(predicate).Select(metric => (report, metric))),
+                    item => Button(HStack(8,
+                        TextBlock(item.metric.Name).Width(105),
+                        TextBlock(item.metric.DisplayValue).Width(110),
+                        TextBlock(item.metric.Unit).Width(65),
+                        TextBlock(UiSafetyPolicy.Preview(item.report.Pins.Corner + " / " +
+                            item.report.Pins.Mode, 65))),
+                        () => setRunKey?.Invoke(item.report.Key))
+                        .AutomationName("Inspect physical " + item.metric.Name + " from " +
+                            UiSafetyPolicy.Preview(item.report.ReportArtifactId, 90))
+                        .WithKey(item.report.Key + ":" + item.metric.Name)));
 
-        Element reports = VStack(8,
-            TextBlock("Manifest physical-format candidates · NOT admitted reports")
-                .Bold().FontSize(16),
-            TextBlock("Accepted project ID: " + UiSafetyPolicy.Preview(data.ProjectId, 120))
-                .FontSize(11).Opacity(0.7),
-            TextBlock("NoAdapter: target, mode, corner, SDC, library, tool-run identity and units are not independently bound. No metric admission or signoff."),
-            TextBlock("Observed " + data.TotalReportCandidates +
-                " candidate(s)" + (data.InventoryIncomplete
-                    ? " · inventory truncated at " + PhysicalWorkspaceProjection.MaxInspectedArtifacts
-                    : "") + " · showing at most " + PhysicalWorkspaceProjection.MaxVisibleCandidates)
-                .FontSize(12).Opacity(0.75),
-            data.ReportCandidates.Count == 0
-                ? WorkspaceChrome.Empty("No physical report candidates",
-                    "Yosys netlists or generic verification reports are not substitutes for STA/PPA.")
-                : ScrollView(VStack(6,
-                    ForEach(data.ReportCandidates.Select((candidate, index) =>
-                        (candidate, index)), item =>
-                        Border(VStack(4,
-                            TextBlock(UiSafetyPolicy.Preview(item.candidate.ArtifactId, 160))
-                                .Bold(),
-                            TextBlock("Format: " +
-                                UiSafetyPolicy.Preview(item.candidate.Format, 100)),
-                            TextBlock("Integrity: " + item.candidate.Inspection).FontSize(12),
-                            TextBlock("Observed bytes: " + item.candidate.ObservedBytes),
-                            TextBlock("Observed SHA-256: " +
-                                UiSafetyPolicy.Preview(item.candidate.ObservedSha256, 64))
-                                .FontSize(11).Opacity(0.75)
-                        ).Padding(8)).Background(Theme.CardBackground)
-                            .WithKey(item.index.ToString()))
-                ))
-        );
+        Element overview = VStack(10,
+            TextBlock("Publication prerequisites").Bold().FontSize(17),
+            prerequisiteTable,
+            observed.HasObservations
+                ? VStack(5,
+                    TextBlock("Observed reports · " + observed.Reports.Count +
+                        " independently bound report(s)").Bold(),
+                    ForEach(observed.Reports, run =>
+                        Button(run.Tool + " / " + UiSafetyPolicy.Preview(run.ReportArtifactId, 48) +
+                            " · " + UiSafetyPolicy.Preview(run.Pins.TargetId + " / " +
+                                run.Pins.Corner, 64),
+                            () => { setRunKey?.Invoke(run.Key); setPane?.Invoke(7); })
+                            .AutomationName("Inspect bound physical report " + run.ReportArtifactId)
+                            .WithKey(run.Key)))
+                : VStack(6,
+                    TextBlock("No admitted physical observations. Manifest media type alone cannot select target, corner, SDC, libraries or units.")
+                        .FontSize(12),
+                    HStack(8,
+                        Button("Inspect report candidates", () => setPane?.Invoke(7))
+                            .AutomationName("Open bounded physical report manifest inventory"),
+                        Button("Inspect RTL", () => Props.Navigate(WorkbenchView.Rtl))
+                            .AutomationName("Open RTL without starting EDA"))),
+            TextBlock("Tool capability: " + data.ToolState +
+                " · no OpenSTA/OpenROAD processes are started by this view.")
+                .FontSize(12).Opacity(0.75));
 
-        Element unavailable = WorkspaceChrome.Empty(
-            pane + " · no admitted physical data",
+        Element reportInventory = VStack(7,
+            HStack(8,
+                TextBox(search, value => { setSearch?.Invoke(value); setPage?.Invoke(0); },
+                    placeholderText: "Filter artifact ID or format (128 characters max)")
+                    .Width(295).AutomationName("Search physical report candidates"),
+                TextBlock("Candidates " + candidates.TotalMatches +
+                    (candidates.Incomplete ? " · incomplete first-4096 scan" : ""))
+                    .FontSize(12)),
+            HStack(7,
+                TextBlock("ARTIFACT / FORMAT").Width(210).Bold(),
+                TextBlock("OBSERVED BYTES").Width(100).Bold(),
+                TextBlock("INTEGRITY").Bold()),
+            candidates.QueryTooLong
+                ? WorkspaceChrome.Empty("Filter refused", "Use 128 or fewer characters.")
+                : candidates.Rows.Count == 0
+                    ? WorkspaceChrome.Empty("No matching reports",
+                        "Open a genuine producer publication. Neither Yosys nor generic verification JSON is an STA report.")
+                    : VStack(4,
+                        ForEach(candidates.Rows, report =>
+                            Button(HStack(7,
+                                VStack(3,
+                                    TextBlock(UiSafetyPolicy.Preview(report.ArtifactId, 72))
+                                        .Bold().Width(210),
+                                    TextBlock(UiSafetyPolicy.Preview(report.Format, 72))
+                                        .FontSize(11).Width(210)),
+                                TextBlock(report.ObservedBytes.ToString(CultureInfo.InvariantCulture))
+                                    .Width(100),
+                                TextBlock(UiSafetyPolicy.Preview(report.Inspection, 90))
+                                    .FontSize(12)),
+                                () => setSelection?.Invoke(new PhysicalCandidateSelection(
+                                    Props.Session!, Props.Revision, report.Key)))
+                                .AutomationName("Inspect physical candidate " +
+                                    UiSafetyPolicy.Preview(report.ArtifactId, 90) +
+                                    " (not an admitted physical report)")
+                                .WithKey(report.Key))),
+            HStack(8,
+                Button("Previous page", () => setPage?.Invoke(Math.Max(0, candidates.Page - 1)))
+                    .IsEnabled(candidates.Page > 0)
+                    .AutomationName("Previous physical report inventory page"),
+                TextBlock("Page " + (candidates.Page + 1) + " / " +
+                    Math.Max(1, (candidates.TotalMatches + PhysicalWorkspaceProjection.MaxVisibleCandidates - 1) /
+                        PhysicalWorkspaceProjection.MaxVisibleCandidates)),
+                Button("Next page", () => setPage?.Invoke(candidates.Page + 1))
+                    .IsEnabled((candidates.Page + 1) * PhysicalWorkspaceProjection.MaxVisibleCandidates <
+                        candidates.TotalMatches)
+                    .AutomationName("Next physical report inventory page")),
+            observed.HasObservations
+                ? VStack(6,
+                    TextBlock("Host-bound report observations (unqualified)").Bold(),
+                    ForEach(observed.Reports, run =>
+                        HStack(8,
+                            Button(UiSafetyPolicy.Preview(run.ReportArtifactId, 70),
+                                () => setRunKey?.Invoke(run.Key))
+                                .AutomationName("Inspect accepted bound report " + run.ReportArtifactId),
+                            Button("A", () => setLeftKey?.Invoke(run.Key))
+                                .AutomationName("Select " + run.ReportArtifactId + " as compare left run"),
+                            Button("B", () => setRightKey?.Invoke(run.Key))
+                                .AutomationName("Select " + run.ReportArtifactId + " as compare right run"))
+                            .WithKey(run.Key)),
+                    TextBlock(comparison.Comparable
+                        ? "Observed " + comparison.Metric + " Δ (B − A): " +
+                            comparison.Delta!.Value.ToString("G17", CultureInfo.InvariantCulture) +
+                            " " + comparison.Unit + " · not signoff"
+                        : "Compare blocked: " + comparison.Reason).FontSize(12))
+                : TextBlock("No host-selected report scope available. Comparison blocked.")
+                    .FontSize(12).Opacity(0.75));
+
+        Element unavailable = WorkspaceChrome.Empty(pane + " · unavailable",
             pane switch
             {
-                PhysicalPane.Timing =>
-                    "Critical paths, WNS/TNS, delay and clock units require a typed, pinned STA report with exact SDC, target, corner and netlist linkage.",
-                PhysicalPane.Area =>
-                    "Cell/region area and utilization require a versioned, target-scoped report with defined area units.",
-                PhysicalPane.Power =>
-                    "Power requires a bound activity/method/voltage/corner report. Unknown is not 0 W.",
-                PhysicalPane.Placement =>
-                    "No admitted bounded placement geometry. A Yosys netlist is not floorplan or placement.",
-                PhysicalPane.Routing =>
-                    "No admitted routing, SPEF/parasitics or congestion geometry. No PnR engine is launched.",
-                PhysicalPane.DrcLvs =>
-                    "No admitted DRC/LVS scope or signoff evidence. Another stage's PASS cannot qualify this stage.",
-                _ => "No compatible, manifest-bound physical report adapter exists in UIv2."
+                PhysicalPane.Power => "No admitted activity, power methodology, voltage, coverage or power units. Unknown is not 0 W.",
+                PhysicalPane.Placement => "EXT13 OpenROAD can expose area, not bounded placement coordinates. Inspect Area or Reports.",
+                PhysicalPane.Routing => "No admitted routing/SPEF geometry or parasitic coverage. No native PnR viewer is launched.",
+                PhysicalPane.DrcLvs => "No independently admitted DRC/LVS, waiver scope or signoff evidence.",
+                _ => "No producer-owned, validated physical report and matching scope."
             });
 
-        return VStack(7,
-            WorkspaceChrome.Header("Physical Design",
-                "Prerequisites first · no physical report adapter · no automatic EDA", Props.Stale),
-            VStack(3,
-                HStack(9,
-                    TextBlock("Artifact: " + data.ArtifactState).FontSize(11),
-                    TextBlock("Execution: " + data.ExecutionState).FontSize(11)),
-                HStack(9,
-                    TextBlock("Evidence: " + data.EvidenceState).FontSize(11),
-                    TextBlock("Tool: " + data.ToolState).FontSize(11))
-            ).Padding(6),
-            HStack(6, Tab(PhysicalPane.Overview, "Overview"), Tab(PhysicalPane.Timing, "Timing"),
-                Tab(PhysicalPane.Area, "Area"), Tab(PhysicalPane.Power, "Power")),
-            HStack(6, Tab(PhysicalPane.Placement, "Placement"),
-                Tab(PhysicalPane.Routing, "Routing"), Tab(PhysicalPane.DrcLvs, "DRC/LVS"),
-                Tab(PhysicalPane.Reports, "Reports")),
+        Element center = pane switch
+        {
+            PhysicalPane.Overview => overview,
+            PhysicalPane.Reports => reportInventory,
+            PhysicalPane.Timing => observed.Reports.Any(r => r.Metrics.Any(m => m.Name is "wns" or "tns"))
+                ? metricRows("Timing / WNS / TNS · exact signs preserved",
+                    m => m.Name is "wns" or "tns")
+                : WorkspaceChrome.Empty("No admitted timing values",
+                    "OpenSTA needs exact SDC, Liberty, netlist, corner and pinned time-unit configuration. No path IDs are published."),
+            PhysicalPane.Area => observed.Reports.Any(r => r.Metrics.Any(m => m.Name is "design-area" or "utilization"))
+                ? metricRows("Area / utilization · observed method only",
+                    m => m.Name is "design-area" or "utilization")
+                : WorkspaceChrome.Empty("No admitted area measurements",
+                    "A Yosys cell count is not um². OpenROAD needs exact Liberty/LEF, target, corner and constraints."),
+            _ => unavailable
+        };
+
+        Element inspector = selectedRun is not null
+            ? ScrollView(VStack(5,
+                TextBlock("Run provenance · unqualified").Bold().FontSize(16),
+                WorkspaceChrome.Line("Report ID", selectedRun.ReportArtifactId),
+                WorkspaceChrome.Line("Tool/version", selectedRun.Tool + " / " + selectedRun.ToolVersion),
+                WorkspaceChrome.Line("Target", selectedRun.Pins.TargetId),
+                WorkspaceChrome.Line("Technology", selectedRun.Pins.Implementation.ToString()),
+                WorkspaceChrome.Line("Corner / mode", selectedRun.Pins.Corner + " / " + selectedRun.Pins.Mode),
+                WorkspaceChrome.Line("Run", selectedRun.Pins.RunId),
+                WorkspaceChrome.Line("Time unit", selectedRun.Pins.TimeUnit),
+                WorkspaceChrome.Line("Unit config SHA", selectedRun.Pins.TimeUnitConfigurationSha256),
+                WorkspaceChrome.Line("Report SHA", selectedRun.ReportSha256),
+                WorkspaceChrome.Line("Snapshot SHA", selectedRun.Pins.SnapshotSha256),
+                WorkspaceChrome.Line("Netlist SHA", selectedRun.Pins.NetlistSha256),
+                WorkspaceChrome.Line("SDC SHA", selectedRun.Pins.ConstraintsSha256),
+                WorkspaceChrome.Line("Liberty SHA", selectedRun.Pins.LibertySha256),
+                WorkspaceChrome.Line("Technology SHA", selectedRun.Pins.TechnologySha256),
+                WorkspaceChrome.Line("Device SHA", selectedRun.Pins.DeviceSha256),
+                WorkspaceChrome.Line("Produced UTC", selectedRun.ReportProducedUtc),
+                TextBlock("Bounded source report text").Bold(),
+                TextBlock(UiSafetyPolicy.Preview(selectedRun.Body, 4000)).FontSize(11),
+                TextBlock("Execution observed, evidence unqualified. No timing PASS or signoff.")
+                    .FontSize(11)
+            ).Padding(6))
+            : selectedCandidate is not null
+                ? ScrollView(VStack(5,
+                    TextBlock("Manifest candidate · NoAdapter").Bold().FontSize(16),
+                    WorkspaceChrome.Line("Artifact ID", selectedCandidate.ArtifactId),
+                    WorkspaceChrome.Line("Format", selectedCandidate.Format),
+                    WorkspaceChrome.Line("Path", selectedCandidate.RelativePath),
+                    WorkspaceChrome.Line("Declared SHA", selectedCandidate.DeclaredSha256),
+                    WorkspaceChrome.Line("Observed SHA", selectedCandidate.ObservedSha256),
+                    WorkspaceChrome.Line("Declared size", selectedCandidate.DeclaredBytes?.ToString()),
+                    WorkspaceChrome.Line("Observed size", selectedCandidate.ObservedBytes.ToString()),
+                    WorkspaceChrome.Line("Integrity", selectedCandidate.Inspection),
+                    TextBlock("No independently bound target, corner, units, SDC, library or run. Never infer numeric metrics from this row.")
+                        .FontSize(12)
+                ).Padding(6))
+                : VStack(8,
+                    TextBlock("Physical Inspector").Bold().FontSize(16),
+                    TextBlock("Select a report or candidate to inspect exact digests and scope."),
+                    TextBlock("Candidate bytes establish integrity, not STA/PPA authority.")
+                        .FontSize(12).Opacity(0.75)).Padding(8);
+
+        return VStack(6,
+            WorkspaceChrome.Header("Physical Design · report workbench",
+                "Read-only reports · independently pinned observations only · no automatic EDA", Props.Stale),
+            HStack(12,
+                ComboBox(Panes, Math.Clamp(paneIndex, 0, Panes.Length - 1),
+                    i => setPane?.Invoke(i))
+                    .Width(175).AutomationName("Select Physical Design subview"),
+                TextBlock("Artifact: " + data.ArtifactState).FontSize(11),
+                TextBlock("Execution: " + data.ExecutionState).FontSize(11),
+                TextBlock("Evidence: " + data.EvidenceState).FontSize(11)),
+            TextBlock("Tool: " + data.ToolState + " · Physical reports: " +
+                observed.Reports.Count + " host-bound observation(s) · " +
+                data.TotalReportCandidates + " manifest format candidate(s)")
+                .FontSize(11).Opacity(0.75),
             Props.Stale
-                ? WorkspaceChrome.Empty("STALE · retained accepted snapshot",
-                    "Re-open a fresh publication before considering any physical artifact; old selections and claims are disabled.")
-                : data.HasProject
-                    ? pane switch
-                    {
-                        PhysicalPane.Overview => ScrollView(overview),
-                        PhysicalPane.Reports => reports,
-                        _ => unavailable
-                    }
-                    : ScrollView(overview),
-            WorkspaceChrome.Disclaimer()
+                ? WorkspaceChrome.Empty("STALE · retained accepted publication",
+                    "Previous selections and physical values are disabled. Re-open and revalidate the publication.")
+                : Props.Session is null
+                    ? VStack(8,
+                        WorkspaceChrome.Empty("No accepted project",
+                            "Open a published studio.project.json through the project loader; no sample metrics will be generated."),
+                        Button("Inspect RTL stage", () => Props.Navigate(WorkbenchView.Rtl))
+                            .AutomationName("Navigate to RTL without physical tool execution"))
+                    : Grid(
+                        columns: [GridSize.Star(), GridSize.Px(290)],
+                        rows: [GridSize.Star()],
+                        ScrollView(VStack(8, center, WorkspaceChrome.Disclaimer()).Padding(6))
+                            .Grid(row: 0, column: 0),
+                        inspector.Grid(row: 0, column: 1)
+                    ).Height(505),
+            observed.Rejections.Count == 0 ? Empty()
+                : TextBlock("Blocked host binding(s): " + observed.Rejections.Count +
+                    " · " + UiSafetyPolicy.Preview(observed.Rejections[0], 220))
+                    .FontSize(11)
         );
     }
 }
