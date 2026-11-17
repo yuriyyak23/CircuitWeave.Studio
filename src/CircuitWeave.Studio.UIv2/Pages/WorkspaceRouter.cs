@@ -26,7 +26,8 @@ internal static class WorkspaceRouter
             OptimizationWorkspacePage, SessionPageProps>(new(session, stale, revision))
             .WithKey("s04:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Rtl => Microsoft.UI.Reactor.Factories.Component<
-            RtlWorkspacePage, SessionPageProps>(new(session, stale)),
+            RtlWorkspacePage, RtlPageProps>(new(session, stale, revision))
+            .WithKey("s05:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Simulation => Microsoft.UI.Reactor.Factories.Component<
             SimulationWorkspacePage, SessionPageProps>(new(session, stale)),
         WorkbenchView.Verification => Microsoft.UI.Reactor.Factories.Component<
