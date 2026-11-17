@@ -82,6 +82,17 @@ Check(sourceIndex.Find(overloadInt).Count == 2, "full method ID search preserves
 Check(sourceIndex.Find(fileA).Count == 3, "file path search");
 Check(sourceIndex.Find("AssemblyB").Count == 3, "assembly search");
 Check(sourceIndex.Find("Demo.Add").Count == 6, "type search");
+var tree = sourceIndex.VisibleTree("", new HashSet<string>());
+Check(tree.Count == 10 &&
+    tree.Count(x => x.Level == SourceTreeLevel.Assembly) == 2 &&
+    tree.Count(x => x.Level == SourceTreeLevel.Namespace) == 2 &&
+    tree.Count(x => x.Level == SourceTreeLevel.Type) == 2 &&
+    tree.Count(x => x.Level == SourceTreeLevel.Member) == 4, "hierarchy includes all identities");
+var collapsedAssembly = new HashSet<string> { tree[0].Key };
+Check(sourceIndex.VisibleTree("", collapsedAssembly).Count == 6,
+    "expanded tree collapses one assembly without changing source identity");
+Check(sourceIndex.VisibleTree(overloadLong, collapsedAssembly).Count == 8,
+    "filter searches full IDs and exposes collapsed matched parents");
 Check(SourceWorkspaceIndex.Create(null, null).Entries.Count == 0, "no inventory");
 Check(SourceWorkspaceIndex.Create(inventory, null).Entries.All(x =>
     x.TextState == SourceTextState.InventoryOnly), "inventory but no captured text");
@@ -116,6 +127,13 @@ var invalidInventory = inventory with
 var invalid = SourceWorkspaceIndex.Create(invalidInventory, captured);
 Check(invalid.Entries.Any(x => x.File == fileA && x.TextState == SourceTextState.Unsupported),
     "invalid source hash cannot show accepted preview");
+var oversized = inventory with
+{
+    CapturedSourceFiles = [new StudioCapturedSourceFile(fileA, hashA, 2 * 1024 * 1024 + 1)]
+};
+Check(SourceWorkspaceIndex.Create(oversized, captured).Entries.Any(e =>
+    e.File == fileA && e.TextState == SourceTextState.Unsupported),
+    "oversized source cannot show preview");
 // The loader normally rejects incorrect raw SHA/size before the session exists.
 var acceptedGraph = new StudioGraphSnapshot(StudioContractVersions.Graph,
     "project-1", "root", "TEST-ONLY", [], [], Trust: StudioDocumentTrust.StructuralOnly);
@@ -140,6 +158,13 @@ Check(SourceWorkspaceSelection.Capture(testSession with { Artifacts = [] }, 8, c
     "uninspected artifact cannot provide source selection");
 Check(!sourceSelection!.IsCurrent(testSession with { Artifacts = [] }, 8),
     "removed artifact invalidates source selection");
+Check(!sourceSelection.IsCurrent(testSession with
+    { Artifacts = [new StudioArtifactInspection(capturedArtifact, "test-only-capture", hashB, true, 123)] }, 8),
+    "wrong inspected artifact SHA invalidates source selection");
+Check(!sourceSelection.IsCurrent(testSession with
+    { SourceInventory = inventory with { CapturedSourceFiles =
+        [new StudioCapturedSourceFile(fileA, hashB, 53)] } }, 8),
+    "changed source file SHA invalidates exact selection");
 Check(SourceHwirJump.BlockReason(testSession,
     sourceSelection, 8, false).Contains("blocked"),
     "candidate source-map does not authorize guessed HWIR jump");
