@@ -78,6 +78,8 @@ public sealed record BindingsInspection(
     // callers using the in-memory JSON-string API.
     public string? ManifestContentSha256 { get; init; }
     public string? LockContentSha256 { get; init; }
+    // Already schema-validated by the existing bounded v0.1 reader; never executable content.
+    public BindingsLockDocument? LockDocument { get; init; }
     public StudioDocumentTrust Trust => Availability == BindingsInspectionAvailability.Empty
         ? StudioDocumentTrust.Untrusted : StudioDocumentTrust.StructuralOnly;
     public StudioEvidenceStatus Verification => StudioEvidenceStatus.NotRun;
