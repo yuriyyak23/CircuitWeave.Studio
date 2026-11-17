@@ -100,7 +100,7 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                     TextBlock("Blocked").Bold().Width(56),
                     TextBlock("Unknown").Bold().Width(56),
                     TextBlock("Proposed").Bold().Width(66)
-                ).FontSize(11),
+                ),
                 ForEach(groups.Take(BindingTriageProjection.MaxVisibleGroups), group =>
                     TriageGroup(group, byReason)),
                 groups.Count > BindingTriageProjection.MaxVisibleGroups
