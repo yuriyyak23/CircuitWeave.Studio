@@ -55,8 +55,8 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         ElementRef<TextBox> outlineRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
 
-        SourceWorkspaceIndex index = UseMemo(() => SourceWorkspaceIndex.Create(
-            Props.Session?.SourceInventory, Props.Session?.CapturedSourceTexts),
+        SourceWorkspaceIndex index = UseMemo(() =>
+            SourceWorkspaceIndex.ForAcceptedSession(Props.Session),
             new object[] { Props.Session!, Props.Revision });
 
         if (Props.Session is null)
