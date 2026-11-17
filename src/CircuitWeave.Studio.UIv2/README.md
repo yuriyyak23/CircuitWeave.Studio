@@ -32,6 +32,22 @@ Pure .NET smoke tests (no GUI assertions):
 
     dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release
 
+## P0 shared UX — Project Overview four-axis slice
+
+Project Overview now separates **Artifact**, **Execution**, **Evidence**, and
+**Tool** capability for all eight stages. A stage is never presented as
+completed, independently verified, or tool-ready merely because data exists.
+The HWIR card requires a uniquely inspected, hash/size-matched artifact,
+and S08 remains report-contract-gated. Stale previous snapshots are visibly
+marked. NoProject offers a validated picker and explicit Recent/demo
+unavailability rather than inventing history or bundled hardware results.
+
+This is an incremental UXV2-BASE slice, **not the full P0 acceptance**:
+persistent recent publications, an admitted demonstration project, resizable
+split panes, global keyboard command routing, Windows native DPI/UIA/Narrator
+QA and genuine producer fixtures remain open. The isolated smoke fixtures are
+TEST-ONLY; see [implementation ledger](docs/implementation/UXV2_BASE_OVERVIEW_FACETS.md).
+
 ## Current limitations (do not misrepresent as implemented)
 
 - Physical S08-II now adds a searchable, paged accepted-manifest candidate table,
