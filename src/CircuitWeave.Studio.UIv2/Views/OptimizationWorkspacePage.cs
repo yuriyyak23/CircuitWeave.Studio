@@ -6,6 +6,7 @@ using CircuitWeave.Studio.UIv2.Safety;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
+using Microsoft.UI.Xaml.Controls;
 using Windows.ApplicationModel.DataTransfer;
 using static Microsoft.UI.Reactor.Factories;
 
@@ -73,21 +74,26 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                         if (!cancellation.IsCancellationRequested &&
                             ReferenceEquals(Props.Session, session) &&
                             Props.Revision == revision && !Props.Stale)
+                        {
                             setPrepared(result);
+                            var first = result.Documents.FirstOrDefault(d => d.HasText) ??
+                                result.Documents.FirstOrDefault();
+                            setState(new OptimizationUiState(first is null
+                                ? OptimizationDocumentTabs.Empty
+                                : OptimizationDocumentTabs.Empty.Select(first.Key, result.Documents)));
+                        }
                     });
                 }, cancellation.Token);
             }
             return () => cancellation.Cancel();
         }, session, revision, Props.Stale);
 
-        var documents = prepared is not null &&
+        IReadOnlyList<OptimizationPreviewDocument> documents = prepared is not null &&
             ReferenceEquals(prepared.Session, session) &&
             prepared.Revision == revision && !Props.Stale
-                ? prepared.Documents : [];
+                ? prepared.Documents : Array.Empty<OptimizationPreviewDocument>();
         OptimizationPreviewDocument? current = documents.FirstOrDefault(
-                d => d.Key == stored.Tabs.Active)
-            ?? documents.FirstOrDefault(d => d.HasText)
-            ?? documents.FirstOrDefault();
+            d => d.Key == stored.Tabs.Active);
         OptimizationPreviewDocument? right = documents.FirstOrDefault(
             d => d.HasText && d.Key == stored.Tabs.Comparison &&
                  d.Key != current?.Key);
@@ -199,10 +205,11 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                     "The accepted publication contains no inspected MLIR artifacts. Publish an MLIR artifact in CircuitWeave and reopen it through File > Open."),
                 NoHistory());
 
-        var localHits = current is not null && !stored.AllCaptures
-            ? OptimizationPreviewProjector.Search(current, stored.Query) : [];
+        IReadOnlyList<OptimizationTextHit> localHits = current is not null && !stored.AllCaptures
+            ? OptimizationPreviewProjector.Search(current, stored.Query) :
+                Array.Empty<OptimizationTextHit>();
         var tabKeys = stored.Tabs.Open.Count == 0 && current is not null
-            ? [current.Key]
+            ? new[] { current.Key }
             : stored.Tabs.Open.Where(k => documents.Any(d => d.Key == k)).ToArray();
         OptimizationTextComparison? diff = stored.Mode == "Compare" &&
             current is { HasText: true } && right is not null
@@ -295,7 +302,11 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                 })).AutomationName("Close MLIR document tab " +
                                     key.ArtifactId).WithKey("close:" + index)
                             ).WithKey("tabgroup:" + index))
-                    )).Height(42).Grid(row: 0, column: 0),
+                    )).Height(42).Set(scroll => {
+                        scroll.ContentOrientation = ScrollingContentOrientation.Both;
+                        scroll.HorizontalScrollMode = ScrollingScrollMode.Enabled;
+                        scroll.HorizontalScrollBarVisibility = ScrollingScrollBarVisibility.Auto;
+                    }).Grid(row: 0, column: 0),
                     HStack(5,
                         TextBox(stored.Query, value => setState(stored with {
                             Query = value.Length > OptimizationPreviewProjector.MaxSearchLength
@@ -351,7 +362,11 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                             : WorkspaceChrome.Empty("Comparison requires a second capture",
                                 "Use the ⇄ action beside a distinct inspected MLIR artifact. An independent text diff never proves optimization.")
                                 .Grid(row: 2, column: 0)
-                        : current?.HasText == true
+                        : current is null
+                            ? WorkspaceChrome.Empty("No MLIR document open",
+                                "Choose an inspected artifact in the left Explorer to open an exact snapshot tab.")
+                                .Grid(row: 2, column: 0)
+                            : current.HasText
                             ? CodeRows(OptimizationPreviewProjector.Page(current, leftPage),
                                 stored.SelectedRow, Jump).Grid(row: 2, column: 0)
                             : WorkspaceChrome.Empty("Unsupported decoded preview",
@@ -413,7 +428,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                         .AutomationName("Copy MLIR selected decoded lines and artifact SHA"),
                     TextBlock("Lexical module/function markers · not semantic IDs")
                         .FontSize(11),
-                    ForEach(current?.Markers.Take(24) ?? [], marker =>
+                    ForEach(current?.Markers.Take(24) ?? Array.Empty<OptimizationLexicalMarker>(), marker =>
                         Button("L" + marker.Line + " · " +
                             UiSafetyPolicy.Preview(marker.Label, 60), () => Jump(marker.Line))
                             .AutomationName("Jump to lexical MLIR marker " + marker.Line)
