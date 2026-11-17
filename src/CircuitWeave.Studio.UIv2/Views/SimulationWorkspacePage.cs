@@ -48,6 +48,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         (string diagnostic, Action<string> setDiagnostic) =
             UseState("Observations are Unqualified; independent verification NotRun.");
 
+        long revision = Props.Revision;
         UseEffect(() =>
         {
             var cancellation = new CancellationTokenSource();
@@ -93,7 +94,6 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             return () => { cancellation.Cancel(); _indexOperation?.Cancel(); };
         }, session, Props.Revision, timeline);
 
-        long revision = Props.Revision;
         bool current = session is not null && !Props.Stale &&
             prepared is not null && ReferenceEquals(prepared.Session, session) &&
             prepared.Revision == revision && ReferenceEquals(prepared.Index.Source, timeline);
