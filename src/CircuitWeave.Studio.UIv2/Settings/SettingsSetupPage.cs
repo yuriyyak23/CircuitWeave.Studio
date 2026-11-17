@@ -8,7 +8,7 @@ using static Microsoft.UI.Reactor.Factories;
 namespace CircuitWeave.Studio.UIv2.Settings;
 
 internal sealed record SettingsSetupProps(
-    UiUserPreferences Draft, int Step, string? CurrentProject,
+    UiUserPreferences Draft, int Step, string? CurrentProject, string Message,
     PassiveSetupInspection Inspection, IReadOnlyList<string> Recent,
     Action<int> GoToStep, Action<UiUserPreferences> SetDraft,
     Action OpenPublication, Action<string> OpenRecent, Action<string> PickPath,
@@ -134,7 +134,9 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
             TextBlock($"{Props.Step + 1}/6 · " +
                 T("Only user-interface settings; no execution consent.", "Только UI-настройки; без разрешения на запуск."))
                 .AutomationName("Setup step " + (Props.Step + 1) + " of 6"),
-            Border(body.Padding(12)).Background(Theme.CardBackground),
+            Border(body).Padding(12).Background(Theme.CardBackground),
+            Props.Message.Length == 0 ? Empty() : TextBlock(Props.Message).Bold()
+                .AutomationName("Setup feedback"),
             HStack(9,
                 Button(T("Back", "Назад"), () => Props.GoToStep(Math.Max(0, Props.Step - 1)))
                     .IsEnabled(Props.Step > 0).AutomationName("Previous setup step"),
