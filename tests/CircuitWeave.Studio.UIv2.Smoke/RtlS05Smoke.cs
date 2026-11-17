@@ -230,6 +230,30 @@ internal static class RtlS05Smoke
                 Check(false, "duplicate module identities must refuse");
             }
             catch (InvalidDataException) { checks++; }
+            var pagedNets = Enumerable.Range(2, 100)
+                .Select(id => new CircuitWeave.Studio.Schematic.SchematicNet(
+                    "net:" + id, false,
+                    new CircuitWeave.Studio.Schematic.SchematicVector(
+                        "net" + id, 0, false, false,
+                        [new CircuitWeave.Studio.Schematic.SchematicBit("bit:" + id, id, null)])))
+                .ToArray();
+            var pagedModule = admittedModule with { Ports = [], Cells = [], Nets = pagedNets };
+            var pagedIndex = RtlModuleBitIndex.Build(pagedModule);
+            Check(pagedIndex.BitCount == 100 && pagedIndex.Pages == 4 &&
+                  pagedIndex.Page(0).Count == 32 &&
+                  pagedIndex.Page(3).Count == 4 &&
+                  pagedIndex.PageOf(101) == 3 && pagedIndex.PageOf(1000) == -1,
+                  "100 numeric bit entries paginate without missing or invented rows");
+            using (var preCancelled = new CancellationTokenSource())
+            {
+                preCancelled.Cancel();
+                try
+                {
+                    _ = RtlModuleBitIndex.Build(pagedModule, preCancelled.Token);
+                    Check(false, "cancelled bit index build must stop");
+                }
+                catch (OperationCanceledException) { checks++; }
+            }
             var emptyNumericModule = admittedModule with
             {
                 Ports = [], Nets = [], Cells = []
