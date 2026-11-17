@@ -35,8 +35,8 @@ internal sealed class BindingsLockComparePanel : Component<BindingsCompareProps>
         UseEffect(() => () =>
         {
             _request++;
+            // The async owner disposes its CTS after its final continuation.
             _operation?.Cancel();
-            _operation?.Dispose();
             _operation = null;
         }, "s02-compare-lifetime");
 
@@ -90,7 +90,6 @@ internal sealed class BindingsLockComparePanel : Component<BindingsCompareProps>
             if (!distinct || busy || session is null || Props.Stale) return;
             ++_request;
             _operation?.Cancel();
-            _operation?.Dispose();
             using var current = new CancellationTokenSource();
             _operation = current;
             int request = _request;
