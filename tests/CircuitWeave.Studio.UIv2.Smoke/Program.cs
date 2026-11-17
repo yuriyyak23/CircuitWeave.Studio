@@ -93,6 +93,14 @@ Check(m.Rows[0].Identity!.IsCurrent(good, 4, false) &&
       !m.Rows[0].Identity!.IsCurrent(good, 5, false) &&
       !m.Rows[0].Identity!.IsCurrent(good, 4, true),
     "S07 identity bound to revision and stale state");
+Check(!m.Rows[0].Identity!.IsCurrent(
+    good with { Project = testProject with { ProjectId = "different-project" } }, 4, false),
+    "S07 same named report in different project is not current");
+var duplicateManifest = good with {
+    Project = testProject with { Artifacts = [reportRef, reportRef, receiptRef] }
+};
+Check(EvidenceMatrixProjector.Build(duplicateManifest, 4, false).Rows[0].Status ==
+      EvidenceRowStatus.Blocked, "S07 duplicate manifest artifact identity blocks");
 var staleMatrix = EvidenceMatrixProjector.Build(good, 4, true);
 Check(staleMatrix.Rows[0].ArtifactState == EvidenceArtifactState.Stale &&
       !staleMatrix.Rows[0].Identity!.IsCurrent(good, 4, true),
