@@ -8,7 +8,8 @@ using static Microsoft.UI.Reactor.Factories;
 namespace CircuitWeave.Studio.UIv2.Pages;
 
 internal sealed record OverviewProps(StudioWorkspaceSession? Session,
-    Action<WorkbenchView> Navigate, Action OpenPublication, bool Stale, long Revision);
+    Action<WorkbenchView> Navigate, Action OpenPublication, bool Stale, long Revision,
+    Action OpenSetup);
 
 /// <summary>Four independent status axes; only accepted, read-only inputs are surfaced.</summary>
 internal sealed class ProjectOverviewPage : Component<OverviewProps>
@@ -50,8 +51,10 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                         "The existing loader revalidates publication bytes; no build or EDA starts."),
                     Button("Open published studio.project.json", Props.OpenPublication)
                         .AutomationName("Open validated Studio project manifest"),
-                    TextBlock("Recent publications and a bundled demo are not available yet. " +
-                        "The eight workspaces below explain the actual prerequisites.")
+                    Button("Settings & Setup · Recent publications", Props.OpenSetup)
+                        .AutomationName("Open accessible setup wizard and recent projects"),
+                    TextBlock("Recent entries are local untrusted hints; reopening uses the validated loader. " +
+                        "A bundled demonstration is not available yet.")
                         .FontSize(11).Opacity(0.7)
                 ).Padding(12)).Background(Theme.CardBackground)
                 : VStack(5,
