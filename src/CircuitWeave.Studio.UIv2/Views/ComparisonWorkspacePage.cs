@@ -8,7 +8,7 @@ namespace CircuitWeave.Studio.UIv2.Views;
 
 internal sealed record ComparisonPageProps(
     ComparisonPair Pair, ComparisonInventory? Inventory,
-    bool PrimaryCurrent, bool Busy, string Status, bool PreviewOpen,
+    bool PrimaryCurrent, bool CanPinPrimary, bool Busy, string Status, bool PreviewOpen,
     Action PinPrimary, Action BrowseSecondary, Action CancelSecondary,
     Action Swap, Action Reset, Action ShowPreview, Action CopyPreview);
 
@@ -53,7 +53,7 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
             TextBlock("UNQUALIFIED · UI REVIEW ONLY · NOT PROOF/SIGNOFF. No name-based graph, edge, source or artifact pairing."),
             HStack(8,
                 Button("Pin current as primary", Props.PinPrimary)
-                    .IsEnabled(Props.PrimaryCurrent || Props.Pair.Primary is null)
+                    .IsEnabled(Props.CanPinPrimary)
                     .AutomationName("Pin currently accepted read-only primary publication"),
                 Button("Browse and validate secondary…", Props.BrowseSecondary)
                     .IsEnabled(Props.Pair.Primary is not null && !Props.Busy)
