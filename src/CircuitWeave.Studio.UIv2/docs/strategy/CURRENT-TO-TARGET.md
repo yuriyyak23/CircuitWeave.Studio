@@ -1,7 +1,8 @@
 # Current master → target UX: честная карта разрывов
 
-Состояние по исходникам Studio UIv2 и предоставленным двум скриншотам
-(17 ноября 2026). Это НЕ native validation всех loaded-project views.
+Исторический аудит исходников и двух NoProject скриншотов на 17.11.2026
+**до последующих PR**; НЕ native validation всех loaded-project views.
+Ниже приведены последующие поправки по текущей реализации.
 На обоих пользовательских снимках No project: видны меню/вкладки, 8 плиток,
 пустой Explorer и Physical empty state.
 
@@ -16,9 +17,13 @@
 | S07 Verification | VerificationWorkspacePage перечисляет report artifacts/UNQUALIFIED | Scoped evidence matrix, counterexamples, mismatch | Independent attestation and qualified evidence ladder |
 | S08 Physical | PhysicalWorkspacePage всегда показывает no qualified report | Report prerequisites map, then actual timing/PPA views | Dedicated versioned physical report contract |
 
-Текущая StageAvailability имеет лишь NoProject, NoArtifact, AvailableUnqualified;
-нет явных execution/evidence/tool axes. StageId.Physical currently returns 0 by
-design. Не добавлять в UI имитацию прогресса "8/8" на основе art count.
+StageAvailability по-прежнему описывает только presence, но Project Overview
+из слитой UXV2-BASE использует отдельный `StageOverviewProjector` с четырьмя
+консервативными осями Artifact/Execution/Evidence/Tool. Physical не создаёт
+signoff-метрики из наличия файлов. В UXV2-DOCS II добавлены MRU/history,
+native shortcuts и project/revision-bound stage tab keys; SHA-bound артефактные
+вкладки, split и Windows QA остаются незавершёнными. Число артефактов
+не является процентом выполнения pipeline.
 
 ## Системные недостатки из двух скриншотов
 

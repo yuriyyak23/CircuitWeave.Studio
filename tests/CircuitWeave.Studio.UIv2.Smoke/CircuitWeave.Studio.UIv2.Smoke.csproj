@@ -26,6 +26,8 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageId.cs" Link="StageId.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageCatalog.cs" Link="StageCatalog.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/DocumentWorkspace.cs" Link="DocumentWorkspace.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/DocumentShortcuts.cs" Link="DocumentShortcuts.cs" />
+    <Compile Include="DocumentNavigationSmoke.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Safety/TrustPresentation.cs" Link="TrustPresentation.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Safety/UiSafetyPolicy.cs" Link="UiSafetyPolicy.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/ProjectLoadGate.cs" Link="ProjectLoadGate.cs" />

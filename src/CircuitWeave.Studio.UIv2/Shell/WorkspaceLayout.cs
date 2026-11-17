@@ -8,7 +8,8 @@ namespace CircuitWeave.Studio.UIv2.Shell;
 internal sealed record WorkspaceLayoutProps(
     Element Menu, Element Toolbar, Element Explorer, Element Documents,
     Element Inspector, Element Output, Element Status,
-    bool ShowExplorer, bool ShowInspector, bool ShowOutput);
+    bool ShowExplorer, bool ShowInspector, bool ShowOutput,
+    Action<object, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs> PreviewKeyDown);
 
 /// <summary>Conventional desktop IDE layout; no extra nested ActivityBar/breadcrumb toolbar.</summary>
 internal sealed class WorkspaceLayout : Component<WorkspaceLayoutProps>
@@ -39,7 +40,7 @@ internal sealed class WorkspaceLayout : Component<WorkspaceLayoutProps>
             Props.ShowOutput ? Border(Props.Output).Background(Theme.CardBackground)
                 .Grid(row:3,column:0) : Empty(),
             Props.Status.Grid(row:4,column:0)
-        );
+        ).OnPreviewKeyDown(Props.PreviewKeyDown);
     }
 }
 

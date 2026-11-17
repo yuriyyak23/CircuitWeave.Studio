@@ -24,6 +24,21 @@ passed by adding Markdown files.
 - [ ] Screenshot/benchmark on 1366×768 + 1440×900 and large-project fixture;
       preserve existing Studio regressions.
 
+## UXV2-DOCS II — отдельные gates реализации
+
+- [x] Исходники bounded MRU/Back/Forward, cycle и reset на новом accepted snapshot.
+- [x] UI-only обработчики клавиатуры в WinUI root и доступные Window menu actions.
+- [x] Синтетические негативные тесты для закрытых табов, stale project/revision,
+      bounded histories, unsupported/ambiguous клавиатурных сочетаний.
+- [ ] Исполненный .NET 11 smoke и Windows WinUI build зафиксированы.
+- [ ] Реальные 1366×768/1440×900, DPI 100/125/150/200, UIA/Narrator,
+      High Contrast, focus и отсутствие EDA запусков подтверждены.
+- [ ] Отдельные artifact SHA-bound вкладки, split/docking и focus restore готовы.
+
+[Точная ведомость статусов](../implementation/UXV2_DOCS_PHASE_II.md).
+Отмеченные пункты [x] — **исходники и тестовые assertions**, не тесты PASS
+и не аппаратная верификация.
+
 ## Stage-specific acceptance matrix
 
 | Stage | Positive scenario (requires genuine data) | Mandatory negative scenario | Release gate |

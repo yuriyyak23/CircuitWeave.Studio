@@ -4,6 +4,21 @@
 Разделять независимые UI, producer и security integration PR. Никакого big-bang
 переноса старого Studio и не переписывать StudioWorkbench целиком.
 
+## Состояние внедрения P0 на 17.11.2026
+
+**UXV2-BASE:** PR #20 слит: компактная четырёхосевая capability matrix,
+явный первый запуск и строгая идентичность HWIR SHA/size. Recent, реальная
+демонстрационная публикация и адаптивные панели остаются открытыми.
+
+**UXV2-DOCS II:** в отдельном PR предложены bounded MRU/Back/Forward
+stage/utility вкладок, native Ctrl+O/W/Tab/Shift+Tab, Alt+Left/Right,
+stage key projectId/revision и защита старых callbacks. Исходники и
+тестовые сценарии описаны в [журнале фазы](../implementation/UXV2_DOCS_PHASE_II.md).
+**Сборка, smoke и native UIA/Narrator/DPI ещё не подтверждены.**
+SHA-bound artifact tabs, split/docking, focus restore, Command Palette/Find/F12
+остаются отдельными следующими инкрементами. Эта строка не означает
+готовность hardware execution или proof.
+
 ## P0 — общий shell и первый сценарий
 
 **PR UXV2-BASE**: first-run, accepted publication chooser, Recent, sample-labeled demo,

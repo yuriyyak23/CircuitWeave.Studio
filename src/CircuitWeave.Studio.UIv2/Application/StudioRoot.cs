@@ -46,7 +46,78 @@ internal sealed class StudioRoot : Component
         (string? message, Action<string>? setMessage) = UseState(StartupOptions.Error ?? "Choose a publication to begin.");
         (string? path, Action<string?>? setPath) = UseState<string?>(null);
 
-        void Open(WorkbenchView view) => setDocs(docs.Open(view));
+        // All document event handlers are scoped to the session and accepted
+        // revision captured by this render. Old TabView/key callbacks cannot
+        // overwrite navigation after a successful publication switch.
+        bool DocumentsCurrent() =>
+            ReferenceEquals(workspace, _acceptedSelectionSession) &&
+            docs.Revision == _acceptedSelectionRevision;
+
+        void Open(WorkbenchView view)
+        {
+            if (DocumentsCurrent()) setDocs(docs.Open(view));
+        }
+        void ActivateDocument(WorkbenchView view)
+        {
+            if (DocumentsCurrent()) setDocs(docs.Activate(view));
+        }
+        void CloseDocument(WorkbenchView view)
+        {
+            if (DocumentsCurrent()) setDocs(docs.Close(view));
+        }
+        void NextDocument(bool reverse)
+        {
+            if (DocumentsCurrent()) setDocs(docs.Cycle(reverse));
+        }
+        void PreviousDocument()
+        {
+            if (DocumentsCurrent()) setDocs(docs.PreviousDocument());
+        }
+        void GoBack()
+        {
+            if (DocumentsCurrent()) setDocs(docs.Back());
+        }
+        void GoForward()
+        {
+            if (DocumentsCurrent()) setDocs(docs.Forward());
+        }
+
+        void HandleDocumentKeyboard(object _, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs args)
+        {
+            if (args.Handled || !DocumentsCurrent()) return;
+            static bool Down(Windows.System.VirtualKey key) =>
+                (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key) &
+                    Windows.UI.Core.CoreVirtualKeyStates.Down) ==
+                    Windows.UI.Core.CoreVirtualKeyStates.Down;
+            DocumentShortcut chord = DocumentShortcutResolver.Resolve(args.Key.ToString(),
+                Down(Windows.System.VirtualKey.Control), Down(Windows.System.VirtualKey.Shift),
+                Down(Windows.System.VirtualKey.Menu));
+            switch (chord)
+            {
+                case DocumentShortcut.OpenPublication:
+                    if (!busy) _ = BrowseAsync();
+                    else return;
+                    break;
+                case DocumentShortcut.CloseActive:
+                    CloseDocument(docs.Active);
+                    break;
+                case DocumentShortcut.NextTab:
+                    NextDocument(false);
+                    break;
+                case DocumentShortcut.PreviousTab:
+                    NextDocument(true);
+                    break;
+                case DocumentShortcut.Back:
+                    GoBack();
+                    break;
+                case DocumentShortcut.Forward:
+                    GoForward();
+                    break;
+                default:
+                    return; // No F12, fake find, palette or EDA shortcut.
+            }
+            args.Handled = true;
+        }
         void SelectNode(string id)
         {
             // Reject graph callbacks from stale accepted sessions/revisions.
@@ -110,7 +181,7 @@ internal sealed class StudioRoot : Component
                 BindingMatrixSnapshot projection =
                     await _bindingReader.ReadAsync(accepted, ticket.token);
                 if (!_loadGate.IsCurrent(ticket.epoch, ticket.token)) return;
-                DocumentWorkspace nextDocuments = docs.NewSnapshot();
+                DocumentWorkspace nextDocuments = docs.NewSnapshot(accepted.Project.ProjectId);
                 _acceptedSelectionSession = accepted;
                 _acceptedSelectionRevision = nextDocuments.Revision;
                 _suspendSelection = false;
@@ -174,7 +245,7 @@ internal sealed class StudioRoot : Component
             if (path is not null && !busy) _ = OpenAsync(path);
         }
 
-        void CloseActive() => setDocs(docs.Close(docs.Active));
+        void CloseActive() => CloseDocument(docs.Active);
 
         UseEffect(() =>
         {
@@ -191,15 +262,17 @@ internal sealed class StudioRoot : Component
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
             () => _ = BrowseAsync(), Refresh, Cancel, Open,
             () => setExplorer(!showExplorer), () => setInspector(!showInspector),
-            () => setOutput(!showOutput), CloseActive, workspace is not null, busy));
+            () => setOutput(!showOutput), CloseActive, () => NextDocument(false),
+            () => NextDocument(true), PreviousDocument, GoBack, GoForward,
+            workspace is not null, busy));
 
         Element toolbar = Component<MainToolbar, MainToolbarProps>(new(
             () => _ = BrowseAsync(), Refresh, Open, workspace is not null,
             busy, workspace?.Project.Title ?? "CircuitWeave Studio UIv2"));
 
         Element documents = Component<DocumentTabHost, DocumentTabProps>(new(
-            docs, active, view => setDocs(docs.Activate(view)),
-            view => setDocs(docs.Close(view))));
+            docs, active, ActivateDocument, CloseDocument))
+            .WithKey("uiv2-docs:" + (docs.ProjectId ?? "no-project") + ":" + docs.Revision);
 
         Element explorer = Component<ProjectExplorerPanel, ProjectExplorerProps>(new(
             workspace, Open, SelectNode, selectedNode));
@@ -214,7 +287,7 @@ internal sealed class StudioRoot : Component
 
         return Component<WorkspaceLayout, WorkspaceLayoutProps>(new(
             menu, toolbar, explorer, documents, inspector, output, status,
-            showExplorer, showInspector, showOutput));
+            showExplorer, showInspector, showOutput, HandleDocumentKeyboard));
     }
 }
 
