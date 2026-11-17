@@ -486,7 +486,8 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                 Button("×", () => setState(stored with {
                                     Tabs = stored.Tabs.Close(key, documents),
                                     Mode = "Text", LeftPage = 0, RightPage = 0,
-                                    MarkerPage = 0, SelectedRow = 0, DifferencesOnly = false
+                                    MarkerPage = 0, SelectedRow = 0, SelectedColumn = 0,
+                                    SelectedDiffRow = 0, DifferencesOnly = false
                                 })).AutomationName("Close MLIR document tab " +
                                     key.ArtifactId).WithKey("close:" + index)
                             ).WithKey(key.ProjectId + ":" + key.AcceptedRevision + ":" +
@@ -511,7 +512,8 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                         Button(stored.Mode == "Compare" ? "Text" : "Compare",
                             () => setState(stored with {
                                 Mode = stored.Mode == "Compare" ? "Text" : "Compare",
-                                SelectedRow = 0, DifferencesOnly = false
+                                SelectedRow = 0, SelectedDiffRow = 0,
+                                SelectedColumn = 0, DifferencesOnly = false
                             })).AutomationName("Toggle independent MLIR text comparison"),
                         TextBox(stored.GoTo, value => setState(stored with {
                             GoTo = value.Length > 8 ? value[..8] : value
@@ -538,11 +540,11 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                         diff.Rows.Count + " displayed alignment rows")
                                         .FontSize(11),
                                     Button("◀ Difference", () => setState(stored with {
-                                        SelectedRow = previousChange!.Number
+                                        SelectedDiffRow = previousChange!.Number
                                     })).IsEnabled(previousChange is not null)
                                         .AutomationName("Previous displayed unpaired MLIR text row"),
                                     Button("Difference ▶", () => setState(stored with {
-                                        SelectedRow = nextChange!.Number
+                                        SelectedDiffRow = nextChange!.Number
                                     })).IsEnabled(nextChange is not null)
                                         .AutomationName("Next displayed unpaired MLIR text row"),
                                     Button(stored.DifferencesOnly ? "All rows" : "Differences only",
@@ -570,15 +572,15 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                     Grid(columns: [GridSize.Star(), GridSize.Star()],
                                         rows: [GridSize.Auto],
                                         DiffCell(row.Left, row.Kind, row.Number,
-                                            stored.SelectedRow == row.Number,
+                                            stored.SelectedDiffRow == row.Number,
                                             () => setState(stored with {
-                                                SelectedRow = row.Number,
+                                                SelectedDiffRow = row.Number,
                                                 Notice = "UI-only aligned row; no published cross-identity."
                                             })).Grid(row: 0, column: 0),
                                         DiffCell(row.Right, row.Kind, row.Number,
-                                            stored.SelectedRow == row.Number,
+                                            stored.SelectedDiffRow == row.Number,
                                             () => setState(stored with {
-                                                SelectedRow = row.Number,
+                                                SelectedDiffRow = row.Number,
                                                 Notice = "UI-only aligned row; no published cross-identity."
                                             })).Grid(row: 0, column: 1))
                                         .WithKey("diff:" + row.Number))
@@ -600,24 +602,26 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                 .Grid(row: 2, column: 0),
                     HStack(5,
                         Button("◀", () => setState(stored with {
-                            LeftPage = leftPage - 1, SelectedRow = 0
+                            LeftPage = leftPage - 1, SelectedRow = 0,
+                            SelectedColumn = 0, SelectedDiffRow = 0
                         })).IsEnabled(leftPage > 0 && current?.HasText == true)
                             .AutomationName("Previous left MLIR page"),
                         TextBlock("Left " + (leftPage + 1) + "/" + Math.Max(1, leftCount) +
                             (current?.Truncated == true ? " · PARTIAL" : "")).FontSize(11),
                         Button("▶", () => setState(stored with {
-                            LeftPage = leftPage + 1, SelectedRow = 0
+                            LeftPage = leftPage + 1, SelectedRow = 0,
+                            SelectedColumn = 0, SelectedDiffRow = 0
                         })).IsEnabled(current?.HasText == true && leftPage + 1 < leftCount)
                             .AutomationName("Next left MLIR page"),
                         Button("◀ right", () => setState(stored with {
-                            RightPage = rightPage - 1, SelectedRow = 0
+                            RightPage = rightPage - 1, SelectedDiffRow = 0
                         })).IsEnabled(stored.Mode == "Compare" && rightPage > 0)
                             .AutomationName("Previous right MLIR page"),
                         TextBlock(stored.Mode == "Compare" ? "Right " +
                             (rightPage + 1) + "/" + Math.Max(1, rightCount) : "")
                             .FontSize(11),
                         Button("Right ▶", () => setState(stored with {
-                            RightPage = rightPage + 1, SelectedRow = 0
+                            RightPage = rightPage + 1, SelectedDiffRow = 0
                         })).IsEnabled(stored.Mode == "Compare" &&
                             right is not null && rightPage + 1 < rightCount)
                             .AutomationName("Next right MLIR page")
@@ -636,8 +640,13 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                     Field("Origin", current?.OriginPath),
                     Field("Artifact state", current?.HasText == true ?
                         "Inspected" : "Unsupported"),
-                    Field("Decoded offset", selectedLine?.Offset.ToString()),
-                    Field("Line length", selectedLine?.OriginalLength.ToString()),
+                    Field("Selected UTF-16 offset", selectedLine is null ? null :
+                        (selectedLine.Offset + Math.Max(0, stored.SelectedColumn - 1)).ToString()),
+                    Field("Selected UTF-16 column", selectedLine is null ? null :
+                        Math.Max(1, stored.SelectedColumn).ToString()),
+                    Field("Line length (UTF-16)", selectedLine?.OriginalLength.ToString()),
+                    Field("Diff left UTF-16 offset", selectedDiff?.Left?.Offset.ToString()),
+                    Field("Diff right UTF-16 offset", selectedDiff?.Right?.Offset.ToString()),
                     Field("Selected prefix", selectedLine?.Partial == true
                         ? "PARTIAL / decoded display only" : "Captured line"),
                     Field("Diff row", stored.Mode == "Compare"
@@ -652,6 +661,16 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                     Field("Evidence", "Unqualified / NotRun"),
                     Field("Tool", "NotInspected"),
                     NoHistory(),
+                    TextBlock("Go to decoded UTF-16 offset · NOT byte address")
+                        .FontSize(11).Bold(),
+                    HStack(4,
+                        TextBox(stored.DecodedOffset, value => setState(stored with {
+                            DecodedOffset = value.Length > 8 ? value[..8] : value
+                        }), placeholderText: "Offset").Width(88)
+                            .AutomationName("Decoded MLIR UTF-16 offset, not original bytes"),
+                        Button("Locate", JumpOffset)
+                            .IsEnabled(current?.HasText == true)
+                            .AutomationName("Locate exact decoded MLIR UTF-16 text offset")),
                     TextBlock("Copy decoded selection · ≤128 lines").Bold().FontSize(11),
                     HStack(4,
                         TextBox(stored.CopyFirst, value => setState(stored with {
