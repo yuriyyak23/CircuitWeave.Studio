@@ -222,6 +222,15 @@ internal static class WaveformSmoke
                     WaveformCursorState.Unresolved,
                 "S06 partial tail and outside-window cursor never gain fabricated values");
 
+            string? csv = WaveformIndexedViewport.FormatObservedCsv(sameTick[0], pinned.ObservedSha256);
+            check(csv is not null && csv.Contains("sha256:" + pinned.ObservedSha256, StringComparison.Ordinal) &&
+                csv.Contains("\"signal:top.a\",20,20,20,bits:1\r\n", StringComparison.Ordinal) &&
+                csv.EndsWith("\"signal:top.a\",20,20,20,bits:0\r\n", StringComparison.Ordinal),
+                "S06 visible CSV preserves exact digest and ordered same-tick observations");
+            check(WaveformIndexedViewport.FormatObservedCsv(partial[0], pinned.ObservedSha256) is null &&
+                WaveformIndexedViewport.FormatObservedCsv(sameTick[0], "unverified") is null,
+                "S06 visible CSV rejects partial and unpinned observations");
+
             // Every edge query uses the same pinned on-disk bytes. Neither
             // missing events nor an exhausted 100-event UI page imply a signal.
             VcdIndexedAdjacent beforeFirst = await PinnedVcdSummary.ReadAdjacentAsync(

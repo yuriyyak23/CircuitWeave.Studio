@@ -9,6 +9,7 @@ using CircuitWeave.Studio.WinUI.Components;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml.Media;
+using Windows.ApplicationModel.DataTransfer;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Views;
@@ -194,6 +195,32 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             : checkedIndex is null ? previewPlots : [];
         WaveformIndexedRow? indexedActive = exact?.Rows.FirstOrDefault(r =>
             r.Signal.HierarchicalName == active?.HierarchicalName);
+        void CopyVisibleCsv()
+        {
+            if (Props.Stale || !ReferenceEquals(Props.Session, session) || Props.Revision != revision ||
+                indexedActive is null || artifact is null || exact is null ||
+                !string.Equals(exact.Index.ObservedSha256, artifact.ActualSha256, StringComparison.OrdinalIgnoreCase))
+                return;
+            string? csv = WaveformIndexedViewport.FormatObservedCsv(indexedActive, exact.Index.ObservedSha256);
+            if (csv is null)
+            {
+                setDiagnostic("CSV unavailable. Select a signal with a complete observed window within export bounds.");
+                return;
+            }
+
+            try
+            {
+                DataPackage data = new();
+                data.SetText(csv);
+                Clipboard.SetContent(data);
+                setDiagnostic("Copied visible transitions as UI-derived CSV. Observation remains Unqualified.");
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+            {
+                setDiagnostic("Clipboard unavailable.");
+            }
+        }
+
         VcdTimescale? timebase = checkedIndex?.Index.Timescale;
         ExactPage? pageData = exactPage is { } p && current &&
             ReferenceEquals(p.Session, session) && p.Revision == revision &&
@@ -796,6 +823,13 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                             ? "UI-only selection " + Math.Min(rangeStart.Value, rangeEnd.Value) +
                                                 "–" + Math.Max(rangeStart.Value, rangeEnd.Value) + " ticks"
                                             : "Time-range selection: not set").FontSize(11)),
+                                    HStack(6,
+                                        Button("Copy visible transitions as CSV", CopyVisibleCsv)
+                                            .IsEnabled(indexedActive is { PageComplete: true } csvRow &&
+                                                csvRow.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
+                                            .AutomationName("Copy current indexed signal transitions with source SHA"),
+                                        TextBlock("Clipboard includes the selected signal name and SHA-256. " +
+                                            "UI-derived, Unqualified.").FontSize(11)),
                                     textFallback
                                         ? TransitionTable(active, indexedActive, pageData, plots) : Empty(),
                                     details
