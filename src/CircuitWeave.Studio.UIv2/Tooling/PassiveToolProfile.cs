@@ -20,6 +20,25 @@ public sealed record ToolProfileSnapshot(
     public bool CanApproveOrRun => false;
 }
 
+internal sealed record ToolProfileDetailsSelection(
+    ExternalToolStartupSettings Settings, string ToolId, int Page = 0)
+{
+    public const int PageSize = 16;
+
+    public ToolProfileRow? Resolve(ToolProfileSnapshot snapshot) =>
+        ReferenceEquals(Settings, snapshot.Settings) && snapshot.Readiness != ToolReadiness.Stale
+            ? snapshot.Pins.FirstOrDefault(row =>
+                string.Equals(row.Id, ToolId, StringComparison.OrdinalIgnoreCase))
+            : null;
+
+    public static int LastPage(ToolProfileRow row) =>
+        Math.Max(0, (row.RuntimePins.Count - 1) / PageSize);
+
+    public static IReadOnlyList<KeyValuePair<string, string>> RuntimePage(ToolProfileRow row,
+        int page) => row.RuntimePins.Skip(Math.Clamp(page, 0, LastPage(row)) * PageSize)
+            .Take(PageSize).ToArray();
+}
+
 /// <summary>
 /// Only projects public ToolProviders contracts. No profile JSON parsing, process,
 /// host registration, filesystem traversal, or caller-supplied execution limits.

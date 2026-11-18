@@ -15,11 +15,13 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
 {
     public override Element Render()
     {
-        (string? selectedId, Action<string?>? setSelectedId) = UseState<string?>(null);
+        (ToolProfileDetailsSelection? selection, Action<ToolProfileDetailsSelection?> setSelection) =
+            UseState<ToolProfileDetailsSelection?>(null);
         ToolProfileSnapshot snapshot = Props.Profile;
         var settings = snapshot.Settings;
-        ToolProfileRow? selected = snapshot.Pins.FirstOrDefault(x =>
-            string.Equals(x.Id, selectedId, StringComparison.OrdinalIgnoreCase));
+        ToolProfileRow? selected = selection?.Resolve(snapshot);
+        int lastPage = selected is null ? 0 : ToolProfileDetailsSelection.LastPage(selected);
+        int page = Math.Clamp(selection?.Page ?? 0, 0, lastPage);
         string installRoot = !string.IsNullOrWhiteSpace(settings?.ReportPath)
             ? Path.GetDirectoryName(settings.ReportPath) ?? "(unknown)" : "(unknown)";
         string PathText(string? value) => UiSafetyPolicy.Preview(
@@ -36,11 +38,18 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                 TextBlock("Runtime identity SHA-256: " + PathText(selected.RuntimeIdentity)).FontSize(11),
                 TextBlock("Typed direct-runtime pins: " + selected.RuntimePins.Count +
                     " · inventory only, not loader closure").FontSize(12),
-                ForEach(selected.RuntimePins.Take(16), (pin, i) =>
+                ForEach(ToolProfileDetailsSelection.RuntimePage(selected, page), (pin, i) =>
                     TextBlock(PathText(pin.Key) + " · " + UiSafetyPolicy.Preview(pin.Value, 64))
                         .FontSize(11).WithKey(i.ToString())),
-                selected.RuntimePins.Count > 16
-                    ? TextBlock("Additional dependency pins omitted from this bounded preview.").FontSize(11)
+                lastPage > 0
+                    ? HStack(8,
+                        Button("Previous", () => setSelection(selection! with { Page = page - 1 }))
+                            .IsEnabled(page > 0)
+                            .AutomationName("Previous page of declared runtime pins"),
+                        TextBlock($"Page {page + 1} of {lastPage + 1}").FontSize(12),
+                        Button("Next", () => setSelection(selection! with { Page = page + 1 }))
+                            .IsEnabled(page < lastPage)
+                            .AutomationName("Next page of declared runtime pins"))
                     : Empty(),
                 TextBlock("Approval: NotRun · existing approved host unavailable in UIv2; Inspect never approves.")
                     .Bold().FontSize(12));
@@ -85,7 +94,11 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                         TextBlock(PathText(pin.Id)).Width(135).Bold(),
                         TextBlock(PathText(pin.Version)).Width(95).FontSize(12),
                         TextBlock(pin.Readiness + " · " + pin.ReasonCode).Width(275).FontSize(12),
-                        Button("Details", () => setSelectedId(pin.Id))
+                        Button("Details", () =>
+                        {
+                            if (settings is not null)
+                                setSelection(new ToolProfileDetailsSelection(settings, pin.Id));
+                        }).IsEnabled(settings is not null && snapshot.Readiness != ToolReadiness.Stale)
                             .AutomationName("Show pinned identity and runtime files for " + pin.Id),
                         Button("Inspect SHA", () => Props.Inspect(pin.Id))
                             .IsEnabled(!Props.Loading && !Props.Inspecting &&
