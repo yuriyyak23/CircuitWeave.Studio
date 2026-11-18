@@ -12,6 +12,7 @@
     <ProjectReference Include="../../src/CircuitWeave.Studio.BindingsExplorer/CircuitWeave.Studio.BindingsExplorer.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Qa/CiEvidenceGate.cs" Link="CiEvidenceGate.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceDocumentModel.cs" Link="SourceDocumentModel.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceDocumentIdentity.cs" Link="SourceDocumentIdentity.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceEditorUiState.cs" Link="SourceEditorUiState.cs" />
