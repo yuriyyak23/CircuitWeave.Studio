@@ -209,6 +209,14 @@ internal static class PhysicalWorkspaceSmoke
         check(!PhysicalObservationProjection.Compare(admitted.Reports[0],
             admitted.Reports[0], "wns").Comparable, "S08 same run cannot compare");
 
+        var allMetrics = PhysicalObservationProjection.CompareMetrics(
+            admitted.Reports[0], admitted.Reports[1]);
+        check(allMetrics.Count == 2 &&
+              allMetrics[0] is { Metric: "tns", Comparable: true, Left: -2.5, Right: -1.25,
+                  Delta: 1.25, Unit: "ns" } &&
+              allMetrics[1] is { Metric: "wns", Comparable: true, Unit: "ns" },
+            "S08 all shared aggregate metrics retain their exact units and values");
+
         // Exactly two additional targeted negative gate scenarios for this increment.
         var noUnits = PhysicalObservationProjection.Build(session, 7, false,
             [new(view1, scope with { TimeUnit = "", TimeUnitConfigurationSha256 = null })]);
@@ -284,6 +292,13 @@ internal static class PhysicalWorkspaceSmoke
               !PhysicalObservationProjection.Compare(differentUnits.Reports[0],
                   differentUnits.Reports[1], "wns").Comparable,
             "S08 incompatible units not silently normalized");
+
+        check(!PhysicalObservationProjection.CompareMetrics(null, admitted.Reports[0])
+                  .Any(metric => metric.Comparable) &&
+              !PhysicalObservationProjection.CompareMetrics(
+                  differentUnits.Reports[0], differentUnits.Reports[1])
+                  .Any(metric => metric.Comparable),
+            "S08 the report table suppresses deltas for missing or differently scoped runs");
 
         // TEST ONLY: EXT13 OpenROAD area/utilization is not a placement geometry
         // report and neither case ever supplies real power or signoff.

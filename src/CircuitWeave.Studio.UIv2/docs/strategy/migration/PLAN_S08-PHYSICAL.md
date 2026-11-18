@@ -62,3 +62,12 @@ accepted session and revision. There are two targeted checks in the active
 PhysicalWorkspaceSmoke entry point. Windows build, smoke and clipboard
 acceptance remain NotRun until their steps are observed. Histogram fallback
 and producer-owned signoff inputs remain open.
+
+## PHYS-02 · Same-scope aggregate metric comparison
+
+The A/B report panel now presents every shared metric through the existing
+comparison gate, with both observed values, their common unit and the
+unqualified delta. An incompatible pair has no derived values. The Timing
+view labels the aggregate values table as the fallback while its host-bound
+EXT13 report has no path samples for a histogram. The producer path samples,
+signoff scope and native acceptance remain open.
