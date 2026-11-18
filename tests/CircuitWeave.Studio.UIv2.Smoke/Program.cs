@@ -8,6 +8,7 @@ using CircuitWeave.Studio.UIv2.Commands;
 using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Traces;
 using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.State;
@@ -515,6 +516,29 @@ Check(!EngineeringAnalyticsProjection.Build(Session(basic, shaB), 7, false).Rows
           .Any(row => row.Group == "HWIR node kind") &&
       EngineeringAnalyticsProjection.Build(accepted, 7, true).Rows.Count == 0,
     "Analytics kind breakdown excludes wrong-SHA and stale graph captures");
+var vcdArtifact = new StudioArtifactReference("analytics-vcd", StudioArtifactKind.VcdWaveform,
+    "analytics.vcd", shaA, 42);
+var vcdInspection = new StudioArtifactInspection(vcdArtifact, "TEST-ONLY/analytics.vcd", shaA, true, 42);
+var analyticsVcdCatalog = new StudioSignalCatalog("test-only/v1", "analytics.vcd",
+    [new("top.flag", "!", 1, "wire"), new("top.flagAlias", "!", 1, "wire"),
+     new("top.bus", "#", 65, "wire")]);
+var analyticsVcdSession = accepted with
+{
+    Project = accepted.Project with { Artifacts = [.. accepted.Project.Artifacts, vcdArtifact] },
+    Artifacts = [.. accepted.Artifacts, vcdInspection],
+    Signals = analyticsVcdCatalog,
+    Timeline = new StudioVcdTimeline("test-only/v1", analyticsVcdCatalog, [], 0)
+};
+var vcdWidths = EngineeringAnalyticsProjection.Build(analyticsVcdSession, 7, false).Rows
+    .Where(row => row.Group == "VCD declared width").ToArray();
+Check(vcdWidths.Select(row => row.Value).SequenceEqual(new long?[] { 2, 0, 0, 0, 1 }) &&
+      vcdWidths.All(row => row.Origin is { ArtifactId: "analytics-vcd", ByteLength: 42 } &&
+          row.Origin.Sha256 == shaA),
+    "Analytics VCD width distribution uses catalog entries including aliases and measured zero buckets");
+Check(!EngineeringAnalyticsProjection.Build(analyticsVcdSession with { Project = accepted.Project }, 7, false)
+          .Rows.Any(row => row.Group == "VCD declared width") &&
+      EngineeringAnalyticsProjection.Build(analyticsVcdSession, 7, true).Rows.Count == 0,
+    "Analytics VCD distribution requires a current manifest-bound artifact");
 var (graphCapture, description) = HwirGraphCapture.Inspect(accepted, 7);
 Check(graphCapture is not null && description.Contains("StructuralOnly"), "S03 exact accepted graph identity");
 Check(graphCapture!.IsCurrent(accepted, 7), "S03 current artifact/revision");

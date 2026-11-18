@@ -62,3 +62,14 @@ is labeled UI-derived / Unqualified. Wrong SHA, missing or ambiguous graph
 admission, and stale sessions suppress the breakdown. Two active smoke
 assertions cover exact origin, wrong SHA, and stale data. Windows build,
 smoke and native acceptance require execution evidence.
+
+## ANALYTICS-02 · VCD declared width distribution
+
+The existing provenance table groups the admitted VCD catalog into five
+fixed bit-width buckets. Aliases are counted as separate declarations,
+and an empty bucket has a real zero. Widths and catalog size follow reader
+bounds. Distribution and existing VCD counts require the unique inspected
+artifact to match the current manifest ID, digest and size. There are no
+inferences from the transition preview. Two assertions in the existing
+smoke entry point cover exact provenance, aliases, zero, missing manifest
+membership and stale state. Time buckets and native acceptance remain open.
