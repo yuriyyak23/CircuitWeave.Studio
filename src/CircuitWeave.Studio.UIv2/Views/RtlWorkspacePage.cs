@@ -453,7 +453,9 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                     selected?.UnavailableReason ?? (stored.Document is not null
                         ? "Unbound RTL selection: no fallback to another artifact or revision."
                         : "No exact inspected UTF-8 preview."));
-            IReadOnlyList<RtlDisplayLine> lines = window?.Lines ?? code.Page(page);
+            IReadOnlyList<RtlDisplayLine> lines = window is not null
+                ? window.Lines
+                : code.Page(page);
             string gutter = string.Join("\n", lines.Select(x =>
                 x.Number == state.SelectedLine ? ">" + x.Number.ToString().PadLeft(4) :
                     " " + x.Number.ToString().PadLeft(4)));
@@ -468,7 +470,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                     .Margin(0)).ToArray();
 
                 return ScrollView(Grid(
-                    columns: [GridSize.Px(68), GridSize.Auto()],
+                    columns: [GridSize.Px(68), GridSize.Auto],
                     rows: [GridSize.Auto],
                     CodeText(numbers, false, "RTL line-number gutter").Grid(row: 0, column: 0),
                     CodeText(syntax, true, "Read-only selectable RTL text").Grid(row: 0, column: 1)
