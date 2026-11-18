@@ -57,6 +57,9 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
                     Choice("System", d.Theme == UiThemeChoice.System, () => Change(d with { Theme = UiThemeChoice.System })),
                     Choice("Light", d.Theme == UiThemeChoice.Light, () => Change(d with { Theme = UiThemeChoice.Light })),
                     Choice("Dark", d.Theme == UiThemeChoice.Dark, () => Change(d with { Theme = UiThemeChoice.Dark }))),
+                TextBlock(T("The workspace previews the theme immediately. Finish saves it for later.",
+                    "Тема применяется в предпросмотре сразу. Сохраните её кнопкой «Готово»."))
+                    .FontSize(12),
                 TextBlock(T("Visual density", "Плотность интерфейса")).Bold(),
                 HStack(6,
                     Choice("Comfortable", d.Density == VisualDensity.Comfortable,

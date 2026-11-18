@@ -112,3 +112,15 @@ saved hint, and Refresh retries the most recent selected path.
 The active ToolProfileSmoke adds one capture-scope assertion. Native picker,
 ACL, UIA and remaining localization still require acceptance. No setup action
 grants approval or starts a process.
+
+## SET-03 · Предпросмотр и применение темы оболочки
+
+Настройки сразу показывают System, Light или Dark на корневом Grid оболочки.
+При выходе из активной вкладки Settings интерфейс возвращается к сохранённой теме.
+Finish сохраняет выбор для следующего запуска, Cancel отбрасывает черновик.
+Корень оболочки применяет RequestedTheme и фоновый ресурс Reactor декларативно.
+
+Windows-приёмка: из Dark выберите Light и проверьте фон, текст и элементы
+управления в текущем окне. Повторите с System и Dark. Проверьте Cancel,
+возврат к Settings после смены вкладки, Finish, перезапуск и High Contrast.
+Нативная проверка требует запуска UI на Windows.
