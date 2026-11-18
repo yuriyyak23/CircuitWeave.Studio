@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using System.Xml;
 using CircuitWeave.Studio.Traces;
 using CircuitWeave.Studio.Traces.VcdIndex;
 
@@ -87,18 +88,36 @@ public static class WaveformIndexedViewport
     }
 
     public const int MaxCsvTransitions = 128;
-    private const int MaxCsvFieldLength = 256;
+    private const int MaxExportFieldLength = 256;
 
-    public static string? FormatObservedCsv(WaveformIndexedRow row, string sha256)
+    private static bool CanExport(WaveformIndexedRow row, string sha256)
     {
         string signal = row.Signal.HierarchicalName;
         if (!row.PageComplete || row.NextCursor is not null ||
             row.ObservedPage.Count is < 1 or > MaxCsvTransitions ||
             sha256.Length != 64 || !sha256.All(char.IsAsciiHexDigit) ||
-            signal.Length is < 1 or > MaxCsvFieldLength || signal.Any(char.IsControl) ||
-            row.Signal.Width is < 1 or > MaxCsvFieldLength)
-            return null;
+            signal.Length is < 1 or > MaxExportFieldLength || signal.Any(char.IsControl) ||
+            row.Signal.Width is < 1 or > MaxExportFieldLength ||
+            row.Window.End < row.Window.Start)
+            return false;
 
+        ulong previous = row.Window.Start;
+        foreach (StudioVcdTransition transition in row.ObservedPage)
+        {
+            if (transition.Timestamp < previous || transition.Timestamp > row.Window.End ||
+                transition.Value.Length != row.Signal.Width ||
+                transition.Value.Any(c => c is not ('0' or '1' or 'x' or 'X' or 'z' or 'Z')))
+                return false;
+            previous = transition.Timestamp;
+        }
+        return true;
+    }
+
+    public static string? FormatObservedCsv(WaveformIndexedRow row, string sha256)
+    {
+        if (!CanExport(row, sha256)) return null;
+
+        string signal = row.Signal.HierarchicalName;
         // Prefix text cells so source identifiers and bit vectors cannot be
         // interpreted as formulas or numeric values by spreadsheet readers.
         string field = "\"signal:" + signal.Replace("\"", "\"\"") + "\"";
@@ -107,13 +126,72 @@ public static class WaveformIndexedViewport
         StringBuilder csv = new("classification,source_identity,signal,start_tick,end_tick,transition_tick,value\r\n");
         foreach (StudioVcdTransition transition in row.ObservedPage)
         {
-            if (transition.Value.Length != row.Signal.Width ||
-                transition.Value.Any(c => c is not ('0' or '1' or 'x' or 'X' or 'z' or 'Z')))
-                return null;
             csv.Append(prefix).Append(transition.Timestamp.ToString(CultureInfo.InvariantCulture))
                 .Append(",bits:").Append(transition.Value).Append("\r\n");
         }
         return csv.ToString();
+    }
+
+    /// <summary>Static event markers only. No carry-in state or inferred levels are drawn.</summary>
+    public static string? FormatObservedSvg(WaveformIndexedRow row, string sha256)
+    {
+        if (!CanExport(row, sha256)) return null;
+
+        string signal;
+        try { signal = XmlConvert.VerifyXmlChars(row.Signal.HierarchicalName); }
+        catch (XmlException) { return null; }
+
+        const string svgNamespace = "http://www.w3.org/2000/svg";
+        StringBuilder output = new();
+        using (XmlWriter xml = XmlWriter.Create(output, new XmlWriterSettings { OmitXmlDeclaration = true }))
+        {
+            xml.WriteStartElement("svg", svgNamespace);
+            xml.WriteAttributeString("viewBox", "0 0 860 185");
+            xml.WriteAttributeString("role", "img");
+            xml.WriteElementString("title", svgNamespace, "UI-derived Unqualified VCD transition timeline");
+            xml.WriteElementString("desc", svgNamespace, string.Create(CultureInfo.InvariantCulture,
+                $"Signal {signal}; source SHA-256 {sha256}; raw ticks {row.Window.Start}–{row.Window.End}."));
+            Text(16, 22, "UI-derived · Unqualified · observed VCD transitions");
+            Text(16, 42, signal.Length <= 88 ? signal : "Signal name is included in the SVG description.");
+            Text(16, 61, "Source SHA-256 " + sha256);
+            Text(16, 80, "Event markers only · hover for raw tick, event order and bits");
+            Text(16, 103, "1");
+            Text(16, 125, "0");
+            Text(16, 147, "X/Z/bus");
+            Text(16, 171, string.Create(CultureInfo.InvariantCulture,
+                $"Raw ticks {row.Window.Start}–{row.Window.End}"));
+
+            ulong span = row.Window.End - row.Window.Start;
+            int ordinal = 0;
+            foreach (StudioVcdTransition transition in row.ObservedPage)
+            {
+                // Subtract before scaling to preserve precision at large absolute ticks.
+                double x = span == 0 ? 470 : 100 + 740 * ((transition.Timestamp - row.Window.Start) / (double)span);
+                int y = transition.Value switch { "1" => 98, "0" => 120, _ => 142 };
+                xml.WriteStartElement("circle", svgNamespace);
+                xml.WriteAttributeString("cx", x.ToString("0.###", CultureInfo.InvariantCulture));
+                xml.WriteAttributeString("cy", y.ToString(CultureInfo.InvariantCulture));
+                xml.WriteAttributeString("r", "3");
+                xml.WriteAttributeString("fill", "#2563eb");
+                xml.WriteElementString("title", string.Create(CultureInfo.InvariantCulture,
+                    $"Event {++ordinal}; tick {transition.Timestamp}; bits {transition.Value}"));
+                xml.WriteEndElement();
+            }
+
+            xml.WriteEndElement();
+
+            void Text(int x, int y, string value)
+            {
+                xml.WriteStartElement("text", svgNamespace);
+                xml.WriteAttributeString("x", x.ToString(CultureInfo.InvariantCulture));
+                xml.WriteAttributeString("y", y.ToString(CultureInfo.InvariantCulture));
+                xml.WriteAttributeString("font-family", "monospace");
+                xml.WriteAttributeString("font-size", "13");
+                xml.WriteString(value);
+                xml.WriteEndElement();
+            }
+        }
+        return output.ToString();
     }
 
     public static string FormatTick(ulong tick, VcdTimescale? timescale)
