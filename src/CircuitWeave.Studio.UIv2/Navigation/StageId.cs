@@ -27,6 +27,7 @@ public enum WorkbenchView
     Tools,
     Diagnostics,
     ImportTemplate,
-    Comparison
+    Comparison,
+    Settings
 }
 
