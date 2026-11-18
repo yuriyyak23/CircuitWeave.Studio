@@ -2,6 +2,7 @@ using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Bindings;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Source;
+using CircuitWeave.Studio.UIv2.Tooling;
 
 namespace CircuitWeave.Studio.UIv2.Pages;
 
@@ -18,5 +19,9 @@ internal sealed record BindingsPageProps(StudioWorkspaceSession? Session,
     BindingRowSelection? Selected, Action<BindingRowSelection> Select,
     Action<WorkbenchView> Navigate,
     Action<string, string?> SelectArtifacts, bool ArtifactChoiceBusy,
-    Action CancelArtifactChoice);
+    Action CancelArtifactChoice, Action ChangeArtifactChoice);
 internal sealed record RtlPageProps(StudioWorkspaceSession? Session, bool Stale, long Revision);
+
+internal sealed record ToolCenterPageProps(ToolProfileSnapshot Profile,
+    bool Loading, bool Inspecting, Action BrowseProfile, Action Refresh,
+    Action<string> Inspect, Action CancelInspection);

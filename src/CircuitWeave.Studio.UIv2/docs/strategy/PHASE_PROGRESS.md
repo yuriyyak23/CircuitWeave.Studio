@@ -57,3 +57,10 @@ async choice gate; добавлены Back/Forward, Alt+Left/Right, stage key
 `(projectId, revision, view)`, guards текущего accepted snapshot и
 тестовые отрицательные сценарии. Это **изменения исходников**, а не
 подтверждённая Windows QA. Подробности: [phase ledger](../implementation/UXV2_DOCS_PHASE_II.md).
+
+## UXV2-QA P1 · proposed CI evidence gate, 18 November 2026
+
+- **Source only, not merged:** `Qa/CiEvidenceGate` and one TEST-ONLY assertion in existing UIv2 Smoke; new [QA implementation ledger](../implementation/UXV2_QA_CI_EVIDENCE_GATE.md). No new menu/route/state/picker/profile/DI; `ScenarioCatalog`, `ViewportBudget`, `KeyboardReference`, `StudioRoot` remain unchanged.
+- **Prior observed CI:** runs [44199854545](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44199854545) and [44196216267](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44196216267) report GitHub `failure`, but have **zero job steps**, unavailable logs (404). Engineering result **Infrastructure/Unknown**, not compiler FAIL and not smoke PASS. New branch build/smoke **NotRun** until observed steps exist.
+- **Open release gates:** on real Windows .NET 11 runner 1366×768 / 1440×900, DPI 100/125/150/200, keyboard/TabView, UIA/Narrator, High Contrast, screenshots with reviewed baseline, negative SHA/cancel/stale, no ambient EDA processes, actual UI viewport latency/realization. Planned bounded TEST-ONLY 0/100/10k tiers are not a benchmark. All native checks **NotRun**; real producer fixtures **Blocked** until available.
+- **No promotion:** CI status does not change the artifact/execution/evidence/tool capability axes; immutable loader and independent verification authority remain unchanged.

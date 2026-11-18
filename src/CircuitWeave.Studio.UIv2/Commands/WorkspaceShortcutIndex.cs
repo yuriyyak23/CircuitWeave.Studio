@@ -4,7 +4,7 @@ namespace CircuitWeave.Studio.UIv2.Commands;
 public enum WorkspaceShortcut
 {
     None, OpenPublication, NextRecent, PreviousRecent, CloseActive,
-    QuickOpen, CommandPalette, DismissPalette, Back, Forward
+    QuickOpen, CommandPalette, DismissPalette, Back, Forward, ExactDefinition
 }
 
 public static class WorkspaceShortcutIndex
@@ -29,6 +29,6 @@ public static class WorkspaceShortcutIndex
             _ => WorkspaceShortcut.None
         };
         return !shift && key == "Escape" ? WorkspaceShortcut.DismissPalette :
-            WorkspaceShortcut.None;
+            !shift && key == "F12" ? WorkspaceShortcut.ExactDefinition : WorkspaceShortcut.None;
     }
 }

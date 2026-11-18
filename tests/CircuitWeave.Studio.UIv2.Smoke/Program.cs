@@ -12,6 +12,8 @@ using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.State;
 using CircuitWeave.Studio.UIv2.Integrations;
 using CircuitWeave.Studio.UIv2.Optimization;
+using CircuitWeave.Studio.UIv2.Traceability;
+using CircuitWeave.Studio.UIv2.Qa;
 
 int checks = 0;
 void Check(bool ok, string name)
@@ -20,8 +22,25 @@ void Check(bool ok, string name)
     if (!ok) throw new InvalidOperationException("UIv2 smoke failed: " + name);
 }
 checks += SourceEditorS01Checks.Run();
+checks += ImportTemplateSmoke.Run();
 checks += SourceStageThreeChecks.Run();
 checks += OverviewCapabilitiesSmoke.Run();
+checks += ToolProfileSmoke.Run();
+// UXV2-QA: TEST-ONLY CI observations; not a claim that these steps ran.
+// A workflow conclusion alone cannot convert missing/skipped smoke to PASS.
+var syntheticCiPass = CiEvidenceGate.Assess("success",
+    [new CiQaStep(CiEvidenceGate.BuildStep, "success"),
+     new CiQaStep(CiEvidenceGate.SmokeStep, "success")], jobLogsReadable: true);
+var ciWithoutSteps = CiEvidenceGate.Assess("failure", [], jobLogsReadable: false);
+var ciWithoutSmoke = CiEvidenceGate.Assess("success",
+    [new CiQaStep(CiEvidenceGate.BuildStep, "success"),
+     new CiQaStep(CiEvidenceGate.SmokeStep, "skipped")], jobLogsReadable: true);
+Check(syntheticCiPass.CanClaimPass &&
+      !ciWithoutSteps.CanClaimPass &&
+      ciWithoutSteps.Overall == CiQaOutcome.InfrastructureUnknown &&
+      !ciWithoutSmoke.CanClaimPass &&
+      ciWithoutSmoke.Smoke == CiQaOutcome.NotRun,
+    "UXV2-QA no CI PASS from absent job steps/logs or skipped smoke");
 Check(StageCatalog.All.Count == 8, "stage count");
 Check(StageCatalog.All.Select(s => s.View).Distinct().Count() == 8, "unique routes");
 Check(StageCatalog.All.Select(s => s.Id).SequenceEqual(Enum.GetValues<StageId>()), "stage order");
@@ -93,10 +112,10 @@ Check(WorkspaceShortcutIndex.Resolve("P", true, false, false) ==
 Check(WorkspaceShortcutIndex.Resolve("F", true, false, false) ==
       WorkspaceShortcut.None &&
       WorkspaceShortcutIndex.Resolve("F12", false, false, false) ==
-      WorkspaceShortcut.None &&
+      WorkspaceShortcut.ExactDefinition &&
       WorkspaceShortcutIndex.Resolve("P", true, false, true) ==
       WorkspaceShortcut.None,
-    "UXV2-DOCS stage-local Ctrl+F and unqualified F12 are not stolen");
+    "UXV2-TRACE stage-local Ctrl+F remains reserved; F12 routed through strict gate");
 
 foreach (var status in Enum.GetValues<DisplayTrust>())
     Check(!TrustPresentation.GrantsHardwareVerification(status), "no proof: " + status);
@@ -427,6 +446,33 @@ var ambiguous = Graph([top, op, duplicate, port],
      new("dangling", "unknown", "port", StudioGraphEdgeKind.Data),
      new("duplicate", "port", "module:top", StudioGraphEdgeKind.Clock),
      new("duplicate", "port", "module:top", StudioGraphEdgeKind.Clock)]);
+// TEST-ONLY source-map bytes with exact project/revision/artifact digests.
+var mapArtifact = new StudioArtifactReference("map-1", StudioArtifactKind.SourceMap,
+    "TEST-ONLY/source-map.json", shaB, 100);
+var mappedSession = accepted with
+{
+    Project = accepted.Project with { Artifacts = [.. accepted.Project.Artifacts, mapArtifact] },
+    Artifacts = [.. accepted.Artifacts,
+        new StudioArtifactInspection(mapArtifact, "TEST-ONLY/source-map.json", shaB, true, 100)],
+    SourceMap = new StudioImportedSourceMap(StudioContractVersions.SourceMap,
+        "test-only-project", "partial",
+        [new StudioImportedSourceMapping("op",
+            new StudioSourceLocation("repo", "commit", "A.cs", 2, 3, "Add"),
+            "test-assembly", shaA, "candidate")])
+};
+var association = ExactSourceTargets.Resolve(mappedSession, 7, "op");
+Check(association is not null &&
+    association.GraphDocument.Revision == 7 &&
+    association.GraphDocument.Sha256 == shaA &&
+    association.SourceMapDocument.Sha256 == shaB &&
+    ExactSourceTargets.Resolve(mappedSession with { Graph = ambiguous }, 7, "op") is null &&
+    ExactSourceTargets.Resolve(mappedSession with
+    {
+        Artifacts = [.. accepted.Artifacts,
+            new StudioArtifactInspection(mapArtifact, "TEST-ONLY/source-map.json", shaA, true, 100)]
+    }, 7, "op") is null,
+    "S03 duplicate graph ID/wrong map SHA -> Unmapped");
+
 var idx = HwirGraphProjection.Index.Create(ambiguous);
 Check(idx.Find("op") is null && idx.IssueCount == 4,
     "S03 duplicate node / edge and dangling edge quarantined");
@@ -659,7 +705,9 @@ Check(bounded.Rows.Count == EvidenceMatrixProjector.MaxRows &&
 #endregion
 
 checks += OptimizationS04Smoke.Run();
+TraceabilityF12Smoke.Run(Check);
 EvidenceS07Smoke.Run(Check);
 WaveformSmoke.Run(Check);
+RetireObservationSmoke.Run(Check);
 PhysicalWorkspaceSmoke.Run(Check);
 Console.WriteLine("UIv2 pure contract smoke: " + checks + " checks passed (no Windows GUI tested).");

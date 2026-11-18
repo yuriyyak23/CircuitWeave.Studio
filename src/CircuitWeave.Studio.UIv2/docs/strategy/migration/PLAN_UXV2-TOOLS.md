@@ -1,6 +1,6 @@
 # UXV2-TOOLS · Safe Tool Capability Inspector UX11 — план переноса и закрытия UX-фазы
 
-**Приоритет:** P1. **Статус:** *Planned / implementation NotRun*. **Baseline:** `master` `f76f2dcace434877a644ec70e42b0e2f682f47cc` (18.11.2026). **Owner:** UIv2 read-only presentation; исключения требуют отдельного владельца. **Нормативная стратегия:** [SHARED-UX](../SHARED-UX.md) / [DELIVERY-PLAN](../DELIVERY-PLAN.md), [DATA-AND-TRUST](../DATA-AND-TRUST.md), [ACCEPTANCE](../ACCEPTANCE.md), [External Tools Roadmap](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/docs/roadmap/External_Tools_Refactor_Plan.md).
+**Приоритет:** P1. **Статус:** *Partial · passive profile inspector proposed in Draft PR; CI/native acceptance NotRun until evidence*. **Baseline:** `master` `f76f2dcace434877a644ec70e42b0e2f682f47cc` (18.11.2026). **Owner:** UIv2 read-only presentation; исключения требуют отдельного владельца. **Нормативная стратегия:** [SHARED-UX](../SHARED-UX.md) / [DELIVERY-PLAN](../DELIVERY-PLAN.md), [DATA-AND-TRUST](../DATA-AND-TRUST.md), [ACCEPTANCE](../ACCEPTANCE.md), [External Tools Roadmap](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/docs/roadmap/External_Tools_Refactor_Plan.md).
 
 ## 1. Ценность и границы
 
@@ -70,3 +70,15 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+## 18.11.2026 · Draft PR increment / source status (not Windows acceptance)
+
+- **T01 Implemented in proposed source:** `PassiveToolProfile` projects the existing public `ExternalToolStartupSettingsLoader.LoadForInspectionAsync`; UI shows profile, installation/download report and typed pin inventory. No new parser, registry or host.
+- **T02 Partial:** `NotFound/Configured/Inspected/Blocked/Stale` and explicit reason codes; `HostAvailable` is displayed as unavailable, not forged. Download metadata stays visibly untrusted. Source checkout guidance comes only from `ExternalToolSetupGuidance`.
+- **T03 Partial:** executable ID/version/declared SHA, typed runtime directory/aggregate SHA and bounded file hashes; explicit binary SHA/PE check. This does not independently approve runtime DLL loader closure or tool version probes.
+- **T04 Blocked/security-owned:** old `ToolCenterHostSession` is `internal`; approval/Run/GTKWave handoff remain absent pending separate vetted adapter.
+- **T05 Invariant retained:** no UIv2 `ApprovedToolRegistry`, ToolBridge, sandbox, scripts or per-tool command overrides.
+- **T06 NotImplemented:** actual provider workflows remain phase-/security-owned.
+- **T07 Partial:** three pure TEST-ONLY assertions (no profile, wrong SHA, stale/no approval); Windows no-process/UIA/keyboard/DPI acceptance deferred.
+
+[Class-level wiring and acceptance notes](../../implementation/UXV2_TOOLS_PASSIVE_PROFILE.md). All local Windows tests NotRun; inspect the Draft PR's real Actions logs before recording PASS/FAIL.
