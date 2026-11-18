@@ -73,3 +73,15 @@
 - **Partial, not merged:** `PhysicalObservationProjection.Compare` now refuses unrelated accepted sessions/revisions; already existing `Build` enforces exact EXT13 report and manifest/size/SHA, explicit OpenSTA time-unit config, ASIC Liberty / OpenROAD technology or FPGA device. No default session report admission from a candidate.
 - **Blocked:** versioned producer-side signoff tuple (target/PDK/corner/constraints/library/units/method/run) and independent evidence gate; power, timing-path/STA path IDs, placements, thermal/DRC/LVS and qualified signoff. Dedicated UXV2-COMPARE dual-session workflow is a separate owner/dependency; report delta is UI arithmetic, not equivalence.
 - **Checks (test-only, NotRun at authoring):** absent time unit + configuration produces no physical metric; mismatched accepted session scope produces no PPA delta. Windows/.NET 11 CI log, UIA/Narrator, DPI and zero-external-process confirmation must be recorded separately after actual jobs/gates.
+
+## PHYS-01 · Bounded physical observation copy
+
+Partial T06. The existing inspector offers an explicit clipboard action for
+an admitted host-bound EXT13 report. The summary is marked Unqualified and
+includes the digests, scope and display units already validated by the
+projection. Raw report body, paths and inferred measurements are excluded.
+The read-only report selection and comparison picks are scoped to the exact
+accepted session and revision. There are two targeted checks in the active
+PhysicalWorkspaceSmoke entry point. Windows build, smoke and clipboard
+acceptance remain NotRun until their steps are observed. Histogram fallback
+and producer-owned signoff inputs remain open.

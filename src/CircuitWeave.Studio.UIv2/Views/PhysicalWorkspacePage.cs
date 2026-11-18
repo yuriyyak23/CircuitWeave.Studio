@@ -1,4 +1,5 @@
 using System.Globalization;
+using Windows.ApplicationModel.DataTransfer;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Physical;
@@ -32,9 +33,15 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         (int metricPage, Action<int>? setMetricPage) = UseState(0);
         (PhysicalCandidateSelection? selection, Action<PhysicalCandidateSelection?>? setSelection) =
             UseState<PhysicalCandidateSelection?>(null);
-        (string runKey, Action<string>? setRunKey) = UseState("");
-        (string leftKey, Action<string>? setLeftKey) = UseState("");
-        (string rightKey, Action<string>? setRightKey) = UseState("");
+        (PhysicalRunSelection? runSelection, Action<PhysicalRunSelection?>? setRun) =
+            UseState<PhysicalRunSelection?>(null);
+        (PhysicalRunSelection? leftSelection, Action<PhysicalRunSelection?>? setLeft) =
+            UseState<PhysicalRunSelection?>(null);
+        (PhysicalRunSelection? rightSelection, Action<PhysicalRunSelection?>? setRight) =
+            UseState<PhysicalRunSelection?>(null);
+        ((PhysicalRunSelection Selection, string Message)? copyStatus,
+            Action<(PhysicalRunSelection Selection, string Message)?>? setCopyStatus) =
+            UseState<(PhysicalRunSelection Selection, string Message)?>(null);
 
         PhysicalPane pane = (PhysicalPane)Math.Clamp(paneIndex, 0, Panes.Length - 1);
         PhysicalWorkspaceData data = PhysicalWorkspaceProjection.Build(Props.Session, Props.Stale);
@@ -44,9 +51,38 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             Props.Session, Props.Revision, Props.Stale, Props.BoundReports);
         PhysicalReportCandidate? selectedCandidate = candidates.Rows.FirstOrDefault(x =>
             selection?.IsCurrent(Props.Session, Props.Revision, Props.Stale, x) == true);
-        PhysicalObservedRun? selectedRun = observed.Reports.FirstOrDefault(x => x.Key == runKey);
-        PhysicalObservedRun? a = observed.Reports.FirstOrDefault(x => x.Key == leftKey);
-        PhysicalObservedRun? b = observed.Reports.FirstOrDefault(x => x.Key == rightKey);
+        PhysicalObservedRun? Resolve(PhysicalRunSelection? picked) =>
+            picked?.Resolve(observed, Props.Session, Props.Revision, Props.Stale);
+        PhysicalObservedRun? selectedRun = Resolve(runSelection);
+        PhysicalObservedRun? a = Resolve(leftSelection);
+        PhysicalObservedRun? b = Resolve(rightSelection);
+
+        void SelectRun(PhysicalObservedRun? report)
+        {
+            setRun?.Invoke(report is null ? null : PhysicalRunSelection.From(report));
+            setCopyStatus?.Invoke(null);
+            setMetricPage?.Invoke(0);
+        }
+
+        void CopyRun(PhysicalRunSelection picked)
+        {
+            var current = PhysicalObservationProjection.Build(
+                Props.Session, Props.Revision, Props.Stale, Props.BoundReports);
+            PhysicalObservedRun? run = picked.Resolve(current, Props.Session, Props.Revision, Props.Stale);
+            if (run is null) return;
+
+            try
+            {
+                DataPackage package = new();
+                package.SetText(run.UnqualifiedSummary());
+                Clipboard.SetContent(package);
+                setCopyStatus?.Invoke((picked, "Unqualified summary copied."));
+            }
+            catch (System.Runtime.InteropServices.COMException)
+            {
+                setCopyStatus?.Invoke((picked, "Clipboard unavailable."));
+            }
+        }
         string[] commonMetrics = a is null || b is null ? Array.Empty<string>() :
             a.Metrics.Select(m => m.Name).Intersect(b.Metrics.Select(m => m.Name),
                 StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
@@ -57,7 +93,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             observed.Reports.Select(r => UiSafetyPolicy.Preview(
                 r.Pins.TargetId + " · " + r.Pins.Corner + " · " + r.Pins.RunId, 90))).ToArray();
         int currentRunIndex = Math.Max(0,
-            Array.FindIndex(observed.Reports.ToArray(), r => r.Key == runKey) + 1);
+            Array.FindIndex(observed.Reports.ToArray(), r => r.Key == selectedRun?.Key) + 1);
 
         Element prerequisiteTable = VStack(5,
             HStack(8,
@@ -103,7 +139,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                         TextBlock(item.metric.Unit).Width(65),
                         TextBlock(UiSafetyPolicy.Preview(item.report.Pins.Corner + " / " +
                             item.report.Pins.Mode, 65))),
-                        () => setRunKey?.Invoke(item.report.Key))
+                        () => SelectRun(item.report))
                         .AutomationName("Inspect physical " + item.metric.Name + " from " +
                             UiSafetyPolicy.Preview(item.report.ReportArtifactId, 90))
                         .WithKey(item.report.Key + ":" + item.metric.Name)),
@@ -128,7 +164,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                         Button(run.Tool + " / " + UiSafetyPolicy.Preview(run.ReportArtifactId, 48) +
                             " · " + UiSafetyPolicy.Preview(run.Pins.TargetId + " / " +
                                 run.Pins.Corner, 64),
-                            () => { setRunKey?.Invoke(run.Key); setPane?.Invoke(7); })
+                            () => { SelectRun(run); setPane?.Invoke(7); })
                             .AutomationName("Inspect bound physical report " + run.ReportArtifactId)
                             .WithKey(run.Key)))
                 : VStack(6,
@@ -172,7 +208,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                                     .Width(100),
                                 TextBlock(UiSafetyPolicy.Preview(report.Inspection, 90))
                                     .FontSize(12)),
-                                () => { setRunKey?.Invoke(""); setSelection?.Invoke(new PhysicalCandidateSelection(
+                                () => { SelectRun(null); setSelection?.Invoke(new PhysicalCandidateSelection(
                                     Props.Session!, Props.Revision, report.Key)); })
                                 .AutomationName("Inspect physical candidate " +
                                     UiSafetyPolicy.Preview(report.ArtifactId, 90) +
@@ -195,11 +231,11 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                     ForEach(observed.Reports, run =>
                         HStack(8,
                             Button(UiSafetyPolicy.Preview(run.ReportArtifactId, 70),
-                                () => setRunKey?.Invoke(run.Key))
+                                () => SelectRun(run))
                                 .AutomationName("Inspect accepted bound report " + run.ReportArtifactId),
-                            Button("A", () => setLeftKey?.Invoke(run.Key))
+                            Button("A", () => setLeft?.Invoke(PhysicalRunSelection.From(run)))
                                 .AutomationName("Select " + run.ReportArtifactId + " as compare left run"),
-                            Button("B", () => setRightKey?.Invoke(run.Key))
+                            Button("B", () => setRight?.Invoke(PhysicalRunSelection.From(run)))
                                 .AutomationName("Select " + run.ReportArtifactId + " as compare right run"))
                             .WithKey(run.Key)),
                     TextBlock(comparison.Comparable
@@ -256,6 +292,10 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 WorkspaceChrome.Line("Technology SHA", selectedRun.Pins.TechnologySha256),
                 WorkspaceChrome.Line("Device SHA", selectedRun.Pins.DeviceSha256),
                 WorkspaceChrome.Line("Produced UTC", selectedRun.ReportProducedUtc),
+                Button("Copy unqualified summary", () => CopyRun(PhysicalRunSelection.From(selectedRun)))
+                    .AutomationName("Copy bounded unqualified physical report summary"),
+                copyStatus is { } feedback && feedback.Selection == runSelection
+                    ? TextBlock(feedback.Message).FontSize(11) : Empty(),
                 TextBlock("Bounded source report text").Bold(),
                 TextBlock(UiSafetyPolicy.Preview(selectedRun.Body, 4000)).FontSize(11),
                 TextBlock("Execution observed, evidence unqualified. No timing PASS or signoff.")
@@ -290,9 +330,8 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                     .Width(175).AutomationName("Select Physical Design subview"),
                 observed.HasObservations
                     ? ComboBox(runChoices, currentRunIndex, i => {
-                        setRunKey?.Invoke(i > 0 && i <= observed.Reports.Count
-                            ? observed.Reports[i - 1].Key : "");
-                        setMetricPage?.Invoke(0);
+                        SelectRun(i > 0 && i <= observed.Reports.Count
+                            ? observed.Reports[i - 1] : null);
                     }).Width(205).AutomationName("Select pinned physical target corner and run")
                     : TextBlock("Target/corner: no admitted pin").FontSize(11),
                 TextBlock("Artifact: " + (observed.HasObservations
