@@ -22,6 +22,7 @@ public sealed record SourceSymbolFacts(
 {
     public const int MaxDependencies = 32;
     public const int DependenciesPerPage = 8;
+    public const int MaxDependencyQueryLength = 128;
 
     public bool DependenciesPublished { get; init; }
 
@@ -33,6 +34,21 @@ public sealed record SourceSymbolFacts(
             ? []
             : Dependencies.Skip(page * DependenciesPerPage)
                 .Take(DependenciesPerPage).ToArray();
+
+    public IReadOnlyList<StudioObservedDependency> FilterDependencies(string? query)
+    {
+        if (!CanCopy || !DependenciesPublished || query?.Length > MaxDependencyQueryLength)
+            return [];
+
+        string term = query?.Trim() ?? "";
+        if (term.Length == 0) return Dependencies;
+
+        static bool Matches(string? field, string term) =>
+            field?.Contains(term, StringComparison.OrdinalIgnoreCase) == true;
+
+        return Dependencies.Where(d => Matches(d.Kind, term) || Matches(d.Assembly, term) ||
+            Matches(d.Target, term) || Matches(d.File, term)).ToArray();
+    }
 
     public bool CanCopy => Availability == SourceFactsAvailability.Available;
 

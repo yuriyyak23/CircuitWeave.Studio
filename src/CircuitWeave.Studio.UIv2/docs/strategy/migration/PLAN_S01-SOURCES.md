@@ -85,3 +85,13 @@ relationships and transitive reachability still require producer data.
 The active Sources smoke checks cover overflow, the last page and empty versus
 unpublished observations. Windows and native focus acceptance remain NotRun
 until execution is observed.
+
+## SOURCES-03 · Search published dependency observations
+
+T02/T06 add bounded case-insensitive filtering by kind, target, assembly or
+path in the existing source facts panel. The filter covers captured rows only,
+keeps producer order and resets the page when the query or accepted selection
+changes. Copy facts still exports the bounded selection report, including
+observations outside the current filter. No nested or transitive relationship
+is inferred. Two active smoke checks cover bounded matching, stale state and
+oversize input. Windows build, smoke and native focus remain NotRun.
