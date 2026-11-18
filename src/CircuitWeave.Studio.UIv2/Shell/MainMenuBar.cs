@@ -29,7 +29,7 @@ internal sealed class MainMenuBar : Component<MainMenuProps>
             MenuItem("UI Commands · Ctrl+Shift+P", Props.CommandPalette),
             MenuSeparator(),
             MenuItem("Find / inspect source", () => Props.Navigate(WorkbenchView.Sources)),
-            MenuItem("Browse diagnostics", () => Props.Navigate(WorkbenchView.Diagnostics))),
+            MenuItem("Browse diagnostics / analytics", () => Props.Navigate(WorkbenchView.Diagnostics))),
         Menu("View",
             MenuItem("Project Explorer", Props.ToggleExplorer),
             MenuItem("Inspector", Props.ToggleInspector),

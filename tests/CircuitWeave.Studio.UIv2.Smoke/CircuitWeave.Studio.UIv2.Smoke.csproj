@@ -15,6 +15,7 @@
     <ProjectReference Include="../../src/CircuitWeave.Studio.BindingsExplorer/CircuitWeave.Studio.BindingsExplorer.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Qa/CiEvidenceGate.cs" Link="CiEvidenceGate.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Import/ImportTemplateWorkflow.cs" Link="ImportTemplateWorkflow.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceDocumentModel.cs" Link="SourceDocumentModel.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceDocumentIdentity.cs" Link="SourceDocumentIdentity.cs" />
@@ -48,6 +49,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Evidence/EvidenceTableProjection.cs" Link="EvidenceTableProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Evidence/EvidenceReportReader.cs" Link="EvidenceReportReader.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Integrations/ExternalViewerContract.cs" Link="ExternalViewerContract.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/RetireObservationProjection.cs" Link="RetireObservationProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformPreviewIndex.cs" Link="WaveformPreviewIndex.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformIndexedViewport.cs" Link="WaveformIndexedViewport.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformCursorResolution.cs" Link="WaveformCursorResolution.cs" />

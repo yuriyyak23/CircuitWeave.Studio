@@ -150,6 +150,22 @@ internal sealed class StudioRoot : Component
             setInspector(true);
         }
 
+        void ChangeBindingArtifacts()
+        {
+            // Picking a different accepted ID invalidates the previous pair and
+            // its Inspector immediately, even before the explicit re-read starts.
+            if (workspace is null || stale || _suspendSelection ||
+                !ReferenceEquals(workspace, _acceptedSelectionSession) ||
+                docs.Revision != _acceptedSelectionRevision) return;
+            _bindingChoiceGate.Cancel();
+            setBindingChoiceBusy(false);
+            setSelectedBinding(null);
+            setBindings(BindingMatrixSnapshot.Empty(workspace.Project.ProjectId,
+                BindingMatrixAvailability.Blocked,
+                "S02_PAIR_PENDING: selection changed; inspect the exact chosen pair."));
+            setMessage("S02 pair changed · previous matrix/Inspector invalidated · NotRun.");
+        }
+
         void CancelBindingArtifacts()
         {
             if (!bindingChoiceBusy || workspace is null) return;
@@ -496,7 +512,7 @@ internal sealed class StudioRoot : Component
             {
                 if (workspace is not null)
                     _ = SelectBindingArtifactsAsync(workspace, docs.Revision, manifestId, lockId);
-            }, bindingChoiceBusy, CancelBindingArtifacts,
+            }, bindingChoiceBusy, CancelBindingArtifacts, ChangeBindingArtifacts,
             StartImportTemplate, import, () => _ = BrowseTemplateSourceAsync(),
             () => _ = BrowseTemplateDestinationAsync(),
             () => _ = CreateTemplateAsync(), CancelImportTemplate, SaveImportTemplate);
