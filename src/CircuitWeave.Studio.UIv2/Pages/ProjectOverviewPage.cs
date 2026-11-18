@@ -18,8 +18,10 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
 {
     public override Element Render()
     {
+        StudioWorkspaceSession? session = Props.Session;
+        long revision = Props.Revision;
         IReadOnlyList<StageOverviewRow> rows = StageOverviewProjector.Build(
-            Props.Session, Props.Stale, Props.Revision);
+            session, Props.Stale, revision);
 
         Element Row(StageOverviewRow item) => Border(VStack(4,
             HStack(8,
@@ -75,6 +77,23 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                         ).Padding(9)).Background(Theme.CardBackground)
                         : Empty()
                 ),
+            VStack(5,
+                TextBlock("Guided tasks").Bold().FontSize(14),
+                ForEach(rows.Where(item => item.Guide is not null), item =>
+                {
+                    OverviewGuidedTask task = item.Guide!;
+                    return VStack(3,
+                        Button(task.Title, () =>
+                        {
+                            if (task.CanOpen && ReferenceEquals(session, Props.Session) &&
+                                revision == Props.Revision && !Props.Stale)
+                                Props.Navigate(item.Stage.View);
+                        }).IsEnabled(task.CanOpen)
+                          .AutomationName(task.Title),
+                        TextBlock(task.Detail).FontSize(12)
+                    ).WithKey(item.Stage.Id.ToString());
+                })
+            ),
             TextBlock("Pipeline workspaces · inspect the published data, not a computed completion score")
                 .Bold().FontSize(14),
             HStack(8,

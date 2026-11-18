@@ -80,3 +80,18 @@ candidate does not commit a new session. In the settings wizard, recent entries
 are displayed as untrusted path hints. Guided workflows, watcher, demo, native
 ACL/symlink tests and UIA gates remain **open / NotRun**. See
 [implementation ledger](../../implementation/UXV2_SETTINGS_SETUP_SAFE_SLICE.md).
+
+## WELCOME-01 · Guided read-only tasks
+
+T03 is partial. Project Overview offers guided actions for the structural
+HWIR graph, source inventory and the captured VCD preview. Each action uses
+its existing workspace route and displays the prerequisite when disabled.
+No project and stale captures disable every guide. The graph needs its
+existing exact SHA/size admission, source needs published symbols or captured
+text, and the VCD guide needs a captured timeline with signals. FST and retire
+inventory alone leave the VCD guide disabled. The stage matrix remains
+available for exploring other publication prerequisites.
+
+Two contract smoke assertions cover absent/stale/wrong-SHA graph states and
+FST-only waveform inventory. RTL, Evidence, Physical and opt-in watcher remain
+open. Windows build, smoke and native accessibility require execution evidence.

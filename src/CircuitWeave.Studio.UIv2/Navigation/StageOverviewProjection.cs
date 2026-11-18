@@ -9,6 +9,8 @@ public enum OverviewExecutionState { Unknown }
 public enum OverviewEvidenceState { Unknown, Unqualified }
 public enum OverviewToolState { NotInspected }
 
+public sealed record OverviewGuidedTask(string Title, string Detail, bool CanOpen);
+
 public sealed record StageOverviewRow(
     StageDefinition Stage,
     OverviewArtifactState Artifact,
@@ -17,7 +19,10 @@ public sealed record StageOverviewRow(
     OverviewToolState Tool,
     int ObservedItems,
     string ArtifactSummary,
-    string NextAction);
+    string NextAction)
+{
+    public OverviewGuidedTask? Guide { get; init; }
+}
 
 /// <summary>
 /// Pure, bounded overview over an already accepted StudioWorkspaceSession.
@@ -92,8 +97,41 @@ public static class StageOverviewProjector
             return new StageOverviewRow(stage, artifact, OverviewExecutionState.Unknown,
                 evidence, OverviewToolState.NotInspected,
                 artifact == OverviewArtifactState.Inspected ? displayItems : 0,
-                artifactText, action);
+                artifactText, action)
+            {
+                Guide = GuideFor(stage.Id, session, artifact, action)
+            };
         }).ToArray();
+    }
+
+    private static OverviewGuidedTask? GuideFor(StageId stage, StudioWorkspaceSession? session,
+        OverviewArtifactState artifact, string nextAction)
+    {
+        string? title = stage switch
+        {
+            StageId.Hwir => "Explore hardware structure",
+            StageId.Sources => "Browse source inventory",
+            StageId.Simulation => "Inspect the VCD preview",
+            _ => null
+        };
+        if (title is null) return null;
+        if (session is null || artifact == OverviewArtifactState.Stale)
+            return new(title, nextAction, false);
+
+        return stage switch
+        {
+            StageId.Hwir when artifact == OverviewArtifactState.Inspected =>
+                new(title, "Choose a node in the published structural graph.", true),
+            StageId.Sources when session.SourceInventory?.Symbols.Count > 0 ||
+                session.CapturedSourceTexts?.Count > 0 =>
+                new(title, "Browse published symbols or captured source. Opening text requires an exact capture.", true),
+            StageId.Simulation when session.Timeline?.Catalog.Signals.Count > 0 =>
+                new(title, "Inspect captured VCD signals in the bounded timeline.", true),
+            StageId.Simulation =>
+                new(title, "Requires a captured VCD timeline with signals. FST and retire traces cannot supply this preview.", false),
+            StageId.Sources => new(title, MissingInput(stage), false),
+            _ => new(title, nextAction, false)
+        };
     }
 
     private static string MissingInput(StageId stage) => stage switch
