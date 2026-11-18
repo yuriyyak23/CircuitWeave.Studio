@@ -97,3 +97,15 @@ once with an Ambiguous status and cannot open a file. Inventory-only declaration
 remain inspectable as metadata. Native keyboard/focus and Windows build/smoke
 remain NotRun until execution is observed. Nested type relationships and typed
 reachability remain separate work. No per-member Roslyn admission is inferred.
+
+## SOURCES-02 · Bounded dependency paging
+
+T02 exposes all of the first 32 admitted producer dependency observations in
+pages of eight in the existing source facts panel. Selecting another symbol or
+refreshing the accepted snapshot resets the pager. The panel distinguishes an
+explicitly empty observation list from an unpublished list and retains the
+truncation notice. Dependency rows remain source-only metadata. Typed nested
+relationships and transitive reachability still require producer data.
+The active Sources smoke checks cover overflow, the last page and empty versus
+unpublished observations. Windows and native focus acceptance remain NotRun
+until execution is observed.
