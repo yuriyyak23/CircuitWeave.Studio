@@ -96,20 +96,6 @@ internal sealed class StudioRoot : Component
             UseState(PassiveSetupInspection.NotRun);
         (string setupMessage, Action<string>? setSetupMessage) = UseState("");
 
-        UseEffect(() =>
-        {
-            // Display preference only; never affect accepted publication or receipt bytes.
-            if (ReactorApp.PrimaryWindow?.NativeWindow.Content is FrameworkElement root)
-                root.RequestedTheme = preferences.Theme switch
-                {
-                    UiThemeChoice.Light => ElementTheme.Light,
-                    UiThemeChoice.Dark => ElementTheme.Dark,
-                    _ => ElementTheme.Default
-                };
-        }, preferences.Theme);
-
-
-
         void ClosePalette()
         {
             setPalette(ShellPaletteMode.Closed);
@@ -135,6 +121,15 @@ internal sealed class StudioRoot : Component
             ClosePalette();
         }
         _setupPathViewActive = docs.Active == WorkbenchView.Settings && docs.ActiveArtifact is null;
+        UiThemeChoice displayTheme = _setupPathViewActive && wizardDraft is not null
+            ? wizardDraft.Theme
+            : preferences.Theme;
+        ElementTheme requestedTheme = displayTheme switch
+        {
+            UiThemeChoice.Light => ElementTheme.Light,
+            UiThemeChoice.Dark => ElementTheme.Dark,
+            _ => ElementTheme.Default
+        };
 
         void BeginSettings()
         {
@@ -1127,7 +1122,7 @@ internal sealed class StudioRoot : Component
         return Component<WorkspaceLayout, WorkspaceLayoutProps>(new(
             menu, toolbar, explorer, documents, inspector, output, status,
             layout.Normalize(),
-            paletteContent, palette != ShellPaletteMode.Closed, OnShortcut, setLayout));
+            paletteContent, palette != ShellPaletteMode.Closed, OnShortcut, setLayout, requestedTheme));
     }
 }
 

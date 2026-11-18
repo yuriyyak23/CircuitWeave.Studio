@@ -16,7 +16,7 @@ internal sealed record WorkspaceLayoutProps(
     Element Inspector, Element Output, Element Status,
     UiLayoutState Layout,
     Element Palette, bool PaletteVisible, Action<WorkspaceShortcut> Shortcut,
-    Action<UiLayoutState> SetLayout);
+    Action<UiLayoutState> SetLayout, ElementTheme RequestedTheme);
 
 /// <summary>Conventional desktop IDE layout; no extra nested ActivityBar/breadcrumb toolbar.</summary>
 internal sealed class WorkspaceLayout : Component<WorkspaceLayoutProps>
@@ -138,7 +138,9 @@ internal sealed class WorkspaceLayout : Component<WorkspaceLayoutProps>
             layout.OutputVisible ? Border(Props.Output).Background(Theme.CardBackground)
                 .Grid(row:5,column:0) : Empty(),
             Props.Status.Grid(row:6,column:0)
-        ).OnPreviewKeyDown(OnPreviewShortcut);
+        ).RequestedTheme(Props.RequestedTheme)
+            .Background(Theme.SolidBackground)
+            .OnPreviewKeyDown(OnPreviewShortcut);
     }
 }
 
