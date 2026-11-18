@@ -85,6 +85,25 @@ internal static class OverviewCapabilitiesSmoke
         Check(all.Single(x => x.Stage.Id == StageId.Physical).Artifact ==
             OverviewArtifactState.NotAssessed,
             "missing independent physical adapter is not signoff or asserted absence");
+        var readyGuide = admitted.Guide;
+        Check(readyGuide is { CanOpen: true } && staleRow.Guide is { CanOpen: false } &&
+            empty.Where(x => x.Guide is not null).All(x => x.Guide is { CanOpen: false }) &&
+            Row(session with { Artifacts = [inspected with { ActualSha256 = wrongSha }] })
+                .Guide is { CanOpen: false },
+            "guided graph task requires the current exact admitted graph");
+
+        var fst = new StudioArtifactReference("fst", StudioArtifactKind.FstWaveform,
+            "fixture.fst", sha, 128);
+        var fstSession = session with
+        {
+            Artifacts = [inspected, new StudioArtifactInspection(fst, "TEST-ONLY/fixture.fst", sha, true, 128)]
+        };
+        var simulation = StageOverviewProjector.Build(fstSession, false, 5)
+            .Single(x => x.Stage.Id == StageId.Simulation);
+        Check(simulation.Artifact == OverviewArtifactState.Inspected &&
+            simulation.Guide is { CanOpen: false },
+            "FST presence cannot enable the built-in VCD guided task");
+
         // This existing smoke entry point remains the sole Program.cs hook;
         // PR #30 can append its own S03 hook without an adjacent-file conflict.
         count += DocumentNavigationSmoke.Run();
