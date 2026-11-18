@@ -1,6 +1,6 @@
 # UXV2-SETTINGS-SETUP · Настройки интерфейса, языка и мастер настройки внешних программ
 
-**Приоритет:** P0/P1. **Состояние:** Planned / NotImplemented в UIv2 (состояние сверить с актуальным master перед реализацией). **Владение:** WinUI3/Reactor + локальные UI preferences; ToolProviders API остаётся единственным инструментальным контрактом. **Не изменять Core/ToolProviders policy без отдельного согласованного изменения.**
+**Приоритет:** P0/P1. **Состояние на актуальном master 18.11.2026:** **Partial, source merged (PR #48)**: Settings route, UI-only preferences, Recent-6 и passive wizard уже находятся в master. Native QA и complete localization **NotRun/Partial**; проверять через [post-merge register](OPEN_ITERATION_REGISTER_2026-11-18.md). **Исторический baseline ниже:** Planned / NotImplemented в UIv2 (состояние сверить с актуальным master перед реализацией). **Владение:** WinUI3/Reactor + локальные UI preferences; ToolProviders API остаётся единственным инструментальным контрактом. **Не изменять Core/ToolProviders policy без отдельного согласованного изменения.**
 
 ## Проверенный inventory (что есть и чего нет)
 

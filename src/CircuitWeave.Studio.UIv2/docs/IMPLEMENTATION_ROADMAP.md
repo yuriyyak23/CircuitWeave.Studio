@@ -1,5 +1,7 @@
 # Incremental UIv2 roadmap (not a completion checklist)
 
+> **Историческая последовательность UI-00…UI-04, не текущий completion status.** После merge PR #39–#48 (18.11.2026) фактическую реализацию в исходниках и оставшиеся gates см. в [post-merge PHASE_PROGRESS](strategy/PHASE_PROGRESS.md), [20 независимых задачах](strategy/migration/OPEN_ITERATION_REGISTER_2026-11-18.md) и [общем исполнительном промпте](strategy/migration/prompts/PROMPT_CONTINUE_INDEPENDENT_ITERATIONS.md). Старые `[ ]` ниже — целевые критерии, многие частично реализованы в коде, но native QA NotRun.
+
 ## Phase UI-00 — project scaffold (this PR)
 
 - [x] Standalone WinExe, solution, directory boundaries and documentation.
