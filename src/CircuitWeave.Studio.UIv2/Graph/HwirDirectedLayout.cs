@@ -15,6 +15,7 @@ internal static class HwirDirectedLayout
     private const double ColumnPitch = 254;
     private const double RowPitch = 92;
     private const int MaxColumn = 7;
+    private const double MinimumManualZoom = 0.02;
 
     internal readonly record struct Point(double X, double Y);
     internal readonly record struct Viewport(double Zoom, double PanX, double PanY);
@@ -159,22 +160,24 @@ internal static class HwirDirectedLayout
         double availableWidth, double availableHeight)
     {
         if (slice.Nodes.Count == 0) return new(1, 0, 0);
-        availableWidth = double.IsFinite(availableWidth) ? Math.Max(280, availableWidth) : 980;
-        availableHeight = double.IsFinite(availableHeight) ? Math.Max(230, availableHeight) : 520;
+        availableWidth = double.IsFinite(availableWidth) && availableWidth > 0 ? availableWidth : 980;
+        availableHeight = double.IsFinite(availableHeight) && availableHeight > 0 ? availableHeight : 520;
         double minX = slice.Nodes.Min(n => n.X), minY = slice.Nodes.Min(n => n.Y);
         double maxX = slice.Nodes.Max(n => n.X + NodeWidth);
         double maxY = slice.Nodes.Max(n => n.Y + NodeHeight);
         double width = maxX - minX, height = maxY - minY;
-        double scale = Math.Clamp(Math.Min(1.25, Math.Min(
-            (availableWidth - 76) / Math.Max(1, width),
-            (availableHeight - 76) / Math.Max(1, height))), 0.25, 2.25);
+        double horizontalMargin = Math.Min(38, availableWidth * 0.15);
+        double verticalMargin = Math.Min(38, availableHeight * 0.15);
+        double scale = Math.Min(1.25, Math.Min(
+            (availableWidth - 2 * horizontalMargin) / Math.Max(1, width),
+            (availableHeight - 2 * verticalMargin) / Math.Max(1, height)));
         return new(scale, (availableWidth - width * scale) / 2 - minX * scale,
             (availableHeight - height * scale) / 2 - minY * scale);
     }
 
     internal static Viewport ZoomAt(Viewport current, double x, double y, double factor)
     {
-        double next = Math.Clamp(current.Zoom * factor, 0.25, 2.25);
+        double next = Math.Clamp(current.Zoom * factor, Math.Min(MinimumManualZoom, current.Zoom), 2.25);
         double ratio = next / current.Zoom;
         return new(next, x + (current.PanX - x) * ratio,
             y + (current.PanY - y) * ratio);

@@ -86,7 +86,8 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             UseState<S03FindRequest?>(null);
         (S03FindResult? findResult, Action<S03FindResult?>? setFindResult) =
             UseState<S03FindResult?>(null);
-        ElementRef<Canvas> surfaceRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.Canvas>();
+        ElementRef<Grid> viewportRef = this.UseElementRef<Grid>();
+        ElementRef<Canvas> surfaceRef = this.UseElementRef<Canvas>();
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
 
         (HwirGraphCapture? capture, string? captureReason) = UseMemo(
@@ -437,10 +438,6 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                         " · structural observation only")
                     .WithKey("node:" + node.Id));
             }
-            shapes.Add(TextBlock("STRUCTURAL · UNQUALIFIED")
-                .FontSize(11).Canvas(12, Math.Max(10, viewportHeight - 26))
-                .WithKey("watermark"));
-
             StudioGraphNode? selectedNode = index?.Find(Props.SelectedId);
             StudioGraphEdge? selectedEdge = selectedEdgeId is null ? null :
                 slice.Edges.FirstOrDefault(e => e.Edge.Id == selectedEdgeId)?.Edge;
@@ -502,55 +499,75 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                     .FontSize(11).Opacity(0.7)
             ).Padding(10)).Width(278);
 
+            // The allocated viewport owns clipping and input. Only its graph child
+            // receives the transient pan translation.
+            Element viewport = Grid(
+                columns: [GridSize.Star()],
+                rows: [GridSize.Star()],
+                Canvas(shapes.ToArray()).Ref(surfaceRef).Grid(row: 0, column: 0))
+                .Ref(viewportRef)
+                .Background(Theme.LayerFill)
+                .OnSizeChanged((sender, args) =>
+                {
+                    double width = args.NewSize.Width;
+                    double height = args.NewSize.Height;
+                    if (!double.IsFinite(width) || !double.IsFinite(height) ||
+                        width < 0 || height < 0 || sender is not Grid host)
+                        return;
+                    var bounds = new Rect(0, 0, width, height);
+                    if (host.Clip is RectangleGeometry clip)
+                        clip.Rect = bounds;
+                    else
+                        host.Clip = new RectangleGeometry { Rect = bounds };
+
+                    if (width > 0 && Math.Abs(width - viewportWidth) >= 1)
+                        setViewportWidth(width);
+                    if (height > 0 && Math.Abs(height - viewportHeight) >= 1)
+                        setViewportHeight(height);
+                })
+                .OnPointerWheelChanged((_, e) =>
+                {
+                    if (viewportRef.Current is not { } nativeViewport) return;
+                    int delta = e.GetCurrentPoint(nativeViewport).Properties.MouseWheelDelta;
+                    if (delta == 0) return;
+                    Point pointer = e.GetCurrentPoint(nativeViewport).Position;
+                    HwirDirectedLayout.Viewport next = HwirDirectedLayout.ZoomAt(
+                        new(zoom, panX, panY), pointer.X, pointer.Y,
+                        delta > 0 ? 1.12 : 1 / 1.12);
+                    setAutoFit(false);
+                    setZoom(next.Zoom);
+                    setPanX(next.PanX);
+                    setPanY(next.PanY);
+                    e.Handled = true;
+                })
+                .OnPan(
+                    onChanged: g =>
+                    {
+                        if (surfaceRef.Current is { } surface)
+                            surface.Translation = new Vector3(
+                                (float)Math.Clamp(g.Translation.X, -20000, 20000),
+                                (float)Math.Clamp(g.Translation.Y, -20000, 20000), 0);
+                    },
+                    onEnded: g =>
+                    {
+                        setAutoFit(false);
+                        setPanX(Math.Clamp(panX + g.Translation.X, -20000, 20000));
+                        setPanY(Math.Clamp(panY + g.Translation.Y, -20000, 20000));
+                        if (surfaceRef.Current is { } surface)
+                            surface.Translation = Vector3.Zero;
+                    },
+                    minimumDistance: 8, withInertia: false);
+
             return Grid(
                 columns: [GridSize.Star(), GridSize.Auto],
                 rows: [GridSize.Star()],
-                Canvas(shapes.ToArray())
-                    .Background(Theme.LayerFill).Ref(surfaceRef)
-                    .OnSizeChanged((_, args) =>
-                    {
-                        double width = args.NewSize.Width;
-                        double height = args.NewSize.Height;
-                        if (double.IsFinite(width) && width >= 280 &&
-                            Math.Abs(width - viewportWidth) >= 1)
-                            setViewportWidth(width);
-                        if (double.IsFinite(height) && height >= 220 &&
-                            Math.Abs(height - viewportHeight) >= 1)
-                            setViewportHeight(height);
-                    })
-                    .OnPointerWheelChanged((_, e) =>
-                    {
-                        if (surfaceRef.Current is not { } surface) return;
-                        int delta = e.GetCurrentPoint(surface).Properties.MouseWheelDelta;
-                        if (delta == 0) return;
-                        Point pointer = e.GetCurrentPoint(surface).Position;
-                        HwirDirectedLayout.Viewport next = HwirDirectedLayout.ZoomAt(
-                            new(zoom, panX, panY), pointer.X, pointer.Y,
-                            delta > 0 ? 1.12 : 1 / 1.12);
-                        setAutoFit(false);
-                        setZoom(next.Zoom);
-                        setPanX(next.PanX);
-                        setPanY(next.PanY);
-                        e.Handled = true;
-                    })
-                    .OnPan(
-                        onChanged: g =>
-                        {
-                            if (surfaceRef.Current is { } surface)
-                                surface.Translation = new Vector3(
-                                    (float)Math.Clamp(g.Translation.X, -20000, 20000),
-                                    (float)Math.Clamp(g.Translation.Y, -20000, 20000), 0);
-                        },
-                        onEnded: g =>
-                        {
-                            setAutoFit(false);
-                            setPanX(Math.Clamp(panX + g.Translation.X, -20000, 20000));
-                            setPanY(Math.Clamp(panY + g.Translation.Y, -20000, 20000));
-                            if (surfaceRef.Current is { } surface)
-                                surface.Translation = Vector3.Zero;
-                        },
-                        minimumDistance: 8, withInertia: false)
-                    .Grid(row: 0, column: 0),
+                Grid(
+                    columns: [GridSize.Star()],
+                    rows: [GridSize.Star(), GridSize.Auto],
+                    viewport.Grid(row: 0, column: 0),
+                    VStack(0, TextBlock("STRUCTURAL · UNQUALIFIED").FontSize(11))
+                        .Padding(6).Grid(row: 1, column: 0))
+                    .Background(Theme.LayerFill).Grid(row: 0, column: 0),
                 (inspectorOpen ? inspector : Empty()).Grid(row: 0, column: 1));
         }
 
