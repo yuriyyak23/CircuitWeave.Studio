@@ -96,3 +96,13 @@ SVG and CSV share the completeness and export bounds. Inferred levels, carry-in
 and file writes are excluded. Smoke covers same-tick event order, partial rows
 and an invalid source SHA. Native clipboard and Windows smoke are NotRun until
 observed on the intended runner.
+
+## SIM-03 / S06-T02 · Raw-tick A/B navigation
+
+The VCD workspace can jump to either snapped marker and zoom the shared axis
+between A and B. Marker and explicit selection zoom share interval validation.
+Actions require the current accepted session and revision. Coincident, absent
+and out-of-range endpoints cannot zoom. The ordinary zoom uses full-width
+integer arithmetic for the unsigned VCD tick range. Two active smoke assertions
+cover bounds and full-range zoom. Windows build and native focus remain NotRun
+until execution is observed.

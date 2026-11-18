@@ -21,6 +21,11 @@ public readonly record struct WaveformTickWindow(ulong Start, ulong End)
 
     public static WaveformTickWindow Fit(ulong last) => new(0, last);
 
+    public static WaveformTickWindow? Between(ulong? first, ulong? second, ulong last) =>
+        first is { } a && second is { } b && a != b && a <= last && b <= last
+            ? new WaveformTickWindow(Math.Min(a, b), Math.Max(a, b))
+            : null;
+
     public WaveformTickWindow Zoom(ulong anchor, ulong last, bool inward)
     {
         if (End < Start || End > last) throw new ArgumentOutOfRangeException(nameof(last));
@@ -30,8 +35,8 @@ public readonly record struct WaveformTickWindow(ulong Start, ulong End)
             oldSpan > last / 2 ? last : oldSpan * 2;
         if (size == oldSpan) return this;
         anchor = Math.Clamp(anchor, Start, End);
-        // Use decimal so ulong.MaxValue and one-tick windows never wrap or lose tick precision.
-        ulong relative = (ulong)((decimal)(anchor - Start) * size / oldSpan);
+        // The product of two ulong values fits in UInt128, including full-range tick windows.
+        ulong relative = (ulong)((UInt128)(anchor - Start) * size / oldSpan);
         ulong begin = anchor - Math.Min(relative, anchor);
         begin = Math.Min(begin, last - size);
         return new(begin, begin + size);

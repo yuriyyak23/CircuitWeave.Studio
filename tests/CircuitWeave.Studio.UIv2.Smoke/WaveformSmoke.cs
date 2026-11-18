@@ -83,6 +83,15 @@ internal static class WaveformSmoke
         var huge = WaveformPreviewIndex.Create(new StudioVcdTimeline("test-only/v1", catalog,
             [new(max - 1, a.HierarchicalName, "!", "1"),
              new(max, a.HierarchicalName, "!", "0")], max));
+        check(WaveformTickWindow.Between(max, max - 2, max) == new WaveformTickWindow(max - 2, max) &&
+              WaveformTickWindow.Between(max, max, max) is null &&
+              WaveformTickWindow.Between(max - 2, max, max - 1) is null &&
+              WaveformTickWindow.Between(null, max, max) is null,
+            "marker and selection zoom accept reversed exact endpoints and refuse absent or invalid intervals");
+        ulong upperAnchor = max - max / 4;
+        WaveformTickWindow wideZoom = WaveformTickWindow.Fit(max).Zoom(upperAnchor, max, true);
+        check(wideZoom.Span == max / 2 && wideZoom.Start <= upperAnchor && upperAnchor <= wideZoom.End,
+            "full unsigned timestamp zoom preserves the anchor without product overflow");
         var tiny = new WaveformTickWindow(max - 2, max);
         check(WaveformPreviewIndex.X(max - 1, tiny) == 290 &&
               tiny.Zoom(max - 1, max, true).End <= max,
