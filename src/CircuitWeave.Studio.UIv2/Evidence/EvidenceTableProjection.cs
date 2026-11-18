@@ -31,6 +31,26 @@ public sealed record EvidenceInspectorSelection(StudioWorkspaceSession Session, 
             string.Equals(row.Key, Key, StringComparison.Ordinal)).Take(2).ToArray();
         return matches.Length == 1 ? matches[0] : null;
     }
+
+    public string? PrepareDiagnosticCopy(EvidenceMatrixSnapshot snapshot,
+        StudioWorkspaceSession? currentSession, long currentRevision, bool stale)
+    {
+        if (Resolve(snapshot, currentSession, currentRevision, stale) is not { } row)
+            return null;
+
+        string revision = snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return $"Evidence diagnostic summary\nProject: {SingleLine(snapshot.ProjectId, 96)}\n" +
+            $"Revision: {revision}\nStatus: {row.Status}\n" +
+            $"Artifacts: {SingleLine(row.ArtifactIds, 128)}\nReason: {SingleLine(row.FailReason, 420)}";
+    }
+
+    private static string SingleLine(string value, int limit)
+    {
+        string text = new(value.Take(limit).Select(c =>
+            char.IsControl(c) || char.IsWhiteSpace(c) ||
+            char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format ? ' ' : c).ToArray());
+        return value.Length <= limit ? text : text + "…";
+    }
 }
 
 public static class EvidenceTableProjection

@@ -86,3 +86,12 @@ rejects duplicate row keys. Report reads still independently require an exact, c
 manifest report identity and bounded bytes. Witness and first-mismatch navigation remain
 Unmapped pending a typed independent scope. Two active smoke assertions cover diagnostic
 visibility and selection invalidation. CI and native keyboard/UIA are NotRun until executed.
+
+## VERIFY-02 · Explicit diagnostic clipboard action
+
+T02 adds Copy diagnostic in the current Evidence Inspector. The action rechecks the
+accepted session, revision and unique row before writing a bounded plain-text summary
+of the project, revision, status, artifact IDs and diagnostic reason. Report contents,
+paths and assumptions are outside the copy projection. Two headless assertions exercise
+bounded formatting and stale/replacement/duplicate rejection. Native clipboard acceptance
+and Windows build/smoke remain NotRun pending executed CI steps.

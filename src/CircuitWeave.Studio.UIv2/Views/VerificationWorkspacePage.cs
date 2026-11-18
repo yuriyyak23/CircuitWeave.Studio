@@ -6,6 +6,7 @@ using CircuitWeave.Studio.UIv2.Traceability;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
+using Windows.ApplicationModel.DataTransfer;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Views;
@@ -105,6 +106,27 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             setNotice(row.Identity is null
                 ? "Diagnostic details available. No unique SHA-pinned report for this row."
                 : "Selected by accepted project, revision, report ID and SHA-256.");
+        }
+
+        void CopyDiagnostic()
+        {
+            string? diagnostic = selected?.PrepareDiagnosticCopy(
+                matrix, Props.Session, Props.Revision, Props.Stale);
+            if (diagnostic is null)
+                return;
+
+            try
+            {
+                DataPackage data = new();
+                data.SetText(diagnostic);
+                Clipboard.SetContent(data);
+                setNotice("Diagnostic summary copied.");
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or
+                UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+            {
+                setNotice("Clipboard unavailable.");
+            }
         }
 
         async Task InspectAsync(int offset)
@@ -223,6 +245,8 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                 TextBlock("First mismatch: " + row.MismatchLink).FontSize(12),
                 TextBlock("Reason: " + UiSafetyPolicy.Preview(row.FailReason, 420))
                     .FontSize(12),
+                Button("Copy diagnostic", CopyDiagnostic)
+                    .AutomationName("Copy current evidence status, revision and diagnostic reason"),
                 TextBlock("No EDA launch or manual qualification.")
                     .FontSize(11).Opacity(0.7)).Padding(8);
 

@@ -88,6 +88,25 @@ internal static class EvidenceS07Smoke
                       blockedSession, 7, false) is null,
                 "S07 diagnostic selection rejects replacement sessions, stale revisions and duplicate keys");
 
+            var copyMatrix = blockedMatrix with
+            {
+                Rows = [blockedRow with { FailReason = "Diagnostic\r\nStatus: PASS " + new string('x', 512),
+                    Assumptions = "not part of clipboard summary" }]
+            };
+            string? copy = diagnostic.PrepareDiagnosticCopy(copyMatrix, blockedSession, 7, false);
+            check(copy is not null && copy.Split('\n').Length == 6 &&
+                  copy.Contains("\nRevision: 7\nStatus: Blocked\n", StringComparison.Ordinal) &&
+                  copy.Contains("Diagnostic  Status: PASS", StringComparison.Ordinal) &&
+                  copy.EndsWith("…", StringComparison.Ordinal) &&
+                  !copy.Contains("not part of clipboard summary", StringComparison.Ordinal),
+                "S07 copy preserves scoped status and bounds producer text to one field");
+            check(diagnostic.PrepareDiagnosticCopy(copyMatrix, session, 7, false) is null &&
+                  diagnostic.PrepareDiagnosticCopy(copyMatrix, blockedSession, 8, false) is null &&
+                  diagnostic.PrepareDiagnosticCopy(copyMatrix, blockedSession, 7, true) is null &&
+                  diagnostic.PrepareDiagnosticCopy(copyMatrix with { Rows = [blockedRow, blockedRow] },
+                      blockedSession, 7, false) is null,
+                "S07 copy rejects replaced, stale and ambiguous selections");
+
             var projected = EvidenceMatrixProjector.Build(session, 7, false);
             var selected = projected.Rows.Single().Identity!;
             var displayed = EvidenceReportReader.ReadAsync(session, selected, 7, false)
