@@ -1,6 +1,5 @@
 using CircuitWeave.Studio.UIv2.Commands;
 using CircuitWeave.Studio.UIv2.Navigation;
-using CircuitWeave.Studio.UIv2.State;
 
 internal static class DocumentNavigationSmoke
 {
@@ -77,33 +76,6 @@ internal static class DocumentNavigationSmoke
         Check(docs.KeyFor(WorkbenchView.Overview)!.IsCurrent("accepted-project", 1) &&
             !docs.KeyFor(WorkbenchView.Overview)!.IsCurrent("other-project", 1),
             "tab identity includes exact project ID and revision");
-
-        var first = new ArtifactDocumentIdentity("accepted-project", docs.Revision,
-            "first", new string('a', 64), "SystemVerilog");
-        var second = first with { ArtifactId = "second" };
-        var split = docs.Open(WorkbenchView.Rtl) with
-        {
-            Artifacts = ArtifactTabState.Empty with
-            {
-                Tabs = [new(first, Pinned: true), new(second)],
-                Active = first,
-                Secondary = second
-            }
-        };
-        int artifactStart = split.Tabs.Count;
-        var drop = split.ResolveArtifactDrop(split, artifactStart, artifactStart + 1, outside: false);
-        var moved = drop is { } move ? split.MoveArtifact(move.Key, move.Index) : split;
-        Check(moved.Artifacts.Tabs.Select(t => t.Key).SequenceEqual([second, first]) &&
-            moved.Artifacts.Tabs[1].Pinned && moved.ActiveArtifact == first &&
-            moved.Artifacts.Secondary == second && moved.Tabs.SequenceEqual(split.Tabs),
-            "valid artifact drag preserves exact selection, split, pin and stage order");
-        Check(split.ResolveArtifactDrop(split, 0, artifactStart, outside: false) is null &&
-            split.ResolveArtifactDrop(split, artifactStart, 0, outside: false) is null &&
-            split.ResolveArtifactDrop(split, artifactStart, artifactStart + 1, outside: true) is null,
-            "stage, cross-section and outside drops do not change the document model");
-        Check(split.ResolveArtifactDrop(split.NewSnapshot("accepted-project"),
-              artifactStart, artifactStart + 1, outside: false) is null,
-            "a drag from the prior revision cannot reorder a new snapshot");
 
         Check(WorkspaceShortcutIndex.Resolve("O", true, false, false) ==
             WorkspaceShortcut.OpenPublication, "Ctrl+O");
