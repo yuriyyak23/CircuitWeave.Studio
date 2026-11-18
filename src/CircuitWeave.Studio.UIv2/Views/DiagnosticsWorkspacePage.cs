@@ -4,6 +4,7 @@ using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Safety;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hooks;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Views;
@@ -16,8 +17,12 @@ internal sealed class DiagnosticsWorkspacePage : Component<SessionPageProps>
         (int section, Action<int>? setSection) = UseState(0);
         (AnalyticsCountSelection? selection, Action<AnalyticsCountSelection?>? setSelection) =
             UseState<AnalyticsCountSelection?>(null);
-        EngineeringAnalyticsSnapshot analytics = EngineeringAnalyticsProjection.Build(
-            Props.Session, Props.Revision, Props.Stale);
+        var session = Props.Session;
+        long revision = Props.Revision;
+        bool stale = Props.Stale;
+        EngineeringAnalyticsSnapshot analytics = UseMemo(
+            () => EngineeringAnalyticsProjection.Build(session, revision, stale),
+            new object?[] { session, revision, stale });
         AnalyticsCount? selected = selection?.IsCurrent(Props.Session, Props.Revision, Props.Stale) == true &&
             analytics.IsCurrent(Props.Session, Props.Revision, Props.Stale)
             ? analytics.Rows.FirstOrDefault(x => x.Key == selection!.Key) : null;
@@ -42,8 +47,12 @@ internal sealed class DiagnosticsWorkspacePage : Component<SessionPageProps>
                             .Width(110),
                         TextBlock(UiSafetyPolicy.Preview(metric.Availability + " · " +
                             metric.Unit, 125)).FontSize(11)),
-                        () => setSelection?.Invoke(new AnalyticsCountSelection(
-                            Props.Session!, Props.Revision, metric.Key)))
+                        () =>
+                        {
+                            if (analytics.IsCurrent(Props.Session, Props.Revision, Props.Stale))
+                                setSelection?.Invoke(new AnalyticsCountSelection(
+                                    session!, revision, metric.Key));
+                        })
                         .AutomationName("Inspect analytics provenance for " + metric.Label)
                         .WithKey(metric.Key)),
                 selected is null

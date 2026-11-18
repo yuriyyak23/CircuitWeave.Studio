@@ -52,3 +52,13 @@
 - **Partial:** S08 `PhysicalObservationProjection.Compare` refuses cross-session or cross-revision deltas in addition to existing target/corner/unit/constraint/library/netlist checks. No PPA chart, metric from raw format candidates or physical signoff.
 - **Blocked (producer/UXV2-COMPARE owner):** two independently admitted session gates and dual-side compare workspace; versioned physical target/corner/constraints/library/units report contract, true diagnostics severity, temporal coverage mapping, source/graph cross-links. PPA stays NoData.
 - **Smoke:** 2 targeted negative scenarios added to the existing UIv2 Smoke; execution **NotRun** at authoring, pending actual GitHub Actions jobs. Native WinUI keyboard/UIA/Narrator, High Contrast, DPI and process instrumentation are deferred acceptance gates, not claims of passing QA.
+
+## ANALYTICS-01 · Published HWIR node kinds
+
+The current Engineering Analytics table shows counts by published HWIR node
+kind. The breakdown uses the existing graph budget and a bounded set of kind
+buckets. Each row inherits its accepted graph artifact ID, SHA and size and
+is labeled UI-derived / Unqualified. Wrong SHA, missing or ambiguous graph
+admission, and stale sessions suppress the breakdown. Two active smoke
+assertions cover exact origin, wrong SHA, and stale data. Windows build,
+smoke and native acceptance require execution evidence.
