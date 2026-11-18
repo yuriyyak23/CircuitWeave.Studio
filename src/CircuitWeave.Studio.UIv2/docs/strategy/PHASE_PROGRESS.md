@@ -57,16 +57,3 @@ async choice gate; добавлены Back/Forward, Alt+Left/Right, stage key
 `(projectId, revision, view)`, guards текущего accepted snapshot и
 тестовые отрицательные сценарии. Это **изменения исходников**, а не
 подтверждённая Windows QA. Подробности: [phase ledger](../implementation/UXV2_DOCS_PHASE_II.md).
-
-
-## Draft PR increment · exact mapping and absent pass journal (18.11.2026)
-
-New UIv2 source against inspected master, NOT merged acceptance: S03 Inspector uses admitted graph and SourceMap document identity, returns Unmapped on missing/duplicate/wrong SHA/size and keeps cross-stage jump disabled. S04 explicitly reports NotAvailable without ordered producer journal/receipts; no synthetic history.
-
-Two TEST-ONLY smoke assertions added. GitHub Actions PASS/FAIL/Infrastructure/Unknown only by observed logs; native keyboard, UIA/Narrator, High Contrast, DPI and 10k viewport measurement remain NotRun.
-
-### GitHub Actions observation for Draft PR #41
-
-- Commit `e129baf86ade6b2b833159e43685ad9cc11eb13c`: [UIv2 Windows build and smoke](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44202116935) and [External tools no-EDA validation](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44202116974) returned workflow conclusion `failure`.
-- Both jobs report **zero step summaries** (`steps=[]`); downloading either job log returns HTTP 404 `BlobNotFound`. Thus build, smoke and process validation are **NotRun / Infrastructure Unknown**, not compiler FAIL or PASS. Native UIA/Narrator/HC/DPI remains **NotRun**.
-- Follow-up: inspect Windows runner allocation and job logs when available; rerun actual steps before treating source as build-tested. No assumed root cause.
