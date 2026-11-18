@@ -69,3 +69,35 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+
+## Инкремент S05-V — exact selection/stale read-only gate (Draft PR, 18.11.2026)
+
+**Срез:** `master` `9eb44128f424d20407b4cd28d3354aa823e598ab`. Конкретный S05-RTL-T01/T02/T04/T06 subset,
+не закрытие всей фазы. UIv2 `RtlArtifactSelection.Resolve` используется в
+`RtlWorkspacePage`: только первый stage-entry может выбрать первый артефакт;
+уже существующий выбранный artifactId+SHA+revision никогда не заменяется
+другим при отсутствии exact match. При `Stale` текстовый Code viewer
+отключается, даже если остался прежний immutable capture; invalid SHA/size
+остаются `Blocked` по `RtlWorkspaceProjection.From`. Для будущего F12
+`allowInitialSelection=false`: отсутствие exact target всегда означает
+`Unmapped`, без перехода по имени. Отображаемый Problems остаётся
+project-level unpositioned string list, не RTL-spans.
+
+Старый `SystemVerilogCodeView` (regex/name-only, unqualified) и
+`CodeWorkbench` (disabled diagnostic jump) используются только как references.
+Старые Yosys/Verible/Slang panels не импортированы: есть read-only
+`RtlNetlistProjection` и пассивные per-tool Blocked reasons из
+`ToolRouteCatalog`; `ExternalViewerPolicy` запрещает launch.
+Реальный per-artifact shared TabView/split — `UXV2-DOCS` отдельно.
+
+**Checks:** два новых assertions в существующем `RtlS05Smoke`: bad RTL
+SHA → no display; missing exact mapping/wrong SHA/stale → no jump.
+Исходники тестов не означают PASS. Windows/.NET 11 build, headless smoke
+и native UIA/Narrator/High Contrast/DPI — `NotRun` до проверенных logs.
+Ни один source-only candidate/EDA exit 0 не доказывает RTL equivalence.
+Подробный [phase ledger](../../S05_RTL_SELECTION_GUARD.md).
+
+**Открытые gates:** producer-owned digest-bound RTL↔source span,
+позиционные compiler diagnostics, shared artifact tabs/split,
+UXV2-TOOLS approved one-use fixed command host, native Windows QA.
