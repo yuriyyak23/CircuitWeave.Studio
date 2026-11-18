@@ -384,12 +384,30 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             setExactPage(null);
         }
 
-        bool CanChangePins() => current && !Props.Stale &&
+        bool IsCurrentCapture() => current && !Props.Stale &&
             ReferenceEquals(Props.Session, session) && Props.Revision == revision;
+
+        WaveformTickWindow? markerWindow = WaveformTickWindow.Between(markerA, markerB, last);
+        WaveformTickWindow? selectedWindow = WaveformTickWindow.Between(rangeStart, rangeEnd, last);
+
+        void GoToMarker(ulong? marker)
+        {
+            if (IsCurrentCapture() && marker is { } tick && tick <= last)
+                Seek(tick);
+        }
+
+        void ZoomToWindow(WaveformTickWindow? target)
+        {
+            if (IsCurrentCapture() && target is { } bounded)
+            {
+                setWindow(bounded);
+                setExactPage(null);
+            }
+        }
 
         void RevealPinned(StudioSignalDescription signal)
         {
-            if (!CanChangePins()) return;
+            if (!IsCurrentCapture()) return;
             int index = Array.IndexOf(pinNames, signal.HierarchicalName);
             if (index < 0) return;
             setSelected(signal.HierarchicalName);
@@ -399,7 +417,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
 
         void MovePin(string name, bool upward)
         {
-            if (!CanChangePins()) return;
+            if (!IsCurrentCapture()) return;
             string[] reordered = pinNames.ToArray();
             int i = Array.IndexOf(reordered, name);
             int j = upward ? i - 1 : i + 1;
@@ -411,7 +429,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
 
         void Pin(StudioSignalDescription signal)
         {
-            if (!CanChangePins()) return;
+            if (!IsCurrentCapture()) return;
             WaveformPinUpdate? update = WaveformIndexedViewport.TogglePin(pinNames, signal.HierarchicalName);
             if (update is null)
             {
@@ -780,6 +798,15 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                     .AutomationName("Set A to actual observed edge"),
                                                 Button("Snap B", () => SetSnappedMarker(false))
                                                     .AutomationName("Set B to actual observed edge"),
+                                                Button("Go to A", () => GoToMarker(markerA))
+                                                    .IsEnabled(markerA is { } aTick && aTick <= last)
+                                                    .AutomationName("Go to marker A raw tick"),
+                                                Button("Go to B", () => GoToMarker(markerB))
+                                                    .IsEnabled(markerB is { } bTick && bTick <= last)
+                                                    .AutomationName("Go to marker B raw tick"),
+                                                Button("Zoom A/B", () => ZoomToWindow(markerWindow))
+                                                    .IsEnabled(markerWindow is not null)
+                                                    .AutomationName("Zoom shared waveform axis between markers A and B"),
                                                 Button("Clear A/B", () => { setMarkerA(null); setMarkerB(null); }),
                                                 TextBlock("Δ " + (markerA is not null && markerB is not null
                                                     ? WaveformIndexedViewport.FormatTick(
@@ -825,14 +852,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                         }).AutomationName("Bookmark raw tick in current snapshot"),
                                         Button("Range start", () => setRangeStart(at)),
                                         Button("Range end", () => setRangeEnd(at)),
-                                        Button("Zoom range", () =>
-                                        {
-                                            if (rangeStart is { } from && rangeEnd is { } to &&
-                                                from != to && from <= last && to <= last)
-                                                setWindow(new WaveformTickWindow(
-                                                    Math.Min(from, to), Math.Max(from, to)));
-                                        }).IsEnabled(rangeStart is not null && rangeEnd is not null &&
-                                            rangeStart != rangeEnd)
+                                        Button("Zoom range", () => ZoomToWindow(selectedWindow))
+                                            .IsEnabled(selectedWindow is not null)
                                             .AutomationName("Zoom shared waveform time axis to selected raw-tick range")),
                                     HStack(5,
                                         ForEach(bookmarks.Take(8), tick =>
