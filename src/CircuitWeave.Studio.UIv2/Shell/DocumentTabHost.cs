@@ -17,7 +17,7 @@ internal sealed record DocumentTabProps(
     Action<ArtifactDocumentIdentity, int> MoveArtifact,
     Action ToggleSplit, Action<ArtifactDocumentIdentity> ShowSecondary);
 
-/// <summary>One native TabView for existing stages and separately SHA-bound artifacts.</summary>
+/// <summary>Native document strip with a model-driven content region.</summary>
 internal sealed class DocumentTabHost : Component<DocumentTabProps>
 {
     private (DocumentWorkspace Workspace, int SourceIndex)? _drag;
@@ -29,51 +29,46 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
         ArtifactTabState artifacts = docs.Artifacts;
         (long generation, Action<long> setGeneration) = UseState(0L);
         var (tabRef, focusTabs) = this.UseElementFocus();
-        bool CanUseNativeIndex() => _drag is null && generation == _tabStripGeneration;
+        bool CanUseNativeIndex() => _drag is null && generation == _tabStripGeneration &&
+            ReferenceEquals(docs, Props.Workspace);
         // Restore a keyboard target after a selected tab is changed or restored.
         // Native UIA/keyboard behavior remains a separate Windows acceptance gate.
         UseEffect(() => focusTabs(),
             docs.Revision, docs.Active.ToString(), docs.ActiveArtifact?.ToString() ?? "", generation);
 
         TabViewItemData[] stages = docs.Tabs.Select(view =>
-            Tab(StageCatalog.Label(view),
-                docs.ActiveArtifact is null && view == docs.Active
-                    ? Props.ActiveContent
-                    : TextBlock("Inactive stage").Padding(12)) with
+            Tab(StageCatalog.Label(view), Empty()) with
             {
                 IsClosable = view != WorkbenchView.Overview
             }).ToArray();
         TabViewItemData[] opened = artifacts.Tabs.Select(tab =>
             Tab(tab.Key.ArtifactId.Length <= 36 ? tab.Key.ArtifactId + " · " + tab.Key.ViewKind :
                     tab.Key.ArtifactId[..36] + "… · " + tab.Key.ViewKind,
-                docs.ActiveArtifact == tab.Key
-                    ? Props.ActiveContent : TextBlock("Inactive artifact").Padding(12)) with
+                Empty()) with
             {
                 IsClosable = !tab.Pinned
             }).ToArray();
-        int selected = docs.ActiveArtifact is { } key
-            ? docs.Tabs.Count + artifacts.Tabs.ToList().FindIndex(t => t.Key == key)
-            : docs.Tabs.ToList().IndexOf(docs.Active);
+        int selected = docs.SelectedTabIndex;
 
         Element tabView = (TabView([.. stages, .. opened]) with
         {
-            SelectedIndex = Math.Max(0, selected),
+            SelectedIndex = selected,
             CanDragTabs = true,
             CanReorderTabs = true,
             AllowDropTabs = false,
             OnSelectedIndexChanged = i =>
             {
-                if (!CanUseNativeIndex()) return;
-                if (i >= 0 && i < docs.Tabs.Count) Props.Activate(docs.Tabs[i]);
-                else if (i >= docs.Tabs.Count && i < docs.Tabs.Count + artifacts.Tabs.Count)
-                    Props.ActivateArtifact(artifacts.Tabs[i - docs.Tabs.Count].Key);
+                if (!CanUseNativeIndex() || i == selected) return;
+                var target = docs.TabAt(i);
+                if (target.Stage is { } stage) Props.Activate(stage);
+                else if (target.Artifact is { } artifact) Props.ActivateArtifact(artifact);
             },
             OnTabCloseRequested = i =>
             {
                 if (!CanUseNativeIndex()) return;
-                if (i >= 0 && i < docs.Tabs.Count) Props.Close(docs.Tabs[i]);
-                else if (i >= docs.Tabs.Count && i < docs.Tabs.Count + artifacts.Tabs.Count)
-                    Props.CloseArtifact(artifacts.Tabs[i - docs.Tabs.Count].Key);
+                var target = docs.TabAt(i);
+                if (target.Stage is { } stage) Props.Close(stage);
+                else if (target.Artifact is { } artifact) Props.CloseArtifact(artifact);
             },
             OnTabDragStarting = i =>
             {
@@ -91,7 +86,7 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
                 setGeneration(++_tabStripGeneration);
                 if (move is { } target) Props.MoveArtifact(target.Key, target.Index);
             }
-        }).VAlign(VerticalAlignment.Stretch).AutomationName("Engineering document tabs")
+        }).VAlign(VerticalAlignment.Top).AutomationName("Engineering document tabs")
             .Ref(tabRef).WithKey("document-tab-strip:" + generation);
 
         Element actions = HStack(7,
@@ -113,18 +108,24 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
                 )).Height(40)
         ).Padding(4);
 
+        // WinUI selects the header immediately. Keep the document out of its
+        // ContentPresenter so a selection does not swap in an unmounted body.
+        Element primary = Props.ActiveContent.WithKey(docs.ActiveArtifact is { } active
+            ? "artifact:" + active
+            : "stage:" + docs.Active);
         Element contents = artifacts.Split && Props.SecondaryContent is not null
             ? Grid(columns: [GridSize.Star(), GridSize.Star()],
                 rows: [GridSize.Star()],
-                tabView.Grid(row: 0, column: 0),
+                primary.Grid(row: 0, column: 0),
                 Border(ScrollView(VStack(5,
                     TextBlock("SECONDARY · independent selection").Bold().FontSize(12),
                     Props.SecondaryContent
                 ))).Grid(row: 0, column: 1))
-            : tabView;
+            : primary;
         return Grid(columns: [GridSize.Star()],
-            rows: [GridSize.Auto, GridSize.Star()],
+            rows: [GridSize.Auto, GridSize.Auto, GridSize.Star()],
             actions.Grid(row: 0, column: 0),
-            contents.Grid(row: 1, column: 0));
+            tabView.Grid(row: 1, column: 0),
+            contents.Grid(row: 2, column: 0));
     }
 }

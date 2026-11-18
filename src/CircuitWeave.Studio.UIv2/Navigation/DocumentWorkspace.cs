@@ -35,6 +35,33 @@ public sealed record DocumentWorkspace(
     /// <summary>Most recently activated first; contains only open tabs.</summary>
     public IReadOnlyList<WorkbenchView> Recent { get; init; } = [WorkbenchView.Overview];
 
+    internal (WorkbenchView? Stage, ArtifactDocumentIdentity? Artifact) TabAt(int index)
+    {
+        if (index < 0) return default;
+        if (index < Tabs.Count) return (Tabs[index], null);
+
+        int artifactIndex = index - Tabs.Count;
+        return artifactIndex < Artifacts.Tabs.Count
+            ? (null, Artifacts.Tabs[artifactIndex].Key)
+            : default;
+    }
+
+    internal int SelectedTabIndex
+    {
+        get
+        {
+            if (ActiveArtifact is { } key)
+            {
+                for (int i = 0; i < Artifacts.Tabs.Count; i++)
+                    if (Artifacts.Tabs[i].Key == key) return Tabs.Count + i;
+            }
+
+            for (int i = 0; i < Tabs.Count; i++)
+                if (Tabs[i] == Active) return i;
+            return 0;
+        }
+    }
+
     public static DocumentWorkspace Initial { get; } =
         new([WorkbenchView.Overview], WorkbenchView.Overview, 0);
 

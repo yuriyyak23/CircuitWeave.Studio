@@ -1,5 +1,6 @@
 using CircuitWeave.Studio.UIv2.Commands;
 using CircuitWeave.Studio.UIv2.Navigation;
+using CircuitWeave.Studio.UIv2.State;
 
 internal static class DocumentNavigationSmoke
 {
@@ -26,6 +27,19 @@ internal static class DocumentNavigationSmoke
         docs = docs.Open(WorkbenchView.Sources).Open(WorkbenchView.Hwir).Open(WorkbenchView.Rtl);
         Check(docs.Tabs.Count == 4 && docs.Active == WorkbenchView.Rtl,
             "open three unique stage tabs");
+        var artifact = new ArtifactDocumentIdentity("fixture", docs.Revision, "report", new string('a', 64));
+        var mixed = docs with
+        {
+            Artifacts = ArtifactTabState.Empty with { Tabs = [new(artifact)], Active = artifact }
+        };
+        Check(mixed.TabAt(mixed.SelectedTabIndex).Artifact == artifact &&
+            mixed.TabAt(-1) is (null, null) && mixed.TabAt(mixed.Tabs.Count + 1) is (null, null),
+            "mixed strip resolves the exact artifact and ignores invalid indices");
+        var stage = mixed.TabAt(1).Stage;
+        var activated = stage is { } view ? mixed.Activate(view) : mixed;
+        Check(activated.ActiveArtifact is null && activated.SelectedTabIndex == 1 &&
+            activated.TabAt(activated.SelectedTabIndex).Stage == WorkbenchView.Sources,
+            "selecting a stage from an artifact restores the corresponding model-driven body");
         Check(docs.Mru.SequenceEqual([WorkbenchView.Rtl, WorkbenchView.Hwir,
             WorkbenchView.Sources, WorkbenchView.Overview]), "MRU initial order");
         Check(docs.Open(WorkbenchView.Hwir).Tabs.Count == 4, "reopening stage reuses tab");

@@ -87,3 +87,18 @@ On Windows, open two artifact tabs and a split, drag within the artifact group,
 then drag into the stage group and outside the strip. After each action, verify
 that selecting and closing still act on the visible tab and that the active and
 secondary documents retain their separate selected lines.
+
+### DOCS-02 · Document switcher content host (P0)
+
+The native TabView owns the tab headers and selection. Its auto-sized row is
+separate from the star-sized document body, so selecting a header cannot
+replace the active body with an inactive placeholder while the model updates.
+The accepted document model maps indices to stage or exact artifact identity.
+The active body is keyed by that identity, and split keeps a separate secondary
+body. Native drag/remount guards remain in place.
+
+The smoke entry point covers mixed strip index resolution and stage activation
+from an active artifact. Windows acceptance should reproduce the reported click
+path between two stages and an exact artifact, then repeat using Ctrl+Tab,
+close, drag and split. Verify the content below the strip, selected header and
+keyboard focus after each switch. Native Windows acceptance remains NotRun.
