@@ -57,7 +57,3 @@ async choice gate; добавлены Back/Forward, Alt+Left/Right, stage key
 `(projectId, revision, view)`, guards текущего accepted snapshot и
 тестовые отрицательные сценарии. Это **изменения исходников**, а не
 подтверждённая Windows QA. Подробности: [phase ledger](../implementation/UXV2_DOCS_PHASE_II.md).
-
-## UXV2-TOOLS · 18.11.2026 proposed Draft PR (P1)
-
-Source-only partial migration: `Program`/ `StudioRoot` load a machine-local external-tools profile through public ToolProviders `LoadForInspectionAsync`, `ToolCenterWorkspacePage` shows schema/report/pin states and an explicit cancellable executable SHA inspection. Existing Menu/route/picker and project loader remain unchanged in authority; `ToolProviders` is referenced, not cloned. Missing profile is `NotFound`; bad SHA is `Blocked`; stale request cannot be accepted. No EDA process, `HostAvailable`, one-use consent, host execution, profile writing or source simulation is implemented. The old `internal ToolCenterHostSession` requires a separate security-owned adapter. Three TEST-ONLY smoke checks have been added. **Current PR-head Actions: workflows Failure, jobs show zero steps, logs 404 BlobNotFound; build/smoke Infrastructure Unknown / NotRun** (runs [UIv2 #44202722511](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44202722511) and [external-tools #44202722555](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44202722555)); native UIA NotRun; see [implementation ledger](../implementation/UXV2_TOOLS_PASSIVE_PROFILE.md) and [migration plan](migration/PLAN_UXV2-TOOLS.md).
