@@ -80,3 +80,13 @@ inherit a reversed order from the preceding capture. Golden and RTL remain
 separate candidate observations. Missing cycle stays Unknown. The existing
 producer-owned typed probe, timebase, and independent mapping gates still apply.
 Windows build, smoke and native acceptance require execution evidence.
+
+## CPU-02 · Exact lookup within one retire document
+
+The event table accepts an exact decimal sequence after a document is selected.
+The lookup combines with the other table filters, resets paging and remains
+scoped to the accepted capture and selected document. An event without a cycle
+remains selectable. Two smoke assertions cover repeated sequences in separate
+documents and refusal outside the event-table scope. Clock and typed lane
+relations remain producer-owned. Native and Windows smoke acceptance is pending
+execution evidence.

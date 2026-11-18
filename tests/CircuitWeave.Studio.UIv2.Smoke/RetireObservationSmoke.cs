@@ -49,6 +49,18 @@ internal static class RetireObservationSmoke
             RetireObservationProjection.Query(sortable, descending with { TraceOrdinal = null }).Blocked is not null,
             "S06 reverse sequence pages stay local to one trace and preserve incomplete events");
 
+        var exact = RetireObservationProjection.Query(sortable,
+            new RetireQuery(TraceOrdinal: 0, ExactSequence: 1));
+        check(exact.Matches == 1 && exact.Rows.Single() is { TraceOrdinal: 0, Sequence: 1, Cycle: null },
+            "exact sequence skips different sequences and the same value in another document");
+
+        check(RetireObservationProjection.Query(sortable, new RetireQuery(ExactSequence: 1)).Blocked is not null &&
+              RetireObservationProjection.Query(sortable,
+                  new RetireQuery(TraceOrdinal: 0, Timeline: true, ExactSequence: 1)).Blocked is not null &&
+              RetireObservationProjection.Query(sortable,
+                  new RetireQuery(TraceOrdinal: 0, ExactSequence: -1)).Blocked is not null,
+            "exact sequence refuses aggregate, timeline and negative queries");
+
         using CancellationTokenSource stop = new();
         stop.Cancel();
         bool cancelled = false;
