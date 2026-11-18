@@ -71,6 +71,17 @@ internal static class S03GraphWindowSmoke
                 finalMembers.Nodes.Select(n => n.Node.Id), StringComparer.Ordinal).Any(),
             "pending or adjacent windows do not reuse prior member rows");
 
+        int windowCount = HwirGraphWindowNavigation.WindowCount(first);
+        Check(windowCount == 179 &&
+            HwirGraphWindowNavigation.ParseWindow(first, "179") == 178 &&
+            HwirGraphWindowNavigation.ParseWindow(first, "1") == 0,
+            "direct window navigation reaches the final partial window");
+        Check(HwirGraphWindowNavigation.ParseWindow(first, "180") is null &&
+            HwirGraphWindowNavigation.ParseWindow(first, "-1") is null &&
+            HwirGraphWindowNavigation.ParseWindow(first, "99999999999") is null &&
+            HwirGraphWindowNavigation.ParseWindow(null, "1") is null,
+            "direct navigation rejects out-of-scope and malformed window numbers");
+
         var far = Window(int.MaxValue);
         var again = Window(int.MaxValue);
         int lastStart = ((10_001 - 1) / HwirGraphProjection.MaxVisibleNodes) *

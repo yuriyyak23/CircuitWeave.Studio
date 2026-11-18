@@ -32,6 +32,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Review/ReviewBookmark.cs" Link="ReviewBookmark.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Graph/HwirDirectedLayout.cs" Link="HwirDirectedLayout.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Graph/HwirHierarchyMemberPage.cs" Link="HwirHierarchyMemberPage.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Graph/HwirGraphWindowNavigation.cs" Link="HwirGraphWindowNavigation.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceWorkspaceIndex.cs" Link="SourceWorkspaceIndex.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlDocumentIdentity.cs" Link="RtlDocumentIdentity.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlWorkspaceProjection.cs" Link="RtlWorkspaceProjection.cs" />

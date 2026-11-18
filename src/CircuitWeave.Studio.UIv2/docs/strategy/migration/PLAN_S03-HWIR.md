@@ -66,3 +66,13 @@ T02/T03 remain Partial pending native focus, UIA and performance measurements.
 Two active synthetic assertions cover complete member paging on a 10k-node
 fixture and prevent rows from leaking across graph windows. CI build, smoke
 and native acceptance remain NotRun until runner evidence is available.
+
+## HWIR-02 · Direct bounded graph-window navigation
+
+The current filtered graph reports its window count and accepts a one-based
+window number. A 10k-node scope can jump directly to its last window. An
+out-of-range or malformed number leaves the current projection in place. The
+jump field is bound to the displayed window, and stale or replaced captures
+cannot issue a jump. Buttons and Page Up/Down use the same bounded navigation.
+Two active smoke assertions cover first/last navigation and invalid input.
+Native keyboard, UIA, and large-graph performance acceptance remain open.
