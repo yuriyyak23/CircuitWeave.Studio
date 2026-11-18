@@ -68,3 +68,12 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+## Implementation ledger · S07 read-only trace slice (18.11.2026)
+
+Branch `feat/uiv2-s07-trace-strict-f12`, base `master` `9eb44128` — Draft, not merged. [Details](../../implementation/UXV2_TRACE_F12_STRICT_20261118.md).
+
+- **T01 Existing:** Evidence Matrix and digest-pinned bounded report reader remain unmodified.
+- **T02/T03 Partial:** existing inspector separates producer claim and independent admission; trace panel shows structural correspondence, never proof.
+- **T04/T05/T06 Blocked:** independently admitted formal scope/toolchain/assumptions/witness/first-mismatch link not published to UIv2; report stays Unqualified and witness jump Unmapped.
+- **T07 Partial/NotRun:** preserve `EvidenceS07Smoke` raw PASS assertion; add 2 strict F12 negative scenarios in same UIv2 Smoke. CI and native QA not asserted without logs.

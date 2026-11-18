@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.UIv2.DesignSystem;
+using CircuitWeave.Studio.UIv2.State;
 using CircuitWeave.Studio.UIv2.Commands;
 using Microsoft.UI.Input;
 using Windows.System;
@@ -12,7 +13,7 @@ namespace CircuitWeave.Studio.UIv2.Shell;
 internal sealed record WorkspaceLayoutProps(
     Element Menu, Element Toolbar, Element Explorer, Element Documents,
     Element Inspector, Element Output, Element Status,
-    bool ShowExplorer, bool ShowInspector, bool ShowOutput,
+    UiLayoutState Layout,
     Element Palette, bool PaletteVisible, Action<WorkspaceShortcut> Shortcut);
 
 /// <summary>Conventional desktop IDE layout; no extra nested ActivityBar/breadcrumb toolbar.</summary>
@@ -39,9 +40,9 @@ internal sealed class WorkspaceLayout : Component<WorkspaceLayoutProps>
 
         Element content = Grid(
             columns: [
-                GridSize.Px(Props.ShowExplorer ? UiTokens.ExplorerWidth : 0),
+                GridSize.Px(Props.Layout.ExplorerVisible ? Props.Layout.Normalize().ExplorerWidth : 0),
                 GridSize.Star(),
-                GridSize.Px(Props.ShowInspector ? UiTokens.InspectorWidth : 0)
+                GridSize.Px(Props.Layout.InspectorVisible ? Props.Layout.Normalize().InspectorWidth : 0)
             ],
             rows: [GridSize.Star()],
             Props.ShowExplorer ? Border(Props.Explorer).Background(Theme.CardBackground)
@@ -54,7 +55,7 @@ internal sealed class WorkspaceLayout : Component<WorkspaceLayoutProps>
         return Grid(
             columns: [GridSize.Star()],
             rows: [GridSize.Auto,GridSize.Auto,GridSize.Auto,GridSize.Star(),
-                GridSize.Px(Props.ShowOutput ? UiTokens.BottomHeight : 0),GridSize.Auto],
+                GridSize.Px(Props.Layout.OutputVisible ? Props.Layout.Normalize().OutputHeight : 0),GridSize.Auto],
             Props.Menu.Grid(row:0,column:0),
             Props.Toolbar.Grid(row:1,column:0),
             Props.PaletteVisible ? Props.Palette.Grid(row:2,column:0) : Empty(),

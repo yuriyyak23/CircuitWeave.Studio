@@ -69,3 +69,12 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+
+## Draft PR increment · S03 exact source-map association (18.11.2026)
+
+Source implemented, CI pending: `ExactSourceTargets.Resolve(session, revision, nodeId)` reuses `HwirGraphCapture` and shared `ArtifactDocumentIdentity`. Duplicate, absent, mismatched SHA/byte length or ambiguous association → Unmapped; inspection remains unqualified, no F12/RTL navigation.
+
+Wiring: existing `StudioRoot` → `WorkspaceLayout` → HWIR `ObjectInspectorPanel`; existing session/revision/stale/selection. No route/menu/command/picker/profile/DI changes. 10k bounded windows preserved; native virtualization/perf, tool-host Graphviz and producer source→RTL mapping remain open.
+
+One TEST-ONLY assertion (duplicate graph/wrong map SHA). GitHub Actions results must come from logs; native keyboard/UIA/Narrator/HC/DPI deferred.

@@ -67,3 +67,9 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+## Draft-инкремент physical comparison gate, 18.11.2026
+
+- **Partial, not merged:** `PhysicalObservationProjection.Compare` now refuses unrelated accepted sessions/revisions; already existing `Build` enforces exact EXT13 report and manifest/size/SHA, explicit OpenSTA time-unit config, ASIC Liberty / OpenROAD technology or FPGA device. No default session report admission from a candidate.
+- **Blocked:** versioned producer-side signoff tuple (target/PDK/corner/constraints/library/units/method/run) and independent evidence gate; power, timing-path/STA path IDs, placements, thermal/DRC/LVS and qualified signoff. Dedicated UXV2-COMPARE dual-session workflow is a separate owner/dependency; report delta is UI arithmetic, not equivalence.
+- **Checks (test-only, NotRun at authoring):** absent time unit + configuration produces no physical metric; mismatched accepted session scope produces no PPA delta. Windows/.NET 11 CI log, UIA/Narrator, DPI and zero-external-process confirmation must be recorded separately after actual jobs/gates.

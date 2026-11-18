@@ -1,3 +1,6 @@
+using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.State;
+
 namespace CircuitWeave.Studio.UIv2.Navigation;
 
 /// <summary>
@@ -20,6 +23,8 @@ public sealed record DocumentWorkspace(
     public const int MaxHistory = 32;
 
     public string? ProjectId { get; init; }
+    public ArtifactTabState Artifacts { get; init; } = ArtifactTabState.Empty;
+    public ArtifactDocumentIdentity? ActiveArtifact => Artifacts.Active;
     public IReadOnlyList<WorkbenchView> Mru => Recent;
     public IReadOnlyList<WorkbenchView> BackHistory { get; init; } = [];
     public IReadOnlyList<WorkbenchView> ForwardHistory { get; init; } = [];
@@ -43,9 +48,11 @@ public sealed record DocumentWorkspace(
 
     public DocumentWorkspace Activate(WorkbenchView view)
     {
-        if (!Tabs.Contains(view) || Active == view) return this;
+        if (!Tabs.Contains(view)) return this;
+        if (Active == view && ActiveArtifact is null) return this;
         return (this with
         {
+            Artifacts = Artifacts.Deactivate(),
             Active = view,
             BackHistory = Push(BackHistory, Active),
             ForwardHistory = []
@@ -117,6 +124,43 @@ public sealed record DocumentWorkspace(
             BackHistory = BackHistory.Where(rest.Contains).Take(MaxHistory).ToArray(),
             ForwardHistory = ForwardHistory.Where(rest.Contains).Take(MaxHistory).ToArray()
         }).Remember(active);
+    }
+
+    /// <summary>Only an exact inspection in the accepted session may open a separate tab.</summary>
+    public DocumentWorkspace OpenArtifact(StudioWorkspaceSession? session, ArtifactDocumentIdentity key) =>
+        this with { Artifacts = Artifacts.Open(session, Revision, key) };
+
+    public DocumentWorkspace ActivateArtifact(StudioWorkspaceSession? session, ArtifactDocumentIdentity key) =>
+        this with { Artifacts = Artifacts.Activate(session, Revision, key) };
+
+    public DocumentWorkspace CloseArtifact(ArtifactDocumentIdentity key) =>
+        this with { Artifacts = Artifacts.Close(key) };
+
+    public DocumentWorkspace PinArtifact(ArtifactDocumentIdentity key) =>
+        this with { Artifacts = Artifacts.Pin(key) };
+
+    public DocumentWorkspace MoveArtifact(ArtifactDocumentIdentity key, int index) =>
+        this with { Artifacts = Artifacts.Move(key, index) };
+
+    public DocumentWorkspace ToggleArtifactSplit() =>
+        this with { Artifacts = Artifacts.ToggleSplit() };
+
+    public DocumentWorkspace ShowSecondaryArtifact(ArtifactDocumentIdentity key) =>
+        this with { Artifacts = Artifacts.ShowSecondary(key) };
+
+    public DocumentWorkspace SelectArtifactLine(ArtifactDocumentIdentity key, int line, int count) =>
+        this with { Artifacts = Artifacts.SelectLine(key, line, count) };
+
+    public DocumentWorkspace CycleDocumentRecent(StudioWorkspaceSession? session, bool reverse = false)
+    {
+        ArtifactDocumentIdentity[] others = Artifacts.Mru
+            .Where(k => k != ActiveArtifact && Artifacts.Tabs.Any(t => t.Key == k) &&
+                        k.IsAdmitted(session, Revision)).ToArray();
+        if (others.Length > 0)
+            return ActivateArtifact(session, reverse ? others[^1] : others[0]);
+        if (ActiveArtifact is not null)
+            return Activate(Active);
+        return CycleRecent(reverse);
     }
 
     public DocumentWorkspace NewSnapshot(string? projectId = null) =>
