@@ -82,3 +82,13 @@
 **T01/T04 — Deferred:** old DEBUG-only `Ux18QaLab` and `Ux13ViewportProbe` remain design references, not ported runtime features. A future optional UIv2 developer lab may use bounded *TEST-ONLY* 0/100/10k fixture rows, never live EDA or asserted hardware/performance evidence. **T02/T03/T05/T06 — Deferred:** one shared Windows native release gate with 1366×768 / 1440×900, DPI 100/125/150/200, keyboard/TabView, UIA/Narrator, real High Contrast, negative project SHA/stale/cancel, and zero ambient EDA processes. Real screenshot baseline approval/p95 requires the actual Windows host.
 
 **Mini manual QA:** happy = explicitly open a real admitted publication and navigate Overview/stage without EDA; negative = cancel picker or wrong-SHA publication cannot change accepted snapshot. Both **NotRun** for this proposal. Release native QA is separate from PR creation.
+
+## QA-01 · Smoke project source dependencies
+
+The existing UIv2 smoke project compiles its checks through the SDK default
+source glob. Its curated links missed required pure UIv2 bindings, artifact
+layout and RTL projection source files. Link those dependencies explicitly
+and reference the existing Schematic project used by RTL netlist checks.
+The test entry point and runtime projects are untouched. This edit is based
+on source dependency review. Windows restore, build, smoke and native
+acceptance remain NotRun pending runner evidence.

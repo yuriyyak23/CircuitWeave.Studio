@@ -13,6 +13,7 @@
     <ProjectReference Include="../../src/CircuitWeave.Studio.EvidenceExplorer/CircuitWeave.Studio.EvidenceExplorer.csproj" />
     <ProjectReference Include="../../src/CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
     <ProjectReference Include="../../src/CircuitWeave.Studio.Presentation/CircuitWeave.Studio.Presentation.csproj" />
+    <ProjectReference Include="../../src/CircuitWeave.Studio.Schematic/CircuitWeave.Studio.Schematic.csproj" />
     <ProjectReference Include="../../src/CircuitWeave.Studio.BindingsExplorer/CircuitWeave.Studio.BindingsExplorer.csproj" />
   </ItemGroup>
   <ItemGroup>
@@ -32,9 +33,15 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceWorkspaceIndex.cs" Link="SourceWorkspaceIndex.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlDocumentIdentity.cs" Link="RtlDocumentIdentity.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlWorkspaceProjection.cs" Link="RtlWorkspaceProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlArtifactSelection.cs" Link="RtlArtifactSelection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlDiffProjection.cs" Link="RtlDiffProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlIndexedTextProjection.cs" Link="RtlIndexedTextProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlNetlistConnectivityIndex.cs" Link="RtlNetlistConnectivityIndex.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlNetlistProjection.cs" Link="RtlNetlistProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageId.cs" Link="StageId.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageCatalog.cs" Link="StageCatalog.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/DocumentWorkspace.cs" Link="DocumentWorkspace.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/ArtifactTabState.cs" Link="ArtifactTabState.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Commands/StudioCommandId.cs" Link="StudioCommandId.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Commands/CommandPaletteIndex.cs" Link="CommandPaletteIndex.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Commands/WorkspaceShortcutIndex.cs" Link="WorkspaceShortcutIndex.cs" />
@@ -44,6 +51,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/SelectionIdentity.cs" Link="SelectionIdentity.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ArtifactDocumentIdentity.cs" Link="ArtifactDocumentIdentity.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/UiLayoutState.cs" Link="UiLayoutState.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/UiLayoutStore.cs" Link="UiLayoutStore.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Settings/UiPreferenceStore.cs" Link="UiPreferenceStore.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Settings/PassiveSetupInspection.cs" Link="PassiveSetupInspection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Localization/UiStrings.cs" Link="UiStrings.cs" />
@@ -52,6 +60,9 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Optimization/OptimizationPreviewProjector.cs" Link="OptimizationPreviewProjector.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Optimization/OptimizationWorkbenchProjector.cs" Link="OptimizationWorkbenchProjector.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Bindings/BindingMatrixProjection.cs" Link="BindingMatrixProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Bindings/BindingArtifactSelection.cs" Link="BindingArtifactSelection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Bindings/BindingLockComparisonProjection.cs" Link="BindingLockComparisonProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Bindings/BindingTriageProjection.cs" Link="BindingTriageProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Evidence/EvidenceMatrixProjector.cs" Link="EvidenceMatrixProjector.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Evidence/EvidenceTableProjection.cs" Link="EvidenceTableProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Evidence/EvidenceReportReader.cs" Link="EvidenceReportReader.cs" />
