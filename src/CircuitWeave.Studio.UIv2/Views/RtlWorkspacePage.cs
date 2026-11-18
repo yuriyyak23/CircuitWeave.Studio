@@ -14,6 +14,7 @@ using Microsoft.UI.Xaml.Controls;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 using Windows.UI.Core;
+using Windows.UI.ViewManagement;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Views;
@@ -48,6 +49,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
     private CancellationTokenSource? _textIndexRequest;
     private CancellationTokenSource? _textSearchRequest;
 
+    private enum CodePalette { Plain, Light, Dark }
+
     public override Element Render()
     {
         (RtlUiState? stored, Action<RtlUiState>? setState) = UseState(new RtlUiState(null));
@@ -62,10 +65,38 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             UseState<RtlIndexedSearchCapture?>(null);
         (bool searchBusy, Action<bool>? setSearchBusy) = UseState(false);
         (string indexStatus, Action<string>? setIndexStatus) = UseState("NotRun");
+        (CodePalette palette, Action<CodePalette> setPalette) = UseState(CodePalette.Plain);
+        ElementRef<Microsoft.UI.Xaml.Controls.Grid> themeRoot = this.UseElementRef<Microsoft.UI.Xaml.Controls.Grid>();
         ElementRef<TextBox> lineRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         StudioWorkspaceSession? session = Props.Session;
         long revision = Props.Revision;
+
+        UseEffect(() =>
+        {
+            if (themeRoot.Current is not { } root) return () => { };
+            var accessibility = new AccessibilitySettings();
+            bool active = true;
+            void ReadPalette()
+            {
+                if (!active) return;
+                setPalette(accessibility.HighContrast ? CodePalette.Plain :
+                    root.ActualTheme == ElementTheme.Dark ? CodePalette.Dark : CodePalette.Light);
+            }
+            void OnThemeChanged(FrameworkElement _, object __) => ReadPalette();
+            void OnContrastChanged(AccessibilitySettings _, object __) =>
+                root.DispatcherQueue.TryEnqueue(ReadPalette);
+
+            root.ActualThemeChanged += OnThemeChanged;
+            accessibility.HighContrastChanged += OnContrastChanged;
+            ReadPalette();
+            return () =>
+            {
+                active = false;
+                root.ActualThemeChanged -= OnThemeChanged;
+                accessibility.HighContrastChanged -= OnContrastChanged;
+            };
+        }, Array.Empty<object>());
 
         IReadOnlyList<RtlArtifactDocument> documents = UseMemo(() =>
             RtlWorkspaceProjection.From(session, revision), session, revision);
@@ -427,6 +458,26 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 x.Number == state.SelectedLine ? ">" + x.Number.ToString().PadLeft(4) :
                     " " + x.Number.ToString().PadLeft(4)));
             string text = window?.VisibleText ?? code.CopyDisplayedPage(page);
+            if (palette != CodePalette.Plain)
+            {
+                RichTextParagraph[] numbers = lines.Select(line => Paragraph(Run(
+                    (line.Number == state.SelectedLine ? ">" : " ") + line.Number.ToString().PadLeft(6)))
+                    .Margin(0)).ToArray();
+                RichTextParagraph[] syntax = lines.Select(line => Paragraph(
+                    RtlSyntaxColoring.Runs(line).Select(run => Paint(run, palette)).ToArray())
+                    .Margin(0)).ToArray();
+
+                return ScrollView(Grid(
+                    columns: [GridSize.Px(68), GridSize.Auto()],
+                    rows: [GridSize.Auto],
+                    CodeText(numbers, false, "RTL line-number gutter").Grid(row: 0, column: 0),
+                    CodeText(syntax, true, "Read-only selectable RTL text").Grid(row: 0, column: 1)
+                )).ContentOrientation(ScrollingContentOrientation.Both)
+                    .HorizontalScrollMode(ScrollingScrollMode.Enabled)
+                    .VerticalScrollMode(ScrollingScrollMode.Enabled)
+                    .AutomationName("RTL syntax-color page with native text selection");
+            }
+
             // Both native controls have identical font/line layout and are scrolled
             // by ONE outer ScrollView; the main text remains selectable/caret-aware.
             return ScrollView(Grid(
@@ -951,7 +1002,32 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 ).Padding(4).Grid(row: 2, column: 0),
             TextBlock("Read-only immutable publication · displayed text is bounded · no synthesis, no verification proof.")
                 .FontSize(10).Opacity(0.65).Padding(4).Grid(row: 3, column: 0)
-        ).OnPreviewKeyDown(OnKey);
+        ).Ref(themeRoot).OnPreviewKeyDown(OnKey);
+    }
+
+    private static Element CodeText(RichTextParagraph[] paragraphs, bool selectable, string name) =>
+        RichTextBlock(paragraphs).FontFamily("Cascadia Mono").FontSize(13)
+            .LineHeight(18).LineStackingStrategy(LineStackingStrategy.BlockLineHeight)
+            .Set(block =>
+            {
+                block.TextWrapping = TextWrapping.NoWrap;
+                block.IsTextSelectionEnabled = selectable;
+            }).AutomationName(name);
+
+    private static RichTextInline Paint(RtlSyntaxRun run, CodePalette palette)
+    {
+        bool dark = palette == CodePalette.Dark;
+        string? color = run.Kind switch
+        {
+            RtlSyntaxKind.Keyword => dark ? "#8CC8FF" : "#004785",
+            RtlSyntaxKind.Number => dark ? "#C6DC9E" : "#365B15",
+            RtlSyntaxKind.String => dark ? "#FFC49F" : "#922E05",
+            RtlSyntaxKind.Comment => dark ? "#A1C99F" : "#3C6335",
+            RtlSyntaxKind.Directive => dark ? "#DDB5FF" : "#633086",
+            _ => null
+        };
+        var nativeRun = Run(run.Text);
+        return color is null ? nativeRun : nativeRun.Foreground(color);
     }
 
     private static string Bits(IReadOnlyList<SchematicBit> bits) =>

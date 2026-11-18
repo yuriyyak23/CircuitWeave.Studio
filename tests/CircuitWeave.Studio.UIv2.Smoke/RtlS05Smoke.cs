@@ -131,6 +131,25 @@ internal static class RtlS05Smoke
         Check(RtlTextProjection.Create(null).Lines.Count == 0, "NoText");
 
 
+        const string lexical = """
+              module demo; // always stays a comment
+              /* block starts here
+              logic still_comment */ assign x = 4'hF;
+              string s = "// preserved";
+              """;
+        var lexicalLines = RtlTextProjection.Create(lexical).Page(0);
+        var commentRuns = RtlSyntaxColoring.Runs(lexicalLines[2]);
+        Check(commentRuns[0] is { Kind: RtlSyntaxKind.Comment, Text: "logic still_comment */" } &&
+              commentRuns.Any(run => run is { Kind: RtlSyntaxKind.Keyword, Text: "assign" }) &&
+              commentRuns.Any(run => run is { Kind: RtlSyntaxKind.Number, Text: "4'hF" }) &&
+              string.Concat(commentRuns.Select(run => run.Text)) == lexicalLines[2].Text,
+            "display coloring preserves text and inherits multiline block comment context");
+        Check(RtlSyntaxColoring.Runs(lexicalLines[3])
+                .Any(run => run is { Kind: RtlSyntaxKind.String, Text: "\"// preserved\"" }) &&
+              RtlSyntaxColoring.Runs(lexicalLines[0] with { Partial = true })
+                is [{ Kind: RtlSyntaxKind.Plain }],
+            "quoted comment markers stay strings; clipped lines use plain text");
+
         // S05 functional phase IV: indexed FULL accepted preview, test-only strings.
         // This is NOT an SV parser, RTL proof or authority to open original paths.
         var indexed = RtlIndexedTextProjection.Build(items[0]);
