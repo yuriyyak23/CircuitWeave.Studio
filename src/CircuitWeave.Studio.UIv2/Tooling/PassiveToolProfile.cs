@@ -15,6 +15,9 @@ public sealed record ToolProfileSnapshot(
 {
     public static ToolProfileSnapshot NotLoaded { get; } =
         new(null, ToolReadiness.NotInspected, "TOOL_NOT_RUN", [], "Open Tool Center to inspect local setup.");
+    public ExternalToolStartupSettings? CurrentSettings =>
+        Readiness == ToolReadiness.Stale ? null : Settings;
+
     // This UI has no approved-host adapter. A matching SHA never supplies consent.
     public string Approval => "NotRun";
     public bool CanApproveOrRun => false;

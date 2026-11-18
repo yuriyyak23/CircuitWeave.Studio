@@ -99,3 +99,16 @@ preference write or tool launch is initiated by staging a pick.
 Two contract smoke assertions cover superseded or cancelled picks and invalid
 hints. Native picker/ACL and Settings–Tool Center alignment remain open.
 Windows build, smoke and native acceptance are NotRun without executed steps.
+
+## SET-09 · Tool Center inventory and saved profile scope
+
+Tool Center now uses the same current passive capture for inventory counts,
+profile/report paths and executable pins. A stale capture hides setup inventory
+until refresh completes. Settings diagnostics remain tied to the staged Setup
+draft. A successful Finish that changes the profile path activates the new
+passive capture. At startup an explicit CLI profile takes precedence over the
+saved hint, and Refresh retries the most recent selected path.
+
+The active ToolProfileSmoke adds one capture-scope assertion. Native picker,
+ACL, UIA and remaining localization still require acceptance. No setup action
+grants approval or starts a process.

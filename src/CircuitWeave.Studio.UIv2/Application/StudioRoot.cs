@@ -44,6 +44,7 @@ internal sealed class StudioRoot : Component
     private readonly ProjectLoadGate _setupInspectionGate = new();
     private readonly ProjectLoadGate _setupPathGate = new();
     private bool _setupPathViewActive;
+    private string? _selectedToolProfile;
     private StudioWorkspaceSession? _acceptedSelectionSession;
     private long _acceptedSelectionRevision;
     private bool _suspendSelection;
@@ -139,6 +140,8 @@ internal sealed class StudioRoot : Component
         {
             if (!DocumentsCurrent()) return;
             _setupPathGate.Cancel();
+            _setupInspectionGate.Cancel();
+            setInspection(PassiveSetupInspection.NotRun);
             setWizardDraft(preferences);
             setWizardStep(0);
             setSetupMessage("");
@@ -165,6 +168,10 @@ internal sealed class StudioRoot : Component
                     return;
                 }
                 setPreferences(wizardDraft);
+                // A confirmed profile hint applies to the current Tool Center capture.
+                if (!string.Equals(wizardDraft.ProfilePath, preferences.ProfilePath,
+                    StringComparison.OrdinalIgnoreCase))
+                    _ = LoadToolsAsync(wizardDraft.ProfilePath);
             }
             setWizardDraft(null);
             setDocs(docs.Close(WorkbenchView.Settings));
@@ -201,7 +208,8 @@ internal sealed class StudioRoot : Component
 
         async Task InspectSetupAsync()
         {
-            UiUserPreferences selected = wizardDraft ?? preferences;
+            if (wizardDraft is not { } selected || !DocumentsCurrent() || !_setupPathViewActive)
+                return;
             (int Epoch, CancellationToken Token) ticket;
             try { ticket = _setupInspectionGate.Begin(); }
             catch (ObjectDisposedException) { return; }
@@ -210,7 +218,7 @@ internal sealed class StudioRoot : Component
             {
                 PassiveSetupInspection result = await PassiveSetupInspector.InspectAsync(selected, ticket.Token);
                 if (_setupInspectionGate.IsCurrent(ticket.Epoch, ticket.Token) &&
-                    DocumentsCurrent() && (docs.Active == WorkbenchView.Settings || docs.Active == WorkbenchView.Tools))
+                    DocumentsCurrent() && _setupPathViewActive)
                     setInspection(result);
             }
             catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
@@ -230,7 +238,8 @@ internal sealed class StudioRoot : Component
         }
         void CopyPinCommand()
         {
-            if (inspection.PinCommand is null) return;
+            if (!DocumentsCurrent() || !_setupPathViewActive || inspection.PinCommand is null)
+                return;
             try
             {
                 DataPackage package = new();
@@ -838,6 +847,7 @@ internal sealed class StudioRoot : Component
         // Reads are cancellable and cannot publish a superseded profile or inspected pin.
         async Task LoadToolsAsync(string? selectedProfile)
         {
+            _selectedToolProfile = selectedProfile;
             _toolInspectionGate.Cancel();
             setToolInspecting(false);
             (int Epoch, CancellationToken Token) ticket;
@@ -1012,7 +1022,7 @@ internal sealed class StudioRoot : Component
 
         UseEffect(() =>
         {
-            _ = LoadToolsAsync(StartupOptions.InitialToolProfile);
+            _ = LoadToolsAsync(StartupOptions.InitialToolProfile ?? preferences.ProfilePath);
             if (StartupOptions.InitialProject is { } initial)
                 _ = OpenAsync(initial);
             return () =>
@@ -1051,7 +1061,7 @@ internal sealed class StudioRoot : Component
             () => _ = BrowseTemplateDestinationAsync(),
             () => _ = CreateTemplateAsync(), CancelImportTemplate, SaveImportTemplate,
             tools, toolsLoading, toolInspecting, () => _ = BrowseToolsAsync(),
-            () => _ = LoadToolsAsync(tools.Settings?.ProfilePath),
+            () => _ = LoadToolsAsync(_selectedToolProfile),
             id => _ = InspectToolAsync(id), CancelToolInspection,
             definitionTarget, traceBaseline, pinTraceBaseline, OpenArtifact, compareProps,
             new SettingsSetupProps(wizardDraft ?? preferences, wizardStep, path, setupMessage, inspection,
@@ -1060,7 +1070,7 @@ internal sealed class StudioRoot : Component
                 kind => _ = PickSetupPathAsync(kind), () => _ = InspectSetupAsync(),
                 CopyPinCommand, () => _ = OpenSetupInstructionsAsync(),
                 () => ExitSettings(true), () => ExitSettings(false)),
-            inspection, () => _ = InspectSetupAsync(), BeginSettings);
+            BeginSettings);
         Element active = docs.ActiveArtifact is { } activeKey
             ? WorkspaceRouter.RenderArtifact(activeKey, workspace, stale, docs.Revision,
                 docs.Artifacts.LineFor(activeKey), line => SelectArtifactLine(activeKey, line))
