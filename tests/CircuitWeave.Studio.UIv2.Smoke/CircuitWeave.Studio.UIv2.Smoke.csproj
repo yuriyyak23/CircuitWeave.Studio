@@ -68,7 +68,8 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageOverviewProjection.cs" Link="StageOverviewProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/PassiveToolProfile.cs" Link="PassiveToolProfile.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/ToolReadiness.cs" Link="ToolReadiness.cs" />
-    <Compile Include="OverviewCapabilitiesSmoke.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Traceability/ExactSourceTarget.cs" Link="ExactSourceTarget.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Traceability/TraceabilityProjection.cs" Link="TraceabilityProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalWorkspaceProjection.cs" Link="PhysicalWorkspaceProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalReportState.cs" Link="PhysicalReportState.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalObservationProjection.cs" Link="PhysicalObservationProjection.cs" />

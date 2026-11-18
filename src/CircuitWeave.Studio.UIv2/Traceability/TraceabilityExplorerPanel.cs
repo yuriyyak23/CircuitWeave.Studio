@@ -15,25 +15,33 @@ internal sealed record TraceabilityExplorerProps(StudioWorkspaceSession Session,
 /// <summary>Bounded UI-only source → HWIR rows; RTL is a candidate label, never a jump.</summary>
 internal sealed class TraceabilityExplorerPanel : Component<TraceabilityExplorerProps>
 {
+    private static readonly string[] StatusLabels =
+        ["All statuses", "Exact published", "Ambiguous", "Unmapped", "Not available"];
+    private static readonly TraceRelationStatus?[] Statuses =
+        [null, TraceRelationStatus.ExactPublished, TraceRelationStatus.Ambiguous,
+            TraceRelationStatus.Unmapped, TraceRelationStatus.NotAvailable];
+
     public override Element Render()
     {
+        StudioWorkspaceSession session = Props.Session;
+        long revision = Props.Revision;
         (string? query, Action<string> setQuery) = UseState("");
         (int page, Action<int> setPage) = UseState(0);
-        (string? selectedKey, Action<string?> setSelectedKey) = UseState<string?>(null);
+        (TraceRelationRow? selectedRow, Action<TraceRelationRow?> setSelectedRow) =
+            UseState<TraceRelationRow?>(null);
+        (int statusIndex, Action<int> setStatusIndex) = UseState(0);
         TraceabilitySnapshot snapshot = UseMemo(() => TraceabilityProjector.Build(
             Props.Session, Props.Revision, Props.Stale),
             new object[] { Props.Session, Props.Revision, Props.Stale });
         string search = query ?? "";
-        TraceRelationRow[] filtered = snapshot.Rows.Where(r =>
-            search.Length == 0 || r.GraphNodeId?.Contains(search, StringComparison.OrdinalIgnoreCase) == true ||
-            r.Mapping?.Source.RelativePath.Contains(search, StringComparison.OrdinalIgnoreCase) == true ||
-            r.Mapping?.Source.Symbol?.Contains(search, StringComparison.OrdinalIgnoreCase) == true)
-            .ToArray();
-        int pages = Math.Max(1, (filtered.Length + TraceabilityProjector.PageSize - 1) /
+        IReadOnlyList<TraceRelationRow> filtered = UseMemo(
+            () => TraceabilityProjector.Filter(snapshot, search, Statuses[statusIndex]),
+            new object[] { snapshot, search, statusIndex });
+        int pages = Math.Max(1, (filtered.Count + TraceabilityProjector.PageSize - 1) /
             TraceabilityProjector.PageSize);
         int current = Math.Clamp(page, 0, pages - 1);
-        TraceRelationRow? selected = snapshot.Rows.FirstOrDefault(r => r.Key == selectedKey) ??
-            snapshot.Exact(Props.DefinitionNode);
+        TraceRelationRow? selected = TraceabilityProjector.ResolveSelection(
+            snapshot, filtered, selectedRow, Props.DefinitionNode);
         TraceabilityDifference? difference = Props.Baseline is null ? null :
             TraceabilityProjector.Compare(Props.Baseline, snapshot);
 
@@ -50,7 +58,9 @@ internal sealed class TraceabilityExplorerPanel : Component<TraceabilityExplorer
                 TextBlock(UiSafetyPolicy.Preview(row.Reason, 120)).FontSize(11).Opacity(0.75)
             ).Padding(5), () =>
             {
-                setSelectedKey(row.Key);
+                if (!ReferenceEquals(Props.Session, session) || Props.Revision != revision || Props.Stale)
+                    return;
+                setSelectedRow(row);
                 if (row.Status == TraceRelationStatus.ExactPublished && row.GraphNodeId is { } node &&
                     ExactSourceTargets.Resolve(Props.Session, node, Props.Revision, Props.Stale) is not null)
                     Props.SelectNode(node);
@@ -69,9 +79,21 @@ internal sealed class TraceabilityExplorerPanel : Component<TraceabilityExplorer
                 (snapshot.Truncated ? " · PREVIEW TRUNCATED: cross-probe beyond bound disabled" : "") +
                 " · coverage denominator Unknown").FontSize(11),
             HStack(8,
-                TextBox(search, value => { setQuery(value.Length > 128 ? value[..128] : value); setPage(0); },
+                TextBox(search, value =>
+                    {
+                        setQuery(value.Length > 128 ? value[..128] : value);
+                        setPage(0);
+                        setSelectedRow(null);
+                    },
                     placeholderText: "Node, path or symbol").Width(260)
                     .AutomationName("Find published source-map row"),
+                ComboBox(StatusLabels, statusIndex, value =>
+                    {
+                        if ((uint)value >= (uint)Statuses.Length) return;
+                        setStatusIndex(value);
+                        setPage(0);
+                        setSelectedRow(null);
+                    }).AutomationName("Filter trace relations by status"),
                 Button("Previous", () => setPage(Math.Max(0, current - 1)))
                     .IsEnabled(current > 0),
                 TextBlock($"{current + 1}/{pages}"),
@@ -79,7 +101,7 @@ internal sealed class TraceabilityExplorerPanel : Component<TraceabilityExplorer
                     .IsEnabled(current + 1 < pages)
             ),
             ScrollView(VStack(4,
-                filtered.Length == 0 ? TextBlock("No matching admitted correspondence.") : Empty(),
+                filtered.Count == 0 ? TextBlock("No matching admitted correspondence.") : Empty(),
                 ForEach(filtered.Skip(current * TraceabilityProjector.PageSize)
                     .Take(TraceabilityProjector.PageSize), Relation)
             )).Height(330),

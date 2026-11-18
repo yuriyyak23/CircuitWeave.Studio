@@ -2,7 +2,7 @@ using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Traceability;
 
-/// <summary>Only F12 identity negatives; fixture metadata is synthetic TEST ONLY.</summary>
+/// <summary>Trace table and F12 identity checks; fixture metadata is synthetic TEST ONLY.</summary>
 internal static class TraceabilityF12Smoke
 {
     public static void Run(Action<bool, string> check)
@@ -63,5 +63,21 @@ internal static class TraceabilityF12Smoke
             admitted is not null && !admitted.IsCurrent(session, 8, false) &&
             !admitted.IsCurrent(session, 7, true),
             "UXV2-TRACE mismatched digest, duplicate manifest and stale revision block F12 (TEST ONLY)");
+        var original = TraceabilityProjector.Build(session, 7, false);
+        var duplicate = TraceabilityProjector.Build(session with
+        {
+            SourceMap = map with { Mappings = [mapping, mapping with { GraphNodeId = "node-2" }] }
+        }, 8, false);
+        var exactRows = TraceabilityProjector.Filter(original, "unit.cs", TraceRelationStatus.ExactPublished);
+        var ambiguousRows = TraceabilityProjector.Filter(duplicate, "unit.cs", TraceRelationStatus.Ambiguous);
+        check(exactRows.Count == 1 && ambiguousRows.Count == 2 &&
+            TraceabilityProjector.Filter(duplicate, "unit.cs", TraceRelationStatus.ExactPublished).Count == 0,
+            "UXV2-TRACE text and status filters expose duplicate locations as ambiguous");
+        var clicked = exactRows.Single();
+        check(TraceabilityProjector.ResolveSelection(original, exactRows, clicked, null) == clicked &&
+            ambiguousRows[0].Key == clicked.Key &&
+            TraceabilityProjector.ResolveSelection(duplicate, ambiguousRows, clicked, null) is null &&
+            TraceabilityProjector.ResolveSelection(original, [], null, "node-1") is null,
+            "UXV2-TRACE old row keys and filtered-out definitions cannot select a row");
     }
 }
