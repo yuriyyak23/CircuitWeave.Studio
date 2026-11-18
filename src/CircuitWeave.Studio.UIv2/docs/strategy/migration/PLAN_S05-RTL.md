@@ -101,3 +101,16 @@ SHA → no display; missing exact mapping/wrong SHA/stale → no jump.
 **Открытые gates:** producer-owned digest-bound RTL↔source span,
 позиционные compiler diagnostics, shared artifact tabs/split,
 UXV2-TOOLS approved one-use fixed command host, native Windows QA.
+
+## Инкремент RTL-01 · поиск сообщений в Problems
+
+Problems в RTL Workspace фильтрует отображаемые строки текущей принятой
+публикации. Поиск ограничен первыми 4096 сообщениями и возвращает страницы
+по 10 строк. Интерфейс показывает ограничение и сбрасывает страницу при
+изменении запроса. Stale закрывает доступ к результатам. Это строки уровня
+проекта. Позиционный переход остаётся недоступен до producer-контракта,
+который привяжет диагностику к RTL-артефакту, SHA и диапазону текста.
+
+Две проверки в существующем RtlS05Smoke покрывают ограничение поиска,
+границу страницы, stale и чрезмерно длинный запрос. Windows build, smoke
+и нативная приёмка остаются NotRun до появления результатов выполнения.

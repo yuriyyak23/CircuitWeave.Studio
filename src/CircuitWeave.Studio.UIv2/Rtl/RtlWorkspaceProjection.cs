@@ -1,5 +1,6 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Safety;
 using System.Globalization;
 
 namespace CircuitWeave.Studio.UIv2.Rtl;
@@ -190,4 +191,42 @@ public sealed class RtlTextProjection
 
     public string CopyDisplayedPage(int page) =>
         string.Join("\n", Page(page).Select(x => x.Text));
+}
+
+public sealed record RtlProblemRow(int Index, string Message);
+
+public sealed record RtlProblemsPage(IReadOnlyList<RtlProblemRow> Rows,
+    int Index, int PageCount, int Matches, bool Truncated);
+
+/// <summary>Searches only displayed previews of accepted project-level diagnostic messages.</summary>
+public static class RtlProblems
+{
+    public const int MaxQueryLength = 128;
+    public const int MaxMessages = 4096;
+    public const int PageSize = 10;
+    private const int MaxPreviewInput = 512;
+
+    public static RtlProblemsPage Query(StudioWorkspaceSession? session, bool stale,
+        string search, int page)
+    {
+        if (session is null || stale || search.Length > MaxQueryLength)
+            return new([], 0, 0, 0, false);
+
+        int count = Math.Min(session.Diagnostics.Count, MaxMessages);
+        var matches = new List<RtlProblemRow>();
+        for (int i = 0; i < count; i++)
+        {
+            string? message = session.Diagnostics[i];
+            if (message is { Length: > MaxPreviewInput })
+                message = message[..MaxPreviewInput] + "…";
+            string preview = UiSafetyPolicy.Preview(message, 280);
+            if (preview.Contains(search, StringComparison.OrdinalIgnoreCase))
+                matches.Add(new(i, preview));
+        }
+
+        int pageCount = (matches.Count + PageSize - 1) / PageSize;
+        int current = Math.Clamp(page, 0, Math.Max(0, pageCount - 1));
+        return new(matches.Skip(current * PageSize).Take(PageSize).ToArray(),
+            current, pageCount, matches.Count, session.Diagnostics.Count > count);
+    }
 }
