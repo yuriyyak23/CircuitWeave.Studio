@@ -67,3 +67,13 @@ An external definition selection must pass the active filter to show details.
 The exact F12 gate and producer-owned RTL correspondence dependency still apply.
 Two smoke assertions cover duplicate locations and selection scope. Windows
 build, smoke and native focus acceptance require executed CI or native evidence.
+
+## TRACE-02 · Indexed trace projection
+
+Traceability indexes graph IDs once per projection. It classifies at most
+4096 visible rows while counting all rows and searching the full input for
+ambiguous node IDs and source coordinates. A duplicate outside the preview
+still blocks an exact source location. Graph-only duplicates now appear as
+`Ambiguous` with the cross-probe refusal reason. Two smoke assertions cover
+both cases. Native measurement and producer-owned typed correspondence remain
+open.

@@ -110,8 +110,7 @@ public static class TraceabilityProjector
         Dictionary<string, int> nodeCounts = mappings.Where(m => m is not null &&
             !string.IsNullOrWhiteSpace(m.GraphNodeId)).GroupBy(m => m.GraphNodeId, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
-        Dictionary<string, int> graphCounts = session.Graph.Nodes.GroupBy(n => n.Id, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var graphById = session.Graph.Nodes.ToLookup(n => n.Id, StringComparer.Ordinal);
         Dictionary<(string, string, string, string, int?, int?, string?), int> locationCounts =
             mappings.Where(m => m is not null && m.Source is not null)
                 .GroupBy(Location).ToDictionary(g => g.Key, g => g.Count());
@@ -122,14 +121,18 @@ public static class TraceabilityProjector
         {
             string? id = mapping?.GraphNodeId;
             if (id is not null) mapped.Add(id);
+            int ordinal = total++;
+            if (rows.Count == MaxProjectedRows) continue;
+
             bool malformed = mapping is null || mapping.Source is null ||
                 string.IsNullOrWhiteSpace(id);
+            IEnumerable<StudioGraphNode> candidates = malformed ? [] : graphById[id!];
+            int candidateCount = candidates.Count();
             bool ambiguous = !malformed &&
                 (nodeCounts.GetValueOrDefault(id!) != 1 ||
                  locationCounts.GetValueOrDefault(Location(mapping!)) != 1 ||
-                 graphCounts.GetValueOrDefault(id!) > 1);
-            StudioGraphNode? node = !malformed && graphCounts.GetValueOrDefault(id!) == 1
-                ? session.Graph.Nodes.First(n => n.Id == id) : null;
+                 candidateCount > 1);
+            StudioGraphNode? node = candidateCount == 1 ? candidates.First() : null;
             if (node?.Source is not null && !malformed && node.Source != mapping!.Source)
                 ambiguous = true;
             bool identity = !malformed && IsSha(mapping!.SourceIdentityDigest) &&
@@ -150,24 +153,25 @@ public static class TraceabilityProjector
                 TraceRelationStatus.Unmapped => "Source identity invalid or graph node absent; no inferred link.",
                 _ => "Unique inspected source-map correspondence to the default graph; structural, not proof."
             };
-            if (rows.Count < MaxProjectedRows)
-                rows.Add(new("map:" + total, id, mapping, status, reason));
-            total++;
+            rows.Add(new("map:" + ordinal, id, mapping, status, reason));
         }
         foreach (StudioGraphNode node in session.Graph.Nodes)
         {
             if (mapped.Contains(node.Id)) continue;
-            if (rows.Count < MaxProjectedRows)
-                rows.Add(new("graph:" + total, node.Id, null,
+            int ordinal = total++;
+            if (rows.Count == MaxProjectedRows) continue;
+            bool duplicateId = graphById[node.Id].Count() > 1;
+            rows.Add(new("graph:" + ordinal, node.Id, null,
+                duplicateId ? TraceRelationStatus.Ambiguous :
                     admitted ? TraceRelationStatus.Unmapped : TraceRelationStatus.NotAvailable,
+                duplicateId ? "Duplicate graph node ID; cross-probe blocked." :
                     admitted ? "No source row published for this graph node." :
-                        "No admitted source-map/default-graph pair; coverage unknown."));
-            total++;
+                    "No admitted source-map/default-graph pair; coverage unknown."));
         }
         return new(session.Project.ProjectId, revision, session.Graph.SnapshotId,
             mapArtifact?.Artifact.Id, mapArtifact?.ActualSha256, graphArtifact?.Artifact.Id,
             graphArtifact?.ActualSha256, map?.Completeness ?? "NotAvailable",
-            admitted, stale, rows, total, total > rows.Count);
+            admitted, stale, rows.AsReadOnly(), total, total > rows.Count);
     }
 
     private sealed record Fingerprint(string? NodeId, StudioSourceLocation? Source,
