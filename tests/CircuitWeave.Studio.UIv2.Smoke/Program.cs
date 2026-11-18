@@ -199,6 +199,25 @@ Check(artifactDocs.Artifacts.Secondary == artifactA &&
     splitClosed.ActiveArtifact == artifactB &&
     splitClosed.Artifacts.LineFor(artifactB) == 2,
     "UXV2-DOCS close secondary split falls back without leaking selection");
+var orderedDocs = artifactDocs.Open(WorkbenchView.Rtl)
+    .ActivateArtifact(artifactSession, artifactB).PinArtifact(artifactB);
+int artifactStart = orderedDocs.Tabs.Count;
+var artifactDrop = orderedDocs.ResolveArtifactDrop(
+    orderedDocs, artifactStart + 1, artifactStart, outside: false);
+var movedDocs = artifactDrop is { } move
+    ? orderedDocs.MoveArtifact(move.Key, move.Index) : orderedDocs;
+Check(movedDocs.Artifacts.Tabs.Select(t => t.Key).SequenceEqual([artifactB, artifactA]) &&
+    movedDocs.Artifacts.Tabs[0].Pinned && movedDocs.ActiveArtifact == artifactB &&
+    movedDocs.Artifacts.Secondary == artifactA && movedDocs.Artifacts.LineFor(artifactB) == 2 &&
+    movedDocs.Tabs.SequenceEqual(orderedDocs.Tabs),
+    "DOCS-01 valid artifact drag preserves selection, split, pin and stage order");
+Check(orderedDocs.ResolveArtifactDrop(orderedDocs, 0, artifactStart, outside: false) is null &&
+    orderedDocs.ResolveArtifactDrop(orderedDocs, artifactStart, 0, outside: false) is null &&
+    orderedDocs.ResolveArtifactDrop(orderedDocs, artifactStart, artifactStart + 1, outside: true) is null,
+    "DOCS-01 stage, cross-section and outside drops are refused");
+Check(orderedDocs.ResolveArtifactDrop(orderedDocs.NewSnapshot("p"),
+    artifactStart, artifactStart + 1, outside: false) is null,
+    "DOCS-01 an old drag cannot reorder a new snapshot");
 var badLayout = UiLayoutStore.Parse("not-json");
 var resetLayout = UiLayoutStore.Restore(artifactDocs, artifactSession, badLayout);
 Check(badLayout is null && resetLayout.Revision == artifactDocs.Revision &&

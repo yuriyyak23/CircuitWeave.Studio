@@ -20,17 +20,20 @@ internal sealed record DocumentTabProps(
 /// <summary>One native TabView for existing stages and separately SHA-bound artifacts.</summary>
 internal sealed class DocumentTabHost : Component<DocumentTabProps>
 {
-    private ArtifactDocumentIdentity? _draggedArtifact;
+    private (DocumentWorkspace Workspace, int SourceIndex)? _drag;
+    private long _tabStripGeneration;
 
     public override Element Render()
     {
         DocumentWorkspace docs = Props.Workspace;
         ArtifactTabState artifacts = docs.Artifacts;
+        (long generation, Action<long> setGeneration) = UseState(0L);
         var (tabRef, focusTabs) = this.UseElementFocus();
+        bool CanUseNativeIndex() => _drag is null && generation == _tabStripGeneration;
         // Restore a keyboard target after a selected tab is changed or restored.
         // Native UIA/keyboard behavior remains a separate Windows acceptance gate.
         UseEffect(() => focusTabs(),
-            docs.Revision, docs.Active.ToString(), docs.ActiveArtifact?.ToString() ?? "");
+            docs.Revision, docs.Active.ToString(), docs.ActiveArtifact?.ToString() ?? "", generation);
 
         TabViewItemData[] stages = docs.Tabs.Select(view =>
             Tab(StageCatalog.Label(view),
@@ -60,33 +63,36 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
             AllowDropTabs = false,
             OnSelectedIndexChanged = i =>
             {
-                if (_draggedArtifact is not null) return;
+                if (!CanUseNativeIndex()) return;
                 if (i >= 0 && i < docs.Tabs.Count) Props.Activate(docs.Tabs[i]);
                 else if (i >= docs.Tabs.Count && i < docs.Tabs.Count + artifacts.Tabs.Count)
                     Props.ActivateArtifact(artifacts.Tabs[i - docs.Tabs.Count].Key);
             },
             OnTabCloseRequested = i =>
             {
+                if (!CanUseNativeIndex()) return;
                 if (i >= 0 && i < docs.Tabs.Count) Props.Close(docs.Tabs[i]);
                 else if (i >= docs.Tabs.Count && i < docs.Tabs.Count + artifacts.Tabs.Count)
                     Props.CloseArtifact(artifacts.Tabs[i - docs.Tabs.Count].Key);
             },
             OnTabDragStarting = i =>
             {
-                _draggedArtifact = i >= docs.Tabs.Count &&
-                    i < docs.Tabs.Count + artifacts.Tabs.Count
-                    ? artifacts.Tabs[i - docs.Tabs.Count].Key : null;
+                if (CanUseNativeIndex()) _drag = (docs, i);
             },
             OnTabDragCompleted = (i, outside) =>
             {
-                ArtifactDocumentIdentity? dragged = _draggedArtifact;
-                _draggedArtifact = null;
-                if (!outside && dragged is not null && i >= docs.Tabs.Count &&
-                    i < docs.Tabs.Count + artifacts.Tabs.Count)
-                    Props.MoveArtifact(dragged, i - docs.Tabs.Count);
+                if (generation != _tabStripGeneration || _drag is not { } drag) return;
+                var move = drag.Workspace.ResolveArtifactDrop(Props.Workspace,
+                    drag.SourceIndex, i, outside);
+                _drag = null;
+
+                // WinUI can reorder its own items before it reports completion.
+                // Rebuild the strip from the model and reject callbacks from its old items.
+                setGeneration(++_tabStripGeneration);
+                if (move is { } target) Props.MoveArtifact(target.Key, target.Index);
             }
         }).VAlign(VerticalAlignment.Stretch).AutomationName("Engineering document tabs")
-            .Ref(tabRef);
+            .Ref(tabRef).WithKey("document-tab-strip:" + generation);
 
         Element actions = HStack(7,
             docs.ActiveArtifact is { } current

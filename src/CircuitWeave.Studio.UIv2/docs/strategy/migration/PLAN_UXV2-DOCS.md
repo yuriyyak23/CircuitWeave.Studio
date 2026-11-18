@@ -91,3 +91,24 @@ performance are the later acceptance gate. Read
 No producer/ToolBridge/evidence authority was added; source presence is not
 Windows build PASS.
 
+
+
+### DOCS-01 · Native TabView artifact reorder (P0)
+
+Base `39962af87ba9b3696ceb34aa451d467ca6f10bec`. The existing native TabView
+uses the same strip for stage and exact artifact tabs. During a native drag,
+selection and close callbacks are paused because native indices can refer to
+an order the model has not admitted. Completion accepts an in-range artifact
+move only for the workspace that began the drag, then rebuilds the strip from
+the authoritative order. Stage tabs retain their model order. Pin, active and
+secondary identities stay attached to their documents. The existing root
+artifact admission guard still checks the accepted session and revision.
+
+Three synthetic smoke scenarios cover an artifact move preserving the active
+and secondary identities, rejected stage/cross-section/outside drops, and a
+drop after a replacement snapshot. Windows build/smoke depend on executed
+Actions steps. Native pointer and keyboard focus, UIA, and Narrator are NotRun.
+On Windows, open two artifact tabs and a split, drag within the artifact group,
+then drag into the stage group and outside the strip. After each action, verify
+that selecting and closing still act on the visible tab and that the active and
+secondary documents retain their separate selected lines.

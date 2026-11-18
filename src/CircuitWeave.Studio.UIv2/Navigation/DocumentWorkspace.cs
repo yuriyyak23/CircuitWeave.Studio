@@ -142,6 +142,21 @@ public sealed record DocumentWorkspace(
     public DocumentWorkspace MoveArtifact(ArtifactDocumentIdentity key, int index) =>
         this with { Artifacts = Artifacts.Move(key, index) };
 
+    /// <summary>Resolve an in-strip move against the tab model that began the drag.</summary>
+    public (ArtifactDocumentIdentity Key, int Index)? ResolveArtifactDrop(
+        DocumentWorkspace current, int sourceIndex, int destinationIndex, bool outside)
+    {
+        if (outside || !ReferenceEquals(this, current)) return null;
+        int start = Tabs.Count;
+        int end = start + Artifacts.Tabs.Count;
+        if (sourceIndex < start || sourceIndex >= end ||
+            destinationIndex < start || destinationIndex >= end ||
+            sourceIndex == destinationIndex)
+            return null;
+
+        return (Artifacts.Tabs[sourceIndex - start].Key, destinationIndex - start);
+    }
+
     public DocumentWorkspace ToggleArtifactSplit() =>
         this with { Artifacts = Artifacts.ToggleSplit() };
 
