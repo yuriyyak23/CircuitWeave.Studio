@@ -43,6 +43,9 @@ internal sealed record ReviewBookmark(ReviewBookmarkTarget Target, string Note)
     internal const int MaxBookmarks = 8;
     internal const int MaxNoteLength = 400;
 
+    internal ReviewBookmark? EditNote(ComparisonPair pair, string value) =>
+        Target.IsPinned(pair) ? this with { Note = Sanitize(value) } : null;
+
     internal static string Sanitize(string value) => new string(value.Take(MaxNoteLength)
         .Where(c => !char.IsControl(c) && char.GetUnicodeCategory(c) != UnicodeCategory.Format)
         .ToArray()).Trim();

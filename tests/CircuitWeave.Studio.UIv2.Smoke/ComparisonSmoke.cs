@@ -105,6 +105,14 @@ internal static class ComparisonSmoke
               !report.PreviewMarkdown().Contains(privateNote, StringComparison.Ordinal),
             "review notes are bounded plain text and the comparison copy has no note input");
 
+        var originalNote = new ReviewBookmark(bookmark!, privateNote);
+        ReviewBookmark? edited = originalNote.EditNote(accepted.Swap(), "updated\0");
+        Check(edited is { Note: "updated" } && ReferenceEquals(edited.Target, bookmark) &&
+              originalNote.Note == privateNote,
+            "note editing sanitizes text and retains the exact bookmark target");
+        Check(originalNote.EditNote(accepted.PinPrimary(replacement, 7), "updated") is null,
+            "orphaned bookmarks reject note edits");
+
         return count;
     }
 }
