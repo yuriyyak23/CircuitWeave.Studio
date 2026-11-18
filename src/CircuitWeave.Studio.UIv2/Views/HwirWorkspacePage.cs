@@ -75,6 +75,10 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
         (int tablePage, Action<int>? setTablePage) = UseState(0);
         (int edgePage, Action<int>? setEdgePage) = UseState(0);
         (int graphWindow, Action<int>? setGraphWindow) = UseState(0);
+        ((HwirGraphProjection.Slice? Window, string Text) windowJump,
+            Action<(HwirGraphProjection.Slice?, string)> setWindowJump) =
+            UseState<(HwirGraphProjection.Slice?, string)>((null, ""));
+        ElementRef<TextBox> windowJumpRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         (string? notice, Action<string>? setNotice) = UseState("");
         (S03IndexResult? indexed, Action<S03IndexResult?>? setIndexed) = UseState<S03IndexResult?>(null);
         (S03ProjectionResult? projected, Action<S03ProjectionResult?>? setProjected) = UseState<S03ProjectionResult?>(null);
@@ -250,6 +254,33 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
 
         HwirGraphProjection.Slice? view = ReferenceEquals(projected?.Request, request)
             ? projected?.Slice : null;
+        int windowCount = HwirGraphWindowNavigation.WindowCount(view);
+        int currentWindow = view?.WindowStart / HwirGraphProjection.MaxVisibleNodes ?? 0;
+        string jumpText = ReferenceEquals(windowJump.Window, view) ? windowJump.Text : "";
+        bool canNavigateWindows = view is not null && windowCount > 0 && !Props.Stale;
+
+        void MoveWindow(int target)
+        {
+            if (!canNavigateWindows || Props.Stale || capture is null ||
+                !capture.IsCurrent(Props.Session, Props.Revision) ||
+                target < 0 || target >= windowCount || target == currentWindow)
+                return;
+            setGraphWindow(target);
+            setAutoFit(true);
+            setSelectedEdgeId(null);
+            setWindowJump((null, ""));
+            setNotice("");
+        }
+
+        void JumpWindow()
+        {
+            if (!canNavigateWindows || Props.Stale || capture is null ||
+                !capture.IsCurrent(Props.Session, Props.Revision)) return;
+            if (HwirGraphWindowNavigation.ParseWindow(view, jumpText) is { } target)
+                MoveWindow(target);
+            else
+                setNotice($"Enter a window number from 1 to {windowCount}.");
+        }
 
         // Fit only the immutable, already projected slice. Resizing the native
         // editor re-fits while auto-fit is armed; manual zoom/pan disarms it.
@@ -802,9 +833,14 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 return;
             }
             if (e.Key == VirtualKey.Enter &&
-                e.OriginalSource is Microsoft.UI.Xaml.Controls.TextBox)
+                e.OriginalSource is Microsoft.UI.Xaml.Controls.TextBox input)
             {
-                FindNode();
+                if (ReferenceEquals(input, windowJumpRef.Current))
+                    JumpWindow();
+                else if (ReferenceEquals(input, searchRef.Current))
+                    FindNode();
+                else
+                    return;
                 e.Handled = true;
                 return;
             }
@@ -812,18 +848,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 view is null || mode != 0 || view.Nodes.Count == 0) return;
             if (e.Key is VirtualKey.PageDown or VirtualKey.PageUp)
             {
-                int lastWindow = Math.Max(0, (view.MatchedNodes - 1) /
-                    HwirGraphProjection.MaxVisibleNodes);
-                int currentWindow = view.WindowStart /
-                    HwirGraphProjection.MaxVisibleNodes;
-                int requested = Math.Clamp(currentWindow +
-                    (e.Key == VirtualKey.PageDown ? 1 : -1), 0, lastWindow);
-                if (requested != currentWindow)
-                {
-                    setGraphWindow(requested);
-                    setAutoFit(true);
-                    setSelectedEdgeId(null);
-                }
+                MoveWindow(currentWindow + (e.Key == VirtualKey.PageDown ? 1 : -1));
                 e.Handled = true;
                 return;
             }
@@ -878,29 +903,22 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                         $"{view.Edges.Count} published edges in window" +
                         (view.FocusTruncated ? " · neighbourhood capped" : ""))
                         .FontSize(11),
-                    Button("‹ Previous", () =>
-                    {
-                        if (view is null) return;
-                        setGraphWindow(Math.Max(0, view.WindowStart /
-                            HwirGraphProjection.MaxVisibleNodes - 1));
-                        setAutoFit(true); setSelectedEdgeId(null);
-                    })
-                        .IsEnabled(view is not null && view.WindowStart > 0)
+                    Button("‹ Previous", () => MoveWindow(currentWindow - 1))
+                        .IsEnabled(canNavigateWindows && currentWindow > 0)
                         .AutomationName("Previous bounded HWIR graph window, Page Up"),
-                    TextBlock(view is null ? "Window pending" :
-                        $"Window {view.WindowStart / HwirGraphProjection.MaxVisibleNodes + 1}" +
-                        $"/{Math.Max(1, (view.MatchedNodes + HwirGraphProjection.MaxVisibleNodes - 1) / HwirGraphProjection.MaxVisibleNodes)}")
+                    TextBlock(view is null ? "Window pending" : windowCount == 0
+                        ? "No windows" : $"Window {currentWindow + 1}/{windowCount}")
                         .FontSize(11),
-                    Button("Next ›", () =>
-                    {
-                        if (view is null) return;
-                        setGraphWindow(view.WindowStart /
-                            HwirGraphProjection.MaxVisibleNodes + 1);
-                        setAutoFit(true); setSelectedEdgeId(null);
-                    })
-                        .IsEnabled(view is not null &&
-                            view.WindowStart + view.Nodes.Count < view.MatchedNodes)
+                    Button("Next ›", () => MoveWindow(currentWindow + 1))
+                        .IsEnabled(canNavigateWindows && currentWindow + 1 < windowCount)
                         .AutomationName("Next bounded HWIR graph window, Page Down")),
+                windowCount > 1 ? HStack(7,
+                    TextBox(jumpText, value => setWindowJump((view, value[..Math.Min(value.Length, 10)])),
+                        placeholderText: "Window number")
+                        .Width(130).IsEnabled(canNavigateWindows)
+                        .Ref(windowJumpRef).AutomationName("HWIR graph window number"),
+                    Button("Go to window", JumpWindow)
+                        .IsEnabled(canNavigateWindows && jumpText.Length > 0)) : Empty(),
                 TextBlock(view is not null && Props.SelectedId is not null &&
                     !view.Nodes.Any(n => n.Node.Id == Props.SelectedId)
                     ? "Selected node is outside this window; use Find or Local to inspect it."
