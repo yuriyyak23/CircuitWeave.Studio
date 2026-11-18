@@ -67,3 +67,10 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+## Draft-инкремент UXV2-ANALYTICS / S08, 18.11.2026
+
+- **Partial (code in draft branch, not merged):** `EngineeringAnalyticsProjection` + the table-first `DiagnosticsWorkspacePage` Engineering Analytics subview; one accepted `StudioWorkspaceSession`, bounded diagnostic literal-prefix rows, exact graph/source/VCD provenance and drilldown. **Menu:** Edit → Browse diagnostics / analytics; **route:** `WorkbenchView.Diagnostics` → `WorkspaceRouter` (`SessionPageProps.Revision`) → `DiagnosticsWorkspacePage` combo; current accepted revision is the state boundary. No new loader, DI registration or parser.
+- **Partial:** S08 `PhysicalObservationProjection.Compare` refuses cross-session or cross-revision deltas in addition to existing target/corner/unit/constraint/library/netlist checks. No PPA chart, metric from raw format candidates or physical signoff.
+- **Blocked (producer/UXV2-COMPARE owner):** two independently admitted session gates and dual-side compare workspace; versioned physical target/corner/constraints/library/units report contract, true diagnostics severity, temporal coverage mapping, source/graph cross-links. PPA stays NoData.
+- **Smoke:** 2 targeted negative scenarios added to the existing UIv2 Smoke; execution **NotRun** at authoring, pending actual GitHub Actions jobs. Native WinUI keyboard/UIA/Narrator, High Contrast, DPI and process instrumentation are deferred acceptance gates, not claims of passing QA.

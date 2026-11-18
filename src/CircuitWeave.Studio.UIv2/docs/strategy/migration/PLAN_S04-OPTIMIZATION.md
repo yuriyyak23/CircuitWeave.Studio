@@ -66,3 +66,12 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+
+## Draft PR increment · S04 journal not available (18.11.2026)
+
+The existing `OptimizationWorkspacePage` explicitly labels the pass timeline NotAvailable without an admitted producer journal containing ordered input/output SHA and receipts. MLIR diff remains independent text, never an executed pass or performance evidence.
+
+Wiring: existing S04 route, state and accepted session/revision through `WorkspaceRouter`. No new parser, executor, tool profile, picker or DI. One TEST-ONLY no-completed-pass smoke assertion; CI status pending.
+
+Blocked on versioned producer journal with immutable receipt-bound per-step input/output digests. Native WinUI keyboard/UIA/Narrator/HC/DPI deferred.

@@ -159,6 +159,20 @@ internal sealed class BindingsLockComparePanel : Component<BindingsCompareProps>
                 TextBlock(UiSafetyPolicy.Preview(value, 150)).FontSize(11)
                     .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap));
 
+        string AcceptedSize(string id, string sha)
+        {
+            StudioArtifactInspection[] matches = session.Artifacts.Where(x =>
+                string.Equals(x.Artifact.Id, id, StringComparison.Ordinal) &&
+                string.Equals(x.ActualSha256, sha, StringComparison.OrdinalIgnoreCase))
+                .Take(2).ToArray();
+            return matches.Length == 1 && matches[0].HasDeclaredDigest &&
+                matches[0].ActualSize > 0 &&
+                matches[0].Artifact.ByteLength == matches[0].ActualSize &&
+                string.Equals(matches[0].Artifact.Sha256, matches[0].ActualSha256,
+                    StringComparison.Ordinal)
+                ? matches[0].ActualSize + " bytes" : "NotAvailable";
+        }
+
         return VStack(7,
             TextBlock("Compare admitted locks A → B · same accepted project / revision")
                 .Bold().FontSize(15),
@@ -253,9 +267,17 @@ internal sealed class BindingsLockComparePanel : Component<BindingsCompareProps>
                                     TextBlock("These are independent authored side facts, NOT a verified " +
                                         "compatibility check or a source→HWIR relation.").FontSize(11)),
                             Field("Manifest A SHA-256", comparison.ManifestShaA),
+                            Field("Manifest A accepted bytes",
+                                AcceptedSize(comparison.ManifestA, comparison.ManifestShaA)),
                             Field("Manifest B SHA-256", comparison.ManifestShaB),
+                            Field("Manifest B accepted bytes",
+                                AcceptedSize(comparison.ManifestB, comparison.ManifestShaB)),
                             Field("Lock A SHA-256", comparison.LockShaA),
+                            Field("Lock A accepted bytes",
+                                AcceptedSize(comparison.LockA, comparison.LockShaA)),
                             Field("Lock B SHA-256", comparison.LockShaB),
+                            Field("Lock B accepted bytes",
+                                AcceptedSize(comparison.LockB, comparison.LockShaB)),
                             TextBlock("Independent IP qualification: NotRun / Unqualified").FontSize(11)
                         ).Height(350))
                     ),

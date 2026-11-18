@@ -25,7 +25,7 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
     {
         // Memoized for the accepted session and exact selected ID: no whole graph
         // scans on unrelated UI renders, no filesystem reads or guessed relations.
-        (StudioGraphNode? Node, bool Ambiguous, StudioGraphEdge[] Edges, StudioImportedSourceMapping[] Mappings) facts = UseMemo(() =>
+        (StudioGraphNode? Node, bool Ambiguous, StudioGraphEdge[] Edges, ExactSourceTarget? Association) facts = UseMemo(() =>
         {
             StudioGraphSnapshot? graph = Props.Session?.Graph;
             StudioGraphNode[] matches = graph?.Nodes.Where(n => n.Id == Props.NodeId).Take(2).ToArray()
@@ -34,18 +34,33 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
             StudioGraphEdge[] incident = node is null ? Array.Empty<StudioGraphEdge>()
                 : graph!.Edges.Where(e => e.FromId == node.Id || e.ToId == node.Id)
                     .Take(17).ToArray();
-            StudioImportedSourceMapping[] mappings = node is null ? Array.Empty<StudioImportedSourceMapping>()
-                : Props.Session?.SourceMap?.Mappings.Where(m => m.GraphNodeId == node.Id)
-                    .Take(2).ToArray() ?? Array.Empty<StudioImportedSourceMapping>();
+            ExactSourceTarget? association = node is null || Props.Session is null || Props.Stale
+                ? null : ExactSourceTargets.Resolve(Props.Session, Props.Revision, node.Id);
             return (Node: node, Ambiguous: matches.Length > 1,
-                Edges: incident, Mappings: mappings);
-        }, new object[] { Props.Session!, Props.NodeId! });
+                Edges: incident, Association: association);
+        }, new object[] { Props.Session!, Props.NodeId!, Props.Revision, Props.Stale });
 
         if (Props.Active == WorkbenchView.Bindings)
         {
             BindingMatrixRow? row = Props.Stale ? null :
                 Props.SelectedBinding?.Resolve(Props.Bindings, Props.Revision);
             BindingInspectorEntry? entry = row?.Entry;
+            string AcceptedSize(string? id, string? sha)
+            {
+                if (id is null || sha is null || Props.Session is null ||
+                    Props.Bindings?.ProjectId != Props.Session.Project.ProjectId)
+                    return "NotAvailable";
+                StudioArtifactInspection[] matches = Props.Session.Artifacts.Where(x =>
+                    string.Equals(x.Artifact.Id, id, StringComparison.Ordinal) &&
+                    string.Equals(x.ActualSha256, sha, StringComparison.OrdinalIgnoreCase))
+                    .Take(2).ToArray();
+                return matches.Length == 1 && matches[0].HasDeclaredDigest &&
+                    matches[0].ActualSize > 0 &&
+                    matches[0].Artifact.ByteLength == matches[0].ActualSize &&
+                    string.Equals(matches[0].Artifact.Sha256, matches[0].ActualSha256,
+                        StringComparison.Ordinal)
+                    ? matches[0].ActualSize + " bytes" : "NotAvailable";
+            }
             return VStack(6,
                 TextBlock("BINDING INSPECTOR").Bold().FontSize(13).Padding(12),
                 row is null || entry is null
@@ -87,8 +102,12 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                         WorkspaceChrome.Line("Required ladder", string.Join(", ", entry.Policy.RequiredLadder)),
                         WorkspaceChrome.Line("Manifest artifact", row.ManifestArtifactId),
                         WorkspaceChrome.Line("Manifest SHA-256", row.ManifestSha256),
+                        WorkspaceChrome.Line("Manifest accepted byte length",
+                            AcceptedSize(row.ManifestArtifactId, row.ManifestSha256)),
                         WorkspaceChrome.Line("Lock artifact", Props.Bindings?.LockArtifactId),
                         WorkspaceChrome.Line("Lock SHA-256", Props.Bindings?.LockSha256),
+                        WorkspaceChrome.Line("Lock accepted byte length",
+                            AcceptedSize(Props.Bindings?.LockArtifactId, Props.Bindings?.LockSha256)),
                         WorkspaceChrome.Line("Lock symbol", entry.Lock?.SourceSymbolDigest),
                         WorkspaceChrome.Line("Lock semantic", entry.Lock?.SemanticContractDigest),
                         WorkspaceChrome.Line("Lock implementation", entry.Lock?.ImplementationDigest),
@@ -162,7 +181,7 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
         }
 
         StudioGraphNode? node = facts.Node;
-        StudioImportedSourceMapping? map = facts.Mappings.Length == 1 ? facts.Mappings[0] : null;
+        ExactSourceTarget? map = facts.Association;
         StudioGraphSnapshot? graphSnapshot = Props.Session?.Graph;
         string selected = UiSafetyPolicy.Preview(Props.NodeId, 130);
         return VStack(8,
@@ -200,17 +219,23 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                               node.Source.Line + ":" + node.Source.Column)
                             .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                         TextBlock(map is null
-                            ? facts.Mappings.Length > 1
-                                ? "Source map: ambiguous; navigation blocked."
-                                : "Source map: no exact node-ID mapping."
-                            : "Source-map candidate (unqualified): " +
-                              UiSafetyPolicy.Preview(map.Source.RelativePath, 130) + ":" +
-                              map.Source.Line + " · " + UiSafetyPolicy.Preview(map.Role, 60))
+                            ? "Source map: Unmapped · missing/ambiguous digest-bound association; navigation blocked."
+                            : "Inspected source-map association (unqualified): " +
+                              UiSafetyPolicy.Preview(map.RelativePath, 130) + ":" + map.Line)
                             .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                         map is null ? Empty() : VStack(3,
-                            TextBlock("Assembly: " + UiSafetyPolicy.Preview(map.Assembly, 90)),
-                            TextBlock("Source identity digest: " +
-                                UiSafetyPolicy.Preview(map.SourceIdentityDigest, 100))
+                            TextBlock("Repository/commit: " +
+                                UiSafetyPolicy.Preview(map.Repository, 75) + " / " +
+                                UiSafetyPolicy.Preview(map.Commit, 75)),
+                            TextBlock("Graph artifact: " +
+                                UiSafetyPolicy.Preview(map.GraphDocument.ArtifactId, 90) +
+                                " · bytes " + map.GraphBytes),
+                            TextBlock("Graph SHA-256: " + map.GraphDocument.Sha256)
+                                .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                            TextBlock("Source-map artifact: " +
+                                UiSafetyPolicy.Preview(map.SourceMapDocument.ArtifactId, 90) +
+                                " · bytes " + map.SourceMapBytes),
+                            TextBlock("Source-map SHA-256: " + map.SourceMapDocument.Sha256)
                                 .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)),
                         TextBlock("Cross-stage source/RTL navigation is blocked without a unique, exact accepted relation and target identity.")
                             .FontSize(11).Opacity(0.7).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
