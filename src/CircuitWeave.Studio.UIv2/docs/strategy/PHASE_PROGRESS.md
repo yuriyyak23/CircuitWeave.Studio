@@ -57,22 +57,3 @@ async choice gate; добавлены Back/Forward, Alt+Left/Right, stage key
 `(projectId, revision, view)`, guards текущего accepted snapshot и
 тестовые отрицательные сценарии. Это **изменения исходников**, а не
 подтверждённая Windows QA. Подробности: [phase ledger](../implementation/UXV2_DOCS_PHASE_II.md).
-
-
-## Draft increment: UXV2-IMPORT / S01 (18.11.2026)
-
-На базе актуального для ветки `master`
-`9eb44128f424d20407b4cd28d3354aa823e598ab`:
-отдельный **local authoring** import C# template, не producer publication.
-Menu/Overview → `ImportTemplatePage`; independent state/cancel,
-owner-bound source/folder picker, bounded Roslyn syntax scan,
-original-byte SHA re-read, preview of exact path, single CreateNew JSON.
-`StudioWorkspaceSession` и S01 captured source остаются неизменными;
-локальные шаблоны не превращаются в HWIR, RTL, Qualified или Verified.
-
-**Source present ≠ gate passed.** CI `ui-v2-windows.yml`: результат отмечать
-по фактическому PR run и шагам. До результата: `NotRun/Unknown`.
-Программа может собираться, но native UIA/Narrator/High Contrast/DPI,
-keyboard focus, multi-file/folder import, unsafe-path/ACL races и
-producer-qualified source spans остаются отдельными незакрытыми gates.
-Подробная маркировка T01–T07: [PLAN_UXV2-IMPORT](migration/PLAN_UXV2-IMPORT.md).
