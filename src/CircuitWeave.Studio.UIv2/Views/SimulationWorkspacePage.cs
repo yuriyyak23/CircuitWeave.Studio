@@ -381,27 +381,43 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             setExactPage(null);
         }
 
+        bool CanChangePins() => current && !Props.Stale &&
+            ReferenceEquals(Props.Session, session) && Props.Revision == revision;
+
+        void RevealPinned(StudioSignalDescription signal)
+        {
+            if (!CanChangePins()) return;
+            int index = Array.IndexOf(pinNames, signal.HierarchicalName);
+            if (index < 0) return;
+            setSelected(signal.HierarchicalName);
+            setPinnedPage(index / WaveformIndexedViewport.RowsPerPage);
+            setExactPage(null);
+        }
+
         void MovePin(string name, bool upward)
         {
+            if (!CanChangePins()) return;
             string[] reordered = pinNames.ToArray();
             int i = Array.IndexOf(reordered, name);
             int j = upward ? i - 1 : i + 1;
             if (i < 0 || j < 0 || j >= reordered.Length) return;
             (reordered[i], reordered[j]) = (reordered[j], reordered[i]);
             setPinned(reordered);
+            setPinnedPage(j / WaveformIndexedViewport.RowsPerPage);
         }
 
         void Pin(StudioSignalDescription signal)
         {
-            string[] currentPins = pinNames;
-            if (currentPins.Contains(signal.HierarchicalName, StringComparer.Ordinal))
-                setPinned(currentPins.Where(s => s != signal.HierarchicalName).ToArray());
-            else if (currentPins.Length < WaveformIndexedViewport.MaxPinned)
-                setPinned([.. currentPins, signal.HierarchicalName]);
-            else
+            if (!CanChangePins()) return;
+            WaveformPinUpdate? update = WaveformIndexedViewport.TogglePin(pinNames, signal.HierarchicalName);
+            if (update is null)
+            {
                 setDiagnostic("Maximum 64 pinned signals; unpin another signal first.");
-            setSelected(signal.HierarchicalName);
-            setPinnedPage(0);
+                return;
+            }
+            setPinned(update.Pins);
+            setSelected(update.SelectedSignal);
+            setPinnedPage(update.Page);
             setExactPage(null);
         }
 
@@ -697,11 +713,12 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                         SignalBrowser(hierarchy!, choices, hasNextSignals, browser is null,
                                             browser?.Error, pinNames,
                                             signalPage, scopePage, scope, query,
-                                            setQuery, setSignalPage, setScopePage, setScope, Pin)
+                                            setQuery, setSignalPage, setScopePage, setScope, Pin, RevealPinned)
                                             .Grid(row: 0, column: 0),
                                         VStack(4,
                                             HStack(6,
-                                                TextBlock("Pinned " + pinNames.Length + " · rows " +
+                                                TextBlock(pinNames.Length == 0 ? "No pinned signals" :
+                                                    "Pinned " + pinNames.Length + " · rows " +
                                                     (pinnedPage * WaveformIndexedViewport.RowsPerPage + 1) +
                                                     "–" + Math.Min(pinNames.Length,
                                                         (pinnedPage + 1) * WaveformIndexedViewport.RowsPerPage))
@@ -864,7 +881,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         StudioSignalDescription[] choices, bool hasNext, bool searching,
         string? searchError, IReadOnlyList<string> pins, int page, int scopePage,
         string scope, string query, Action<string> search, Action<int> move,
-        Action<int> moveScope, Action<string> chooseScope, Action<StudioSignalDescription> pin)
+        Action<int> moveScope, Action<string> chooseScope, Action<StudioSignalDescription> pin,
+        Action<StudioSignalDescription> reveal)
     {
         IReadOnlyList<string> scopes = hierarchy.Children(scope);
         return VStack(3,
@@ -908,12 +926,21 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 choices.Length == 0 ? TextBlock("No signal matches. Change scope or search.").FontSize(11) :
                 Empty(),
             ForEach(choices, s =>
-                Button((pins.Contains(s.HierarchicalName, StringComparer.Ordinal) ? "● " : "+ ") +
-                    UiSafetyPolicy.Preview(s.HierarchicalName, 23),
-                    () => pin(s)).Width(188).Height(28)
-                    .AutomationName("Pin or unpin exact " + s.HierarchicalName +
-                        ", code " + s.VcdCode + ", width " + s.Width)
-                    .WithKey(s.HierarchicalName + "|" + s.VcdCode)),
+            {
+                bool pinned = pins.Contains(s.HierarchicalName, StringComparer.Ordinal);
+                string label = UiSafetyPolicy.Preview(s.HierarchicalName, 23);
+                return HStack(4,
+                    Button(label, () =>
+                    {
+                        if (pinned) reveal(s);
+                        else pin(s);
+                    }).Width(154).Height(28)
+                        .AutomationName((pinned ? "Reveal pinned " : "Pin and reveal ") +
+                            s.HierarchicalName + ", code " + s.VcdCode + ", width " + s.Width),
+                    pinned ? Button("−", () => pin(s)).Width(30).Height(28)
+                        .AutomationName("Unpin " + s.HierarchicalName) : Empty())
+                    .WithKey(s.HierarchicalName + "|" + s.VcdCode);
+            }),
             hierarchy.ScopeTruncated
                 ? TextBlock("Scope tree bounded; more scopes not materialized.").FontSize(10)
                 : Empty()
