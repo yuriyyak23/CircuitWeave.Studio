@@ -4,6 +4,7 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Graph;
+using CircuitWeave.Studio.UIv2.State;
 using CircuitWeave.Studio.UIv2.Waveforms;
 
 namespace CircuitWeave.Studio.UIv2.Analytics;
@@ -70,17 +71,43 @@ internal static class EngineeringAnalyticsProjection
             .Take(2).ToArray();
         StudioArtifactInspection? graphArtifact = exactGraph.Length == 1 &&
             IsUnique(session, exactGraph[0]) ? exactGraph[0] : null;
-        bool graphCurrent = graphArtifact is not null && graph is not null &&
-            graph.IsCurrent(session, revision);
+        bool graphCurrent = graphArtifact is not null &&
+            ArtifactDocumentIdentity.Capture(session, revision, graphArtifact) is not null;
+        string graphUnavailable = graph is null ? graphReason :
+            "NoData: graph lacks a unique exact manifest SHA and byte length.";
         AnalyticsArtifactOrigin? graphOrigin = graphCurrent ? Origin(graphArtifact!) : null;
         Add("graph:nodes", "HWIR", "Published nodes",
             graphCurrent ? session.Graph.Nodes.Count : null, "nodes",
             "Exact accepted graph; structural count, not synthesized cells.",
-            graphOrigin, graphReason);
+            graphOrigin, graphUnavailable);
         Add("graph:edges", "HWIR", "Published edges",
             graphCurrent ? session.Graph.Edges.Count : null, "edges",
             "Exact accepted graph; structural count, not connections in a placed netlist.",
-            graphOrigin, graphReason);
+            graphOrigin, graphUnavailable);
+        if (graphOrigin is not null)
+        {
+            // The accepted graph already passed the node budget in HwirGraphCapture.
+            var counts = new SortedDictionary<StudioGraphNodeKind, long>();
+            long unrecognized = 0;
+            foreach (StudioGraphNode node in session.Graph.Nodes)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!Enum.IsDefined(node.Kind))
+                {
+                    unrecognized++;
+                    continue;
+                }
+                counts[node.Kind] = counts.GetValueOrDefault(node.Kind) + 1;
+            }
+
+            const string kindMethod = "Exact accepted graph; counts use published node kinds.";
+            foreach (var (kind, count) in counts)
+                Add("graph:kind:" + kind, "HWIR node kind", kind.ToString(), count, "nodes",
+                    kindMethod, graphOrigin, "");
+            if (unrecognized > 0)
+                Add("graph:kind:unrecognized", "HWIR node kind", "Unrecognized", unrecognized,
+                    "nodes", kindMethod, graphOrigin, "");
+        }
         cancellationToken.ThrowIfCancellationRequested();
 
         StudioArtifactInspection? source = UniqueInspected(session, StudioArtifactKind.SourceInventory);

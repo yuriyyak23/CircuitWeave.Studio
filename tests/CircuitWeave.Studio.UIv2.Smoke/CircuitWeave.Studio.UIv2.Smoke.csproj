@@ -79,6 +79,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformArtifactAssociation.cs" Link="WaveformArtifactAssociation.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageAvailability.cs" Link="StageAvailability.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageOverviewProjection.cs" Link="StageOverviewProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Analytics/EngineeringAnalyticsProjection.cs" Link="EngineeringAnalyticsProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/PassiveToolProfile.cs" Link="PassiveToolProfile.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/ToolReadiness.cs" Link="ToolReadiness.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Traceability/ExactSourceTarget.cs" Link="ExactSourceTarget.cs" />

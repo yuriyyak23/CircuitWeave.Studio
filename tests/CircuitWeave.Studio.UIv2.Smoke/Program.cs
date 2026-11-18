@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using CircuitWeave.Studio.UIv2.Analytics;
 using CircuitWeave.Studio.UIv2.Graph;
 using CircuitWeave.Studio.WinUI.Components;
 using CircuitWeave.Studio.UIv2.Evidence;
@@ -504,6 +505,16 @@ StudioWorkspaceSession Session(StudioGraphSnapshot graph,
 var basic = Graph([top, op, port],
     [new("edge:real", "op", "port", StudioGraphEdgeKind.Drives)]);
 var accepted = Session(basic, shaA);
+var analyticsKinds = EngineeringAnalyticsProjection.Build(accepted, 7, false).Rows
+    .Where(row => row.Group == "HWIR node kind").ToArray();
+Check(analyticsKinds.Length == 3 && analyticsKinds.Sum(row => row.Value) == 3 &&
+      analyticsKinds.All(row => row.Availability == "UI-derived / Unqualified" &&
+          row.Origin is { Sha256: var digest } && digest == shaA),
+    "Analytics kind counts use the exact admitted graph origin");
+Check(!EngineeringAnalyticsProjection.Build(Session(basic, shaB), 7, false).Rows
+          .Any(row => row.Group == "HWIR node kind") &&
+      EngineeringAnalyticsProjection.Build(accepted, 7, true).Rows.Count == 0,
+    "Analytics kind breakdown excludes wrong-SHA and stale graph captures");
 var (graphCapture, description) = HwirGraphCapture.Inspect(accepted, 7);
 Check(graphCapture is not null && description.Contains("StructuralOnly"), "S03 exact accepted graph identity");
 Check(graphCapture!.IsCurrent(accepted, 7), "S03 current artifact/revision");
