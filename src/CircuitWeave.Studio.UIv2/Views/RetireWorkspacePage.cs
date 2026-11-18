@@ -1,3 +1,4 @@
+using System.Globalization;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Safety;
@@ -62,6 +63,9 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
         ((RetireObservationSnapshot? Snapshot, int? TraceOrdinal) reverse,
             Action<(RetireObservationSnapshot?, int?)> setReverse) =
             UseState<(RetireObservationSnapshot?, int?)>((null, null));
+        ((RetireObservationSnapshot? Snapshot, int? TraceOrdinal, string Text) exact,
+            Action<(RetireObservationSnapshot?, int?, string)> setExact) =
+            UseState<(RetireObservationSnapshot?, int?, string)>((null, null, ""));
         (string? selectedKey, Action<string?> setSelectedKey) = UseState<string?>(null);
 
         UseEffect(() =>
@@ -108,8 +112,15 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
         bool canReverse = mode == 0 && traceOrdinal.HasValue;
         bool newestFirst = canReverse && ReferenceEquals(reverse.Snapshot, snapshot) &&
             reverse.TraceOrdinal == traceOrdinal;
+        string sequenceText = canReverse && ReferenceEquals(exact.Snapshot, snapshot) &&
+            exact.TraceOrdinal == traceOrdinal ? exact.Text : "";
+        long sequence = 0;
+        bool parsedSequence = sequenceText.Length is > 0 and <= 19 &&
+            sequenceText.All(char.IsAsciiDigit) &&
+            long.TryParse(sequenceText, NumberStyles.None, CultureInfo.InvariantCulture, out sequence);
+        bool sequenceValid = sequenceText.Length == 0 || parsedSequence;
         RetireQuery filter = new(sourceKind, traceOrdinal, contextId, term,
-            mode == 1, incomplete, page, newestFirst);
+            mode == 1, incomplete, page, newestFirst, parsedSequence ? sequence : null);
 
         UseEffect(() =>
         {
@@ -117,7 +128,7 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
             long ticket = Interlocked.Increment(ref _queryTicket);
             setQueried(null);
             setSelectedKey(null);
-            if (session is not null && snapshot is not null && !Props.Stale && contextValid)
+            if (session is not null && snapshot is not null && !Props.Stale && contextValid && sequenceValid)
             {
                 _ = Task.Run(() =>
                 {
@@ -138,9 +149,9 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
             }
             return () => { stop.Cancel(); Interlocked.Increment(ref _queryTicket); };
         }, session, revision, snapshot, source, document, context, term, mode,
-            incomplete, page, newestFirst, contextValid, Props.Stale);
+            incomplete, page, newestFirst, contextValid, sequenceText, Props.Stale);
 
-        RetireQueryPage? result = queried is not null && snapshot is not null &&
+        RetireQueryPage? result = contextValid && sequenceValid && queried is not null && snapshot is not null &&
             ReferenceEquals(queried.Session, session) && queried.Revision == revision &&
             ReferenceEquals(queried.Snapshot, snapshot) && queried.Query == filter && !Props.Stale
                 ? queried.Page : null;
@@ -181,17 +192,17 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
                     placeholderText: "PC / instruction / sequence (max 64)")
                     .Width(280).AutomationName("Filter raw retire PC, instruction or sequence"),
                 ComboBox(new[] { "All source kinds", "golden", "rtl" }, source,
-                    value => { setSource(value); setDocument(0); setPage(0); setReverse((null, null)); })
+                    value => { setSource(value); setDocument(0); setPage(0); setReverse((null, null)); setExact((null, null, "")); })
                     .Header("Source kind").Width(146).AutomationName("Retire source kind"),
                 ComboBox(documents, Math.Clamp(document, 0, documents.Length - 1),
-                    value => { setDocument(value); setPage(0); setReverse((null, null)); })
+                    value => { setDocument(value); setPage(0); setReverse((null, null)); setExact((null, null, "")); })
                     .Header("Document").Width(250).AutomationName("Trace-local document")),
             HStack(8,
                 TextBox(context, value => { setContext(value); setPage(0); },
                     placeholderText: "Observed context ID")
                     .Width(165).AutomationName("Filter observed retire context (not lane ID)"),
                 ComboBox(new[] { "Event table", "Trace-local cycles" }, mode,
-                    value => { setMode(value); setPage(0); setReverse((null, null)); })
+                    value => { setMode(value); setPage(0); setReverse((null, null)); setExact((null, null, "")); })
                     .Header("View").Width(195).AutomationName("Retire table or local timeline"),
                 Button(incomplete ? "Incomplete only ✓" : "Include incomplete",
                     () => { setIncomplete(!incomplete); setPage(0); })
@@ -202,14 +213,27 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
                         setPage(0);
                     }).AutomationName(newestFirst ? "Sort by increasing trace-local sequence" :
                         "Sort by decreasing trace-local sequence") : Empty()),
+            canReverse ? TextBox(sequenceText, value =>
+                {
+                    if (RetireObservationProjection.CanCommit(new(session, revision),
+                        new(Props.Session, Props.Revision), cancelled: false, stale: Props.Stale))
+                    {
+                        setExact((snapshot, traceOrdinal, value[..Math.Min(value.Length, 20)]));
+                        setPage(0);
+                    }
+                }, placeholderText: "Exact decimal sequence")
+                .Width(220).AutomationName("Find exact sequence in selected retire document") : Empty(),
             !contextValid
                 ? TextBlock("Blocked: context ID must be 0–1023 or empty.").FontSize(12)
+                : !sequenceValid
+                    ? TextBlock("Blocked: enter a nonnegative decimal sequence.").FontSize(12)
                 : mode == 1
                     ? TextBlock("Timeline uses only observed cycle values in ONE selected document. " +
                         "Missing cycle remains Unknown in the event table; clock frequency and phase are NotAvailable.")
                         .FontSize(12)
                     : TextBlock("Sequence is source-document-local; context ID is NOT a typed lane. Missing cycle = Unknown.")
                         .FontSize(12),
+            !contextValid || !sequenceValid ? Empty() :
             result?.Blocked is not null
                 ? WorkspaceChrome.Empty("Filter blocked", result.Blocked)
                 : result is null

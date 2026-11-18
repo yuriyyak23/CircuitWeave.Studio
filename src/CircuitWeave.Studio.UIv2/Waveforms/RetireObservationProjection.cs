@@ -27,7 +27,7 @@ public sealed record RetireObservationSnapshot(
 public sealed record RetireQuery(
     string? SourceKind = null, int? TraceOrdinal = null, int? ContextId = null,
     string Search = "", bool Timeline = false, bool IncompleteOnly = false, int Page = 0,
-    bool NewestSequenceFirst = false);
+    bool NewestSequenceFirst = false, long? ExactSequence = null);
 
 public sealed record RetireQueryPage(
     IReadOnlyList<RetireObservedRow> Rows, int Matches, bool HasMore, string? Blocked = null);
@@ -117,6 +117,9 @@ public static class RetireObservationProjection
             return new([], 0, false, "NotAvailable: select exactly one trace document for its local cycle timeline.");
         if (query.NewestSequenceFirst && (query.Timeline || query.TraceOrdinal is null))
             return new([], 0, false, "NotAvailable: select one trace document in the event table to reverse sequence order.");
+        if (query.ExactSequence is long sequence &&
+            (sequence < 0 || query.Timeline || query.TraceOrdinal is null))
+            return new([], 0, false, "NotAvailable: select one trace document in the event table for exact sequence lookup.");
         if (query.TraceOrdinal is int ordinal &&
             !capture.Documents.Any(d => d.Ordinal == ordinal &&
                 (query.SourceKind is null || d.SourceKind == query.SourceKind)))
@@ -137,6 +140,7 @@ public static class RetireObservationProjection
             (query.SourceKind is null || row.SourceKind == query.SourceKind) &&
             (query.TraceOrdinal is null || row.TraceOrdinal == query.TraceOrdinal) &&
             (query.ContextId is null || row.ContextId == query.ContextId) &&
+            (query.ExactSequence is null || row.Sequence == query.ExactSequence) &&
             (!query.IncompleteOnly || row.Incomplete) &&
             (!query.Timeline || row.Cycle.HasValue) &&
             (query.Search.Length == 0 ||
