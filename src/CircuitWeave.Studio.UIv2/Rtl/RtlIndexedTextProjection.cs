@@ -24,7 +24,7 @@ public sealed class RtlIndexedTextProjection
     public const int MaxSearchHits = 80;
     public const int MaxTextMarkers = 64;
 
-    private readonly record struct LineSpan(int Start, int Length);
+    private readonly record struct LineSpan(int Start, int Length, RtlLexicalContext LexicalContext);
     private readonly string _text;
     private readonly LineSpan[] _lines;
     private readonly RtlTextMarker[] _markers;
@@ -76,6 +76,7 @@ public sealed class RtlIndexedTextProjection
         List<RtlTextMarker> markers = new();
         int cursor = 0;
         bool partial = cap < text.Length;
+        RtlLexicalContext context = RtlLexicalContext.Code;
         while (cursor < cap && lines.Count < MaxIndexedLines)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -87,7 +88,8 @@ public sealed class RtlIndexedTextProjection
                 cursor++;
             }
             int lineLength = cursor - start;
-            lines.Add(new(start, lineLength));
+            lines.Add(new(start, lineLength, context));
+            context = RtlSyntaxColoring.Advance(text.AsSpan(start, lineLength), context);
             if (markers.Count < MaxTextMarkers)
             {
                 int prefixLength = Math.Min(128, lineLength);
@@ -107,7 +109,7 @@ public sealed class RtlIndexedTextProjection
         // which MUST make the capture partial instead of silently complete.
         if (cursor == cap && cap > 0 && text[cap - 1] is ('\r' or '\n'))
         {
-            if (lines.Count < MaxIndexedLines) lines.Add(new(cap, 0));
+            if (lines.Count < MaxIndexedLines) lines.Add(new(cap, 0, context));
             else partial = true;
         }
         partial |= cursor < cap;
@@ -148,7 +150,7 @@ public sealed class RtlIndexedTextProjection
             string visible = _text.Substring(span.Start + offset, length);
             bool clipped = offset != 0 || offset + length < span.Length ||
                 (i == LineCount - 1 && Partial);
-            display.Add(new(i + 1, visible, clipped));
+            display.Add(new(i + 1, visible, clipped) { LexicalContext = span.LexicalContext });
             if (focused) selectedColumnStart = offset + 1;
         }
         return new(display.AsReadOnly(),
