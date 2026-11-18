@@ -42,6 +42,20 @@ internal static class ToolProfileSmoke
             ignored.Pins.Single().Readiness == ToolReadiness.Stale &&
             ignored.Approval == "NotRun" && !ignored.CanApproveOrRun,
             "cancelled/superseded inspection never grants approval");
+        var selection = new ToolProfileDetailsSelection(settings, "graphviz");
+        var manyPins = configured.Pins.Single() with
+        {
+            RuntimePins = Enumerable.Range(0, 33)
+                .Select(index => new KeyValuePair<string, string>($"pin-{index}", sha)).ToArray()
+        };
+        Check(ToolProfileDetailsSelection.RuntimePage(manyPins, 1).Count == 16 &&
+            ToolProfileDetailsSelection.RuntimePage(manyPins, int.MaxValue).Single().Key == "pin-32",
+            "runtime declarations are accessible beyond the first page within fixed page bounds");
+
+        var replaced = PassiveToolProfile.FromSettings(settings with { }, profileFileExists: true);
+        Check(ReferenceEquals(selection.Resolve(configured), configured.Pins.Single()) &&
+            selection.Resolve(stale) is null && selection.Resolve(replaced) is null,
+            "details cannot follow the same tool ID across stale or replaced profile captures");
         return checks;
     }
 }

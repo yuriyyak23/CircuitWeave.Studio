@@ -82,3 +82,12 @@
 - **T07 Partial:** three pure TEST-ONLY assertions (no profile, wrong SHA, stale/no approval); Windows no-process/UIA/keyboard/DPI acceptance deferred.
 
 [Class-level wiring and acceptance notes](../../implementation/UXV2_TOOLS_PASSIVE_PROFILE.md). All local Windows tests NotRun; inspect the Draft PR's real Actions logs before recording PASS/FAIL.
+
+## TOOLS-01 · Runtime declaration pages
+
+Tool Center details now page through projected typed runtime pins in groups of
+16. Details are scoped to the selected settings capture and hidden when that
+profile is stale or replaced. The controls expose declared pins only. Runtime
+closure, host approval and execution still require their owning integrations.
+Two checks are wired into ToolProfileSmoke. Windows build, smoke and native
+keyboard/UIA acceptance require executed CI and native evidence.
