@@ -128,3 +128,18 @@ exact source↔HWIR/IP relations; independent IP qualification and producer
 license/ports/protocol/clock/reset diagnostics; admitted SystemRDL,
 PeakRDL and FuseSoC capture contracts; durable handle-bound immutable read
 under hostile concurrent replacement; real Windows native acceptance.
+
+## BINDINGS-01 · CSR provenance drill-down
+
+Passive CSR capture now shows producer-reported source and tool hashes and the
+distinct published preview and run HWIR hashes. The structural run graph summary
+requires the contract-owned receipt and run IDs, exact SHA and byte lengths,
+and unique manifest/inspection membership. A stale session, substituted receipt
+ID or mismatched run identity fails closed. The summary uses only the existing
+typed loader captures.
+
+Three smoke assertions in the active BindingMatrixChecks entry point cover exact
+pins and stale state, same-digest receipt substitution, and run graph size mismatch.
+T02 remains Partial. RDL/dump and FuseSoC capture require typed importer contracts.
+Independent qualification and exact cross-stage links remain producer-owned.
+Windows build, smoke and native accessibility require executed evidence.

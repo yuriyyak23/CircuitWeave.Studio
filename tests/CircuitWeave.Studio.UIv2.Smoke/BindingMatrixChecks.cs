@@ -8,6 +8,7 @@ internal static class BindingMatrixChecks
 {
     internal static void Run(Action<bool, string> check)
     {
+        CheckCsrCapture(check);
         // Synthetic DTO fixture: tests UI status gates, NOT hardware qualification.
         string a = new('a', 64), b = new('b', 64), d = new('d', 64);
         var manifestRef = new StudioArtifactReference("binding-file", StudioArtifactKind.HardwareBindings,
@@ -212,5 +213,50 @@ internal static class BindingMatrixChecks
         BindingArtifactChoiceChecks.Run(check, session);
         BindingLockComparisonChecks.Run(check, matrix, report);
 
+    }
+
+    private static void CheckCsrCapture(Action<bool, string> check)
+    {
+        const string projectId = "hybridcpu-csr-access";
+        const string receiptId = "csr-access-run-receipt";
+        const string runId = "csr-access-run-hwir";
+        const string previewId = "preview";
+        const string outputId = "csr-access-rtl";
+        string receiptSha = new('a', 64), runSha = new('b', 64);
+        string previewSha = new('c', 64), outputSha = new('d', 64);
+
+        static StudioArtifactInspection Pin(string id, StudioArtifactKind kind, string sha) =>
+            new(new StudioArtifactReference(id, kind, id + ".txt", sha, 16), id + ".txt", sha, true, 16);
+
+        var pin = Pin(receiptId, StudioArtifactKind.CandidateRunProvenance, receiptSha);
+        var run = Pin(runId, StudioArtifactKind.CandidateRunProvenance, runSha);
+        var preview = Pin(previewId, StudioArtifactKind.HardwareIr, previewSha);
+        var output = Pin(outputId, StudioArtifactKind.SystemVerilog, outputSha);
+        var graph = new StudioGraphSnapshot(StudioContractVersions.Graph, "fixture", "top", "test-only", [], []);
+        var project = new StudioProjectManifest(StudioContractVersions.Project, projectId, "test-only",
+            [pin.Artifact, run.Artifact, preview.Artifact, output.Artifact], DefaultGraphArtifactId: previewId);
+        var receipt = new StudioCsrCandidateRunReceipt(projectId, "test-only", receiptSha, "candidate-rtl-simulated",
+            "StructuralOnly", [], 1, 1, "reported only", "test", receiptSha, receiptSha, "test", receiptSha,
+            [new(outputId, outputSha)], runSha, previewSha, true);
+        var session = new StudioWorkspaceSession("fixture", project, graph, [pin, run, preview, output],
+            null, null, null, null, [], CsrCandidateRunReceipt: receipt,
+            CsrCandidateRunHwir: new(runId, runSha, graph, true));
+
+        check(CsrCaptureProjection.IsAdmitted(session, 1, false) &&
+            CsrCaptureProjection.ResolveRunGraph(session, 1, false)?.ArtifactId == runId &&
+            !CsrCaptureProjection.IsAdmitted(session, 1, true),
+            "S02 CSR capture admits exact candidate pins only for a current view");
+
+        var aliased = Pin("receipt-alias", StudioArtifactKind.CandidateRunProvenance, receiptSha);
+        check(!CsrCaptureProjection.IsAdmitted(session with
+        {
+            Project = project with { Artifacts = [aliased.Artifact, run.Artifact, preview.Artifact, output.Artifact] },
+            Artifacts = [aliased, run, preview, output]
+        }, 1, false), "S02 equivalent receipt bytes on another artifact ID cannot replace the receipt");
+
+        check(CsrCaptureProjection.ResolveRunGraph(session with
+        {
+            Artifacts = [pin, run with { ActualSize = run.ActualSize + 1 }, preview, output]
+        }, 1, false) is null, "S02 wrong run graph size refuses structural drill-down");
     }
 }

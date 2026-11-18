@@ -60,6 +60,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Optimization/OptimizationPreviewProjector.cs" Link="OptimizationPreviewProjector.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Optimization/OptimizationWorkbenchProjector.cs" Link="OptimizationWorkbenchProjector.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Bindings/BindingMatrixProjection.cs" Link="BindingMatrixProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Bindings/CsrCaptureProjection.cs" Link="CsrCaptureProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Bindings/BindingArtifactSelection.cs" Link="BindingArtifactSelection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Bindings/BindingLockComparisonProjection.cs" Link="BindingLockComparisonProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Bindings/BindingTriageProjection.cs" Link="BindingTriageProjection.cs" />
