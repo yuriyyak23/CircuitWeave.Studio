@@ -79,5 +79,34 @@ internal static class TraceabilityF12Smoke
             TraceabilityProjector.ResolveSelection(duplicate, ambiguousRows, clicked, null) is null &&
             TraceabilityProjector.ResolveSelection(original, [], null, "node-1") is null,
             "UXV2-TRACE old row keys and filtered-out definitions cannot select a row");
+
+        var duplicateGraph = TraceabilityProjector.Build(session with
+        {
+            Graph = graph with { Nodes = [..graph.Nodes, graph.Nodes[0], graph.Nodes[1]] }
+        }, 9, false);
+        check(duplicateGraph.Exact("node-1") is null &&
+            duplicateGraph.Rows.Count(row => row.GraphNodeId == "top" &&
+                row.Status == TraceRelationStatus.Ambiguous) == 2 &&
+            duplicateGraph.Rows.Single(row => row.GraphNodeId == "node-1").Status ==
+                TraceRelationStatus.Ambiguous,
+            "UXV2-TRACE mapped and graph-only rows expose duplicate node IDs");
+
+        var beyondPreview = TraceabilityProjector.Build(session with
+        {
+            SourceMap = map with
+            {
+                Mappings = [mapping, ..Enumerable.Range(0, TraceabilityProjector.MaxProjectedRows - 1)
+                    .Select(i => mapping with
+                    {
+                        GraphNodeId = "hidden-" + i,
+                        Source = location with { Line = 100 + i }
+                    }), mapping]
+            }
+        }, 10, false);
+        check(beyondPreview.Truncated && beyondPreview.Rows.Count == TraceabilityProjector.MaxProjectedRows &&
+            beyondPreview.TotalRows == TraceabilityProjector.MaxProjectedRows + 2 &&
+            beyondPreview.Rows[0].Status == TraceRelationStatus.Ambiguous &&
+            beyondPreview.Exact("node-1") is null,
+            "UXV2-TRACE a duplicate beyond the preview cap still blocks exact navigation");
     }
 }
