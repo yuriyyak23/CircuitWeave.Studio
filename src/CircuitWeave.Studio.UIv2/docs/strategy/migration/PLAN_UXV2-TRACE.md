@@ -79,3 +79,14 @@ See [implementation ledger](../../implementation/UXV2_TRACE_F12_STRICT_20261118.
 - **T05 Partial:** WinUI F12 and disabled Edit menu via `StudioRoot` → `ExactSourceTargets`, refuses duplicate, wrong SHA, stale/no source line. Exact definition reveals captured published location in trace view only.
 - **T06 Blocked:** typed Source→RTL/physical navigation and read-only source editor cursor transfer need upstream endpoint contracts.
 - **T07 Partial/NotRun:** 2 negative TEST-ONLY smoke assertions added; Windows GUI/UIA/DPI and real publisher QA still NotRun.
+
+## TRACE-01 · Filter by correspondence status
+
+The existing Traceability Explorer combines node/path/symbol search with an
+Exact published, Ambiguous, Unmapped or Not available status filter. Changing
+a filter returns to the first page. Selection uses the current projected row
+instance; an ordinal reused by a new snapshot cannot select its details.
+An external definition selection must pass the active filter to show details.
+The exact F12 gate and producer-owned RTL correspondence dependency still apply.
+Two smoke assertions cover duplicate locations and selection scope. Windows
+build, smoke and native focus acceptance require executed CI or native evidence.

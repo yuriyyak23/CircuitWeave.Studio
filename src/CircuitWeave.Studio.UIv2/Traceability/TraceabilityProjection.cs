@@ -39,6 +39,29 @@ public static class TraceabilityProjector
     public const int MaxProjectedRows = 4096;
     public const int PageSize = 24;
 
+    public static IReadOnlyList<TraceRelationRow> Filter(TraceabilitySnapshot snapshot,
+        string search, TraceRelationStatus? status)
+    {
+        if (search.Length > 128) return [];
+        return snapshot.Rows.Where(row =>
+            (status is null || row.Status == status) &&
+            (search.Length == 0 ||
+             row.GraphNodeId?.Contains(search, StringComparison.OrdinalIgnoreCase) == true ||
+             row.Mapping?.Source?.RelativePath?.Contains(search, StringComparison.OrdinalIgnoreCase) == true ||
+             row.Mapping?.Source?.Symbol?.Contains(search, StringComparison.OrdinalIgnoreCase) == true))
+            .ToArray();
+    }
+
+    public static TraceRelationRow? ResolveSelection(TraceabilitySnapshot snapshot,
+        IReadOnlyList<TraceRelationRow> filtered, TraceRelationRow? selected, string? definitionNode)
+    {
+        if (snapshot.Stale) return null;
+        if (selected is not null)
+            return filtered.FirstOrDefault(row => ReferenceEquals(row, selected));
+        TraceRelationRow? exact = snapshot.Exact(definitionNode);
+        return exact is null ? null : filtered.FirstOrDefault(row => ReferenceEquals(row, exact));
+    }
+
     private static StudioArtifactInspection? UniquePinned(StudioWorkspaceSession session,
         StudioArtifactKind kind, string? id = null)
     {
