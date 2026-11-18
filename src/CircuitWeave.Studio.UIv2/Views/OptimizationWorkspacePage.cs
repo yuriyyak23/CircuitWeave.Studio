@@ -1,6 +1,7 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Optimization;
+using CircuitWeave.Studio.UIv2.DesignSystem;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Safety;
 using Microsoft.UI.Reactor;
@@ -8,7 +9,6 @@ using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Windows.UI.ViewManagement;
 using Windows.ApplicationModel.DataTransfer;
 using static Microsoft.UI.Reactor.Factories;
 
@@ -43,13 +43,14 @@ internal sealed record OptimizationUiState(
 /// </summary>
 internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
 {
+    private readonly SyntaxThemeObserver _syntaxTheme = new();
+
     public override Element Render()
     {
         (OptimizationPrepared? prepared, Action<OptimizationPrepared?>? setPrepared) = UseState<OptimizationPrepared?>(null);
         (OptimizationUiState? stored, Action<OptimizationUiState>? setState) = UseState(new OptimizationUiState(OptimizationDocumentTabs.Empty));
         (OptimizationSearchBatch? searched, Action<OptimizationSearchBatch?>? setSearched) = UseState<OptimizationSearchBatch?>(null);
 
-        var codeHost = this.UseElementRef<Grid>();
         (ElementTheme? highlightTheme, Action<ElementTheme?> setHighlightTheme) =
             UseState<ElementTheme?>(null);
         StudioWorkspaceSession? session = Props.Session;
@@ -242,37 +243,6 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                 setState(stored with { Notice = "Clipboard unavailable: " + ex.GetType().Name });
             }
         }
-
-        bool hasWorkbench = session is not null && !Props.Stale && prepared is not null &&
-            ReferenceEquals(prepared.Session, session) && prepared.Revision == revision &&
-            prepared.Error is null && documents.Count > 0;
-        UseEffect(() =>
-        {
-            if (!hasWorkbench || codeHost.Current is not { } grid)
-                return static () => { };
-
-            var accessibility = new AccessibilitySettings();
-            void Update()
-            {
-                if (ReferenceEquals(codeHost.Current, grid))
-                    setHighlightTheme(accessibility.HighContrast ? null : grid.ActualTheme);
-            }
-            void Loaded(object sender, RoutedEventArgs args) => Update();
-            void ThemeChanged(FrameworkElement sender, object args) => Update();
-            void ContrastChanged(AccessibilitySettings sender, object args) =>
-                grid.DispatcherQueue.TryEnqueue(Update);
-
-            grid.Loaded += Loaded;
-            grid.ActualThemeChanged += ThemeChanged;
-            accessibility.HighContrastChanged += ContrastChanged;
-            Update();
-            return () =>
-            {
-                grid.Loaded -= Loaded;
-                grid.ActualThemeChanged -= ThemeChanged;
-                accessibility.HighContrastChanged -= ContrastChanged;
-            };
-        }, hasWorkbench);
 
         if (session is null)
             return VStack(6,
@@ -766,7 +736,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
             ).Grid(row: 1, column: 0),
             TextBlock((stored.Notice.Length > 0 ? stored.Notice + " · " : "") +
                 "UI display only · no implicit EDA process, source resolver, pass execution or hardware proof.")
-                .FontSize(11).Padding(5).Grid(row: 2, column: 0)).Ref(codeHost);
+                .FontSize(11).Padding(5).Grid(row: 2, column: 0)).OnMount(grid => _syntaxTheme.Attach(grid, setHighlightTheme)).OnUnmount(_ => _syntaxTheme.Detach());
     }
 
     private static Element Field(string label, string? value) =>

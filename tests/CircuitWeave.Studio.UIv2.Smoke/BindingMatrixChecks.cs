@@ -190,7 +190,7 @@ internal static class BindingMatrixChecks
             BindingMatrixAvailability.Blocked, "bad SHA")).Total == 0,
             "S02 blocked matrix cannot emit triage counts");
         check(BindingTriageProjection.Build(large with
-            { Rows = many.Concat(many).ToArray() }).Total == 0,
+            { Rows = large.Rows.Concat(large.Rows).ToArray() }).Total == 0,
             "S02 over-budget or ambiguous triage input is refused");
 
         var similarProvider = Load(report with { Bindings =

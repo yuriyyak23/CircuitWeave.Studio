@@ -1,0 +1,10 @@
+{
+  "schema": "circuitweave.captured-sources/v1",
+  "inventorySha256": "fd297f4c298ba3684c7ca2671d1d874910cd221b22c1225902489d9b7e049c7e",
+  "files": [
+    {
+      "path": "C:\\StudioSample\\HybridCpu.Sample\\AddWordSample.cs",
+      "bytes": "Ly8gU3ludGhldGljIHNhbXBsZSBmb3IgdGhlIFN0dWRpbyBDIyB2aWV3ZXIuCm5hbWVzcGFjZSBIeWJyaWRDcHUuU2FtcGxlOwoKcHVibGljIHN0YXRpYyBjbGFzcyBBZGRXb3JkU2FtcGxlCnsKICAgIHB1YmxpYyBzdGF0aWMgdWludCBBZGQodWludCBsZWZ0LCB1aW50IHJpZ2h0KSA9PiB1bmNoZWNrZWQobGVmdCArIHJpZ2h0KTsKfQo="
+    }
+  ]
+}

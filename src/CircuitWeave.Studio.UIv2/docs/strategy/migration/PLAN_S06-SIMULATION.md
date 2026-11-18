@@ -106,3 +106,15 @@ and out-of-range endpoints cannot zoom. The ordinary zoom uses full-width
 integer arithmetic for the unsigned VCD tick range. Two active smoke assertions
 cover bounds and full-range zoom. Windows build and native focus remain NotRun
 until execution is observed.
+
+## SIM-04 / S06-T04 · Save bounded transitions
+
+The selected complete indexed row can be saved as CSV or static SVG through
+an explicit owner-bound Save Picker. The output is the same bounded UI-derived,
+Unqualified projection used by clipboard, including signal name and source SHA.
+Cancel and a changed session, revision, signal or viewport refuse the write.
+This exports the earlier SHA-bound indexed observation; it does not rehash the
+source after the picker. The UI requires a new local file and rejects paths
+inside the publication and reparse-point directories. Directory checks are not
+an atomic boundary against concurrent filesystem changes. Native picker, accessibility and concurrent filesystem mutation
+acceptance remain NotRun; this is not an evidence or signoff export.

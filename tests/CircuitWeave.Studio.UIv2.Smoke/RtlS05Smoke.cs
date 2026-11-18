@@ -153,6 +153,15 @@ internal static class RtlS05Smoke
         // S05 functional phase IV: indexed FULL accepted preview, test-only strings.
         // This is NOT an SV parser, RTL proof or authority to open original paths.
         var indexed = RtlIndexedTextProjection.Build(items[0]);
+        var crossPageText = string.Concat(Enumerable.Repeat("wire x;\n", RtlIndexedTextProjection.LinesPerPage - 1)) +
+            "/* open\ncontinued */ assign x = 4'hF;\n";
+        var crossPage = RtlIndexedTextProjection.Build(items[0] with { Text = crossPageText });
+        var crossPageLine = crossPage.Page(1).Lines[0];
+        var crossPageRuns = RtlSyntaxColoring.Runs(crossPageLine);
+        Check(crossPageRuns[0] is { Kind: RtlSyntaxKind.Comment, Text: "continued */" } &&
+              crossPageRuns.Any(run => run is { Kind: RtlSyntaxKind.Keyword, Text: "assign" }) &&
+              string.Concat(crossPageRuns.Select(run => run.Text)) == crossPageLine.Text,
+            "indexed next page inherits block comment and preserves decoded text");
         Check(indexed.LineCount == 4 && indexed.Pages == 1 && !indexed.Partial &&
               indexed.Page(0).Lines[1].Number == 2,
               "full indexed accepted preview preserves CRLF/LF line coordinates");

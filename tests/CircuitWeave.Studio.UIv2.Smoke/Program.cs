@@ -32,6 +32,43 @@ checks += ImportTemplateSmoke.Run();
 checks += SourceStageThreeChecks.Run();
 checks += OverviewCapabilitiesSmoke.Run();
 checks += ToolProfileSmoke.Run();
+if (OperatingSystem.IsWindows())
+{
+    var root = new DirectoryInfo(AppContext.BaseDirectory);
+    while (!File.Exists(Path.Combine(root.FullName, "samples", "HybridCPU", "HybridCPU.cwsolution")))
+        root = root.Parent ?? throw new InvalidOperationException("HybridCPU sample is unavailable.");
+    string samplePath = Path.Combine(root.FullName, "samples", "HybridCPU", "HybridCPU.cwsolution");
+    var sample = StudioSolutionFile.Read(samplePath);
+    var admission = await new StudioWorkspaceLoader().OpenAsync(sample.Publication);
+    var sampleSourceIndex = SourceWorkspaceIndex.ForAcceptedSession(admission.Value);
+    var sampleEntry = sampleSourceIndex.Entries.FirstOrDefault(e => e.TextState == SourceTextState.Available);
+    Check(admission.Success && SourceDocumentIdentity.Capture(admission.Value, 1, sampleEntry) is not null &&
+        sampleEntry is not null && sampleSourceIndex.OpenText(sampleEntry)?.Lines.Any(l => l.Text.Contains("unchecked(")) == true,
+        "HybridCPU sample admits and displays hash-bound C# source: " + admission.Error);
+
+    var saveDirectory = Directory.CreateTempSubdirectory("cw-solution-roundtrip-");
+    string savePath = Path.Combine(saveDirectory.FullName, "Saved.cwsolution");
+    try
+    {
+        sample.Write(savePath);
+        var restored = StudioSolutionFile.Read(savePath);
+        var tabs = restored.RestoreTabs(DocumentWorkspace.Initial);
+        Check(restored.Publication == sample.Publication &&
+            restored.CSharpInputs.SequenceEqual(sample.CSharpInputs) &&
+            tabs.Active == WorkbenchView.Sources && tabs.Tabs.Contains(WorkbenchView.Hwir),
+            "Studio solution preserves relative links and stage tabs after reopening");
+        File.WriteAllText(savePath, """{"schema":"unsupported"}""");
+        bool rejected;
+        try { _ = StudioSolutionFile.Read(savePath); rejected = false; }
+        catch (InvalidDataException) { rejected = true; }
+        Check(rejected, "Unknown Studio solution version is refused");
+    }
+    finally
+    {
+        File.Delete(savePath);
+        saveDirectory.Delete();
+    }
+}
 // UXV2-QA: TEST-ONLY CI observations; not a claim that these steps ran.
 // A workflow conclusion alone cannot convert missing/skipped smoke to PASS.
 var syntheticCiPass = CiEvidenceGate.Assess("success",
@@ -164,8 +201,8 @@ Check(UiStrings.Overview(russianUi.Language) == "Обзор проекта" &&
 var acceptedPaths = Enumerable.Range(0, 8).Select(i =>
     Path.Combine(Path.GetTempPath(), "fixture" + i, "studio.project.json")).ToArray();
 var remembered = defaults;
-foreach (string accepted in acceptedPaths)
-    remembered = UiPreferenceStore.RememberAccepted(remembered, accepted);
+foreach (string acceptedPath in acceptedPaths)
+    remembered = UiPreferenceStore.RememberAccepted(remembered, acceptedPath);
 var afterRefusedOrCancel = remembered; // Only successful loader admission calls RememberAccepted.
 Check(remembered.Recent.Count == 6 && remembered.Recent[0] == acceptedPaths[^1] &&
       remembered.Recent.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 6 &&
@@ -325,6 +362,42 @@ Check(chosen.TextState == SourceTextState.Available && sourceIndex.OpenText(chos
     "exact accepted captured file projection");
 
 var codeView = SourceDocumentModel.Create("test-only", hashA, textA, 2000);
+var solutionFixture = Directory.CreateTempSubdirectory("cw-solution-");
+string solutionFixturePath = Path.Combine(solutionFixture.FullName, "Test.slnx");
+string projectFixturePath = Path.Combine(solutionFixture.FullName, "Core.csproj");
+string sourceFixturePath = Path.Combine(solutionFixture.FullName, "Example.cs");
+try
+{
+    File.WriteAllText(solutionFixturePath,
+        """<Solution><Project Path="Core.csproj"/><Project Path="../Outside.csproj"/></Solution>""");
+    File.WriteAllText(projectFixturePath, """<Project><ItemGroup><PackageReference Include="Example"/></ItemGroup></Project>""");
+    File.WriteAllText(sourceFixturePath, "class Example {}");
+    var preview = SolutionOutline.Read(solutionFixturePath, CancellationToken.None);
+    Check(preview.Children[0].Children[0].Children.Single().Label == "Example" &&
+        preview.Children[0].Children[1].Children.Single().Label == "Example.cs" &&
+        preview.Children[1].Label.Contains("unavailable", StringComparison.Ordinal),
+        "Solution preview lists declared dependencies and local files but refuses out-of-scope projects");
+    File.WriteAllText(projectFixturePath, """<!DOCTYPE Project [<!ENTITY x SYSTEM "file:///missing">]><Project>&x;</Project>""");
+    Check(SolutionOutline.Read(projectFixturePath, CancellationToken.None).Label.Contains("unavailable",
+        StringComparison.Ordinal), "Solution preview refuses DTDs");
+}
+finally
+{
+    File.Delete(solutionFixturePath);
+    File.Delete(projectFixturePath);
+    File.Delete(sourceFixturePath);
+    solutionFixture.Delete();
+}
+string syntaxText = "/* comment\r\n" + string.Concat(Enumerable.Repeat("still comment\r\n", 119)) +
+    "end */ class C { string s = \"// literal\"; int n = 42; }";
+var syntaxDoc = SourceDocumentModel.Create("test-only.cs", hashA, syntaxText);
+var syntaxLine = syntaxDoc.VisibleWindow(121).Single();
+var syntaxSpans = CSharpSyntaxColors.Create(syntaxDoc, CancellationToken.None).ForLine(syntaxLine);
+Check(syntaxSpans.Select(span => (span.Kind, syntaxLine.Text[span.Span.Start..span.Span.End]))
+        .SequenceEqual(new[] { (SourceSyntaxKind.Comment, "end */"), (SourceSyntaxKind.Keyword, "class"),
+            (SourceSyntaxKind.Keyword, "string"), (SourceSyntaxKind.Literal, "\"// literal\""),
+            (SourceSyntaxKind.Keyword, "int"), (SourceSyntaxKind.Number, "42") }),
+    "C# syntax preserves offsets across pages and distinguishes comments, strings and numbers");
 Check(codeView.Lines.Count == 4 && codeView.FindFirst("SUM(LONG") == 3,
     "line split and literal case-insensitive search");
 Check(codeView.Window(3).First().Number == 3 &&

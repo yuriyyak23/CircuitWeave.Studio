@@ -9,6 +9,7 @@ using CircuitWeave.Studio.WinUI.Components;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.Windows.Storage.Pickers;
 using Windows.ApplicationModel.DataTransfer;
 using static Microsoft.UI.Reactor.Factories;
 
@@ -27,6 +28,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     private long _viewportTicket;
     private long _browserTicket;
     private long _probeTicket;
+    private long _exportTicket;
+    private WaveformExportContext? _exportContext;
     private sealed record Prepared(StudioWorkspaceSession Session, long Revision,
         WaveformPreviewIndex Index, WaveformSignalHierarchy Hierarchy);
     private sealed record IndexedViewport(StudioWorkspaceSession Session, long Revision,
@@ -151,6 +154,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             }
             return () =>
             {
+                Interlocked.Increment(ref _exportTicket);
                 cancellation.Cancel();
                 _indexOperation?.Cancel();
                 _probeOperation?.Cancel();
@@ -195,6 +199,12 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             : checkedIndex is null ? previewPlots : [];
         WaveformIndexedRow? indexedActive = exact?.Rows.FirstOrDefault(r =>
             r.Signal.HierarchicalName == active?.HierarchicalName);
+        WaveformExportContext nextExportContext = new(exact, active?.HierarchicalName);
+        if (_exportContext != nextExportContext)
+        {
+            _exportContext = nextExportContext;
+            Interlocked.Increment(ref _exportTicket);
+        }
         void CopyVisibleTransitions(bool svg)
         {
             if (Props.Stale || !ReferenceEquals(Props.Session, session) || Props.Revision != revision ||
@@ -221,6 +231,50 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
             {
                 setDiagnostic("Clipboard unavailable.");
+            }
+        }
+
+        async Task SaveVisibleTransitionsAsync(bool svg)
+        {
+            if (Props.Stale || !ReferenceEquals(Props.Session, session) || Props.Revision != revision ||
+                indexedActive is null || artifact is null || exact is null || session is null ||
+                !string.Equals(exact.Index.ObservedSha256, artifact.ActualSha256, StringComparison.OrdinalIgnoreCase))
+                return;
+            string? text = svg
+                ? WaveformIndexedViewport.FormatObservedSvg(indexedActive, exact.Index.ObservedSha256)
+                : WaveformIndexedViewport.FormatObservedCsv(indexedActive, exact.Index.ObservedSha256);
+            if (text is null)
+            {
+                setDiagnostic("Export unavailable: the selected window is incomplete or outside export bounds.");
+                return;
+            }
+            long ticket = Interlocked.Increment(ref _exportTicket);
+            WaveformExportContext context = _exportContext;
+            string extension = svg ? ".svg" : ".csv";
+            try
+            {
+                var owner = ReactorApp.PrimaryWindow?.NativeWindow ??
+                    throw new InvalidOperationException("Main window is unavailable.");
+                FileSavePicker picker = new(owner.AppWindow.Id)
+                {
+                    SuggestedFileName = "waveform-transitions",
+                    DefaultFileExtension = extension
+                };
+                picker.FileTypeChoices.Add(svg ? "SVG" : "CSV", new List<string> { extension });
+                string? destination = (await picker.PickSaveFileAsync())?.Path;
+                if (destination is null) return;
+                if (Interlocked.Read(ref _exportTicket) != ticket || Props.Stale ||
+                    !ReferenceEquals(Props.Session, session) || Props.Revision != revision ||
+                    _exportContext != context ||
+                    !string.Equals(exact.Index.ObservedSha256, artifact.ActualSha256, StringComparison.OrdinalIgnoreCase))
+                    return;
+                WaveformFileExport.WriteNew(destination, session.ProjectPath, extension, text);
+                setDiagnostic("Saved UI-derived transitions. Observation remains Unqualified.");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                InvalidOperationException or ArgumentException or System.Runtime.InteropServices.COMException)
+            {
+                setDiagnostic("Export failed. Choose a new local file outside the publication; existing files are not replaced.");
             }
         }
 
@@ -875,6 +929,17 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                             .AutomationName("Copy static indexed transition SVG markup with source SHA"),
                                         TextBlock("Clipboard includes the selected signal name and SHA-256. " +
                                             "UI-derived, Unqualified.").FontSize(11)),
+                                    HStack(6,
+                                        Button("Save transitions CSV…", () => _ = SaveVisibleTransitionsAsync(false))
+                                            .IsEnabled(indexedActive is { PageComplete: true } saveCsv &&
+                                                saveCsv.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
+                                            .AutomationName("Save current indexed signal transitions as CSV"),
+                                        Button("Save transition SVG…", () => _ = SaveVisibleTransitionsAsync(true))
+                                            .IsEnabled(indexedActive is { PageComplete: true } saveSvg &&
+                                                saveSvg.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
+                                            .AutomationName("Save current indexed signal transitions as SVG"),
+                                        TextBlock("Includes signal name and SHA-256; new local file only. UI-derived, Unqualified.")
+                                            .FontSize(11)),
                                     textFallback
                                         ? TransitionTable(active, indexedActive, pageData, plots) : Empty(),
                                     details

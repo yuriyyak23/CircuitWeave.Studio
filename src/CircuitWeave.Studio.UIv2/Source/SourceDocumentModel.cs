@@ -9,7 +9,10 @@ namespace CircuitWeave.Studio.UIv2.Source;
 /// from the copied source. Partial denotes an omitted suffix, never a complete source line.
 /// </summary>
 public sealed record SourceCodeLine(int Number, string Text, string Eol,
-    int OriginalLength, bool Partial);
+    int OriginalLength, bool Partial)
+{
+    internal int Offset { get; init; }
+}
 
 public sealed record SourceSearchHit(int Line, int Column, string Preview);
 
@@ -29,7 +32,7 @@ public sealed class SourceDocumentModel
     private readonly SourceCodeLine[] _lines;
 
     private SourceDocumentModel(string path, string rawSha, string decodedSha,
-        SourceCodeLine[] lines, bool truncated, int decodedLength)
+        SourceCodeLine[] lines, bool truncated, int decodedLength, string syntaxText)
     {
         ArtifactId = path;
         Sha256 = rawSha;
@@ -37,6 +40,7 @@ public sealed class SourceDocumentModel
         _lines = lines;
         Truncated = truncated;
         DecodedLength = decodedLength;
+        SyntaxText = syntaxText;
     }
 
     // ArtifactId is retained for the S01-A consumer compatibility; it is a file path,
@@ -45,6 +49,7 @@ public sealed class SourceDocumentModel
     public string Sha256 { get; }
     public string DecodedTextSha256 { get; }
     public int DecodedLength { get; }
+    internal string SyntaxText { get; }
     public IReadOnlyList<SourceCodeLine> Lines => _lines;
     public bool Truncated { get; }
     public int PageCount => Math.Max(1, (_lines.Length + PageLines - 1) / PageLines);
@@ -83,8 +88,8 @@ public sealed class SourceDocumentModel
                 else eol = decoded[cursor++].ToString();
             }
             bool endsAtLimit = cursor == limit && limit < decoded.Length && eol.Length == 0;
-            lines.Add(new(lines.Count + 1, prefix, eol, length,
-                visible < length || endsAtLimit));
+            lines.Add(new SourceCodeLine(lines.Count + 1, prefix, eol, length,
+                visible < length || endsAtLimit) { Offset = start });
             if (cursor == limit && eol.Length == 0) break;
         }
         bool omitted = cursor < limit ||
@@ -94,7 +99,7 @@ public sealed class SourceDocumentModel
         string decodedSha = Convert.ToHexString(
             SHA256.HashData(Encoding.UTF8.GetBytes(decoded))).ToLowerInvariant();
         return new(artifactId, sha256, decodedSha, lines.ToArray(),
-            limit < decoded.Length || omitted || lines.Any(x => x.Partial), decoded.Length);
+            limit < decoded.Length || omitted || lines.Any(x => x.Partial), decoded.Length, decoded[..cursor]);
     }
 
     public int ClampLine(int requested) => Math.Clamp(requested, 1, Math.Max(1, _lines.Length));

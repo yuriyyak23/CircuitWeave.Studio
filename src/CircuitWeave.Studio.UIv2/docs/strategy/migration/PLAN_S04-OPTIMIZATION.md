@@ -73,3 +73,7 @@ Colors apply to the bounded, admitted line preview and carry no pass or
 semantic information. Two active smoke checks cover classification ordering
 and the line-length limit. Native appearance and accessibility remain open
 pending a Windows run.
+
+## Локальная проверка подсветки · 18.11.2026
+
+На Windows в Light визуально проверена подсветка MLIR на публикации stage-aware fault winner. Палитра привязана к жизненному циклу созданного элемента; см. также план S05. Smoke проверяет страницу после CRLF. Dark, High Contrast и CI acceptance остаются NotRun; лексическая подсветка не создаёт журнал проходов.

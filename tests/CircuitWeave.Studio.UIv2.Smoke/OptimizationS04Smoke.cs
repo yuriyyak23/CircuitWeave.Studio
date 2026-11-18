@@ -56,6 +56,20 @@ internal static class OptimizationS04Smoke
             MlirLexicalHighlight.Classify(new string('%', OptimizationPreviewProjector.MaxLineCharacters + 1)).Count == 0,
             "quoted slash stays in string and over-limit lines stay plain");
 
+        string pageText = string.Concat(Enumerable.Repeat("module {}\r\n", OptimizationPreviewProjector.PageLines)) +
+            "  %r = arith.constant 12 : i32 // tail\r\n";
+        var pageDocument = OptimizationPreviewProjector.Capture("test-project", 42,
+            [A()], [ap with { Text = pageText }]).Single();
+        var pageLine = OptimizationPreviewProjector.Page(pageDocument, 1)[0];
+        var pageLexemes = MlirLexicalHighlight.Classify(pageLine.Text);
+        Check(pageLine.Number == OptimizationPreviewProjector.PageLines + 1 &&
+            pageLine.Text == "  %r = arith.constant 12 : i32 // tail" &&
+            pageLexemes.Any(x => x.Kind == MlirLexemeKind.Operation &&
+                pageLine.Text.Substring(x.Start, x.Length) == "arith.constant") &&
+            pageLexemes.Any(x => x.Kind == MlirLexemeKind.Comment &&
+                pageLine.Text.Substring(x.Start, x.Length) == "// tail"),
+            "second CRLF page preserves exact decoded line and classifies operation and comment");
+
         var all = OptimizationWorkbenchProjector.SearchAll(docs, "SameName");
         Check(all.Count == 2 && all.Select(h => h.Key).Distinct().Count() == 2,
             "global search groups by exact inspected artifact");

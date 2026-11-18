@@ -9,12 +9,14 @@ namespace CircuitWeave.Studio.UIv2.Panels;
 
 internal sealed record ProjectExplorerProps(StudioWorkspaceSession? Session,
     Action<WorkbenchView> Open, Action<string> SelectNode, string? SelectedNode,
-    bool ShowGraphNodes);
+    bool ShowGraphNodes, Action Hide);
 
 internal sealed class ProjectExplorerPanel : Component<ProjectExplorerProps>
 {
     public override Element Render() => VStack(6,
-        TextBlock("PROJECT EXPLORER").Bold().FontSize(13).Padding(12),
+        HStack(5, TextBlock("PROJECT EXPLORER").Bold().FontSize(13).Padding(8),
+            Button("×", Props.Hide).AutomationName("Hide Project Explorer")
+                .ToolTip("Hide Project Explorer. Reopen it from View.")),
         Props.Session is null
             ? TextBlock("Open a publication to browse artifacts.").Padding(12)
             : ScrollView(VStack(5,

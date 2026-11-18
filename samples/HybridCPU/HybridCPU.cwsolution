@@ -1,0 +1,13 @@
+{
+  "schema": "cwstudio.solution/v1",
+  "publication": "studio.project.json",
+  "cSharpInputs": [
+    "CSharpSample/HybridCpu.Sample.csproj"
+  ],
+  "tabs": [
+    "Overview",
+    "Sources",
+    "Hwir"
+  ],
+  "activeTab": "Sources"
+}

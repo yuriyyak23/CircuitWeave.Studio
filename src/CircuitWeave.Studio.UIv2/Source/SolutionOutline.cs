@@ -1,0 +1,138 @@
+using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace CircuitWeave.Studio.UIv2.Source;
+
+internal enum SolutionNodeKind { Notice, Solution, Project, Folder, Dependencies, Reference, SourceFile }
+
+internal sealed record SolutionNode(string Label, SolutionNode[] Children, string? Detail = null,
+    SolutionNodeKind Kind = SolutionNodeKind.Notice);
+
+internal static class SolutionOutline
+{
+    private const int MaxFileBytes = 512 * 1024;
+    private static readonly Regex SolutionProject = new(
+        "^Project\\(\"[^\"]+\"\\)\\s*=\\s*\"([^\"]+)\"\\s*,\\s*\"([^\"]+\\.csproj)\"",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    public static SolutionNode Read(string path, CancellationToken token)
+    {
+        string scope = Path.GetDirectoryName(path)!;
+        int budget = 500;
+        SolutionNode Leaf(string label, string? detail = null) => new(label, [], detail);
+        bool Take()
+        {
+            token.ThrowIfCancellationRequested();
+            return budget-- > 0;
+        }
+
+        string Resolve(string directory, string relative)
+        {
+            if (Path.IsPathRooted(relative) || relative.IndexOfAny(['*', '?', '$', '@', '%', ':']) >= 0)
+                throw new InvalidDataException();
+            string full = Path.GetFullPath(relative, directory);
+            string local = Path.GetRelativePath(scope, full);
+            if (Path.IsPathRooted(local) || local == ".." ||
+                local.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                throw new InvalidDataException();
+            return full;
+        }
+
+        static void CheckPath(string path)
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException();
+            for (DirectoryInfo? parent = new(Path.GetDirectoryName(path)!); parent is not null; parent = parent.Parent)
+                if ((parent.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException();
+        }
+
+        string ReadText(string file)
+        {
+            CheckPath(file);
+            using var stream = File.OpenRead(file);
+            if (stream.Length > MaxFileBytes) throw new InvalidDataException();
+            using var reader = new StreamReader(stream);
+            char[] data = new char[MaxFileBytes + 1];
+            int count = reader.ReadBlock(data, 0, data.Length);
+            if (count > MaxFileBytes) throw new InvalidDataException();
+            return new string(data, 0, count);
+        }
+
+        XElement ReadXml(string file)
+        {
+            using var reader = XmlReader.Create(new StringReader(ReadText(file)),
+                new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+            return XElement.Load(reader);
+        }
+
+        SolutionNode[] Files(string directory, int depth)
+        {
+            if (depth > 6) return [Leaf("Folder depth limit")];
+            List<SolutionNode> result = [];
+            foreach (var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
+            {
+                if (!Take()) { result.Add(Leaf("Preview limit reached")); break; }
+                if ((entry.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Hidden)) != 0)
+                    continue;
+                if (entry is DirectoryInfo && entry.Name is not ("bin" or "obj" or ".git" or ".vs"))
+                {
+                    var children = Files(entry.FullName, depth + 1);
+                    if (children.Length > 0) result.Add(new(entry.Name, children, Kind: SolutionNodeKind.Folder));
+                }
+                else if (entry.Extension.Equals(".cs", StringComparison.OrdinalIgnoreCase))
+                    result.Add(new(entry.Name, [], entry.FullName, SolutionNodeKind.SourceFile));
+            }
+            return result.OrderByDescending(n => n.Children.Length > 0)
+                .ThenBy(n => n.Label, StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+
+        SolutionNode Project(string directory, string relative)
+        {
+            string label = Path.GetFileNameWithoutExtension(relative);
+            try
+            {
+                string file = Resolve(directory, relative);
+                if (!Path.GetExtension(file).Equals(".csproj", StringComparison.OrdinalIgnoreCase))
+                    return Leaf(label, "Unsupported project type");
+                var xml = ReadXml(file);
+                var dependencies = xml.Descendants().Where(e =>
+                    e.Name.LocalName is "ProjectReference" or "PackageReference" or "Reference")
+                    .TakeWhile(_ => Take()).Select(e => new SolutionNode(
+                        (string?)e.Attribute("Include") ?? (string?)e.Attribute("Update") ?? e.Name.LocalName,
+                        [], e.Name.LocalName, SolutionNodeKind.Reference)).ToArray();
+                var projectDir = Path.GetDirectoryName(file)!;
+                return new(label, [new("Declared dependencies", dependencies, Kind: SolutionNodeKind.Dependencies),
+                    new("C# files on disk", Files(projectDir, 0), Kind: SolutionNodeKind.Folder)],
+                    file, SolutionNodeKind.Project);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+                XmlException or ArgumentException or NotSupportedException)
+            {
+                return Leaf(label + " · unavailable", "Missing, unsupported or outside the selected scope");
+            }
+        }
+
+        try
+        {
+            string name = Path.GetFileName(path);
+            if (Path.GetExtension(path).Equals(".csproj", StringComparison.OrdinalIgnoreCase))
+                return Project(scope, name);
+            IEnumerable<string> projects = Path.GetExtension(path).Equals(".slnx", StringComparison.OrdinalIgnoreCase)
+                ? ReadXml(path).Descendants("Project").Select(e => (string?)e.Attribute("Path")).OfType<string>()
+                : ReadText(path).Split('\n').Select(line => SolutionProject.Match(line.TrimStart()))
+                    .Where(m => m.Success).Select(m => m.Groups[2].Value);
+            var nodes = projects.Distinct(StringComparer.OrdinalIgnoreCase).Take(48)
+                .Select(p => Project(scope, p)).ToList();
+            if (nodes.Count == 48 || budget <= 0) nodes.Add(Leaf("Preview limit reached"));
+            if (nodes.Count == 0) nodes.Add(Leaf("No C# projects declared"));
+            return new(name, nodes.ToArray(), path, SolutionNodeKind.Solution);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+            XmlException or ArgumentException or NotSupportedException)
+        {
+            return Leaf(Path.GetFileName(path) + " · unavailable", "Cannot read solution within preview limits");
+        }
+    }
+}

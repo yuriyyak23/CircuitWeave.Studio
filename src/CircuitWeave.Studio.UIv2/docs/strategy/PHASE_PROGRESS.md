@@ -21,3 +21,5 @@
 `Infrastructure/Unknown` применяется к завершившемуся workflow без доступных job steps или логов. [External Tools на исходном master](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44309604736) завершился `failure` без шагов Windows job. Отсутствие наблюдаемого запуска оставляет restore/build/smoke/native `NotRun`. Артефакт или producer PASS сам по себе не дают `Verified`, `Qualified` или signoff.
 
 [Реестр открытых работ](migration/OPEN_ITERATION_REGISTER_2026-11-18.md) · [Планы фаз](migration/README.md) · [Критерии приёмки](ACCEPTANCE.md).
+
+Локальная итерация 18.11.2026: S06 добавляет сохранение ограниченного CSV/SVG выбранного сигнала; UIv2 Debug build PASS (77 warnings), UIv2 smoke PASS (829 проверок). Native picker, GUI и accessibility — NotRun. Детали и ограничения — [план S06](migration/PLAN_S06-SIMULATION.md), [единая очередь](migration/OPEN_STUDIO_QUEUE_2026-11-18.md).

@@ -21,10 +21,15 @@ internal static class HwirDirectedLayout
     internal readonly record struct Viewport(double Zoom, double PanX, double PanY);
 
     internal static HwirGraphProjection.Slice Arrange(
-        HwirGraphProjection.Slice slice, CancellationToken token = default)
+        HwirGraphProjection.Slice slice, CancellationToken token = default) =>
+        Arrange(slice, out _, token);
+
+    internal static HwirGraphProjection.Slice Arrange(
+        HwirGraphProjection.Slice slice, out bool compactOverview, CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(slice);
         token.ThrowIfCancellationRequested();
+        compactOverview = false;
         if (slice.Nodes.Count == 0) return slice;
         // Only the already bounded slice participates. Stable IDs, not display names.
         HwirGraphProjection.PlacedNode[] structural = slice.Nodes.Where(n => n.Node.Kind is
@@ -66,43 +71,64 @@ internal static class HwirDirectedLayout
 
         IGrouping<int, HwirGraphProjection.PlacedNode>[] buckets = signal.GroupBy(n => columns[n.Node.Id]).OrderBy(g => g.Key).ToArray();
         int largest = buckets.Select(g => g.Count()).DefaultIfEmpty(1).Max();
+        // Wide fan-out and ownership-heavy windows can put most cards in one rank.
+        // Wrap the ranks in reading order so Fit has a useful overview in that case.
+        compactOverview = largest > 12;
         double signalTop = structural.Length == 0 ? 36 :
             36 + Math.Ceiling(structural.Length / 8.0) * RowPitch + 35;
         Dictionary<string, HwirGraphProjection.PlacedNode> byId =
             new(StringComparer.Ordinal);
 
-        for (int i = 0; i < structural.Length; i++)
+        if (compactOverview)
         {
-            token.ThrowIfCancellationRequested();
-            HwirGraphProjection.PlacedNode original = structural[i];
-            byId.Add(original.Node.Id, original with
+            int perRow = (int)Math.Ceiling(Math.Sqrt(slice.Nodes.Count * 0.85));
+            int slot = 0;
+            foreach (var node in structural.Concat(buckets.SelectMany(layer => layer)))
             {
-                X = 36 + (i % 8) * ColumnPitch,
-                Y = 36 + (i / 8) * RowPitch
-            });
+                token.ThrowIfCancellationRequested();
+                byId.Add(node.Node.Id, node with
+                {
+                    X = 36 + slot % perRow * (NodeWidth + 25),
+                    Y = 36 + slot / perRow * (NodeHeight + 19)
+                });
+                slot++;
+            }
         }
-
-        foreach (IGrouping<int, HwirGraphProjection.PlacedNode>? layer in buckets)
+        else
         {
-            token.ThrowIfCancellationRequested();
-            // Place siblings near their already placed actual drivers. There are
-            // no hypothetical edges and every tie is resolved by exact node ID.
-            HwirGraphProjection.PlacedNode[] ordered = layer.OrderBy(n =>
+            for (int i = 0; i < structural.Length; i++)
             {
-                double[] drivers = flow.Where(e => e.Edge.ToId == n.Node.Id &&
-                    byId.ContainsKey(e.Edge.FromId))
-                    .Select(e => byId[e.Edge.FromId].Y).ToArray();
-                return drivers.Length == 0 ? double.MaxValue : drivers.Average();
-            }).ThenBy(n => n.Node.Id, StringComparer.Ordinal).ToArray();
-            double padding = (largest - ordered.Length) * RowPitch / 2;
-            for (int row = 0; row < ordered.Length; row++)
-            {
-                HwirGraphProjection.PlacedNode original = ordered[row];
+                token.ThrowIfCancellationRequested();
+                HwirGraphProjection.PlacedNode original = structural[i];
                 byId.Add(original.Node.Id, original with
                 {
-                    X = 36 + layer.Key * ColumnPitch,
-                    Y = signalTop + padding + row * RowPitch
+                    X = 36 + (i % 8) * ColumnPitch,
+                    Y = 36 + (i / 8) * RowPitch
                 });
+            }
+
+            foreach (IGrouping<int, HwirGraphProjection.PlacedNode>? layer in buckets)
+            {
+                token.ThrowIfCancellationRequested();
+                // Place siblings near their already placed actual drivers. There are
+                // no hypothetical edges and every tie is resolved by exact node ID.
+                HwirGraphProjection.PlacedNode[] ordered = layer.OrderBy(n =>
+                {
+                    double[] drivers = flow.Where(e => e.Edge.ToId == n.Node.Id &&
+                        byId.ContainsKey(e.Edge.FromId))
+                        .Select(e => byId[e.Edge.FromId].Y).ToArray();
+                    return drivers.Length == 0 ? double.MaxValue : drivers.Average();
+                }).ThenBy(n => n.Node.Id, StringComparer.Ordinal).ToArray();
+                double padding = (largest - ordered.Length) * RowPitch / 2;
+                for (int row = 0; row < ordered.Length; row++)
+                {
+                    HwirGraphProjection.PlacedNode original = ordered[row];
+                    byId.Add(original.Node.Id, original with
+                    {
+                        X = 36 + layer.Key * ColumnPitch,
+                        Y = signalTop + padding + row * RowPitch
+                    });
+                }
             }
         }
         // Preserve original published identities, directions, kind, truncation
@@ -118,16 +144,27 @@ internal static class HwirDirectedLayout
     /// Routed polyline for one actual directed edge. Crossing segments are
     /// visual crossings only, never electrical junctions or extra graph edges.
     /// </summary>
-    internal static IReadOnlyList<Point> Route(HwirGraphProjection.PlacedEdge edge)
+    internal static IReadOnlyList<Point> Route(HwirGraphProjection.PlacedEdge edge, bool compactOverview = false)
     {
         HwirGraphProjection.PlacedNode a = edge.From;
         HwirGraphProjection.PlacedNode b = edge.To;
         if (a.Node.Id == b.Node.Id)
         {
             double right = a.X + NodeWidth;
+            if (compactOverview)
+                return [new(right - 24, a.Y), new(right - 24, a.Y - 8),
+                    new(right + 8, a.Y - 8), new(right + 8, a.Y + NodeHeight / 2),
+                    new(right, a.Y + NodeHeight / 2)];
             return [new(right - 24, a.Y), new(right - 24, a.Y - 30),
                 new(right + 34, a.Y - 30), new(right + 34, a.Y + NodeHeight / 2),
                 new(right, a.Y + NodeHeight / 2)];
+        }
+        if (compactOverview)
+        {
+            double exit = a.X + NodeWidth, sourceY = a.Y + NodeHeight / 2;
+            double targetX = b.X + NodeWidth / 2, gutterY = b.Y - 8;
+            return [new(exit, sourceY), new(exit + 8, sourceY),
+                new(exit + 8, gutterY), new(targetX, gutterY), new(targetX, b.Y)];
         }
         if (edge.Edge.Kind == StudioGraphEdgeKind.Instantiates &&
             a.Node.Kind == StudioGraphNodeKind.Module &&

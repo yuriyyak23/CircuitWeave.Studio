@@ -6,6 +6,40 @@ namespace CircuitWeave.Studio.UIv2.Services;
 
 internal static class ProjectPicker
 {
+    public static async Task<string?> PickStudioSolutionAsync(bool save, string suggestedName = "Studio")
+    {
+        Window window = ReactorApp.PrimaryWindow?.NativeWindow ??
+            throw new InvalidOperationException("UIv2 main window is not ready.");
+        if (!save)
+        {
+            FileOpenPicker open = new(window.AppWindow.Id);
+            open.FileTypeFilter.Add(StudioSolutionFile.Extension);
+            return (await open.PickSingleFileAsync())?.Path;
+        }
+        FileSavePicker picker = new(window.AppWindow.Id)
+        {
+            SuggestedFileName = suggestedName,
+            DefaultFileExtension = StudioSolutionFile.Extension
+        };
+        picker.FileTypeChoices.Add("CircuitWeave Studio solution", new List<string> { StudioSolutionFile.Extension });
+        return (await picker.PickSaveFileAsync())?.Path;
+    }
+
+    public static async Task<string?> PickCSharpInputAsync()
+    {
+        Window window = ReactorApp.PrimaryWindow?.NativeWindow ??
+            throw new InvalidOperationException("UIv2 main window is not ready.");
+        FileOpenPicker picker = new(window.AppWindow.Id);
+        foreach (string extension in new[] { ".sln", ".slnx", ".csproj" })
+            picker.FileTypeFilter.Add(extension);
+        string? path = (await picker.PickSingleFileAsync())?.Path;
+        if (path is null) return null;
+        if (!Path.IsPathFullyQualified(path) || path.Length < 3 || path[1] != ':' ||
+            !picker.FileTypeFilter.Contains(Path.GetExtension(path).ToLowerInvariant()))
+            throw new InvalidDataException("Choose a local .sln, .slnx or .csproj file.");
+        return Path.GetFullPath(path);
+    }
+
     // Setup-only owner-bound pickers; Cancel returns null and never alters publications.
     public static async Task<string?> PickNamedJsonAsync(string expected)
     {

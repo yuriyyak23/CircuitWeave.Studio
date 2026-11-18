@@ -1,6 +1,6 @@
 # Реестр открытых задач UIv2
 
-Срез объединённого кода приведён в [сводке](../PHASE_PROGRESS.md). Сверяйте задачи с текущим master и открытыми PR. Native Windows QA остаётся `NotRun`.
+[Единая очередь Studio, producer и External Tools](OPEN_STUDIO_QUEUE_2026-11-18.md). Срез объединённого кода приведён в [сводке](../PHASE_PROGRESS.md). Сверяйте задачи с текущим master и открытыми PR. Native Windows QA остаётся `NotRun`.
 
 | Приоритет | Направление | Следующая работа |
 |---|---|---|
@@ -16,7 +16,7 @@
 | P1 | [HWIR](PLAN_S03-HWIR.md) | Нативные измерения графа 10k, focus, viewport и cancellation. Semantic cross-probe требует producer identity. |
 | P1 | [Optimization](PLAN_S04-OPTIMIZATION.md) | Pass timeline ждёт [версионированного журнала](../../Contracts/S04_PASS_EXECUTION_JOURNAL_PROPOSED.md). |
 | P1 | [RTL](PLAN_S05-RTL.md) | Диагностика с позицией ждёт SHA артефакта и span от producer. Нативная приёмка больших документов. |
-| P1 | [Simulation](PLAN_S06-SIMULATION.md) | Большие VCD, нативная приёмка навигации по маркерам A/B и закреплённым сигналам, файловый экспорт. CSV и SVG для выбранного сигнала доступны через буфер обмена. Внешний viewer требует approved host. |
+| P1 | [Simulation](PLAN_S06-SIMULATION.md) | Большие VCD, нативная приёмка навигации по маркерам A/B, закреплённым сигналам и файлового экспорта. Ограниченные CSV и SVG доступны через буфер обмена и сохранение нового файла. Внешний viewer требует approved host. |
 | P1 | [Verification](PLAN_S07-VERIFICATION.md) | Witness/assumptions/first mismatch ждут exact scope и независимого verifier. |
 | P1 | [Tools](PLAN_UXV2-TOOLS.md) | Проверить нативное чтение и пагинацию runtime pins. Runtime closure и одноразовое разрешение запуска остаются у ToolProviders/security. |
 | P1/P2 | [Analytics](PLAN_UXV2-ANALYTICS.md) | Нативные измерения. Доступны счётчики по типам узлов HWIR и диапазонам разрядности объявлений VCD с provenance. |

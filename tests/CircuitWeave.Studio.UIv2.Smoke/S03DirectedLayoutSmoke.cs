@@ -104,6 +104,26 @@ internal static class S03DirectedLayoutSmoke
         Check(HwirDirectedLayout.ZoomAt(compact, 120, 100, 1.12).Zoom < 0.25,
             "wheel zoom remains continuous after fitting a tall graph");
 
+        var ownershipGraph = graph with
+        {
+            Nodes = new[] { nodes[0] }.Concat(Enumerable.Range(0, 55).Select(i =>
+                new StudioGraphNode($"op{i:D2}", $"Operation {i}", StudioGraphNodeKind.Operation, "top"))).ToArray(),
+            Edges = Enumerable.Range(0, 55).Select(i =>
+                new StudioGraphEdge($"owns:op{i:D2}", nodes[0].Id, $"op{i:D2}", StudioGraphEdgeKind.Data)).ToArray()
+        };
+        var ownershipSlice = HwirGraphProjection.Index.Create(ownershipGraph).Project(
+            null, null, HwirGraphProjection.GroupBy.Module, new HashSet<string>(), 1, false, false);
+        var overview = HwirDirectedLayout.Arrange(ownershipSlice, out bool compactOverview);
+        Check(compactOverview && overview.Nodes.Select(n => n.X).Distinct().Count() == 7 &&
+            overview.Nodes.Select(n => n.Y).Distinct().Count() == 8 &&
+            HwirDirectedLayout.Fit(overview, 900, 450).Zoom >= 0.5,
+            "56-node ownership fan-out wraps into a readable overview");
+        Check(overview.Nodes.Select(n => n.Node.Id).SequenceEqual(ownershipSlice.Nodes.Select(n => n.Node.Id)) &&
+            overview.Edges.Select(e => e.Edge).SequenceEqual(ownershipSlice.Edges.Select(e => e.Edge)) &&
+            overview.Edges.All(e => HwirDirectedLayout.Route(e, true)[^1] ==
+                new HwirDirectedLayout.Point(e.To.X + HwirDirectedLayout.NodeWidth / 2, e.To.Y)),
+            "wrapping retains published identity and direction");
+
         // Self-loop is a routed single published edge, never duplicated.
         var loopGraph = graph with
         {

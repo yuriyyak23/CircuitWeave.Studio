@@ -2,6 +2,7 @@ using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.Schematic;
 using CircuitWeave.Studio.UIv2.Integrations;
+using CircuitWeave.Studio.UIv2.DesignSystem;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Rtl;
 using CircuitWeave.Studio.UIv2.Safety;
@@ -14,7 +15,6 @@ using Microsoft.UI.Xaml.Controls;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 using Windows.UI.Core;
-using Windows.UI.ViewManagement;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Views;
@@ -49,6 +49,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
     private CancellationTokenSource? _textIndexRequest;
     private CancellationTokenSource? _textSearchRequest;
 
+    private readonly SyntaxThemeObserver _syntaxTheme = new();
+
     private enum CodePalette { Plain, Light, Dark }
 
     public override Element Render()
@@ -66,37 +68,10 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         (bool searchBusy, Action<bool>? setSearchBusy) = UseState(false);
         (string indexStatus, Action<string>? setIndexStatus) = UseState("NotRun");
         (CodePalette palette, Action<CodePalette> setPalette) = UseState(CodePalette.Plain);
-        ElementRef<Microsoft.UI.Xaml.Controls.Grid> themeRoot = this.UseElementRef<Microsoft.UI.Xaml.Controls.Grid>();
         ElementRef<TextBox> lineRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         StudioWorkspaceSession? session = Props.Session;
         long revision = Props.Revision;
-
-        UseEffect(() =>
-        {
-            if (themeRoot.Current is not { } root) return () => { };
-            var accessibility = new AccessibilitySettings();
-            bool active = true;
-            void ReadPalette()
-            {
-                if (!active) return;
-                setPalette(accessibility.HighContrast ? CodePalette.Plain :
-                    root.ActualTheme == ElementTheme.Dark ? CodePalette.Dark : CodePalette.Light);
-            }
-            void OnThemeChanged(FrameworkElement _, object __) => ReadPalette();
-            void OnContrastChanged(AccessibilitySettings _, object __) =>
-                root.DispatcherQueue.TryEnqueue(ReadPalette);
-
-            root.ActualThemeChanged += OnThemeChanged;
-            accessibility.HighContrastChanged += OnContrastChanged;
-            ReadPalette();
-            return () =>
-            {
-                active = false;
-                root.ActualThemeChanged -= OnThemeChanged;
-                accessibility.HighContrastChanged -= OnContrastChanged;
-            };
-        }, Array.Empty<object>());
 
         IReadOnlyList<RtlArtifactDocument> documents = UseMemo(() =>
             RtlWorkspaceProjection.From(session, revision), session, revision);
@@ -1004,7 +979,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 ).Padding(4).Grid(row: 2, column: 0),
             TextBlock("Read-only immutable publication · displayed text is bounded · no synthesis, no verification proof.")
                 .FontSize(10).Opacity(0.65).Padding(4).Grid(row: 3, column: 0)
-        ).Ref(themeRoot).OnPreviewKeyDown(OnKey);
+        ).OnMount(root => _syntaxTheme.Attach(root, theme => setPalette(theme is null ? CodePalette.Plain : theme == ElementTheme.Dark ? CodePalette.Dark : CodePalette.Light))).OnUnmount(_ => _syntaxTheme.Detach()).OnPreviewKeyDown(OnKey);
     }
 
     private static Element CodeText(RichTextParagraph[] paragraphs, bool selectable, string name) =>

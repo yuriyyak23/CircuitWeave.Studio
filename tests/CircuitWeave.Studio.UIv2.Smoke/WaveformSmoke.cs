@@ -9,14 +9,39 @@ using CircuitWeave.Studio.UIv2.Waveforms;
 /// <summary>TEST-ONLY synthetic observations; these tests cannot qualify hardware proof.</summary>
 internal static class WaveformSmoke
 {
+    private static bool Reject(Action action)
+    {
+        try { action(); return false; }
+        catch (InvalidDataException) { return true; }
+    }
+
+    private static bool RejectRange(Action action)
+    {
+        try { action(); return false; }
+        catch (ArgumentOutOfRangeException) { return true; }
+    }
+
     internal static void Run(Action<bool, string> check)
     {
-        static bool Reject(Action action)
+        string exportRoot = Path.Combine(Path.GetTempPath(), "cw-export-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(exportRoot, "publication"));
+        try
         {
-            try { action(); return false; }
-            catch (InvalidDataException) { return true; }
+            object page = new();
+            check(new WaveformExportContext(page, "top.a") != new WaveformExportContext(page, "top.b") &&
+                new WaveformExportContext(page, "top.a") != new WaveformExportContext(new object(), "top.a"),
+                "S06 export context changes with selected signal or indexed viewport");
+            string project = Path.Combine(exportRoot, "publication", "studio.project.json");
+            string output = Path.Combine(exportRoot, "observed.csv");
+            WaveformFileExport.WriteNew(output, project, ".csv", "bounded");
+            bool collision = false;
+            try { WaveformFileExport.WriteNew(output, project, ".csv", "replacement"); }
+            catch (IOException) { collision = true; }
+            check(collision && File.ReadAllText(output) == "bounded" &&
+                Reject(() => WaveformFileExport.WriteNew(Path.Combine(exportRoot, "publication", "x.csv"), project, ".csv", "x")),
+                "S06 export creates a new file and refuses collision or publication destination");
         }
-
+        finally { Directory.Delete(exportRoot, true); }
         var a = new StudioSignalDescription("top.a", "!", 1, "wire");
         var alias = new StudioSignalDescription("top.alias", "!", 1, "reg");
         var bus = new StudioSignalDescription("top.bus", "#", 4, "wire");
@@ -103,7 +128,7 @@ internal static class WaveformSmoke
         var truncated = WaveformPreviewIndex.Create(new StudioVcdTimeline("test-only/v1",
             catalog, [events[0], events[1]], 10_000, Truncated: true));
         check(truncated.PreviewEnd == 20 &&
-              Reject(() => truncated.Slice(a, new WaveformTickWindow(0, 10_000))),
+              RejectRange(() => truncated.Slice(a, new WaveformTickWindow(0, 10_000))),
             "S06 truncated preview tail does not become observed");
         var empty = WaveformPreviewIndex.Create(new StudioVcdTimeline("test-only/v1", catalog,
             [], 0, Truncated: true));

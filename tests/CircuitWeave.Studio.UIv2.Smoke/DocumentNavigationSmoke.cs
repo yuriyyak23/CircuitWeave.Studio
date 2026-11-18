@@ -103,8 +103,8 @@ internal static class DocumentNavigationSmoke
             WorkspaceShortcut.Back && WorkspaceShortcutIndex.Resolve("Right", false, false, true) ==
             WorkspaceShortcut.Forward, "Alt+Left/Right");
         Check(WorkspaceShortcutIndex.Resolve("F12", false, false, false) ==
-            WorkspaceShortcut.None && WorkspaceShortcutIndex.Resolve("F", true, false, false) ==
-            WorkspaceShortcut.None, "unsupported F12 and Find cannot imply mapping");
+            WorkspaceShortcut.ExactDefinition && WorkspaceShortcutIndex.Resolve("F", true, false, false) ==
+            WorkspaceShortcut.None, "F12 dispatches exact definition; Find remains local");
         Check(WorkspaceShortcutIndex.Resolve("Tab", true, false, true) ==
             WorkspaceShortcut.None && WorkspaceShortcutIndex.Resolve("O", true, true, false) ==
             WorkspaceShortcut.None, "unsupported modifier combinations ignored");

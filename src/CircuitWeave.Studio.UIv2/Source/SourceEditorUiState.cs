@@ -27,6 +27,9 @@ public sealed record SourceEditorUiState(
     IReadOnlyList<SourceOpenDocument>? OpenDocuments = null,
     string? ActiveDocumentKey = null)
 {
+    // Operator-selected paths are UI hints scoped to this accepted revision.
+    public IReadOnlyList<string> LocalCSharpInputs { get; init; } = [];
+
     public static SourceEditorUiState Initial(string? projectId, long revision) =>
         new(projectId, revision, Collapsed: new HashSet<string>(StringComparer.Ordinal));
 

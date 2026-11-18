@@ -1,7 +1,7 @@
 {
   "schemaVersion": "cwstudio.project/v1",
   "projectId": "hybridcpu-studio-examples",
-  "title": "HybridCPU Studio examples — NOT VERIFIED",
+  "title": "HybridCPU Studio examples \u2014 NOT VERIFIED",
   "defaultGraphArtifactId": "hwir-preview",
   "artifacts": [
     {
@@ -21,6 +21,22 @@
       "kind": "dotGraph",
       "relativePath": "hybridcpu.concept.graph.json",
       "mediaType": "application/json"
+    },
+    {
+      "id": "sample-source-inventory",
+      "kind": "sourceInventory",
+      "relativePath": "CSharpSample/sample-source-inventory.json",
+      "mediaType": "application/json",
+      "sha256": "fd297f4c298ba3684c7ca2671d1d874910cd221b22c1225902489d9b7e049c7e",
+      "byteLength": 1467
+    },
+    {
+      "id": "sample-captured-sources",
+      "kind": "capturedSources",
+      "relativePath": "CSharpSample/sample-captured-sources.json",
+      "mediaType": "application/json",
+      "sha256": "b606c721722c4ca724e1180e66c9915b7b39fd4444e89b08ca24d2d5d73d306f",
+      "byteLength": 514
     }
   ]
 }

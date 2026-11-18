@@ -770,7 +770,7 @@ internal sealed class StudioRoot : Component
             }
         }
 
-        async Task OpenAsync(string candidate)
+        async Task OpenAsync(string candidate, bool solutionFile = false, bool reloadCurrent = false)
         {
             _templateGate.Cancel();
             setImport(ImportTemplateUiState.Initial);
@@ -784,7 +784,12 @@ internal sealed class StudioRoot : Component
             setMessage("Inspecting publication and validating artifact bytes…");
             try
             {
-                StudioLoadResult<StudioWorkspaceSession> response = await _gateway.OpenAsync(candidate, ticket.token);
+                StudioSolutionFile? solution = solutionFile
+                    ? await Task.Run(() => StudioSolutionFile.Read(candidate), ticket.token)
+                    : reloadCurrent ? StudioSolutionFile.Create(candidate, sourceEditor?.LocalCSharpInputs ?? [], docs) : null;
+                if (!_loadGate.IsCurrent(ticket.epoch, ticket.token)) return;
+                StudioLoadResult<StudioWorkspaceSession> response =
+                    await _gateway.OpenAsync(solution?.Publication ?? candidate, ticket.token);
                 if (!_loadGate.IsCurrent(ticket.epoch, ticket.token)) return;
                 if (!response.Success || response.Value is null)
                 {
@@ -800,13 +805,15 @@ internal sealed class StudioRoot : Component
                     await _bindingReader.ReadAsync(accepted, ticket.token);
                 if (!_loadGate.IsCurrent(ticket.epoch, ticket.token)) return;
                 DocumentWorkspace nextDocuments = docs.NewSnapshot(accepted.Project.ProjectId);
+                if (solution is not null) nextDocuments = solution.RestoreTabs(nextDocuments);
                 _acceptedSelectionSession = accepted;
                 _acceptedSelectionRevision = nextDocuments.Revision;
                 _suspendSelection = false;
                 if (pinnedSource is not null &&
                     pinnedSource.Identity.ProjectId != accepted.Project.ProjectId)
                     pinSource(null);
-                setSourceEditor(SourceEditorUiState.Initial(accepted.Project.ProjectId, nextDocuments.Revision));
+                setSourceEditor(SourceEditorUiState.Initial(accepted.Project.ProjectId, nextDocuments.Revision)
+                    with { LocalCSharpInputs = solution?.CSharpInputs ?? [] });
                 setWorkspace(accepted);
                 setBindings(projection);
                 setPath(accepted.ProjectPath);
@@ -823,7 +830,8 @@ internal sealed class StudioRoot : Component
                 _setupInspectionGate.Cancel();
                 _setupPathGate.Cancel();
                 setWizardDraft(null);
-                setMessage("Validated publication bytes · Structural only · NOT VERIFIED · S02 " +
+                setMessage((solutionFile ? "Studio solution loaded · " : "") +
+                    "Validated publication bytes · Structural only · NOT VERIFIED · S02 " +
                     projection.Availability + (recentPersisted ? "" : " · Recent not saved"));
             }
             catch (OperationCanceledException) when (ticket.token.IsCancellationRequested)
@@ -963,6 +971,31 @@ internal sealed class StudioRoot : Component
             }
         }
 
+        async Task BrowseSolutionAsync(bool save)
+        {
+            try
+            {
+                if (save && (workspace is null || busy || stale)) return;
+                var solution = save ? StudioSolutionFile.Create(workspace!.ProjectPath,
+                    sourceEditor?.LocalCSharpInputs ?? [], docs) : null;
+                string? chosen = await ProjectPicker.PickStudioSolutionAsync(save,
+                    save ? "Studio solution" : "Studio");
+                if (chosen is null) return;
+                if (solution is null) await OpenAsync(chosen, solutionFile: true);
+                else
+                {
+                    await Task.Run(() => solution.Write(chosen));
+                    setMessage("Studio solution saved · " + System.IO.Path.GetFileName(chosen));
+                }
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or
+                UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException or
+                System.Runtime.InteropServices.COMException)
+            {
+                setMessage("Studio solution refused: " + ex.Message);
+            }
+        }
+
         void Cancel()
         {
             _loadGate.Cancel();
@@ -975,7 +1008,7 @@ internal sealed class StudioRoot : Component
 
         void Refresh()
         {
-            if (path is not null && !busy) _ = OpenAsync(path);
+            if (path is not null && !busy) _ = OpenAsync(path, reloadCurrent: true);
         }
 
         void CloseActive()
@@ -1094,7 +1127,8 @@ internal sealed class StudioRoot : Component
             ReturnRecent, GoBack, GoForward,
             OpenExactDefinition, CanExactDefinition(),
             SaveUiLayout, RestoreUiLayout, ResetUiLayout, ToggleSplit, ReopenClosedArtifact,
-            BeginSettings, wizardDraft?.Language ?? preferences.Language));
+            BeginSettings, wizardDraft?.Language ?? preferences.Language,
+            () => _ = BrowseSolutionAsync(false), () => _ = BrowseSolutionAsync(true)));
 
         Element toolbar = Component<MainToolbar, MainToolbarProps>(new(
             () => _ = BrowseAsync(), Refresh, Open, workspace is not null,
@@ -1108,7 +1142,8 @@ internal sealed class StudioRoot : Component
 
         Element explorer = Component<ProjectExplorerPanel, ProjectExplorerProps>(new(
             workspace, Open, SelectNode, selectedNode,
-            docs.ActiveArtifact is null && docs.Active == WorkbenchView.Hwir));
+            docs.ActiveArtifact is null && docs.Active == WorkbenchView.Hwir,
+            () => setLayout(layout with { ExplorerVisible = false })));
         Element inspector = Component<ObjectInspectorPanel, ObjectInspectorProps>(new(
             workspace, docs.ActiveArtifact is null ? selectedNode : null,
             docs.ActiveArtifact is null ? selectedSource : null, docs.Revision, docs.Active,

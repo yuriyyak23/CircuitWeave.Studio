@@ -85,3 +85,9 @@ region and structural status stay fixed while the canvas pans. Fit uses the
 measured dimensions and supports a scale below 25% for tall or wide slices.
 Two smoke assertions cover compact fan-out fit and the subsequent wheel zoom.
 Native pointer, resize, split pane and DPI acceptance remain open.
+
+## Компактный обзор плотных окон HWIR
+
+Если в одном слое больше 12 узлов, Graph показывает сетку. Выбор карточки открывает инспектор и показывает её связи внутри окна. Show all window edges включает все связи этого окна, а Focus node ограничивает просмотр окрестностью узла. Для длинных имён карточка сохраняет начало и конец имени. Полные сведения доступны в подсказке и инспекторе.
+
+На Windows проверены первое окно HybridCPU stage-aware fault winner с 56 узлами, выбор узла и показ рёбер. Smoke проверяет компоновку, сохранение идентичности и направления рёбер. Полная приёмка DPI и Narrator остаётся NotRun.

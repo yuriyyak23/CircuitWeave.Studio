@@ -16,7 +16,7 @@ internal sealed record MainMenuProps(
     Action ExactDefinition, bool CanExactDefinition,
     Action SaveLayout, Action RestoreLayout, Action ResetLayout,
     Action ToggleSplit, Action ReopenClosedArtifact,
-    Action OpenSetup, UiLanguage Language);
+    Action OpenSetup, UiLanguage Language, Action OpenSolution, Action SaveSolution);
 
 /// <summary>Actual WinUI/Reactor MenuBar; no menu ever replaces the document view.</summary>
 internal sealed class MainMenuBar : Component<MainMenuProps>
@@ -27,6 +27,9 @@ internal sealed class MainMenuBar : Component<MainMenuProps>
         return MenuBar(
         Menu(T("File", "Файл"),
             MenuItem(T("Open publication…", "Открыть публикацию…"), Props.Open),
+            MenuItem(T("Open Studio solution…", "Открыть решение Studio…"), Props.OpenSolution),
+            (MenuItem(T("Save Studio solution as…", "Сохранить решение Studio как…"), Props.SaveSolution)
+                with { IsEnabled = Props.HasProject && !Props.Loading }),
             MenuItem("Import C# Template… (local)", Props.ImportTemplate),
             MenuItem("Refresh validated publication", Props.Refresh),
             MenuItem("Cancel loading", Props.Cancel),

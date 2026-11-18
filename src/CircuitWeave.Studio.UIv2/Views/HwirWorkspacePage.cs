@@ -28,7 +28,7 @@ internal sealed record S03ProjectionRequest(
     int WindowOffset);
 
 internal sealed record S03ProjectionResult(S03ProjectionRequest Request,
-    HwirGraphProjection.Slice? Slice, string? Error);
+    HwirGraphProjection.Slice? Slice, string? Error, bool CompactOverview);
 
 internal sealed record S03FindRequest(HwirGraphCapture Capture,
     HwirGraphProjection.Index Index, string Query, string? AfterId,
@@ -58,6 +58,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
         (int depth, Action<int>? setDepth) = UseState(1);
         (int typedFilter, Action<int>? setTypedFilter) = UseState(0); // All / Ports / Clock / Reset
         (bool selectedEdgesOnly, Action<bool>? setSelectedEdgesOnly) = UseState(false);
+        (bool showOverviewEdges, Action<bool>? setShowOverviewEdges) = UseState(false);
         (int focusDirection, Action<int>? setFocusDirection) = UseState(0);
         (bool showFilters, Action<bool>? setShowFilters) = UseState(false);
         (bool inspectorOpen, Action<bool>? setInspectorOpen) = UseState(false);
@@ -221,6 +222,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             {
                 HwirGraphProjection.Slice? slice = null;
                 string? error = null;
+                bool compactOverview = false;
                 try
                 {
                     Func<StudioGraphNode, bool>? nodes = request.TypedFilter == 1
@@ -238,7 +240,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                         (HwirGraphProjection.FocusDirection)Math.Clamp(
                             request.FocusDirection, 0, 2), nodes, edges, stop.Token,
                         request.WindowOffset);
-                    slice = HwirDirectedLayout.Arrange(slice, stop.Token);
+                    slice = HwirDirectedLayout.Arrange(slice, out compactOverview, stop.Token);
                 }
                 catch (OperationCanceledException) { return; }
                 catch (Exception ex) { error = ex.GetType().Name; }
@@ -247,7 +249,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 {
                     if (!stop.IsCancellationRequested &&
                         capture.IsCurrent(Props.Session, Props.Revision))
-                        setProjected(new S03ProjectionResult(request, slice, error));
+                        setProjected(new S03ProjectionResult(request, slice, error, compactOverview));
                 });
             }, stop.Token);
             return () => stop.Cancel();
@@ -255,6 +257,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
 
         HwirGraphProjection.Slice? view = ReferenceEquals(projected?.Request, request)
             ? projected?.Slice : null;
+        bool compact = view is not null && projected!.CompactOverview;
         int windowCount = HwirGraphWindowNavigation.WindowCount(view);
         int currentWindow = view?.WindowStart / HwirGraphProjection.MaxVisibleNodes ?? 0;
         string jumpText = ReferenceEquals(windowJump.Window, view) ? windowJump.Text : "";
@@ -365,9 +368,11 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             {
                 bool input = link.Edge.ToId == Props.SelectedId;
                 bool output = link.Edge.FromId == Props.SelectedId;
+                if (compact && !showOverviewEdges && !input && !output && selectedEdgeId != link.Edge.Id)
+                    continue;
                 SolidColorBrush stroke = input ? into : output ? outOf : normal;
                 double thick = input || output || selectedEdgeId == link.Edge.Id ? 2.8 : 1.5;
-                IReadOnlyList<HwirDirectedLayout.Point> route = HwirDirectedLayout.Route(link);
+                IReadOnlyList<HwirDirectedLayout.Point> route = HwirDirectedLayout.Route(link, compact);
                 for (int part = 1; part < route.Count; part++)
                 {
                     HwirDirectedLayout.Point a = route[part - 1];
@@ -405,7 +410,8 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             foreach (HwirGraphProjection.PlacedNode placed in slice.Nodes)
             {
                 StudioGraphNode node = placed.Node;
-                string label = UiSafetyPolicy.Preview(node.DisplayName, 26).Replace('\n', ' ');
+                double fontSize = Math.Clamp(14 * zoom, 9, 18);
+                string name = UiSafetyPolicy.Preview(node.DisplayName, 120).Replace('\n', ' ');
                 string prefix = node.Kind switch
                 {
                     StudioGraphNodeKind.InputPort => "IN",
@@ -415,27 +421,34 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                     StudioGraphNodeKind.Instance => "INSTANCE",
                     _ => node.Kind.ToString()
                 };
-                shapes.Add(Button(
-                    (Props.SelectedId == node.Id ? "● " : "") + prefix + " · " + label,
+                string marker = Props.SelectedId == node.Id ? "● " : "";
+                string caption = marker + (compact
+                    ? CompactNodeCaption(name, HwirDirectedLayout.NodeWidth * zoom, fontSize, marker.Length)
+                    : prefix + " · " + UiSafetyPolicy.Preview(name, 26));
+                shapes.Add(Button(caption,
                     () =>
                     {
                         Select(node.Id);
                         setSelectedEdgeId(null);
                         setInspectorOpen(true);
-                        setAutoFit(false);
-                        setPanX(viewportWidth / 2 - (placed.X +
-                            HwirDirectedLayout.NodeWidth / 2) * zoom);
-                        setPanY(viewportHeight / 2 - (placed.Y +
-                            HwirDirectedLayout.NodeHeight / 2) * zoom);
+                        if (!compact)
+                        {
+                            setAutoFit(false);
+                            setPanX(viewportWidth / 2 - (placed.X +
+                                HwirDirectedLayout.NodeWidth / 2) * zoom);
+                            setPanY(viewportHeight / 2 - (placed.Y +
+                                HwirDirectedLayout.NodeHeight / 2) * zoom);
+                        }
                     })
                     .Width(HwirDirectedLayout.NodeWidth * zoom)
                     .Height(HwirDirectedLayout.NodeHeight * zoom)
+                    .Padding(4)
+                    .FontSize(fontSize)
                     .Canvas(placed.X * zoom + panX, placed.Y * zoom + panY)
                     .AutomationName("HWIR " + node.Kind + " " +
                         UiSafetyPolicy.Preview(node.Id, 100) +
                         (Props.SelectedId == node.Id ? ", selected" : ""))
-                    .ToolTip("Published ID: " + UiSafetyPolicy.Preview(node.Id, 120) +
-                        " · structural observation only")
+                    .ToolTip(name + " · " + node.Kind + " · " + UiSafetyPolicy.Preview(node.Id, 120))
                     .WithKey("node:" + node.Id));
             }
             StudioGraphNode? selectedNode = index?.Find(Props.SelectedId);
@@ -797,7 +810,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                     ? top["module:".Length..] : top);
                 setFocus(false); setGraphWindow(0); setAutoFit(true); setMode(0);
             }).IsEnabled(capture is not null && index is not null),
-            Button(focus ? "Local" : "All", () =>
+            Button(focus ? "Exit focus" : "Focus node", () =>
                 { setFocus(!focus); setGraphWindow(0); setAutoFit(true); })
                 .AutomationName("Toggle bounded graph neighbourhood")
                 .IsEnabled(Props.SelectedId is not null),
@@ -929,6 +942,12 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                     Button("Next ›", () => MoveWindow(currentWindow + 1))
                         .IsEnabled(canNavigateWindows && currentWindow + 1 < windowCount)
                         .AutomationName("Next bounded HWIR graph window, Page Down")),
+                compact && mode == 0 ? HStack(8,
+                    TextBlock(showOverviewEdges
+                        ? "Compact overview · all window edges"
+                        : "Compact overview · select a node to see its edges").FontSize(11),
+                    Button(showOverviewEdges ? "Selected edges only" : "Show all window edges",
+                        () => setShowOverviewEdges(!showOverviewEdges))) : Empty(),
                 windowCount > 1 ? HStack(7,
                     TextBox(jumpText, value => setWindowJump((view, value[..Math.Min(value.Length, 10)])),
                         placeholderText: "Window number")
@@ -938,7 +957,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                         .IsEnabled(canNavigateWindows && jumpText.Length > 0)) : Empty(),
                 TextBlock(view is not null && Props.SelectedId is not null &&
                     !view.Nodes.Any(n => n.Node.Id == Props.SelectedId)
-                    ? "Selected node is outside this window; use Find or Local to inspect it."
+                    ? "Selected node is outside this window. Use Find or Focus node to inspect it."
                     : index is null ? "Layout: deterministic local (pending)" :
                     $"Local layout · {index.IssueCount} unresolved/ambiguous edges · " +
                     "Graphviz not invoked · structural only")
@@ -946,5 +965,18 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 TextBlock(notice).FontSize(11).Opacity(0.75)
             ).Padding(5).Grid(row: 2, column: 0)
         ).OnPreviewKeyDown(OnKey);
+    }
+
+    private static string CompactNodeCaption(string name, double width, double fontSize, int markerLength)
+    {
+        // Keep the suffix visible where generated names differ only by an index.
+        int limit = Math.Clamp((int)((width - 12) / (fontSize * 0.65)) - markerLength, 5, 32);
+        if (name.Length <= limit) return name;
+        int head = (limit - 1) / 2;
+        int tail = limit - 1 - head;
+        int tailStart = name.Length - tail;
+        if (char.IsHighSurrogate(name[head - 1])) head--;
+        if (char.IsLowSurrogate(name[tailStart])) tailStart++;
+        return name[..head] + "…" + name[tailStart..];
     }
 }

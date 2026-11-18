@@ -1,6 +1,8 @@
+using CircuitWeave.Studio.UIv2.DesignSystem;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Source;
+using CircuitWeave.Studio.UIv2.Services;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
@@ -20,6 +22,11 @@ namespace CircuitWeave.Studio.UIv2.Views;
 /// </summary>
 internal sealed class SourceWorkspacePage : Component<SourcePageProps>
 {
+    private const int MaxLocalInputs = 32;
+    private readonly SyntaxThemeObserver _syntaxTheme = new();
+    private bool _pickingInput;
+    private long _inputGeneration;
+
     public override Element Render()
     {
         // The stage TabView currently unmounts inactive pages. All user navigation
@@ -58,6 +65,11 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         ElementRef<TextBox> outlineRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         var (actionsOpen, setActionsOpen) = UseState(false);
+        var (showProjects, setShowProjects) = UseState(false);
+        var (projectNotice, setProjectNotice) = UseState("");
+        var (projectQuery, setProjectQuery) = UseState("");
+        var (theme, setTheme) = UseState<ElementTheme?>(null);
+        var (syntax, setSyntax) = UseState<(SourceDocumentModel? Document, CSharpSyntaxColors? Colors)>((null, null));
         var (dependencyBrowse, setDependencyBrowse) =
             UseState<(SourceSymbolFacts? Facts, string Query, int Page)>((null, "", 0));
 
@@ -90,14 +102,6 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 Button("Open publication…", Props.OpenPublication)
                     .AutomationName("Open a validated Studio publication")).Padding(16);
 
-        if (Props.Session.SourceInventory is null)
-            return VStack(10,
-                TextBlock("C# Sources").Bold().FontSize(19),
-                WorkspaceChrome.Empty("No source inventory",
-                    "This accepted snapshot has no supported SourceInventory. Open a publication containing the source inventory and captured sources."),
-                Button("Open publication…", Props.OpenPublication),
-                Button("Publication details", () => Props.ShowSourceDetails(null))).Padding(16);
-
         IReadOnlyList<SourceOutlineEntry> matches = UseMemo(() => index.Find(symbolSearch, blockingOnly),
             new object[] { index, symbolSearch, blockingOnly });
         IReadOnlyList<SourceTreeRow> tree = UseMemo(() => index.VisibleTree(symbolSearch, collapsed,
@@ -116,6 +120,26 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         SourceDocumentModel? document = UseMemo(() => identity is null || selected is null
             ? null : index.OpenText(selected),
             new object[] { index, identity! });
+        UseEffect(() =>
+        {
+            if (document is null) return static () => { };
+            var cancellation = new CancellationTokenSource();
+            CancellationToken token = cancellation.Token;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var colors = CSharpSyntaxColors.Create(document, token);
+                    ReactorApp.UIDispatcher?.TryEnqueue(() =>
+                    {
+                        if (!token.IsCancellationRequested) setSyntax((document, colors));
+                    });
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            }, token);
+            return () => { cancellation.Cancel(); cancellation.Dispose(); };
+        }, document);
+        CSharpSyntaxColors? colors = ReferenceEquals(document, syntax.Document) ? syntax.Colors : null;
         int start = document is null ? 1 : document.ClampLine(
             selectedKey == selected?.Key ? firstLine : selected?.Line ?? 1);
         IReadOnlyList<SourceCodeLine> visible = document?.VisibleWindow(start) ?? [];
@@ -312,16 +336,84 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             }
         }
 
+        async Task AddCSharpInputAsync()
+        {
+            if (_pickingInput || Props.Stale || editor.LocalCSharpInputs.Count >= MaxLocalInputs)
+                return;
+            var session = Props.Session;
+            long revision = Props.Revision;
+            long generation = _inputGeneration;
+            _pickingInput = true;
+            bool IsCurrent() => generation == _inputGeneration && !Props.Stale &&
+                ReferenceEquals(session, Props.Session) && revision == Props.Revision;
+            try
+            {
+                string? path = await ProjectPicker.PickCSharpInputAsync();
+                if (path is null || !IsCurrent()) return;
+                SourceEditorUiState current = Props.EditorState;
+                if (current.LocalCSharpInputs.Contains(path, StringComparer.OrdinalIgnoreCase))
+                    setProjectNotice("This file is already listed.");
+                else if (current.LocalCSharpInputs.Count < MaxLocalInputs)
+                {
+                    Save(current with { LocalCSharpInputs = current.LocalCSharpInputs.Append(path).ToArray() });
+                    setProjectNotice("");
+                }
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentException or
+                InvalidOperationException or System.Runtime.InteropServices.COMException)
+            {
+                if (IsCurrent()) setProjectNotice("Could not add the selected C# input.");
+            }
+            finally { _pickingInput = false; }
+        }
+
+        Element projects = ScrollView(VStack(6,
+            TextBlock("Published root project").Bold(),
+            TextBlock(UiSafetyPolicy.Preview(Props.Session.SourceInventory?.Project ?? "Unavailable", 220))
+                .TextWrapping(TextWrapping.Wrap),
+            HStack(8,
+                TextBlock("Solution Explorer").Bold().VAlign(VerticalAlignment.Center),
+                Button("+", () => _ = AddCSharpInputAsync())
+                    .IsEnabled(!Props.Stale && editor.LocalCSharpInputs.Count < MaxLocalInputs)
+                    .AutomationName("Add solution or project")
+                    .ToolTip("Add solution or project (.sln, .slnx, .csproj)")),
+            TextBlock(editor.LocalCSharpInputs.Count == 0
+                ? "Choose a .sln, .slnx or .csproj file."
+                : $"{editor.LocalCSharpInputs.Count} added · current snapshot only")
+                .TextWrapping(TextWrapping.Wrap),
+            TextBlock(projectNotice).TextWrapping(TextWrapping.Wrap),
+            editor.LocalCSharpInputs.Count > 0 ? Grid(
+                columns: [GridSize.Star(), GridSize.Auto], rows: [GridSize.Auto],
+                TextBox(projectQuery, value => setProjectQuery(value[..Math.Min(value.Length, 128)]),
+                    placeholderText: "Find project or file")
+                    .AutomationName("Search C# solution trees").Grid(row: 0, column: 0),
+                Button("×", () => setProjectQuery(""))
+                    .IsEnabled(projectQuery.Length > 0)
+                    .AutomationName("Clear solution search").ToolTip("Clear search")
+                    .Grid(row: 0, column: 1)) : Empty(),
+            ForEach(editor.LocalCSharpInputs, path =>
+                Component<SolutionTree, SolutionTreeProps>(new(path, projectQuery.Trim(), () =>
+                {
+                    if (Props.Stale) return;
+                    Save(editor with { LocalCSharpInputs = editor.LocalCSharpInputs
+                        .Where(p => p != path).ToArray() });
+                    setProjectNotice("");
+                })).WithKey(path))
+        ).Padding(4)).Grid(row: 1, column: 0, rowSpan: 3);
+
         Element outline = Grid(
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Auto, GridSize.Star()],
-            TextBlock("Source outline").Bold().FontSize(12).Padding(4).Grid(row: 0, column: 0),
-            TextBox(symbolSearch, value =>
+            HStack(6,
+                Button("Symbols", () => setShowProjects(false)).IsEnabled(showProjects),
+                Button("Projects", () => setShowProjects(true)).IsEnabled(!showProjects))
+                .Padding(4).Grid(row: 0, column: 0),
+            showProjects ? projects : TextBox(symbolSearch, value =>
                 setSymbolSearch(value.Length > 256 ? value[..256] : value),
                 placeholderText: "Find symbol or file").Ref(outlineRef)
                 .AutomationName("Search exact C# symbol IDs, assemblies and files")
                 .Grid(row: 1, column: 0),
-            VStack(4,
+            showProjects ? Empty() : VStack(4,
                 HStack(7,
                     Button(groupFiles ? "By type" : "Group by file",
                         () => setGroupFiles(!groupFiles))
@@ -335,7 +427,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                         " · " + index.AmbiguousEntryCount + " ambiguous identities"))
                     .FontSize(11).Opacity(0.75)
             ).Padding(4).Grid(row: 2, column: 0),
-            VirtualList(
+            showProjects ? Empty() : VirtualList(
                 itemCount: tree.Count,
                 renderItem: i =>
                 {
@@ -401,7 +493,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                                 .AutomationName("Close local C# file tab " + tab.Identity.FilePath)
                         ).WithKey(tab.Key))),
                 HStack(8,
-                    Button(editor.OutlineVisible ? "Hide outline" : "Show outline",
+                    Button(editor.OutlineVisible ? "Hide browser" : "Show browser",
                         () => Save(editor with { OutlineVisible = !editor.OutlineVisible }))
                         .AutomationName("Toggle C# symbols outline pane"),
                     TextBlock(selected is null ? "Captured C#" :
@@ -519,10 +611,10 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                         .Grid(row: 1, column: 0)
                 ).Grid(row: 3, column: 0)
                 : document is null
-                    ? WorkspaceChrome.Empty(selected is null ? "No source entries" :
+                    ? WorkspaceChrome.Empty(selected is null ? "No published source entries" :
                         index.IsAmbiguous(selected) ? "Ambiguous published member identity" :
                         selected.TextState.ToString(),
-                        selected is null ? "Source inventory has no entries." :
+                        selected is null ? "Open a publication with a source inventory and captured C#." :
                         selected.TextState == SourceTextState.NoText
                             ? "Raw captured bytes may be valid but UTF-8 is invalid or decoded text is unavailable. No live file fallback."
                             : "Publication has source metadata only or a blocked captured document. Open an accepted capture with valid UTF-8.")
@@ -553,12 +645,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                                         .AutomationName("Select captured source line " + line.Number),
                                     TextBlock(line.Number == activeLine ? "▸" : " ")
                                         .Width(12),
-                                    TextBlock(line.Text.Length == 0 ? " " : line.Text)
-                                        .FontFamily("Cascadia Mono").FontSize(fontSize)
-                                        .TextWrapping(TextWrapping.NoWrap)
-                                        .IsTextSelectionEnabled()
-                                        .AutomationName("Read-only decoded captured C# line " +
-                                            line.Number + (line.Partial ? " partial suffix hidden" : "")),
+                                    CodeLine(line, colors, theme, fontSize),
                                     line.Partial ? TextBlock("… partial line").FontSize(10).Opacity(0.75)
                                         : Empty()
                                 ).Padding(1);
@@ -645,6 +732,50 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 : Empty(),
             editorArea.Grid(row: 0, column: 1)
         ).VAlign(VerticalAlignment.Stretch)
+            .OnMount(root => _syntaxTheme.Attach(root, setTheme))
+            .OnUnmount(_ =>
+            {
+                _inputGeneration++;
+                _syntaxTheme.Detach();
+            })
             .OnPreviewKeyDown(OnKey);
+    }
+
+    private static Element CodeLine(SourceCodeLine line, CSharpSyntaxColors? colors,
+        ElementTheme? theme, double fontSize)
+    {
+        string label = "Read-only decoded captured C# line " + line.Number +
+            (line.Partial ? " partial suffix hidden" : "");
+        var spans = theme is ElementTheme.Light or ElementTheme.Dark ? colors?.ForLine(line) : null;
+        if (spans is not { Count: > 0 })
+            return TextBlock(line.Text.Length == 0 ? " " : line.Text)
+                .FontFamily("Cascadia Mono").FontSize(fontSize)
+                .TextWrapping(TextWrapping.NoWrap).IsTextSelectionEnabled().AutomationName(label);
+
+        List<RichTextInline> runs = [];
+        int cursor = 0;
+        bool dark = theme == ElementTheme.Dark;
+        foreach (var span in spans)
+        {
+            if (cursor < span.Span.Start) runs.Add(Run(line.Text[cursor..span.Span.Start]));
+            cursor = span.Span.End;
+            string color = span.Kind switch
+            {
+                SourceSyntaxKind.Keyword => dark ? "#88BBFF" : "#17569C",
+                SourceSyntaxKind.Comment => dark ? "#A2B78B" : "#456037",
+                SourceSyntaxKind.Literal => dark ? "#F7AC94" : "#9B321C",
+                SourceSyntaxKind.Directive => dark ? "#E9BBF7" : "#7A288F",
+                _ => dark ? "#F8CF80" : "#79521A"
+            };
+            runs.Add(Run(line.Text[span.Span.Start..cursor]).Foreground(color));
+        }
+        if (cursor < line.Text.Length) runs.Add(Run(line.Text[cursor..]));
+        return RichTextBlock([Paragraph(runs.ToArray()).Margin(0)])
+            .FontFamily("Cascadia Mono").FontSize(fontSize).AutomationName(label)
+            .Set(block =>
+            {
+                block.TextWrapping = TextWrapping.NoWrap;
+                block.IsTextSelectionEnabled = true;
+            });
     }
 }

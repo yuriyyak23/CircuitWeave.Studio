@@ -20,6 +20,9 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Qa/CiEvidenceGate.cs" Link="CiEvidenceGate.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Import/ImportTemplateWorkflow.cs" Link="ImportTemplateWorkflow.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceDocumentModel.cs" Link="SourceDocumentModel.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/StudioSolutionFile.cs" Link="StudioSolutionFile.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SolutionOutline.cs" Link="SolutionOutline.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/CSharpSyntaxColors.cs" Link="CSharpSyntaxColors.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceDocumentIdentity.cs" Link="SourceDocumentIdentity.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceEditorUiState.cs" Link="SourceEditorUiState.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceOpenDocument.cs" Link="SourceOpenDocument.cs" />
@@ -74,6 +77,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/RetireObservationProjection.cs" Link="RetireObservationProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformPreviewIndex.cs" Link="WaveformPreviewIndex.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformIndexedViewport.cs" Link="WaveformIndexedViewport.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformFileExport.cs" Link="WaveformFileExport.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformCursorResolution.cs" Link="WaveformCursorResolution.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformSignalSearch.cs" Link="WaveformSignalSearch.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformRulerProjection.cs" Link="WaveformRulerProjection.cs" />
