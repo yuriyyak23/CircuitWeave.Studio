@@ -187,6 +187,22 @@ internal static class PhysicalWorkspaceSmoke
               admitted.Reports[0].Metrics[0].Unit == "ns" &&
               !view1.IsVerifiedEvidence,
             "S08 WNS sign/polarity retained, tool-configured unit pinned; no PASS");
+        var pick = PhysicalRunSelection.From(admitted.Reports[0]);
+        var summary = pick.Resolve(admitted, session, 7, false)?.UnqualifiedSummary();
+        check(summary is not null && summary.Length < 1600 &&
+              summary.Contains("Unqualified", StringComparison.Ordinal) &&
+              summary.Contains("wns: -0.125 ns", StringComparison.Ordinal) &&
+              summary.Contains(view1.Identity.ReportSha256, StringComparison.Ordinal) &&
+              !summary.Contains(view1.Body, StringComparison.Ordinal),
+            "S08 copied summary carries admission context and omits raw report body");
+        var repinned = PhysicalObservationProjection.Build(session, 7, false,
+            [bound1 with { Pins = scope with { Corner = "FF_1p00V_0C" } }]);
+        check(repinned.HasObservations && pick.Resolve(repinned, session, 7, false) is null &&
+              pick.Resolve(admitted, session, 8, false) is null &&
+              pick.Resolve(admitted, session, 7, true) is null &&
+              pick.Resolve(admitted, Session(netlist, report1, report2), 7, false) is null,
+            "S08 selection and copy fail closed for stale or replaced accepted scope");
+
         var cmp = PhysicalObservationProjection.Compare(admitted.Reports[0], admitted.Reports[1], "wns");
         check(cmp.Comparable && cmp.Delta is > 0 && cmp.Unit == "ns",
             "S08 explicit same-scope observed run delta only");

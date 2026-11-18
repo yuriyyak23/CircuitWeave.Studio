@@ -38,6 +38,36 @@ internal sealed record PhysicalObservedRun(
     IReadOnlyList<PhysicalObservedMetric> Metrics, string Body)
 {
     public string Key => ReportArtifactId + "|" + ReportSha256 + "|" + Pins.RunId;
+
+    public string UnqualifiedSummary()
+    {
+        // Only validated identifiers, digests, and the bounded EXT13 metric list.
+        List<string> lines =
+        [
+            "Physical report observation — Unqualified",
+            $"Report {ReportArtifactId} · SHA-256 {ReportSha256}",
+            $"Accepted revision {Pins.Revision.ToString(CultureInfo.InvariantCulture)}",
+            $"Target {Pins.TargetId} · corner {Pins.Corner} · mode {Pins.Mode} · run {Pins.RunId}",
+            $"Snapshot SHA-256 {Pins.SnapshotSha256}",
+            $"Netlist SHA-256 {Pins.NetlistSha256}",
+            $"Constraints SHA-256 {Pins.ConstraintsSha256}"
+        ];
+        lines.AddRange(Metrics.Select(metric => $"{metric.Name}: {metric.DisplayValue} {metric.Unit}"));
+        return string.Join(Environment.NewLine, lines);
+    }
+}
+
+internal sealed record PhysicalRunSelection(PhysicalPinnedRun Pins, string Key)
+{
+    public static PhysicalRunSelection From(PhysicalObservedRun report) =>
+        new(report.Pins, report.Key);
+
+    public PhysicalObservedRun? Resolve(PhysicalObservationData data,
+        StudioWorkspaceSession? session, long revision, bool stale) =>
+        !stale && ReferenceEquals(Pins.AcceptedSession, session) && Pins.Revision == revision
+            ? data.Reports.FirstOrDefault(report => report.Key == Key &&
+                ReferenceEquals(report.Pins.AcceptedSession, session) && report.Pins == Pins)
+            : null;
 }
 
 internal sealed record PhysicalObservationData(
