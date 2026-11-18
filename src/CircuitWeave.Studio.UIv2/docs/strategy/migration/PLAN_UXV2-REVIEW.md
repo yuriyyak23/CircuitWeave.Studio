@@ -68,3 +68,18 @@ disk export, publication writer, local review note store or automatic writing.
 The next P2 PR must design a bounded versioned store under local user scope,
 never the producer manifest, and reject orphaned project/revision/artifact SHA.
 Do not repurpose the old WorkbenchLayoutStore as a trusted hardware record.
+
+
+## REVIEW-01 · Session-local comparison bookmarks
+
+T02–T04 partial. Artifact rows in Comparison can be bookmarked with an optional
+local note. Each bookmark requires one exact inspected artifact with matching
+SHA-256 and declared size in an admitted comparison pin. The exact session and
+revision determine whether a saved bookmark is pinned or orphaned. Swapping
+pins preserves the bookmark, while removing or replacing a pin leaves it
+visible as orphaned. The view keeps up to eight notes of 400 characters in
+memory. Disk persistence, selected-object findings and file export remain
+open. The existing comparison clipboard preview excludes these notes.
+
+Three smoke assertions cover pin replacement, digest/size refusal and note
+bounds. Windows build, smoke and native acceptance require execution evidence.
