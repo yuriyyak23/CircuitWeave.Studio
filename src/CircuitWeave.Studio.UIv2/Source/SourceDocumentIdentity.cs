@@ -23,7 +23,8 @@ public sealed record SourceDocumentIdentity(
         if (session?.SourceInventory?.CapturedSourceFiles is not { } sourceFiles ||
             session.CapturedSourceTexts is null || entry is null ||
             entry.TextState != SourceTextState.Available ||
-            entry.File is null || entry.FileSha256 is null || revision < 0) return null;
+            entry.File is null || entry.FileSha256 is null ||
+            entry.Line is not > 0 || entry.Column is not > 0 || revision < 0) return null;
 
         static bool Digest(string? d) => d is { Length: 64 } && d.All(char.IsAsciiHexDigit);
         StudioArtifactInspection[] inventoryArtifacts = session.Artifacts.Where(a =>
@@ -52,11 +53,11 @@ public sealed record SourceDocumentIdentity(
             s.Assembly == entry.Assembly && s.Symbol == entry.TypeSymbol).Take(2).ToArray();
         if (types.Length != 1) return null;
         bool declared = entry.MemberId is null
-            ? types[0].Declarations.Any(d => d.File == entry.File &&
-                d.Line == entry.Line && d.Column == entry.Column)
+            ? types[0].Declarations.Count(d => d.File == entry.File &&
+                d.Line == entry.Line && d.Column == entry.Column) == 1
             : types[0].Members?.Where(m => m.Id == entry.MemberId).Take(2).ToArray() is
-                [{ } member] && member.Locations.Any(l => l.File == entry.File &&
-                    l.Line == entry.Line && l.Column == entry.Column);
+                [{ } member] && member.Locations.Count(l => l.File == entry.File &&
+                    l.Line == entry.Line && l.Column == entry.Column) == 1;
         if (!declared) return null;
 
         return new(CurrentSchema, session.Project.ProjectId, revision,

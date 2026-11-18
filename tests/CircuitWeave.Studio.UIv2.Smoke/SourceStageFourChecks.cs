@@ -165,6 +165,46 @@ internal static class SourceStageFourChecks
             "accepted new revision drops every source tab");
         Check(two.NewAcceptedRevision("other-project", 9).ActiveDocumentKey is null,
             "cross-project change cannot inherit source tabs");
+        const string secondFile = "Capture/Symbol.Partial.cs";
+        var secondDeclaration = new StudioSourceInventoryDeclaration(secondFile, 2, 1, 2);
+        var partial = symbol with { Declarations = [symbol.Declarations[0], secondDeclaration] };
+        var partialSession = session with
+        {
+            SourceInventory = inventory with
+            {
+                Symbols = [partial],
+                CapturedSourceFiles = [inventory.CapturedSourceFiles![0], new(secondFile, inventorySha, 100)]
+            },
+            CapturedSourceTexts = new Dictionary<string, string>
+            {
+                [file] = "partial class Symbol {}",
+                [secondFile] = "\npartial class Symbol {}"
+            }
+        };
+        var partialIndex = SourceWorkspaceIndex.ForAcceptedSession(partialSession);
+        var leaves = partialIndex.VisibleTree(null, new HashSet<string>())
+            .Where(row => row.Level == SourceTreeLevel.Declaration).ToArray();
+        var selectedLeaf = leaves.Single(row => row.Entry?.File == secondFile).Entry!;
+        var partialIdentity = SourceDocumentIdentity.Capture(partialSession, 8, selectedLeaf);
+        Check(leaves.Length == 2 && leaves.Select(row => row.Key).Distinct().Count() == 2 &&
+            partialIdentity?.FilePath == secondFile && partialIdentity.RawCapturedFileSha256 == inventorySha &&
+            !partialIdentity.IsCurrent(partialSession, 9, selectedLeaf) &&
+            SourceDocumentIdentity.Capture(partialSession, 8,
+                selectedLeaf with { FileSha256 = fileSha }) is null,
+            "partial declaration leaf opens its exact captured path and SHA in the active revision");
+        var duplicatePart = partialSession with
+        {
+            SourceInventory = partialSession.SourceInventory! with
+            {
+                Symbols = [partial with { Declarations = [..partial.Declarations, secondDeclaration] }]
+            }
+        };
+        var duplicatePartIndex = SourceWorkspaceIndex.ForAcceptedSession(duplicatePart);
+        Check(duplicatePartIndex.VisibleTree(secondFile, new HashSet<string>())
+                .Count(row => row.Level == SourceTreeLevel.Declaration) == 1 &&
+            duplicatePartIndex.FindUniqueByKey(selectedLeaf.Key) is null &&
+            SourceDocumentIdentity.Capture(duplicatePart, 8, selectedLeaf) is null,
+            "duplicate published declaration coordinate appears once and cannot open a document");
         return checks;
     }
 }

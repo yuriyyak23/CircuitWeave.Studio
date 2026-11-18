@@ -336,7 +336,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                         SourceTreeLevel.Assembly => 0,
                         SourceTreeLevel.Namespace => 1,
                         SourceTreeLevel.Type => 2,
-                        SourceTreeLevel.File => 3,
+                        SourceTreeLevel.File or SourceTreeLevel.Declaration => 3,
                         _ => groupFiles ? 4 : 3
                     };
                     string state = entry?.TextState switch
@@ -346,6 +346,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                         SourceTextState.Unsupported => " · Unsupported",
                         _ => ""
                     };
+                    if (entry is not null && index.IsAmbiguous(entry)) state = " · Ambiguous";
                     return HStack(3,
                         TextBlock("").Width(Math.Min(52, depth * 12)),
                         node.HasChildren
