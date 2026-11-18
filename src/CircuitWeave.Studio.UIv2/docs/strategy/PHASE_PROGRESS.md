@@ -57,18 +57,3 @@ async choice gate; добавлены Back/Forward, Alt+Left/Right, stage key
 `(projectId, revision, view)`, guards текущего accepted snapshot и
 тестовые отрицательные сценарии. Это **изменения исходников**, а не
 подтверждённая Windows QA. Подробности: [phase ledger](../implementation/UXV2_DOCS_PHASE_II.md).
-
-## Draft UXV2-ANALYTICS / S08 narrow increment (18.11.2026; base master `9eb44128f424d20407b4cd28d3354aa823e598ab`)
-
-This section describes **proposed draft-branch source only**, not merged implementation or a QA pass. Source: old `EngineeringAnalyticsProjection/Panel` → UIv2 `Analytics/EngineeringAnalyticsProjection` and `Views/DiagnosticsWorkspacePage` table/subview; old `PhysicalDashboardModel` → existing `PhysicalWorkspaceProjection`/`PhysicalObservationProjection` (additional cross-session/revision compare guard). `ProducerRunReceiptProjection` remains a reference, not an evidence authority.
-
-- **Wiring:** Edit → Browse diagnostics / analytics → `WorkbenchView.Diagnostics` → `WorkspaceRouter` (session/stale/revision) → Diagnostics combo → Engineering Analytics; artifact rows drill into method + SHA/length/ID. Physical stays Stages → 08 → `PhysicalWorkspacePage`; no second picker or host, no DI/project-reference change. UI state captured by accepted session reference + revision; no cross-project equality inference.
-- **Partial:** graph/source/VCD inspected structural counts and literal diagnostic-text-prefix distribution; table fallback. No resolved severity contract, VCD functional coverage, chart transforms, standalone Analytics tab, or dual-session comparison UI.
-- **Blocked/owner:** CircuitWeave producer versioned physical scope/report + independent signoff verifier; UXV2-COMPARE separately accepted secondary session; native Windows acceptance. Candidate reports are not measurements.
-- **Tests:** two test-only negative assertions in the existing `PhysicalWorkspaceSmoke` (absent OpenSTA units → no metric; cross-session comparison → no delta). At authoring **CI NotRun**, native WinUI UIA/Narrator/High Contrast/DPI NotRun, zero unsolicited EDA process instrumentation NotRun. CI status must be updated from real jobs/steps only.
-
-### CI observation for draft PR #39 (18.11.2026)
-
-- GitHub Actions [UIv2 Windows build and smoke run #149](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44201685444) and [External tools no-EDA validation run #836](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44201685364) returned workflow `failure` for commit `d81da405915436e2ce72ababa81ae46249f9e555`.
-- Inspected job IDs `134457111444`, `134457112430`: each returned **zero steps** and job log retrieval **BlobNotFound (404)**. Classify as **Infrastructure/Unknown**, not compiler failure or smoke assertion failure; `dotnet restore/build/run` execution **NotRun / no evidence**. Native WinUI/UIA/Narrator/High Contrast/DPI and process-count gate **NotRun**.
-- A subsequent draft-branch guard/ledger commit can trigger a new run; report its result separately when available.
