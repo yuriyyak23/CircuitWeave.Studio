@@ -57,26 +57,3 @@ async choice gate; добавлены Back/Forward, Alt+Left/Right, stage key
 `(projectId, revision, view)`, guards текущего accepted snapshot и
 тестовые отрицательные сценарии. Это **изменения исходников**, а не
 подтверждённая Windows QA. Подробности: [phase ledger](../implementation/UXV2_DOCS_PHASE_II.md).
-
-
-## UXV2-COMPARE / UXV2-REVIEW · independent inventory Draft PR (18.11.2026)
-
-**Current branch source only, not merged, not Windows-QA-accepted.**
-The new WorkbenchView.Comparison is opened via Project menu, Quick Open or
-existing TabView. Primary and secondary independently traverse
-ReadOnlyProjectGateway/StudioWorkspaceLoader; a dedicated secondary
-ProjectLoadGate retains the last pinned pair on cancel, error or supersession.
-Bounded side inventories, graph/manifest SHA scope, count deltas, Swap/Reset
-and privacy-gated clipboard summary are implemented. There is no implicit
-node matching: even identical visible names cannot prove shared source
-identity. Report status remains UNQUALIFIED / NOT PROOF/SIGNOFF.
-
-**Checks:** 3 targeted TEST-ONLY smoke assertions were added to the existing
-UIv2 Smoke harness (unrelated graphs, canceled secondary retention, redacted
-unqualified summary). **GitHub Actions Infrastructure/Unknown**: UIv2 Windows
-run 44202598874 and external-tools run 44202598962 each reported failure,
-but their job-step lists were empty and job logs returned 404 BlobNotFound.
-Thus restore/build/smoke are **NotRun**; no compiler or test failure identified. Native Windows UIA/Narrator,
-keyboard/focus, High Contrast, DPI and child-process observation are
-**deferred / NotRun**. UXV2-REVIEW persistent notes/orphan handling and
-Save-Picker new-file-only export are **Blocked for separate P2 work**.
