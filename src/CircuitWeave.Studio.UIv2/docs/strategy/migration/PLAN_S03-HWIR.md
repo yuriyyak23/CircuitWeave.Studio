@@ -78,3 +78,16 @@ Source implemented, CI pending: `ExactSourceTargets.Resolve(session, revision, n
 Wiring: existing `StudioRoot` → `WorkspaceLayout` → HWIR `ObjectInspectorPanel`; existing session/revision/stale/selection. No route/menu/command/picker/profile/DI changes. 10k bounded windows preserved; native virtualization/perf, tool-host Graphviz and producer source→RTL mapping remain open.
 
 One TEST-ONLY assertion (duplicate graph/wrong map SHA). GitHub Actions results must come from logs; native keyboard/UIA/Narrator/HC/DPI deferred.
+
+## HWIR-01 · Scope member paging
+
+Hierarchy now pages all members in the existing bounded graph window at up to
+24 rows per page. Previous/Next graph window continues through the scope. A
+new window, filter or publication takes the member view to its first page.
+Selecting a scope leaves local graph focus. Member navigation still requires
+an accepted current capture and exact admitted node ID.
+
+T02/T03 remain Partial pending native focus, UIA and performance measurements.
+Two active synthetic assertions cover complete member paging on a 10k-node
+fixture and prevent rows from leaking across graph windows. CI build, smoke
+and native acceptance remain NotRun until runner evidence is available.
