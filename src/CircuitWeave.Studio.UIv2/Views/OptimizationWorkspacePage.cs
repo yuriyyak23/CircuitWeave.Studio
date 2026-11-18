@@ -6,7 +6,9 @@ using CircuitWeave.Studio.UIv2.Safety;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Windows.UI.ViewManagement;
 using Windows.ApplicationModel.DataTransfer;
 using static Microsoft.UI.Reactor.Factories;
 
@@ -47,6 +49,9 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         (OptimizationUiState? stored, Action<OptimizationUiState>? setState) = UseState(new OptimizationUiState(OptimizationDocumentTabs.Empty));
         (OptimizationSearchBatch? searched, Action<OptimizationSearchBatch?>? setSearched) = UseState<OptimizationSearchBatch?>(null);
 
+        var codeHost = this.UseElementRef<Grid>();
+        (ElementTheme? highlightTheme, Action<ElementTheme?> setHighlightTheme) =
+            UseState<ElementTheme?>(null);
         StudioWorkspaceSession? session = Props.Session;
         long revision = Props.Revision;
         UseEffect(() =>
@@ -237,6 +242,37 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                 setState(stored with { Notice = "Clipboard unavailable: " + ex.GetType().Name });
             }
         }
+
+        bool hasWorkbench = session is not null && !Props.Stale && prepared is not null &&
+            ReferenceEquals(prepared.Session, session) && prepared.Revision == revision &&
+            prepared.Error is null && documents.Count > 0;
+        UseEffect(() =>
+        {
+            if (!hasWorkbench || codeHost.Current is not { } grid)
+                return static () => { };
+
+            var accessibility = new AccessibilitySettings();
+            void Update()
+            {
+                if (ReferenceEquals(codeHost.Current, grid))
+                    setHighlightTheme(accessibility.HighContrast ? null : grid.ActualTheme);
+            }
+            void Loaded(object sender, RoutedEventArgs args) => Update();
+            void ThemeChanged(FrameworkElement sender, object args) => Update();
+            void ContrastChanged(AccessibilitySettings sender, object args) =>
+                grid.DispatcherQueue.TryEnqueue(Update);
+
+            grid.Loaded += Loaded;
+            grid.ActualThemeChanged += ThemeChanged;
+            accessibility.HighContrastChanged += ContrastChanged;
+            Update();
+            return () =>
+            {
+                grid.Loaded -= Loaded;
+                grid.ActualThemeChanged -= ThemeChanged;
+                accessibility.HighContrastChanged -= ContrastChanged;
+            };
+        }, hasWorkbench);
 
         if (session is null)
             return VStack(6,
@@ -593,13 +629,13 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                 ForEach(visibleDiffRows, row =>
                                     Grid(columns: [GridSize.Star(), GridSize.Star()],
                                         rows: [GridSize.Auto],
-                                        DiffCell(row.Left, row.Kind, row.Number,
+                                        DiffCell(row.Left, highlightTheme, row.Kind, row.Number,
                                             stored.SelectedDiffRow == row.Number,
                                             () => setState(stored with {
                                                 SelectedDiffRow = row.Number,
                                                 Notice = "UI-only aligned row; no published cross-identity."
                                             })).Grid(row: 0, column: 0),
-                                        DiffCell(row.Right, row.Kind, row.Number,
+                                        DiffCell(row.Right, highlightTheme, row.Kind, row.Number,
                                             stored.SelectedDiffRow == row.Number,
                                             () => setState(stored with {
                                                 SelectedDiffRow = row.Number,
@@ -617,7 +653,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                 .Grid(row: 2, column: 0)
                             : current.HasText
                             ? CodeRows(OptimizationPreviewProjector.Page(current, leftPage),
-                                stored.SelectedRow, Jump).Grid(row: 2, column: 0)
+                                highlightTheme, stored.SelectedRow, Jump).Grid(row: 2, column: 0)
                             : WorkspaceChrome.Empty("Unsupported decoded preview",
                                 UiSafetyPolicy.Preview(current?.Detail, 220) +
                                 " · re-publish an admitted UTF-8 MLIR artifact.")
@@ -730,7 +766,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
             ).Grid(row: 1, column: 0),
             TextBlock((stored.Notice.Length > 0 ? stored.Notice + " · " : "") +
                 "UI display only · no implicit EDA process, source resolver, pass execution or hardware proof.")
-                .FontSize(11).Padding(5).Grid(row: 2, column: 0));
+                .FontSize(11).Padding(5).Grid(row: 2, column: 0)).Ref(codeHost);
     }
 
     private static Element Field(string label, string? value) =>
@@ -744,7 +780,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
             .FontSize(11).AutomationName("Pass history unavailable");
 
     private static Element CodeRows(IReadOnlyList<OptimizationTextLine> lines,
-        int selected, Action<int> select) =>
+        ElementTheme? highlightTheme, int selected, Action<int> select) =>
         Border(ScrollView(VStack(2,
             ForEach(lines, line =>
                 HStack(6,
@@ -753,21 +789,58 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                             " offset " + line.Offset +
                             (line.Partial ? " partial" : "")),
                     TextBlock(line.Number == selected ? "▶" : " ").Width(12),
-                    TextBlock(line.Text.Length == 0 ? " " : line.Text)
-                        .FontFamily("Cascadia Mono").FontSize(12)
-                        .IsTextSelectionEnabled(),
+                    CodeText(line.Text, 12, highlightTheme),
                     line.Partial ? TextBlock("… partial").FontSize(10) : Empty())
                     .WithKey("line:" + line.Number))
         ).Padding(6))).Background(Theme.CardBackground);
 
-    private static Element DiffCell(OptimizationTextLine? line, string kind,
+    private static Element DiffCell(OptimizationTextLine? line, ElementTheme? highlightTheme, string kind,
         int row, bool selected, Action select) =>
         HStack(4,
             Button((selected ? "▶ " : "") +
                 (line?.Number.ToString() ?? "—"), select)
                 .AutomationName("Select independent MLIR diff row " + row +
                     " " + kind + " " + (line?.Number.ToString() ?? "absent")),
-            TextBlock(line?.Text ?? "—")
-                .FontFamily("Cascadia Mono").FontSize(11).IsTextSelectionEnabled(),
+            CodeText(line?.Text ?? "—", 11, highlightTheme),
             line?.Partial == true ? TextBlock("partial").FontSize(10) : Empty());
+
+    private static Element CodeText(string text, int fontSize, ElementTheme? highlightTheme)
+    {
+        IReadOnlyList<MlirLexeme> lexemes = highlightTheme is ElementTheme.Light or ElementTheme.Dark
+            ? MlirLexicalHighlight.Classify(text) : [];
+        if (lexemes.Count == 0)
+            return TextBlock(text.Length == 0 ? " " : text)
+                .FontFamily("Cascadia Mono").FontSize(fontSize).IsTextSelectionEnabled();
+
+        List<RichTextInline> inlines = [];
+        int cursor = 0;
+        bool dark = highlightTheme == ElementTheme.Dark;
+        foreach (MlirLexeme token in lexemes)
+        {
+            if (cursor < token.Start)
+                inlines.Add(Run(text[cursor..token.Start]));
+            cursor = token.Start + token.Length;
+            inlines.Add(Run(text[token.Start..cursor]).Foreground(ColorFor(token.Kind, dark)));
+        }
+        if (cursor < text.Length)
+            inlines.Add(Run(text[cursor..]));
+
+        return RichTextBlock([Paragraph(inlines.ToArray()).Margin(0)])
+            .FontFamily("Cascadia Mono").FontSize(fontSize)
+            .Set(block =>
+            {
+                block.TextWrapping = TextWrapping.NoWrap;
+                block.IsTextSelectionEnabled = true;
+            });
+    }
+
+    private static string ColorFor(MlirLexemeKind kind, bool dark) => kind switch
+    {
+        MlirLexemeKind.Comment => dark ? "#A2B78B" : "#456037",
+        MlirLexemeKind.String => dark ? "#F7AC94" : "#9B321C",
+        MlirLexemeKind.Operation => dark ? "#88BBFF" : "#17569C",
+        MlirLexemeKind.Symbol => dark ? "#E9BBF7" : "#7A288F",
+        MlirLexemeKind.Type => dark ? "#89DDD3" : "#0F655B",
+        _ => dark ? "#F8CF80" : "#79521A"
+    };
 }

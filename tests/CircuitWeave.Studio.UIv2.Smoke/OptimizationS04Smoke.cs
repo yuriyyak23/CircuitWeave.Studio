@@ -39,6 +39,23 @@ internal static class OptimizationS04Smoke
               docs[0].Markers.Any(m => m.Label.Contains("hw.module")),
             "lexical module/function outline only");
 
+        const string lexicalLine = """  %r = arith.constant 12 : i32 // @x "literal" """;
+        var lexemes = MlirLexicalHighlight.Classify(lexicalLine);
+        Check(lexemes.Select(x => (lexicalLine.Substring(x.Start, x.Length), x.Kind))
+            .SequenceEqual(new[]
+            {
+                ("%r", MlirLexemeKind.Symbol), ("arith.constant", MlirLexemeKind.Operation),
+                ("12", MlirLexemeKind.Number), ("i32", MlirLexemeKind.Type),
+                ("""// @x "literal" """, MlirLexemeKind.Comment)
+            }), "highlight preserves exact token spans and comment precedence");
+
+        const string stringLine = """  "builtin.foo // literal" @handle // tail""";
+        var quoted = MlirLexicalHighlight.Classify(stringLine);
+        Check(quoted.Count == 3 && quoted[0].Kind == MlirLexemeKind.String &&
+            quoted[1].Kind == MlirLexemeKind.Symbol && quoted[2].Kind == MlirLexemeKind.Comment &&
+            MlirLexicalHighlight.Classify(new string('%', OptimizationPreviewProjector.MaxLineCharacters + 1)).Count == 0,
+            "quoted slash stays in string and over-limit lines stay plain");
+
         var all = OptimizationWorkbenchProjector.SearchAll(docs, "SameName");
         Check(all.Count == 2 && all.Select(h => h.Key).Distinct().Count() == 2,
             "global search groups by exact inspected artifact");
