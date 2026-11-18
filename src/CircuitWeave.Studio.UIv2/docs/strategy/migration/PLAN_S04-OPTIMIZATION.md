@@ -62,3 +62,14 @@ and revision, with exact inspected keys. Two existing-entry-point checks cover
 the swap and missing or duplicate captures. Producer pass order and status
 still require a typed pass journal. Windows build and smoke require execution
 evidence.
+
+## OPT-02 · Native MLIR lexical colors
+
+The Optimization text and independent comparison views show lexical colors
+for displayed MLIR operations, types, symbols, numbers, literals and comments.
+Runs preserve decoded whitespace, selection and copy behavior. Light and Dark
+use separate palettes. Windows High Contrast leaves coloring to native text.
+Colors apply to the bounded, admitted line preview and carry no pass or
+semantic information. Two active smoke checks cover classification ordering
+and the line-length limit. Native appearance and accessibility remain open
+pending a Windows run.

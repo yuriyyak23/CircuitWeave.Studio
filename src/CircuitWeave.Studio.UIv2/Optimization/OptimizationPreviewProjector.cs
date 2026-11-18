@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace CircuitWeave.Studio.UIv2.Optimization;
@@ -272,4 +273,42 @@ public static class OptimizationPreviewProjector
     private static bool SameDigest(string? left, string? right) =>
         IsSha256(left) && IsSha256(right) &&
         string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+}
+
+internal enum MlirLexemeKind { Comment, String, Operation, Symbol, Type, Number }
+internal readonly record struct MlirLexeme(int Start, int Length, MlirLexemeKind Kind);
+
+/// <summary>Display classification of one bounded decoded line.</summary>
+internal static class MlirLexicalHighlight
+{
+    private static readonly Regex Lexemes = new(
+        """
+        (?<comment>//[^\r\n]*)
+        | (?<quoted>"(?:\\[^\r\n]|[^"\\\r\n])*(?:"|\\?$))
+        | (?<symbol>[%@^!#][A-Za-z0-9_.$-]+)
+        | (?<type>\b(?:i[0-9]+|f16|f32|f64|f80|f128|bf16|index|tensor|memref|vector|complex|tuple)\b)
+        | (?<operation>\b(?:module|return|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)\b)
+        | (?<number>\b(?:0[xX][0-9a-fA-F]+|[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)\b)
+        """,
+        RegexOptions.CultureInvariant | RegexOptions.IgnorePatternWhitespace |
+        RegexOptions.NonBacktracking);
+
+    internal static IReadOnlyList<MlirLexeme> Classify(string text)
+    {
+        if (text.Length > OptimizationPreviewProjector.MaxLineCharacters)
+            return [];
+
+        List<MlirLexeme> lexemes = [];
+        foreach (Match match in Lexemes.Matches(text))
+        {
+            MlirLexemeKind kind = match.Groups["comment"].Success ? MlirLexemeKind.Comment :
+                match.Groups["quoted"].Success ? MlirLexemeKind.String :
+                match.Groups["symbol"].Success ? MlirLexemeKind.Symbol :
+                match.Groups["type"].Success ? MlirLexemeKind.Type :
+                match.Groups["operation"].Success ? MlirLexemeKind.Operation :
+                MlirLexemeKind.Number;
+            lexemes.Add(new(match.Index, match.Length, kind));
+        }
+        return lexemes;
+    }
 }
