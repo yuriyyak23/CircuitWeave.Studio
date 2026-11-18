@@ -40,6 +40,8 @@ internal sealed record EngineeringAnalyticsSnapshot(
 internal static class EngineeringAnalyticsProjection
 {
     public const int MaxDiagnosticPreview = 1000;
+    private const int MaxVcdCatalogEntries = 100_000;
+    private const int MaxPublishedSignalWidth = 65_536;
 
     internal static EngineeringAnalyticsSnapshot Build(StudioWorkspaceSession? session,
         long revision, bool stale, CancellationToken cancellationToken = default)
@@ -147,7 +149,8 @@ internal static class EngineeringAnalyticsProjection
             WaveformArtifactAssociation.FindUnique(session.Artifacts,
                 session.Signals, session.Timeline);
         AnalyticsArtifactOrigin? waveOrigin = vcd is not null &&
-            ExactIntegrity(vcd) && IsUnique(session, vcd) ? Origin(vcd) : null;
+            IsUnique(session, vcd) && ArtifactDocumentIdentity.Capture(session, revision, vcd) is not null
+                ? Origin(vcd) : null;
         Add("vcd:signals", "VCD", "Published signal catalog entries",
             waveOrigin is not null ? session.Timeline!.Catalog.Signals.Count : null, "signals",
             "Inspected VCD catalog count; not signal coverage or verification.",
@@ -156,6 +159,47 @@ internal static class EngineeringAnalyticsProjection
             waveOrigin is not null ? session.Timeline!.Transitions.Count : null, "entries",
             "Loader-captured transition count; may be truncated; not temporal coverage.",
             waveOrigin, "NoData: VCD association lacks unique exact SHA/size/catalog.");
+
+        if (waveOrigin is not null)
+        {
+            var signals = session.Timeline!.Catalog.Signals;
+            long[] widths = new long[5];
+            string[] labels = ["1 bit", "2–8 bits", "9–32 bits", "33–64 bits", "65+ bits"];
+            bool available = signals.Count <= MaxVcdCatalogEntries;
+            if (available)
+            {
+                foreach (var signal in signals)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    int bucket = signal.Width switch
+                    {
+                        1 => 0,
+                        >= 2 and <= 8 => 1,
+                        >= 9 and <= 32 => 2,
+                        >= 33 and <= 64 => 3,
+                        >= 65 and <= MaxPublishedSignalWidth => 4,
+                        _ => -1
+                    };
+                    if (bucket < 0)
+                    {
+                        available = false;
+                        break;
+                    }
+                    widths[bucket]++;
+                }
+            }
+
+            const string method = "Published VCD declarations grouped by bit width. Aliases count as separate catalog entries.";
+            if (available)
+            {
+                for (int bucket = 0; bucket < widths.Length; bucket++)
+                    Add("vcd:width:" + bucket, "VCD declared width", labels[bucket],
+                        widths[bucket], "entries", method, waveOrigin, "");
+            }
+            else
+                Add("vcd:width:unavailable", "VCD declared width", "Width distribution", null,
+                    "entries", method, waveOrigin, "NoData: catalog width or size exceeds supported bounds.");
+        }
 
         Add("physical:ppa", "Physical", "PPA delta", null, "",
             "No dual-session independently gated physical tuple in normal loader.",
