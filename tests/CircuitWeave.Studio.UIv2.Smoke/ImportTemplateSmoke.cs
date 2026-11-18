@@ -1,6 +1,6 @@
 using CircuitWeave.Studio.UIv2.Import;
 
-// Two focused negative scenarios, run only by the existing UIv2 Smoke job.
+// Focused scenarios in the existing UIv2 Smoke job.
 // These fixtures are LOCAL AUTHORING inputs, never accepted hardware evidence.
 internal static class ImportTemplateSmoke
 {
@@ -62,6 +62,27 @@ internal static class ImportTemplateSmoke
                 !File.Exists(other.OutputPath) &&
                 File.ReadAllText(publication) == originalPublication,
                 "occupied output and cancel leave immutable publication unchanged");
+
+            var forged = other with
+            {
+                OutputPath = Path.Combine(outputRoot, "different.cwtemplate.json")
+            };
+            ImportTemplateWriteResult wrongName = ImportTemplateWorkflow.CreateAsync(
+                analyzed, forged, publication, CancellationToken.None).GetAwaiter().GetResult();
+            ImportTemplateWriteResult nowInsidePublication = ImportTemplateWorkflow.CreateAsync(
+                analyzed, other, Path.Combine(outputRoot, "studio.project.json"),
+                CancellationToken.None).GetAwaiter().GetResult();
+            Check(wrongName.Outcome == "Blocked" && nowInsidePublication.Outcome == "Blocked" &&
+                !File.Exists(forged.OutputPath) && !File.Exists(other.OutputPath),
+                "forged name and destination newly overlapping publication block all writes");
+            ImportTemplatePlan normalized = ImportTemplateWorkflow.Plan(
+                analyzed, outputRoot + Path.DirectorySeparatorChar, publication);
+            ImportTemplateWriteResult written = ImportTemplateWorkflow.CreateAsync(
+                analyzed, normalized, publication, CancellationToken.None).GetAwaiter().GetResult();
+            Check(written.Outcome == "Written" && File.ReadAllText(other.OutputPath) == analyzed.Preview &&
+                File.ReadAllText(plan.OutputPath) == "occupied" &&
+                File.ReadAllText(publication) == originalPublication,
+                "normalized destination writes only the next planned free output");
         }
         finally
         {

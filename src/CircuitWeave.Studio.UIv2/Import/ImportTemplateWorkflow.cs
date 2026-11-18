@@ -135,18 +135,32 @@ internal static class ImportTemplateWorkflow
         if (!TryDestination(destination, acceptedProjectPath, out string directory, out string reason))
             throw new InvalidDataException(reason);
 
-        string stem = new string(Path.GetFileNameWithoutExtension(scan.Path)
-            .Take(40).Select(c => char.IsLetterOrDigit(c) && c <= 127 || c is '-' or '_' ? c : '_')
-            .ToArray()).Trim('_', '-', '.');
-        if (stem.Length == 0) stem = "source";
-        for (int suffix = 1; suffix <= 64; suffix++)
+        foreach (string candidate in OutputCandidates(scan.Path, directory))
         {
-            string name = stem + (suffix == 1 ? "" : "-" + suffix) + ".cwtemplate.json";
-            string candidate = Path.Combine(directory, name);
             if (!File.Exists(candidate) && !Directory.Exists(candidate))
                 return new(directory, candidate, scan.RawSha256, scan.Preview);
         }
         throw new InvalidDataException("No free collision-safe name among 64 candidates.");
+    }
+
+    private static IEnumerable<string> OutputCandidates(string source, string directory)
+    {
+        string stem = new string(Path.GetFileNameWithoutExtension(source)
+            .Take(40).Select(c => char.IsLetterOrDigit(c) && c <= 127 || c is '-' or '_' ? c : '_')
+            .ToArray()).Trim('_', '-', '.');
+        if (stem.Length == 0) stem = "source";
+
+        string upper = stem.ToUpperInvariant();
+        if (upper is "CON" or "PRN" or "AUX" or "NUL" ||
+            (upper.Length == 4 && char.IsAsciiDigit(upper[3]) &&
+                (upper.StartsWith("COM", StringComparison.Ordinal) ||
+                 upper.StartsWith("LPT", StringComparison.Ordinal))))
+            stem = "source-" + stem;
+
+        for (int suffix = 1; suffix <= 64; suffix++)
+            yield return Path.Combine(directory,
+                stem + (suffix == 1 ? "" : "-" + suffix.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                + ".cwtemplate.json");
     }
 
     public static async Task<ImportTemplateWriteResult> CreateAsync(
@@ -159,10 +173,7 @@ internal static class ImportTemplateWorkflow
             !string.Equals(plan.Content, scan.Preview, StringComparison.Ordinal) ||
             !TryDestination(plan.Directory, acceptedProjectPath, out string directory, out reason) ||
             !string.Equals(directory, plan.Directory, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(Path.GetDirectoryName(plan.OutputPath), directory,
-                StringComparison.OrdinalIgnoreCase) ||
-            !Path.GetFileName(plan.OutputPath).EndsWith(".cwtemplate.json",
-                StringComparison.OrdinalIgnoreCase))
+            !OutputCandidates(scan.Path, directory).Contains(plan.OutputPath, StringComparer.Ordinal))
             return new("Blocked", "Output plan or destination is stale/unsafe: " + (reason ?? "plan changed"));
 
         byte[] current;
@@ -175,6 +186,9 @@ internal static class ImportTemplateWorkflow
             scan.RawSha256, StringComparison.Ordinal))
             return new("Blocked", "Selected C# bytes changed after syntax scan; scan again.");
         cancellationToken.ThrowIfCancellationRequested();
+        if (!TryDestination(plan.Directory, acceptedProjectPath, out string recheckedDirectory, out reason) ||
+            !string.Equals(recheckedDirectory, directory, StringComparison.OrdinalIgnoreCase))
+            return new("Blocked", "Destination changed after source validation: " + reason);
         if (File.Exists(plan.OutputPath) || Directory.Exists(plan.OutputPath))
             return new("Blocked", "Output name became occupied since preview; nothing written.");
 
@@ -217,7 +231,7 @@ internal static class ImportTemplateWorkflow
         try
         {
             if (string.IsNullOrWhiteSpace(path)) return false;
-            directory = Path.GetFullPath(path);
+            directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
             string? root = Path.GetPathRoot(directory);
             if (root is null || !Directory.Exists(directory) ||
                 new DriveInfo(root).DriveType != DriveType.Fixed ||
