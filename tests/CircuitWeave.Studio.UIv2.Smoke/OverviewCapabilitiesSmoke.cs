@@ -104,6 +104,29 @@ internal static class OverviewCapabilitiesSmoke
             simulation.Guide is { CanOpen: false },
             "FST presence cannot enable the built-in VCD guided task");
 
+        var rtl = new StudioArtifactReference("rtl", StudioArtifactKind.SystemVerilog,
+            "fixture.sv", sha, 128);
+        var report = new StudioArtifactReference("report", StudioArtifactKind.VerificationReport,
+            "fixture.report.json", sha, 128);
+        var reviewable = session with
+        {
+            Project = project with { Artifacts = [artifact, rtl, report] },
+            Artifacts = [inspected,
+                new StudioArtifactInspection(rtl, "TEST-ONLY/fixture.sv", sha, true, 128),
+                new StudioArtifactInspection(report, "TEST-ONLY/fixture.report.json", wrongSha, true, 128)]
+        };
+        var review = StageOverviewProjector.Build(reviewable, false, 5);
+        Check(review.Single(x => x.Stage.Id == StageId.Rtl).Guide is { CanOpen: true } &&
+            review.Single(x => x.Stage.Id == StageId.Verification).Guide is { CanOpen: false },
+            "review actions distinguish exact RTL from wrong-SHA report metadata");
+        var physical = review.Single(x => x.Stage.Id == StageId.Physical);
+        Check(physical.Guide is { CanOpen: true } &&
+            physical.Artifact == OverviewArtifactState.NotAssessed &&
+            physical.Evidence == OverviewEvidenceState.Unknown &&
+            StageOverviewProjector.Build(reviewable, true, 5)
+                .Where(x => x.Guide is not null).All(x => !x.Guide!.CanOpen),
+            "physical prerequisites need a current publication and do not assert report admission");
+
         // This existing smoke entry point remains the sole Program.cs hook;
         // PR #30 can append its own S03 hook without an adjacent-file conflict.
         count += DocumentNavigationSmoke.Run();
