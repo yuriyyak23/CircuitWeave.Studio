@@ -246,7 +246,7 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
                                 TextBlock("Memory: " + UiSafetyPolicy.Preview(selected.MemoryEffects, 200)),
                                 TextBlock("Trap: " + UiSafetyPolicy.Preview(selected.Trap, 200)),
                                 TextBlock("Artifact/SHA and retire↔VCD mapping: Unmapped in this API; no jump."))
-                                .Padding(8)).Background(Theme.CardBackground))),
+                                .Padding(8)).Background(Theme.CardBackground)),
             snapshot.Documents.Count == 0
                 ? WorkspaceChrome.Empty("No candidate retire documents",
                     "No validated cwstudio.retire-trace/v1 events in this accepted capture. Simulation NotRun/Unknown.")

@@ -45,10 +45,10 @@ internal sealed class WorkspaceLayout : Component<WorkspaceLayoutProps>
                 GridSize.Px(Props.Layout.InspectorVisible ? Props.Layout.Normalize().InspectorWidth : 0)
             ],
             rows: [GridSize.Star()],
-            Props.ShowExplorer ? Border(Props.Explorer).Background(Theme.CardBackground)
+            Props.Layout.ExplorerVisible ? Border(Props.Explorer).Background(Theme.CardBackground)
                 .Grid(row:0,column:0) : Empty(),
             Props.Documents.Grid(row:0,column:1),
-            Props.ShowInspector ? Border(Props.Inspector).Background(Theme.CardBackground)
+            Props.Layout.InspectorVisible ? Border(Props.Inspector).Background(Theme.CardBackground)
                 .Grid(row:0,column:2) : Empty()
         );
 
@@ -60,7 +60,7 @@ internal sealed class WorkspaceLayout : Component<WorkspaceLayoutProps>
             Props.Toolbar.Grid(row:1,column:0),
             Props.PaletteVisible ? Props.Palette.Grid(row:2,column:0) : Empty(),
             content.Grid(row:3,column:0),
-            Props.ShowOutput ? Border(Props.Output).Background(Theme.CardBackground)
+            Props.Layout.OutputVisible ? Border(Props.Output).Background(Theme.CardBackground)
                 .Grid(row:4,column:0) : Empty(),
             Props.Status.Grid(row:5,column:0)
         ).OnPreviewKeyDown(OnPreviewShortcut);

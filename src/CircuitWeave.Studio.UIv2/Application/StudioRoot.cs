@@ -15,6 +15,7 @@ using CircuitWeave.Studio.UIv2.Traceability;
 using CircuitWeave.Studio.UIv2.Shell;
 using CircuitWeave.Studio.UIv2.Settings;
 using CircuitWeave.Studio.UIv2.Localization;
+using CircuitWeave.Studio.UIv2.Views;
 using Microsoft.UI.Xaml;
 using CircuitWeave.Studio.UIv2.Tooling;
 using CircuitWeave.Studio.ToolProviders.External;

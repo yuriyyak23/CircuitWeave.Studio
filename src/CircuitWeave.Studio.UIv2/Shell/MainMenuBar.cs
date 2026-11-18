@@ -40,8 +40,8 @@ internal sealed class MainMenuBar : Component<MainMenuProps>
             MenuSeparator(),
             MenuItem("Find / inspect source", () => Props.Navigate(WorkbenchView.Sources)),
             MenuItem("Browse diagnostics / analytics", () => Props.Navigate(WorkbenchView.Diagnostics)),
-            MenuItem("Exact source definition · F12 (HWIR only)", Props.ExactDefinition)
-                .IsEnabled(Props.CanExactDefinition)),
+            (MenuItem("Exact source definition · F12 (HWIR only)", Props.ExactDefinition)
+                with { IsEnabled = Props.CanExactDefinition })),
         Menu(T("View", "Вид"),
             MenuItem("Project Explorer", Props.ToggleExplorer),
             MenuItem("Inspector", Props.ToggleInspector),

@@ -116,8 +116,8 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
                     Props.SecondaryContent
                 ))).Grid(row: 0, column: 1))
             : tabView;
-        return Grid(rows: [GridSize.Auto, GridSize.Star()],
-            columns: [GridSize.Star()],
+        return Grid(columns: [GridSize.Star()],
+            rows: [GridSize.Auto, GridSize.Star()],
             actions.Grid(row: 0, column: 0),
             contents.Grid(row: 1, column: 0));
     }
