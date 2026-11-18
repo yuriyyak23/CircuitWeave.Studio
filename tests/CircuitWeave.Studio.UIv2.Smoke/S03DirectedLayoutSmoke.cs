@@ -87,6 +87,23 @@ internal static class S03DirectedLayoutSmoke
         Check(otherFit.Zoom <= fit.Zoom,
             "smaller viewport re-fits without fixed 930 by 510 assumptions");
 
+        // The bounded fan-out in the small native pane matches the reported overflow shape.
+        var fanOut = arranged with
+        {
+            Nodes = Enumerable.Range(0, 56).Select(i => arranged.Nodes[0] with { Y = 92 * i }).ToArray(),
+            Edges = []
+        };
+        var compact = HwirDirectedLayout.Fit(fanOut, 240, 200);
+        Check(compact.Zoom is > 0 and < 0.25 &&
+            fanOut.Nodes.All(n =>
+                n.X * compact.Zoom + compact.PanX >= 0 &&
+                n.Y * compact.Zoom + compact.PanY >= 0 &&
+                (n.X + HwirDirectedLayout.NodeWidth) * compact.Zoom + compact.PanX <= 240 &&
+                (n.Y + HwirDirectedLayout.NodeHeight) * compact.Zoom + compact.PanY <= 200),
+            "fit keeps a long graph window inside the actual compact viewport");
+        Check(HwirDirectedLayout.ZoomAt(compact, 120, 100, 1.12).Zoom < 0.25,
+            "wheel zoom remains continuous after fitting a tall graph");
+
         // Self-loop is a routed single published edge, never duplicated.
         var loopGraph = graph with
         {

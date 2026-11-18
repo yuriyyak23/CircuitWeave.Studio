@@ -76,3 +76,12 @@ jump field is bound to the displayed window, and stale or replaced captures
 cannot issue a jump. Buttons and Page Up/Down use the same bounded navigation.
 Two active smoke assertions cover first/last navigation and invalid input.
 Native keyboard, UIA, and large-graph performance acceptance remain open.
+
+## HWIR-03 · Fixed graph viewport
+
+The native graph region clips its canvas to the measured viewport, including
+when a graph window is taller than the document pane. The backdrop, input
+region and structural status stay fixed while the canvas pans. Fit uses the
+measured dimensions and supports a scale below 25% for tall or wide slices.
+Two smoke assertions cover compact fan-out fit and the subsequent wheel zoom.
+Native pointer, resize, split pane and DPI acceptance remain open.
