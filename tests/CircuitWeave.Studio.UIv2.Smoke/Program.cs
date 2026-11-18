@@ -12,6 +12,10 @@ using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.State;
 using CircuitWeave.Studio.UIv2.Integrations;
 using CircuitWeave.Studio.UIv2.Optimization;
+using CircuitWeave.Studio.UIv2.Settings;
+using CircuitWeave.Studio.UIv2.Localization;
+using System.Text;
+using CircuitWeave.Studio.UIv2.Traceability;
 using CircuitWeave.Studio.UIv2.Qa;
 
 int checks = 0;
@@ -20,9 +24,12 @@ void Check(bool ok, string name)
     checks++;
     if (!ok) throw new InvalidOperationException("UIv2 smoke failed: " + name);
 }
+checks += ComparisonSmoke.Run();
 checks += SourceEditorS01Checks.Run();
+checks += ImportTemplateSmoke.Run();
 checks += SourceStageThreeChecks.Run();
 checks += OverviewCapabilitiesSmoke.Run();
+checks += ToolProfileSmoke.Run();
 // UXV2-QA: TEST-ONLY CI observations; not a claim that these steps ran.
 // A workflow conclusion alone cannot convert missing/skipped smoke to PASS.
 var syntheticCiPass = CiEvidenceGate.Assess("success",
@@ -109,10 +116,40 @@ Check(WorkspaceShortcutIndex.Resolve("P", true, false, false) ==
 Check(WorkspaceShortcutIndex.Resolve("F", true, false, false) ==
       WorkspaceShortcut.None &&
       WorkspaceShortcutIndex.Resolve("F12", false, false, false) ==
-      WorkspaceShortcut.None &&
+      WorkspaceShortcut.ExactDefinition &&
       WorkspaceShortcutIndex.Resolve("P", true, false, true) ==
       WorkspaceShortcut.None,
-    "UXV2-DOCS stage-local Ctrl+F and unqualified F12 are not stolen");
+    "UXV2-TRACE stage-local Ctrl+F remains reserved; F12 routed through strict gate");
+
+// UXV2-SETTINGS: three focused, TEST-ONLY checks. No published bytes or EDA execution.
+var defaults = UiUserPreferences.Default;
+Check(UiPreferenceStore.Parse("{\"Version\":2,\"Language\":\"Russian\"}") == defaults &&
+      UiPreferenceStore.Parse("{bad-json") == defaults &&
+      UiPreferenceStore.Load(Path.Combine(Path.GetTempPath(), "nonexistent-uiv2-settings-" +
+          Guid.NewGuid().ToString("N"), "settings.json")) == defaults &&
+      !PassiveSetupInspection.NotRun.Approved,
+    "SET: malformed/missing local setting falls back; no approval is granted");
+
+byte[] originalArtifact = Encoding.UTF8.GetBytes("module cpu; // original SystemVerilog\nendmodule");
+byte[] unmodified = originalArtifact.ToArray();
+var russianUi = defaults with { Language = UiLanguage.Russian };
+Check(UiStrings.Overview(russianUi.Language) == "Обзор проекта" &&
+      originalArtifact.SequenceEqual(unmodified) &&
+      UiPreferenceStore.Parse("{\"Version\":1,\"Language\":\"Russian\",\"Theme\":\"Dark\",\"Density\":\"Compact\",\"ReducedMotion\":true,\"Recent\":[]}")
+          .Language == UiLanguage.Russian,
+    "SET: UI language is bounded and never transforms C#/SV artifact bytes");
+
+var acceptedPaths = Enumerable.Range(0, 8).Select(i =>
+    Path.Combine(Path.GetTempPath(), "fixture" + i, "studio.project.json")).ToArray();
+var remembered = defaults;
+foreach (string accepted in acceptedPaths)
+    remembered = UiPreferenceStore.RememberAccepted(remembered, accepted);
+var afterRefusedOrCancel = remembered; // Only successful loader admission calls RememberAccepted.
+Check(remembered.Recent.Count == 6 && remembered.Recent[0] == acceptedPaths[^1] &&
+      remembered.Recent.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 6 &&
+      ReferenceEquals(afterRefusedOrCancel, remembered) &&
+      DocumentWorkspace.Initial.NewSnapshot("accepted").ProjectId == "accepted",
+    "WELCOME: six bounded recent hints; refusal/cancel cannot mutate accepted state");
 
 foreach (var status in Enum.GetValues<DisplayTrust>())
     Check(!TrustPresentation.GrantsHardwareVerification(status), "no proof: " + status);
@@ -124,6 +161,50 @@ Check(new SelectionIdentity("p", 2, "n").IsCurrent("p", 2, ["n"]), "exact node")
 Check(!new SelectionIdentity("p", 2, "n").IsCurrent("p", 3, ["n"]), "old selection");
 Check(!new ArtifactDocumentIdentity("p", 2, "a", new string('1',64))
     .IsCurrent("p", 2, "a", new string('2',64)), "wrong artifact digest");
+// UXV2-DOCS exact artifact tabs: three targeted state/identity negatives.
+// Synthetic test-only inspected records are NOT hardware evidence.
+var exactSha = new string('a', 64);
+var otherSha = new string('b', 64);
+var declaredRtl = new StudioArtifactReference(
+    "rtl-a", StudioArtifactKind.SystemVerilog, "rtl-a.sv", exactSha, 42);
+var declaredOther = new StudioArtifactReference(
+    "rtl-b", StudioArtifactKind.SystemVerilog, "rtl-b.sv", otherSha, 40);
+var inspectedRtl = new StudioArtifactInspection(
+    declaredRtl, "C:\\fixture\\rtl-a.sv", exactSha, true, 42);
+var inspectedOther = new StudioArtifactInspection(
+    declaredOther, "C:\\fixture\\rtl-b.sv", otherSha, true, 40);
+var artifactSession = new StudioWorkspaceSession(
+    "C:\\fixture\\studio.project.json",
+    new StudioProjectManifest(StudioContractVersions.Project, "p", "TEST-ONLY",
+        [declaredRtl, declaredOther]),
+    new StudioGraphSnapshot(StudioContractVersions.Graph, "p", "top", "TEST-ONLY", [], []),
+    [inspectedRtl, inspectedOther], null, null, null, null, []);
+var artifactDocs = DocumentWorkspace.Initial.NewSnapshot("p");
+var artifactA = ArtifactDocumentIdentity.Capture(artifactSession, artifactDocs.Revision, inspectedRtl)!;
+var artifactB = ArtifactDocumentIdentity.Capture(artifactSession, artifactDocs.Revision, inspectedOther)!;
+Check(artifactA is not null && artifactB is not null &&
+    !(artifactA with { Sha256 = otherSha }).IsAdmitted(artifactSession, artifactDocs.Revision) &&
+    !(artifactA with { Revision = artifactDocs.Revision - 1 }).IsAdmitted(
+        artifactSession, artifactDocs.Revision) &&
+    !artifactA.IsAdmitted(artifactSession with
+        { Artifacts = [inspectedRtl, inspectedRtl, inspectedOther] }, artifactDocs.Revision),
+    "UXV2-DOCS wrong SHA, stale revision and duplicate inspection fail closed");
+artifactDocs = artifactDocs.OpenArtifact(artifactSession, artifactA)
+    .OpenArtifact(artifactSession, artifactB)
+    .SelectArtifactLine(artifactB, 2, 5)
+    .ToggleArtifactSplit();
+var splitClosed = artifactDocs.CloseArtifact(artifactA);
+Check(artifactDocs.Artifacts.Secondary == artifactA &&
+    splitClosed.Artifacts.Secondary is null &&
+    splitClosed.ActiveArtifact == artifactB &&
+    splitClosed.Artifacts.LineFor(artifactB) == 2,
+    "UXV2-DOCS close secondary split falls back without leaking selection");
+var badLayout = UiLayoutStore.Parse("not-json");
+var resetLayout = UiLayoutStore.Restore(artifactDocs, artifactSession, badLayout);
+Check(badLayout is null && resetLayout.Revision == artifactDocs.Revision &&
+    resetLayout.Artifacts.Tabs.Count == 0 && resetLayout.ActiveArtifact is null,
+    "UXV2-DOCS malformed persisted layout safely resets at current epoch");
+
 using var gate = new ProjectLoadGate();
 var t1 = gate.Begin();
 Check(gate.IsCurrent(t1.Epoch, t1.Token), "active load");
@@ -399,6 +480,33 @@ var ambiguous = Graph([top, op, duplicate, port],
      new("dangling", "unknown", "port", StudioGraphEdgeKind.Data),
      new("duplicate", "port", "module:top", StudioGraphEdgeKind.Clock),
      new("duplicate", "port", "module:top", StudioGraphEdgeKind.Clock)]);
+// TEST-ONLY source-map bytes with exact project/revision/artifact digests.
+var mapArtifact = new StudioArtifactReference("map-1", StudioArtifactKind.SourceMap,
+    "TEST-ONLY/source-map.json", shaB, 100);
+var mappedSession = accepted with
+{
+    Project = accepted.Project with { Artifacts = [.. accepted.Project.Artifacts, mapArtifact] },
+    Artifacts = [.. accepted.Artifacts,
+        new StudioArtifactInspection(mapArtifact, "TEST-ONLY/source-map.json", shaB, true, 100)],
+    SourceMap = new StudioImportedSourceMap(StudioContractVersions.SourceMap,
+        "test-only-project", "partial",
+        [new StudioImportedSourceMapping("op",
+            new StudioSourceLocation("repo", "commit", "A.cs", 2, 3, "Add"),
+            "test-assembly", shaA, "candidate")])
+};
+var association = ExactSourceTargets.Resolve(mappedSession, 7, "op");
+Check(association is not null &&
+    association.GraphDocument.Revision == 7 &&
+    association.GraphDocument.Sha256 == shaA &&
+    association.SourceMapDocument.Sha256 == shaB &&
+    ExactSourceTargets.Resolve(mappedSession with { Graph = ambiguous }, 7, "op") is null &&
+    ExactSourceTargets.Resolve(mappedSession with
+    {
+        Artifacts = [.. accepted.Artifacts,
+            new StudioArtifactInspection(mapArtifact, "TEST-ONLY/source-map.json", shaA, true, 100)]
+    }, 7, "op") is null,
+    "S03 duplicate graph ID/wrong map SHA -> Unmapped");
+
 var idx = HwirGraphProjection.Index.Create(ambiguous);
 Check(idx.Find("op") is null && idx.IssueCount == 4,
     "S03 duplicate node / edge and dangling edge quarantined");
@@ -631,7 +739,9 @@ Check(bounded.Rows.Count == EvidenceMatrixProjector.MaxRows &&
 #endregion
 
 checks += OptimizationS04Smoke.Run();
+TraceabilityF12Smoke.Run(Check);
 EvidenceS07Smoke.Run(Check);
 WaveformSmoke.Run(Check);
+RetireObservationSmoke.Run(Check);
 PhysicalWorkspaceSmoke.Run(Check);
 Console.WriteLine("UIv2 pure contract smoke: " + checks + " checks passed (no Windows GUI tested).");

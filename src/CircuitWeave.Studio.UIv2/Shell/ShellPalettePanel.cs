@@ -1,5 +1,6 @@
 using CircuitWeave.Studio.UIv2.Commands;
 using CircuitWeave.Studio.UIv2.Navigation;
+using CircuitWeave.Studio.UIv2.Localization;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
@@ -18,7 +19,8 @@ internal sealed record ShellPaletteProps(
     Action<StudioCommandId> Execute,
     Action Close,
     bool HasProject,
-    bool Loading);
+    bool Loading,
+    UiLanguage Language);
 
 /// <summary>Bounded allowlisted UI routes/commands; no arbitrary project or tool commands.</summary>
 internal sealed class ShellPalettePanel : Component<ShellPaletteProps>
@@ -31,7 +33,7 @@ internal sealed class ShellPalettePanel : Component<ShellPaletteProps>
         IReadOnlyList<WorkbenchView> routes = Props.Mode == ShellPaletteMode.QuickOpen
             ? CommandPaletteIndex.Find(Props.Query) : [];
         IReadOnlyList<StudioCommandId> commands = Props.Mode == ShellPaletteMode.Commands
-            ? CommandPaletteIndex.FindCommands(Props.Query) : [];
+            ? CommandPaletteIndex.FindCommands(Props.Query, Props.Language) : [];
 
         void EnterFirst(object _, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs args)
         {
@@ -77,7 +79,7 @@ internal sealed class ShellPalettePanel : Component<ShellPaletteProps>
                             .AutomationName("Open read-only workspace " + StageCatalog.Label(view))
                             .WithKey(view.ToString()))
                     : ForEach(commands.Take(8), cmd =>
-                        Button(StudioCommandDescriptions.Name(cmd), () => Props.Execute(cmd))
+                        Button(StudioCommandDescriptions.Name(cmd, Props.Language), () => Props.Execute(cmd))
                             .IsEnabled(cmd != StudioCommandId.RefreshPublication ||
                                        Props.HasProject && !Props.Loading)
                             .AutomationName("Perform UI action " + StudioCommandDescriptions.Name(cmd))

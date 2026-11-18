@@ -68,3 +68,21 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+
+## Инкремент Draft PR: explicit template import (18.11.2026)
+
+S01 остаётся **read-only** на основе ранее принятого `StudioWorkspaceSession`.
+`SourceWorkspacePage`, `SourceEditorUiState`, `SourceWorkspaceIndex`,
+`SourceSymbolFacts` и `SourceSnapshotComparison` **не заменены**:
+существующие member/location facts и bounded compare относятся к опубликованному
+inventory/capture, не к новому локальному C# импорту. Новый независимый
+`ImportTemplateWorkflow` сканирует только выбранный вручную файл .cs и не
+добавляет результаты в S01, source map, HWIR или evidence.
+
+Состояние T01/T03/T05/T06: existing S01 implementation; incremental changes
+**NotChanged**. T02/T04/T07 и native QA остаются открытыми, включая
+producer-qualified per-member admission, реальные source-map spans, UIA и
+полную проверку публикации на Windows. Вся импортная функциональность
+учитывается в `PLAN_UXV2-IMPORT.md`; отсутствие локальной сборки не является
+PASS и не означает завершения S01.

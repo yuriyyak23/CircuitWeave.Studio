@@ -70,3 +70,20 @@
 ## Definition of Done и границы проверки
 
 В PR виден работающий Settings/Setup path через menu → native UI → validate → summary/cancel, есть UI-only storage, snapshot safety, ясный статус tool profile и ссылки на скрипты. Один маленький PR может реализовать только часть SET-01…SET-10 с явно открытыми пунктами. **Среды .NET 11 локально нет**: без местного `dotnet` не требовать запуск; GitHub Actions отчёт использовать как доступный сигнал, отсутствие шагов/логов записывать как NotRun/Unknown. Ни одна операция wizard не является разрешением инструмента.
+
+
+## Draft source increment — safe Settings/Setup (18.11.2026)
+
+Baseline master: 9eb44128f424d20407b4cd28d3354aa823e598ab. Implementation ledger:
+[UXV2_SETTINGS_SETUP_SAFE_SLICE](../../implementation/UXV2_SETTINGS_SETUP_SAFE_SLICE.md).
+
+- **SET-01** source implemented: Settings utility tab in existing Stage TabView, File/View/Tools/Help and Command Palette.
+- **SET-02** partial: one versioned local UiLanguage preference and menu/wizard/NoProject strings; S01–S08 page bodies remain untranslated. Published bytes stay original.
+- **SET-03** partial: persisted theme/density/reduced-motion; native root RequestedTheme and wizard spacing; shell-wide density/motion/High Contrast QA remains NotRun.
+- **SET-04/05** partial: six-step UI, explicit picker paths, bounded six-entry Recent, revalidation through original loader. Extended guided tasks and opt-in watcher remain open.
+- **SET-06** partial: shared ToolProviders passive loader/profile reader, separate Downloaded/Declared/Configured/Inspected/Approved NO; native runtime/host identity and approval remain blocked.
+- **SET-07** partial: checkout scripts checked at user-triggered inspection, copy-only pin command if both exist. **Installer Install-ExternalTools.ps1 absent from audited master** (only New-ExternalToolProfile.ps1 and Test-ExternalToolProfile.ps1 present); show unavailable, never run scripts.
+- **SET-08/09** partial: bounded atomic UI-only store with link checks; StudioRoot / Tool Center share the same in-memory passive inspection. No new JSON tool profile parser/runner, no optional startup CLI override yet.
+- **SET-10** three smoke source assertions added; CI and native UIA/Narrator/DPI are **NotRun** until actual runs/logs are obtained.
+
+No setup action installs software, changes publication artifacts or confers verification/execution authority. This plan is not a claim of merged code or completed Windows acceptance.

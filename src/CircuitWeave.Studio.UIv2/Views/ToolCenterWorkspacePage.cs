@@ -1,26 +1,122 @@
 using CircuitWeave.Studio.UIv2.Integrations;
 using CircuitWeave.Studio.UIv2.Pages;
+using CircuitWeave.Studio.UIv2.Safety;
+using CircuitWeave.Studio.UIv2.Tooling;
+using CircuitWeave.Studio.UIv2.Settings;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hooks;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Views;
 
-/// <summary>Read-only capability map. No local profile inspection, approval or executable host.</summary>
-internal sealed class ToolCenterWorkspacePage : Component<SessionPageProps>
+/// <summary>Bounded local setup inspector; no host adapter, approval or EDA launch.</summary>
+internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
 {
-    public override Element Render() => VStack(6,
-        WorkspaceChrome.Header("Tool Center", "Capabilities & external handoff planning", Props.Stale),
-        TextBlock("Not inspected · no tool launch authorized in UIv2").Padding(10).Bold(),
-        ScrollView(VStack(5,
-            ForEach(ToolRouteCatalog.All, t =>
-                HStack(12,
-                    TextBlock(t.Name).Width(195).Bold(),
-                    TextBlock(t.Stages).Width(200),
-                    TextBlock(t.Policy).Opacity(0.7))
-                .Padding(8).WithKey(t.Id)),
-            WorkspaceChrome.Disclaimer()
-        ).Padding(12))
-    );
-}
+    public override Element Render()
+    {
+        (string? selectedId, Action<string?>? setSelectedId) = UseState<string?>(null);
+        ToolProfileSnapshot snapshot = Props.Profile;
+        var settings = snapshot.Settings;
+        ToolProfileRow? selected = snapshot.Pins.FirstOrDefault(x =>
+            string.Equals(x.Id, selectedId, StringComparison.OrdinalIgnoreCase));
+        string installRoot = !string.IsNullOrWhiteSpace(settings?.ReportPath)
+            ? Path.GetDirectoryName(settings.ReportPath) ?? "(unknown)" : "(unknown)";
+        string PathText(string? value) => UiSafetyPolicy.Preview(
+            string.IsNullOrWhiteSpace(value) ? "(not found / not selected)" : value, 200);
 
+        Element Details() => selected is null ? TextBlock("Choose Details on a configured tool to review fixed pins.")
+            .FontSize(12).Opacity(0.7)
+            : VStack(5,
+                TextBlock("Selected profile pin · " + PathText(selected.Id)).Bold(),
+                TextBlock("Executable: " + PathText(selected.ExecutablePath)).FontSize(12),
+                TextBlock("Declared version: " + PathText(selected.Version)).FontSize(12),
+                TextBlock("Executable SHA-256: " + selected.ExecutableSha256).FontSize(11),
+                TextBlock("Runtime directory: " + PathText(selected.RuntimeDirectory)).FontSize(12),
+                TextBlock("Runtime identity SHA-256: " + PathText(selected.RuntimeIdentity)).FontSize(11),
+                TextBlock("Typed direct-runtime pins: " + selected.RuntimePins.Count +
+                    " · inventory only, not loader closure").FontSize(12),
+                ForEach(selected.RuntimePins.Take(16), (pin, i) =>
+                    TextBlock(PathText(pin.Key) + " · " + UiSafetyPolicy.Preview(pin.Value, 64))
+                        .FontSize(11).WithKey(i.ToString())),
+                selected.RuntimePins.Count > 16
+                    ? TextBlock("Additional dependency pins omitted from this bounded preview.").FontSize(11)
+                    : Empty(),
+                TextBlock("Approval: NotRun · existing approved host unavailable in UIv2; Inspect never approves.")
+                    .Bold().FontSize(12));
+
+        return VStack(7,
+            WorkspaceChrome.Header("Tool Center", "Machine-local profile & passive capability inspection", false),
+            HStack(9,
+                Button("Choose profile JSON…", Props.BrowseProfile)
+                    .IsEnabled(!Props.Loading && !Props.Inspecting)
+                    .AutomationName("Choose local external tool profile for passive inspection"),
+                Button("Refresh passive inventory", Props.Refresh)
+                    .IsEnabled(!Props.Loading && !Props.Inspecting)
+                    .AutomationName("Refresh local tool setup without starting processes"),
+                Button("Inspect setup hints", Props.InspectSetup)
+                    .AutomationName("Inspect local setup profile and installation report without execution"),
+                Button("Settings & Setup", Props.OpenSetup)
+                    .AutomationName("Open setup wizard and recent publications"),
+                Button("Cancel inspection", Props.CancelInspection)
+                    .IsEnabled(Props.Inspecting)
+                    .AutomationName("Cancel executable SHA inspection; no approval is granted")),
+            TextBlock("Setup hints: " + Props.Setup.Status + " · Downloaded " +
+                Props.Setup.Downloaded + " · Declared " + Props.Setup.Declared +
+                " · Configured " + Props.Setup.Configured +
+                " · Inspected " + Props.Setup.ProfileInspected + " · Approved NO").FontSize(12),
+            TextBlock("Profile: " + snapshot.Readiness + " · " + snapshot.ReasonCode +
+                " · approval " + snapshot.Approval +
+                (Props.Loading ? " · reading…" : Props.Inspecting ? " · checking SHA…" : ""))
+                .Bold().Padding(5),
+            ScrollView(VStack(8,
+                TextBlock("Profile JSON (local, not project): " + PathText(settings?.ProfilePath)).FontSize(12),
+                TextBlock("Installed root (report parent, not downloader): " + PathText(installRoot)).FontSize(12),
+                TextBlock("Installation report (untrusted declarations): " + PathText(settings?.ReportPath)).FontSize(12),
+                TextBlock("Download inventory (not installed/approved): " +
+                    PathText(settings?.DownloadReportPath) + " · " +
+                    (settings?.DownloadReportState.ToString() ?? "NotFound")).FontSize(12),
+                TextBlock("Startup diagnostics: " + UiSafetyPolicy.Preview(
+                    settings?.Problem ?? "None", 300)).FontSize(12),
+                TextBlock("Configured pins: " + snapshot.Pins.Count +
+                    " · HostAvailable: 0 (adapter unavailable) · no fixed-argv Run").Bold().FontSize(12),
+                ForEach(snapshot.Pins, pin =>
+                    HStack(10,
+                        TextBlock(PathText(pin.Id)).Width(135).Bold(),
+                        TextBlock(PathText(pin.Version)).Width(95).FontSize(12),
+                        TextBlock(pin.Readiness + " · " + pin.ReasonCode).Width(275).FontSize(12),
+                        Button("Details", () => setSelectedId(pin.Id))
+                            .AutomationName("Show pinned identity and runtime files for " + pin.Id),
+                        Button("Inspect SHA", () => Props.Inspect(pin.Id))
+                            .IsEnabled(!Props.Loading && !Props.Inspecting &&
+                                snapshot.Readiness == ToolReadiness.Configured &&
+                                (pin.Readiness == ToolReadiness.Configured ||
+                                 pin.Readiness == ToolReadiness.Inspected ||
+                                 pin.Readiness == ToolReadiness.Blocked))
+                            .AutomationName("Explicitly hash pinned executable for " + pin.Id)
+                    ).Padding(5).WithKey(pin.Id)),
+                Details(),
+                TextBlock("Setup guidance · commands for operator, not executable buttons").Bold(),
+                TextBlock("First run Install-ExternalTools.ps1 -Profile core (plan-only). " +
+                    "Use -Install only as an explicit external operator action. Then run " +
+                    "New-ExternalToolProfile.ps1 -OutputPath <chosen profile> (hashes files; does not launch EDA).")
+                    .FontSize(12),
+                TextBlock(UiSafetyPolicy.Preview(snapshot.Guidance, 1700)).FontSize(12),
+                TextBlock("Reference: docs/architecture/EXTERNAL_TOOL_SETUP.md · standalone publish may have no checkout scripts.")
+                    .FontSize(12),
+                TextBlock("Capability gates: pinned executable + runtime identity, separate host inspection, " +
+                    "one-use approval, fixed argv, cancellation. Verible lint/format, Yosys, Slang, CIRCT, " +
+                    "Graphviz and GTKWave remain no-launch here; HDL source execution is Blocked.")
+                    .FontSize(12),
+                TextBlock("Catalog (descriptive only; no registry)").Bold(),
+                ForEach(ToolRouteCatalog.All, tool =>
+                    HStack(12,
+                        TextBlock(tool.Name).Width(175).Bold(),
+                        TextBlock(tool.Stages).Width(140),
+                        TextBlock(tool.Policy).FontSize(12).Opacity(0.7))
+                    .Padding(6).WithKey(tool.Id)),
+                WorkspaceChrome.Disclaimer()
+            ).Padding(12))
+        );
+    }
+}

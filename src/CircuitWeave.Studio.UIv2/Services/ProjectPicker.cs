@@ -6,6 +6,46 @@ namespace CircuitWeave.Studio.UIv2.Services;
 
 internal static class ProjectPicker
 {
+    // Setup-only owner-bound pickers; Cancel returns null and never alters publications.
+    public static async Task<string?> PickNamedJsonAsync(string expected)
+    {
+        if (expected is not ("studio.project.json" or "external-tools.local.json" or "installation-report.json"))
+            throw new ArgumentException("Unsupported setup file picker.");
+        Window window = ReactorApp.PrimaryWindow?.NativeWindow ??
+            throw new InvalidOperationException("UIv2 main window is not ready.");
+        FileOpenPicker picker = new FileOpenPicker(window.AppWindow.Id);
+        picker.FileTypeFilter.Add(".json");
+        string? path = (await picker.PickSingleFileAsync())?.Path;
+        if (path is null) return null;
+        if (!Path.IsPathFullyQualified(path) ||
+            !Path.GetFileName(path).Equals(expected, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Selected file must be " + expected);
+        return Path.GetFullPath(path);
+    }
+
+    public static async Task<string?> PickInstallationRootAsync()
+    {
+        Window window = ReactorApp.PrimaryWindow?.NativeWindow ??
+            throw new InvalidOperationException("UIv2 main window is not ready.");
+        FolderPicker picker = new FolderPicker(window.AppWindow.Id);
+        string? path = (await picker.PickSingleFolderAsync())?.Path;
+        return path is null ? null : Path.GetFullPath(path);
+    }
+
+    public static async Task<string?> PickToolProfileAsync()
+    {
+        Window window = ReactorApp.PrimaryWindow?.NativeWindow ??
+                     throw new InvalidOperationException("UIv2 main window is not ready.");
+        FileOpenPicker picker = new FileOpenPicker(window.AppWindow.Id);
+        picker.FileTypeFilter.Add(".json");
+        string? path = (await picker.PickSingleFileAsync())?.Path;
+        if (path is null) return null;
+        if (!Path.IsPathFullyQualified(path) ||
+            !Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Choose an absolute local JSON tool profile path.");
+        return Path.GetFullPath(path);
+    }
+
     public static async Task<string?> PickAsync()
     {
         Window window = ReactorApp.PrimaryWindow?.NativeWindow ??

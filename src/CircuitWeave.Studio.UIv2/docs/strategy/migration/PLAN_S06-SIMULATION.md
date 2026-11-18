@@ -69,3 +69,22 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+## S06 / UX08 · bounded retire increment (Draft, 18.11.2026)
+
+- **Implemented in proposed branch only:** `SimulationStagePage` routes the existing
+  `SimulationWorkspacePage` without replacing its indexed VCD reader, and opens a separate
+  `RetireWorkspacePage` subview over accepted in-memory candidate traces. Source kind,
+  exact source-document ordinal, PC/instruction/sequence, context, incomplete and paged
+  trace-local cycle inspection are available in the UI source.
+- **Existing, unchanged:** VCD multirow/cursor/edge workers and SHA-bound
+  `PinnedVcdIndex`; existing Smoke checks cancelled VCD viewport reads and stale SHA.
+- **Blocked / owner = UXV2-TOOLS + existing approved host:** GTKWave/Surfer/FST
+  one-use pinned handoff. `ExternalViewerPolicy.IsAuthorizedForLaunch` remains false;
+  no profile/picker, EDA launcher, or new FST reader was added here.
+- **Blocked / owner = producer contract:** independent retire↔VCD timebase/clock,
+  artifact-ID trace association, first-mismatch authority. Same displayed cycle
+  in two trace documents is never treated as clock equivalence.
+- **Acceptance:** 3 new portable assertions plus existing VCD smoke;
+  CI outcome must come from actual GitHub Actions jobs. Native UIA/Narrator,
+  keyboard, High Contrast and DPI stay release acceptance NotRun until executed.

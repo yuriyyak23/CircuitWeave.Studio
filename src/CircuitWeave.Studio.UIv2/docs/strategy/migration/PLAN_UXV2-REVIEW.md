@@ -68,3 +68,27 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+
+## Adjacent COMPARE preview slice (18.11.2026 · Draft PR)
+
+**UXV2-REVIEW is still Planned / Partial reference only.**
+The adjacent independent comparison page offers an explicit redacted
+Markdown **preview** and a separate **Copy reviewed preview** action.
+Reports are labeled UNQUALIFIED · UI REVIEW ONLY · NOT PROOF/SIGNOFF.
+No paths, code, user notes or logs enter that preview; project IDs/digests
+are visibly disclosed before the clipboard action. There is no Save Picker,
+disk export, publication writer, local review note store or automatic writing.
+
+| Review task | Status |
+|---|---|
+| T01 | Existing minimal ReviewBookmark stays unchanged |
+| T02–T04 | Blocked / not implemented: versioned local user-only annotations, SHA orphan detection |
+| T05 | Partial: comparison inventory summary preview, not a Review Session |
+| T06 | Partial: privacy warning and opt-in clipboard; no arbitrary selected excerpts |
+| T07 | Not implemented: safe new-file-only picker/export remains a separate PR |
+| T08 | NotRun: malicious annotations/path/symlink tests and native UIA gate |
+
+The next P2 PR must design a bounded versioned store under local user scope,
+never the producer manifest, and reject orphaned project/revision/artifact SHA.
+Do not repurpose the old WorkbenchLayoutStore as a trusted hardware record.

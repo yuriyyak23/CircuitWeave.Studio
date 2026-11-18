@@ -2,12 +2,18 @@ using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Evidence;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Safety;
+using CircuitWeave.Studio.UIv2.Traceability;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Views;
+
+internal sealed record VerificationPageProps(StudioWorkspaceSession? Session, bool Stale,
+    long Revision, string? SelectedNode, Action<string> SelectNode,
+    ExactSourceTarget? DefinitionTarget, TraceabilitySnapshot? TraceBaseline,
+    Action<TraceabilitySnapshot?> PinTraceBaseline);
 
 internal sealed record S07LoadedReport(StudioWorkspaceSession Session, long Revision,
     EvidenceReportPage Page);
@@ -16,7 +22,7 @@ internal sealed record S07LoadedReport(StudioWorkspaceSession Session, long Revi
 /// Native evidence workbench over immutable, loader-accepted metadata and explicit
 /// SHA-pinned report reads. No formal runner, verifier, or implicit cross-probe.
 /// </summary>
-internal sealed class VerificationWorkspacePage : Component<SessionPageProps>
+internal sealed class VerificationWorkspacePage : Component<VerificationPageProps>
 {
     private CancellationTokenSource? _readOperation;
 
@@ -28,7 +34,7 @@ internal sealed class VerificationWorkspacePage : Component<SessionPageProps>
         (string? sort, Action<string>? setSort) = UseState("Claim");
         (int page, Action<int>? setPage) = UseState(0);
         (string? selected, Action<string>? setSelected) = UseState("");
-        (string? mode, Action<string>? setMode) = UseState("Matrix");
+        (string? mode, Action<string>? setMode) = UseState(Props.DefinitionTarget is null ? "Matrix" : "Traceability");
         (S07LoadedReport? loaded, Action<S07LoadedReport?>? setLoaded) = UseState<S07LoadedReport?>(null);
         (bool busy, Action<bool>? setBusy) = UseState(false);
         (string? notice, Action<string>? setNotice) = UseState("");
@@ -47,6 +53,13 @@ internal sealed class VerificationWorkspacePage : Component<SessionPageProps>
             setNotice("");
             return () => _readOperation?.Cancel();
         }, session, revision, Props.Stale);
+
+        UseEffect(() =>
+        {
+            if (Props.DefinitionTarget?.IsCurrent(Props.Session, Props.Revision, Props.Stale) == true)
+                setMode("Traceability");
+            return () => { };
+        }, Props.DefinitionTarget);
 
         EvidenceMethod? methodFilter = method switch
         {
@@ -303,6 +316,12 @@ internal sealed class VerificationWorkspacePage : Component<SessionPageProps>
         {
             "Report" => ReportView(),
             "Compare" => CompareView(),
+            "Traceability" when session is not null => Component<
+                TraceabilityExplorerPanel, TraceabilityExplorerProps>(new(session, revision,
+                    Props.Stale, Props.DefinitionTarget?.IsCurrent(session, revision, Props.Stale) == true
+                        ? Props.DefinitionTarget.GraphNodeId : Props.SelectedNode,
+                    Props.SelectNode, Props.TraceBaseline, Props.PinTraceBaseline))
+                    .WithKey("s07-trace:" + session.Project.ProjectId + ":" + revision),
             _ => MatrixView()
         };
 
@@ -379,6 +398,8 @@ internal sealed class VerificationWorkspacePage : Component<SessionPageProps>
                                 .AutomationName("Show evidence matrix"),
                             Button("Report", () => setMode("Report"))
                                 .AutomationName("Show report text"),
+                            Button("Traceability", () => setMode("Traceability"))
+                                .AutomationName("Inspect admitted source-map relations"),
                             Button("Compare", () => setMode("Compare"))
                                 .AutomationName("Compare pinned evidence sets"),
                             Button("Read report", () => _ = InspectAsync(0))
@@ -390,7 +411,15 @@ internal sealed class VerificationWorkspacePage : Component<SessionPageProps>
                         ).Padding(6).Grid(row: 0, column: 0),
                         Main().Grid(row: 1, column: 0)
                     ).Grid(row: 0, column: 0),
-                    ScrollView(Detail(current)).Grid(row: 0, column: 1)
+                    ScrollView(mode == "Traceability"
+                        ? VStack(8,
+                            TextBlock("TRACE INSPECTOR").Bold(),
+                            TextBlock("Only one admitted SourceMap and default HWIR SHA pair enables Exact."),
+                            TextBlock("A candidate RTL label never authorizes RTL or physical cross-probe."),
+                            TextBlock("F12 requires a uniquely identified node and line in the current accepted revision."),
+                            TextBlock("Reports remain Unqualified without independently admitted evidence."))
+                            .Padding(8)
+                        : Detail(current)).Grid(row: 0, column: 1)
                 ).Grid(row: 2, column: 0)
         );
     }

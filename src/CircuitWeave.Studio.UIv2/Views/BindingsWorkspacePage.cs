@@ -50,9 +50,10 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
         Element Compare() => Component<BindingsLockComparePanel, BindingsCompareProps>(
             new(session, Props.Stale, Props.Revision));
         // One compact native view selector, not an additional browser-like command ribbon.
-        string[] s02Views = ["Contract Matrix", "Compare admitted locks", "Diagnostic triage"];
+        string[] s02Views = ["Contract Matrix", "Compare admitted locks", "Diagnostic triage",
+            "Passive CSR / IP captures"];
         Element ModePicker() => HStack(9,
-            ComboBox(s02Views, Math.Clamp(mode, 0, 2), setMode)
+            ComboBox(s02Views, Math.Clamp(mode, 0, 3), setMode)
                 .Width(220).AutomationName("Bindings and IP workspace view"),
             TextBlock("Accepted v0.2 authoring / v0.1 lock · not independently qualified")
                 .FontSize(11).Opacity(0.7));
@@ -64,10 +65,12 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
             choices.Refusal is not null;
         string[] manifestLabels = choices.Manifests.Select((x, i) =>
             (i + 1) + ". " + UiSafetyPolicy.Preview(x.Artifact.Id, 52) +
-            " · " + UiSafetyPolicy.Preview(x.ActualSha256, 12)).ToArray();
+            " · " + UiSafetyPolicy.Preview(x.ActualSha256, 12) +
+            " · " + x.ActualSize + " B").ToArray();
         string[] lockLabels = choices.Locks.Select((x, i) =>
             (i + 1) + ". " + UiSafetyPolicy.Preview(x.Artifact.Id, 52) +
-            " · " + UiSafetyPolicy.Preview(x.ActualSha256, 12)).ToArray();
+            " · " + UiSafetyPolicy.Preview(x.ActualSha256, 12) +
+            " · " + x.ActualSize + " B").ToArray();
         int selectedManifest = choices.Manifests.Length == 0 ? 0 :
             Math.Clamp(chosenManifest, 0, choices.Manifests.Length - 1);
         int selectedLock = choices.Locks.Length == 0 ? 0 :
@@ -78,12 +81,20 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                     .FontSize(12).Padding(6)
                 : HStack(9,
                     TextBlock("Accepted artifact pair (explicit only)").Bold().FontSize(11),
-                    ComboBox(manifestLabels, selectedManifest, setChosenManifest)
+                    ComboBox(manifestLabels, selectedManifest, i =>
+                    {
+                        if (i != selectedManifest) Props.ChangeArtifactChoice();
+                        setChosenManifest(i);
+                    })
                         .Header("Manifest ID / SHA").Width(210)
                         .AutomationName("Select exact admitted bindings manifest"),
                     choices.Locks.Length == 0
                         ? TextBlock("Lock: none published · unqualified").FontSize(11)
-                        : ComboBox(lockLabels, selectedLock, setChosenLock)
+                        : ComboBox(lockLabels, selectedLock, i =>
+                        {
+                            if (i != selectedLock) Props.ChangeArtifactChoice();
+                            setChosenLock(i);
+                        })
                             .Header("Lock ID / SHA").Width(210)
                             .AutomationName("Select exact admitted bindings lock"),
                     Button(Props.ArtifactChoiceBusy ? "Reading…" : "Inspect pair", () =>
@@ -167,6 +178,13 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                     : Empty()
             ).Padding(8)).Height(420)).Width(485);
 
+        if (mode == 3)
+            return VStack(8,
+                WorkspaceChrome.Header("Bindings & IP", "Importer-admitted passive captures", false),
+                ModePicker(),
+                Component<BindingsPassiveCapturePanel, SessionPageProps>(
+                    new(session, Props.Stale, Props.Revision)));
+
         if (mode == 2)
             return VStack(7,
                 WorkspaceChrome.Header("Bindings & IP", "Accepted authoring diagnostics · no IP resolver", false),
@@ -243,7 +261,8 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
         void Choose(BindingMatrixRow row) =>
             Props.Select(new BindingRowSelection(new ArtifactDocumentIdentity(
                 snapshot.ProjectId, Props.Revision, row.ManifestArtifactId,
-                row.ManifestSha256), row.BindingId));
+                row.ManifestSha256), row.BindingId, LockArtifactId: snapshot.LockArtifactId,
+                LockSha256: snapshot.LockSha256));
 
         void Sort(string column)
         {

@@ -67,3 +67,16 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+
+## Draft source note — Recent/first-run (18.11.2026)
+
+In the independent Settings safe-slice Draft PR (master baseline
+9eb44128f424d20407b4cd28d3354aa823e598ab), **UXV2-WELCOME-T01/T02**
+are partially implemented: NoProject Overview links to Settings/Setup and
+versioned user-local Recent stores at most six successfully admitted
+studio.project.json paths. Every reopen uses the same gateway/loader; a rejected
+candidate does not commit a new session. In the settings wizard, recent entries
+are displayed as untrusted path hints. Guided workflows, watcher, demo, native
+ACL/symlink tests and UIA gates remain **open / NotRun**. See
+[implementation ledger](../../implementation/UXV2_SETTINGS_SETUP_SAFE_SLICE.md).
