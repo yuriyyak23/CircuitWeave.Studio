@@ -56,6 +56,15 @@ internal static class ToolProfileSmoke
         Check(ReferenceEquals(selection.Resolve(configured), configured.Pins.Single()) &&
             selection.Resolve(stale) is null && selection.Resolve(replaced) is null,
             "details cannot follow the same tool ID across stale or replaced profile captures");
+        var secondSettings = settings with
+        {
+            ProfilePath = "C:\\test-only\\other\\external-tools.local.json"
+        };
+        var second = PassiveToolProfile.FromSettings(secondSettings, profileFileExists: true);
+        Check(ReferenceEquals(configured.CurrentSettings, settings) &&
+            ReferenceEquals(second.CurrentSettings, secondSettings) &&
+            stale.CurrentSettings is null && ToolProfileSnapshot.NotLoaded.CurrentSettings is null,
+            "passive setup inventory follows the current Tool Center capture only");
         return checks;
     }
 }

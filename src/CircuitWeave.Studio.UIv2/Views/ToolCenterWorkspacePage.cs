@@ -2,7 +2,6 @@ using CircuitWeave.Studio.UIv2.Integrations;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Tooling;
-using CircuitWeave.Studio.UIv2.Settings;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
@@ -18,7 +17,7 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
         (ToolProfileDetailsSelection? selection, Action<ToolProfileDetailsSelection?> setSelection) =
             UseState<ToolProfileDetailsSelection?>(null);
         ToolProfileSnapshot snapshot = Props.Profile;
-        var settings = snapshot.Settings;
+        var settings = snapshot.CurrentSettings;
         ToolProfileRow? selected = selection?.Resolve(snapshot);
         int lastPage = selected is null ? 0 : ToolProfileDetailsSelection.LastPage(selected);
         int page = Math.Clamp(selection?.Page ?? 0, 0, lastPage);
@@ -63,17 +62,16 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                 Button("Refresh passive inventory", Props.Refresh)
                     .IsEnabled(!Props.Loading && !Props.Inspecting)
                     .AutomationName("Refresh local tool setup without starting processes"),
-                Button("Inspect setup hints", Props.InspectSetup)
-                    .AutomationName("Inspect local setup profile and installation report without execution"),
                 Button("Settings & Setup", Props.OpenSetup)
                     .AutomationName("Open setup wizard and recent publications"),
                 Button("Cancel inspection", Props.CancelInspection)
                     .IsEnabled(Props.Inspecting)
                     .AutomationName("Cancel executable SHA inspection; no approval is granted")),
-            TextBlock("Setup hints: " + Props.Setup.Status + " · Downloaded " +
-                Props.Setup.Downloaded + " · Declared " + Props.Setup.Declared +
-                " · Configured " + Props.Setup.Configured +
-                " · Inspected " + Props.Setup.ProfileInspected + " · Approved NO").FontSize(12),
+            TextBlock(settings is null
+                ? "Setup inventory: no current profile capture."
+                : "Setup inventory: Downloaded " + settings.DownloadedArtifacts.Count +
+                  " · Declared " + settings.Declarations.Count +
+                  " · Configured " + (settings.Profile?.Tools.Count ?? 0)).FontSize(12),
             TextBlock("Profile: " + snapshot.Readiness + " · " + snapshot.ReasonCode +
                 " · approval " + snapshot.Approval +
                 (Props.Loading ? " · reading…" : Props.Inspecting ? " · checking SHA…" : ""))

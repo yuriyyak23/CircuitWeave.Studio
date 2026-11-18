@@ -35,8 +35,7 @@ internal static class WorkspaceRouter
         Action cancelToolInspection, ExactSourceTarget? definitionTarget,
         TraceabilitySnapshot? traceBaseline, Action<TraceabilitySnapshot?> pinTraceBaseline,
         Action<StudioArtifactInspection> openArtifact, ComparisonPageProps compareProps,
-        SettingsSetupProps settings, PassiveSetupInspection setup,
-        Action inspectSetup, Action openSetup) => view switch
+        SettingsSetupProps settings, Action openSetup) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision,
@@ -75,7 +74,7 @@ internal static class WorkspaceRouter
         WorkbenchView.Tools => Microsoft.UI.Reactor.Factories.Component<
             ToolCenterWorkspacePage, ToolCenterPageProps>(new(toolProfile, toolsLoading,
                 toolInspecting, browseToolProfile, refreshTools,
-                inspectTool, cancelToolInspection, setup, inspectSetup, openSetup)),
+                inspectTool, cancelToolInspection, openSetup)),
         WorkbenchView.Settings => Microsoft.UI.Reactor.Factories.Component<
             SettingsSetupPage, SettingsSetupProps>(settings),
         WorkbenchView.Comparison => Microsoft.UI.Reactor.Factories.Component<
