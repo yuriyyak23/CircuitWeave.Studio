@@ -1,12 +1,6 @@
 # Приоритеты реализации и границы последовательных PR
 
-**Post-merge reading note (18.11.2026):** PR #39–#48 уже объединены; приведённая ниже очередность — архитектурная цель и исторические шаги, не текущие заявления о missing code. Текущие доступные инкременты, blockers и PR-ссылки: [OPEN_ITERATION_REGISTER](migration/OPEN_ITERATION_REGISTER_2026-11-18.md); [общий промпт](migration/prompts/PROMPT_CONTINUE_INDEPENDENT_ITERATIONS.md); [статус фаз](PHASE_PROGRESS.md).
-
-**Пакет миграции UX00–UX19 → UIv2:** [19 самостоятельных планов и промптов](migration/README.md), включая S01–S08 и cross-cutting UX. Материалы — backlog/NotRun, без изменения runtime и без автоматического hardware trust.
-
-Этот документ задаёт целевой roadmap; **фактический срез объединённых исходников и незакрытых gate** см. в [PHASE_PROGRESS](PHASE_PROGRESS.md) (17.11.2026, PR #20 merged). UXV2-DOCS MRU/keyboard/quick navigation — source-in-PR, не Windows-QA-accepted. Ни одна стадия не считается исполненной по наличию viewer.
-Разделять независимые UI, producer и security integration PR. Никакого big-bang
-переноса старого Studio и не переписывать StudioWorkbench целиком.
+[Состояние исходников](PHASE_PROGRESS.md) · [Открытые задачи](migration/OPEN_ITERATION_REGISTER_2026-11-18.md) · [Правила исполнения](migration/EXECUTION_RULES.md).
 
 ## P0 — общий shell и первый сценарий
 
@@ -25,7 +19,7 @@ revisions. Ни одна вкладка не начинает EDA.
 MRU, Command Palette и WinUI root. Предложены ограниченная Back/Forward
 история, stage key project/revision, недопуск stale callbacks и native
 Alt+Left/Right. Это **исходный срез, не Windows QA PASS**.
-Подробная [ведомость фазы](../implementation/UXV2_DOCS_PHASE_II.md).
+Подробная [ведомость фазы](migration/PLAN_UXV2-DOCS.md).
 Artifact SHA-bound tabs, split и восстановление фокуса остаются задачами.
 
 ## P0/P1 — content-first Stage 1, 3, 5, 6

@@ -32,7 +32,6 @@
 - [`src/CircuitWeave.Studio.Model/StudioStartupCommandLine.cs`](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/src/CircuitWeave.Studio.Model/StudioStartupCommandLine.cs)
 - [`docs/architecture/EXTERNAL_TOOL_SETUP.md`](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/docs/architecture/EXTERNAL_TOOL_SETUP.md)
 - [`config/external-tools.example.json`](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/config/external-tools.example.json)
-- [`eng/external-tools/Install-ExternalTools.ps1`](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/eng/external-tools/Install-ExternalTools.ps1)
 - [`eng/external-tools/New-ExternalToolProfile.ps1`](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/eng/external-tools/New-ExternalToolProfile.ps1)
 
 **UIv2 интеграция:**
@@ -55,7 +54,7 @@
 - [ ] **SET-04 — Wizard welcome:** короткий help/проверка first-run, Open Publication, Recent (макс. 6; revalidation через единый loader), Guided Tasks; Cancel не меняет уже принятую публикацию.
 - [ ] **SET-05 — Paths:** отдельные поля/pickers для `studio.project.json`, `external-tools.local.json`, installation report, install root (опционально), с явным отображением выбранного пути и типом пути; не считать downloader cache installed root.
 - [ ] **SET-06 — Tool profile validation:** прочитать существующий `circuitweave.studio.external-tools-profile/v1` через `ExternalToolStartupSettingsLoader.LoadForInspectionAsync` и `ExternalToolProfileReader.ReadAsync`; различить `NotFound`, `Configured`, `Inspected`, `HostAvailable`, `Blocked`; report/download metadata не дают approvals.
-- [ ] **SET-07 — Инструкция установки:** показать существующие `Install-ExternalTools.ps1` (plan-only по умолчанию, `-Install` только внешнее явное решение пользователя), `New-ExternalToolProfile.ps1 -OutputPath <chosen>`; безопасный copy-command/link к инструкции. Мастер UIv2 **не запускает PowerShell, downloader, EDA или Python** при открытии и Finish. При отсутствии checkout показать «setup scripts unavailable here».
+- [ ] **SET-07 — Инструкция установки:** показывать `Install-ExternalTools.ps1` только при наличии (plan-only по умолчанию, `-Install` только внешнее явное решение пользователя), `New-ExternalToolProfile.ps1 -OutputPath <chosen>`; безопасный copy-command/link к инструкции. Мастер UIv2 **не запускает PowerShell, downloader, EDA или Python** при открытии и Finish. При отсутствии checkout показать «setup scripts unavailable here».
 - [ ] **SET-08 — Versioning/security:** `%LOCALAPPDATA%/CircuitWeaveStudio` для локальных preferences; профили/пины не копировать внутрь project, не логировать secret paths по умолчанию; no symlink/reparse points и fail closed. Допустимы disabled input + reason, не fake Ready.
 - [ ] **SET-09 — Wiring:** `Program` опционально принимает explicit ``--external-tools-profile` ` через уже существующий startup contract лишь после проверки совместимости; `StudioRoot` получает settings snapshot; Tool Center использует **тот же** inspected profile state. При недоступном публичном адаптере показать Blocked и вынести integration в отдельный PR.
 - [ ] **SET-10 — Minimal validation:** не больше трёх узконаправленных тестов (invalid settings, change language keeps source bytes, cancel/tool no-launch). Windows .NET 11 GUI/UIA/DPI — deferred acceptance через GitHub runner с честным `NotRun`.
@@ -75,7 +74,7 @@
 ## Draft source increment — safe Settings/Setup (18.11.2026)
 
 Baseline master: 9eb44128f424d20407b4cd28d3354aa823e598ab. Implementation ledger:
-[UXV2_SETTINGS_SETUP_SAFE_SLICE](../../implementation/UXV2_SETTINGS_SETUP_SAFE_SLICE.md).
+[UXV2_SETTINGS_SETUP_SAFE_SLICE](PLAN_UXV2-SETTINGS-SETUP.md).
 
 - **SET-01** source implemented: Settings utility tab in existing Stage TabView, File/View/Tools/Help and Command Palette.
 - **SET-02** partial: one versioned local UiLanguage preference and menu/wizard/NoProject strings; S01–S08 page bodies remain untranslated. Published bytes stay original.

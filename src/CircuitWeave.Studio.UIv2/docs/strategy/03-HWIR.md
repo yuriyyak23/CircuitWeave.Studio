@@ -5,8 +5,8 @@
 > Stage IV — поиск по опубликованным ID с навигацией совпадений —
 > реализован в отдельном Draft PR, но native Windows QA этой новой итерации
 > **NotRun**. Работа viewer не означает Hardware Verified.
-> Отчёты: [Stage II](../S03_STAGEII.md),
-> [Stage III](../S03_STAGEIII.md), [Stage IV](../S03_STAGEIV.md).
+> Отчёты: [Stage II](migration/PLAN_S03-HWIR.md),
+> [Stage III](migration/PLAN_S03-HWIR.md), [Stage IV](migration/PLAN_S03-HWIR.md).
 
 **Цель.** Превратить опубликованный HWIR из списка имён в инженерно
 полезную структурную модель с графом, иерархией, портами, типами и связями.

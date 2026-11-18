@@ -1,7 +1,6 @@
 # CircuitWeave Studio UIv2 — стратегия восьми инженерных рабочих областей
 
-**Статус:** стратегия является целевым документом, а фактический merged-source срез 18.11.2026 (PR #39–#48) документирован в [PHASE_PROGRESS](PHASE_PROGRESS.md) и [реестре независимых задач](migration/OPEN_ITERATION_REGISTER_2026-11-18.md). **Исходный текст ниже — исторический контекст от 17 ноября**, не актуальная пометка implementation/QA. [Универсальный промпт продолжения](migration/prompts/PROMPT_CONTINUE_INDEPENDENT_ITERATIONS.md).
-Срез источников: master Studio и CircuitWeave на 17 ноября 2026 года, пользовательские скриншоты UIv2 без загруженной публикации.
+[Состояние исходников](PHASE_PROGRESS.md) · [Открытые задачи](migration/OPEN_ITERATION_REGISTER_2026-11-18.md) · [Правила исполнения](migration/EXECUTION_RULES.md).
 
 ## Продуктовая модель
 
@@ -35,7 +34,7 @@ Pipeline — ориентир для пользователя. Из него н�
 - [Publication and trust semantics](DATA-AND-TRUST.md) — контракт данных, статусы, блокировки, инструменты.
 - [Delivery sequence and dependencies](DELIVERY-PLAN.md) — PR-пакеты, границы и порядок.
 - [Acceptance and negative QA matrix](ACCEPTANCE.md) — измеримые критерии.
-- [S06 Stage IV](../implementation/S06_STAGE_IV_EDGE_NAVIGATION.md) — индексированный Prev/Next, source slice; Windows native QA NotRun.
+- [S06 Stage IV](migration/PLAN_S06-SIMULATION.md) — индексированный Prev/Next, source slice; Windows native QA NotRun.
 
 ## Основание
 

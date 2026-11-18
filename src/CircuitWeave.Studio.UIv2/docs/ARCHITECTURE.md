@@ -30,7 +30,7 @@ existing StudioWorkspaceLoader.OpenAsync → fully accepted immutable session �
 new document revision → bounded view projections.
 
 Refused/cancelled loads leave the prior admitted session visible; no data from
-two revisions may be merged. There is no watcher in UIv2 initial scaffold.
+two revisions may be merged. A future opt-in watcher may mark a capture stale. Reload remains explicit.
 
 ## Architectural rules
 

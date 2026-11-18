@@ -1,6 +1,6 @@
 # S06 · Waveforms, VCD/FST и trace visualization — план переноса и закрытия UX-фазы
 
-**Приоритет:** P1. **Статус:** *Planned / implementation NotRun*. **Baseline:** `master` `f76f2dcace434877a644ec70e42b0e2f682f47cc` (18.11.2026). **Owner:** UIv2 read-only presentation; исключения требуют отдельного владельца. **Нормативная стратегия:** [06-SIMULATION.md](../06-SIMULATION.md), [DATA-AND-TRUST](../DATA-AND-TRUST.md), [ACCEPTANCE](../ACCEPTANCE.md), [External Tools Roadmap](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/docs/roadmap/External_Tools_Refactor_Plan.md).
+**Приоритет:** P1. **Owner:** UIv2 read-only presentation; исключения требуют отдельного владельца. **Нормативная стратегия:** [06-SIMULATION.md](../06-SIMULATION.md), [DATA-AND-TRUST](../DATA-AND-TRUST.md), [ACCEPTANCE](../ACCEPTANCE.md), [External Tools Roadmap](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/docs/roadmap/External_Tools_Refactor_Plan.md).
 
 ## 1. Ценность и границы
 
@@ -8,19 +8,7 @@
 
 **Непреодолимая граница:** Симулятор, формирование VCD и Golden oracle не создаются UI.
 
-## 2. Точные источники для заимствования в старом WinUI
-
-| Файл старого WinUI (`master`) | Заимствуемый функциональный контекст |
-|---|---|
-| [Components/WaveformTimelinePanel.cs](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/src/CircuitWeave.Studio.WinUI/Components/WaveformTimelinePanel.cs) | Функциональный референс; читать фактические guards и публичные контракты, не копировать целиком |
-| [Components/WaveformTimelineProjection.cs](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/src/CircuitWeave.Studio.WinUI/Components/WaveformTimelineProjection.cs) | Функциональный референс; читать фактические guards и публичные контракты, не копировать целиком |
-| [Components/WaveformSignalHierarchy.cs](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/src/CircuitWeave.Studio.WinUI/Components/WaveformSignalHierarchy.cs) | Функциональный референс; читать фактические guards и публичные контракты, не копировать целиком |
-| [Components/WaveformTimelineProjectionChecks.cs](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/src/CircuitWeave.Studio.WinUI/Components/WaveformTimelineProjectionChecks.cs) | Функциональный референс; читать фактические guards и публичные контракты, не копировать целиком |
-| [Components/ExternalTools/WaveformViewerPreviewPanel.cs](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/src/CircuitWeave.Studio.WinUI/Components/ExternalTools/WaveformViewerPreviewPanel.cs) | Функциональный референс; читать фактические guards и публичные контракты, не копировать целиком |
-| [Components/ExternalTools/GtkWavePanelCancellation.cs](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/src/CircuitWeave.Studio.WinUI/Components/ExternalTools/GtkWavePanelCancellation.cs) | Функциональный референс; читать фактические guards и публичные контракты, не копировать целиком |
-| [Components/ExternalTools/WaveCruxCsvPanel.cs](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/src/CircuitWeave.Studio.WinUI/Components/ExternalTools/WaveCruxCsvPanel.cs) | Функциональный референс; читать фактические guards и публичные контракты, не копировать целиком |
-
-## 3. Точки интеграции в UIv2
+## 2. Точки интеграции в UIv2
 
 | Файл или каталог UIv2 (`master`) | Что расширять |
 |---|---|
@@ -30,7 +18,7 @@
 
 Открытие публикаций — только через `StudioWorkspaceLoader` и существующий `ReadOnlyProjectGateway`. При переносе проверять контракты/вызовы, **не переносить слепо** старый `StudioWorkbench`/ToolBridge/парсер/registry.
 
-## 4. Backlog — весь выявленный недостающий функционал
+## 3. Backlog — весь выявленный недостающий функционал
 
 - [ ] **S06-SIMULATION-T01.** Сохранить уже реализованные индексированный VCD viewport, cursor tick, сигнал и search; не дублировать VCD reader.
 - [ ] **S06-SIMULATION-T02.** Перенести старую иерархию сигналов, группировки, pin/unpin, ruler/unknown-state, быстрые переходы к переходам и fallback таблицы.
@@ -40,7 +28,7 @@
 - [ ] **S06-SIMULATION-T06.** Retire/Golden alignment оформить смежной зависимостью UXV2-CPU-RETIRE, не выводить тактовую связь из совпадения timestamps.
 - [ ] **S06-SIMULATION-T07.** Проверить VCD huge/sparse/X/Z/timescale/wrong SHA, stale cancel и native 100k viewport/perf.
 
-## 5. План поставки отдельными PR
+## 4. План поставки отдельными PR
 
 1. **Inventory + contracts:** проверить реально подключённые old handlers и текущий UIv2 API; составить матрицу «есть / partial / blocked», зафиксировать producer owner. Никакого переименования `NotRun` в `Verified`.
 2. **Read-only view model + UI:** подключить только валидированные `StudioWorkspaceSession`/artifact identities; использовать bounded projections, cancellation и существующие WinUI 3/Reactor controls. Оставить явные empty/blocked states.
@@ -49,26 +37,13 @@
 
 **Зависимости:** `UXV2-BASE` → `UXV2-DOCS` (точные artifact tabs) → соответствующая функциональная стадия. `UXV2-COMPARE` и `UXV2-TRACE` можно развивать параллельно после закрепления typed identity. Producer/tool/verification contracts являются отдельными gates, не частью UI PR.
 
-## 6. Definition of Done и отрицательная приёмка
+## 5. Definition of Done и отрицательная приёмка
 
 - [ ] Все T-задачи отмечены `Implemented`, `Partial` либо `Blocked (owner/dependency)`, с указанием исходника/коммита и причины; никаких ложных done.
 - [ ] NoProject, absent, wrong SHA/size, duplicate IDs, stale revision, denied ACL, cancel/timeout и ambiguous mapping fail closed; старый принятый snapshot сохраняется при отказе новой публикации.
 - [ ] В Render нет произвольных filesystem/process/network/EDA операций; запуск только explicit approval существующего host (если вообще применимо).
 - [ ] Подтверждены `dotnet build`/smoke на Windows .NET 11, GUI/Narrator/UIA, High Contrast, 1366×768 и 1440×900, DPI 100/125/150/200%, focus/keyboard, performance и отсутствие спонтанных дочерних процессов.
 - [ ] Документация фазы обновлена с доказательствами, снимками экрана, результатами тестов, `NotRun` для непроведённых проверок и отдельными upstream blocker issues.
-
-## 7. Исполнительный промпт
-
-[PROMPT_07-SIM-CPU.md](prompts/PROMPT_07-SIM-CPU.md) — самостоятельные роль/вводные/задачи/gates для реализации этой фазы. Один небольшой Draft PR на согласованный инкремент; не объединять всё направление в один big-bang.
-
-## Обновлённый формат исполнения (18.11.2026)
-
-Этот фазовый план выполняется через [объединённый промпт](prompts/PROMPT_07-SIM-CPU.md).
-В отдельном Draft PR достаточно 1–3 целевых проверки изменённых инвариантов;
-расширенная матрица native UIA/Narrator/High Contrast/DPI из этого плана
-отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
-среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
-`NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
 
 ## S06 / UX08 · bounded retire increment (Draft, 18.11.2026)
 

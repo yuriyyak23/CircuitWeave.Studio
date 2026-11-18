@@ -13,11 +13,4 @@
 10. Any future external tool request must be a separately approved, revision-bound
     operation delegated to the existing trusted host. UIv2 cannot grant launch permission.
 11. New local preferences must be UI-only, sanitized and never reused as evidence.
-12. Do not modify the existing CircuitWeave.Studio.WinUI and producer to complete UIv2 scaffold.
-
-## Initial UIv2 restrictions
-
-No tool execution implementation exists. ToolCenter is informational only.
-No filesystem watcher, full waveform renderer, formal/physical claims or
-automatic compilation have been added.
-
+12. Do not modify the existing CircuitWeave.Studio.WinUI and producer as part of an isolated UIv2 change.

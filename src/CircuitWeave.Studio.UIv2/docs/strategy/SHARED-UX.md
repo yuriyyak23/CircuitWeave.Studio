@@ -51,7 +51,7 @@ Keyboard target: Ctrl+O, Ctrl+Tab/Shift+Tab, Ctrl+W, Ctrl+P, Ctrl+Shift+P, Ctrl+
 `WorkspaceShortcutIndex`; Ctrl+Tab сохраняет **MRU**, а не циклический
 порядок визуальных вкладок. F12 **отложен** до exact source mapping.
 Проверка UIA/Narrator и нативного поведения **NotRun** до Windows QA.
-Детали: [UXV2-DOCS Phase II](../implementation/UXV2_DOCS_PHASE_II.md).
+Детали: [UXV2-DOCS Phase II](migration/PLAN_UXV2-DOCS.md).
 
 ## 4. Первая загрузка и пустой проект
 
