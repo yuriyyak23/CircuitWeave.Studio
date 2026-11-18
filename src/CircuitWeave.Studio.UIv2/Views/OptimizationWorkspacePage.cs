@@ -319,6 +319,25 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                 : diff.Rows
             : Array.Empty<OptimizationDiffRow>();
 
+        void SwapDiff()
+        {
+            if (session is null || !ReferenceEquals(Props.Session, session) ||
+                revision != Props.Revision || Props.Stale)
+                return;
+
+            OptimizationDocumentTabs swapped = stored.Tabs.SwapComparison(documents);
+            if (swapped.Active is not { } newLeft || swapped.Active == stored.Tabs.Active)
+                return;
+            setState(stored with
+            {
+                Tabs = swapped, LeftPage = rightPage, RightPage = leftPage,
+                ArtifactPage = OptimizationNavigationProjection.ArtifactPage(documents, newLeft),
+                SelectedRow = 0, SelectedColumn = 0, SelectedDiffRow = 0, MarkerPage = 0,
+                HitPage = 0, GoTo = "", DecodedOffset = "", CopyFirst = "1", CopyLast = "1",
+                Notice = ""
+            });
+        }
+
         void CopyDiff()
         {
             if (Props.Stale || diff is null ||
@@ -552,6 +571,8 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                         () => setState(stored with {
                                             DifferencesOnly = !stored.DifferencesOnly
                                         })).AutomationName("Toggle unpaired displayed MLIR text rows"),
+                                    Button("Swap sides", SwapDiff)
+                                        .AutomationName("Swap independently admitted MLIR comparison captures"),
                                     Button("Copy diff", CopyDiff)
                                         .AutomationName("Copy independent MLIR diff with both artifact SHA digests")),
                                 selectedDiff is null

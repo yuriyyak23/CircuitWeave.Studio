@@ -75,3 +75,13 @@ The existing `OptimizationWorkspacePage` explicitly labels the pass timeline Not
 Wiring: existing S04 route, state and accepted session/revision through `WorkspaceRouter`. No new parser, executor, tool profile, picker or DI. One TEST-ONLY no-completed-pass smoke assertion; CI status pending.
 
 Blocked on versioned producer journal with immutable receipt-bound per-step input/output digests. Native WinUI keyboard/UIA/Narrator/HC/DPI deferred.
+
+## OPT-01 · Swap independent MLIR comparison sides
+
+The existing MLIR comparison can swap the two independently admitted captures.
+The displayed page follows its capture, and row/range selection resets.
+The command requires two unique text captures of the same accepted project
+and revision, with exact inspected keys. Two existing-entry-point checks cover
+the swap and missing or duplicate captures. Producer pass order and status
+still require a typed pass journal. Windows build and smoke require execution
+evidence.
