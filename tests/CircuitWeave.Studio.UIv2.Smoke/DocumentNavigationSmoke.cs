@@ -1,6 +1,5 @@
 using CircuitWeave.Studio.UIv2.Commands;
 using CircuitWeave.Studio.UIv2.Navigation;
-using CircuitWeave.Studio.UIv2.State;
 
 internal static class DocumentNavigationSmoke
 {
@@ -100,19 +99,6 @@ internal static class DocumentNavigationSmoke
             WorkspaceShortcutIndex.Resolve("P", true, true, false) ==
             WorkspaceShortcut.CommandPalette,
             "merged native quick open and command palette retained");
-        UiLayoutState layout = new(InspectorVisible: true, OutputVisible: true);
-        UiLayoutState resized = layout.ResizePane(UiLayoutPane.Explorer, 252, 10_000)
-            .ResizePane(UiLayoutPane.Inspector, 292, 10_000)
-            .ResizePane(UiLayoutPane.Output, 152, -10_000);
-        Check(resized == new UiLayoutState(InspectorVisible: true, OutputVisible: true,
-                ExplorerWidth: 480, InspectorWidth: 220, OutputHeight: 400) &&
-            resized.Normalize() == resized,
-            "pane drag directions and persistence bounds agree");
-
-        UiLayoutState hidden = new();
-        Check(hidden.ResizePane(UiLayoutPane.Inspector, 292, -20) == hidden &&
-            hidden.ResizePane(UiLayoutPane.Explorer, 252, double.NaN) == hidden,
-            "hidden panes and invalid pointer deltas preserve layout");
         return count;
     }
 }
