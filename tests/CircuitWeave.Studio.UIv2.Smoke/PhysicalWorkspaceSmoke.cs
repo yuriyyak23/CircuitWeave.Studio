@@ -192,6 +192,19 @@ internal static class PhysicalWorkspaceSmoke
             "S08 explicit same-scope observed run delta only");
         check(!PhysicalObservationProjection.Compare(admitted.Reports[0],
             admitted.Reports[0], "wns").Comparable, "S08 same run cannot compare");
+
+        // Exactly two additional targeted negative gate scenarios for this increment.
+        var noUnits = PhysicalObservationProjection.Build(session, 7, false,
+            [new(view1, scope with { TimeUnit = "", TimeUnitConfigurationSha256 = null })]);
+        check(!noUnits.HasObservations && noUnits.Reports.Count == 0,
+            "S08 missing physical units/config cannot expose a metric");
+        var separate = Session(netlist, report1, report2);
+        var separateReport = PhysicalObservationProjection.Build(separate, 7, false,
+            [new(view2, bound2.Pins with { AcceptedSession = separate })]);
+        check(separateReport.Reports.Count == 1 &&
+              !PhysicalObservationProjection.Compare(admitted.Reports[0],
+                  separateReport.Reports[0], "wns").Comparable,
+            "S08 different accepted session scope cannot produce a PPA delta");
         check(!PhysicalObservationProjection.Compare(admitted.Reports[0],
             admitted.Reports[1], "critical-path").Comparable,
             "S08 unreported path cannot be invented");
