@@ -130,6 +130,26 @@ Check(UiPreferenceStore.Parse("{\"Version\":2,\"Language\":\"Russian\"}") == def
       !PassiveSetupInspection.NotRun.Approved,
     "SET: malformed/missing local setting falls back; no approval is granted");
 
+string pickedSetupProfile = Path.Combine(Path.GetTempPath(), "external-tools.local.json");
+using (var setupPickerGate = new ProjectLoadGate())
+{
+    var firstSetupPick = setupPickerGate.Begin();
+    var latestSetupPick = setupPickerGate.Begin();
+    Check(UiPreferenceStore.StagePickedPath(defaults, "profile", pickedSetupProfile,
+              setupPickerGate.IsCurrent(firstSetupPick.Epoch, firstSetupPick.Token)) is null &&
+          UiPreferenceStore.StagePickedPath(defaults, "profile", null,
+              setupPickerGate.IsCurrent(latestSetupPick.Epoch, latestSetupPick.Token)) is null &&
+          UiPreferenceStore.StagePickedPath(defaults, "profile", pickedSetupProfile,
+              setupPickerGate.IsCurrent(latestSetupPick.Epoch, latestSetupPick.Token)) ==
+              (defaults with { ProfilePath = pickedSetupProfile }),
+        "SET: only a current non-cancelled picker stages a path hint");
+    setupPickerGate.Cancel();
+    Check(UiPreferenceStore.StagePickedPath(defaults, "profile", pickedSetupProfile,
+              setupPickerGate.IsCurrent(latestSetupPick.Epoch, latestSetupPick.Token)) is null &&
+          UiPreferenceStore.StagePickedPath(defaults, "profile", "wrong.json", true) is null,
+        "SET: invalidated setup picker and invalid profile hint leave preferences unchanged");
+}
+
 byte[] originalArtifact = Encoding.UTF8.GetBytes("module cpu; // original SystemVerilog\nendmodule");
 byte[] unmodified = originalArtifact.ToArray();
 var russianUi = defaults with { Language = UiLanguage.Russian };

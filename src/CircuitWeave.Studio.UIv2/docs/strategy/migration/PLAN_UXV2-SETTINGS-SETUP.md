@@ -87,3 +87,16 @@ Baseline master: 9eb44128f424d20407b4cd28d3354aa823e598ab. Implementation ledger
 - **SET-10** three smoke source assertions added; CI and native UIA/Narrator/DPI are **NotRun** until actual runs/logs are obtained.
 
 No setup action installs software, changes publication artifacts or confers verification/execution authority. This plan is not a claim of merged code or completed Windows acceptance.
+
+## SET-01 · Setup picker completion ownership
+
+Native Setup path picks now use a dedicated latest-request gate. A new pick,
+reopened or changed draft, leaving Settings through the stage controls, Finish,
+Cancel, accepted publication replacement or teardown invalidates old results.
+The current completion may stage only a valid profile, report or root hint.
+Native Cancel leaves the draft and saved preferences intact. No inspection,
+preference write or tool launch is initiated by staging a pick.
+
+Two contract smoke assertions cover superseded or cancelled picks and invalid
+hints. Native picker/ACL and Settings–Tool Center alignment remain open.
+Windows build, smoke and native acceptance are NotRun without executed steps.
