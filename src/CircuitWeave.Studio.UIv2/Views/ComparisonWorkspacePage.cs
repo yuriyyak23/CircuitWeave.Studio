@@ -21,6 +21,10 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
     public override Element Render()
     {
         ComparisonInventory? inventory = Props.Inventory;
+        (bool secondary, Action<bool> setSecondary) = UseState(false);
+        ((ComparisonInventory? Inventory, bool Secondary, int Page) cursor,
+            Action<(ComparisonInventory?, bool, int)> setCursor) =
+            UseState<(ComparisonInventory?, bool, int)>((null, false, 0));
         Element Side(string title, SnapshotSide? pin, ComparisonSideInventory? s) =>
             Border(VStack(5,
                 TextBlock(title).Bold().FontSize(16),
@@ -39,19 +43,45 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
                             .FontFamily("Consolas").FontSize(12),
                         TextBlock("Nodes: " + s.Nodes + " · Edges: " + s.Edges +
                                   " · Artifacts: " + s.ArtifactCount),
-                        TextBlock("Not digest+size bound: " + s.NotDigestBound),
-                        TextBlock("Independent artifact inventory · first " + s.Artifacts.Count +
-                                  " entries (paths omitted)").Bold(),
-                        ScrollView(VStack(4,
-                            ForEach(s.Artifacts, (a, i) =>
-                                VStack(2,
-                                    TextBlock(UiSafetyPolicy.Preview(a.Kind + " · " + a.ArtifactId, 160)),
-                                    TextBlock((a.ExactInspected ? "Digest-bound" : "UNQUALIFIED") +
-                                        " · " + a.Bytes + " bytes · " + a.Sha256)
-                                        .FontFamily("Consolas").FontSize(11))
-                                .WithKey(i.ToString()))
-                        )).Height(165))
+                        TextBlock("Not digest+size bound: " + s.NotDigestBound))
             ).Padding(10)).Background(Theme.CardBackground);
+
+        Element Unmapped(ComparisonInventory current)
+        {
+            int requestedPage = ReferenceEquals(cursor.Inventory, current) && cursor.Secondary == secondary
+                ? cursor.Page : 0;
+            ComparisonArtifactPage page = current.UnmappedPage(secondary, requestedPage);
+            void SelectSide(bool side)
+            {
+                setSecondary(side);
+                setCursor((current, side, 0));
+            }
+
+            return VStack(5,
+                TextBlock("Unmapped artifact inventory").Bold(),
+                HStack(8,
+                    Button("Primary", () => SelectSide(false)).IsEnabled(secondary)
+                        .AutomationName("Show primary unmapped artifacts"),
+                    Button("Secondary", () => SelectSide(true)).IsEnabled(!secondary)
+                        .AutomationName("Show secondary unmapped artifacts")),
+                page.PageCount == 0 ? TextBlock("No artifact rows available.") :
+                    VStack(4,
+                        TextBlock($"Page {page.Index + 1} of {page.PageCount}"),
+                        ScrollView(VStack(4,
+                            ForEach(page.Rows, (row, index) =>
+                                VStack(2,
+                                    TextBlock(UiSafetyPolicy.Preview(row.Kind + " · " + row.ArtifactId, 160)),
+                                    TextBlock((row.ExactInspected ? "Digest-bound" : "UNQUALIFIED") +
+                                        " · " + row.Bytes + " bytes · " + row.Sha256)
+                                        .FontFamily("Consolas").FontSize(11))
+                                .WithKey(index.ToString())))).Height(165),
+                        HStack(8,
+                            Button("Previous", () => setCursor((current, secondary, page.Index - 1)))
+                                .IsEnabled(page.Index > 0).AutomationName("Previous unmapped artifact page"),
+                            Button("Next", () => setCursor((current, secondary, page.Index + 1)))
+                                .IsEnabled(page.Index + 1 < page.PageCount)
+                                .AutomationName("Next unmapped artifact page"))));
+        }
 
         return ScrollView(VStack(10,
             TextBlock("Independent publication comparison").Bold().FontSize(24),
@@ -87,7 +117,8 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
                         ? "Exact admitted graph bytes coincide. This is NOT object equivalence or verified evidence."
                         : "UNRELATED / UNMAPPED graph identities. Same node/module names never authorize pairing."),
                     inventory.OverBudget ? TextBlock("OverBudget · only aggregate counts displayed.") : Empty(),
-                    TextBlock("No Added/Removed/Changed pair claims without unique admitted cross-snapshot source-map identity."),
+                    TextBlock("Added / Removed / Changed / Ambiguous: unavailable pending admitted cross-snapshot correspondence."),
+                    Unmapped(inventory),
                     HStack(8,
                         Button("Preview redacted Markdown", Props.ShowPreview)
                             .AutomationName("Review privacy and unqualified scope before copying"),

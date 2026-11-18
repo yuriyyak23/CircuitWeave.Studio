@@ -3,7 +3,7 @@ using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Comparison;
 using CircuitWeave.Studio.UIv2.Services;
 
-/// <summary>Three test-only UXV2-COMPARE identity/state/privacy scenarios.</summary>
+/// <summary>Test-only UXV2-COMPARE identity, paging, state and privacy scenarios.</summary>
 internal static class ComparisonSmoke
 {
     public static int Run()
@@ -15,13 +15,16 @@ internal static class ComparisonSmoke
             if (!value) throw new InvalidOperationException("UXV2-COMPARE smoke: " + name);
         }
 
-        static StudioWorkspaceSession Capture(string project, char shaChar)
+        static StudioWorkspaceSession Capture(string project, char shaChar, int extraArtifacts = 0)
         {
             string sha = new(shaChar, 64);
             var artifact = new StudioArtifactReference("graph", StudioArtifactKind.HardwareIr,
                 "graph.json", sha, 120);
+            StudioArtifactReference[] artifacts = [artifact, .. Enumerable.Range(0, extraArtifacts)
+                .Select(i => new StudioArtifactReference("extra-" + i, StudioArtifactKind.HardwareIr,
+                    "extra-" + i + ".json", sha, 120))];
             var manifest = new StudioProjectManifest(StudioContractVersions.Project,
-                project, "TEST-ONLY synthetic", [artifact], "graph");
+                project, "TEST-ONLY synthetic", artifacts, "graph");
             // Repeated graph node ID and name deliberately do NOT establish identity.
             var graph = new StudioGraphSnapshot(StudioContractVersions.Graph,
                 project, "same-id", "TEST-ONLY",
@@ -30,7 +33,9 @@ internal static class ComparisonSmoke
             return new StudioWorkspaceSession(
                 @"C:\private\pii\" + project + @"\studio.project.json",
                 manifest, graph,
-                [new StudioArtifactInspection(artifact, @"C:\private\pii\graph.json", sha, true, 120)],
+                artifacts.Select(reference => new StudioArtifactInspection(reference,
+                    @"C:\private\pii\" + reference.Id + ".json",
+                    reference.Id == "extra-23" ? new string('f', 64) : sha, true, 120)).ToArray(),
                 null, null, null, null, []);
         }
 
@@ -70,6 +75,16 @@ internal static class ComparisonSmoke
               !preview.Contains("graph.json", StringComparison.Ordinal) &&
               preview.Length < 12_000,
             "explicit redacted clipboard report stays unqualified; pure preview has no disk writer");
+
+        var larger = Capture("project-paged", 'c', 24);
+        var paged = ComparisonProjection.Build(new(new(larger, 8), new(b, 1)));
+        var first = paged.UnmappedPage(false, 0);
+        var last = paged.UnmappedPage(false, int.MaxValue);
+        Check(first.Rows.Count == 24 && first.PageCount == 2 &&
+              last.Index == 1 && last.Rows is [{ ArtifactId: "extra-23", ExactInspected: false }] &&
+              paged.UnmappedPage(true, 1).Rows is [{ ArtifactId: "graph" }] &&
+              !paged.PreviewMarkdown().Contains("extra-23", StringComparison.Ordinal),
+            "inventory pages are side-local and bounded; wrong SHA remains unqualified and preview stays capped");
 
         return count;
     }

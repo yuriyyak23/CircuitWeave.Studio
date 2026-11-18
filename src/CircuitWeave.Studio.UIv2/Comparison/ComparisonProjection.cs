@@ -10,7 +10,13 @@ public sealed record ComparisonArtifactRow(string ArtifactId, string Kind,
 public sealed record ComparisonSideInventory(
     string ProjectId, long Revision, string GraphArtifactId, string GraphSha256,
     string GraphStatus, int Nodes, int Edges, int ArtifactCount,
-    int NotDigestBound, IReadOnlyList<ComparisonArtifactRow> Artifacts);
+    int NotDigestBound, IReadOnlyList<ComparisonArtifactRow> Artifacts)
+{
+    internal IReadOnlyList<ComparisonArtifactRow> ReviewArtifacts { get; init; } = Artifacts;
+}
+
+public sealed record ComparisonArtifactPage(
+    IReadOnlyList<ComparisonArtifactRow> Rows, int Index, int PageCount);
 
 /// <summary>
 /// Bounded inventory comparison, never node/edge alignment or semantic/PPA evidence.
@@ -26,6 +32,18 @@ public sealed record ComparisonInventory(
 
     public ComparisonInventory Swap() =>
         new(Secondary, Primary, SameExactGraphBytes, OverBudget);
+
+    public ComparisonArtifactPage UnmappedPage(bool secondary, int page)
+    {
+        IReadOnlyList<ComparisonArtifactRow> rows = (secondary ? Secondary : Primary).ReviewArtifacts;
+        int pageCount = (rows.Count + ComparisonProjection.MaxArtifactRowsPerSide - 1) /
+            ComparisonProjection.MaxArtifactRowsPerSide;
+        if (OverBudget || pageCount == 0)
+            return new([], 0, 0);
+        int index = Math.Clamp(page, 0, pageCount - 1);
+        return new(rows.Skip(index * ComparisonProjection.MaxArtifactRowsPerSide)
+            .Take(ComparisonProjection.MaxArtifactRowsPerSide).ToArray(), index, pageCount);
+    }
 
     /// <summary>Redacted clipboard preview only; no filesystem writer exists.</summary>
     public string PreviewMarkdown(bool historicalPrimary = false)
@@ -111,11 +129,18 @@ public static class ComparisonProjection
         StudioWorkspaceSession s = side.Session;
         token.ThrowIfCancellationRequested();
         var (capture, reason) = HwirGraphCapture.Inspect(s, side.AcceptedRevision);
-        ComparisonArtifactRow[] rows = overBudget ? [] : s.Artifacts
-            .Take(MaxArtifactRowsPerSide)
-            .Select(a => new ComparisonArtifactRow(a.Artifact.Id, a.Artifact.Kind.ToString(),
-                Sha(a.ActualSha256) ? a.ActualSha256.ToLowerInvariant() : "NotAvailable",
-                a.ActualSize, Exact(a))).ToArray();
+        List<ComparisonArtifactRow> rows = [];
+        int notDigestBound = 0;
+        foreach (StudioArtifactInspection artifact in s.Artifacts)
+        {
+            token.ThrowIfCancellationRequested();
+            bool exact = Exact(artifact);
+            if (!exact) notDigestBound++;
+            if (!overBudget)
+                rows.Add(new(artifact.Artifact.Id, artifact.Artifact.Kind.ToString(),
+                    Sha(artifact.ActualSha256) ? artifact.ActualSha256.ToLowerInvariant() : "NotAvailable",
+                    artifact.ActualSize, exact));
+        }
         token.ThrowIfCancellationRequested();
         StudioArtifactInspection[] graphRefs = capture is null ? [] :
             s.Artifacts.Where(a => a.Artifact.Id == capture.ArtifactId)
@@ -131,6 +156,9 @@ public static class ComparisonProjection
             !exactGraph ? "Unqualified graph identity: " + reason :
                 "Exact declared SHA+size · structural only · NOT VERIFIED",
             s.Graph.Nodes.Count, s.Graph.Edges.Count, s.Artifacts.Count,
-            s.Artifacts.Count(a => !Exact(a)), rows);
+            notDigestBound, Array.AsReadOnly(rows.Take(MaxArtifactRowsPerSide).ToArray()))
+        {
+            ReviewArtifacts = rows.AsReadOnly()
+        };
     }
 }
