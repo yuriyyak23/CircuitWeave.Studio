@@ -101,3 +101,16 @@ only to clipboard and never to publication or filesystem.
 **Not implemented:** any disk export, persistent notes/bookmarks, semantic
 equivalence, paired node navigation, or EDA execution. Unknown/NotRun is
 not a PASS. Native release acceptance remains separate.
+
+## COMPARE-01 · Unmapped inventory paging
+
+The existing Comparison Workspace displays a side filter and pages of up to 24
+artifact rows for independently admitted publications within the existing
+12,000-item per-side budget. Changing side resets the page. A replaced or
+swapped inventory cannot reuse an old page cursor. The redacted clipboard
+preview remains limited to the first 24 entries per side.
+
+T04 remains Partial. Added/Removed/Changed/Ambiguous and paired navigation
+require producer-owned, admitted cross-snapshot correspondence. Wrong SHA or
+size never grants digest-bound status. Build, smoke and native QA remain
+NotRun until execution evidence is available.
