@@ -88,3 +88,15 @@
 - **Acceptance:** 3 new portable assertions plus existing VCD smoke;
   CI outcome must come from actual GitHub Actions jobs. Native UIA/Narrator,
   keyboard, High Contrast and DPI stay release acceptance NotRun until executed.
+
+## SIM-01 / S06-T04 · Copy visible indexed transitions
+
+The Simulation workspace now offers explicit clipboard CSV for the selected
+indexed signal in the current visible window. Export requires a current
+SHA-bound indexed row and a complete, nonempty page of at most 128 transitions.
+It preserves raw ticks and same-tick order, labels the output UI-derived and
+Unqualified, and includes the source SHA-256 and selected signal. The on-screen
+notice identifies the data that will enter the clipboard. Carry-in values,
+missing intervals and preview-only rows are not exported. File export and SVG
+remain open. Windows build, smoke and clipboard/UIA acceptance are NotRun until
+observed on the intended runner.

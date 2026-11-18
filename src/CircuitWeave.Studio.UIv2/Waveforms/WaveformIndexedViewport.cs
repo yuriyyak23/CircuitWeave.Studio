@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Text;
 using CircuitWeave.Studio.Traces;
 using CircuitWeave.Studio.Traces.VcdIndex;
 
@@ -70,6 +71,36 @@ public static class WaveformIndexedViewport
                 carry, complete, row.Page.NextCursor));
         }
         return rows;
+    }
+
+    public const int MaxCsvTransitions = 128;
+    private const int MaxCsvFieldLength = 256;
+
+    public static string? FormatObservedCsv(WaveformIndexedRow row, string sha256)
+    {
+        string signal = row.Signal.HierarchicalName;
+        if (!row.PageComplete || row.NextCursor is not null ||
+            row.ObservedPage.Count is < 1 or > MaxCsvTransitions ||
+            sha256.Length != 64 || !sha256.All(char.IsAsciiHexDigit) ||
+            signal.Length is < 1 or > MaxCsvFieldLength || signal.Any(char.IsControl) ||
+            row.Signal.Width is < 1 or > MaxCsvFieldLength)
+            return null;
+
+        // Prefix text cells so source identifiers and bit vectors cannot be
+        // interpreted as formulas or numeric values by spreadsheet readers.
+        string field = "\"signal:" + signal.Replace("\"", "\"\"") + "\"";
+        string prefix = string.Create(CultureInfo.InvariantCulture,
+            $"UI-derived Unqualified,sha256:{sha256},{field},{row.Window.Start},{row.Window.End},");
+        StringBuilder csv = new("classification,source_identity,signal,start_tick,end_tick,transition_tick,value\r\n");
+        foreach (StudioVcdTransition transition in row.ObservedPage)
+        {
+            if (transition.Value.Length != row.Signal.Width ||
+                transition.Value.Any(c => c is not ('0' or '1' or 'x' or 'X' or 'z' or 'Z')))
+                return null;
+            csv.Append(prefix).Append(transition.Timestamp.ToString(CultureInfo.InvariantCulture))
+                .Append(",bits:").Append(transition.Value).Append("\r\n");
+        }
+        return csv.ToString();
     }
 
     public static string FormatTick(ulong tick, VcdTimescale? timescale)
