@@ -50,6 +50,10 @@ internal static class OptimizationS04Smoke
             "oversize global search refused");
 
         var diff = OptimizationWorkbenchProjector.ComparePage(docs[0], docs[1], 0, 0);
+        Check(docs.All(d => d.Detail.Contains("no admitted pass journal", StringComparison.Ordinal) &&
+              !d.Detail.Contains("Completed", StringComparison.OrdinalIgnoreCase)) &&
+              !diff.Reason.Contains("completed pass", StringComparison.OrdinalIgnoreCase),
+            "S04 missing per-pass digests/receipts cannot fabricate completed timeline");
         Check(diff.Available && diff.Rows.Any(r => r.Kind == "Unchanged text") &&
               diff.Rows.Any(r => r.Kind.Contains("unpaired")),
             "window LCS identifies exact matching text and nonmatched text");

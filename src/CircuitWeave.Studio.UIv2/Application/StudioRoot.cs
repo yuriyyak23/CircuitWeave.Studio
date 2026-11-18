@@ -1,6 +1,7 @@
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Bindings;
 using CircuitWeave.Studio.UIv2.Commands;
+using CircuitWeave.Studio.UIv2.Import;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Panels;
@@ -27,6 +28,7 @@ internal sealed class StudioRoot : Component
     private readonly AcceptedBindingsReader _bindingReader = new();
     private readonly ProjectLoadGate _loadGate = new();
     private readonly ProjectLoadGate _bindingChoiceGate = new();
+    private readonly ProjectLoadGate _templateGate = new();
     private readonly ProjectLoadGate _toolSettingsGate = new();
     private readonly ProjectLoadGate _toolInspectionGate = new();
     private StudioWorkspaceSession? _acceptedSelectionSession;
@@ -47,6 +49,8 @@ internal sealed class StudioRoot : Component
         (SourceComparisonPin? pinnedSource, Action<SourceComparisonPin?>? pinSource) = UseState<SourceComparisonPin?>(null);
         (SourceEditorUiState? sourceEditor, Action<SourceEditorUiState>? setSourceEditor) =
             UseState(SourceEditorUiState.Initial(null, 0));
+        (ImportTemplateUiState import, Action<ImportTemplateUiState>? setImport) =
+            UseState(ImportTemplateUiState.Initial);
         (bool showExplorer, Action<bool>? setExplorer) = UseState(true);
         (bool showInspector, Action<bool>? setInspector) = UseState(false);
         (bool showOutput, Action<bool>? setOutput) = UseState(false);
@@ -88,7 +92,13 @@ internal sealed class StudioRoot : Component
         }
         void CloseDocument(WorkbenchView view)
         {
-            if (DocumentsCurrent()) setDocs(docs.Close(view));
+            if (!DocumentsCurrent()) return;
+            if (view == WorkbenchView.ImportTemplate)
+            {
+                _templateGate.Cancel();
+                setImport(ImportTemplateUiState.Initial);
+            }
+            setDocs(docs.Close(view));
         }
         void NextRecent(bool backwards)
         {
@@ -145,6 +155,22 @@ internal sealed class StudioRoot : Component
                  !selection.IsCurrent(workspace, docs.Revision))) return;
             setSelectedSource(selection);
             setInspector(true);
+        }
+
+        void ChangeBindingArtifacts()
+        {
+            // Picking a different accepted ID invalidates the previous pair and
+            // its Inspector immediately, even before the explicit re-read starts.
+            if (workspace is null || stale || _suspendSelection ||
+                !ReferenceEquals(workspace, _acceptedSelectionSession) ||
+                docs.Revision != _acceptedSelectionRevision) return;
+            _bindingChoiceGate.Cancel();
+            setBindingChoiceBusy(false);
+            setSelectedBinding(null);
+            setBindings(BindingMatrixSnapshot.Empty(workspace.Project.ProjectId,
+                BindingMatrixAvailability.Blocked,
+                "S02_PAIR_PENDING: selection changed; inspect the exact chosen pair."));
+            setMessage("S02 pair changed · previous matrix/Inspector invalidated · NotRun.");
         }
 
         void CancelBindingArtifacts()
@@ -211,8 +237,139 @@ internal sealed class StudioRoot : Component
             }
         }
 
+
+        // The import wizard owns only local, explicit authoring state. It is
+        // independent of the accepted publication and has its own cancel gate.
+        void StartImportTemplate()
+        {
+            if (!DocumentsCurrent()) return;
+            _templateGate.Cancel();
+            setImport(ImportTemplateUiState.Initial);
+            Open(WorkbenchView.ImportTemplate);
+        }
+
+        void CancelImportTemplate()
+        {
+            _templateGate.Cancel();
+            setImport(ImportTemplateUiState.Initial);
+            CloseDocument(WorkbenchView.ImportTemplate);
+        }
+
+        void SaveImportTemplate(ImportTemplateUiState next)
+        {
+            if (DocumentsCurrent() && docs.Active == WorkbenchView.ImportTemplate &&
+                !import.Busy && next.Step != ImportTemplateStep.Result)
+                setImport(next);
+        }
+
+        Microsoft.UI.Xaml.Window ImportOwner() =>
+            ReactorApp.PrimaryWindow?.NativeWindow ??
+            throw new InvalidOperationException("Import picker requires the active UIv2 owner window.");
+
+        async Task BrowseTemplateSourceAsync()
+        {
+            if (docs.Active != WorkbenchView.ImportTemplate || import.Busy) return;
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _templateGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setImport(import with { Busy = true, Notice = "Choosing local C# source…" });
+            try
+            {
+                string? selected = await ImportTemplatePicker.PickSourceAsync(ImportOwner());
+                if (!_templateGate.IsCurrent(ticket.Epoch, ticket.Token)) return;
+                if (selected is null)
+                {
+                    setImport(ImportTemplateUiState.Initial with { Notice = "Source picker canceled; no writes." });
+                    return;
+                }
+                ImportTemplateScan scanned = await ImportTemplateWorkflow.AnalyzeAsync(
+                    selected, ticket.Token);
+                if (!_templateGate.IsCurrent(ticket.Epoch, ticket.Token)) return;
+                setImport(new ImportTemplateUiState(ImportTemplateStep.Types, Scan: scanned,
+                    Notice: "Local syntax scan only; review all manual semantics."));
+            }
+            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                if (_templateGate.IsCurrent(ticket.Epoch, ticket.Token))
+                    setImport(ImportTemplateUiState.Initial with {
+                        Notice = "Source scan Blocked: " + ex.GetType().Name + " · " + ex.Message });
+            }
+        }
+
+        async Task BrowseTemplateDestinationAsync()
+        {
+            if (docs.Active != WorkbenchView.ImportTemplate || import.Busy ||
+                !import.ManuallyReady || import.Scan is null ||
+                import.Step is not (ImportTemplateStep.Preview or ImportTemplateStep.Destination))
+                return;
+            ImportTemplateScan scan = import.Scan;
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _templateGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setImport(import with { Busy = true, Notice = "Choosing new-file-only folder…" });
+            try
+            {
+                string? directory = await ImportTemplatePicker.PickDestinationAsync(ImportOwner());
+                if (!_templateGate.IsCurrent(ticket.Epoch, ticket.Token)) return;
+                if (directory is null)
+                {
+                    setImport(import with { Busy = false, Notice = "Destination picker canceled; no writes." });
+                    return;
+                }
+                ImportTemplatePlan plan = ImportTemplateWorkflow.Plan(scan,
+                    directory, workspace?.ProjectPath);
+                if (!_templateGate.IsCurrent(ticket.Epoch, ticket.Token)) return;
+                setImport(import with { Busy = false, Step = ImportTemplateStep.Destination,
+                    Plan = plan, Notice = "Output path reserved for preview ONLY; no file created." });
+            }
+            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                if (_templateGate.IsCurrent(ticket.Epoch, ticket.Token))
+                    setImport(import with { Busy = false, Plan = null, Step = ImportTemplateStep.Preview,
+                        Notice = "Destination Blocked: " + ex.GetType().Name + " · " + ex.Message });
+            }
+        }
+
+        async Task CreateTemplateAsync()
+        {
+            if (docs.Active != WorkbenchView.ImportTemplate ||
+                import.Busy || import.Step != ImportTemplateStep.Destination ||
+                !import.ManuallyReady || import.Scan is null || import.Plan is null)
+                return;
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _templateGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            var expectedSession = workspace;
+            long expectedRevision = docs.Revision;
+            ImportTemplateScan scan = import.Scan;
+            ImportTemplatePlan plan = import.Plan;
+            setImport(import with { Busy = true, Notice = "Rechecking SHA and creating new file…" });
+            try
+            {
+                ImportTemplateWriteResult result = await ImportTemplateWorkflow.CreateAsync(
+                    scan, plan, expectedSession?.ProjectPath, ticket.Token);
+                if (!_templateGate.IsCurrent(ticket.Epoch, ticket.Token) ||
+                    !ReferenceEquals(expectedSession, _acceptedSelectionSession) ||
+                    docs.Revision != expectedRevision) return;
+                setImport(import with { Busy = false, Step = ImportTemplateStep.Result,
+                    Result = result, Notice = "Accepted hardware publication is unchanged." });
+            }
+            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                if (_templateGate.IsCurrent(ticket.Epoch, ticket.Token))
+                    setImport(import with { Busy = false, Step = ImportTemplateStep.Result,
+                        Result = new ImportTemplateWriteResult("Blocked",
+                            ex.GetType().Name + ": " + ex.Message) });
+            }
+        }
+
         async Task OpenAsync(string candidate)
         {
+            _templateGate.Cancel();
+            setImport(ImportTemplateUiState.Initial);
             _bindingChoiceGate.Cancel();
             setBindingChoiceBusy(false);
             (int epoch, CancellationToken token) ticket;
@@ -454,9 +611,10 @@ internal sealed class StudioRoot : Component
             return () =>
             {
                 _bindingChoiceGate.Dispose();
-                _loadGate.Dispose();
+                _templateGate.Dispose();
                 _toolInspectionGate.Dispose();
                 _toolSettingsGate.Dispose();
+                _loadGate.Dispose();
             };
         }, "startup-only");
 
@@ -468,14 +626,16 @@ internal sealed class StudioRoot : Component
             {
                 if (workspace is not null)
                     _ = SelectBindingArtifactsAsync(workspace, docs.Revision, manifestId, lockId);
-            }, bindingChoiceBusy, CancelBindingArtifacts,
-            tools, toolsLoading, toolInspecting,
-            () => _ = BrowseToolsAsync(),
+            }, bindingChoiceBusy, CancelBindingArtifacts, ChangeBindingArtifacts,
+            StartImportTemplate, import, () => _ = BrowseTemplateSourceAsync(),
+            () => _ = BrowseTemplateDestinationAsync(),
+            () => _ = CreateTemplateAsync(), CancelImportTemplate, SaveImportTemplate,
+            tools, toolsLoading, toolInspecting, () => _ = BrowseToolsAsync(),
             () => _ = LoadToolsAsync(tools.Settings?.ProfilePath),
             id => _ = InspectToolAsync(id), CancelToolInspection);
 
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
-            () => _ = BrowseAsync(), Refresh, Cancel, Open,
+            () => _ = BrowseAsync(), StartImportTemplate, Refresh, Cancel, Open,
             () => setExplorer(!showExplorer), () => setInspector(!showInspector),
             () => setOutput(!showOutput), CloseActive, workspace is not null, busy,
             () => ShowPalette(ShellPaletteMode.QuickOpen),

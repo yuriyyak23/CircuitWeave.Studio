@@ -66,3 +66,29 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+## UXV2-CPU-RETIRE · first code increment (Draft, 18.11.2026)
+
+| Backlog | Proposed source result | Remaining owner / gate |
+|---|---|---|
+| T01 | Partial: `CpuInspectorPage` for exact unique graph block IDs; `RetireWorkspacePage` subview | Native GUI acceptance |
+| T02 | Partial: only loader-provided `StudioWorkspaceSession.RetireTraces`, defensively schema/disposition-checked | Loader currently discards individual trace artifact ID/SHA association from returned list; producer/integration contract |
+| T03 | Partial: source kind/document, PC/instruction/sequence/context and incomplete filters, bounded 40-row pages | Native scale/UIA; richer sort |
+| T04 | Partial: cycle is nullable, trace-local-only timeline; missing cycle stays Unknown | Clock units/phase unavailable |
+| T05 | Explicitly Blocked: CPU probe register values and 4×8 SMT/typed lane matrix NotAvailable; `slotClass` and `contextId` are not lane IDs | Versioned producer-owned probes |
+| T06 | Partial: Golden and RTL candidate counts/observations shown independently; correspondence/first mismatch not computed | Independent versioned mapping/evidence |
+| T07 | Blocked: retire↔VCD jump never enabled without exact published relation | Producer digest/clock/timebase contract |
+
+Source reference `Ux08Projection` → `RetireObservationProjection` (pure bounded
+projection), `Ux08RetireExplorer` → `RetireWorkspacePage`,
+`Ux08ProcessorOverview` → `CpuInspectorPage`.
+`WaveformTimelinePanel/Projection` → **not imported**, since UIv2's
+`SimulationWorkspacePage` and `ObservedTimelineModel` already own waveform UX.
+No legacy `internal` class or host session was cross-assembled.
+
+The navigation is existing **Stages > Simulation** / stage tab →
+**Waveforms / Retire Explorer / CPU Inspector**. State is stage-local,
+keyed by accepted project+revision; selected row is trace-local.
+Published-project picker remains the existing `StudioRoot`/gateway.
+No new DI, ProjectReference, Settings profile or tool process was introduced.
+This is source-in-Draft, not merged, CI pass or native acceptance.

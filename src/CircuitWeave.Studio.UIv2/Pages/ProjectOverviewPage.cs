@@ -8,7 +8,8 @@ using static Microsoft.UI.Reactor.Factories;
 namespace CircuitWeave.Studio.UIv2.Pages;
 
 internal sealed record OverviewProps(StudioWorkspaceSession? Session,
-    Action<WorkbenchView> Navigate, Action OpenPublication, bool Stale, long Revision);
+    Action<WorkbenchView> Navigate, Action OpenPublication, bool Stale, long Revision,
+    Action ImportTemplate);
 
 /// <summary>Four independent status axes; only accepted, read-only inputs are surfaced.</summary>
 internal sealed class ProjectOverviewPage : Component<OverviewProps>
@@ -43,6 +44,8 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
 
         return ScrollView(VStack(10,
             TextBlock("Project Overview").Bold().FontSize(24),
+            Button("Import C# Template… (local new file)", Props.ImportTemplate)
+                .AutomationName("Explicitly open local C sharp authoring template wizard"),
             Props.Session is null
                 ? Border(VStack(7,
                     TextBlock("Start with a published Studio project").Bold().FontSize(17),

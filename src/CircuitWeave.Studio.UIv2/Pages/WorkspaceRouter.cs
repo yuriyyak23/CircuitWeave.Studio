@@ -1,5 +1,6 @@
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Bindings;
+using CircuitWeave.Studio.UIv2.Import;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.UIv2.Views;
@@ -20,13 +21,21 @@ internal static class WorkspaceRouter
         SourceComparisonPin? pinnedSource, Action<SourceComparisonPin?> pinSource,
         SourceEditorUiState sourceEditor, Action<SourceEditorUiState> saveSourceEditor,
         Action<string, string?> selectBindingArtifacts, bool bindingChoiceBusy,
-        Action cancelBindingArtifacts,
+        Action cancelBindingArtifacts, Action changeBindingArtifacts,
+        Action openImportTemplate, ImportTemplateUiState importTemplateState,
+        Action browseImportSource, Action browseImportDestination,
+        Action createImportTemplate, Action cancelImportTemplate,
+        Action<ImportTemplateUiState> saveImportTemplate,
         ToolProfileSnapshot toolProfile, bool toolsLoading, bool toolInspecting,
         Action browseToolProfile, Action refreshTools, Action<string> inspectTool,
         Action cancelToolInspection) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
-            ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision)),
+            ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision, openImportTemplate)),
+        WorkbenchView.ImportTemplate => Microsoft.UI.Reactor.Factories.Component<
+            ImportTemplatePage, ImportTemplatePageProps>(new(importTemplateState,
+                browseImportSource, browseImportDestination, createImportTemplate,
+                cancelImportTemplate, saveImportTemplate)),
         WorkbenchView.Sources => Microsoft.UI.Reactor.Factories.Component<
             SourceWorkspacePage, SourcePageProps>(new(session, stale, revision, browse, showSourceDetails, pinnedSource, pinSource,
                 sourceEditor, saveSourceEditor))
@@ -34,7 +43,7 @@ internal static class WorkspaceRouter
         WorkbenchView.Bindings => Microsoft.UI.Reactor.Factories.Component<
             BindingsWorkspacePage, BindingsPageProps>(new(
                 session, bindings, stale, revision, selectedBinding, selectBinding, navigate,
-                selectBindingArtifacts, bindingChoiceBusy, cancelBindingArtifacts))
+                selectBindingArtifacts, bindingChoiceBusy, cancelBindingArtifacts, changeBindingArtifacts))
             .WithKey("bindings:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Hwir => Microsoft.UI.Reactor.Factories.Component<
             HwirWorkspacePage, HwirPageProps>(new(session, stale, selectedNode, selectNode, revision))
@@ -46,18 +55,20 @@ internal static class WorkspaceRouter
             RtlWorkspacePage, RtlPageProps>(new(session, stale, revision))
             .WithKey("s05:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Simulation => Microsoft.UI.Reactor.Factories.Component<
-            SimulationWorkspacePage, SessionPageProps>(new(session, stale, revision)),
+            SimulationStagePage, SessionPageProps>(new(session, stale, revision))
+            .WithKey("s06:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Verification => Microsoft.UI.Reactor.Factories.Component<
             VerificationWorkspacePage, SessionPageProps>(new(session, stale, revision)),
         WorkbenchView.Physical => Microsoft.UI.Reactor.Factories.Component<
             PhysicalWorkspacePage, PhysicalPageProps>(new(session, stale, navigate, revision, Browse: browse))
             .WithKey("s08:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Tools => Microsoft.UI.Reactor.Factories.Component<
-            ToolCenterWorkspacePage, ToolCenterPageProps>(new(
-                toolProfile, toolsLoading, toolInspecting, browseToolProfile,
-                refreshTools, inspectTool, cancelToolInspection)),
+            ToolCenterWorkspacePage, ToolCenterPageProps>(new(toolProfile, toolsLoading,
+                toolInspecting, browseToolProfile, refreshTools,
+                inspectTool, cancelToolInspection)),
         WorkbenchView.Diagnostics => Microsoft.UI.Reactor.Factories.Component<
-            DiagnosticsWorkspacePage, SessionPageProps>(new(session, stale)),
+            DiagnosticsWorkspacePage, SessionPageProps>(new(session, stale, revision))
+            .WithKey("diagnostics:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         _ => Microsoft.UI.Reactor.Factories.TextBlock("Unknown view")
     };
 }
