@@ -30,6 +30,7 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
             UseState<IReadOnlyList<ReviewBookmark>>([]);
         (ReviewBookmarkTarget? draft, Action<ReviewBookmarkTarget?> setDraft) =
             UseState<ReviewBookmarkTarget?>(null);
+        (ReviewBookmark? editing, Action<ReviewBookmark?> setEditing) = UseState<ReviewBookmark?>(null);
         (string note, Action<string> setNote) = UseState("");
         (string notice, Action<string> setNotice) = UseState("");
 
@@ -43,20 +44,49 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
                 return;
             }
 
+            setEditing(null);
             setDraft(target);
             setNote("");
             setNotice("");
         }
 
-        void AddBookmark()
+        void CancelBookmark()
         {
-            if (Props.Busy || draft is null || !draft.IsPinned(Props.Pair) ||
-                bookmarks.Count >= ReviewBookmark.MaxBookmarks)
-                return;
-
-            setBookmarks([..bookmarks, new(draft, ReviewBookmark.Sanitize(note))]);
+            setEditing(null);
             setDraft(null);
             setNote("");
+        }
+
+        void EditBookmark(ReviewBookmark bookmark)
+        {
+            if (Props.Busy || !bookmark.Target.IsPinned(Props.Pair))
+                return;
+
+            setEditing(bookmark);
+            setDraft(bookmark.Target);
+            setNote(bookmark.Note);
+            setNotice("");
+        }
+
+        void SaveBookmark()
+        {
+            if (Props.Busy || draft is null || !draft.IsPinned(Props.Pair))
+                return;
+
+            if (editing is null)
+            {
+                if (bookmarks.Count >= ReviewBookmark.MaxBookmarks) return;
+                setBookmarks([..bookmarks, new(draft, ReviewBookmark.Sanitize(note))]);
+            }
+            else
+            {
+                if (!bookmarks.Any(b => ReferenceEquals(b, editing)) ||
+                    editing.EditNote(Props.Pair, note) is not { } updated)
+                    return;
+                setBookmarks(bookmarks.Select(b => ReferenceEquals(b, editing) ? updated : b).ToArray());
+            }
+
+            CancelBookmark();
         }
 
         Element Bookmarks() => VStack(6,
@@ -71,17 +101,23 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
                             placeholderText: "Optional note (400 characters)").AutomationName("Review bookmark note")
                         : TextBlock("The selected artifact is no longer pinned."),
                     HStack(6,
-                        Button("Add bookmark", AddBookmark)
+                        Button(editing is null ? "Add bookmark" : "Save note", SaveBookmark)
                             .IsEnabled(!Props.Busy && draft.IsPinned(Props.Pair) &&
-                                bookmarks.Count < ReviewBookmark.MaxBookmarks),
-                        Button("Cancel bookmark", () => { setDraft(null); setNote(""); }))),
+                                (editing is not null || bookmarks.Count < ReviewBookmark.MaxBookmarks)),
+                        Button("Cancel", CancelBookmark))),
             ForEach(bookmarks, (bookmark, index) =>
                 VStack(2,
                     HStack(6,
                         TextBlock((bookmark.Target.IsPinned(Props.Pair) ? "Pinned" : "Orphaned") + " · " +
                             UiSafetyPolicy.Preview(bookmark.Target.Identity.ArtifactId, 96)),
-                        Button("Remove", () => setBookmarks(bookmarks.Where(b => !ReferenceEquals(b, bookmark)).ToArray()))
-                            .AutomationName("Remove review bookmark " + (index + 1))),
+                        Button("Edit note", () => EditBookmark(bookmark))
+                            .IsEnabled(!Props.Busy && bookmark.Target.IsPinned(Props.Pair))
+                            .AutomationName("Edit note for review bookmark " + (index + 1)),
+                        Button("Remove", () =>
+                        {
+                            if (ReferenceEquals(bookmark, editing)) CancelBookmark();
+                            setBookmarks(bookmarks.Where(b => !ReferenceEquals(b, bookmark)).ToArray());
+                        }).AutomationName("Remove review bookmark " + (index + 1))),
                     TextBlock(UiSafetyPolicy.Preview(bookmark.Target.Identity.ProjectId, 80) +
                         " · revision " + bookmark.Target.Identity.Revision + " · SHA-256 " +
                         bookmark.Target.Identity.Sha256).FontSize(11),

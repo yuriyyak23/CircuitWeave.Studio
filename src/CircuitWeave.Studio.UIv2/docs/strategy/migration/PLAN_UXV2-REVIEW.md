@@ -83,3 +83,12 @@ open. The existing comparison clipboard preview excludes these notes.
 
 Three smoke assertions cover pin replacement, digest/size refusal and note
 bounds. Windows build, smoke and native acceptance require execution evidence.
+
+## REVIEW-02 · Edit notes for active bookmarks
+
+The Comparison Workspace supports updating or clearing an annotation while
+its exact pin still belongs to the comparison. Saving sanitizes the note and
+keeps the artifact identity and original slot. Cancel or removal discards the
+edit. Orphaned annotations can be removed. Notes remain local to the page's
+in-memory bookmark list. Two active smoke assertions cover edit and orphan
+refusal. File export and native acceptance remain open.
