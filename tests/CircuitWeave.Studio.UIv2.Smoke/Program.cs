@@ -157,6 +157,19 @@ Check(!UiSafetyPolicy.CanExecuteExternalTools && !UiSafetyPolicy.CanCompileSourc
 Check(!UiSafetyPolicy.CanVerifyHardware, "no proof grant");
 Check(UiSafetyPolicy.Preview(new string('x', 100), 20).Length > 20, "bounded preview");
 Check(new UiLayoutState(ExplorerWidth: 999).Normalize().ExplorerWidth == 480, "layout bounds");
+UiLayoutState layout = new(InspectorVisible: true, OutputVisible: true);
+UiLayoutState resized = layout.ResizePane(UiLayoutPane.Explorer, 252, 10_000)
+    .ResizePane(UiLayoutPane.Inspector, 292, 10_000)
+    .ResizePane(UiLayoutPane.Output, 152, -10_000);
+Check(resized == new UiLayoutState(InspectorVisible: true, OutputVisible: true,
+        ExplorerWidth: 480, InspectorWidth: 220, OutputHeight: 400) &&
+    resized.Normalize() == resized,
+    "pane drag directions and persistence bounds agree");
+
+UiLayoutState hidden = new();
+Check(hidden.ResizePane(UiLayoutPane.Inspector, 292, -20) == hidden &&
+    hidden.ResizePane(UiLayoutPane.Explorer, 252, double.NaN) == hidden,
+    "hidden panes and invalid pointer deltas preserve layout");
 Check(new SelectionIdentity("p", 2, "n").IsCurrent("p", 2, ["n"]), "exact node");
 Check(!new SelectionIdentity("p", 2, "n").IsCurrent("p", 3, ["n"]), "old selection");
 Check(!new ArtifactDocumentIdentity("p", 2, "a", new string('1',64))

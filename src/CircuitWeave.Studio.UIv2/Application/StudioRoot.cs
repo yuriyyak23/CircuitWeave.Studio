@@ -1105,7 +1105,7 @@ internal sealed class StudioRoot : Component
         return Component<WorkspaceLayout, WorkspaceLayoutProps>(new(
             menu, toolbar, explorer, documents, inspector, output, status,
             layout.Normalize(),
-            paletteContent, palette != ShellPaletteMode.Closed, OnShortcut));
+            paletteContent, palette != ShellPaletteMode.Closed, OnShortcut, setLayout));
     }
 }
 
