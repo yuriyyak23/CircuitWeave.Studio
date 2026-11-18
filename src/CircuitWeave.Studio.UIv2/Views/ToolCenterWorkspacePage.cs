@@ -54,6 +54,8 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                 Button("Refresh passive inventory", Props.Refresh)
                     .IsEnabled(!Props.Loading && !Props.Inspecting)
                     .AutomationName("Refresh local tool setup without starting processes"),
+                Button("Inspect setup hints", Props.InspectSetup)
+                    .AutomationName("Inspect local setup profile and installation report without execution"),
                 Button("Settings & Setup", Props.OpenSetup)
                     .AutomationName("Open setup wizard and recent publications"),
                 Button("Cancel inspection", Props.CancelInspection)
