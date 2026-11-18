@@ -12,12 +12,13 @@ internal static class TraceabilityF12Smoke
         var location = new StudioSourceLocation("test-repo", "test-commit",
             "src/Unit.cs", 12, 5, "Unit.Method");
         var mapping = new StudioImportedSourceMapping("node-1", location,
-            "TestAssembly", good, "candidate", "hwir-1", "maybe_rtl");
+            "TestAssembly", good, "candidate", "node-1", "maybe_rtl");
         var map = new StudioImportedSourceMap(StudioContractVersions.SourceMap,
             "test-project", "partial", [mapping]);
         var graph = new StudioGraphSnapshot(StudioContractVersions.Graph,
             "test-project", "top", "TEST ONLY",
-            [new StudioGraphNode("node-1", "Unit.Method", StudioGraphNodeKind.Operation,
+            [new StudioGraphNode("top", "top", StudioGraphNodeKind.Module),
+             new StudioGraphNode("node-1", "Unit.Method", StudioGraphNodeKind.Operation,
                 Source: location)], []);
         var mapReference = new StudioArtifactReference("source-map",
             StudioArtifactKind.SourceMap, "source-map.json", good, 100);
