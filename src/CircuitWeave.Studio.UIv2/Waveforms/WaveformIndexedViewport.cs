@@ -15,6 +15,19 @@ public static class WaveformIndexedViewport
     public const int RowsPerPage = 8;
     public const int MaxPinned = 64;
 
+    internal static WaveformPinUpdate? TogglePin(string[] pins, string signal)
+    {
+        int index = Array.IndexOf(pins, signal);
+        if (index < 0)
+            return pins.Length >= MaxPinned
+                ? null : new([.. pins, signal], pins.Length / RowsPerPage, signal);
+
+        string[] remaining = pins.Where((_, position) => position != index).ToArray();
+        int neighbor = Math.Min(index, remaining.Length - 1);
+        return neighbor < 0 ? new(remaining, 0, null) :
+            new(remaining, neighbor / RowsPerPage, remaining[neighbor]);
+    }
+
     public static IReadOnlyList<WaveformIndexedRow> Project(
         VcdViewportSnapshot source, CancellationToken token = default)
     {
@@ -125,6 +138,8 @@ public static class WaveformIndexedViewport
         throw new InvalidDataException("Unsupported VCD timebase.");
     }
 }
+
+internal sealed record WaveformPinUpdate(string[] Pins, int Page, string? SelectedSignal);
 
 /// <summary>
 /// Page completeness and carry-in completeness are independent. A partial

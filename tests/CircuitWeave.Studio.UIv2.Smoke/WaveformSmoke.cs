@@ -66,6 +66,19 @@ internal static class WaveformSmoke
               !WaveformPreviewIndex.TryTick("20 ns", 90, out _),
             "S06 ticks only; no invented physical units");
 
+        string[] eightPins = Enumerable.Range(0, WaveformIndexedViewport.RowsPerPage)
+            .Select(i => "top.pin" + i).ToArray();
+        WaveformPinUpdate? ninthPin = WaveformIndexedViewport.TogglePin(eightPins, "top.ninth");
+        check(ninthPin is { Page: 1, SelectedSignal: "top.ninth" } &&
+            ninthPin.Pins.Take(8).SequenceEqual(eightPins) && ninthPin.Pins[^1] == "top.ninth",
+            "S06 pinning the first row of a new page reveals its exact name");
+        WaveformPinUpdate? removed = WaveformIndexedViewport.TogglePin(ninthPin!.Pins, "top.ninth");
+        check(removed is { Page: 0, SelectedSignal: "top.pin7" } &&
+            removed.Pins.SequenceEqual(eightPins) &&
+            WaveformIndexedViewport.TogglePin(["top.a"], "top.a") is
+                { Page: 0, SelectedSignal: null, Pins.Length: 0 },
+            "S06 unpinning the last page selects a remaining row or clears selection");
+
         const ulong max = ulong.MaxValue;
         var huge = WaveformPreviewIndex.Create(new StudioVcdTimeline("test-only/v1", catalog,
             [new(max - 1, a.HierarchicalName, "!", "1"),

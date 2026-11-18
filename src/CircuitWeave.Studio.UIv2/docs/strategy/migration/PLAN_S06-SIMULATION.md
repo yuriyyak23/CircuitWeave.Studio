@@ -75,3 +75,14 @@ notice identifies the data that will enter the clipboard. Carry-in values,
 missing intervals and preview-only rows are not exported. File export and SVG
 remain open. Windows build, smoke and clipboard/UIA acceptance are NotRun until
 observed on the intended runner.
+
+## SIM-01 / S06-T02 · Reveal exact pinned signal
+
+Selecting a result in the signal browser pins it if needed and reveals the
+page that contains its exact hierarchical name. Existing pins have a separate
+unpin action. Removing a pin selects its nearest remaining neighbor or
+clears selection when the viewport is empty. Reordering across page boundaries
+follows the moved row. Actions recheck the accepted session and revision.
+Two active waveform smoke assertions cover the ninth pin and removal at the
+page boundary. Windows build, smoke, keyboard and UIA remain NotRun pending
+runner evidence.
