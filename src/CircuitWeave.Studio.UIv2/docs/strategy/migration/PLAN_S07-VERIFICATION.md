@@ -77,3 +77,12 @@ Branch `feat/uiv2-s07-trace-strict-f12`, base `master` `9eb44128` — Draft, not
 - **T02/T03 Partial:** existing inspector separates producer claim and independent admission; trace panel shows structural correspondence, never proof.
 - **T04/T05/T06 Blocked:** independently admitted formal scope/toolchain/assumptions/witness/first-mismatch link not published to UIv2; report stays Unqualified and witness jump Unmapped.
 - **T07 Partial/NotRun:** preserve `EvidenceS07Smoke` raw PASS assertion; add 2 strict F12 negative scenarios in same UIv2 Smoke. CI and native QA not asserted without logs.
+
+## VERIFY-01 · Inspect blocked evidence reasons
+
+T02 now allows diagnostic drill-down on Blocked and NotRun matrix rows from the current
+accepted publication. Inspector selection is bound to session reference and revision, and
+rejects duplicate row keys. Report reads still independently require an exact, current
+manifest report identity and bounded bytes. Witness and first-mismatch navigation remain
+Unmapped pending a typed independent scope. Two active smoke assertions cover diagnostic
+visibility and selection invalidation. CI and native keyboard/UIA are NotRun until executed.

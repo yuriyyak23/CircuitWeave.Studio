@@ -71,6 +71,23 @@ internal static class EvidenceS07Smoke
                 "test-graph", "top", "TEST ONLY", [], []);
             var session = new StudioWorkspaceSession(Path.Combine(root, "studio.project.json"),
                 project, graph, [inspected], null, null, null, null, []);
+            var blockedSession = session with
+            {
+                Artifacts = [inspected with { ActualSha256 = otherSha }]
+            };
+            var blockedMatrix = EvidenceMatrixProjector.Build(blockedSession, 7, false);
+            var blockedRow = blockedMatrix.Rows.Single();
+            var diagnostic = new EvidenceInspectorSelection(blockedSession, 7, blockedRow.Key);
+            check(diagnostic.Resolve(blockedMatrix, blockedSession, 7, false) is
+                { Status: EvidenceRowStatus.Blocked, Identity: null, FailReason.Length: > 0 },
+                "S07 blocked report exposes diagnostic details without read authorization");
+            check(diagnostic.Resolve(blockedMatrix, session, 7, false) is null &&
+                  diagnostic.Resolve(blockedMatrix, blockedSession, 8, false) is null &&
+                  diagnostic.Resolve(blockedMatrix, blockedSession, 7, true) is null &&
+                  diagnostic.Resolve(blockedMatrix with { Rows = [blockedRow, blockedRow] },
+                      blockedSession, 7, false) is null,
+                "S07 diagnostic selection rejects replacement sessions, stale revisions and duplicate keys");
+
             var projected = EvidenceMatrixProjector.Build(session, 7, false);
             var selected = projected.Rows.Single().Identity!;
             var displayed = EvidenceReportReader.ReadAsync(session, selected, 7, false)

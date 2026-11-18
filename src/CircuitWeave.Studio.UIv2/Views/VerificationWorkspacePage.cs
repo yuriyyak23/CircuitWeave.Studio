@@ -33,7 +33,8 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         (string? query, Action<string>? setQuery) = UseState("");
         (string? sort, Action<string>? setSort) = UseState("Claim");
         (int page, Action<int>? setPage) = UseState(0);
-        (string? selected, Action<string>? setSelected) = UseState("");
+        (EvidenceInspectorSelection? selected, Action<EvidenceInspectorSelection?>? setSelected) =
+            UseState<EvidenceInspectorSelection?>(null);
         (string? mode, Action<string>? setMode) = UseState(Props.DefinitionTarget is null ? "Matrix" : "Traceability");
         (S07LoadedReport? loaded, Action<S07LoadedReport?>? setLoaded) = UseState<S07LoadedReport?>(null);
         (bool busy, Action<bool>? setBusy) = UseState(false);
@@ -45,7 +46,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         UseEffect(() =>
         {
             _readOperation?.Cancel();
-            setSelected("");
+            setSelected(null);
             setLoaded(null);
             setBusy(false);
             setPage(0);
@@ -81,9 +82,8 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         EvidenceMatrixSnapshot matrix = EvidenceMatrixProjector.Build(session, revision, Props.Stale);
         EvidenceTablePage table = EvidenceTableProjection.Select(matrix,
             methodFilter, statusFilter, query, sort, page);
-        EvidenceMatrixRow? current = matrix.Rows.FirstOrDefault(r => r.Key == selected &&
-            r.Identity?.IsCurrent(session, revision, Props.Stale) == true);
-        bool canRead = current?.Identity is not null && !Props.Stale &&
+        EvidenceMatrixRow? current = selected?.Resolve(matrix, session, revision, Props.Stale);
+        bool canRead = current?.Identity?.IsCurrent(session, revision, Props.Stale) == true &&
             current.Bytes is > 0 and <= EvidenceReportReader.MaxReportBytes;
         EvidenceReportPage? report = loaded is { } captured &&
             ReferenceEquals(captured.Session, session) &&
@@ -94,12 +94,16 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
 
         void Choose(EvidenceMatrixRow row)
         {
+            if (session is null || Props.Stale || !ReferenceEquals(Props.Session, session) ||
+                Props.Revision != revision)
+                return;
+
             _readOperation?.Cancel();
             setLoaded(null);
-            setSelected(row.Key);
+            setSelected(new(session, revision, row.Key));
             setMode("Matrix");
             setNotice(row.Identity is null
-                ? "Blocked: no unique SHA-pinned report selection for this row."
+                ? "Diagnostic details available. No unique SHA-pinned report for this row."
                 : "Selected by accepted project, revision, report ID and SHA-256.");
         }
 
