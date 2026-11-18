@@ -110,6 +110,11 @@ internal static class PhysicalObservationProjection
             return Blocked("Select two separately admitted physical reports.");
         PhysicalPinnedRun a = left.Pins;
         PhysicalPinnedRun b = right.Pins;
+        // A separately pinned UXV2-COMPARE pair does not exist in this workspace.
+        // Never cross a session/accepted revision just because scope labels match.
+        if (!ReferenceEquals(a.AcceptedSession, b.AcceptedSession) ||
+            a.Revision != b.Revision)
+            return Blocked("Different accepted sessions/revisions: independent dual-session comparison is not admitted.");
         if (Same(left.ReportSha256, right.ReportSha256) || a.RunId == b.RunId)
             return Blocked("Comparison requires distinct report digests and run IDs.");
         if (left.Format != right.Format || left.Tool != right.Tool ||

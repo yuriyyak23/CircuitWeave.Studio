@@ -45,6 +45,22 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
             BindingMatrixRow? row = Props.Stale ? null :
                 Props.SelectedBinding?.Resolve(Props.Bindings, Props.Revision);
             BindingInspectorEntry? entry = row?.Entry;
+            string AcceptedSize(string? id, string? sha)
+            {
+                if (id is null || sha is null || Props.Session is null ||
+                    Props.Bindings?.ProjectId != Props.Session.Project.ProjectId)
+                    return "NotAvailable";
+                StudioArtifactInspection[] matches = Props.Session.Artifacts.Where(x =>
+                    string.Equals(x.Artifact.Id, id, StringComparison.Ordinal) &&
+                    string.Equals(x.ActualSha256, sha, StringComparison.OrdinalIgnoreCase))
+                    .Take(2).ToArray();
+                return matches.Length == 1 && matches[0].HasDeclaredDigest &&
+                    matches[0].ActualSize > 0 &&
+                    matches[0].Artifact.ByteLength == matches[0].ActualSize &&
+                    string.Equals(matches[0].Artifact.Sha256, matches[0].ActualSha256,
+                        StringComparison.Ordinal)
+                    ? matches[0].ActualSize + " bytes" : "NotAvailable";
+            }
             return VStack(6,
                 TextBlock("BINDING INSPECTOR").Bold().FontSize(13).Padding(12),
                 row is null || entry is null
@@ -86,8 +102,12 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                         WorkspaceChrome.Line("Required ladder", string.Join(", ", entry.Policy.RequiredLadder)),
                         WorkspaceChrome.Line("Manifest artifact", row.ManifestArtifactId),
                         WorkspaceChrome.Line("Manifest SHA-256", row.ManifestSha256),
+                        WorkspaceChrome.Line("Manifest accepted byte length",
+                            AcceptedSize(row.ManifestArtifactId, row.ManifestSha256)),
                         WorkspaceChrome.Line("Lock artifact", Props.Bindings?.LockArtifactId),
                         WorkspaceChrome.Line("Lock SHA-256", Props.Bindings?.LockSha256),
+                        WorkspaceChrome.Line("Lock accepted byte length",
+                            AcceptedSize(Props.Bindings?.LockArtifactId, Props.Bindings?.LockSha256)),
                         WorkspaceChrome.Line("Lock symbol", entry.Lock?.SourceSymbolDigest),
                         WorkspaceChrome.Line("Lock semantic", entry.Lock?.SemanticContractDigest),
                         WorkspaceChrome.Line("Lock implementation", entry.Lock?.ImplementationDigest),

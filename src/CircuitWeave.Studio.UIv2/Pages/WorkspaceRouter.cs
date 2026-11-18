@@ -19,7 +19,7 @@ internal static class WorkspaceRouter
         SourceComparisonPin? pinnedSource, Action<SourceComparisonPin?> pinSource,
         SourceEditorUiState sourceEditor, Action<SourceEditorUiState> saveSourceEditor,
         Action<string, string?> selectBindingArtifacts, bool bindingChoiceBusy,
-        Action cancelBindingArtifacts) => view switch
+        Action cancelBindingArtifacts, Action changeBindingArtifacts) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision)),
@@ -30,7 +30,7 @@ internal static class WorkspaceRouter
         WorkbenchView.Bindings => Microsoft.UI.Reactor.Factories.Component<
             BindingsWorkspacePage, BindingsPageProps>(new(
                 session, bindings, stale, revision, selectedBinding, selectBinding, navigate,
-                selectBindingArtifacts, bindingChoiceBusy, cancelBindingArtifacts))
+                selectBindingArtifacts, bindingChoiceBusy, cancelBindingArtifacts, changeBindingArtifacts))
             .WithKey("bindings:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Hwir => Microsoft.UI.Reactor.Factories.Component<
             HwirWorkspacePage, HwirPageProps>(new(session, stale, selectedNode, selectNode, revision))
@@ -51,7 +51,8 @@ internal static class WorkspaceRouter
         WorkbenchView.Tools => Microsoft.UI.Reactor.Factories.Component<
             ToolCenterWorkspacePage, SessionPageProps>(new(session, stale)),
         WorkbenchView.Diagnostics => Microsoft.UI.Reactor.Factories.Component<
-            DiagnosticsWorkspacePage, SessionPageProps>(new(session, stale)),
+            DiagnosticsWorkspacePage, SessionPageProps>(new(session, stale, revision))
+            .WithKey("diagnostics:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         _ => Microsoft.UI.Reactor.Factories.TextBlock("Unknown view")
     };
 }
