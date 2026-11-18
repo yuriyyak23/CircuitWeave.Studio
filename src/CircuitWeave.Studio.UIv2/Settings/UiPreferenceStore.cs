@@ -62,6 +62,19 @@ public static class UiPreferenceStore
         { return UiUserPreferences.Default; }
     }
 
+    internal static UiUserPreferences? StagePickedPath(
+        UiUserPreferences draft, string kind, string? path, bool isCurrent)
+    {
+        if (!isCurrent || path is null) return null;
+        return kind switch
+        {
+            "profile" when ValidHint(path, "external-tools.local.json") => draft with { ProfilePath = path },
+            "report" when ValidHint(path, "installation-report.json") => draft with { ReportPath = path },
+            "root" when ValidHint(path, null) => draft with { InstallRoot = path },
+            _ => null
+        };
+    }
+
     private static bool ValidHint(string? path, string? fileName) =>
         path is null || (path.Length is > 0 and <= 4096 &&
             Path.IsPathFullyQualified(path) &&

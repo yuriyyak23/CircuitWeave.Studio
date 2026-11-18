@@ -42,6 +42,8 @@ internal sealed class StudioRoot : Component
     private readonly ProjectLoadGate _toolSettingsGate = new();
     private readonly ProjectLoadGate _toolInspectionGate = new();
     private readonly ProjectLoadGate _setupInspectionGate = new();
+    private readonly ProjectLoadGate _setupPathGate = new();
+    private bool _setupPathViewActive;
     private StudioWorkspaceSession? _acceptedSelectionSession;
     private long _acceptedSelectionRevision;
     private bool _suspendSelection;
@@ -127,12 +129,16 @@ internal sealed class StudioRoot : Component
         void Open(WorkbenchView view)
         {
             if (!DocumentsCurrent()) return;
+            if (view != WorkbenchView.Settings) _setupPathGate.Cancel();
             setDocs(docs.Open(view));
             ClosePalette();
         }
+        _setupPathViewActive = docs.Active == WorkbenchView.Settings && docs.ActiveArtifact is null;
+
         void BeginSettings()
         {
             if (!DocumentsCurrent()) return;
+            _setupPathGate.Cancel();
             setWizardDraft(preferences);
             setWizardStep(0);
             setSetupMessage("");
@@ -142,6 +148,7 @@ internal sealed class StudioRoot : Component
         {
             if (!DocumentsCurrent() || docs.Active != WorkbenchView.Settings) return;
             _setupInspectionGate.Cancel();
+            _setupPathGate.Cancel();
             setInspection(PassiveSetupInspection.NotRun);
             setWizardDraft(next);
         }
@@ -149,6 +156,7 @@ internal sealed class StudioRoot : Component
         {
             if (!DocumentsCurrent() || docs.Active != WorkbenchView.Settings) return;
             _setupInspectionGate.Cancel();
+            _setupPathGate.Cancel();
             if (finish && wizardDraft is not null)
             {
                 if (!UiPreferenceStore.TrySave(wizardDraft, out string reason))
@@ -164,7 +172,13 @@ internal sealed class StudioRoot : Component
         async Task PickSetupPathAsync(string kind)
         {
             UiUserPreferences? expected = wizardDraft;
-            if (expected is null || !DocumentsCurrent() || docs.Active != WorkbenchView.Settings) return;
+            if (expected is null || !DocumentsCurrent() || !_setupPathViewActive) return;
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _setupPathGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+
+            bool OwnsSelection() => _setupPathGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                DocumentsCurrent() && _setupPathViewActive;
             try
             {
                 string? chosen = kind switch
@@ -174,24 +188,17 @@ internal sealed class StudioRoot : Component
                     "root" => await ProjectPicker.PickInstallationRootAsync(),
                     _ => null
                 };
-                if (chosen is null || !_setupInspectionGateSafe() ||
-                    !ReferenceEquals(wizardDraft, expected)) return;
-                UiUserPreferences next = kind switch
-                {
-                    "profile" => expected with { ProfilePath = chosen },
-                    "report" => expected with { ReportPath = chosen },
-                    "root" => expected with { InstallRoot = chosen },
-                    _ => expected
-                };
-                ChangeDraft(next);
+                if (UiPreferenceStore.StagePickedPath(expected, kind, chosen, OwnsSelection()) is { } next)
+                    ChangeDraft(next);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
                 InvalidDataException or InvalidOperationException or System.Runtime.InteropServices.COMException)
             {
-                setSetupMessage("Path selection refused: " + ex.GetType().Name + ". No changes saved.");
+                if (OwnsSelection())
+                    setSetupMessage("Path selection refused: " + ex.GetType().Name + ". No changes saved.");
             }
         }
-        bool _setupInspectionGateSafe() => DocumentsCurrent() && docs.Active == WorkbenchView.Settings;
+
         async Task InspectSetupAsync()
         {
             UiUserPreferences selected = wizardDraft ?? preferences;
@@ -237,7 +244,9 @@ internal sealed class StudioRoot : Component
         }
         void ActivateDocument(WorkbenchView view)
         {
-            if (DocumentsCurrent()) setDocs(docs.Activate(view));
+            if (!DocumentsCurrent()) return;
+            if (view != WorkbenchView.Settings) _setupPathGate.Cancel();
+            setDocs(docs.Activate(view));
         }
         void CloseDocument(WorkbenchView view)
         {
@@ -245,6 +254,7 @@ internal sealed class StudioRoot : Component
             if (view == WorkbenchView.Settings)
             {
                 _setupInspectionGate.Cancel();
+                _setupPathGate.Cancel();
                 setWizardDraft(null);
             }
             if (view == WorkbenchView.ImportTemplate)
@@ -800,6 +810,7 @@ internal sealed class StudioRoot : Component
                 setPreferences(remembered);
                 bool recentPersisted = UiPreferenceStore.TrySave(remembered, out _);
                 _setupInspectionGate.Cancel();
+                _setupPathGate.Cancel();
                 setWizardDraft(null);
                 setMessage("Validated publication bytes · Structural only · NOT VERIFIED · S02 " +
                     projection.Availability + (recentPersisted ? "" : " · Recent not saved"));
@@ -1012,6 +1023,7 @@ internal sealed class StudioRoot : Component
                 _toolInspectionGate.Dispose();
                 _toolSettingsGate.Dispose();
                 _setupInspectionGate.Dispose();
+                _setupPathGate.Dispose();
                 _loadGate.Dispose();
             };
         }, "startup-only");
