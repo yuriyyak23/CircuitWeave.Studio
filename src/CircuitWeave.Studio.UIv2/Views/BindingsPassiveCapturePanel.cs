@@ -1,4 +1,4 @@
-using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.UIv2.Bindings;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Safety;
@@ -18,17 +18,10 @@ internal sealed class BindingsPassiveCapturePanel : Component<SessionPageProps>
     {
         StudioWorkspaceSession? session = Props.Session;
         StudioCsrCandidateRunReceipt? receipt = session?.CsrCandidateRunReceipt;
-        bool admitted = session is not null && receipt is not null &&
-            CsrCandidateRunReceiptReader.IsSupportedProject(session.Project.ProjectId) &&
-            string.Equals(receipt.ProjectId, session.Project.ProjectId, StringComparison.Ordinal) &&
-            // The loader's public CSR reader has already cross-checked this exact
-            // receipt and its linked artifacts; refuse a mismatched in-memory snapshot.
-            receipt.Artifacts.All(item => ExactlyPinned(session, item.Id, item.Sha256)) &&
-            session.Artifacts.Count(item =>
-                item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance &&
-                string.Equals(item.ActualSha256, receipt.ReceiptSha256,
-                    StringComparison.OrdinalIgnoreCase) &&
-                ExactlyPinned(session, item.Artifact.Id, receipt.ReceiptSha256)) == 1;
+        bool admitted = CsrCaptureProjection.IsAdmitted(session, Props.Revision, Props.Stale);
+        StudioCsrCandidateRunHwir? runGraph = admitted && session is not null
+            ? CsrCaptureProjection.ResolveRunGraph(session, Props.Revision, Props.Stale)
+            : null;
 
         Element Field(string label, string? value) =>
             VStack(2, TextBlock(label).Bold().FontSize(11),
@@ -57,6 +50,23 @@ internal sealed class BindingsPassiveCapturePanel : Component<SessionPageProps>
                             receipt.SimulatedVectorCount),
                         Field("CIRCT / Icarus versions (declared)", receipt.CirctVersion +
                             " / " + receipt.IverilogVersion),
+                        TextBlock("Producer provenance").Bold().FontSize(11),
+                        ForEach(receipt.Sources.Take(12), source =>
+                            Field(source.Name + " · source SHA-256", source.Sha256)
+                                .WithKey("csr-source:" + source.Name)),
+                        Field("CIRCT archive SHA-256 (declared)", receipt.CirctArchiveSha256),
+                        Field("CIRCT executable SHA-256 (declared)", receipt.CirctExecutableSha256),
+                        Field("Icarus executable SHA-256 (declared)", receipt.IverilogExecutableSha256),
+                        Field("Published preview SHA-256", receipt.PublishedPreviewSha256),
+                        Field("Producer run HWIR SHA-256 (declared)", receipt.RunHwirArtifactSha256),
+                        runGraph is null
+                            ? TextBlock("Separate run HWIR graph: NotAvailable · admission or digest binding missing.").FontSize(11)
+                            : VStack(2,
+                                Field("Separate run HWIR graph", runGraph.ArtifactId),
+                                Field("Structural scope", $"{runGraph.Graph.Nodes.Count} nodes / {runGraph.Graph.Edges.Count} edges"),
+                                Field("Top module", runGraph.Graph.TopModuleId),
+                                Field("Top module ID matches preview",
+                                    runGraph.TopModuleMatchesPublishedPreview ? "Yes" : "No")),
                         TextBlock("Exact receipt-linked output artifacts (SHA-256, independent execution evidence NotRun)")
                             .Bold().FontSize(11),
                         ForEach(receipt.Artifacts.Take(12), artifact =>
@@ -76,19 +86,5 @@ internal sealed class BindingsPassiveCapturePanel : Component<SessionPageProps>
             TextBlock("IP binding example · NotAvailable: local candidate JSON is not an accepted binding/provider qualification.")
                 .FontSize(12)
         );
-    }
-
-    private static bool ExactlyPinned(StudioWorkspaceSession session, string id, string sha)
-    {
-        StudioArtifactInspection[] matches = session.Artifacts.Where(item =>
-            string.Equals(item.Artifact.Id, id, StringComparison.Ordinal)).Take(2).ToArray();
-        return matches.Length == 1 &&
-            session.Project.Artifacts.Contains(matches[0].Artifact) &&
-            matches[0].HasDeclaredDigest && matches[0].ActualSize > 0 &&
-            matches[0].ActualSize == matches[0].Artifact.ByteLength &&
-            sha is { Length: 64 } &&
-            string.Equals(matches[0].Artifact.Sha256, matches[0].ActualSha256,
-                StringComparison.Ordinal) &&
-            string.Equals(matches[0].ActualSha256, sha, StringComparison.OrdinalIgnoreCase);
     }
 }
