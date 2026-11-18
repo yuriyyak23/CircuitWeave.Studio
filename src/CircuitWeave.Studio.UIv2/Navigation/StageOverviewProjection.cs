@@ -1,5 +1,7 @@
+using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Graph;
+using CircuitWeave.Studio.UIv2.State;
 
 namespace CircuitWeave.Studio.UIv2.Navigation;
 
@@ -99,19 +101,22 @@ public static class StageOverviewProjector
                 artifact == OverviewArtifactState.Inspected ? displayItems : 0,
                 artifactText, action)
             {
-                Guide = GuideFor(stage.Id, session, artifact, action)
+                Guide = GuideFor(stage.Id, session, revision, artifact, action)
             };
         }).ToArray();
     }
 
     private static OverviewGuidedTask? GuideFor(StageId stage, StudioWorkspaceSession? session,
-        OverviewArtifactState artifact, string nextAction)
+        long revision, OverviewArtifactState artifact, string nextAction)
     {
         string? title = stage switch
         {
             StageId.Hwir => "Explore hardware structure",
             StageId.Sources => "Browse source inventory",
             StageId.Simulation => "Inspect the VCD preview",
+            StageId.Rtl => "Browse published SystemVerilog",
+            StageId.Verification => "Review published report metadata",
+            StageId.Physical => "Review physical report prerequisites",
             _ => null
         };
         if (title is null) return null;
@@ -130,9 +135,21 @@ public static class StageOverviewProjector
             StageId.Simulation =>
                 new(title, "Requires a captured VCD timeline with signals. FST and retire traces cannot supply this preview.", false),
             StageId.Sources => new(title, MissingInput(stage), false),
+            StageId.Rtl => HasExactArtifact(session, revision, StudioArtifactKind.SystemVerilog)
+                ? new(title, "Inspect the published artifact inventory and any captured SystemVerilog text.", true)
+                : new(title, "Requires an inspected SystemVerilog artifact with matching manifest SHA and size.", false),
+            StageId.Verification => HasExactArtifact(session, revision, StudioArtifactKind.VerificationReport)
+                ? new(title, "Review report metadata and its independent evidence status.", true)
+                : new(title, "Requires an inspected verification report with matching manifest SHA and size.", false),
+            StageId.Physical => new(title, "Review the required target, corner, constraints and report scope.", true),
             _ => new(title, nextAction, false)
         };
     }
+
+    private static bool HasExactArtifact(StudioWorkspaceSession session, long revision,
+        StudioArtifactKind kind) => session.Artifacts.Any(inspection =>
+        inspection.Artifact.Kind == kind &&
+        ArtifactDocumentIdentity.Capture(session, revision, inspection) is not null);
 
     private static string MissingInput(StageId stage) => stage switch
     {

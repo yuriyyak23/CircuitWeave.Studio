@@ -95,3 +95,13 @@ available for exploring other publication prerequisites.
 Two contract smoke assertions cover absent/stale/wrong-SHA graph states and
 FST-only waveform inventory. RTL, Evidence, Physical and opt-in watcher remain
 open. Windows build, smoke and native accessibility require execution evidence.
+
+## WELCOME-02 · RTL, Evidence and Physical guided tasks
+
+The existing Project Overview guide can open the RTL workspace and Evidence
+Matrix when the publication has an exact artifact of the corresponding kind.
+The Physical guide opens prerequisites for the current publication. Artifact
+and evidence facets retain their independent states. A stale or absent
+publication disables these actions. Two smoke assertions cover an exact RTL
+artifact, wrong report SHA and the Physical prerequisite state. The optional
+watcher and native acceptance remain open.
