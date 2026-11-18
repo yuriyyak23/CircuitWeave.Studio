@@ -92,3 +92,13 @@ keyed by accepted project+revision; selected row is trace-local.
 Published-project picker remains the existing `StudioRoot`/gateway.
 No new DI, ProjectReference, Settings profile or tool process was introduced.
 This is source-in-Draft, not merged, CI pass or native acceptance.
+
+## CPU-01 · Trace-local sequence order
+
+T03 now includes an ascending/descending sequence toggle for the event table
+when one accepted retire document is selected. Reversing order resets paging
+and uses the same cancellable query and dispatcher guards. A new capture cannot
+inherit a reversed order from the preceding capture. Golden and RTL remain
+separate candidate observations. Missing cycle stays Unknown. The existing
+producer-owned typed probe, timebase, and independent mapping gates still apply.
+Windows build, smoke and native acceptance require execution evidence.

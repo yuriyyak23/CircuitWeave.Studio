@@ -35,6 +35,20 @@ internal static class RetireObservationSmoke
             isolated.Rows.Single().Cycle == 1000,
             "S06 unrelated golden and RTL clock domains never align by cycle");
 
+        var longerGolden = golden with
+        {
+            Events = Enumerable.Range(1, 41).Select(i => missingTime with { Sequence = i }).ToArray()
+        };
+        RetireObservationSnapshot sortable = RetireObservationProjection.Capture(graph, [longerGolden, rtl]);
+        var descending = new RetireQuery(TraceOrdinal: 0, IncompleteOnly: true, NewestSequenceFirst: true);
+        var first = RetireObservationProjection.Query(sortable, descending);
+        var second = RetireObservationProjection.Query(sortable, descending with { Page = 1 });
+        check(first.Rows.Count == 40 && first.HasMore && first.Rows[0].Sequence == 41 &&
+            first.Rows[^1].Sequence == 2 && second.Rows.Single().Sequence == 1 &&
+            second.Rows.Single().Cycle is null && !second.HasMore &&
+            RetireObservationProjection.Query(sortable, descending with { TraceOrdinal = null }).Blocked is not null,
+            "S06 reverse sequence pages stay local to one trace and preserve incomplete events");
+
         using CancellationTokenSource stop = new();
         stop.Cancel();
         bool cancelled = false;

@@ -59,6 +59,9 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
         (int mode, Action<int> setMode) = UseState(0);
         (bool incomplete, Action<bool> setIncomplete) = UseState(false);
         (int page, Action<int> setPage) = UseState(0);
+        ((RetireObservationSnapshot? Snapshot, int? TraceOrdinal) reverse,
+            Action<(RetireObservationSnapshot?, int?)> setReverse) =
+            UseState<(RetireObservationSnapshot?, int?)>((null, null));
         (string? selectedKey, Action<string?> setSelectedKey) = UseState<string?>(null);
 
         UseEffect(() =>
@@ -102,8 +105,11 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
             (int.TryParse(context, out int contextValue) && contextValue is >= 0 and <= 1023);
         int? contextId = !string.IsNullOrWhiteSpace(context) && contextValid
             ? int.Parse(context) : null;
+        bool canReverse = mode == 0 && traceOrdinal.HasValue;
+        bool newestFirst = canReverse && ReferenceEquals(reverse.Snapshot, snapshot) &&
+            reverse.TraceOrdinal == traceOrdinal;
         RetireQuery filter = new(sourceKind, traceOrdinal, contextId, term,
-            mode == 1, incomplete, page);
+            mode == 1, incomplete, page, newestFirst);
 
         UseEffect(() =>
         {
@@ -132,7 +138,7 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
             }
             return () => { stop.Cancel(); Interlocked.Increment(ref _queryTicket); };
         }, session, revision, snapshot, source, document, context, term, mode,
-            incomplete, page, contextValid, Props.Stale);
+            incomplete, page, newestFirst, contextValid, Props.Stale);
 
         RetireQueryPage? result = queried is not null && snapshot is not null &&
             ReferenceEquals(queried.Session, session) && queried.Revision == revision &&
@@ -175,21 +181,27 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
                     placeholderText: "PC / instruction / sequence (max 64)")
                     .Width(280).AutomationName("Filter raw retire PC, instruction or sequence"),
                 ComboBox(new[] { "All source kinds", "golden", "rtl" }, source,
-                    value => { setSource(value); setDocument(0); setPage(0); })
+                    value => { setSource(value); setDocument(0); setPage(0); setReverse((null, null)); })
                     .Header("Source kind").Width(146).AutomationName("Retire source kind"),
                 ComboBox(documents, Math.Clamp(document, 0, documents.Length - 1),
-                    value => { setDocument(value); setPage(0); })
+                    value => { setDocument(value); setPage(0); setReverse((null, null)); })
                     .Header("Document").Width(250).AutomationName("Trace-local document")),
             HStack(8,
                 TextBox(context, value => { setContext(value); setPage(0); },
                     placeholderText: "Observed context ID")
                     .Width(165).AutomationName("Filter observed retire context (not lane ID)"),
                 ComboBox(new[] { "Event table", "Trace-local cycles" }, mode,
-                    value => { setMode(value); setPage(0); })
+                    value => { setMode(value); setPage(0); setReverse((null, null)); })
                     .Header("View").Width(195).AutomationName("Retire table or local timeline"),
                 Button(incomplete ? "Incomplete only ✓" : "Include incomplete",
                     () => { setIncomplete(!incomplete); setPage(0); })
-                    .AutomationName("Toggle missing cycle or slot class filter")),
+                    .AutomationName("Toggle missing cycle or slot class filter"),
+                canReverse ? Button(newestFirst ? "Sequence ↓" : "Sequence ↑", () =>
+                    {
+                        setReverse(newestFirst ? (null, null) : (snapshot, traceOrdinal));
+                        setPage(0);
+                    }).AutomationName(newestFirst ? "Sort by increasing trace-local sequence" :
+                        "Sort by decreasing trace-local sequence") : Empty()),
             !contextValid
                 ? TextBlock("Blocked: context ID must be 0–1023 or empty.").FontSize(12)
                 : mode == 1
