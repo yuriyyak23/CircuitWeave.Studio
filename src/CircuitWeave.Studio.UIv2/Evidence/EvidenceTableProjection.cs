@@ -1,3 +1,5 @@
+using CircuitWeave.Studio.Integration;
+
 namespace CircuitWeave.Studio.UIv2.Evidence;
 
 /// <summary>Bounded matrix paging; sorting/search never changes proof status or reads files.</summary>
@@ -12,6 +14,23 @@ public sealed record EvidenceSnapshotDifference(int ExactMatches, int OnlyLeft,
     int OnlyRight, bool SameProject, bool SameRevision, string Explanation)
 {
     public IReadOnlyList<EvidenceReportDelta> ChangedRows { get; init; } = [];
+}
+
+/// <summary>Diagnostic selection scoped to one accepted publication instance and revision.</summary>
+public sealed record EvidenceInspectorSelection(StudioWorkspaceSession Session, long Revision, string Key)
+{
+    public EvidenceMatrixRow? Resolve(EvidenceMatrixSnapshot snapshot,
+        StudioWorkspaceSession? currentSession, long currentRevision, bool stale)
+    {
+        if (stale || snapshot.Stale || !ReferenceEquals(Session, currentSession) ||
+            Revision != currentRevision || Revision != snapshot.Revision ||
+            !string.Equals(Session.Project.ProjectId, snapshot.ProjectId, StringComparison.Ordinal))
+            return null;
+
+        EvidenceMatrixRow[] matches = snapshot.Rows.Where(row =>
+            string.Equals(row.Key, Key, StringComparison.Ordinal)).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
+    }
 }
 
 public static class EvidenceTableProjection
