@@ -26,7 +26,8 @@ public sealed record RetireObservationSnapshot(
 
 public sealed record RetireQuery(
     string? SourceKind = null, int? TraceOrdinal = null, int? ContextId = null,
-    string Search = "", bool Timeline = false, bool IncompleteOnly = false, int Page = 0);
+    string Search = "", bool Timeline = false, bool IncompleteOnly = false, int Page = 0,
+    bool NewestSequenceFirst = false);
 
 public sealed record RetireQueryPage(
     IReadOnlyList<RetireObservedRow> Rows, int Matches, bool HasMore, string? Blocked = null);
@@ -114,12 +115,25 @@ public static class RetireObservationProjection
             return new([], 0, false, "Blocked: invalid page or search longer than 64 characters.");
         if (query.Timeline && query.TraceOrdinal is null)
             return new([], 0, false, "NotAvailable: select exactly one trace document for its local cycle timeline.");
+        if (query.NewestSequenceFirst && (query.Timeline || query.TraceOrdinal is null))
+            return new([], 0, false, "NotAvailable: select one trace document in the event table to reverse sequence order.");
         if (query.TraceOrdinal is int ordinal &&
             !capture.Documents.Any(d => d.Ordinal == ordinal &&
                 (query.SourceKind is null || d.SourceKind == query.SourceKind)))
             return new([], 0, false, "Blocked: source document not in accepted capture.");
 
-        IEnumerable<RetireObservedRow> filtered = capture.Events.Where(row =>
+        IEnumerable<RetireObservedRow> Observations()
+        {
+            for (int i = 0; i < capture.Events.Count; i++)
+            {
+                if ((i & 511) == 0) cancellationToken.ThrowIfCancellationRequested();
+                // Capture preserves increasing sequence within each document.
+                int index = query.NewestSequenceFirst ? capture.Events.Count - 1 - i : i;
+                yield return capture.Events[index];
+            }
+        }
+
+        IEnumerable<RetireObservedRow> filtered = Observations().Where(row =>
             (query.SourceKind is null || row.SourceKind == query.SourceKind) &&
             (query.TraceOrdinal is null || row.TraceOrdinal == query.TraceOrdinal) &&
             (query.ContextId is null || row.ContextId == query.ContextId) &&
@@ -142,6 +156,7 @@ public static class RetireObservationProjection
             if (total >= first && total < first + PageSize) page.Add(row);
             total++;
         }
+        cancellationToken.ThrowIfCancellationRequested();
         return new(page, total, first + PageSize < total);
     }
 
