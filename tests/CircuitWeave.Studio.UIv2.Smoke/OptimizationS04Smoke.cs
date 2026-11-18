@@ -62,6 +62,15 @@ internal static class OptimizationS04Smoke
             "independent capture diff never promoted into executed optimization");
         Check(!OptimizationWorkbenchProjector.ComparePage(docs[0], docs[0], 0, 0).Available,
             "cannot compare identical selected artifact to itself");
+        var tabsToSwap = OptimizationDocumentTabs.Empty.Select(docs[0].Key, docs)
+            .PinComparison(docs[1].Key, docs);
+        var swapped = tabsToSwap.SwapComparison(docs);
+        Check(swapped.Active == docs[1].Key && swapped.Comparison == docs[0].Key &&
+              swapped.SwapComparison(docs).Active == docs[0].Key,
+            "comparison sides reverse independently admitted captures");
+        Check(ReferenceEquals(tabsToSwap.SwapComparison([docs[0]]), tabsToSwap) &&
+              ReferenceEquals(tabsToSwap.SwapComparison([docs[0], docs[1], docs[1]]), tabsToSwap),
+            "comparison side swap rejects missing or ambiguous capture");
         var otherRevision = docs[1] with {
             Key = docs[1].Key with { AcceptedRevision = 43 }
         };

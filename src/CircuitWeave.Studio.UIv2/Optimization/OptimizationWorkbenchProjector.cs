@@ -226,6 +226,24 @@ public sealed record OptimizationDocumentTabs(
         documents.Any(d => d.Key == key && d.HasText)
             ? this with { Comparison = key } : this;
 
+    public OptimizationDocumentTabs SwapComparison(
+        IReadOnlyList<OptimizationPreviewDocument> documents)
+    {
+        if (Active is not { } left || Comparison is not { } right ||
+            left.ProjectId != right.ProjectId ||
+            left.AcceptedRevision != right.AcceptedRevision ||
+            !OptimizationPreviewProjector.IsSha256(left.Sha256) ||
+            !OptimizationPreviewProjector.IsSha256(right.Sha256) ||
+            left.ViewKind != OptimizationViewerKey.MlirText ||
+            right.ViewKind != OptimizationViewerKey.MlirText ||
+            !Admitted(left, documents) || !Admitted(right, documents) ||
+            !documents.Any(d => d.Key == left && d.HasText) ||
+            !documents.Any(d => d.Key == right && d.HasText) || left == right)
+            return this;
+
+        return Select(right, documents).PinComparison(left, documents);
+    }
+
     public OptimizationDocumentTabs Close(OptimizationViewerKey key,
         IReadOnlyList<OptimizationPreviewDocument> documents)
     {
