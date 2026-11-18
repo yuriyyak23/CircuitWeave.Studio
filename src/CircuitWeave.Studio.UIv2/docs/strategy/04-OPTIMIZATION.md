@@ -132,5 +132,5 @@ before/after views. Планы scheduler, кандидаты EXT16, text diff и
    p95/RSS крупного preview и контроль отсутствия unsolicited EDA процессов.
    При отсутствии этих данных статус **NotRun**, не `PASS`.
 
-[Журнал реализации фазы](../S04_IMPLEMENTATION.md) сохраняет историю
+[Журнал реализации фазы](migration/PLAN_S04-OPTIMIZATION.md) сохраняет историю
 итераций, а не подменяет этот roadmap.

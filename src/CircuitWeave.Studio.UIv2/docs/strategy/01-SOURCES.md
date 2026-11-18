@@ -69,7 +69,7 @@ Acceptance: при настоящем accepted capture доступны файл
 
 Этот раздел отражает **реализованный код**, а не подтверждённую нативную приёмку
 или факт compiler/hardware execution. Полные статусы и негативные тесты:
-[S01 Stage IV Evidence](../S01_STAGE_IV_EVIDENCE.md).
+[S01 Stage IV Evidence](migration/PLAN_S01-SOURCES.md).
 
 | Направление | Статус на этапе IV | Основание / граница |
 |---|---|---|

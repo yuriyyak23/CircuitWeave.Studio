@@ -67,9 +67,9 @@ appears without independently grounded evidence.
 > Этот раздел — инвентаризация реализованных *read-only UI-проекций*, а не
 > свидетельство исполнения EDA, квалификации IP или успешной Windows-приёмки.
 > Актуализировано после реализации исходников S02, итерация IV.
-> [Технический отчёт IV](../S02_FUNCTIONAL_IV.md),
-> [отчёт III](../S02_FUNCTIONAL_III.md),
-> [отчёт II](../S02_FUNCTIONAL_II.md).
+> [Технический отчёт IV](migration/PLAN_S02-BINDINGS.md),
+> [отчёт III](migration/PLAN_S02-BINDINGS.md),
+> [отчёт II](migration/PLAN_S02-BINDINGS.md).
 
 | Доставка | Факт в исходниках | Остаточный gate |
 |---|---|---|

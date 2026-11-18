@@ -32,7 +32,7 @@ This is the acceptance **plan**, not a completion certificate. See [PHASE_PROGRE
 - [ ] UIA/Narrator, focus, DPI и zero-process instrumentation подтверждены.
 - [ ] Artifact ID/SHA/view-kind tabs и split/workspace focus приняты.
 
-[Журнал и ограничения](../implementation/UXV2_DOCS_PHASE_II.md).
+[Журнал и ограничения](migration/PLAN_UXV2-DOCS.md).
 
 ## Stage-specific acceptance matrix
 
