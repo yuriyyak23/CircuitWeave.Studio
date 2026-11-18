@@ -86,3 +86,13 @@
 Результат CI: смотреть фактический GitHub Actions run PR; до завершения шагов
 `NotRun/Unknown`. Native keyboard/focus/UIA/Narrator/High Contrast/DPI
 отложены в Windows acceptance, не объявлены PASS.
+
+## IMPORT-02 · Revalidate the explicit output plan
+
+The local authoring workflow accepts only a canonical output candidate generated
+for the scanned source name, filters Windows device stems, and rechecks the
+fixed-drive/no-reparse/publication-overlap rules after the awaited source rehash.
+It retains CreateNew for collision refusal. Existing smoke now covers an
+in-directory forged filename, a destination overlapping the current publication,
+and a successful normalized-directory write alongside an occupied candidate.
+T07 remains open for native picker, ACL and concurrent reparse acceptance.
