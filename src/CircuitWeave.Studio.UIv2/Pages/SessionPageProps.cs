@@ -3,6 +3,7 @@ using CircuitWeave.Studio.UIv2.Bindings;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.UIv2.Tooling;
+using CircuitWeave.Studio.UIv2.Settings;
 
 namespace CircuitWeave.Studio.UIv2.Pages;
 
@@ -24,4 +25,5 @@ internal sealed record RtlPageProps(StudioWorkspaceSession? Session, bool Stale,
 
 internal sealed record ToolCenterPageProps(ToolProfileSnapshot Profile,
     bool Loading, bool Inspecting, Action BrowseProfile, Action Refresh,
-    Action<string> Inspect, Action CancelInspection);
+    Action<string> Inspect, Action CancelInspection,
+    PassiveSetupInspection Setup, Action OpenSetup);
