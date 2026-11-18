@@ -101,6 +101,15 @@ internal static class SourceStageThreeChecks
             boundedFacts.DependencyPage(3).Select(d => d.Line).SequenceEqual(Enumerable.Range(25, 8)) &&
             boundedFacts.DependencyPage(4).Count == 0,
             "source dependencies paginate the bounded producer observations without inventing extra rows");
+        Check(boundedFacts.FilterDependencies("  fixture.foo ").Count == 32 &&
+            boundedFacts.FilterDependencies("READS").First().Line == 1 &&
+            boundedFacts.FilterDependencies(file).Last().Line == 32 &&
+            boundedFacts.FilterDependencies("not published").Count == 0,
+            "dependency filtering is case-insensitive and stays inside the admitted bounded rows");
+        Check(boundedFacts.FilterDependencies(new string('x', 129)).Count == 0 &&
+            SourceSymbolFacts.Capture(manyDependencies, 7, entry, true)
+                .FilterDependencies("Fixture").Count == 0,
+            "oversize and stale dependency filters cannot surface observations");
         var emptyFacts = SourceSymbolFacts.Capture(manyDependencies, 7, otherOverload, false);
         var missingFacts = SourceSymbolFacts.Capture(session, 7, otherOverload, false);
         Check(emptyFacts.DependenciesPublished && emptyFacts.DependencyPageCount == 0 &&

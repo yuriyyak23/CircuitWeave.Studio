@@ -57,8 +57,8 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         void setNotice(string value) => Save(editor with { Notice = value });
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         ElementRef<TextBox> outlineRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
-        var (dependencyPageState, setDependencyPage) =
-            UseState<(SourceSymbolFacts? Facts, int Page)>((null, 0));
+        var (dependencyBrowse, setDependencyBrowse) =
+            UseState<(SourceSymbolFacts? Facts, string Query, int Page)>((null, "", 0));
 
         SourceWorkspaceIndex index = UseMemo(() =>
             SourceWorkspaceIndex.ForAcceptedSession(Props.Session),
@@ -128,8 +128,13 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         SourceSymbolFacts facts = UseMemo(() => SourceSymbolFacts.Capture(
             Props.Session, Props.Revision, selected, Props.Stale),
             new object[] { Props.Session!, Props.Revision, selected?.Key ?? "", Props.Stale });
-        int dependencyPage = ReferenceEquals(facts, dependencyPageState.Facts)
-            ? dependencyPageState.Page : 0;
+        bool sameFacts = ReferenceEquals(facts, dependencyBrowse.Facts);
+        string dependencyQuery = sameFacts ? dependencyBrowse.Query : "";
+        int dependencyPage = sameFacts ? dependencyBrowse.Page : 0;
+        var matchingDependencies = UseMemo(
+            () => facts.FilterDependencies(dependencyQuery), new object[] { facts, dependencyQuery });
+        int dependencyPages = (matchingDependencies.Count + SourceSymbolFacts.DependenciesPerPage - 1) /
+            SourceSymbolFacts.DependenciesPerPage;
         SourceComparisonPin? currentPin = SourceComparisonPin.Capture(identity, document);
         SourceComparisonResult? difference = UseMemo(() => compareOpen
             ? SourceComparisonResult.Compare(Props.Pinned, currentPin) : null,
@@ -588,16 +593,26 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 TextBlock(fact.Label + ": " +
                     UiSafetyPolicy.Preview(fact.Value, 175))
                     .FontSize(11).IsTextSelectionEnabled().WithKey("fact:" + i)),
-            facts.DependencyPageCount > 1 ? HStack(8,
-                Button("Previous", () => setDependencyPage((facts, dependencyPage - 1)))
+            facts.Dependencies.Count > 0
+                ? TextBox(dependencyQuery, value => setDependencyBrowse((facts,
+                    value.Length > SourceSymbolFacts.MaxDependencyQueryLength
+                        ? value[..SourceSymbolFacts.MaxDependencyQueryLength] : value, 0)),
+                    placeholderText: "Filter observed dependencies")
+                    .AutomationName("Filter captured dependency kind, assembly, target or path")
+                : Empty(),
+            dependencyQuery.Length > 0 && matchingDependencies.Count == 0
+                ? TextBlock("No matches in captured dependency rows.").FontSize(11) : Empty(),
+            dependencyPages > 1 ? HStack(8,
+                Button("Previous", () => setDependencyBrowse((facts, dependencyQuery, dependencyPage - 1)))
                     .IsEnabled(dependencyPage > 0)
                     .AutomationName("Previous published source dependency page"),
-                TextBlock($"Dependencies {dependencyPage + 1}/{facts.DependencyPageCount}")
+                TextBlock($"Dependencies {dependencyPage + 1}/{dependencyPages}")
                     .FontSize(11),
-                Button("Next", () => setDependencyPage((facts, dependencyPage + 1)))
-                    .IsEnabled(dependencyPage + 1 < facts.DependencyPageCount)
+                Button("Next", () => setDependencyBrowse((facts, dependencyQuery, dependencyPage + 1)))
+                    .IsEnabled(dependencyPage + 1 < dependencyPages)
                     .AutomationName("Next published source dependency page")) : Empty(),
-            ForEach(facts.DependencyPage(dependencyPage), (dependency, i) =>
+            ForEach(matchingDependencies.Skip(dependencyPage * SourceSymbolFacts.DependenciesPerPage)
+                .Take(SourceSymbolFacts.DependenciesPerPage), (dependency, i) =>
                 TextBlock("Observed edge " + dependency.Kind + " → " +
                     UiSafetyPolicy.Preview(dependency.Assembly + "/" + dependency.Target, 130) +
                     " @ " + UiSafetyPolicy.Preview(dependency.File, 65) +
