@@ -84,3 +84,17 @@ remain open. Details:
 [UXV2-DOCS III ledger](../../implementation/UXV2_DOCS_ARTIFACT_TABS_2026-11-18.md).
 Source-in-Draft only; Windows evidence NotRun.
 
+
+
+## BASE-01 · Pointer resizing
+
+T03 now has pointer resize handles for visible Explorer, Inspector and Output
+panes in the existing WorkspaceLayout. The handle owns one captured pointer;
+release, cancellation or loss of capture ends dragging. Root coordinates and
+the existing persisted dimensions use device-independent pixels. Pane bounds
+are the same as layout normalization. The existing View → Save/Restore Layout
+actions persist the resized state. Two pure smoke scenarios check direction,
+bounds, hidden panes and non-finite deltas.
+
+T03 remains Partial pending native focus/keyboard, scaling and small-window
+acceptance. Windows build and smoke are NotRun until execution is observed.
