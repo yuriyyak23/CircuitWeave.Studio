@@ -1,66 +1,44 @@
-# UIv2 — актуальный статус архитектурной фазы и оставшиеся задачи
+# CircuitWeave Studio UIv2 — post-merge source status and acceptance gates
 
-**Срез исходников:** `master` `7bcc4c2c6a28d7d10971577e55ea5398980f77c9`, 17 ноября 2026 г. (PR #20 объединён). Обновление UXV2-DOCS описывает **изменения в предлагаемом PR**, а не уже принятую в master функцию; см. [отчёт реализации](../implementation/UXV2_DOCS_MRU_COMMAND_PALETTE.md).
+**Актуализировано 18.11.2026 по `master` `e6749d7f2af6b0eb8c48b97c325d21611d5224e1`.** GitHub подтверждает слияние **PR #39–#48**. Это наличие исходников в master, **не** подтверждение корректности компиляции, test PASS, Windows native acceptance, исполнения EDA, доказательства эквивалентности или физического signoff.
 
-**Уровни достоверности:** «исходники реализованы» означает наличие кода; «smoke добавлен» не означает его прохождение; «нативная Windows QA» требует реального запуска на целевых DPI, UIA/Narrator, скриншотов и измерений. Пользователь подтвердил запуск программы после прошлых слияний, но это не является нативной приёмкой настоящей ветки и не доказывает корректность hardware/evidence.
+**Главный действующий каталог ещё открытых задач:** [20 независимых направлений / критерии и owner blockers](migration/OPEN_ITERATION_REGISTER_2026-11-18.md). **Общий повторяемый рабочий промпт:** [PROMPT_CONTINUE_INDEPENDENT_ITERATIONS](migration/prompts/PROMPT_CONTINUE_INDEPENDENT_ITERATIONS.md). [Планы S01–S08/UXV2](migration/README.md) остаются детальными целевыми списками и НЕ отражают автоматически пост-merge completion в старых заголовках.
 
-## Общая оболочка: UXV2-BASE / UXV2-DOCS
+## Как трактовать статус
 
-| Возможность | Состояние после PR #20 и предлагаемого UXV2-DOCS | Оставшийся gate |
+- **Merged source / Partial** — существуют код, навигация, модели и/или smoke assertions; проверить повторно live source и реальный CI прежде чем ставить `[x]` на acceptance.
+- **NotRun** — проверка не исполнялась или не представлено наблюдаемого результата. Само наличие `.cs` tests и workflow yaml ничего не доказывает.
+- **Infrastructure/Unknown** — GitHub workflow `failure`, но отсутствуют job steps и/или логи; не называть C# compile FAIL без diagnostic.
+- **Blocked upstream** — нужен независимый producer/ToolProviders/security contract. UI обязан оставлять NoData/Blocked/Unmapped/Unqualified, а не выдумывать значения или повышать trust.
+- **Verified/Qualified** — не возникает от merge, наличия артефакта, runtime profile, candidate `PASS`, номера шага или UI-цвета. Требует отдельно admitted independent evidence.
+
+## Source-покрытие после PR #39–#48
+
+| Направление | Что теперь есть в master | Незакрытый функционал / owner |
 |---|---|---|
-| WinUI 3/Reactor MenuBar, TabView, Project Explorer, Inspector, Output | Реализовано в исходниках | Windows keyboard/focus/UIA и DPI acceptance |
-| Проверенный `studio.project.json`, cancellation, latest-wins | Existing StudioWorkspaceLoader через единственный gateway, есть UI обвязка | Реальные негативные публикации/симлинки/права/rollback |
-| First-run NoProject, Project Overview с четырьмя независимыми осями | Реализовано; восемь компактных строк; HWIR требует manifest SHA/size/top | Проверка с действительным producer bundle, 1366×768/1440×900 |
-| P0 quick navigation/MRU/shell keyboard | **Исходники добавлены в UXV2-DOCS PR; не приняты и не QA** | Windows build/smoke/keyboard/Narrator; ревью focus and key collisions |
-| Недавно открытые проекты | Не реализовано (нет revalidation-safe persistent history) | Хранилище/приватность, повторный digest check |
-| Встроенная демонстрация | Отсутствует; тестовые DTO не показываются как данные устройства | Настоящие отдельно маркированные байты и manifest |
-| Artifact-document tabs по (project/revision/artifactId/digest/viewKind), split и docking | Не реализовано на общем shell; stage-level viewers могут иметь свой selection | Отдельный identity/tab UX PR, native acceptance |
-| Глобальные Back/Forward, F12, Ctrl+F cross-workspace | Back/Forward и Alt+Left/Right добавлены в исходники PR #28 с bounded navigation history; **native QA NotRun**. F12 остаётся заблокированным без exact source-map, Ctrl+F — локальный | Проверка Windows input/focus и mapping proof для F12 |
+| UXV2-BASE / DOCS | Native MenuBar/TabView/command palette, stage MRU, exact artifact tabs + split + UI-only layout | Resizable pane grips, native focus, cross-stage selection, 1366×768/UIA/High Contrast/DPI; [BASE](migration/PLAN_UXV2-BASE.md), [DOCS](migration/PLAN_UXV2-DOCS.md) |
+| UXV2-SETTINGS-SETUP / WELCOME | Settings/Setup, local bounded language/theme/density/reduce-motion state, Recent-6 reopen via loader | Partial localization, guided first-run, opt-in stale watcher, ACL/reparse cases; [SETTINGS](migration/PLAN_UXV2-SETTINGS-SETUP.md), [WELCOME](migration/PLAN_UXV2-WELCOME.md) |
+| UXV2-COMPARE / REVIEW | Two independently accepted inventories, guarded copy preview and scope-aware count deltas | Paired identity navigation, filter/paging and actual SHA-bound notes/review session/export; [COMPARE](migration/PLAN_UXV2-COMPARE.md), [REVIEW](migration/PLAN_UXV2-REVIEW.md) |
+| UXV2-TOOLS | Public ToolProviders passive profile, declared pins, explicit executable SHA inspection; no host authority | Approved host/one-use authorization and security QA, actual runtime closure; [TOOLS](migration/PLAN_UXV2-TOOLS.md) |
+| S01 Sources | Read-only captured source, symbol/search, source-only selection, local explicit C# import wizard | Rich nested/reachability panels, exact Roslyn per-member relation (producer), hostile import-path QA; [S01](migration/PLAN_S01-SOURCES.md), [IMPORT](migration/PLAN_UXV2-IMPORT.md) |
+| S02 Bindings | Matrix, manifest/lock pair guards, passive CSR receipt/candidate panels | IP provider/CSR/RDL completeness and independent producer resolver/qualification; [S02](migration/PLAN_S02-BINDINGS.md) |
+| S03 HWIR | Graph/hierarchy, exact SHA/size source-map association and inspector, pass no-journal fallback | Native 10k graph virtualization/zoom/focus, qualified semantic source↔RTL relation (producer); [S03](migration/PLAN_S03-HWIR.md) |
+| S04 Optimization | Bounded read-only MLIR preview and independent diff; no invented chronology | Producer-owned typed pass journal input/output digest and deterministic ordered observations; [S04](migration/PLAN_S04-OPTIMIZATION.md) |
+| S05 RTL | Read-only SystemVerilog code, diagnostics and bounded netlist connectivity | Full artifact selection/large-file QA, exact cross-stage producer relations, host-approved lint separate; [S05](migration/PLAN_S05-RTL.md) |
+| S06 / CPU retire | Indexed VCD viewport/cursor/probes and new bounded Retire/structural CPU inspection | Real producer clock relation, Golden↔RTL first mismatch, 4 SMT×8 typed lane schema, 100k native perf; [S06](migration/PLAN_S06-SIMULATION.md), [CPU](migration/PLAN_UXV2-CPU-RETIRE.md) |
+| S07 / TRACE | Evidence matrix/report reader and strict SHA-pinned trace projector/F12 gated to HWIR | Full independent verifier admission, witness/assumption mapping, typed RTL/physical cross-jump; [S07](migration/PLAN_S07-VERIFICATION.md), [TRACE](migration/PLAN_UXV2-TRACE.md) |
+| S08 / Analytics | Prerequisites and report inventory, conditional EXT13 measured tuples, scoped read-only UI-derived analytics | Independently admitted PDK/target/corner/constraint/units, power/layout/DRC/LVS/signoff and full dashboard; [S08](migration/PLAN_S08-PHYSICAL.md), [ANALYTICS](migration/PLAN_UXV2-ANALYTICS.md) |
+| UXV2-QA | Pure `CiEvidenceGate` classifier and smoke scenario sources | Executed Windows .NET 11 restore/build/smoke, UIA/Narrator, DPI, High Contrast, zero EDA child processes, latency/RSS, real producer bundles; [QA](migration/PLAN_UXV2-QA.md) |
 
-Новый UXV2-DOCS предлагает `Ctrl+O`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+W`, `Ctrl+P`, `Ctrl+Shift+P`, `Esc` (только для открытой панели), MRU на 16 tab slots с reset при принятии новой публикации, UI-only searchable palette. KeyboardReference перечисляет **связанный в коде**, а не проверенный нативно набор. Shortcut не запускает EDA, не сканирует файловую систему и не повышает trust.
+## CI и нативная приёмка
 
-## Функциональные стадии S01–S08
+- На post-merge интервале доступен [GitHub Actions run 44211760258](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44211760258) (External tools no-EDA validation): `failure`, job `Windows contracts and static WinUI build` с **нулём наблюдаемых steps**. Классификация **Infrastructure/Unknown**, не `FAIL` компиляции и не `PASS` smoke. Точные результаты .NET 11 build/smoke merged HEAD `e6749d7f` **не подтверждены**.
+- Native Windows UIv2: F5, keyboard/menu focus/TabView drag, UIA/Narrator/High Contrast, DPI 100/125/150/200%, 1366×768/1440×900, zero unsolicited EDA processes — **NotRun** до реального Windows runner и журналов.
+- Реальная опубликованная HybridCPU / HardwareBridge цепочка, producer witness/proof и physical target/corner signoff — **Blocked/NotRun** в UI acceptance, пока не представлены конкретные опубликованные admitted bytes/contracts.
+- В master есть `New-ExternalToolProfile.ps1`, **нет** `Install-ExternalTools.ps1`. Упоминания installer в старом roadmap означают желаемую процедуру, **не** доступную команду этого checkout.
 
-| Этап | Наблюдаемое состояние в исходниках master | Не закрыто / заблокировано |
-|---|---|---|
-| S01 C# Sources | Read-only captured text editor, bounded symbol/search, source editor shell-owned state, exact source-only facts, snapshot compare | Roslyn qualified per-member mapping; реальная публикация, UIA/perf |
-| S02 Bindings & IP | Dense binding matrix, triage, lock-side comparison, explicit refused/missing inputs | Producer resolver evidence и IP qualification; native review |
-| S03 HWIR | Bounded graph/hierarchy/table, directed layout/windows, node selection, exact admitted graph guard (PR #20) | Full 10k UI virtualization/performance, qualified semantic cross-probe, optional approved Graphviz |
-| S04 Optimization | Read-only MLIR preview, bounded paging/search and independent before/after display | Producer-owned pass journal with input/output SHA and trusted chronology; no invented optimizations |
-| S05 RTL/SystemVerilog | Read-only RTL editor, bounded module/diagnostic/netlist connectivity inspection | Source map/RTL acceptance equivalence, universal SV parser запрещён Studio, source execution gate |
-| S06 Simulation | VCD preview, bounded indexed viewport, signals, ruler and exact cursor probe/signal search (when pinned bytes exist) | FST full indexing, producer-owned VCD↔retire/Golden mapping, real 100k native viewport/QA |
-| S07 Verification | Evidence matrix, read-only digest-bound formal report viewer, bounded compare, producer PASS stays Unqualified | Independent verifier admission, exact assumptions/witness/first-mismatch trace and proof scope |
-| S08 Physical | Prerequisites/dashboard and manifest candidate inspection; optional host-pinned EXT13 report projection and bounded same-scope metrics | Default loader supplies no independently admitted target/corner/unit report; power/layout/DRC/LVS/signoff blocked |
+## Режим последующих PR
 
-**Ни один viewer не означает, что Core выполнил этот этап.** `Qualified` и signoff не выводятся из файла, сообщения tool, candidate receipt, появления графа или цвета состояния; tool names в каталоге ≠ установленный, утверждённый и безопасный runtime.
+Один маленький независимый Draft PR на реально открытый `PLAN/Tnn`, начальный HEAD master обязателен; 1–3 targeted smoke проверки либо doc-only checklist; правдивые CI и Windows QA; обновлять **профильный** `PLAN_*.md` или `docs/implementation/`. Не превращать этот общий phase ledger обратно в конфликтующий файл каждой параллельной feature-ветки. Периодически обновлять phase status отдельным docs-only PR.
 
-## Приоритет следующей очереди после UXV2-DOCS
-
-1. Пройти Windows .NET 11 build + headless smoke для конкретного PR; затем UIA/Narrator, focus, High Contrast, DPI 100/125/150/200%, 1366×768 и 1440×900, скриншоты до/после, zero EDA processes.
-2. Провести сценарий настоящей опубликованной HybridCPU (NoProject → project accepted → C# → HWIR → RTL → VCD → Verification) и отказа WrongSHA/duplicate/missing/cancel/stale без переноса выделения.
-3. UXV2-DOCS next: stable exact artifact-tab identity, close/focus/MRU/split/Back history with no implicit cross-document relation; не переписывать старый Studio.
-4. UXV2-BASE next: Recent с повторной SHA/size проверкой; допустимый отдельно маркированный demo; resizable panes с сохранением только UI layout state.
-5. Producer-only задачи: independent evidence verification, pass journal, typed physical target/corner/units/constraint contracts, exact cross-stage relations. Их нельзя подменять Studio UI парсерами или запуском EDA.
-
-## Доказательства приёмки
-
-- **Код:** конкретные модули и отчёты listed выше доступны в дереве проекта.
-- **Smoke:** UXV2-DOCS дополняет portable test harness 14 TEST-ONLY assertions, но до реально выполненного процесса статус **NotRun**.
-- **Native Windows & security:** новая итерация **NotRun**. Исторические GitHub Actions падали до исполнения шагов и сами по себе не являются компиляторской диагностикой.
-- **Evidence:** независимо подтверждённый verifier и физический signoff **Blocked** до версионированных producer contracts/authority.
-
-## UXV2-DOCS II: интеграция после параллельного shell MRU/Palette
-
-PR #28 переработан поверх текущего master без второго keyboard router.
-Сохранены существующие `CycleRecent`, Ctrl+P/Shift+P, palette UI и S02
-async choice gate; добавлены Back/Forward, Alt+Left/Right, stage key
-`(projectId, revision, view)`, guards текущего accepted snapshot и
-тестовые отрицательные сценарии. Это **изменения исходников**, а не
-подтверждённая Windows QA. Подробности: [phase ledger](../implementation/UXV2_DOCS_PHASE_II.md).
-
-## UXV2-QA P1 · proposed CI evidence gate, 18 November 2026
-
-- **Source only, not merged:** `Qa/CiEvidenceGate` and one TEST-ONLY assertion in existing UIv2 Smoke; new [QA implementation ledger](../implementation/UXV2_QA_CI_EVIDENCE_GATE.md). No new menu/route/state/picker/profile/DI; `ScenarioCatalog`, `ViewportBudget`, `KeyboardReference`, `StudioRoot` remain unchanged.
-- **Prior observed CI:** runs [44199854545](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44199854545) and [44196216267](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44196216267) report GitHub `failure`, but have **zero job steps**, unavailable logs (404). Engineering result **Infrastructure/Unknown**, not compiler FAIL and not smoke PASS. New branch build/smoke **NotRun** until observed steps exist.
-- **Open release gates:** on real Windows .NET 11 runner 1366×768 / 1440×900, DPI 100/125/150/200, keyboard/TabView, UIA/Narrator, High Contrast, screenshots with reviewed baseline, negative SHA/cancel/stale, no ambient EDA processes, actual UI viewport latency/realization. Planned bounded TEST-ONLY 0/100/10k tiers are not a benchmark. All native checks **NotRun**; real producer fixtures **Blocked** until available.
-- **No promotion:** CI status does not change the artifact/execution/evidence/tool capability axes; immutable loader and independent verification authority remain unchanged.
+Нормативные границы: [DATA-AND-TRUST](DATA-AND-TRUST.md), [SHARED-UX](SHARED-UX.md), [ACCEPTANCE](ACCEPTANCE.md), [DELIVERY-PLAN](DELIVERY-PLAN.md), [External Tools Roadmap](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/docs/roadmap/External_Tools_Refactor_Plan.md). Старые implementation ledgers с `Draft/not merged` имеют исторический смысл на момент написания — новые статусы определяются live GitHub.
