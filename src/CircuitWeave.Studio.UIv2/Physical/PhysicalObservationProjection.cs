@@ -126,6 +126,22 @@ internal static class PhysicalObservationProjection
         return new(accepted.AsReadOnly(), rejected.AsReadOnly(), false);
     }
 
+    public static IReadOnlyList<PhysicalRunComparison> CompareMetrics(
+        PhysicalObservedRun? left, PhysicalObservedRun? right)
+    {
+        if (left is null || right is null)
+            return [Compare(left, right, "")];
+
+        string[] sharedMetrics = left.Metrics.Select(metric => metric.Name)
+            .Intersect(right.Metrics.Select(metric => metric.Name), StringComparer.Ordinal)
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToArray();
+        if (sharedMetrics.Length == 0)
+            return [Compare(left, right, "")];
+
+        return sharedMetrics.Select(name => Compare(left, right, name)).ToArray();
+    }
+
     /// <summary>
     /// No normalization: same metric, corner, mode, clock/unit config, technology,
     /// library, constraints, netlist, snapshot and tool required. Distinct runs only.

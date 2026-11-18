@@ -83,12 +83,8 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 setCopyStatus?.Invoke((picked, "Clipboard unavailable."));
             }
         }
-        string[] commonMetrics = a is null || b is null ? Array.Empty<string>() :
-            a.Metrics.Select(m => m.Name).Intersect(b.Metrics.Select(m => m.Name),
-                StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
-        PhysicalRunComparison comparison = commonMetrics.Length == 0
-            ? PhysicalObservationProjection.Compare(a, b, "no comparable metric")
-            : PhysicalObservationProjection.Compare(a, b, commonMetrics[0]);
+        IReadOnlyList<PhysicalRunComparison> comparisons =
+            PhysicalObservationProjection.CompareMetrics(a, b);
         string[] runChoices = new[] { "All independently pinned runs" }.Concat(
             observed.Reports.Select(r => UiSafetyPolicy.Preview(
                 r.Pins.TargetId + " · " + r.Pins.Corner + " · " + r.Pins.RunId, 90))).ToArray();
@@ -149,8 +145,10 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                     TextBlock("Rows " + rows.Length + " · page " + (current + 1) + " / " + (last + 1)),
                     Button("Next metrics", () => setMetricPage?.Invoke(current + 1))
                         .IsEnabled(current < last).AutomationName("Next physical metrics page")),
-                TextBlock("No typed critical path IDs, endpoint mapping or delay scope published.")
-                    .FontSize(11).Opacity(0.7));
+                pane == PhysicalPane.Timing
+                    ? TextBlock("Timing path histogram unavailable. The bound report provides aggregate WNS/TNS; path samples and endpoints are unavailable.")
+                        .FontSize(11).Opacity(0.7)
+                    : Empty());
         }
 
         Element overview = VStack(10,
@@ -238,11 +236,18 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                             Button("B", () => setRight?.Invoke(PhysicalRunSelection.From(run)))
                                 .AutomationName("Select " + run.ReportArtifactId + " as compare right run"))
                             .WithKey(run.Key)),
-                    TextBlock(comparison.Comparable
-                        ? "Observed " + comparison.Metric + " Δ (B − A): " +
-                            comparison.Delta!.Value.ToString("G17", CultureInfo.InvariantCulture) +
-                            " " + comparison.Unit + " · not signoff"
-                        : "Compare blocked: " + comparison.Reason).FontSize(12))
+                    comparisons.Any(item => item.Comparable)
+                        ? VStack(5,
+                            TextBlock("Observed comparison · Unqualified").Bold(),
+                            ForEach(comparisons, item =>
+                                TextBlock(item.Comparable
+                                    ? item.Metric + " · A " + item.Left!.Value.ToString("G17", CultureInfo.InvariantCulture) +
+                                        " · B " + item.Right!.Value.ToString("G17", CultureInfo.InvariantCulture) +
+                                        " · Δ (B − A) " + item.Delta!.Value.ToString("G17", CultureInfo.InvariantCulture) +
+                                        " " + item.Unit
+                                    : item.Metric + " · blocked: " + item.Reason)
+                                    .FontSize(12).WithKey(item.Metric)))
+                        : TextBlock("Compare blocked: " + comparisons[0].Reason).FontSize(12))
                 : TextBlock("No host-selected report scope available. Comparison blocked.")
                     .FontSize(12).Opacity(0.75));
 

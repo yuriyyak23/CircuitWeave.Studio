@@ -1,11 +1,10 @@
 # S08 · Physical Design / Timing / PPA — стратегия
 
-**S08-B0 code slice (Draft, Windows QA NotRun):** [contract proposal and
-producer dependency gates](08-PHYSICAL-CONTRACT-PROPOSAL.md). UIv2 presents
-bounded prerequisites and manifest candidate inventory only; numeric physical
-report admission, timing tables and signoff remain **Blocked** until reviewed
-upstream contracts. All strategy sections below remain target requirements,
-not claims of delivered functionality.
+UIv2 presents bounded prerequisites and manifest candidates. Separately
+host-pinned EXT13 reports can supply unqualified aggregate timing and area
+observations. Path histograms and qualified signoff still depend on the
+[producer contracts](08-PHYSICAL-CONTRACT-PROPOSAL.md). Native Windows
+acceptance remains NotRun.
 
 **Цель.** Рабочая область просмотра реальных результатов downstream
 synthesis, timing analysis и физической реализации: не пустой текстовый
