@@ -2,6 +2,7 @@ using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Comparison;
 using CircuitWeave.Studio.UIv2.Services;
+using CircuitWeave.Studio.UIv2.Review;
 
 /// <summary>Test-only UXV2-COMPARE identity, paging, state and privacy scenarios.</summary>
 internal static class ComparisonSmoke
@@ -85,6 +86,24 @@ internal static class ComparisonSmoke
               paged.UnmappedPage(true, 1).Rows is [{ ArtifactId: "graph" }] &&
               !paged.PreviewMarkdown().Contains("extra-23", StringComparison.Ordinal),
             "inventory pages are side-local and bounded; wrong SHA remains unqualified and preview stays capped");
+
+        ComparisonArtifactRow graphRow = report.Primary.Artifacts.Single();
+        ReviewBookmarkTarget? bookmark = ReviewBookmarkTarget.Capture(accepted.Primary, graphRow);
+        var replacement = Capture("project-a", 'a');
+        Check(bookmark is not null && bookmark.IsPinned(accepted.Swap()) &&
+              !bookmark.IsPinned(accepted.PinPrimary(replacement, 7)) &&
+              !bookmark.IsPinned(accepted.PinPrimary(a, 8)),
+            "review bookmark follows an exact pin across swap and orphans on replacement or revision change");
+        Check(ReviewBookmarkTarget.Capture(accepted.Primary, graphRow with { Sha256 = new string('f', 64) }) is null &&
+              ReviewBookmarkTarget.Capture(accepted.Primary, graphRow with { Bytes = 121 }) is null &&
+              ReviewBookmarkTarget.Capture(accepted.PinPrimary(Capture("project-a", 'a', 24), 7).Primary,
+                  last.Rows.Single()) is null,
+            "review bookmark requires exact admitted SHA and size");
+        const string privateNote = "private-review-note";
+        Check(ReviewBookmark.Sanitize("\u202E" + privateNote + "\0") == privateNote &&
+              ReviewBookmark.Sanitize(new string('x', 401)).Length == ReviewBookmark.MaxNoteLength &&
+              !report.PreviewMarkdown().Contains(privateNote, StringComparison.Ordinal),
+            "review notes are bounded plain text and the comparison copy has no note input");
 
         return count;
     }

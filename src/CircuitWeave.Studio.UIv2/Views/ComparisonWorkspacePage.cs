@@ -1,5 +1,6 @@
 using CircuitWeave.Studio.UIv2.Comparison;
 using CircuitWeave.Studio.UIv2.Safety;
+using CircuitWeave.Studio.UIv2.Review;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using static Microsoft.UI.Reactor.Factories;
@@ -25,6 +26,70 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
         ((ComparisonInventory? Inventory, bool Secondary, int Page) cursor,
             Action<(ComparisonInventory?, bool, int)> setCursor) =
             UseState<(ComparisonInventory?, bool, int)>((null, false, 0));
+        (IReadOnlyList<ReviewBookmark> bookmarks, Action<IReadOnlyList<ReviewBookmark>> setBookmarks) =
+            UseState<IReadOnlyList<ReviewBookmark>>([]);
+        (ReviewBookmarkTarget? draft, Action<ReviewBookmarkTarget?> setDraft) =
+            UseState<ReviewBookmarkTarget?>(null);
+        (string note, Action<string> setNote) = UseState("");
+        (string notice, Action<string> setNotice) = UseState("");
+
+        void ChooseBookmark(ComparisonInventory shown, SnapshotSide? side, ComparisonArtifactRow row)
+        {
+            if (Props.Busy || !ReferenceEquals(Props.Inventory, shown)) return;
+            ReviewBookmarkTarget? target = ReviewBookmarkTarget.Capture(side, row);
+            if (target is null || !target.IsPinned(Props.Pair))
+            {
+                setNotice("Bookmark unavailable. The artifact needs one exact inspected identity.");
+                return;
+            }
+
+            setDraft(target);
+            setNote("");
+            setNotice("");
+        }
+
+        void AddBookmark()
+        {
+            if (Props.Busy || draft is null || !draft.IsPinned(Props.Pair) ||
+                bookmarks.Count >= ReviewBookmark.MaxBookmarks)
+                return;
+
+            setBookmarks([..bookmarks, new(draft, ReviewBookmark.Sanitize(note))]);
+            setDraft(null);
+            setNote("");
+        }
+
+        Element Bookmarks() => VStack(6,
+            TextBlock("Review bookmarks").Bold(),
+            TextBlock("Session only. Notes stay in this view and are excluded from the comparison copy.").FontSize(12),
+            string.IsNullOrEmpty(notice) ? Empty() : TextBlock(notice),
+            draft is null ? Empty() :
+                VStack(4,
+                    TextBlock("Bookmark " + UiSafetyPolicy.Preview(draft.Identity.ArtifactId, 96)),
+                    draft.IsPinned(Props.Pair)
+                        ? TextBox(note, value => setNote(value[..Math.Min(value.Length, ReviewBookmark.MaxNoteLength)]),
+                            placeholderText: "Optional note (400 characters)").AutomationName("Review bookmark note")
+                        : TextBlock("The selected artifact is no longer pinned."),
+                    HStack(6,
+                        Button("Add bookmark", AddBookmark)
+                            .IsEnabled(!Props.Busy && draft.IsPinned(Props.Pair) &&
+                                bookmarks.Count < ReviewBookmark.MaxBookmarks),
+                        Button("Cancel bookmark", () => { setDraft(null); setNote(""); }))),
+            ForEach(bookmarks, (bookmark, index) =>
+                VStack(2,
+                    HStack(6,
+                        TextBlock((bookmark.Target.IsPinned(Props.Pair) ? "Pinned" : "Orphaned") + " · " +
+                            UiSafetyPolicy.Preview(bookmark.Target.Identity.ArtifactId, 96)),
+                        Button("Remove", () => setBookmarks(bookmarks.Where(b => !ReferenceEquals(b, bookmark)).ToArray()))
+                            .AutomationName("Remove review bookmark " + (index + 1))),
+                    TextBlock(UiSafetyPolicy.Preview(bookmark.Target.Identity.ProjectId, 80) +
+                        " · revision " + bookmark.Target.Identity.Revision + " · SHA-256 " +
+                        bookmark.Target.Identity.Sha256).FontSize(11),
+                    string.IsNullOrEmpty(bookmark.Note) ? Empty() : TextBlock(bookmark.Note))
+                    .WithKey(index.ToString())),
+            bookmarks.Count == ReviewBookmark.MaxBookmarks
+                ? TextBlock("Remove a bookmark to make space for another.") : Empty());
+
         Element Side(string title, SnapshotSide? pin, ComparisonSideInventory? s) =>
             Border(VStack(5,
                 TextBlock(title).Bold().FontSize(16),
@@ -51,6 +116,7 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
             int requestedPage = ReferenceEquals(cursor.Inventory, current) && cursor.Secondary == secondary
                 ? cursor.Page : 0;
             ComparisonArtifactPage page = current.UnmappedPage(secondary, requestedPage);
+            SnapshotSide? pin = secondary ? Props.Pair.Secondary : Props.Pair.Primary;
             void SelectSide(bool side)
             {
                 setSecondary(side);
@@ -73,7 +139,11 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
                                     TextBlock(UiSafetyPolicy.Preview(row.Kind + " · " + row.ArtifactId, 160)),
                                     TextBlock((row.ExactInspected ? "Digest-bound" : "UNQUALIFIED") +
                                         " · " + row.Bytes + " bytes · " + row.Sha256)
-                                        .FontFamily("Consolas").FontSize(11))
+                                        .FontFamily("Consolas").FontSize(11),
+                                    Button("Bookmark artifact", () => ChooseBookmark(current, pin, row))
+                                        .IsEnabled(row.ExactInspected && !Props.Busy &&
+                                            bookmarks.Count < ReviewBookmark.MaxBookmarks)
+                                        .AutomationName("Bookmark " + UiSafetyPolicy.Preview(row.ArtifactId, 96)))
                                 .WithKey(index.ToString())))).Height(165),
                         HStack(8,
                             Button("Previous", () => setCursor((current, secondary, page.Index - 1)))
@@ -131,8 +201,7 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
                             ScrollView(TextBlock(inventory.PreviewMarkdown(!Props.PrimaryCurrent))
                                 .FontFamily("Consolas").FontSize(11)).Height(230))
                         : TextBlock("Clipboard disabled until preview requested. No automatic file writes; Save Picker export is not implemented.")),
-            TextBlock("Review notes/bookmarks, paired navigation and collision-safe file export remain separate gated work.")
-                .FontSize(12)
+            inventory is not null || bookmarks.Count > 0 || draft is not null ? Bookmarks() : Empty()
         ).Padding(12));
     }
 }
