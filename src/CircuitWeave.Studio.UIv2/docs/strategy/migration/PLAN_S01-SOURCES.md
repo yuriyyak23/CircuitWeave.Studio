@@ -95,3 +95,16 @@ changes. Copy facts still exports the bounded selection report, including
 observations outside the current filter. No nested or transitive relationship
 is inferred. Two active smoke checks cover bounded matching, stale state and
 oversize input. Windows build, smoke and native focus remain NotRun.
+
+## SOURCES-04 · Editor-first layout
+
+Kept the source outline and code search visible while moving line jump, font,
+copy, compare, facts and inspector commands under More actions. The outline
+uses compact labels with the full bounded label in a tooltip. Global Project
+Explorer shows graph nodes in HWIR and keeps stage navigation throughout.
+Sources uses either the bottom facts panel or the global inspector, freeing
+space for code. Inspector labels and values wrap within the pane.
+
+No native acceptance result yet. Check keyboard search and secondary actions,
+Facts ↔ Details switching, and long published identifiers at 1366×768/1440×900
+with 100–200% DPI before recording native PASS.

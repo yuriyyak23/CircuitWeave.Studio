@@ -23,8 +23,10 @@ read-only code editor с номерами строк, search/filter, свора�
 goto exact symbol и подсветкой *только опубликованных* locations. Справа —
 Symbol Inspector: метод, сигнатура, hash/commit, source identity,
 observed dependencies, Roslyn admission diagnostics, extent of HWIR mapping.
-Снизу Problems/Compiler Facts по выбранному symbol; не выводить 100 строк
-пояснений перед кодом.
+Снизу по запросу открываются Compiler Facts по выбранному symbol. В Sources
+нижняя панель фактов и боковой Inspector показываются по отдельности.
+Поиск остаётся над кодом. Переход к строке, масштаб текста, сравнение и
+контекстные действия доступны через More actions.
 
 ### Главные сценарии
 

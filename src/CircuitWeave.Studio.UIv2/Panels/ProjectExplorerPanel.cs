@@ -8,7 +8,8 @@ using static Microsoft.UI.Reactor.Factories;
 namespace CircuitWeave.Studio.UIv2.Panels;
 
 internal sealed record ProjectExplorerProps(StudioWorkspaceSession? Session,
-    Action<WorkbenchView> Open, Action<string> SelectNode, string? SelectedNode);
+    Action<WorkbenchView> Open, Action<string> SelectNode, string? SelectedNode,
+    bool ShowGraphNodes);
 
 internal sealed class ProjectExplorerPanel : Component<ProjectExplorerProps>
 {
@@ -21,14 +22,15 @@ internal sealed class ProjectExplorerPanel : Component<ProjectExplorerProps>
                 ForEach(StageCatalog.All, stage =>
                     Button($"{(int)stage.Id:00}  {stage.Title}", () => Props.Open(stage.View))
                         .WithKey(stage.Id.ToString())),
-                TextBlock("Graph nodes · first 40").Bold().Padding(6),
-                ForEach(Props.Session.Graph.Nodes.Take(40), node =>
-                    Button((Props.SelectedNode == node.Id ? "● " : "  ") +
-                        UiSafetyPolicy.Preview(node.DisplayName, 68),
-                        () => Props.SelectNode(node.Id))
-                        .AutomationName("Select published node " +
-                            UiSafetyPolicy.Preview(node.Id, 120))
-                        .WithKey(node.Id))
+                Props.ShowGraphNodes ? VStack(4,
+                    TextBlock("Graph nodes · first 40").Bold().Padding(6),
+                    ForEach(Props.Session.Graph.Nodes.Take(40), node =>
+                        Button((Props.SelectedNode == node.Id ? "● " : "  ") +
+                            UiSafetyPolicy.Preview(node.DisplayName, 68),
+                            () => Props.SelectNode(node.Id))
+                            .AutomationName("Select published node " +
+                                UiSafetyPolicy.Preview(node.Id, 120))
+                            .WithKey(node.Id))) : Empty()
             ).Padding(8))
     );
 }

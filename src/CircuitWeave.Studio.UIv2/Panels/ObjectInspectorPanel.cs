@@ -130,7 +130,7 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                 return VStack(8,
                     TextBlock("SOURCE INSPECTOR").Bold().FontSize(13).Padding(12),
                     TextBlock("Choose a source entry and select Details. No source admission is inferred.")
-                        .Padding(10));
+                        .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap).Padding(10));
 
             SourceOutlineEntry item = chosen.Entry;
             // Reuse the same exact, bounded source-only projection as the workspace.
@@ -142,12 +142,14 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                 return VStack(8,
                     TextBlock("SOURCE INSPECTOR").Bold().FontSize(13).Padding(12),
                     TextBlock("Source facts " + sourceFacts.Availability + ": " +
-                        UiSafetyPolicy.Preview(sourceFacts.Reason, 240)).Padding(10));
+                        UiSafetyPolicy.Preview(sourceFacts.Reason, 240))
+                        .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap).Padding(10));
             IReadOnlyList<StudioObservedDependency> dependencies = sourceFacts.Dependencies;
             return VStack(8,
                 TextBlock("SOURCE INSPECTOR").Bold().FontSize(13).Padding(12),
                 ScrollView(VStack(8,
-                    TextBlock(UiSafetyPolicy.Preview(item.Label, 220)).Bold(),
+                    TextBlock(UiSafetyPolicy.Preview(item.Label, 220)).Bold()
+                        .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                     WorkspaceLine("Assembly", item.Assembly),
                     WorkspaceLine("Type", item.TypeSymbol),
                     WorkspaceLine("Member ID", item.MemberId ?? "Type inventory only"),
@@ -158,7 +160,8 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                     WorkspaceLine("Line / column", item.Line is null ? "Unknown" :
                         item.Line + ":" + item.Column),
                     WorkspaceLine("Captured file SHA-256", item.FileSha256 ?? "Not published"),
-                    TextBlock("Observed producer facts · NOT Roslyn admission evidence").Bold(),
+                    TextBlock("Observed producer facts · NOT Roslyn admission evidence").Bold()
+                        .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                     WorkspaceLine("HWIR status", item.HwirProducerStatus ?? "Unknown / not published"),
                     WorkspaceLine("Independent verification", item.VerificationProducerStatus ?? "NotRun / not published"),
                     WorkspaceLine("Blocking reason", item.BlockingReason ?? "No reason published"),
@@ -168,8 +171,10 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                     ForEach((dependencies ?? []).Take(15), (d, i) =>
                         TextBlock(UiSafetyPolicy.Preview(d.Kind + " → " + d.Assembly +
                             " / " + d.Target + " @ " + d.File + ":" + d.Line, 235))
-                            .FontSize(11).WithKey("dep-" + i)),
-                    TextBlock("Publication-wide bridge facts (not symbol-specific)").Bold(),
+                            .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                            .WithKey("dep-" + i)),
+                    TextBlock("Publication-wide bridge facts (not symbol-specific)").Bold()
+                        .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                     WorkspaceLine("Base commit", Props.Session.BridgeProvenance?.BaseCommit ?? "Not published"),
                     WorkspaceLine("Bridge source kind", Props.Session.BridgeProvenance?.SourceKind ?? "Not published"),
                     WorkspaceLine("Repository", "Not published as an exact source-member property"),
@@ -264,5 +269,6 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
 
     private static Element WorkspaceLine(string label, string? text) =>
         VStack(2, TextBlock(label).Bold().FontSize(11),
-            TextBlock(UiSafetyPolicy.Preview(text, 200)).FontSize(11));
+            TextBlock(UiSafetyPolicy.Preview(text, 200)).FontSize(11)
+                .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap).IsTextSelectionEnabled());
 }

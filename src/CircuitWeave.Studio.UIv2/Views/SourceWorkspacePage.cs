@@ -57,6 +57,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         void setNotice(string value) => Save(editor with { Notice = value });
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         ElementRef<TextBox> outlineRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
+        var (actionsOpen, setActionsOpen) = UseState(false);
         var (dependencyBrowse, setDependencyBrowse) =
             UseState<(SourceSymbolFacts? Facts, string Query, int Page)>((null, "", 0));
 
@@ -314,10 +315,10 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         Element outline = Grid(
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Auto, GridSize.Star()],
-            TextBlock("SOURCE OUTLINE").Bold().FontSize(12).Padding(6).Grid(row: 0, column: 0),
+            TextBlock("Source outline").Bold().FontSize(12).Padding(4).Grid(row: 0, column: 0),
             TextBox(symbolSearch, value =>
                 setSymbolSearch(value.Length > 256 ? value[..256] : value),
-                placeholderText: "Assembly / full member ID / file").Ref(outlineRef)
+                placeholderText: "Find symbol or file").Ref(outlineRef)
                 .AutomationName("Search exact C# symbol IDs, assemblies and files")
                 .Grid(row: 1, column: 0),
             VStack(4,
@@ -356,21 +357,24 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                         _ => ""
                     };
                     if (entry is not null && index.IsAmbiguous(entry)) state = " · Ambiguous";
-                    return HStack(3,
-                        TextBlock("").Width(Math.Min(52, depth * 12)),
+                    string label = node.Level is SourceTreeLevel.File
+                        ? System.IO.Path.GetFileName(node.Label) : node.Label;
+                    return HStack(2,
+                        TextBlock("").Width(depth * 7),
                         node.HasChildren
                             ? Button(collapsed.Contains(node.Key) && symbolSearch.Length == 0
                                 ? "▸" : "▾", () => Toggle(node.Key))
-                                .Width(28).AutomationName("Expand or collapse " +
+                                .Width(26).AutomationName("Expand or collapse " +
                                     UiSafetyPolicy.Preview(node.Label, 90))
-                            : TextBlock("·").Width(28),
-                        Button(UiSafetyPolicy.Preview(node.Label, 48) + state +
+                            : TextBlock("").Width(26),
+                        Button(UiSafetyPolicy.Preview(label, 27) + state +
                             (entry?.BlockingReason is null ? "" : " · blocked"),
                             () =>
                             {
                                 if (entry is not null) Select(entry);
                                 else Toggle(node.Key);
-                            }).AutomationName("Select " + node.Level + " " +
+                            }).ToolTip(UiSafetyPolicy.Preview(node.Label, 220))
+                                .AutomationName("Select " + node.Level + " " +
                                 UiSafetyPolicy.Preview(node.Label, 130))
                     ).WithKey(node.Key);
                 },
@@ -383,9 +387,8 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Auto, GridSize.Star(), GridSize.Auto],
             VStack(4,
-                HStack(4,
-                    TextBlock("FILES").FontSize(11).Opacity(0.7),
-                    ForEach(editor.Documents, (tab, i) =>
+                editor.Documents.Count == 0 ? Empty() : HStack(4,
+                    ForEach(editor.Documents, tab =>
                         HStack(0,
                             Button(
                                 (tab.Key == editor.ActiveDocumentKey ? "● " : "") +
@@ -396,13 +399,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                                 .AutomationName("Activate accepted C# file " + tab.Identity.FilePath),
                             Button("×", () => CloseTab(tab))
                                 .AutomationName("Close local C# file tab " + tab.Identity.FilePath)
-                        ).WithKey(tab.Key)),
-                    TextBlock(editor.Documents.Count == 0
-                        ? "Preview · select a captured source member" :
-                        editor.Documents.Count + "/" + SourceOpenDocument.MaximumOpenDocuments +
-                            " · Ctrl+PgUp/PgDn")
-                        .FontSize(11).Opacity(0.7)
-                ),
+                        ).WithKey(tab.Key))),
                 HStack(8,
                     Button(editor.OutlineVisible ? "Hide outline" : "Show outline",
                         () => Save(editor with { OutlineVisible = !editor.OutlineVisible }))
@@ -410,7 +407,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                     TextBlock(selected is null ? "Captured C#" :
                         UiSafetyPolicy.Preview(selected.File is null ?
                             selected.Label : System.IO.Path.GetFileName(selected.File), 65))
-                        .Bold().FontSize(17),
+                        .Bold().FontSize(15).TextTrimming(TextTrimming.CharacterEllipsis),
                     TextBlock(Props.Stale ? "STALE · prior accepted snapshot" :
                         document is null ? "No decoded text" : "Read-only · accepted bytes")
                         .FontSize(11).Opacity(0.75)
@@ -429,48 +426,59 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 Button("↓", () => Find(false))
                     .IsEnabled(document is not null && codeSearch.Length > 0)
                     .AutomationName("Find next literal source match, F3"),
-                Button(hitsOpen ? "Hide hits" : "All hits · " + hits.Count +
+                hits.Count == 0 ? Empty() : Button(hitsOpen ? "Hide hits" : "Hits · " + hits.Count +
                     (hits.Count == SourceDocumentModel.MaxSearchHits ? "+" : ""),
                     () => setHitsOpen(!hitsOpen))
-                    .IsEnabled(document is not null && hits.Count > 0)
                     .AutomationName("Toggle bounded source search results"),
-                TextBox(goToLine, setGoToLine, placeholderText: "Line")
-                    .Width(65).AutomationName("Go to exact captured source line"),
-                Button("Go", () =>
-                {
-                    if (document is not null && document.TryLine(goToLine, out int line))
-                        GoTo(line);
-                    else setNotice("No such captured line; cannot jump past truncation.");
-                }).IsEnabled(document is not null),
-                Button("A−", () => setFontSize(Math.Max(10, fontSize - 1))),
-                Button("A+", () => setFontSize(Math.Min(22, fontSize + 1)))
+                Button(actionsOpen ? "Hide actions" : "More actions", () => setActionsOpen(!actionsOpen))
+                    .AutomationName("Toggle secondary source editor actions")
             ).Padding(4).Grid(row: 1, column: 0),
-            HStack(7,
-                Button("Copy visible", CopyVisible)
-                    .IsEnabled(document is not null && !Props.Stale)
-                    .AutomationName("Copy exact visible decoded captured C# and EOL"),
-                Button("Pin baseline", () =>
-                {
-                    if (!Props.Stale && currentPin is not null)
+            actionsOpen ? VStack(4,
+                HStack(6,
+                    TextBox(goToLine, setGoToLine, placeholderText: "Line")
+                        .Width(65).AutomationName("Go to exact captured source line"),
+                    Button("Go", () =>
                     {
-                        Props.Pin(currentPin);
-                        setNotice("Pinned this accepted source in memory for cross-revision comparison.");
-                    }
-                }).IsEnabled(currentPin is not null && !Props.Stale)
-                    .AutomationName("Pin accepted captured source version for comparison"),
-                Button(compareOpen ? "Editor" : "Compare",
-                    () => setCompareOpen(!compareOpen))
-                    .IsEnabled(Props.Pinned is not null)
-                    .AutomationName("Compare two independently accepted exact C# source identities"),
-                Button(editor.FactsVisible ? "Hide facts" : "Facts",
-                    () => Save(editor with { FactsVisible = !editor.FactsVisible }))
-                    .AutomationName("Toggle exact published source-only facts pane"),
-                Button("Details", () => Props.ShowSourceDetails(selection))
-                    .IsEnabled(selection is not null)
-                    .AutomationName("Open exact source provenance in global Inspector"),
-                Button("Open HWIR", () => { }).IsEnabled(false)
-                    .ToolTip(block).AutomationName("HWIR cross probe blocked: exact member relation unpublished")
-            ).Padding(4).Grid(row: 2, column: 0),
+                        if (document is not null && document.TryLine(goToLine, out int line))
+                            GoTo(line);
+                        else setNotice("No such captured line; cannot jump past truncation.");
+                    }).IsEnabled(document is not null),
+                    Button("A−", () => setFontSize(Math.Max(10, fontSize - 1))),
+                    Button("A+", () => setFontSize(Math.Min(22, fontSize + 1)))),
+                HStack(6,
+                    Button("Copy visible", CopyVisible)
+                        .IsEnabled(document is not null && !Props.Stale)
+                        .AutomationName("Copy exact visible decoded captured C# and EOL"),
+                    Button("Pin baseline", () =>
+                    {
+                        if (!Props.Stale && currentPin is not null)
+                        {
+                            Props.Pin(currentPin);
+                            setNotice("Pinned this accepted source in memory for cross-revision comparison.");
+                        }
+                    }).IsEnabled(currentPin is not null && !Props.Stale)
+                        .AutomationName("Pin accepted captured source version for comparison"),
+                    Button(compareOpen ? "Editor" : "Compare",
+                        () => setCompareOpen(!compareOpen))
+                        .IsEnabled(Props.Pinned is not null)
+                        .AutomationName("Compare two independently accepted exact C# source identities")),
+                HStack(6,
+                    Button(editor.FactsVisible ? "Hide facts" : "Facts",
+                        () =>
+                        {
+                            Save(editor with { FactsVisible = !editor.FactsVisible });
+                            setActionsOpen(false);
+                        }).AutomationName("Toggle exact published source-only facts pane"),
+                    Button("Details", () =>
+                    {
+                        Props.ShowSourceDetails(selection);
+                        setActionsOpen(false);
+                    })
+                        .IsEnabled(selection is not null)
+                        .AutomationName("Open exact source provenance in global Inspector"),
+                    Button("Open HWIR", () => { }).IsEnabled(false)
+                        .ToolTip(block).AutomationName("HWIR cross probe blocked: exact member relation unpublished"))
+            ).Padding(4).Grid(row: 2, column: 0) : Empty(),
             compareOpen && difference is not null
                 ? Grid(
                     columns: [GridSize.Star()],
@@ -541,7 +549,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                                 return HStack(5,
                                     Button(line.Number.ToString().PadLeft(5),
                                         () => GoTo(line.Number))
-                                        .Width(66)
+                                        .Width(54)
                                         .AutomationName("Select captured source line " + line.Number),
                                     TextBlock(line.Number == activeLine ? "▸" : " ")
                                         .Width(12),
@@ -574,9 +582,9 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                     Math.Min(document!.Lines.Count, start + SourceDocumentModel.PageLines)))
                     .IsEnabled(document is not null &&
                         start + SourceDocumentModel.PageLines < document.Lines.Count),
-                TextBlock(UiSafetyPolicy.Preview(
-                    string.IsNullOrEmpty(notice) ? block : notice, 160))
-                    .FontSize(11).Opacity(0.75)
+                string.IsNullOrEmpty(notice) ? Empty() :
+                    TextBlock(UiSafetyPolicy.Preview(notice, 115))
+                        .FontSize(11).Opacity(0.75).TextTrimming(TextTrimming.CharacterEllipsis)
             ).Padding(4).Grid(row: 4, column: 0)
         ).Padding(6);
 
@@ -584,8 +592,9 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         // Its limited height leaves the captured C# as the dominant visual surface.
         Element factsPanel = Border(ScrollView(VStack(5,
             HStack(10,
-                TextBlock("PUBLISHED SOURCE FACTS · NOT ROSLYN ADMISSION")
-                    .Bold().FontSize(12),
+                TextBlock("Published source facts").Bold().FontSize(12),
+                Button("Close facts", () => Save(editor with { FactsVisible = false }))
+                    .AutomationName("Close source facts pane"),
                 Button("Copy facts", CopyFacts).IsEnabled(facts.CanCopy && !Props.Stale)
                     .AutomationName("Copy exact source-only producer observations")),
             TextBlock(facts.Reason).FontSize(11),
@@ -629,7 +638,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             : code;
 
         return Grid(
-            columns: [GridSize.Px(editor.OutlineVisible ? 295 : 0), GridSize.Star()],
+            columns: [GridSize.Px(editor.OutlineVisible ? 258 : 0), GridSize.Star()],
             rows: [GridSize.Star()],
             editor.OutlineVisible
                 ? Border(outline).Background(Theme.CardBackground).Grid(row: 0, column: 0)
