@@ -57,25 +57,3 @@ async choice gate; добавлены Back/Forward, Alt+Left/Right, stage key
 `(projectId, revision, view)`, guards текущего accepted snapshot и
 тестовые отрицательные сценарии. Это **изменения исходников**, а не
 подтверждённая Windows QA. Подробности: [phase ledger](../implementation/UXV2_DOCS_PHASE_II.md).
-
-## S02 Bindings/IP · proposed scoped PR (18 ноября 2026)
-
-На актуальном `master` `9eb44128f424d20407b4cd28d3354aa823e598ab`
-подтверждены existing Matrix/Triage/LockCompare/Inspector и
-`StudioRoot` → `WorkspaceRouter` → `WorkbenchView.Bindings`.
-**В отдельной draft-ветке, не в master:** byte/size-pinned pair scope
-refusal `S02_PAIR_SCOPE`; lock-bound typed Inspector selection с
-инвалидацией при смене manifest/lock ComboBox; пассивная карточка
-`StudioWorkspaceSession.CsrCandidateRunReceipt` без запуска процессов.
-SystemRDL/PeakRDL/FuseSoC не имеют typed admitted capture в текущем
-`StudioWorkspaceSession` и показываются как `NotAvailable`.
-
-Точные изменения, mapping old→new, 2 TEST-ONLY сценария и незакрытые
-producer gates: [PLAN_S02-BINDINGS](migration/PLAN_S02-BINDINGS.md).
-**Статус:** proposed source changes / two smoke assertions source-present.
-PR #40 Windows UIv2 run [44202082590](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44202082590)
-and external validation run [44202082616](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/44202082616):
-GitHub `failure`, **job steps = []**, logs `404 BlobNotFound`;
-classification **Infrastructure/Unknown, build/smoke NotRun**, neither PASS nor
-code/test failure diagnosed. Native gate remains separate. **Native Windows UIA/Narrator/High Contrast/DPI:** NotRun;
-upstream independent IP qualification/evidence: Blocked.
