@@ -429,7 +429,12 @@ internal sealed class StudioRoot : Component
             if (workspace is not null && ReferenceEquals(workspace, _acceptedSelectionSession) &&
                 docs.Revision == _acceptedSelectionRevision &&
                 next.IsCurrent(workspace.Project.ProjectId, docs.Revision))
+            {
+                if (docs.ActiveArtifact is null && docs.Active == WorkbenchView.Sources &&
+                    next.FactsVisible && layout.InspectorVisible)
+                    setLayout(layout with { InspectorVisible = false });
                 setSourceEditor(next);
+            }
         }
 
         void ShowSourceDetails(SourceWorkspaceSelection? selection)
@@ -438,6 +443,8 @@ internal sealed class StudioRoot : Component
                 (workspace is null ||
                  !selection.IsCurrent(workspace, docs.Revision))) return;
             setSelectedSource(selection);
+            if (sourceEditor is { FactsVisible: true })
+                setSourceEditor(sourceEditor with { FactsVisible = false });
             setLayout(layout with { InspectorVisible = true });
         }
 
@@ -1051,7 +1058,8 @@ internal sealed class StudioRoot : Component
         Element stage = WorkspaceRouter.Render(docs.Active, workspace, Open, () => _ = BrowseAsync(),
             selectedNode, SelectNode, stale, docs.Revision, ShowSourceDetails,
             bindings, selectedBinding, SelectBinding, pinnedSource, pinSource,
-            sourceEditor, SaveSourceEditor,
+            layout.InspectorVisible && sourceEditor is { FactsVisible: true }
+                ? sourceEditor with { FactsVisible = false } : sourceEditor, SaveSourceEditor,
             (manifestId, lockId) =>
             {
                 if (workspace is not null)
@@ -1104,7 +1112,8 @@ internal sealed class StudioRoot : Component
             .WithKey("uiv2-docs:" + (docs.ProjectId ?? "no-project") + ":" + docs.Revision);
 
         Element explorer = Component<ProjectExplorerPanel, ProjectExplorerProps>(new(
-            workspace, Open, SelectNode, selectedNode));
+            workspace, Open, SelectNode, selectedNode,
+            docs.ActiveArtifact is null && docs.Active == WorkbenchView.Hwir));
         Element inspector = Component<ObjectInspectorPanel, ObjectInspectorProps>(new(
             workspace, docs.ActiveArtifact is null ? selectedNode : null,
             docs.ActiveArtifact is null ? selectedSource : null, docs.Revision, docs.Active,
