@@ -27,7 +27,8 @@ internal sealed record RtlUiState(
     string? NetlistId = null, string? ModuleId = null, string? CellId = null,
     int NetlistPage = 0, int ProblemsPage = 0,
     int? SelectedNetBit = null, string BitInput = "", int BitPage = 0,
-    bool InspectorOpen = false, bool ProblemsOpen = false, string ProblemsQuery = "");
+    bool InspectorOpen = false, bool ProblemsOpen = false, string ProblemsQuery = "",
+    int PortPage = 0);
 
 /// <summary>
 /// Native read-only consumer of the admitted StudioWorkspaceLoader session.
@@ -327,7 +328,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                     setState(state with
                     {
                         Mode = "Netlist", NetlistId = candidate.Identity.ArtifactId,
-                        ModuleId = null, CellId = null, NetlistPage = 0,
+                        ModuleId = null, CellId = null, NetlistPage = 0, PortPage = 0,
                         SelectedNetBit = null, BitInput = "", BitPage = 0,
                         Notice = "Digest-bound Yosys topology; candidate only."
                     });
@@ -478,6 +479,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 return WorkspaceChrome.Empty("Netlist Blocked", "No admissible module in parsed snapshot.");
             SchematicCell[] cells = module.Cells.Skip(netlistPage * 30).Take(30).ToArray();
             IReadOnlyList<RtlNetBitRow> shownBits = bitIndex?.Page(bitPage) ?? [];
+            RtlNetlistPortPage ports = RtlNetlistProjection.PagePorts(module, state.PortPage);
             return Grid(columns: [GridSize.Px(172), GridSize.Star(), GridSize.Px(275)],
                 rows: [GridSize.Star()],
                 Border(ScrollView(VStack(6,
@@ -491,7 +493,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                 setBitInspection(null);
                                 setState(state with
                                 {
-                                    ModuleId = m.Id, CellId = null, NetlistPage = 0,
+                                    ModuleId = m.Id, CellId = null, NetlistPage = 0, PortPage = 0,
                                     SelectedNetBit = null, BitInput = "", BitPage = 0
                                 });
                             }).WithKey(m.Id)),
@@ -502,13 +504,21 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                         module.Nets.Count + " nets · " + module.Cells.Count + " cells")
                         .Bold().FontSize(17),
                     TextBlock("PORTS · admitted JSON bit identifiers").Bold(),
-                    ForEach(module.Ports.Take(40), p =>
+                    ForEach(ports.Ports, p =>
                         TextBlock(UiSafetyPolicy.Preview(p.Vector.Name, 70) + " · " +
                             p.Direction + " · " + p.Vector.Width + " bits · " +
                             Bits(p.Vector.Bits)).FontFamily("Cascadia Mono").FontSize(12)
                             .WithKey(p.Id)),
-                    module.Ports.Count > 40
-                        ? TextBlock("Only the first 40 ports are shown.") : Empty(),
+                    ports.PageCount > 1
+                        ? HStack(8,
+                            Button("◀ Ports", () => setState(state with { PortPage = ports.Index - 1 }))
+                                .IsEnabled(ports.Index > 0)
+                                .AutomationName("Previous page of netlist ports"),
+                            TextBlock("Port page " + (ports.Index + 1) + "/" + ports.PageCount),
+                            Button("Ports ▶", () => setState(state with { PortPage = ports.Index + 1 }))
+                                .IsEnabled(ports.Index + 1 < ports.PageCount)
+                                .AutomationName("Next page of netlist ports"))
+                        : Empty(),
                     TextBlock("CELLS · select for exact pin connectivity").Bold(),
                     ForEach(cells, c => Button(
                         UiSafetyPolicy.Preview(c.Name, 45) + " · " +
@@ -741,7 +751,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                             setState(state with
                                             {
                                                 NetlistId = item.Identity.ArtifactId,
-                                                ModuleId = null, CellId = null, NetlistPage = 0,
+                                                ModuleId = null, CellId = null, NetlistPage = 0, PortPage = 0,
                                                 SelectedNetBit = null, BitInput = "", BitPage = 0
                                             });
                                         }).WithKey(item.Identity.ArtifactId +

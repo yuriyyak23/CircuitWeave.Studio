@@ -472,6 +472,15 @@ internal static class RtlS05Smoke
                             new CircuitWeave.Studio.Schematic.SchematicBit("shared-bit", 2, null)])))
                 .ToArray();
             var denseModule = admittedModule with { Ports = manyPorts, Cells = [], Nets = [] };
+            var firstPorts = RtlNetlistProjection.PagePorts(denseModule, -1);
+            var lastPorts = RtlNetlistProjection.PagePorts(denseModule, int.MaxValue);
+            Check(firstPorts.Index == 0 && firstPorts.PageCount == 2 &&
+                  firstPorts.Ports.Count == 40 && lastPorts.Index == 1 &&
+                  lastPorts.Ports.SequenceEqual(manyPorts.Skip(40)),
+                  "port paging reaches the exact published tail without creating a larger page");
+            var emptyPorts = RtlNetlistProjection.PagePorts(denseModule with { Ports = [] }, 1);
+            Check(emptyPorts.Index == 0 && emptyPorts.PageCount == 0 && emptyPorts.Ports.Count == 0,
+                  "a module with no admitted ports has no phantom page");
             var denseIndex = RtlModuleBitIndex.Build(denseModule);
             Check(denseIndex.Inspect(2).EndpointCount == 45 &&
                   denseIndex.Inspect(2).Endpoints.Count == 40 &&
