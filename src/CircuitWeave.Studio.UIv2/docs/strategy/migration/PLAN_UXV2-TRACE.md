@@ -68,3 +68,14 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+## Implementation ledger · Draft UXV2-TRACE F12 slice (18.11.2026)
+
+Branch `feat/uiv2-s07-trace-strict-f12` from `master` `9eb44128`; **not merged / CI NotRun until observed**.
+See [implementation ledger](../../implementation/UXV2_TRACE_F12_STRICT_20261118.md).
+
+- **T01/T02/T03 Partial:** `TraceabilityProjector` uses accepted SourceMap/default graph inspected SHA+size, one source node/location, explicit ExactPublished/Unmapped/Ambiguous/NotAvailable and 24-row paging; no invented proof denominator.
+- **T04 Partial:** pinned UI-only same-project projection diff (bounded; no equivalence or RTL inference).
+- **T05 Partial:** WinUI F12 and disabled Edit menu via `StudioRoot` → `ExactSourceTargets`, refuses duplicate, wrong SHA, stale/no source line. Exact definition reveals captured published location in trace view only.
+- **T06 Blocked:** typed Source→RTL/physical navigation and read-only source editor cursor transfer need upstream endpoint contracts.
+- **T07 Partial/NotRun:** 2 negative TEST-ONLY smoke assertions added; Windows GUI/UIA/DPI and real publisher QA still NotRun.

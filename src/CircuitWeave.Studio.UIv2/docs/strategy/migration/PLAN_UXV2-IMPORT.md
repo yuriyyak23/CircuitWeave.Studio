@@ -68,3 +68,46 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+
+## Инкремент Draft PR: один .cs → один новый template (18.11.2026)
+
+Основа: проверен `master` `9eb44128f424d20407b4cd28d3354aa823e598ab`.
+Это ограниченная вертикальная поставка, **не закрытие всего UXV2-IMPORT**.
+
+| Задача | Статус этого инкремента |
+|---|---|
+| T01 | Implemented: только File → Import C# Template и явная кнопка Welcome/Overview |
+| T02 | Partial: отдельный utility-tab со Source → Types → manual readiness → Preview → Destination → Create → Result; один выбранный .cs и один JSON, без folder source scan |
+| T03 | Partial: новая изолированная syntax-only Roslyn 5.12 проекция, без ссылок на старую WinUI-сборку |
+| T04 | Partial: bounded 512 KiB, максимум 24 типа, 8 ошибок; повторное чтение оригинальных байтов и SHA-256 на Create; source-folder enumeration и multi-file merge не реализованы |
+| T05 | Implemented для одного файла: fixed-drive, no reparse destination, вне пересекающегося дерева принятой публикации, preplanned collision-safe name, `FileMode.CreateNew`, без overwrite |
+| T06 | Partial: точный output path, статус Written/Blocked, отсутствие автоматического admission; Show Folder, per-file Skipped/Failed и multi-result ещё не реализованы |
+| T07 | Partial: две отрицательные проверки в существующем UIv2 Smoke (changed input; occupied/cancel); ACL/link/race, native HWND/UIA deferred |
+
+**Фактическая обвязка:** `StudioRoot` владеет `ImportTemplateUiState` и
+отдельным `ProjectLoadGate`; `MainMenuBar` и `ProjectOverviewPage`
+только явно открывают `WorkbenchView.ImportTemplate`.
+`WorkspaceRouter` → `ImportTemplatePage` показывает отдельный utility-tab,
+не второй shell/editor. `ImportTemplatePicker` получает фактический
+`Microsoft.UI.Xaml.Window` через `StudioRoot` и создаёт
+`Microsoft.Windows.Storage.Pickers.FileOpenPicker/FolderPicker(owner.AppWindow.Id)`;
+`ProjectPicker` неизменен. Никаких DI, ToolBridge, registry, EDA или
+профилей инструментов. Работа с файлами выполняется по пользовательским
+действиям, не в `Render`. Никакого replay или открытия новых шаблонов как
+проверенного HWIR.
+
+**Старое → новое:** `SourceAnalyzer` + `ImportWizardWorkflow` +
+`ImportPlannedArtifact` → ограниченный
+`ImportTemplateWorkflow`/`ImportTemplateScan`/`ImportTemplatePlan`;
+`ImportWizardWindow` и его шаги → `ImportTemplatePage` +
+`ImportTemplateUiState`; `StudioFilePicker` → owner-bound
+`ImportTemplatePicker`. `CodeWorkbench/CodeDocumentView/CodeViewerModel`
+и `WorkbenchSidePanels` остаются функциональным референсом, а не
+скопированным C# редактором.
+
+**Проверки:** source-to-template changed bytes => Blocked; collision/cancel =>
+без template write и без изменения тестового immutable manifest.
+Результат CI: смотреть фактический GitHub Actions run PR; до завершения шагов
+`NotRun/Unknown`. Native keyboard/focus/UIA/Narrator/High Contrast/DPI
+отложены в Windows acceptance, не объявлены PASS.

@@ -72,3 +72,13 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+## P1 small increment: CI evidence truthfulness (proposed Draft PR, 18.11.2026)
+
+**Implemented in proposed branch, not yet merged:** `Qa/CiEvidenceGate` (test-only CI observation classifier), one targeted assertion in existing UIv2 Smoke; [implementation/QA ledger](../../implementation/UXV2_QA_CI_EVIDENCE_GATE.md). No new UI route or automation harness; no changes to immutable-session admission.
+
+**T07 — Partial:** normalized PASS / FAIL / NotRun / InfrastructureUnknown for observed build+smoke steps. Actual evidence must still be fetched from GitHub; source-only tests and job conclusion without steps cannot be reported as PASS. Historical runs `44199854545` / `44196216267`: GitHub failure, job step arrays empty, logs 404 → Infrastructure/Unknown. New branch CI NotRun until jobs execute.
+
+**T01/T04 — Deferred:** old DEBUG-only `Ux18QaLab` and `Ux13ViewportProbe` remain design references, not ported runtime features. A future optional UIv2 developer lab may use bounded *TEST-ONLY* 0/100/10k fixture rows, never live EDA or asserted hardware/performance evidence. **T02/T03/T05/T06 — Deferred:** one shared Windows native release gate with 1366×768 / 1440×900, DPI 100/125/150/200, keyboard/TabView, UIA/Narrator, real High Contrast, negative project SHA/stale/cancel, and zero ambient EDA processes. Real screenshot baseline approval/p95 requires the actual Windows host.
+
+**Mini manual QA:** happy = explicitly open a real admitted publication and navigate Overview/stage without EDA; negative = cancel picker or wrong-SHA publication cannot change accepted snapshot. Both **NotRun** for this proposal. Release native QA is separate from PR creation.

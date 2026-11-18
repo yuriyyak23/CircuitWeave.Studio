@@ -1,6 +1,7 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.Schematic;
+using CircuitWeave.Studio.UIv2.Integrations;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Rtl;
 using CircuitWeave.Studio.UIv2.Safety;
@@ -85,8 +86,12 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             };
         }, session, revision);
 
-        RtlArtifactDocument? selected = documents.FirstOrDefault(
-            d => d.Identity == stored.Document) ?? documents.FirstOrDefault();
+        // Stage entry may pick the first displayed document once. An existing
+        // selection must match its exact digest and revision; never silently
+        // fall back to an unrelated candidate after a publication changes.
+        RtlArtifactDocument? selected = RtlArtifactSelection.Resolve(
+            documents, session?.Project.ProjectId, revision, stored.Document,
+            Props.Stale, allowInitialSelection: true);
         RtlUiState state = selected is not null && stored.Document == selected.Identity
             ? stored : new RtlUiState(selected?.Identity);
         RtlTextProjection? code = UseMemo(
@@ -407,7 +412,10 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         {
             if (code is null)
                 return WorkspaceChrome.Empty("RTL preview blocked",
-                    selected?.UnavailableReason ?? "No exact inspected UTF-8 preview.");
+                    Props.Stale ? "Stale publication: RTL text is disabled until a current snapshot is admitted." :
+                    selected?.UnavailableReason ?? (stored.Document is not null
+                        ? "Unbound RTL selection: no fallback to another artifact or revision."
+                        : "No exact inspected UTF-8 preview."));
             IReadOnlyList<RtlDisplayLine> lines = window?.Lines ?? code.Page(page);
             string gutter = string.Join("\n", lines.Select(x =>
                 x.Number == state.SelectedLine ? ">" + x.Number.ToString().PadLeft(4) :
@@ -669,7 +677,10 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                     Border(ScrollView(VStack(6,
                         TextBlock("RTL DOCUMENTS").Bold().FontSize(11),
                         ForEach(documents, d =>
-                            Button(UiSafetyPolicy.Preview(d.Identity.ArtifactId, 38) +
+                            Button((selected?.Identity == d.Identity ? "● " : "") +
+                                UiSafetyPolicy.Preview(d.Identity.ArtifactId, 27) +
+                                " · " + (d.Identity.Sha256.Length >= 12
+                                    ? d.Identity.Sha256[..12] : "SHA unavailable") +
                                 (d.CanDisplay ? "" : " · Blocked"),
                                 () =>
                                 {
@@ -684,6 +695,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                         InspectorOpen: state.InspectorOpen,
                                         ProblemsOpen: state.ProblemsOpen));
                                 })
+                                .IsEnabled(!Props.Stale)
+                                .AutomationName("Select RTL artifact within current project and revision")
                                 .WithKey(d.Identity.ArtifactId + d.Identity.Sha256)),
                         state.Mode == "Code"
                             ? VStack(4,
@@ -872,7 +885,15 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                 "Unmapped — no accepted exact relation" :
                                 "Candidate only — cross-probe disabled")),
                             TextBlock("Text markers cannot identify ports, signals or source mapping."),
-                            TextBlock("Verible/Slang/Yosys launch Blocked: UIv2 has no one-use host consent.")
+                            TextBlock("RTL source span: Unmapped · no producer-owned exact RTL digest/line relation.")
+                                .FontSize(11),
+                            TextBlock("External tools · NotInspected in UIv2; launch Blocked")
+                                .Bold().FontSize(11),
+                            ForEach(ToolRouteCatalog.All.Where(t =>
+                                t.Id is "verible" or "slang" or "yosys"), tool =>
+                                TextBlock(tool.Name + " · " + tool.Policy)
+                                    .FontSize(11).WithKey("rtl-tool:" + tool.Id)),
+                            TextBlock("UXV2-TOOLS approved one-use host handoff is not wired; no source execution.")
                                 .FontSize(11)
                         ).Padding(8))).Background(Theme.CardBackground).Grid(row: 0, column: 2)
                         : Empty().Grid(row: 0, column: 2)
@@ -884,7 +905,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                             session.Diagnostics.Count,
                             () => setState(state with { ProblemsOpen = !state.ProblemsOpen }))
                             .AutomationName("Toggle producer-reported unpositioned diagnostics"),
-                        TextBlock("No digest-bound RTL coordinates · navigation disabled")
+                        TextBlock("Project-level diagnostic strings have no artifact SHA/source span · F12 disabled")
                             .FontSize(11).Opacity(0.7)
                     ),
                     state.ProblemsOpen

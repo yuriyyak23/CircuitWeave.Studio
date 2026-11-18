@@ -72,3 +72,15 @@
 отнесена к отложенной релизной приёмке. Локальной Windows/.NET 11
 среды нет: проверять имеющиеся GitHub Actions, а недоступные шаги помечать
 `NotRun/Unknown`, никогда не выдавать исходники тестов за PASS.
+
+## UXV2-BASE integration note · 18.11.2026
+
+The UXV2-DOCS artifact-tab Draft increment reuses the existing `StudioRoot`,
+`WorkspaceLayout`, Project Overview and native MenuBar; there is no second
+shell/palette. It introduces bounded UI-only layout save/restore through
+`UiLayoutStore` and View menu, but **does not** close UXV2-BASE T03 fully:
+pointer-driven resize, DPI native acceptance and appearance/theme settings
+remain open. Details:
+[UXV2-DOCS III ledger](../../implementation/UXV2_DOCS_ARTIFACT_TABS_2026-11-18.md).
+Source-in-Draft only; Windows evidence NotRun.
+

@@ -3,12 +3,18 @@ using CircuitWeave.Studio.UIv2.Bindings;
 using CircuitWeave.Studio.UIv2.Commands;
 using CircuitWeave.Studio.UIv2.Comparison;
 using Windows.ApplicationModel.DataTransfer;
+using CircuitWeave.Studio.UIv2.Import;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Panels;
 using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.Source;
+using CircuitWeave.Studio.UIv2.State;
+using CircuitWeave.Studio.UIv2.Rtl;
+using CircuitWeave.Studio.UIv2.Traceability;
 using CircuitWeave.Studio.UIv2.Shell;
+using CircuitWeave.Studio.UIv2.Tooling;
+using CircuitWeave.Studio.ToolProviders.External;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
@@ -28,6 +34,9 @@ internal sealed class StudioRoot : Component
     private readonly ProjectLoadGate _loadGate = new();
     private readonly ProjectLoadGate _bindingChoiceGate = new();
     private readonly ProjectLoadGate _comparisonGate = new();
+    private readonly ProjectLoadGate _templateGate = new();
+    private readonly ProjectLoadGate _toolSettingsGate = new();
+    private readonly ProjectLoadGate _toolInspectionGate = new();
     private StudioWorkspaceSession? _acceptedSelectionSession;
     private long _acceptedSelectionRevision;
     private bool _suspendSelection;
@@ -36,16 +45,23 @@ internal sealed class StudioRoot : Component
     {
         (StudioWorkspaceSession? workspace, Action<StudioWorkspaceSession?>? setWorkspace) = UseState<StudioWorkspaceSession?>(null);
         (BindingMatrixSnapshot? bindings, Action<BindingMatrixSnapshot?>? setBindings) = UseState<BindingMatrixSnapshot?>(null);
+        (ToolProfileSnapshot tools, Action<ToolProfileSnapshot>? setTools) = UseState(ToolProfileSnapshot.NotLoaded);
+        (bool toolsLoading, Action<bool>? setToolsLoading) = UseState(false);
+        (bool toolInspecting, Action<bool>? setToolInspecting) = UseState(false);
         (BindingRowSelection? selectedBinding, Action<BindingRowSelection?>? setSelectedBinding) = UseState<BindingRowSelection?>(null);
         (DocumentWorkspace? docs, Action<DocumentWorkspace>? setDocs) = UseState(DocumentWorkspace.Initial);
         (string? selectedNode, Action<string?>? setSelectedNode) = UseState<string?>(null);
+        (ExactSourceTarget? definitionTarget, Action<ExactSourceTarget?>? setDefinitionTarget) =
+            UseState<ExactSourceTarget?>(null);
+        (TraceabilitySnapshot? traceBaseline, Action<TraceabilitySnapshot?>? pinTraceBaseline) =
+            UseState<TraceabilitySnapshot?>(null);
         (SourceWorkspaceSelection? selectedSource, Action<SourceWorkspaceSelection?>? setSelectedSource) = UseState<SourceWorkspaceSelection?>(null);
         (SourceComparisonPin? pinnedSource, Action<SourceComparisonPin?>? pinSource) = UseState<SourceComparisonPin?>(null);
         (SourceEditorUiState? sourceEditor, Action<SourceEditorUiState>? setSourceEditor) =
             UseState(SourceEditorUiState.Initial(null, 0));
-        (bool showExplorer, Action<bool>? setExplorer) = UseState(true);
-        (bool showInspector, Action<bool>? setInspector) = UseState(false);
-        (bool showOutput, Action<bool>? setOutput) = UseState(false);
+        (ImportTemplateUiState import, Action<ImportTemplateUiState>? setImport) =
+            UseState(ImportTemplateUiState.Initial);
+        (UiLayoutState layout, Action<UiLayoutState>? setLayout) = UseState(new UiLayoutState());
         (bool busy, Action<bool>? setBusy) = UseState(false);
         (bool bindingChoiceBusy, Action<bool>? setBindingChoiceBusy) = UseState(false);
         (bool stale, Action<bool>? setStale) = UseState(false);
@@ -93,11 +109,17 @@ internal sealed class StudioRoot : Component
         }
         void CloseDocument(WorkbenchView view)
         {
-            if (DocumentsCurrent()) setDocs(docs.Close(view));
+            if (!DocumentsCurrent()) return;
+            if (view == WorkbenchView.ImportTemplate)
+            {
+                _templateGate.Cancel();
+                setImport(ImportTemplateUiState.Initial);
+            }
+            setDocs(docs.Close(view));
         }
         void NextRecent(bool backwards)
         {
-            if (DocumentsCurrent()) setDocs(docs.CycleRecent(backwards));
+            if (DocumentsCurrent()) setDocs(docs.CycleDocumentRecent(workspace, backwards));
         }
         void ReturnRecent()
         {
@@ -105,12 +127,102 @@ internal sealed class StudioRoot : Component
         }
         void GoBack()
         {
-            if (DocumentsCurrent()) setDocs(docs.Back());
+            if (DocumentsCurrent()) setDocs((docs with { Artifacts = docs.Artifacts.Deactivate() }).Back());
         }
         void GoForward()
         {
-            if (DocumentsCurrent()) setDocs(docs.Forward());
+            if (DocumentsCurrent()) setDocs((docs with { Artifacts = docs.Artifacts.Deactivate() }).Forward());
         }
+        bool CanMutateArtifact(ArtifactDocumentIdentity? key = null) =>
+            DocumentsCurrent() && workspace is not null && !stale && !busy &&
+            !_suspendSelection && (key is null || key.IsAdmitted(workspace, docs.Revision));
+
+        void OpenArtifact(StudioArtifactInspection inspection)
+        {
+            if (!CanMutateArtifact()) return;
+            ArtifactDocumentIdentity? key = ArtifactDocumentIdentity.Capture(
+                workspace, docs.Revision, inspection);
+            if (key is not null)
+            {
+                setDocs(docs.OpenArtifact(workspace, key));
+                ClosePalette();
+            }
+            else setMessage("Blocked: artifact does not have one exact SHA/size admission.");
+        }
+
+        void ActivateArtifact(ArtifactDocumentIdentity key)
+        {
+            if (CanMutateArtifact(key)) setDocs(docs.ActivateArtifact(workspace, key));
+        }
+        void CloseArtifact(ArtifactDocumentIdentity key)
+        {
+            if (CanMutateArtifact(key)) setDocs(docs.CloseArtifact(key));
+        }
+        void TogglePinArtifact(ArtifactDocumentIdentity key)
+        {
+            if (CanMutateArtifact(key)) setDocs(docs.PinArtifact(key));
+        }
+        void MoveArtifact(ArtifactDocumentIdentity key, int index)
+        {
+            if (CanMutateArtifact(key)) setDocs(docs.MoveArtifact(key, index));
+        }
+        void ToggleSplit()
+        {
+            if (CanMutateArtifact()) setDocs(docs.ToggleArtifactSplit());
+        }
+        void ShowSecondary(ArtifactDocumentIdentity key)
+        {
+            if (CanMutateArtifact(key)) setDocs(docs.ShowSecondaryArtifact(key));
+        }
+        void SelectArtifactLine(ArtifactDocumentIdentity key, int line)
+        {
+            if (!CanMutateArtifact(key) || key.ViewKind != "SystemVerilog") return;
+            RtlArtifactDocument? rtl = RtlWorkspaceProjection.From(workspace, docs.Revision)
+                .SingleOrDefault(x => x.Identity.HasExactIdentity(
+                    key.ProjectId, key.Revision, key.ArtifactId, key.Sha256, "Code"));
+            int visible = rtl?.CanDisplay == true
+                ? RtlTextProjection.Create(rtl.Text).Page(0).Count : 0;
+            setDocs(docs.SelectArtifactLine(key, line, visible));
+        }
+
+        void SaveUiLayout()
+        {
+            if (!CanMutateArtifact()) return;
+            bool saved = UiLayoutStore.TrySave(UiLayoutStore.Capture(docs, layout));
+            setMessage(saved ? "UI-only layout saved; not project/evidence state." :
+                "UI layout unavailable: settings path could not be written safely.");
+        }
+        void RestoreUiLayout()
+        {
+            if (!CanMutateArtifact()) return;
+            UiLayoutProfile? profile = UiLayoutStore.Load();
+            DocumentWorkspace restored = UiLayoutStore.Restore(docs, workspace, profile);
+            setDocs(restored);
+            bool admitted = profile is not null && profile.ProjectId == docs.ProjectId &&
+                restored.Artifacts.Tabs.Count == profile.Artifacts.Count &&
+                (profile.ActiveId is null ||
+                 restored.ActiveArtifact?.ArtifactId == profile.ActiveId) &&
+                (profile.SecondaryId is null ||
+                 restored.Artifacts.Secondary?.ArtifactId == profile.SecondaryId);
+            setLayout(admitted ? profile!.Layout.Normalize() : new UiLayoutState());
+            setMessage(admitted
+                ? "UI-only layout restored after exact current-session revalidation."
+                : "Invalid/missing layout or artifact identity: safe defaults restored.");
+        }
+        void ResetUiLayout()
+        {
+            if (!DocumentsCurrent()) return;
+            setDocs(docs with { Artifacts = ArtifactTabState.Empty });
+            setLayout(new UiLayoutState());
+        }
+        void ReopenClosedArtifact()
+        {
+            if (!CanMutateArtifact()) return;
+            ArtifactDocumentIdentity? recent = docs.Artifacts.ClosedMru
+                .FirstOrDefault(x => x.IsAdmitted(workspace, docs.Revision));
+            if (recent is not null) setDocs(docs.OpenArtifact(workspace, recent));
+        }
+
         void SelectNode(string id)
         {
             // Reject graph callbacks from stale accepted sessions/revisions.
@@ -119,6 +231,27 @@ internal sealed class StudioRoot : Component
                 docs.Revision == _acceptedSelectionRevision &&
                 workspace is not null && workspace.Graph.Nodes.Count(n => n.Id == id) == 1)
                 setSelectedNode(id);
+        }
+
+        bool CanExactDefinition() =>
+            DocumentsCurrent() && !stale && !busy &&
+            docs.Active == WorkbenchView.Hwir && workspace is not null &&
+            ExactSourceTargets.Resolve(workspace, selectedNode, docs.Revision, stale) is not null;
+
+        void OpenExactDefinition()
+        {
+            if (!CanExactDefinition() || workspace is null)
+            {
+                setMessage("F12 Blocked: requires active HWIR, unique admitted source-map row, positive line, exact manifest/graph SHA and current revision.");
+                return;
+            }
+            ExactSourceTarget? target = ExactSourceTargets.Resolve(workspace, selectedNode,
+                docs.Revision, stale);
+            if (target is null) return;
+            setDefinitionTarget(target);
+            setDocs(docs.Open(WorkbenchView.Verification));
+            ClosePalette();
+            setMessage("Exact published source location in Traceability · structural only, NOT VERIFIED.");
         }
 
         void SelectBinding(BindingRowSelection selection)
@@ -130,7 +263,7 @@ internal sealed class StudioRoot : Component
                 workspace is not null && workspace.Project.ProjectId == selection.Document.ProjectId)
             {
                 setSelectedBinding(selection);
-                setInspector(true);
+                setLayout(layout with { InspectorVisible = true });
             }
         }
 
@@ -149,7 +282,23 @@ internal sealed class StudioRoot : Component
                 (workspace is null ||
                  !selection.IsCurrent(workspace, docs.Revision))) return;
             setSelectedSource(selection);
-            setInspector(true);
+            setLayout(layout with { InspectorVisible = true });
+        }
+
+        void ChangeBindingArtifacts()
+        {
+            // Picking a different accepted ID invalidates the previous pair and
+            // its Inspector immediately, even before the explicit re-read starts.
+            if (workspace is null || stale || _suspendSelection ||
+                !ReferenceEquals(workspace, _acceptedSelectionSession) ||
+                docs.Revision != _acceptedSelectionRevision) return;
+            _bindingChoiceGate.Cancel();
+            setBindingChoiceBusy(false);
+            setSelectedBinding(null);
+            setBindings(BindingMatrixSnapshot.Empty(workspace.Project.ProjectId,
+                BindingMatrixAvailability.Blocked,
+                "S02_PAIR_PENDING: selection changed; inspect the exact chosen pair."));
+            setMessage("S02 pair changed · previous matrix/Inspector invalidated · NotRun.");
         }
 
         void CancelBindingArtifacts()
@@ -213,6 +362,135 @@ internal sealed class StudioRoot : Component
             {
                 if (_bindingChoiceGate.IsCurrent(ticket.Epoch, ticket.Token))
                     setBindingChoiceBusy(false);
+            }
+        }
+
+
+        // The import wizard owns only local, explicit authoring state. It is
+        // independent of the accepted publication and has its own cancel gate.
+        void StartImportTemplate()
+        {
+            if (!DocumentsCurrent()) return;
+            _templateGate.Cancel();
+            setImport(ImportTemplateUiState.Initial);
+            Open(WorkbenchView.ImportTemplate);
+        }
+
+        void CancelImportTemplate()
+        {
+            _templateGate.Cancel();
+            setImport(ImportTemplateUiState.Initial);
+            CloseDocument(WorkbenchView.ImportTemplate);
+        }
+
+        void SaveImportTemplate(ImportTemplateUiState next)
+        {
+            if (DocumentsCurrent() && docs.Active == WorkbenchView.ImportTemplate &&
+                !import.Busy && next.Step != ImportTemplateStep.Result)
+                setImport(next);
+        }
+
+        Microsoft.UI.Xaml.Window ImportOwner() =>
+            ReactorApp.PrimaryWindow?.NativeWindow ??
+            throw new InvalidOperationException("Import picker requires the active UIv2 owner window.");
+
+        async Task BrowseTemplateSourceAsync()
+        {
+            if (docs.Active != WorkbenchView.ImportTemplate || import.Busy) return;
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _templateGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setImport(import with { Busy = true, Notice = "Choosing local C# source…" });
+            try
+            {
+                string? selected = await ImportTemplatePicker.PickSourceAsync(ImportOwner());
+                if (!_templateGate.IsCurrent(ticket.Epoch, ticket.Token)) return;
+                if (selected is null)
+                {
+                    setImport(ImportTemplateUiState.Initial with { Notice = "Source picker canceled; no writes." });
+                    return;
+                }
+                ImportTemplateScan scanned = await ImportTemplateWorkflow.AnalyzeAsync(
+                    selected, ticket.Token);
+                if (!_templateGate.IsCurrent(ticket.Epoch, ticket.Token)) return;
+                setImport(new ImportTemplateUiState(ImportTemplateStep.Types, Scan: scanned,
+                    Notice: "Local syntax scan only; review all manual semantics."));
+            }
+            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                if (_templateGate.IsCurrent(ticket.Epoch, ticket.Token))
+                    setImport(ImportTemplateUiState.Initial with {
+                        Notice = "Source scan Blocked: " + ex.GetType().Name + " · " + ex.Message });
+            }
+        }
+
+        async Task BrowseTemplateDestinationAsync()
+        {
+            if (docs.Active != WorkbenchView.ImportTemplate || import.Busy ||
+                !import.ManuallyReady || import.Scan is null ||
+                import.Step is not (ImportTemplateStep.Preview or ImportTemplateStep.Destination))
+                return;
+            ImportTemplateScan scan = import.Scan;
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _templateGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setImport(import with { Busy = true, Notice = "Choosing new-file-only folder…" });
+            try
+            {
+                string? directory = await ImportTemplatePicker.PickDestinationAsync(ImportOwner());
+                if (!_templateGate.IsCurrent(ticket.Epoch, ticket.Token)) return;
+                if (directory is null)
+                {
+                    setImport(import with { Busy = false, Notice = "Destination picker canceled; no writes." });
+                    return;
+                }
+                ImportTemplatePlan plan = ImportTemplateWorkflow.Plan(scan,
+                    directory, workspace?.ProjectPath);
+                if (!_templateGate.IsCurrent(ticket.Epoch, ticket.Token)) return;
+                setImport(import with { Busy = false, Step = ImportTemplateStep.Destination,
+                    Plan = plan, Notice = "Output path reserved for preview ONLY; no file created." });
+            }
+            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                if (_templateGate.IsCurrent(ticket.Epoch, ticket.Token))
+                    setImport(import with { Busy = false, Plan = null, Step = ImportTemplateStep.Preview,
+                        Notice = "Destination Blocked: " + ex.GetType().Name + " · " + ex.Message });
+            }
+        }
+
+        async Task CreateTemplateAsync()
+        {
+            if (docs.Active != WorkbenchView.ImportTemplate ||
+                import.Busy || import.Step != ImportTemplateStep.Destination ||
+                !import.ManuallyReady || import.Scan is null || import.Plan is null)
+                return;
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _templateGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            var expectedSession = workspace;
+            long expectedRevision = docs.Revision;
+            ImportTemplateScan scan = import.Scan;
+            ImportTemplatePlan plan = import.Plan;
+            setImport(import with { Busy = true, Notice = "Rechecking SHA and creating new file…" });
+            try
+            {
+                ImportTemplateWriteResult result = await ImportTemplateWorkflow.CreateAsync(
+                    scan, plan, expectedSession?.ProjectPath, ticket.Token);
+                if (!_templateGate.IsCurrent(ticket.Epoch, ticket.Token) ||
+                    !ReferenceEquals(expectedSession, _acceptedSelectionSession) ||
+                    docs.Revision != expectedRevision) return;
+                setImport(import with { Busy = false, Step = ImportTemplateStep.Result,
+                    Result = result, Notice = "Accepted hardware publication is unchanged." });
+            }
+            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                if (_templateGate.IsCurrent(ticket.Epoch, ticket.Token))
+                    setImport(import with { Busy = false, Step = ImportTemplateStep.Result,
+                        Result = new ImportTemplateWriteResult("Blocked",
+                            ex.GetType().Name + ": " + ex.Message) });
             }
         }
 
@@ -336,6 +614,8 @@ internal sealed class StudioRoot : Component
 
         async Task OpenAsync(string candidate)
         {
+            _templateGate.Cancel();
+            setImport(ImportTemplateUiState.Initial);
             _bindingChoiceGate.Cancel();
             setBindingChoiceBusy(false);
             (int epoch, CancellationToken token) ticket;
@@ -375,6 +655,7 @@ internal sealed class StudioRoot : Component
                 setDocs(nextDocuments);
                 ClosePalette();
                 setSelectedNode(null);
+                setDefinitionTarget(null);
                 setSelectedSource(null);
                 setSelectedBinding(null);
                 setStale(false);
@@ -397,6 +678,110 @@ internal sealed class StudioRoot : Component
             {
                 if (_loadGate.IsCurrent(ticket.epoch, ticket.token)) setBusy(false);
             }
+        }
+
+
+        // Tool setup is machine-local and independent of an accepted hardware publication.
+        // Reads are cancellable and cannot publish a superseded profile or inspected pin.
+        async Task LoadToolsAsync(string? selectedProfile)
+        {
+            _toolInspectionGate.Cancel();
+            setToolInspecting(false);
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _toolSettingsGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setToolsLoading(true);
+            setTools(PassiveToolProfile.MarkStale(tools));
+            try
+            {
+                ExternalToolStartupSettings settings =
+                    await ExternalToolStartupSettingsLoader.LoadForInspectionAsync(
+                        AppContext.BaseDirectory, selectedProfile, ticket.Token);
+                if (!_toolSettingsGate.IsCurrent(ticket.Epoch, ticket.Token)) return;
+                // File.Exists conflates ACL/path failures with a missing file. An
+                // inaccessible or malformed profile must be Blocked, not NotFound.
+                bool existsOrRefused = true;
+                try { _ = File.GetAttributes(settings.ProfilePath); }
+                catch (FileNotFoundException) { existsOrRefused = false; }
+                catch (DirectoryNotFoundException) { existsOrRefused = false; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                    System.Security.SecurityException or ArgumentException or NotSupportedException) { }
+                setTools(PassiveToolProfile.FromSettings(settings, existsOrRefused));
+            }
+            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                System.Security.SecurityException or ArgumentException or InvalidDataException or
+                NotSupportedException or System.Text.Json.JsonException)
+            {
+                if (_toolSettingsGate.IsCurrent(ticket.Epoch, ticket.Token))
+                    setTools(new ToolProfileSnapshot(null, ToolReadiness.Blocked,
+                        "TOOL_SETTINGS_REFUSED_" + ex.GetType().Name, [],
+                        "Read-only local setup failed; no tool was launched."));
+            }
+            finally
+            {
+                if (_toolSettingsGate.IsCurrent(ticket.Epoch, ticket.Token)) setToolsLoading(false);
+            }
+        }
+
+        async Task InspectToolAsync(string id)
+        {
+            if (toolsLoading || toolInspecting ||
+                tools.Readiness != ToolReadiness.Configured) return;
+            ToolProfileSnapshot expected = tools;
+            ToolProfileRow? pin = expected.Pins.SingleOrDefault(row =>
+                string.Equals(row.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (pin is null) return;
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _toolInspectionGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setToolInspecting(true);
+            try
+            {
+                // This checks pinned executable bytes/PE only; no version probe or host session.
+                var binary = await DeclaredExecutableInspector.InspectPinnedAsync(
+                    pin.ExecutablePath, pin.ExecutableSha256, ticket.Token);
+                if (_toolInspectionGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                    ReferenceEquals(tools, expected) && !toolsLoading)
+                    setTools(PassiveToolProfile.RecordInspection(expected, id, binary));
+            }
+            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                System.Security.SecurityException or ArgumentException or InvalidDataException or
+                NotSupportedException or System.Security.Cryptography.CryptographicException)
+            {
+                if (_toolInspectionGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                    ReferenceEquals(tools, expected))
+                    setTools(PassiveToolProfile.RefuseInspection(expected, id,
+                        ex is InvalidDataException ? "TOOL_SHA_MISMATCH_OR_INVALID" :
+                        "TOOL_EXECUTABLE_UNAVAILABLE_OR_REFUSED"));
+            }
+            finally
+            {
+                if (_toolInspectionGate.IsCurrent(ticket.Epoch, ticket.Token)) setToolInspecting(false);
+            }
+        }
+
+        async Task BrowseToolsAsync()
+        {
+            try
+            {
+                string? chosen = await ProjectPicker.PickToolProfileAsync();
+                if (chosen is not null) await LoadToolsAsync(chosen);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidDataException or
+                UnauthorizedAccessException or InvalidOperationException or
+                System.Runtime.InteropServices.COMException)
+            {
+                setMessage("Local tool profile chooser refused: " + ex.GetType().Name);
+            }
+        }
+
+        void CancelToolInspection()
+        {
+            _toolInspectionGate.Cancel();
+            setToolInspecting(false);
+            // Approval remains NotRun. No host action or process was started.
         }
 
         async Task BrowseAsync()
@@ -428,7 +813,11 @@ internal sealed class StudioRoot : Component
             if (path is not null && !busy) _ = OpenAsync(path);
         }
 
-        void CloseActive() => CloseDocument(docs.Active);
+        void CloseActive()
+        {
+            if (docs.ActiveArtifact is { } key) CloseArtifact(key);
+            else CloseDocument(docs.Active);
+        }
 
         void ExecuteUiCommand(StudioCommandId cmd)
         {
@@ -439,9 +828,9 @@ internal sealed class StudioRoot : Component
                 case StudioCommandId.RefreshPublication: Refresh(); break;
                 case StudioCommandId.CancelLoad: Cancel(); break;
                 case StudioCommandId.OpenOverview: Open(WorkbenchView.Overview); break;
-                case StudioCommandId.ToggleExplorer: setExplorer(!showExplorer); break;
-                case StudioCommandId.ToggleInspector: setInspector(!showInspector); break;
-                case StudioCommandId.ToggleOutput: setOutput(!showOutput); break;
+                case StudioCommandId.ToggleExplorer: setLayout(layout with { ExplorerVisible = !layout.ExplorerVisible }); break;
+                case StudioCommandId.ToggleInspector: setLayout(layout with { InspectorVisible = !layout.InspectorVisible }); break;
+                case StudioCommandId.ToggleOutput: setLayout(layout with { OutputVisible = !layout.OutputVisible }); break;
                 case StudioCommandId.CloseDocument: CloseActive(); break;
                 case StudioCommandId.OpenToolCenter: Open(WorkbenchView.Tools); break;
                 case StudioCommandId.InspectDiagnostics: Open(WorkbenchView.Diagnostics); break;
@@ -462,17 +851,22 @@ internal sealed class StudioRoot : Component
                 case WorkspaceShortcut.DismissPalette: ClosePalette(); break;
                 case WorkspaceShortcut.Back: GoBack(); break;
                 case WorkspaceShortcut.Forward: GoForward(); break;
+                case WorkspaceShortcut.ExactDefinition: OpenExactDefinition(); break;
             }
         }
 
         UseEffect(() =>
         {
+            _ = LoadToolsAsync(StartupOptions.InitialToolProfile);
             if (StartupOptions.InitialProject is { } initial)
                 _ = OpenAsync(initial);
             return () =>
             {
                 _bindingChoiceGate.Dispose();
                 _comparisonGate.Dispose();
+                _templateGate.Dispose();
+                _toolInspectionGate.Dispose();
+                _toolSettingsGate.Dispose();
                 _loadGate.Dispose();
             };
         }, "startup-only");
@@ -487,7 +881,7 @@ internal sealed class StudioRoot : Component
             () => { if (compareInventory is not null) setPreviewComparison(true); },
             CopyComparisonPreview);
 
-        Element active = WorkspaceRouter.Render(docs.Active, workspace, Open, () => _ = BrowseAsync(),
+        Element stage = WorkspaceRouter.Render(docs.Active, workspace, Open, () => _ = BrowseAsync(),
             selectedNode, SelectNode, stale, docs.Revision, ShowSourceDetails,
             bindings, selectedBinding, SelectBinding, pinnedSource, pinSource,
             sourceEditor, SaveSourceEditor,
@@ -495,30 +889,51 @@ internal sealed class StudioRoot : Component
             {
                 if (workspace is not null)
                     _ = SelectBindingArtifactsAsync(workspace, docs.Revision, manifestId, lockId);
-            }, bindingChoiceBusy, CancelBindingArtifacts, compareProps);
+            }, bindingChoiceBusy, CancelBindingArtifacts, ChangeBindingArtifacts,
+            StartImportTemplate, import, () => _ = BrowseTemplateSourceAsync(),
+            () => _ = BrowseTemplateDestinationAsync(),
+            () => _ = CreateTemplateAsync(), CancelImportTemplate, SaveImportTemplate,
+            tools, toolsLoading, toolInspecting, () => _ = BrowseToolsAsync(),
+            () => _ = LoadToolsAsync(tools.Settings?.ProfilePath),
+            id => _ = InspectToolAsync(id), CancelToolInspection,
+            definitionTarget, traceBaseline, pinTraceBaseline, OpenArtifact, compareProps);
+        Element active = docs.ActiveArtifact is { } activeKey
+            ? WorkspaceRouter.RenderArtifact(activeKey, workspace, stale, docs.Revision,
+                docs.Artifacts.LineFor(activeKey), line => SelectArtifactLine(activeKey, line))
+            : stage;
+        Element? secondary = docs.Artifacts.Secondary is { } second
+            ? WorkspaceRouter.RenderArtifact(second, workspace, stale, docs.Revision,
+                docs.Artifacts.LineFor(second), line => SelectArtifactLine(second, line))
+            : null;
 
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
-            () => _ = BrowseAsync(), Refresh, Cancel, Open,
-            () => setExplorer(!showExplorer), () => setInspector(!showInspector),
-            () => setOutput(!showOutput), CloseActive, workspace is not null, busy,
+            () => _ = BrowseAsync(), StartImportTemplate, Refresh, Cancel, Open,
+            () => setLayout(layout with { ExplorerVisible = !layout.ExplorerVisible }),
+            () => setLayout(layout with { InspectorVisible = !layout.InspectorVisible }),
+            () => setLayout(layout with { OutputVisible = !layout.OutputVisible }), CloseActive, workspace is not null, busy,
             () => ShowPalette(ShellPaletteMode.QuickOpen),
             () => ShowPalette(ShellPaletteMode.Commands),
             () => NextRecent(false), () => NextRecent(true),
-            ReturnRecent, GoBack, GoForward));
+            ReturnRecent, GoBack, GoForward,
+            OpenExactDefinition, CanExactDefinition(),
+            SaveUiLayout, RestoreUiLayout, ResetUiLayout, ToggleSplit, ReopenClosedArtifact));
 
         Element toolbar = Component<MainToolbar, MainToolbarProps>(new(
             () => _ = BrowseAsync(), Refresh, Open, workspace is not null,
             busy, workspace?.Project.Title ?? "CircuitWeave Studio UIv2"));
 
         Element documents = Component<DocumentTabHost, DocumentTabProps>(new(
-            docs, active, ActivateDocument, CloseDocument))
+            docs, active, secondary, ActivateDocument, CloseDocument,
+            ActivateArtifact, CloseArtifact, TogglePinArtifact, MoveArtifact,
+            ToggleSplit, ShowSecondary))
             .WithKey("uiv2-docs:" + (docs.ProjectId ?? "no-project") + ":" + docs.Revision);
 
         Element explorer = Component<ProjectExplorerPanel, ProjectExplorerProps>(new(
             workspace, Open, SelectNode, selectedNode));
         Element inspector = Component<ObjectInspectorPanel, ObjectInspectorProps>(new(
-            workspace, selectedNode, selectedSource, docs.Revision, docs.Active,
-            bindings, selectedBinding, stale));
+            workspace, docs.ActiveArtifact is null ? selectedNode : null,
+            docs.ActiveArtifact is null ? selectedSource : null, docs.Revision, docs.Active,
+            bindings, docs.ActiveArtifact is null ? selectedBinding : null, stale));
         Element paletteContent = palette == ShellPaletteMode.Closed
             ? Empty()
             : Component<ShellPalettePanel, ShellPaletteProps>(new(
@@ -534,7 +949,7 @@ internal sealed class StudioRoot : Component
 
         return Component<WorkspaceLayout, WorkspaceLayoutProps>(new(
             menu, toolbar, explorer, documents, inspector, output, status,
-            showExplorer, showInspector, showOutput,
+            layout.Normalize(),
             paletteContent, palette != ShellPaletteMode.Closed, OnShortcut));
     }
 }

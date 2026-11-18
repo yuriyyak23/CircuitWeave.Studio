@@ -53,14 +53,16 @@ public sealed record BindingMatrixSnapshot(
 
 /// <summary>UI-only selection; a fresh revision or digest mismatch clears inspector ownership.</summary>
 public sealed record BindingRowSelection(ArtifactDocumentIdentity Document, string BindingId,
-    string ViewKind = "bindings-contract")
+    string ViewKind = "bindings-contract", string? LockArtifactId = null, string? LockSha256 = null)
 {
     public BindingMatrixRow? Resolve(BindingMatrixSnapshot? snapshot, long revision)
     {
         if (snapshot is null || snapshot.Availability != BindingMatrixAvailability.Inspected ||
             ViewKind != "bindings-contract" ||
             !Document.IsCurrent(snapshot.ProjectId, revision,
-                snapshot.ManifestArtifactId, snapshot.ManifestSha256))
+                snapshot.ManifestArtifactId, snapshot.ManifestSha256) ||
+            !string.Equals(LockArtifactId, snapshot.LockArtifactId, StringComparison.Ordinal) ||
+            !string.Equals(LockSha256, snapshot.LockSha256, StringComparison.OrdinalIgnoreCase))
             return null;
         return snapshot.Rows.SingleOrDefault(row =>
             string.Equals(row.BindingId, BindingId, StringComparison.Ordinal) &&
@@ -94,7 +96,9 @@ public static class BindingMatrixProjection
             !session.Artifacts.Contains(manifest) ||
             !session.Project.Artifacts.Contains(manifest.Artifact) ||
             !IsSha256(manifest.ActualSha256) || manifest.ActualSize <= 0 ||
-            (manifest.Artifact.Sha256 is not null && !report.ManifestArtifactHashChecked) ||
+            !manifest.HasDeclaredDigest || !report.ManifestArtifactHashChecked ||
+            manifest.Artifact.ByteLength != manifest.ActualSize ||
+            !string.Equals(manifest.Artifact.Sha256, manifest.ActualSha256, StringComparison.Ordinal) ||
             !string.Equals(report.ManifestContentSha256, manifest.ActualSha256,
                 StringComparison.OrdinalIgnoreCase))
             return Refuse(BindingMatrixAvailability.Stale,
@@ -105,11 +109,25 @@ public static class BindingMatrixProjection
              !session.Artifacts.Contains(lockArtifact) ||
              !session.Project.Artifacts.Contains(lockArtifact.Artifact) ||
              !IsSha256(lockArtifact.ActualSha256) || lockArtifact.ActualSize <= 0 ||
-             (lockArtifact.Artifact.Sha256 is not null && !report.LockArtifactHashChecked) ||
+             !lockArtifact.HasDeclaredDigest || !report.LockArtifactHashChecked ||
+             lockArtifact.Artifact.ByteLength != lockArtifact.ActualSize ||
+             !string.Equals(lockArtifact.Artifact.Sha256, lockArtifact.ActualSha256, StringComparison.Ordinal) ||
              !string.Equals(report.LockContentSha256, lockArtifact.ActualSha256,
                  StringComparison.OrdinalIgnoreCase)))
             return Refuse(BindingMatrixAvailability.Stale,
                 "S02_LOCK_STALE: lock read does not match the accepted artifact identity.");
+
+        // Byte identity is necessary but not sufficient: a digest-pinned lock from
+        // another authored manifest must not be presented as an inspected pair.
+        // The existing typed reader owns canonical digest semantics.
+        if (lockArtifact is not null &&
+            (report.LockDocument is null || string.IsNullOrWhiteSpace(report.ManifestDigest) ||
+             !string.Equals(report.LockDocument.ManifestDigest, report.ManifestDigest,
+                 StringComparison.Ordinal) ||
+             !string.Equals(report.LockDocument.ToolchainDigest, report.ToolchainDigest,
+                 StringComparison.Ordinal)))
+            return Refuse(BindingMatrixAvailability.Blocked,
+                "S02_PAIR_SCOPE: admitted lock belongs to another manifest/toolchain scope; no inferred compatibility.");
 
         if (report.Availability == BindingsInspectionAvailability.Empty)
             return Refuse(BindingMatrixAvailability.Unsupported,

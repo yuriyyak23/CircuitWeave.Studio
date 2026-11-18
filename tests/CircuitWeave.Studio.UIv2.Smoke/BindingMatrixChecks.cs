@@ -36,7 +36,10 @@ internal static class BindingMatrixChecks
         var report = new BindingsInspection(BindingsInspectionAvailability.Available,
             [entry], d, d, d, d, [], true, true)
         {
-            ManifestContentSha256 = a, LockContentSha256 = b
+            ManifestContentSha256 = a, LockContentSha256 = b,
+            LockDocument = new BindingsLockDocument(d, d, d, d,
+                new Dictionary<string, BindingLockDetails>(StringComparer.Ordinal)
+                { ["bind-1"] = lockDetails })
         };
         BindingMatrixSnapshot Load(BindingsInspection inspection) =>
             BindingMatrixProjection.FromInspection(session, manifest, lockFile, inspection);
@@ -56,15 +59,21 @@ internal static class BindingMatrixChecks
         check(BindingMatrixProjection.Filter(matrix.Rows, "unknown", "All", "Provider", 0).Count == 0,
             "S02 negative search");
         var selection = new BindingRowSelection(
-            new ArtifactDocumentIdentity("test-only", 3, "binding-file", a), "bind-1");
+            new ArtifactDocumentIdentity("test-only", 3, "binding-file", a), "bind-1",
+            LockArtifactId: "binding-lock", LockSha256: b);
         check(selection.Resolve(matrix, 3) is not null, "S02 exact selection");
         check(selection.Resolve(matrix, 4) is null, "S02 old revision refused");
+        check(selection.Resolve(matrix with { LockSha256 = a }, 3) is null,
+            "S02 changing accepted lock SHA clears exact Inspector selection");
         check((selection with { Document = selection.Document with { Sha256 = b } })
             .Resolve(matrix, 3) is null, "S02 wrong manifest hash refused");
         check(Load(report with { ManifestContentSha256 = b }).Availability ==
             BindingMatrixAvailability.Stale, "S02 manifest re-read drift blocked");
         check(Load(report with { LockContentSha256 = a }).Availability ==
             BindingMatrixAvailability.Stale, "S02 lock re-read drift blocked");
+        check(Load(report with { LockDocument = report.LockDocument! with { ManifestDigest = b } })
+            .Availability == BindingMatrixAvailability.Blocked,
+            "S02 wrong digest-pinned manifest/lock pair is Blocked, not compatible");
         check(Load(report with { Bindings = [entry, entry] }).Availability ==
             BindingMatrixAvailability.Blocked, "S02 duplicated ID blocked");
         check(Load(report with { Bindings = [entry with { LockMatch = BindingLockMatch.Stale }] })

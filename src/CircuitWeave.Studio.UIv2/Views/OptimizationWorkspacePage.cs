@@ -350,7 +350,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                 TextBlock("Optimization · MLIR").Bold().FontSize(19),
                 TextBlock("Inspected artifacts · execution NotRun · evidence Unqualified")
                     .FontSize(12).Opacity(0.8),
-                TextBlock("Pass history unavailable").FontSize(12))
+                TextBlock("Pass timeline: NotAvailable · no admitted ordered input/output digests and receipts").FontSize(12))
                 .Padding(6).Grid(row: 0, column: 0),
             Grid(
                 columns: [GridSize.Px(194), GridSize.Star(), GridSize.Px(240)],
