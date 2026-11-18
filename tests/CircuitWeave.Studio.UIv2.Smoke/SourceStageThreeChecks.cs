@@ -85,6 +85,27 @@ internal static class SourceStageThreeChecks
         Check(facts.Availability == SourceFactsAvailability.Available &&
             facts.CanCopy && facts.Dependencies.Count == 1,
             "exact accepted inventory yields one source-only dependency");
+        var manyDependencies = session with
+        {
+            SourceDependencies = new Dictionary<string, IReadOnlyList<StudioObservedDependency>>
+            {
+                [asm + "|" + type + "|" + overloadA] = Enumerable.Range(1, 40)
+                    .Select(i => new StudioObservedDependency("reads", "Fixture.Foo", asm, file, i, 12))
+                    .ToArray(),
+                [asm + "|" + type + "|" + overloadB] = []
+            }
+        };
+        var boundedFacts = SourceSymbolFacts.Capture(manyDependencies, 7, entry, false);
+        Check(boundedFacts.DependenciesPartial && boundedFacts.DependencyPageCount == 4 &&
+            boundedFacts.DependencyPage(0).Select(d => d.Line).SequenceEqual(Enumerable.Range(1, 8)) &&
+            boundedFacts.DependencyPage(3).Select(d => d.Line).SequenceEqual(Enumerable.Range(25, 8)) &&
+            boundedFacts.DependencyPage(4).Count == 0,
+            "source dependencies paginate the bounded producer observations without inventing extra rows");
+        var emptyFacts = SourceSymbolFacts.Capture(manyDependencies, 7, otherOverload, false);
+        var missingFacts = SourceSymbolFacts.Capture(session, 7, otherOverload, false);
+        Check(emptyFacts.DependenciesPublished && emptyFacts.DependencyPageCount == 0 &&
+            !missingFacts.DependenciesPublished && missingFacts.DependencyPageCount == 0,
+            "published empty and absent dependency observations remain distinct");
         Check(facts.Properties.Any(p => p.Label == "Observed blocked reason" &&
             p.Value.StartsWith("Unsupported candidate syntax", StringComparison.Ordinal)),
             "producer blocking reason displayed without rewriting verdict");

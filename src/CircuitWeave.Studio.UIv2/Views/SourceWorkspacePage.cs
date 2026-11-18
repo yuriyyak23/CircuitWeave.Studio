@@ -57,6 +57,8 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         void setNotice(string value) => Save(editor with { Notice = value });
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         ElementRef<TextBox> outlineRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
+        var (dependencyPageState, setDependencyPage) =
+            UseState<(SourceSymbolFacts? Facts, int Page)>((null, 0));
 
         SourceWorkspaceIndex index = UseMemo(() =>
             SourceWorkspaceIndex.ForAcceptedSession(Props.Session),
@@ -126,6 +128,8 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         SourceSymbolFacts facts = UseMemo(() => SourceSymbolFacts.Capture(
             Props.Session, Props.Revision, selected, Props.Stale),
             new object[] { Props.Session!, Props.Revision, selected?.Key ?? "", Props.Stale });
+        int dependencyPage = ReferenceEquals(facts, dependencyPageState.Facts)
+            ? dependencyPageState.Page : 0;
         SourceComparisonPin? currentPin = SourceComparisonPin.Capture(identity, document);
         SourceComparisonResult? difference = UseMemo(() => compareOpen
             ? SourceComparisonResult.Compare(Props.Pinned, currentPin) : null,
@@ -584,12 +588,21 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 TextBlock(fact.Label + ": " +
                     UiSafetyPolicy.Preview(fact.Value, 175))
                     .FontSize(11).IsTextSelectionEnabled().WithKey("fact:" + i)),
-            ForEach(facts.Dependencies.Take(8).ToArray(), (dependency, i) =>
+            facts.DependencyPageCount > 1 ? HStack(8,
+                Button("Previous", () => setDependencyPage((facts, dependencyPage - 1)))
+                    .IsEnabled(dependencyPage > 0)
+                    .AutomationName("Previous published source dependency page"),
+                TextBlock($"Dependencies {dependencyPage + 1}/{facts.DependencyPageCount}")
+                    .FontSize(11),
+                Button("Next", () => setDependencyPage((facts, dependencyPage + 1)))
+                    .IsEnabled(dependencyPage + 1 < facts.DependencyPageCount)
+                    .AutomationName("Next published source dependency page")) : Empty(),
+            ForEach(facts.DependencyPage(dependencyPage), (dependency, i) =>
                 TextBlock("Observed edge " + dependency.Kind + " → " +
                     UiSafetyPolicy.Preview(dependency.Assembly + "/" + dependency.Target, 130) +
                     " @ " + UiSafetyPolicy.Preview(dependency.File, 65) +
                     ":" + dependency.Line).FontSize(11)
-                    .WithKey("dep:" + i))
+                    .WithKey("dep:" + dependencyPage + ":" + i))
         ).Padding(8))).Background(Theme.CardBackground)
             .AutomationName("Bounded source-only compiler facts; not verification");
         Element editorArea = editor.FactsVisible

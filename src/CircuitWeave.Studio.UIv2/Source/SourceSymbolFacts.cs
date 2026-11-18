@@ -21,6 +21,18 @@ public sealed record SourceSymbolFacts(
     bool DependenciesPartial)
 {
     public const int MaxDependencies = 32;
+    public const int DependenciesPerPage = 8;
+
+    public bool DependenciesPublished { get; init; }
+
+    public int DependencyPageCount =>
+        (Dependencies.Count + DependenciesPerPage - 1) / DependenciesPerPage;
+
+    public IReadOnlyList<StudioObservedDependency> DependencyPage(int page) =>
+        page < 0 || page >= DependencyPageCount
+            ? []
+            : Dependencies.Skip(page * DependenciesPerPage)
+                .Take(DependenciesPerPage).ToArray();
 
     public bool CanCopy => Availability == SourceFactsAvailability.Available;
 
@@ -121,6 +133,7 @@ public sealed record SourceSymbolFacts(
 
         IReadOnlyList<StudioObservedDependency> dependencies = [];
         bool partial = false;
+        bool published = false;
         if (member is not null && session.SourceDependencies is not null)
         {
             string Key(string a, string t, string m) => a + "|" + t + "|" + m;
@@ -133,14 +146,19 @@ public sealed record SourceSymbolFacts(
                     "Published source-only dependency key is ambiguous; delimiter collision/duplicate overload.");
             if (session.SourceDependencies.TryGetValue(key, out var observed))
             {
+                published = true;
                 dependencies = Array.AsReadOnly(observed.Take(MaxDependencies).ToArray());
                 partial = observed.Count > MaxDependencies;
             }
         }
-        result.Add(new("Observed dependency rows", dependencies.Count.ToString() +
-            (partial ? "+ / bounded first 32" : " / source-only")));
+        result.Add(new("Observed dependency rows", published
+            ? dependencies.Count.ToString() + (partial ? "+ / bounded first 32" : " / source-only")
+            : "Not published for selection"));
         return new(SourceFactsAvailability.Available, "Source-only producer observations · Roslyn admission Unknown / no HWIR cross-probe",
-            entry.Key, result.AsReadOnly(), dependencies, partial);
+            entry.Key, result.AsReadOnly(), dependencies, partial)
+        {
+            DependenciesPublished = published
+        };
     }
 
     /// <summary>Copy factual producer observations, not decoded source or verified hardware.</summary>
