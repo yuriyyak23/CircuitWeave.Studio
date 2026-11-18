@@ -2,6 +2,7 @@ using CircuitWeave.Studio.UIv2.Integrations;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Tooling;
+using CircuitWeave.Studio.UIv2.Settings;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
@@ -53,9 +54,15 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                 Button("Refresh passive inventory", Props.Refresh)
                     .IsEnabled(!Props.Loading && !Props.Inspecting)
                     .AutomationName("Refresh local tool setup without starting processes"),
+                Button("Settings & Setup", Props.OpenSetup)
+                    .AutomationName("Open setup wizard and recent publications"),
                 Button("Cancel inspection", Props.CancelInspection)
                     .IsEnabled(Props.Inspecting)
                     .AutomationName("Cancel executable SHA inspection; no approval is granted")),
+            TextBlock("Setup hints: " + Props.Setup.Status + " · Downloaded " +
+                Props.Setup.Downloaded + " · Declared " + Props.Setup.Declared +
+                " · Configured " + Props.Setup.Configured +
+                " · Inspected " + Props.Setup.ProfileInspected + " · Approved NO").FontSize(12),
             TextBlock("Profile: " + snapshot.Readiness + " · " + snapshot.ReasonCode +
                 " · approval " + snapshot.Approval +
                 (Props.Loading ? " · reading…" : Props.Inspecting ? " · checking SHA…" : ""))
