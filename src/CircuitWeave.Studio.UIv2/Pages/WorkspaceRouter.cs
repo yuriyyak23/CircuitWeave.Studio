@@ -8,6 +8,7 @@ using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.UIv2.Traceability;
 using CircuitWeave.Studio.UIv2.Views;
 using CircuitWeave.Studio.UIv2.Tooling;
+using CircuitWeave.Studio.UIv2.Settings;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 
@@ -33,10 +34,13 @@ internal static class WorkspaceRouter
         Action browseToolProfile, Action refreshTools, Action<string> inspectTool,
         Action cancelToolInspection, ExactSourceTarget? definitionTarget,
         TraceabilitySnapshot? traceBaseline, Action<TraceabilitySnapshot?> pinTraceBaseline,
-        Action<StudioArtifactInspection> openArtifact, ComparisonPageProps compareProps) => view switch
+        Action<StudioArtifactInspection> openArtifact, ComparisonPageProps compareProps,
+        SettingsSetupProps settings, PassiveSetupInspection setup,
+        Action inspectSetup, Action openSetup) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
-            ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision, openImportTemplate, openArtifact)),
+            ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision,
+                openImportTemplate, openArtifact, openSetup)),
         WorkbenchView.ImportTemplate => Microsoft.UI.Reactor.Factories.Component<
             ImportTemplatePage, ImportTemplatePageProps>(new(importTemplateState,
                 browseImportSource, browseImportDestination, createImportTemplate,
@@ -71,7 +75,9 @@ internal static class WorkspaceRouter
         WorkbenchView.Tools => Microsoft.UI.Reactor.Factories.Component<
             ToolCenterWorkspacePage, ToolCenterPageProps>(new(toolProfile, toolsLoading,
                 toolInspecting, browseToolProfile, refreshTools,
-                inspectTool, cancelToolInspection)),
+                inspectTool, cancelToolInspection, setup, inspectSetup, openSetup)),
+        WorkbenchView.Settings => Microsoft.UI.Reactor.Factories.Component<
+            SettingsSetupPage, SettingsSetupProps>(settings),
         WorkbenchView.Comparison => Microsoft.UI.Reactor.Factories.Component<
             ComparisonWorkspacePage, ComparisonPageProps>(compareProps),
         WorkbenchView.Diagnostics => Microsoft.UI.Reactor.Factories.Component<
