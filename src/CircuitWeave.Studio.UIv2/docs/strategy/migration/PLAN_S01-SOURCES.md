@@ -86,3 +86,14 @@ producer-qualified per-member admission, реальные source-map spans, UIA 
 полную проверку публикации на Windows. Вся импортная функциональность
 учитывается в `PLAN_UXV2-IMPORT.md`; отсутствие локальной сборки не является
 PASS и не означает завершения S01.
+
+## SOURCES-01 · Partial type declaration navigation
+
+T02 now shows the individually published declaration coordinates of a partial
+type in the existing virtualized Sources outline. Selecting a declaration
+uses the existing captured-file tab and requires its exact declared path,
+coordinate and raw SHA in the admitted revision. Duplicate coordinates appear
+once with an Ambiguous status and cannot open a file. Inventory-only declarations
+remain inspectable as metadata. Native keyboard/focus and Windows build/smoke
+remain NotRun until execution is observed. Nested type relationships and typed
+reachability remain separate work. No per-member Roslyn admission is inferred.

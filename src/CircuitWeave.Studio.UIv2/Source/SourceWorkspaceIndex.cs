@@ -5,7 +5,7 @@ using System.Runtime.CompilerServices;
 namespace CircuitWeave.Studio.UIv2.Source;
 
 public enum SourceTextState { InventoryOnly, NoText, Available, Unsupported }
-public enum SourceTreeLevel { Assembly, Namespace, Type, File, Member }
+public enum SourceTreeLevel { Assembly, Namespace, Type, File, Member, Declaration }
 public sealed record SourceTreeRow(
     string Key, SourceTreeLevel Level, string Label, SourceOutlineEntry? Entry,
     bool HasChildren);
@@ -23,6 +23,7 @@ public sealed record SourceOutlineEntry(
 {
     public string Label => MemberId ?? TypeSymbol;
     public bool IsMember => MemberId is not null;
+    public bool IsTypeDeclaration { get; init; }
 }
 
 public sealed record SourceWorkspaceSelection(
@@ -131,7 +132,7 @@ public sealed class SourceWorkspaceIndex
 
         void Add(string assembly, string type, string? member, string kind,
             string? path, int? line, int? column, string? blocker, string? hwir,
-            string? evidence, int? dependencies)
+            string? evidence, int? dependencies, bool typeDeclaration = false)
         {
             if (entries.Count >= MaximumEntries) { truncated = true; return; }
             string label = type;
@@ -160,7 +161,7 @@ public sealed class SourceWorkspaceIndex
                 .Select(part => part.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + part));
             entries.Add(new(identity, assembly, ns, type, member, kind,
                 path, line, column, capturedFile?.Sha256, state,
-                blocker, hwir, evidence, dependencies));
+                blocker, hwir, evidence, dependencies) { IsTypeDeclaration = typeDeclaration });
         }
 
         foreach (StudioSourceInventorySymbol type in inventory.Symbols)
@@ -171,6 +172,18 @@ public sealed class SourceWorkspaceIndex
             Add(type.Assembly, type.Symbol, null, type.Kind,
                 decl?.File, decl?.Line, decl?.Column, type.BlockingReason,
                 type.ProducerStageStatus?.Hwir, type.ProducerStageStatus?.IndependentVerification, null);
+            if (type.Declarations.Count > 1)
+            {
+                foreach (StudioSourceInventoryDeclaration declaration in type.Declarations)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (truncated) break;
+                    Add(type.Assembly, type.Symbol, null, type.Kind,
+                        declaration.File, declaration.Line, declaration.Column, type.BlockingReason,
+                        type.ProducerStageStatus?.Hwir, type.ProducerStageStatus?.IndependentVerification,
+                        null, typeDeclaration: true);
+                }
+            }
             foreach (StudioSourceInventoryMember member in type.Members ?? [])
             {
                 if (truncated) break;
@@ -248,11 +261,17 @@ public sealed class SourceWorkspaceIndex
                 if (!filtering && collapsed.Contains(nKey)) continue;
                 foreach (IGrouping<string, SourceOutlineEntry> type in ns.GroupBy(e => e.TypeSymbol, StringComparer.Ordinal))
                 {
-                    SourceOutlineEntry? typeEntry = type.FirstOrDefault(e => !e.IsMember);
+                    SourceOutlineEntry? typeEntry = type.FirstOrDefault(e => !e.IsMember && !e.IsTypeDeclaration);
                     string tKey = nKey + "/type:" + type.Key.Length + ":" + type.Key;
                     result.Add(new(tKey, SourceTreeLevel.Type, type.Key,
-                        typeEntry, type.Any(e => e.IsMember)));
+                        typeEntry, type.Any(e => e.IsMember || e.IsTypeDeclaration)));
                     if (!filtering && collapsed.Contains(tKey)) continue;
+                    foreach (SourceOutlineEntry declaration in type.Where(e => e.IsTypeDeclaration)
+                        .DistinctBy(e => e.Key))
+                    {
+                        string label = declaration.File + ":" + declaration.Line + ":" + declaration.Column;
+                        result.Add(new(declaration.Key, SourceTreeLevel.Declaration, label, declaration, false));
+                    }
                     if (groupFiles)
                     {
                         foreach (IGrouping<string, SourceOutlineEntry> file in type.Where(e => e.IsMember).GroupBy(
