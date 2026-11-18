@@ -27,7 +27,7 @@ internal sealed record RtlUiState(
     string? NetlistId = null, string? ModuleId = null, string? CellId = null,
     int NetlistPage = 0, int ProblemsPage = 0,
     int? SelectedNetBit = null, string BitInput = "", int BitPage = 0,
-    bool InspectorOpen = false, bool ProblemsOpen = false);
+    bool InspectorOpen = false, bool ProblemsOpen = false, string ProblemsQuery = "");
 
 /// <summary>
 /// Native read-only consumer of the admitted StudioWorkspaceLoader session.
@@ -94,6 +94,11 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             Props.Stale, allowInitialSelection: true);
         RtlUiState state = selected is not null && stored.Document == selected.Identity
             ? stored : new RtlUiState(selected?.Identity);
+        bool stale = Props.Stale;
+        RtlProblemsPage? problems = UseMemo(
+            () => state.ProblemsOpen
+                ? RtlProblems.Query(session, stale, state.ProblemsQuery, state.ProblemsPage) : null,
+            session, revision, stale, state.ProblemsOpen, state.ProblemsQuery, state.ProblemsPage);
         RtlTextProjection? code = UseMemo(
             () => selected?.CanDisplay == true ? RtlTextProjection.Create(selected.Text) : null,
             selected?.Identity, selected?.Text);
@@ -908,27 +913,31 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                         TextBlock("Project-level diagnostic strings have no artifact SHA/source span · F12 disabled")
                             .FontSize(11).Opacity(0.7)
                     ),
-                    state.ProblemsOpen
-                        ? VStack(4,
-                            session.Diagnostics.Count == 0
-                                ? TextBlock("No producer messages in this accepted session. This is not a compiler PASS.")
-                                    .FontSize(11)
-                                : Empty(),
-                            ForEach(session.Diagnostics.Skip(state.ProblemsPage * 10).Take(10)
-                                .Select((message, i) => (message, i)), entry =>
-                                TextBlock(UiSafetyPolicy.Preview(entry.message, 280))
-                                    .FontSize(12).IsTextSelectionEnabled()
-                                    .WithKey("problem-" + (state.ProblemsPage * 10 + entry.i))),
+                    problems is null ? Empty() :
+                        VStack(4,
+                            TextBox(state.ProblemsQuery, value => setState(state with
+                                {
+                                    ProblemsQuery = value.Length <= RtlProblems.MaxQueryLength
+                                        ? value : value[..RtlProblems.MaxQueryLength],
+                                    ProblemsPage = 0
+                                }), placeholderText: "Search project messages")
+                                .AutomationName("Filter producer diagnostic messages"),
+                            TextBlock(problems.Matches + " matching messages" +
+                                (problems.Truncated ? " · first " + RtlProblems.MaxMessages +
+                                    " project messages searched" : "")).FontSize(11),
+                            ForEach(problems.Rows, row =>
+                                TextBlock(row.Message).FontSize(12).IsTextSelectionEnabled()
+                                    .WithKey("problem-" + row.Index)),
                             HStack(8,
                                 Button("◀ Problems", () => setState(state with
-                                    { ProblemsPage = state.ProblemsPage - 1 }))
-                                    .IsEnabled(state.ProblemsPage > 0),
-                                TextBlock("Page " + (state.ProblemsPage + 1)),
+                                    { ProblemsPage = problems.Index - 1 }))
+                                    .IsEnabled(problems.Index > 0),
+                                TextBlock(problems.PageCount == 0 ? "No matching messages" :
+                                    $"Page {problems.Index + 1}/{problems.PageCount}"),
                                 Button("Problems ▶", () => setState(state with
-                                    { ProblemsPage = state.ProblemsPage + 1 }))
-                                    .IsEnabled((state.ProblemsPage + 1) * 10 <
-                                        session.Diagnostics.Count))
-                        ) : Empty()
+                                    { ProblemsPage = problems.Index + 1 }))
+                                    .IsEnabled(problems.Index + 1 < problems.PageCount))
+                        )
                 ).Padding(4).Grid(row: 2, column: 0),
             TextBlock("Read-only immutable publication · displayed text is bounded · no synthesis, no verification proof.")
                 .FontSize(10).Opacity(0.65).Padding(4).Grid(row: 3, column: 0)

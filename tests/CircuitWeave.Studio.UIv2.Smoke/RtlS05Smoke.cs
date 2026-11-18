@@ -48,6 +48,19 @@ internal static class RtlS05Smoke
         }
 
         var session = Fixture();
+        var withProblems = session with
+        {
+            Diagnostics = Enumerable.Range(0, RtlProblems.MaxMessages + 1)
+                .Select(i => i is < 11 or RtlProblems.MaxMessages ? $"Producer warning {i}" : "Note")
+                .ToArray()
+        };
+        var problemPage = RtlProblems.Query(withProblems, false, "WARNING", int.MaxValue);
+        Check(problemPage.Truncated && problemPage.Matches == 11 &&
+              problemPage.Index == 1 && problemPage.Rows is [{ Index: 10 }],
+            "diagnostics filter preserves order and clamps to the last bounded page");
+        Check(RtlProblems.Query(withProblems, true, "warning", 0).Rows.Count == 0 &&
+              RtlProblems.Query(withProblems, false, new string('a', RtlProblems.MaxQueryLength + 1), 0).Rows.Count == 0,
+            "stale or oversized diagnostic searches expose no rows");
         var items = RtlWorkspaceProjection.From(session, 2);
         Check(items.Count == 1 && items[0].CanDisplay, "exact inspected preview");
         Check(items[0].Identity.ProjectId == "test-only" &&
