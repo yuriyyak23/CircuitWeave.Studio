@@ -26,6 +26,9 @@ public sealed record RtlNetlistLoaded(
             x.ByteLength == Artifact.ByteLength && x.IsAvailable);
 }
 
+public sealed record RtlNetlistPortPage(
+    IReadOnlyList<SchematicPort> Ports, int Index, int PageCount);
+
 /// <summary>
 /// UIv2's one-way adapter to the EXISTING bounded Studio Yosys inspector.
 /// Enumerate performs no I/O. Only explicit Inspect invokes an asynchronous
@@ -35,6 +38,19 @@ public sealed record RtlNetlistLoaded(
 public static class RtlNetlistProjection
 {
     public const int MaxNetlists = 8;
+    private const int PortsPerPage = 40;
+
+    public static RtlNetlistPortPage PagePorts(SchematicModule module, int page)
+    {
+        int count = module.Ports.Count;
+        if (count == 0) return new([], 0, 0);
+
+        int pages = (count - 1) / PortsPerPage + 1;
+        int index = Math.Clamp(page, 0, pages - 1);
+        return new(module.Ports.Skip(index * PortsPerPage).Take(PortsPerPage).ToArray(),
+            index, pages);
+    }
+
     public static IReadOnlyList<RtlNetlistArtifact> Enumerate(
         StudioWorkspaceSession? session, long revision)
     {
