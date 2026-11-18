@@ -69,6 +69,9 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
         (double panX, Action<double>? setPanX) = UseState(0d);
         (double panY, Action<double>? setPanY) = UseState(0d);
         (int outlinePage, Action<int>? setOutlinePage) = UseState(0);
+        ((HwirGraphProjection.Slice? Window, int Index) memberPage,
+            Action<(HwirGraphProjection.Slice?, int)> setMemberPage) =
+            UseState<(HwirGraphProjection.Slice?, int)>((null, 0));
         (int tablePage, Action<int>? setTablePage) = UseState(0);
         (int edgePage, Action<int>? setEdgePage) = UseState(0);
         (int graphWindow, Action<int>? setGraphWindow) = UseState(0);
@@ -262,12 +265,13 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             return () => { };
         }, new object[] { view!, autoFit, viewportWidth, viewportHeight, mode });
 
-        void Select(string id)
+        bool Select(string id)
         {
             if (Props.Stale || capture is null ||
                 !capture.IsCurrent(Props.Session, Props.Revision) ||
-                index?.Find(id) is null) return;
+                index?.Find(id) is null) return false;
             Props.SelectNode(id);
+            return true;
         }
 
         void Fit()
@@ -527,8 +531,8 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             int last = Math.Max(0, (count - 1) / 24);
             int page = Math.Clamp(outlinePage, 0, last);
             IReadOnlyList<(string Group, int Count)> outline = index.GroupOutline(group, page * 24, 24);
-            HwirGraphProjection.PlacedNode[] members = view?.Nodes.Take(24).ToArray() ??
-                Array.Empty<HwirGraphProjection.PlacedNode>();
+            HwirHierarchyMemberPage members = HwirHierarchyMemberPage.Read(view,
+                ReferenceEquals(memberPage.Window, view) ? memberPage.Index : 0);
             return Grid(
                 columns: [GridSize.Px(285), GridSize.Star()],
                 rows: [GridSize.Auto, GridSize.Star()],
@@ -564,6 +568,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                                 " (" + item.Count + ")", () =>
                                 {
                                     setGroupFilter(item.Group);
+                                    setFocus(false);
                                     setGraphWindow(0);
                                     if (collapsed.Contains(item.Group)) ToggleGroup(item.Group);
                                     setAutoFit(true);
@@ -577,18 +582,26 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                         ).WithKey("scope:" + item.Group))
                 ).Padding(8)).Grid(row: 1, column: 0),
                 ScrollView(VStack(7,
-                    TextBlock("Published scope members · bounded to 24 rows").Bold(),
+                    TextBlock("Published scope members").Bold(),
                     TextBlock(groupFilter is null ? "All indexed scopes" :
                         "Current scope: " + UiSafetyPolicy.Preview(groupFilter, 80))
                         .FontSize(11),
-                    members.Length == 0 ? TextBlock("No visible members. Select a scope or clear filters.")
-                        : Empty(),
-                    ForEach(members, member =>
+                    view is null ? TextBlock("Preparing scope members…") :
+                        members.PageCount == 0 ? TextBlock("No visible members. Select a scope or clear filters.") :
+                        HStack(6,
+                            Button("‹", () => setMemberPage((view, members.Index - 1)))
+                                .IsEnabled(members.Index > 0)
+                                .AutomationName("Previous HWIR scope member page"),
+                            TextBlock($"Page {members.Index + 1}/{members.PageCount} in this graph window"),
+                            Button("›", () => setMemberPage((view, members.Index + 1)))
+                                .IsEnabled(members.Index + 1 < members.PageCount)
+                                .AutomationName("Next HWIR scope member page")),
+                    ForEach(members.Nodes, member =>
                         Button(member.Node.Kind + "  ·  " +
                             UiSafetyPolicy.Preview(member.Node.Id, 72),
                             () =>
                             {
-                                Select(member.Node.Id);
+                                if (!Select(member.Node.Id)) return;
                                 setGroupFilter(null);
                                 setGraphWindow(0);
                                 setFocus(true);

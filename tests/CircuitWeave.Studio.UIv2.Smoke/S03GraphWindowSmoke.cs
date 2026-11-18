@@ -57,6 +57,20 @@ internal static class S03GraphWindowSmoke
             second.Nodes.Select(n => n.Node.Id), StringComparer.Ordinal).Any(),
             "adjacent pages do not duplicate nodes despite equal display names");
 
+        var firstMembers = HwirHierarchyMemberPage.Read(first, 0);
+        var middleMembers = HwirHierarchyMemberPage.Read(first, 1);
+        var finalMembers = HwirHierarchyMemberPage.Read(first, int.MaxValue);
+        Check(firstMembers.PageCount == 3 && firstMembers.Nodes.Count == 24 &&
+            middleMembers.Nodes.Count == 24 && finalMembers.Nodes.Count == 8 &&
+            finalMembers.Index == 2 && firstMembers.Nodes.Concat(middleMembers.Nodes)
+                .Concat(finalMembers.Nodes).SequenceEqual(first.Nodes),
+            "hierarchy pages cover a full graph window exactly once");
+        var followingMembers = HwirHierarchyMemberPage.Read(second, 0);
+        Check(HwirHierarchyMemberPage.Read(null, 0).PageCount == 0 &&
+            !followingMembers.Nodes.Select(n => n.Node.Id).Intersect(
+                finalMembers.Nodes.Select(n => n.Node.Id), StringComparer.Ordinal).Any(),
+            "pending or adjacent windows do not reuse prior member rows");
+
         var far = Window(int.MaxValue);
         var again = Window(int.MaxValue);
         int lastStart = ((10_001 - 1) / HwirGraphProjection.MaxVisibleNodes) *
