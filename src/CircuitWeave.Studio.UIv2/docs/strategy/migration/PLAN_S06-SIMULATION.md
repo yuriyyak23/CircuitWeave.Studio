@@ -86,3 +86,13 @@ follows the moved row. Actions recheck the accepted session and revision.
 Two active waveform smoke assertions cover the ninth pin and removal at the
 page boundary. Windows build, smoke, keyboard and UIA remain NotRun pending
 runner evidence.
+
+## SIM-02 / S06-T04 · Copy a static transition SVG
+
+The current SHA-bound indexed row can be copied as static SVG markup. At most
+128 observed transitions become event markers labelled with raw tick, event
+order and bits. The markup includes the source SHA and Unqualified status.
+SVG and CSV share the completeness and export bounds. Inferred levels, carry-in
+and file writes are excluded. Smoke covers same-tick event order, partial rows
+and an invalid source SHA. Native clipboard and Windows smoke are NotRun until
+observed on the intended runner.

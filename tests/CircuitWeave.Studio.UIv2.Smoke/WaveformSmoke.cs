@@ -244,6 +244,19 @@ internal static class WaveformSmoke
                 WaveformIndexedViewport.FormatObservedCsv(sameTick[0], "unverified") is null,
                 "S06 visible CSV rejects partial and unpinned observations");
 
+            string? svg = WaveformIndexedViewport.FormatObservedSvg(sameTick[0], pinned.ObservedSha256);
+            var svgDocument = svg is null ? null : System.Xml.Linq.XDocument.Parse(svg);
+            System.Xml.Linq.XNamespace svgNamespace = "http://www.w3.org/2000/svg";
+            check(svgDocument?.Root?.Name == svgNamespace + "svg" &&
+                svg!.Contains(pinned.ObservedSha256, StringComparison.Ordinal) &&
+                svgDocument!.Descendants(svgNamespace + "circle")
+                    .Select(marker => marker.Element(svgNamespace + "title")!.Value)
+                    .SequenceEqual(["Event 1; tick 20; bits 1", "Event 2; tick 20; bits 0"]),
+                "S06 SVG carries exact digest and ordered same-tick event markers");
+            check(WaveformIndexedViewport.FormatObservedSvg(partial[0], pinned.ObservedSha256) is null &&
+                WaveformIndexedViewport.FormatObservedSvg(sameTick[0], "unverified") is null,
+                "S06 SVG rejects partial and unpinned observations");
+
             // Every edge query uses the same pinned on-disk bytes. Neither
             // missing events nor an exhausted 100-event UI page imply a signal.
             VcdIndexedAdjacent beforeFirst = await PinnedVcdSummary.ReadAdjacentAsync(

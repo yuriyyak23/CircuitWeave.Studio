@@ -195,25 +195,28 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             : checkedIndex is null ? previewPlots : [];
         WaveformIndexedRow? indexedActive = exact?.Rows.FirstOrDefault(r =>
             r.Signal.HierarchicalName == active?.HierarchicalName);
-        void CopyVisibleCsv()
+        void CopyVisibleTransitions(bool svg)
         {
             if (Props.Stale || !ReferenceEquals(Props.Session, session) || Props.Revision != revision ||
                 indexedActive is null || artifact is null || exact is null ||
                 !string.Equals(exact.Index.ObservedSha256, artifact.ActualSha256, StringComparison.OrdinalIgnoreCase))
                 return;
-            string? csv = WaveformIndexedViewport.FormatObservedCsv(indexedActive, exact.Index.ObservedSha256);
-            if (csv is null)
+            string format = svg ? "SVG" : "CSV";
+            string? text = svg
+                ? WaveformIndexedViewport.FormatObservedSvg(indexedActive, exact.Index.ObservedSha256)
+                : WaveformIndexedViewport.FormatObservedCsv(indexedActive, exact.Index.ObservedSha256);
+            if (text is null)
             {
-                setDiagnostic("CSV unavailable. Select a signal with a complete observed window within export bounds.");
+                setDiagnostic(format + " unavailable. Select a signal with a complete observed window within export bounds.");
                 return;
             }
 
             try
             {
                 DataPackage data = new();
-                data.SetText(csv);
+                data.SetText(text);
                 Clipboard.SetContent(data);
-                setDiagnostic("Copied visible transitions as UI-derived CSV. Observation remains Unqualified.");
+                setDiagnostic("Copied visible transitions as UI-derived " + format + ". Observation remains Unqualified.");
             }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
             {
@@ -841,10 +844,14 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 "–" + Math.Max(rangeStart.Value, rangeEnd.Value) + " ticks"
                                             : "Time-range selection: not set").FontSize(11)),
                                     HStack(6,
-                                        Button("Copy visible transitions as CSV", CopyVisibleCsv)
+                                        Button("Copy visible transitions as CSV", () => CopyVisibleTransitions(false))
                                             .IsEnabled(indexedActive is { PageComplete: true } csvRow &&
                                                 csvRow.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
                                             .AutomationName("Copy current indexed signal transitions with source SHA"),
+                                        Button("Copy transition SVG markup", () => CopyVisibleTransitions(true))
+                                            .IsEnabled(indexedActive is { PageComplete: true } svgRow &&
+                                                svgRow.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
+                                            .AutomationName("Copy static indexed transition SVG markup with source SHA"),
                                         TextBlock("Clipboard includes the selected signal name and SHA-256. " +
                                             "UI-derived, Unqualified.").FontSize(11)),
                                     textFallback
