@@ -3,6 +3,8 @@
 ###############################################################################
 * text=auto
 samples/HybridCPU/CSharpSample/* text eol=lf
+samples/HybridCPU/scalar_addw.* text eol=lf
+samples/HybridCPU/sample-* text eol=lf
 
 ###############################################################################
 # Set default behavior for command prompt diff.

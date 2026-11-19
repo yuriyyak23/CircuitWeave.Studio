@@ -7,6 +7,9 @@ namespace CircuitWeave.Studio.UIv2.Services;
 internal sealed record StudioSolutionFile(string Schema, string Publication, string[] CSharpInputs, string[] Tabs, string ActiveTab)
 {
     public const string Extension = ".cwsolution";
+    public const string ProjectExtension = ".cwproject";
+    public static bool HasSolutionExtension(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is Extension or ProjectExtension;
     private const string Version = "cwstudio.solution/v1";
     private const int MaxBytes = 256 * 1024;
     private static readonly JsonSerializerOptions Json = new()
@@ -69,8 +72,8 @@ internal sealed record StudioSolutionFile(string Schema, string Publication, str
     public void Write(string file)
     {
         LocalPath(file);
-        if (!Path.GetExtension(file).Equals(Extension, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Choose a .cwsolution file.");
+        if (!HasSolutionExtension(file))
+            throw new InvalidDataException("Choose a .cwsolution or .cwproject file.");
         var solution = Resolve(file);
         bool replace = File.Exists(file);
         if (replace) _ = Read(file);

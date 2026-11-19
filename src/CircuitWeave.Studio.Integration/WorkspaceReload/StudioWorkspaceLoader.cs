@@ -396,7 +396,7 @@ public sealed class StudioWorkspaceLoader
                     .ConfigureAwait(false);
                 if (!vcd.Success) return new(null, "VCD header rejected: " + vcd.Error);
                 signals = vcd.Value;
-                if (waveform.ActualSize <= 16 * 1024 * 1024)
+                if (waveform.ActualSize <= 32 * 1024 * 1024)
                 {
                     StudioLoadResult<StudioVcdTimeline> values = await _timeline.ReadAsync(pinnedWaveform, cancellationToken)
                         .ConfigureAwait(false);

@@ -1,0 +1,2 @@
+Studio sample — verification NotRun.
+No verifier, formal properties or witness was run or produced.

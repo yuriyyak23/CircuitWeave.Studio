@@ -4,6 +4,7 @@ using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Physical;
 using CircuitWeave.Studio.UIv2.Safety;
+using CircuitWeave.Studio.UIv2.Tooling;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using static Microsoft.UI.Reactor.Factories;
@@ -12,7 +13,8 @@ namespace CircuitWeave.Studio.UIv2.Views;
 
 internal sealed record PhysicalPageProps(StudioWorkspaceSession? Session, bool Stale,
     Action<WorkbenchView> Navigate, long Revision = 0,
-    IReadOnlyList<PhysicalBoundReport>? BoundReports = null, Action? Browse = null);
+    IReadOnlyList<PhysicalBoundReport>? BoundReports = null, Action? Browse = null,
+    ToolProfileSnapshot? ToolProfile = null, bool ToolsLoading = false);
 
 internal enum PhysicalPane { Overview, Timing, Area, Power, Placement, Routing, DrcLvs, Reports }
 
@@ -45,6 +47,14 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
 
         PhysicalPane pane = (PhysicalPane)Math.Clamp(paneIndex, 0, Panes.Length - 1);
         PhysicalWorkspaceData data = PhysicalWorkspaceProjection.Build(Props.Session, Props.Stale);
+        string ToolStatus(string id)
+        {
+            if (Props.ToolsLoading) return "Loading";
+            if (Props.ToolProfile?.Readiness == ToolReadiness.Stale) return "Stale profile";
+            if (Props.ToolProfile?.CurrentSettings?.Profile is null) return "Profile unavailable";
+            return Props.ToolProfile.Pins.FirstOrDefault(p => p.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
+                ?.Readiness.ToString() ?? "No pin in profile";
+        }
         PhysicalCandidatePage candidates =
             PhysicalWorkspaceProjection.SearchCandidates(Props.Session, Props.Stale, search, page);
         PhysicalObservationData observed = PhysicalObservationProjection.Build(
@@ -173,9 +183,13 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                             .AutomationName("Open bounded physical report manifest inventory"),
                         Button("Inspect RTL", () => Props.Navigate(WorkbenchView.Rtl))
                             .AutomationName("Open RTL without starting EDA"))),
-            TextBlock("Tool capability: " + data.ToolState +
-                " · no OpenSTA/OpenROAD processes are started by this view.")
-                .FontSize(12).Opacity(0.75));
+            HStack(8,
+                TextBlock("OpenSTA: " + ToolStatus("opensta") + " · OpenROAD: " + ToolStatus("openroad"))
+                    .FontSize(12).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                Button("Tool Center", () => Props.Navigate(WorkbenchView.Tools))
+                    .AutomationName("Open Tool Center to inspect physical tool profile")),
+            TextBlock("Physical Design reads reports. Tool launch is unavailable here.")
+                .FontSize(11).Opacity(0.75));
 
         Element reportInventory = VStack(7,
             HStack(8,
@@ -343,7 +357,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                     ? "Inspected · host-pinned EXT13" : data.ArtifactState)).FontSize(11)),
             TextBlock("Execution: " + (observed.HasObservations
                 ? "Observed report bytes; tool run unqualified" : data.ExecutionState) +
-                " · Evidence: " + data.EvidenceState + " · Tool: " + data.ToolState +
+                " · Evidence: " + data.EvidenceState +
                 " · Reports: " + observed.Reports.Count + " bound / " +
                 data.TotalReportCandidates + " candidate(s)")
                 .FontSize(11).Opacity(0.75),

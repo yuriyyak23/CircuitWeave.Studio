@@ -1,5 +1,6 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Physical;
 
 namespace CircuitWeave.Studio.UIv2.Evidence;
 
@@ -102,7 +103,8 @@ public static class EvidenceMatrixProjector
 
         List<EvidenceMatrixRow> rows = new List<EvidenceMatrixRow>();
         StudioArtifactInspection[] reported = session.Artifacts.Where(x =>
-            x.Artifact.Kind == StudioArtifactKind.VerificationReport).ToArray();
+            x.Artifact.Kind == StudioArtifactKind.VerificationReport &&
+            !PhysicalWorkspaceProjection.IsKnownPhysicalCandidate(x.Artifact)).ToArray();
         StudioFormalRunCandidate[] candidates = session.FormalRunCandidates?.ToArray() ?? [];
         HashSet<string> referenced = new HashSet<string>(candidates.Select(x => x.ReportArtifactId),
             StringComparer.Ordinal);
@@ -129,6 +131,7 @@ public static class EvidenceMatrixProjector
                 IsManifestMember(session, receipt) && IsPinned(receipt) && string.Equals(receipt.ActualSha256, candidate.ReceiptSha256,
                     StringComparison.OrdinalIgnoreCase);
             bool goodReport = report?.Artifact.Kind == StudioArtifactKind.VerificationReport &&
+                !PhysicalWorkspaceProjection.IsKnownPhysicalCandidate(report.Artifact) &&
                 IsManifestMember(session, report) && IsPinned(report) && string.Equals(report.ActualSha256, candidate.ReportSha256,
                     StringComparison.OrdinalIgnoreCase);
             bool admitted = uniqueCandidate && goodReceipt && goodReport;
@@ -164,20 +167,14 @@ public static class EvidenceMatrixProjector
         {
             if (referenced.Contains(report.Artifact.Id)) continue;
             bool pinned = IsManifestMember(session, report) && IsPinned(report);
-            bool physical = report.Artifact.MediaType?.StartsWith("opensta/",
-                StringComparison.OrdinalIgnoreCase) == true ||
-                report.Artifact.MediaType?.StartsWith("openroad/",
-                StringComparison.OrdinalIgnoreCase) == true;
-            bool selectable = pinned && !physical;
+            bool selectable = pinned;
             rows.Add(new EvidenceMatrixRow("report:" + report.Artifact.Id,
                 selectable ? new(projectId, revision, report.Artifact.Id,
                     report.ActualSha256, "VerificationReport") : null,
-                physical ? "Physical report (not verification evidence)" :
-                    "Raw report artifact · claim Unknown",
+                "Raw verification report",
                 "Unknown (no independently admitted claim/scope)", EvidenceMethod.Unknown,
                 "Inspected report bytes only", "No independent verifier contract",
                 selectable ? EvidenceRowStatus.Unqualified : EvidenceRowStatus.Blocked,
-                physical ? "Unsupported by S07: physical report belongs to S08." :
                 !pinned ? "Blocked: missing or mismatched declared SHA-256/byte length." :
                 "Unqualified: report content is opaque; claim, assumptions and independent verifier Unknown.",
                 report.Artifact.Id)

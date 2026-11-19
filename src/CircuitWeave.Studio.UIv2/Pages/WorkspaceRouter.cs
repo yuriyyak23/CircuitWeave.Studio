@@ -63,13 +63,14 @@ internal static class WorkspaceRouter
             RtlWorkspacePage, RtlPageProps>(new(session, stale, revision))
             .WithKey("s05:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Simulation => Microsoft.UI.Reactor.Factories.Component<
-            SimulationStagePage, SessionPageProps>(new(session, stale, revision))
+            SimulationStagePage, SessionPageProps>(new(session, stale, revision, selectedNode))
             .WithKey("s06:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Verification => Microsoft.UI.Reactor.Factories.Component<
             VerificationWorkspacePage, VerificationPageProps>(new(session, stale, revision,
                 selectedNode, selectNode, definitionTarget, traceBaseline, pinTraceBaseline)),
         WorkbenchView.Physical => Microsoft.UI.Reactor.Factories.Component<
-            PhysicalWorkspacePage, PhysicalPageProps>(new(session, stale, navigate, revision, Browse: browse))
+            PhysicalWorkspacePage, PhysicalPageProps>(new(session, stale, navigate, revision, Browse: browse,
+                ToolProfile: toolProfile, ToolsLoading: toolsLoading))
             .WithKey("s08:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Tools => Microsoft.UI.Reactor.Factories.Component<
             ToolCenterWorkspacePage, ToolCenterPageProps>(new(toolProfile, toolsLoading,

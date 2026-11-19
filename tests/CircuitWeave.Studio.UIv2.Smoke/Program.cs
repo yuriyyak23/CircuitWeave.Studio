@@ -45,6 +45,19 @@ if (OperatingSystem.IsWindows())
     Check(admission.Success && SourceDocumentIdentity.Capture(admission.Value, 1, sampleEntry) is not null &&
         sampleEntry is not null && sampleSourceIndex.OpenText(sampleEntry)?.Lines.Any(l => l.Text.Contains("unchecked(")) == true,
         "HybridCPU sample admits and displays hash-bound C# source: " + admission.Error);
+    var sampleSession = admission.Value!;
+    var sampleEvidence = EvidenceMatrixProjector.Build(sampleSession, 1, false);
+    Check(sampleEvidence.Rows.Count == 1 &&
+        sampleEvidence.Rows[0].Identity?.ArtifactId == "sample-verification.txt" &&
+        sampleEvidence.Rows[0].Status == EvidenceRowStatus.Unqualified,
+        "Verification exposes the pinned raw verification report and excludes the physical report");
+    var sampleBindings = CircuitWeave.Studio.BindingsExplorer.BindingsManifestInspector.ParseManifest(
+        File.ReadAllText(Path.Combine(Path.GetDirectoryName(sample.Publication)!, "sample-bindings.json")));
+    Check(sampleSession.MlirPreviews?.Any() == true && sampleSession.RtlPreviews?.Any() == true &&
+        CircuitWeave.Studio.UIv2.Waveforms.WaveformArtifactAssociation.FindUnique(sampleSession.Artifacts,
+            sampleSession.Signals, sampleSession.Timeline) is not null &&
+        sampleSession.Artifacts.Count(a => a.Artifact.Kind == StudioArtifactKind.VerificationReport) == 2 &&
+        sampleBindings is not null, "HybridCPU sample includes inspected stage previews and a pinned waveform");
 
     var saveDirectory = Directory.CreateTempSubdirectory("cw-solution-roundtrip-");
     string savePath = Path.Combine(saveDirectory.FullName, "Saved.cwsolution");

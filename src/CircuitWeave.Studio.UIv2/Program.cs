@@ -1,5 +1,6 @@
 using Microsoft.UI.Reactor;
 using CircuitWeave.Studio.UIv2.Settings;
+using CircuitWeave.Studio.UIv2.Services;
 
 namespace CircuitWeave.Studio.UIv2;
 
@@ -58,11 +59,12 @@ internal static class StartupOptions
         else if (args.Count == 1 && !args[0].StartsWith("-", StringComparison.Ordinal))
             path = args[0];
         else
-            throw new ArgumentException("Usage: UIv2 [--project <absolute studio.project.json>]");
+            throw new ArgumentException("Usage: UIv2 [--project <absolute publication or Studio solution path>]");
 
         if (!Path.IsPathFullyQualified(path) ||
-            !Path.GetFileName(path).Equals("studio.project.json", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("Only an absolute path to studio.project.json is accepted.");
+            (!Path.GetFileName(path).Equals("studio.project.json", StringComparison.OrdinalIgnoreCase) &&
+                !StudioSolutionFile.HasSolutionExtension(path)))
+            throw new ArgumentException("Choose an absolute path to studio.project.json, .cwsolution or .cwproject.");
         return Path.GetFullPath(path);
     }
 }

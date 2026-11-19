@@ -6,6 +6,8 @@ using CircuitWeave.Studio.UIv2.Traceability;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Windows.ApplicationModel.DataTransfer;
 using static Microsoft.UI.Reactor.Factories;
 
@@ -39,6 +41,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         (string? mode, Action<string>? setMode) = UseState(Props.DefinitionTarget is null ? "Matrix" : "Traceability");
         (S07LoadedReport? loaded, Action<S07LoadedReport?>? setLoaded) = UseState<S07LoadedReport?>(null);
         (bool busy, Action<bool>? setBusy) = UseState(false);
+        (bool inspectorOpen, Action<bool> setInspectorOpen) = UseState(false);
         (string? notice, Action<string>? setNotice) = UseState("");
         (EvidenceMatrixSnapshot? baseline, Action<EvidenceMatrixSnapshot?>? setBaseline) = UseState<EvidenceMatrixSnapshot?>(null);
 
@@ -182,23 +185,20 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             }).AutomationName("Filter evidence matrix: " + value);
 
         Element Row(EvidenceMatrixRow row) =>
-            Button(VStack(3,
-                HStack(8,
-                    TextBlock(UiSafetyPolicy.Preview(row.Claim, 64)).Width(176).Bold().FontSize(12),
-                    TextBlock(UiSafetyPolicy.Preview(row.Scope, 56)).Width(144).FontSize(12),
-                    TextBlock(row.Method.ToString()).Width(78).FontSize(12),
-                    TextBlock(row.Status.ToString()).Width(94).Bold().FontSize(12)),
-                HStack(8,
-                    TextBlock("Producer: " + UiSafetyPolicy.Preview(row.ProducerReport, 48))
-                        .Width(198).FontSize(11),
-                    TextBlock("Independent: " + UiSafetyPolicy.Preview(row.IndependentEvidence, 48))
-                        .Width(198).FontSize(11)),
-                HStack(8,
-                    TextBlock(UiSafetyPolicy.Preview(row.FailReason, 104))
-                        .Width(330).FontSize(11).Opacity(0.78),
-                    TextBlock("IDs: " + UiSafetyPolicy.Preview(row.ArtifactIds, 60))
-                        .FontSize(11).Opacity(0.74))
+            Button(VStack(4,
+                TextBlock(row.Status + " · " + UiSafetyPolicy.Preview(row.Claim, 100))
+                    .Bold().FontSize(12).TextWrapping(TextWrapping.Wrap),
+                TextBlock(row.Method + " · " + UiSafetyPolicy.Preview(row.Scope, 110))
+                    .FontSize(11).TextWrapping(TextWrapping.Wrap),
+                TextBlock("Producer: " + UiSafetyPolicy.Preview(row.ProducerReport, 80) +
+                    " · Independent: " + UiSafetyPolicy.Preview(row.IndependentEvidence, 80))
+                    .FontSize(11).TextWrapping(TextWrapping.Wrap),
+                TextBlock(UiSafetyPolicy.Preview(row.FailReason, 220))
+                    .FontSize(11).TextWrapping(TextWrapping.Wrap),
+                TextBlock("IDs: " + UiSafetyPolicy.Preview(row.ArtifactIds, 110))
+                    .FontSize(11).TextWrapping(TextWrapping.Wrap)
             ).Padding(6), () => Choose(row))
+                .HAlign(HorizontalAlignment.Stretch)
                 .AutomationName("Select evidence row " + UiSafetyPolicy.Preview(row.Claim, 65) +
                     ", " + row.Status + ", " + UiSafetyPolicy.Preview(row.ArtifactIds, 65))
                 .WithKey(row.Key);
@@ -253,11 +253,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         Element MatrixView() => Grid(
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
-            HStack(8,
-                TextBlock("CLAIM / PROPERTY").Width(176).Bold().FontSize(12),
-                TextBlock("SCOPE").Width(144).Bold().FontSize(12),
-                TextBlock("METHOD").Width(78).Bold().FontSize(12),
-                TextBlock("STATUS").Bold().FontSize(12))
+            TextBlock("Verification reports and claims").Bold().FontSize(12)
                 .Padding(8).Grid(row: 0, column: 0),
             ScrollView(VStack(4,
                 table.Rows.Count == 0
@@ -416,12 +412,12 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                     "Use File > Open to validate studio.project.json; no report is inferred.")
                     .Grid(row: 2, column: 0)
                 : Grid(
-                    columns: [GridSize.Star(), GridSize.Px(316)],
+                    columns: [GridSize.Star(), GridSize.Px(inspectorOpen ? 290 : 0)],
                     rows: [GridSize.Star()],
                     Grid(
                         columns: [GridSize.Star()],
                         rows: [GridSize.Auto, GridSize.Star()],
-                        HStack(6,
+                        ScrollView(HStack(6,
                             Button("Matrix", () => setMode("Matrix"))
                                 .AutomationName("Show evidence matrix"),
                             Button("Report", () => setMode("Report"))
@@ -435,11 +431,14 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                                 .AutomationName("Read selected manifest-bound verification report"),
                             Button("Pin baseline", () => setBaseline(matrix))
                                 .IsEnabled(!Props.Stale)
-                                .AutomationName("Pin immutable evidence identity baseline")
-                        ).Padding(6).Grid(row: 0, column: 0),
+                                .AutomationName("Pin immutable evidence identity baseline"),
+                            Button(inspectorOpen ? "Hide inspector" : "Show inspector",
+                                () => setInspectorOpen(!inspectorOpen))
+                        ).Padding(6)).ContentOrientation(ScrollingContentOrientation.Horizontal)
+                            .HorizontalScrollMode(ScrollingScrollMode.Enabled).Grid(row: 0, column: 0),
                         Main().Grid(row: 1, column: 0)
                     ).Grid(row: 0, column: 0),
-                    ScrollView(mode == "Traceability"
+                    inspectorOpen ? ScrollView(mode == "Traceability"
                         ? VStack(8,
                             TextBlock("TRACE INSPECTOR").Bold(),
                             TextBlock("Only one admitted SourceMap and default HWIR SHA pair enables Exact."),
@@ -447,7 +446,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                             TextBlock("F12 requires a uniquely identified node and line in the current accepted revision."),
                             TextBlock("Reports remain Unqualified without independently admitted evidence."))
                             .Padding(8)
-                        : Detail(current)).Grid(row: 0, column: 1)
+                        : Detail(current)).Grid(row: 0, column: 1) : Empty()
                 ).Grid(row: 2, column: 0)
         );
     }

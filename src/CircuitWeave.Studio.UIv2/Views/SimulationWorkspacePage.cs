@@ -8,7 +8,8 @@ using CircuitWeave.Studio.UIv2.Waveforms;
 using CircuitWeave.Studio.WinUI.Components;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
-using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml;
 using Microsoft.Windows.Storage.Pickers;
 using Windows.ApplicationModel.DataTransfer;
 using static Microsoft.UI.Reactor.Factories;
@@ -32,6 +33,9 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     private WaveformExportContext? _exportContext;
     private sealed record Prepared(StudioWorkspaceSession Session, long Revision,
         WaveformPreviewIndex Index, WaveformSignalHierarchy Hierarchy);
+    private const int SignalColumnWidth = 225;
+    private const int TrackHeight = 36;
+
     private sealed record IndexedViewport(StudioWorkspaceSession Session, long Revision,
         PinnedVcdIndex Index, WaveformTickWindow Window, string[] SignalNames,
         IReadOnlyList<WaveformIndexedRow> Rows);
@@ -66,6 +70,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         (string tickInput, Action<string> setTickInput) = UseState("0");
         (double plotWidth, Action<double> setPlotWidth) =
             UseState((double)WaveformPreviewIndex.CanvasWidth);
+        (bool showSignalBrowser, Action<bool> setShowSignalBrowser) = UseState(true);
         (bool textFallback, Action<bool> setTextFallback) = UseState(false);
         (PinnedVcdIndex? index, Action<PinnedVcdIndex?> setIndex) = UseState<PinnedVcdIndex?>(null);
         (ExactPage? exactPage, Action<ExactPage?> setExactPage) = UseState<ExactPage?>(null);
@@ -139,7 +144,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                         {
                             setPrepared(new Prepared(session, revision,
                                 preparedModels.Preview, preparedModels.Hierarchy));
-                            setWindow(WaveformTickWindow.Fit(preparedModels.Preview.PreviewEnd));
+                            setWindow(new WaveformTickWindow(0,
+                                Math.Min(preparedModels.Preview.PreviewEnd, 64UL)));
                         }
                     }
                     catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -171,6 +177,35 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         StudioArtifactInspection? artifact = session is null ? null :
             WaveformArtifactAssociation.FindUnique(session.Artifacts, session.Signals, timeline);
         bool associated = artifact is not null;
+        StudioGraphNode? graphNode = Props.SelectedHwirNode is { } selectedId
+            ? session?.Graph.Nodes.Where(node => node.Id == selectedId).Take(2).ToArray()
+                is [var uniqueNode] ? uniqueNode : null
+            : null;
+        string? moduleId = graphNode is { Kind: StudioGraphNodeKind.Module } &&
+            graphNode.Id.StartsWith("module:", StringComparison.Ordinal)
+            ? graphNode.Id["module:".Length..] : graphNode?.ModuleId;
+        // ImmediateDispatchVectors.sv instantiates scalar_word_dispatch_partial as dut.
+        // Bind this local mapping only to the exact admitted capture from that publication.
+        const string dispatchScope = "scalar_immediate_dispatch_golden_tb.dut";
+        const string dispatchVcdSha = "1530757e4511f580b4ac9ea54c23177887184e8e1fc3b88c0ab229283c776033";
+        string? mappedScope = moduleId == "scalar_word_dispatch_partial" &&
+            string.Equals(artifact?.ActualSha256, dispatchVcdSha, StringComparison.OrdinalIgnoreCase)
+            ? dispatchScope : null;
+        UseEffect(() =>
+        {
+            if (catalog is null || Props.SelectedHwirNode is null) return;
+            string[] matchingSignals = mappedScope is null ? [] : catalog.Signals
+                .Where(signal => signal.HierarchicalName.StartsWith(mappedScope + ".", StringComparison.Ordinal))
+                .Take(WaveformIndexedViewport.RowsPerPage)
+                .Select(signal => signal.HierarchicalName).ToArray();
+            setScope(matchingSignals.Length == 0 ? "" : mappedScope!);
+            setPinned(matchingSignals);
+            setSelected(null);
+            setPinnedPage(0);
+            setScopePage(0);
+            setSignalPage(0);
+            setQuery("");
+        }, catalog, Props.SelectedHwirNode, mappedScope);
         PinnedVcdIndex? checkedIndex = current && associated ? index : null;
         ulong last = checkedIndex?.Index.LastTimestamp ?? model?.PreviewEnd ?? 0UL;
         WaveformTickWindow visible = model is null || window.End > last || window.End < window.Start
@@ -724,10 +759,12 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             }
         }
 
-        return VStack(4,
+        return Grid(columns: [GridSize.Star()], rows: [GridSize.Auto, GridSize.Star()],
             WorkspaceChrome.Header("Simulation · Waveforms",
-                "Published VCD observations · raw ticks unless indexed timescale is SHA-checked", Props.Stale),
-            session is null
+                artifact?.Artifact.RelativePath.EndsWith(".sample.vcd", StringComparison.OrdinalIgnoreCase) == true
+                    ? "Sample VCD · demonstration only · raw ticks unless indexed timescale is SHA-checked"
+                    : "Published VCD observations · raw ticks unless indexed timescale is SHA-checked", Props.Stale).Grid(row: 0, column: 0),
+            (session is null
                 ? WorkspaceChrome.Empty("No project", "Open an admitted studio.project.json.")
                 : timeline is null || session.Signals is null || timeline.Catalog.Signals.Count == 0
                     ? WorkspaceChrome.Empty("No admitted waveform",
@@ -741,8 +778,15 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                             : !associated
                                 ? WorkspaceChrome.Empty("Blocked: ambiguous VCD identity",
                                     "Require unique admitted VCD name, SHA-256 and size matching preview.")
-                                : VStack(4,
-                                    HStack(5,
+                                : ScrollView(VStack(8,
+                                    Props.SelectedHwirNode is null ? TextBlock("") :
+                                        TextBlock(mappedScope is null
+                                            ? "HWIR selection · no linked VCD scope. Browse captured signals manually."
+                                            : "HWIR → VCD · " + moduleId + " → " + mappedScope)
+                                            .FontSize(12),
+                                    ToolRow(
+                                        Button(showSignalBrowser ? "Hide signals" : "Show signals",
+                                            () => setShowSignalBrowser(!showSignalBrowser)),
                                         Button("Fit", () => setWindow(WaveformTickWindow.Fit(last)))
                                             .AutomationName("Fit indexed or preview tick range"),
                                         Button("Zoom +", () => setWindow(visible.Zoom(at, last, true)))
@@ -783,14 +827,14 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 : "SHA-checked multirow index")
                                             .FontSize(11).Opacity(0.75)),
                                     Grid(
-                                        columns: [GridSize.Px(194), GridSize.Star()],
+                                        columns: [GridSize.Px(showSignalBrowser ? 204 : 0), GridSize.Star()],
                                         rows: [GridSize.Auto],
-                                        SignalBrowser(hierarchy!, choices, hasNextSignals, browser is null,
+                                        showSignalBrowser ? SignalBrowser(hierarchy!, choices, hasNextSignals, browser is null,
                                             browser?.Error, pinNames,
                                             signalPage, scopePage, scope, query,
                                             setQuery, setSignalPage, setScopePage, setScope, Pin, RevealPinned)
-                                            .Grid(row: 0, column: 0),
-                                        VStack(4,
+                                            .Grid(row: 0, column: 0) : Empty(),
+                                        VStack(6,
                                             HStack(6,
                                                 TextBlock(pinNames.Length == 0 ? "No pinned signals" :
                                                     "Pinned " + pinNames.Length + " · rows " +
@@ -804,17 +848,19 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                     .IsEnabled((pinnedPage + 1) *
                                                         WaveformIndexedViewport.RowsPerPage < pinNames.Length)),
                                             Border(ScrollView(VStack(2,
-                                                HStack(0,
-                                                    TextBlock("SIGNAL / CODE / WIDTH").Width(225)
-                                                        .Bold().FontSize(11),
-                                                    DrawRuler(visible, at, markerA, markerB,
-                                                        timebase, plotWidth)),
+                                                Track(
+                                                    TextBlock("PINNED SIGNAL / WIDTH").Bold().FontSize(11)
+                                                        .Padding(6).VAlign(VerticalAlignment.Center),
+                                                    DrawRuler(visible, at, markerA, markerB, timebase, plotWidth),
+                                                    plotWidth),
                                                 ForEach(plots, plot =>
-                                                    HStack(1,
-                                                        Button(UiSafetyPolicy.Preview(plot.Signal.HierarchicalName, 20) +
+                                                    Track(HStack(1,
+                                                        Button((plot.Signal.HierarchicalName == active?.HierarchicalName ? "● " : "") +
+                                                            UiSafetyPolicy.Preview(plot.Signal.HierarchicalName.Split('.').Last(), 22) +
                                                             " [" + plot.Signal.Width + "]",
                                                             () => setSelected(plot.Signal.HierarchicalName))
-                                                            .Width(169).Height(36)
+                                                            .Width(169).Height(TrackHeight).Padding(4)
+                                                            .ToolTip(plot.Signal.HierarchicalName)
                                                             .AutomationName("Inspect exact signal " +
                                                                 plot.Signal.HierarchicalName),
                                                         Button("↑", () => MovePin(plot.Signal.HierarchicalName, true))
@@ -824,28 +870,30 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                         Button("↓", () => MovePin(plot.Signal.HierarchicalName, false))
                                                             .Width(27).Height(36)
                                                             .AutomationName("Move pinned row down " +
-                                                                plot.Signal.HierarchicalName),
+                                                                plot.Signal.HierarchicalName)),
                                                         DrawWaveform(plot, visible, at, markerA, markerB,
                                                             exact?.Rows.FirstOrDefault(r =>
                                                                 r.Signal.HierarchicalName ==
                                                                     plot.Signal.HierarchicalName)?.Completeness,
-                                                            plotWidth))
+                                                            plotWidth), plotWidth)
                                                         .WithKey(plot.Signal.HierarchicalName + "|" + plot.Signal.VcdCode)),
                                                 plots.Length == 0
                                                     ? TextBlock(checkedIndex is not null
                                                         ? "Reading indexed rows; no preview is extrapolated." :
                                                         "No pinned signals on this page.")
                                                     : Empty()
-                                            )).Height(370)).Background(Theme.CardBackground)
+                                            )).ContentOrientation(ScrollingContentOrientation.Horizontal)
+                                                .HorizontalScrollMode(ScrollingScrollMode.Enabled))
+                                                .Background(Theme.CardBackground)
                                                 .OnSizeChanged((_, args) =>
                                                 {
-                                                    double width = args.NewSize.Width - 225;
-                                                    if (double.IsFinite(width) && width >= 220 &&
-                                                        Math.Abs(width - plotWidth) >= 12)
-                                                        setPlotWidth(Math.Clamp(width, 220, 1600));
+                                                    double width = Math.Clamp(args.NewSize.Width - SignalColumnWidth - 2, 220, 1600);
+                                                    if (double.IsFinite(width) &&
+                                                        Math.Abs(width - plotWidth) >= 2)
+                                                        setPlotWidth(width);
                                                 })
                                                 .AutomationName("Synchronized read-only waveform ruler and indexed rows"),
-                                            HStack(6,
+                                            ToolRow(
                                                 TextBlock("Cursor " + WaveformIndexedViewport.FormatTick(at, timebase))
                                                     .Bold().FontSize(12),
                                                 Button("Snap A", () => SetSnappedMarker(true))
@@ -872,7 +920,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 " · code=" + UiSafetyPolicy.Preview(active.VcdCode, 16) +
                                                 " · width=" + active.Width + " · value@" + at + "=" +
                                                 cursorDescription)
-                                                .FontFamily("Cascadia Mono").FontSize(12),
+                                                .FontFamily("Cascadia Mono").FontSize(12).TextWrapping(TextWrapping.Wrap),
                                             HStack(6,
                                                 Button("Probe exact tick", () => _ = ProbeCursorAsync())
                                                     .IsEnabled(!busy && !probing && !seekingEdge && checkedIndex is not null &&
@@ -890,58 +938,59 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 .FontSize(11).Opacity(0.75)
                                         ).Grid(row: 0, column: 1)
                                     ),
-                                    HStack(6,
-                                        Button("Read selected page", () => _ = ReadExactAsync(null))
-                                            .IsEnabled(!busy && checkedIndex is not null && active is not null),
-                                        Button("Next page", () => _ = ReadExactAsync(pageData?.Page.NextCursor))
-                                            .IsEnabled(!busy && pageData?.Page.NextCursor is not null),
-                                        Button(textFallback ? "Hide transitions" : "Transitions table",
-                                            () => setTextFallback(!textFallback)),
-                                        Button(details ? "Hide details" : "Details / provenance",
-                                            () => setDetails(!details)),
-                                        Button("Bookmark", () =>
-                                        {
-                                            if (!bookmarks.Contains(at) && bookmarks.Count < 8)
-                                                setBookmarks([.. bookmarks, at]);
-                                        }).AutomationName("Bookmark raw tick in current snapshot"),
-                                        Button("Range start", () => setRangeStart(at)),
-                                        Button("Range end", () => setRangeEnd(at)),
-                                        Button("Zoom range", () => ZoomToWindow(selectedWindow))
-                                            .IsEnabled(selectedWindow is not null)
-                                            .AutomationName("Zoom shared waveform time axis to selected raw-tick range")),
-                                    HStack(5,
-                                        ForEach(bookmarks.Take(8), tick =>
-                                            Button("@" + tick, () => Seek(tick))
-                                                .AutomationName("Go to UI-only tick bookmark " + tick)
-                                                .WithKey(tick.ToString())),
-                                        TextBlock(rangeStart is not null && rangeEnd is not null
-                                            ? "UI-only selection " + Math.Min(rangeStart.Value, rangeEnd.Value) +
-                                                "–" + Math.Max(rangeStart.Value, rangeEnd.Value) + " ticks"
-                                            : "Time-range selection: not set").FontSize(11)),
-                                    HStack(6,
-                                        Button("Copy visible transitions as CSV", () => CopyVisibleTransitions(false))
-                                            .IsEnabled(indexedActive is { PageComplete: true } csvRow &&
-                                                csvRow.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
-                                            .AutomationName("Copy current indexed signal transitions with source SHA"),
-                                        Button("Copy transition SVG markup", () => CopyVisibleTransitions(true))
-                                            .IsEnabled(indexedActive is { PageComplete: true } svgRow &&
-                                                svgRow.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
-                                            .AutomationName("Copy static indexed transition SVG markup with source SHA"),
-                                        TextBlock("Clipboard includes the selected signal name and SHA-256. " +
-                                            "UI-derived, Unqualified.").FontSize(11)),
-                                    HStack(6,
-                                        Button("Save transitions CSV…", () => _ = SaveVisibleTransitionsAsync(false))
-                                            .IsEnabled(indexedActive is { PageComplete: true } saveCsv &&
-                                                saveCsv.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
-                                            .AutomationName("Save current indexed signal transitions as CSV"),
-                                        Button("Save transition SVG…", () => _ = SaveVisibleTransitionsAsync(true))
-                                            .IsEnabled(indexedActive is { PageComplete: true } saveSvg &&
-                                                saveSvg.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
-                                            .AutomationName("Save current indexed signal transitions as SVG"),
-                                        TextBlock("Includes signal name and SHA-256; new local file only. UI-derived, Unqualified.")
-                                            .FontSize(11)),
-                                    textFallback
-                                        ? TransitionTable(active, indexedActive, pageData, plots) : Empty(),
+                                    Expander("Transitions, range and export", VStack(5,
+                                        ToolRow(
+                                            Button("Read selected page", () => _ = ReadExactAsync(null))
+                                                .IsEnabled(!busy && checkedIndex is not null && active is not null),
+                                            Button("Next page", () => _ = ReadExactAsync(pageData?.Page.NextCursor))
+                                                .IsEnabled(!busy && pageData?.Page.NextCursor is not null),
+                                            Button(textFallback ? "Hide transitions" : "Transitions table",
+                                                () => setTextFallback(!textFallback)),
+                                            Button(details ? "Hide details" : "Details / provenance",
+                                                () => setDetails(!details)),
+                                            Button("Bookmark", () =>
+                                            {
+                                                if (!bookmarks.Contains(at) && bookmarks.Count < 8)
+                                                    setBookmarks([.. bookmarks, at]);
+                                            }).AutomationName("Bookmark raw tick in current snapshot"),
+                                            Button("Range start", () => setRangeStart(at)),
+                                            Button("Range end", () => setRangeEnd(at)),
+                                            Button("Zoom range", () => ZoomToWindow(selectedWindow))
+                                                .IsEnabled(selectedWindow is not null)
+                                                .AutomationName("Zoom shared waveform time axis to selected raw-tick range")),
+                                        ToolRow(
+                                            ForEach(bookmarks.Take(8), tick =>
+                                                Button("@" + tick, () => Seek(tick))
+                                                    .AutomationName("Go to UI-only tick bookmark " + tick)
+                                                    .WithKey(tick.ToString())),
+                                            TextBlock(rangeStart is not null && rangeEnd is not null
+                                                ? "UI-only selection " + Math.Min(rangeStart.Value, rangeEnd.Value) +
+                                                    "–" + Math.Max(rangeStart.Value, rangeEnd.Value) + " ticks"
+                                                : "Time-range selection: not set").FontSize(11)),
+                                        ToolRow(
+                                            Button("Copy visible transitions as CSV", () => CopyVisibleTransitions(false))
+                                                .IsEnabled(indexedActive is { PageComplete: true } csvRow &&
+                                                    csvRow.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
+                                                .AutomationName("Copy current indexed signal transitions with source SHA"),
+                                            Button("Copy transition SVG markup", () => CopyVisibleTransitions(true))
+                                                .IsEnabled(indexedActive is { PageComplete: true } svgRow &&
+                                                    svgRow.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
+                                                .AutomationName("Copy static indexed transition SVG markup with source SHA"),
+                                            TextBlock("Clipboard includes the selected signal name and SHA-256. " +
+                                                "UI-derived, Unqualified.").FontSize(11)),
+                                        ToolRow(
+                                            Button("Save transitions CSV…", () => _ = SaveVisibleTransitionsAsync(false))
+                                                .IsEnabled(indexedActive is { PageComplete: true } saveCsv &&
+                                                    saveCsv.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
+                                                .AutomationName("Save current indexed signal transitions as CSV"),
+                                            Button("Save transition SVG…", () => _ = SaveVisibleTransitionsAsync(true))
+                                                .IsEnabled(indexedActive is { PageComplete: true } saveSvg &&
+                                                    saveSvg.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
+                                                .AutomationName("Save current indexed signal transitions as SVG"),
+                                            TextBlock("Includes signal name and SHA-256; new local file only. UI-derived, Unqualified.")
+                                                .FontSize(11)),
+                                        textFallback
+                                            ? TransitionTable(active, indexedActive, pageData, plots) : Empty())),
                                     details
                                         ? VStack(3,
                                             TextBlock("Published observation, execution origin unproven; " +
@@ -966,9 +1015,19 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                             TextBlock(diagnostic).FontSize(11),
                                             WorkspaceChrome.Disclaimer())
                                         : TextBlock(diagnostic).FontSize(11).Opacity(0.65)
-                                ).Padding(5)
+                                ).Padding(8))).Grid(row: 1, column: 0)
         );
     }
+
+    private static Element ToolRow(params Element[] children) =>
+        ScrollView(HStack(6, children))
+            .ContentOrientation(ScrollingContentOrientation.Horizontal)
+            .HorizontalScrollMode(ScrollingScrollMode.Enabled);
+
+    private static Element Track(Element label, Element plot, double width) =>
+        Grid(columns: [GridSize.Px(SignalColumnWidth), GridSize.Px(width)],
+            rows: [GridSize.Px(TrackHeight)],
+            label.Grid(row: 0, column: 0), plot.Grid(row: 0, column: 1));
 
     private static Element SignalBrowser(WaveformSignalHierarchy hierarchy,
         StudioSignalDescription[] choices, bool hasNext, bool searching,
@@ -1004,7 +1063,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                         chooseScope(child);
                         moveScope(0);
                         move(0);
-                    }).Width(188).Height(26)
+                    }).Width(188).MinHeight(32)
                     .AutomationName("Open signal scope " + child)
                     .WithKey(child)),
             TextBox(query, text => { search(text); move(0); },
@@ -1027,10 +1086,10 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                     {
                         if (pinned) reveal(s);
                         else pin(s);
-                    }).Width(154).Height(28)
+                    }).Width(154).MinHeight(32)
                         .AutomationName((pinned ? "Reveal pinned " : "Pin and reveal ") +
                             s.HierarchicalName + ", code " + s.VcdCode + ", width " + s.Width),
-                    pinned ? Button("−", () => pin(s)).Width(30).Height(28)
+                    pinned ? Button("−", () => pin(s)).Width(30).MinHeight(32)
                         .AutomationName("Unpin " + s.HierarchicalName) : Empty())
                     .WithKey(s.HierarchicalName + "|" + s.VcdCode);
             }),
@@ -1038,14 +1097,6 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 ? TextBlock("Scope tree bounded; more scopes not materialized.").FontSize(10)
                 : Empty()
         ).Width(194);
-    }
-
-    private static Brush Pen(string key)
-    {
-        if (Microsoft.UI.Xaml.Application.Current is { } app &&
-            app.Resources.TryGetValue(key, out object value) && value is Brush brush)
-            return brush;
-        return new SolidColorBrush(Microsoft.UI.Colors.Black);
     }
 
     private static Element DrawRuler(WaveformTickWindow window, ulong cursor, ulong? a,
@@ -1056,12 +1107,11 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         List<Element> elements = new(marks.Count * 2 + 4);
         foreach (WaveformRulerMark mark in marks)
         {
-            elements.Add(Line(mark.X, 16, mark.X, 32)
-                .Stroke(Pen("TextFillColorPrimaryBrush")));
+            elements.Add(PlotRule(Math.Min(mark.X, width - 1), 20, 1, 14,
+                "TextFillColorPrimaryBrush"));
             elements.Add(TextBlock(mark.VisibleLabel).FontSize(10)
-                .AutomationName("Exact VCD time " + mark.Label).Set(c =>
-                    Microsoft.UI.Xaml.Controls.Canvas.SetLeft(
-                        (Microsoft.UI.Xaml.UIElement)c, mark.LabelLeft)));
+                .ToolTip(mark.Label).AutomationName("Exact VCD time " + mark.Label)
+                .Canvas(mark.LabelLeft, 2));
         }
         Markers(elements, window, cursor, a, b, width);
         return Canvas(elements.ToArray()).Width(width).Height(36)
@@ -1083,17 +1133,16 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 double x2 = WaveformPreviewIndex.X(span.End, window, (int)width);
                 string logic = WaveformPreviewIndex.Logic(span.Value, row.Signal.Width);
                 double y = logic == "1" ? 3 : logic == "0" ? 29 : 16;
-                elements.Add(Line(x1, y, x2, y).Stroke(Pen("TextFillColorPrimaryBrush"))
-                    .StrokeThickness(2));
+                if (x2 > x1)
+                    elements.Add(PlotRule(x1, y, x2 - x1, 2, "TextFillColorPrimaryBrush"));
                 if ((logic is "X" or "Z" or "X/Z" or "?" or "BUS") && x2 - x1 >= 24)
-                    elements.Add(TextBlock(logic).FontSize(11).Set(c =>
-                        Microsoft.UI.Xaml.Controls.Canvas.SetLeft((Microsoft.UI.Xaml.UIElement)c, x1 + 3)));
+                    elements.Add(TextBlock(logic).FontSize(10).Canvas(x1 + 3, 19));
             }
             foreach (StudioVcdTransition transition in row.Changes)
             {
                 double x = WaveformPreviewIndex.X(transition.Timestamp, window, (int)width);
-                elements.Add(Line(x, 3, x, 29).Stroke(Pen("SystemAccentColorBrush"))
-                    .StrokeThickness(1));
+                elements.Add(PlotRule(Math.Min(x, width - 1), 3, 1, 27,
+                    "TextFillColorPrimaryBrush"));
             }
         }
         Markers(elements, window, cursor, a, b, width);
@@ -1103,6 +1152,9 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 (row.Dense ? ", dense / partial; no interpolated edges" : ""));
     }
 
+    private static Element PlotRule(double x, double y, double width, double height, string brushKey) =>
+        Border(Empty()).Background(Theme.Ref(brushKey)).Width(width).Height(height).Canvas(x, y);
+
     private static void Markers(List<Element> elements, WaveformTickWindow window,
         ulong cursor, ulong? a, ulong? b, double width)
     {
@@ -1110,8 +1162,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         {
             if (tick is not { } value || value < window.Start || value > window.End) continue;
             double x = WaveformPreviewIndex.X(value, window, (int)width);
-            elements.Add(Line(x, 0, x, 34).Stroke(Pen("SystemAccentColorBrush"))
-                .StrokeThickness(1));
+            elements.Add(PlotRule(Math.Min(x, width - 1), 0, 1, 34,
+                "AccentTextFillColorPrimaryBrush"));
         }
     }
 

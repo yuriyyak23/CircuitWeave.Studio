@@ -18,20 +18,21 @@ internal sealed class SimulationStagePage : Component<SessionPageProps>
     public override Element Render()
     {
         (int selected, Action<int> setSelected) = UseState(0);
-        return VStack(7,
+        return Grid(columns: [GridSize.Star()], rows: [GridSize.Auto, GridSize.Star()],
             HStack(8,
                 Button(selected == 0 ? "● Waveforms" : "Waveforms", () => setSelected(0))
                     .AutomationName("Simulation waveform subview"),
                 Button(selected == 1 ? "● Retire Explorer" : "Retire Explorer", () => setSelected(1))
                     .AutomationName("Simulation retire event subview"),
                 Button(selected == 2 ? "● CPU Inspector" : "CPU Inspector", () => setSelected(2))
-                    .AutomationName("Simulation published processor blocks subview")),
-            selected switch
+                    .AutomationName("Simulation published processor blocks subview"))
+                .Padding(4).Grid(row: 0, column: 0),
+            (selected switch
             {
                 1 => Component<RetireWorkspacePage, SessionPageProps>(Props),
                 2 => Component<CpuInspectorPage, SessionPageProps>(Props),
                 _ => Component<SimulationWorkspacePage, SessionPageProps>(Props)
-            });
+            }).Grid(row: 1, column: 0));
     }
 }
 

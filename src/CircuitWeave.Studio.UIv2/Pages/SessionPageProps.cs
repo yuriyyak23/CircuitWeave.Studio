@@ -7,7 +7,7 @@ using CircuitWeave.Studio.UIv2.Tooling;
 namespace CircuitWeave.Studio.UIv2.Pages;
 
 internal sealed record SessionPageProps(StudioWorkspaceSession? Session, bool Stale,
-    long Revision = 0);
+    long Revision = 0, string? SelectedHwirNode = null);
 internal sealed record HwirPageProps(StudioWorkspaceSession? Session, bool Stale,
     string? SelectedId, Action<string> SelectNode, long Revision);
 internal sealed record SourcePageProps(StudioWorkspaceSession? Session, bool Stale,

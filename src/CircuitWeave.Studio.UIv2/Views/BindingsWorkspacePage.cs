@@ -65,11 +65,11 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
             choices.Refusal is not null;
         string[] manifestLabels = choices.Manifests.Select((x, i) =>
             (i + 1) + ". " + UiSafetyPolicy.Preview(x.Artifact.Id, 52) +
-            " · " + UiSafetyPolicy.Preview(x.ActualSha256, 12) +
+            " · " + x.ActualSha256[..Math.Min(12, x.ActualSha256.Length)] +
             " · " + x.ActualSize + " B").ToArray();
         string[] lockLabels = choices.Locks.Select((x, i) =>
             (i + 1) + ". " + UiSafetyPolicy.Preview(x.Artifact.Id, 52) +
-            " · " + UiSafetyPolicy.Preview(x.ActualSha256, 12) +
+            " · " + x.ActualSha256[..Math.Min(12, x.ActualSha256.Length)] +
             " · " + x.ActualSize + " B").ToArray();
         int selectedManifest = choices.Manifests.Length == 0 ? 0 :
             Math.Clamp(chosenManifest, 0, choices.Manifests.Length - 1);

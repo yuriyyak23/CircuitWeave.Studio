@@ -1059,7 +1059,7 @@ internal sealed class StudioRoot : Component
         {
             _ = LoadToolsAsync(StartupOptions.InitialToolProfile ?? preferences.ProfilePath);
             if (StartupOptions.InitialProject is { } initial)
-                _ = OpenAsync(initial);
+                _ = OpenAsync(initial, solutionFile: StudioSolutionFile.HasSolutionExtension(initial));
             return () =>
             {
                 _bindingChoiceGate.Dispose();

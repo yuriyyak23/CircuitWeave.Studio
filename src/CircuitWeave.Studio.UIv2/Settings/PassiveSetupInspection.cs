@@ -43,7 +43,7 @@ public static class PassiveSetupInspector
                 inspected ? "Inspected profile paths/declarations (NOT runtime qualified)" :
                 "Not configured: no inspected local pins";
             return new(settings.ProfilePath, reportPath, root,
-                settings.DownloadedArtifacts.Count, settings.Declarations.Count,
+                settings.DownloadedArtifacts.Count(x => x.Status == "downloaded"), settings.Declarations.Count,
                 settings.Profile?.Tools.Count ?? 0, inspected, Approved: false, status,
                 scripts is null
                     ? "Install/profile scripts unavailable here. Use an operator-controlled source checkout."

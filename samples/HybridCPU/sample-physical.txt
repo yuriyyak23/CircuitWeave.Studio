@@ -1,0 +1,2 @@
+Studio sample — physical analysis NotRun.
+No target, netlist, constraints, library or timing observations are supplied.

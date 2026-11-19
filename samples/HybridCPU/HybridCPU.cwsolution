@@ -7,7 +7,13 @@
   "tabs": [
     "Overview",
     "Sources",
-    "Hwir"
+    "Bindings",
+    "Hwir",
+    "Optimization",
+    "Rtl",
+    "Simulation",
+    "Verification",
+    "Physical"
   ],
   "activeTab": "Sources"
 }

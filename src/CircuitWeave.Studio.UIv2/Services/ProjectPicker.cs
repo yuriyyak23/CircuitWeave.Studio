@@ -14,6 +14,7 @@ internal static class ProjectPicker
         {
             FileOpenPicker open = new(window.AppWindow.Id);
             open.FileTypeFilter.Add(StudioSolutionFile.Extension);
+            open.FileTypeFilter.Add(StudioSolutionFile.ProjectExtension);
             return (await open.PickSingleFileAsync())?.Path;
         }
         FileSavePicker picker = new(window.AppWindow.Id)
@@ -22,6 +23,7 @@ internal static class ProjectPicker
             DefaultFileExtension = StudioSolutionFile.Extension
         };
         picker.FileTypeChoices.Add("CircuitWeave Studio solution", new List<string> { StudioSolutionFile.Extension });
+        picker.FileTypeChoices.Add("CircuitWeave Studio project", new List<string> { StudioSolutionFile.ProjectExtension });
         return (await picker.PickSaveFileAsync())?.Path;
     }
 

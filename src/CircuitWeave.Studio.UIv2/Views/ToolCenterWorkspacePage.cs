@@ -69,7 +69,9 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                     .AutomationName("Cancel executable SHA inspection; no approval is granted")),
             TextBlock(settings is null
                 ? "Setup inventory: no current profile capture."
-                : "Setup inventory: Downloaded " + settings.DownloadedArtifacts.Count +
+                : "Download report entries " + settings.DownloadedArtifacts.Count +
+                    " · Downloaded " + settings.DownloadedArtifacts.Count(x => x.Status == "downloaded") +
+                    " · Errors " + settings.DownloadedArtifacts.Count(x => x.Status == "error") +
                   " · Declared " + settings.Declarations.Count +
                   " · Configured " + (settings.Profile?.Tools.Count ?? 0)).FontSize(12),
             TextBlock("Profile: " + snapshot.Readiness + " · " + snapshot.ReasonCode +
