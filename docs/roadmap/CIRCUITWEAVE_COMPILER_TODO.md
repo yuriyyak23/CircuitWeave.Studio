@@ -4,6 +4,10 @@
 
 ## Required for an end-to-end real pipeline (blocking)
 
+Current cross-repo milestones and ownership are tracked in the [Studio refactoring plan](Studio_Refactoring_Plan.md). The checklist below describes remaining production acceptance, including work that already has bounded candidate implementations.
+
+- [ ] **CW-STUDIO-11: Bounded compiler provenance projection.** Version the producer-owned view of compiler input closure, selected source entries, MethodDef identity, generated outputs, PE/PDB and admission diagnostics. Define publishable argv fields, size limits and artifact identity. Keep raw captures with their producer. Verify the projection with the actual Studio consumer and explicit missing, stale and ambiguous fallbacks.
+
 - [ ] **CW-STUDIO-01: Production C# → admitted HWIR.** Implement Golden exact-symbol/source-closure admission, `HwComponent` elaboration and fail-closed HWIR validator. Return canonical HWIR artifact + source owner identity; do not label synthetic AddWord as extracted.
 - [ ] **CW-STUDIO-02: Canonical HWIR serialization and immutable build artifacts.** Enforce strict `hwir/v0.1` (or explicitly versioned successor), exact subtype semantics, deterministic hashes, target, source commit, generator versions and lock digest. Separate candidate and accepted.
 - [ ] **CW-STUDIO-03: CIRCT backend and published RTL.** Implement real `hw/comb/seq` lowering, pinned `circt-opt`/Verilog exporter, toolchain provenance, actual `*.sv` artifacts, target clock/reset and explicit failures when no RTL is generated.

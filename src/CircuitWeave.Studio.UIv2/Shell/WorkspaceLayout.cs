@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.UIv2.State;
+using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.UIv2.Commands;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -12,11 +13,11 @@ using static Microsoft.UI.Reactor.Factories;
 namespace CircuitWeave.Studio.UIv2.Shell;
 
 internal sealed record WorkspaceLayoutProps(
-    Element Menu, Element Toolbar, Element Explorer, Element Documents,
+    Element Menu, Element Explorer, Element Documents,
     Element Inspector, Element Output, Element Status,
     UiLayoutState Layout,
     Element Palette, bool PaletteVisible, Action<WorkspaceShortcut> Shortcut,
-    Action<UiLayoutState> SetLayout, ElementTheme RequestedTheme);
+    Action<UiLayoutState> SetLayout, ElementTheme RequestedTheme, UiLanguage Language);
 
 /// <summary>Conventional desktop IDE layout; no extra nested ActivityBar/breadcrumb toolbar.</summary>
 internal sealed class WorkspaceLayout : Component<WorkspaceLayoutProps>
@@ -59,8 +60,41 @@ internal sealed class WorkspaceLayout : Component<WorkspaceLayoutProps>
             args.Handled = true;
         }
 
-        return Border(Empty()).Background(Theme.DividerStroke)
-            .AutomationName($"Resize {pane}")
+        void OnKeyDown(object sender, KeyRoutedEventArgs args)
+        {
+            int step = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+                & CoreVirtualKeyStates.Down) != 0 ? 32 : 8;
+            bool horizontal = pane == UiLayoutPane.Output;
+            int delta = args.Key switch
+            {
+                VirtualKey.Left when !horizontal => -step,
+                VirtualKey.Right when !horizontal => step,
+                VirtualKey.Up when horizontal => -step,
+                VirtualKey.Down when horizontal => step,
+                _ => 0
+            };
+            bool min = args.Key == VirtualKey.Home;
+            bool max = args.Key == VirtualKey.End;
+            if (delta == 0 && !min && !max) return;
+            if (pane is UiLayoutPane.Inspector or UiLayoutPane.Output) delta = -delta;
+            UiLayoutState next = Props.Layout.ResizePaneByKeyboard(pane, delta, min, max);
+            if (next != Props.Layout) Props.SetLayout(next);
+            args.Handled = true;
+        }
+
+        double minimum = pane switch
+        {
+            UiLayoutPane.Explorer => 200,
+            UiLayoutPane.Inspector => 220,
+            _ => 96
+        };
+        double maximum = pane == UiLayoutPane.Output ? 400 : 480;
+        return Border(Empty()).Background(Theme.DividerStroke).IsTabStop(true)
+            .AutomationName(WorkspaceLayoutUiStrings.ResizeAutomationName(pane, Props.Language))
+            .Semantics(role: "slider", value: $"{size} DIP",
+                rangeValue: size, rangeMin: minimum, rangeMax: maximum)
+            .HelpText(WorkspaceLayoutUiStrings.ResizeHelpText(pane, Props.Language))
+            .OnKeyDown(OnKeyDown)
             .OnPointerPressed((sender, args) =>
             {
                 if (sender is not UIElement handle ||
@@ -86,6 +120,10 @@ internal sealed class WorkspaceLayout : Component<WorkspaceLayoutProps>
 
     public override Element Render()
     {
+        (double viewportWidth, Action<double> setViewportWidth) = UseState(double.PositiveInfinity);
+        (UiLayoutPane? narrowSelection, Action<UiLayoutPane?> setNarrowSelection) = UseState<UiLayoutPane?>(null);
+        bool narrow = WorkspaceViewportProjection.IsNarrow(viewportWidth);
+
         void OnPreviewShortcut(object _, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs args)
         {
             bool ctrl = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
@@ -104,43 +142,82 @@ internal sealed class WorkspaceLayout : Component<WorkspaceLayoutProps>
         }
 
         UiLayoutState layout = Props.Layout.Normalize();
+        bool explorerVisible = WorkspaceViewportProjection.IsPaneVisible(
+            UiLayoutPane.Explorer, viewportWidth, layout, narrowSelection);
+        bool inspectorVisible = WorkspaceViewportProjection.IsPaneVisible(
+            UiLayoutPane.Inspector, viewportWidth, layout, narrowSelection);
+        bool outputVisible = !narrow && layout.OutputVisible;
+
+        Element narrowPaneTabs = narrow
+            ? VStack(3,
+                TextBlock(WorkspaceLayoutUiStrings.NarrowModeHelp(Props.Language))
+                    .FontSize(11).AutomationName(WorkspaceLayoutUiStrings.NarrowModeHelp(Props.Language)),
+                HStack(4, new UiLayoutPane?[] { null, UiLayoutPane.Explorer, UiLayoutPane.Inspector, UiLayoutPane.Output }
+                    .Select(pane => Button((narrowSelection == pane ? "✓ " : "") +
+                            WorkspaceLayoutUiStrings.NarrowPaneName(pane, Props.Language),
+                        () => setNarrowSelection(pane))
+                        .AutomationName(WorkspaceLayoutUiStrings.NarrowPaneAutomationName(
+                            pane, narrowSelection == pane, Props.Language)))
+                    .ToArray())
+            ).Padding(4)
+            : Empty();
+
+        Element center = narrowSelection switch
+        {
+            UiLayoutPane.Explorer when narrow => Props.Explorer,
+            UiLayoutPane.Inspector when narrow => Props.Inspector,
+            UiLayoutPane.Output when narrow => Props.Output,
+            _ => Props.Documents
+        };
+
         Element content = Grid(
             columns: [
-                GridSize.Px(layout.ExplorerVisible ? layout.ExplorerWidth : 0),
-                GridSize.Px(layout.ExplorerVisible ? HandleSize : 0),
+                GridSize.Px(explorerVisible && !narrow ? layout.ExplorerWidth : 0),
+                GridSize.Px(explorerVisible && !narrow ? HandleSize : 0),
                 GridSize.Star(),
-                GridSize.Px(layout.InspectorVisible ? HandleSize : 0),
-                GridSize.Px(layout.InspectorVisible ? layout.InspectorWidth : 0)
+                GridSize.Px(inspectorVisible && !narrow ? HandleSize : 0),
+                GridSize.Px(inspectorVisible && !narrow ? layout.InspectorWidth : 0)
             ],
             rows: [GridSize.Star()],
-            layout.ExplorerVisible ? Border(Props.Explorer).Background(Theme.CardBackground)
+            explorerVisible && !narrow ? Border(Props.Explorer).Background(Theme.CardBackground)
                 .Grid(row:0,column:0) : Empty(),
-            layout.ExplorerVisible ? ResizeHandle(UiLayoutPane.Explorer, layout.ExplorerWidth)
+            explorerVisible && !narrow ? ResizeHandle(UiLayoutPane.Explorer, layout.ExplorerWidth)
                 .Grid(row:0,column:1) : Empty(),
-            Props.Documents.Grid(row:0,column:2),
-            layout.InspectorVisible ? ResizeHandle(UiLayoutPane.Inspector, layout.InspectorWidth)
+            center.Grid(row:0,column:2),
+            inspectorVisible && !narrow ? ResizeHandle(UiLayoutPane.Inspector, layout.InspectorWidth)
                 .Grid(row:0,column:3) : Empty(),
-            layout.InspectorVisible ? Border(Props.Inspector).Background(Theme.CardBackground)
+            inspectorVisible && !narrow ? Border(Props.Inspector).Background(Theme.CardBackground)
                 .Grid(row:0,column:4) : Empty()
         );
 
+        Element responsiveContent = narrow
+            ? Grid(columns: [GridSize.Star()], rows: [GridSize.Auto, GridSize.Star()],
+                narrowPaneTabs.Grid(row: 0, column: 0),
+                content.Grid(row: 1, column: 0))
+            : content;
+
         return Grid(
             columns: [GridSize.Star()],
-            rows: [GridSize.Auto,GridSize.Auto,GridSize.Auto,GridSize.Star(),
-                GridSize.Px(layout.OutputVisible ? HandleSize : 0),
-                GridSize.Px(layout.OutputVisible ? layout.OutputHeight : 0),GridSize.Auto],
+            rows: [GridSize.Auto,GridSize.Auto,GridSize.Star(),
+                GridSize.Px(outputVisible ? HandleSize : 0),
+                GridSize.Px(outputVisible ? layout.OutputHeight : 0),GridSize.Auto],
             Props.Menu.Grid(row:0,column:0),
-            Props.Toolbar.Grid(row:1,column:0),
-            Props.PaletteVisible ? Props.Palette.Grid(row:2,column:0) : Empty(),
-            content.Grid(row:3,column:0),
-            layout.OutputVisible ? ResizeHandle(UiLayoutPane.Output, layout.OutputHeight)
+            Props.PaletteVisible ? Props.Palette.Grid(row:1,column:0) : Empty(),
+            responsiveContent.Grid(row:2,column:0),
+            outputVisible ? ResizeHandle(UiLayoutPane.Output, layout.OutputHeight)
+                .Grid(row:3,column:0) : Empty(),
+            outputVisible ? Border(Props.Output).Background(Theme.CardBackground)
                 .Grid(row:4,column:0) : Empty(),
-            layout.OutputVisible ? Border(Props.Output).Background(Theme.CardBackground)
-                .Grid(row:5,column:0) : Empty(),
-            Props.Status.Grid(row:6,column:0)
+            Props.Status.Grid(row:5,column:0)
         ).RequestedTheme(Props.RequestedTheme)
             .Background(Theme.SolidBackground)
-            .OnPreviewKeyDown(OnPreviewShortcut);
+            .OnPreviewKeyDown(OnPreviewShortcut)
+            .OnSizeChanged((_, args) =>
+            {
+                double nextWidth = args.NewSize.Width;
+                if (double.IsFinite(nextWidth) && Math.Abs(nextWidth - viewportWidth) >= 1)
+                    setViewportWidth(nextWidth);
+            });
     }
 }
 

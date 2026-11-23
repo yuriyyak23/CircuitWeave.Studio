@@ -46,10 +46,107 @@ bool smtDuplicateRetry = args.Length == 2 && args[1] == "--smt-duplicate-retry";
 bool smtNominationRepeat = args.Length == 2 && args[1] == "--smt-nomination-repeat";
 bool formalCandidateBundle = args.Length == 2 && args[1] == "--formal-candidate-bundle";
 bool genericWorkspace = args.Length == 2 && args[1] == "--generic-workspace";
-if (!csrCandidate && !powerControlCsrCandidate && !vectorPodCsrCandidate && !immediateDispatchCandidate && !unsupportedImmediateDispatchCandidate && !vectorPodLegacyCandidate && !unsupportedVectorPodReceipt && !schedulerRunEvidence && !schedulerCycleCounter && !stageflowCsrSemantics && !smtRankTail && !smtRankCollected && !csrStorageEventCrosscheck && !memoryLogicalEventCandidate && !pipelineMemoryStepReceipts && !assistRankedCandidateChain && !assistReservation && !assistAttemptChain && !stageBLane && !smtAssistRankReachability && !consumedDecodedBundleSlots && !pageFaultDelivery && !stageAwareFaultWinner && !trapEntryRetire && !schedulerTdmPhase && !vectorSegmentRead && !schedulerTdmLegacyRank && !schedulerTdmPortState && !smtLegalityGuardPlane && !pageFaultComposed && !pageFaultComposedV2 && !smtDuplicateRetry && !smtNominationRepeat && !formalCandidateBundle && !genericWorkspace && args.Length is not (1 or 4))
+bool multiplywordCleanBaseline = args.Length == 2 && args[1] == "--multiplyword-clean-baseline";
+if (!csrCandidate && !powerControlCsrCandidate && !vectorPodCsrCandidate && !immediateDispatchCandidate && !unsupportedImmediateDispatchCandidate && !vectorPodLegacyCandidate && !unsupportedVectorPodReceipt && !schedulerRunEvidence && !schedulerCycleCounter && !stageflowCsrSemantics && !smtRankTail && !smtRankCollected && !csrStorageEventCrosscheck && !memoryLogicalEventCandidate && !pipelineMemoryStepReceipts && !assistRankedCandidateChain && !assistReservation && !assistAttemptChain && !stageBLane && !smtAssistRankReachability && !consumedDecodedBundleSlots && !pageFaultDelivery && !stageAwareFaultWinner && !trapEntryRetire && !schedulerTdmPhase && !vectorSegmentRead && !schedulerTdmLegacyRank && !schedulerTdmPortState && !smtLegalityGuardPlane && !pageFaultComposed && !pageFaultComposedV2 && !smtDuplicateRetry && !smtNominationRepeat && !formalCandidateBundle && !genericWorkspace && !multiplywordCleanBaseline && args.Length is not (1 or 4))
     throw new ArgumentException("Usage: EXT08 ProducerBundleProbe <studio.project.json> [source-sha256 source-commit source-kind] | <studio.project.json> --csr-candidate | --power-control-csr-candidate | --vector-pod-csr-candidate");
 
 var projectPath = Path.GetFullPath(args[0]);
+if (multiplywordCleanBaseline)
+{
+    var result = await new StudioWorkspaceLoader().OpenAsync(projectPath);
+    if (!result.Success || result.Value is not { } session)
+        throw new InvalidDataException("Clean MultiplyWord publication rejected by Studio: " + result.Error);
+
+    string[] expectedIds = ["bridge-provenance", "dot", "hwir", "scalar-mlir", "source-map"];
+    Require(session.Project.SchemaVersion == StudioContractVersions.Project &&
+            session.Project.ProjectId == "hybridcpu-multiplyword" &&
+            session.Project.DefaultGraphArtifactId == "hwir",
+        "fresh MultiplyWord publication is admitted under the Studio project contract");
+    Require(session.Graph.Trust == StudioDocumentTrust.StructuralOnly &&
+            session.Graph.Nodes.Count > 0 && session.Graph.TopModuleId.Length > 0,
+        "published HWIR imports as a non-empty StructuralOnly graph");
+    Require(session.Project.Artifacts.Select(item => item.Id).Order(StringComparer.Ordinal)
+                .SequenceEqual(expectedIds.Order(StringComparer.Ordinal), StringComparer.Ordinal) &&
+            session.Project.Artifacts.ToDictionary(item => item.Id, item => item.Kind, StringComparer.Ordinal)
+                .OrderBy(item => item.Key, StringComparer.Ordinal)
+                .SequenceEqual(new Dictionary<string, StudioArtifactKind>(StringComparer.Ordinal)
+                {
+                    ["bridge-provenance"] = StudioArtifactKind.BridgeProvenance,
+                    ["dot"] = StudioArtifactKind.DotGraph,
+                    ["hwir"] = StudioArtifactKind.HardwareIr,
+                    ["scalar-mlir"] = StudioArtifactKind.Mlir,
+                    ["source-map"] = StudioArtifactKind.SourceMap
+                }.OrderBy(item => item.Key, StringComparer.Ordinal)) &&
+            session.Artifacts.Count == expectedIds.Length &&
+            session.Artifacts.All(item => item.HasDeclaredDigest &&
+                item.ActualSize == item.Artifact.ByteLength &&
+                string.Equals(item.ActualSha256, item.Artifact.Sha256, StringComparison.OrdinalIgnoreCase)),
+        "all five declared publication artifacts are present and match manifest SHA-256 and byte length");
+    Require(session.SourceMap is { Mappings.Count: > 0 } sourceMap &&
+            sourceMap.SnapshotId == session.Project.ProjectId &&
+            session.BridgeProvenance is not null &&
+            session.Artifacts.Any(item => item.Artifact.Id == "bridge-provenance" &&
+                item.Artifact.Kind == StudioArtifactKind.BridgeProvenance),
+        "source map and bridge provenance are available as ordinary pinned artifacts");
+
+    string root = Path.GetDirectoryName(projectPath)!;
+    async Task<StudioLoadResult<StudioWorkspaceSession>> MutatedCopyAsync(string caseName,
+        Action<string, JsonObject> mutate)
+    {
+        string scratch = Path.Combine(Path.GetTempPath(), "cwstudio-ext08-multiplyword-" +
+            caseName + "-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            CopyTreeWithoutReparsePoints(root, scratch);
+            string copiedManifest = Path.Combine(scratch, Path.GetFileName(projectPath));
+            JsonObject manifest = JsonNode.Parse(await File.ReadAllBytesAsync(copiedManifest))!.AsObject();
+            mutate(scratch, manifest);
+            await File.WriteAllTextAsync(copiedManifest, manifest.ToJsonString());
+            return await new StudioWorkspaceLoader().OpenAsync(copiedManifest);
+        }
+        finally
+        {
+            if (Directory.Exists(scratch)) Directory.Delete(scratch, recursive: true);
+        }
+    }
+
+    var staleSha = await MutatedCopyAsync("sha", (_, manifest) =>
+    {
+        JsonObject hwir = manifest["artifacts"]!.AsArray().Select(node => node!.AsObject())
+            .Single(item => item["id"]!.GetValue<string>() == "hwir");
+        hwir["sha256"] = new string('0', 64);
+    });
+    Require(!staleSha.Success && staleSha.Error == "Artifact SHA-256 mismatch.",
+        "a stale declared SHA-256 pin is refused");
+
+    var staleSize = await MutatedCopyAsync("size", (scratch, manifest) =>
+    {
+        JsonObject hwir = manifest["artifacts"]!.AsArray().Select(node => node!.AsObject())
+            .Single(item => item["id"]!.GetValue<string>() == "hwir");
+        hwir["byteLength"] = hwir["byteLength"]!.GetValue<long>() + 1;
+    });
+    Require(!staleSize.Success && staleSize.Error == "Artifact byte length differs from manifest.",
+        "a manifest byte-length mismatch is refused");
+
+    var missing = await MutatedCopyAsync("missing", (scratch, manifest) =>
+    {
+        JsonObject hwir = manifest["artifacts"]!.AsArray().Select(node => node!.AsObject())
+            .Single(item => item["id"]!.GetValue<string>() == "hwir");
+        string missingPath = Path.Combine(scratch, hwir["relativePath"]!.GetValue<string>());
+        File.Delete(missingPath);
+    });
+    Require(!missing.Success && missing.Error == "Artifact path escapes workspace or does not exist.",
+        "a missing referenced HWIR is refused with the artifact-path missing diagnostic");
+
+    var unsupportedVersion = await MutatedCopyAsync("version", (_, manifest) =>
+        manifest["schemaVersion"] = "cwstudio.project/v999");
+    Require(!unsupportedVersion.Success && unsupportedVersion.Error ==
+            "Unsupported Studio schemaVersion (expected " + StudioContractVersions.Project + ").",
+        "an unsupported project schema version is refused with the exact schema diagnostic");
+
+    Console.WriteLine("EXT08 clean MultiplyWord E2E PASS: 5 pinned artifacts admitted; SHA/size/missing/version mutations refused on disposable copies; StructuralOnly; no EDA/proof claim.");
+    return;
+}
 if (genericWorkspace)
 {
     var result = await new StudioWorkspaceLoader().OpenAsync(projectPath);
@@ -3353,5 +3450,38 @@ static void CopyTree(string source, string destination)
         var target = Path.Combine(destination, relative);
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         File.Copy(file, target, overwrite: false);
+    }
+}
+
+static void CopyTreeWithoutReparsePoints(string source, string destination)
+{
+    FileAttributes sourceAttributes = File.GetAttributes(source);
+    if ((sourceAttributes & FileAttributes.ReparsePoint) != 0 ||
+        (sourceAttributes & FileAttributes.Directory) == 0)
+        throw new InvalidDataException("MultiplyWord fixture root must be a regular directory without reparse points.");
+
+    Directory.CreateDirectory(destination);
+    CopyDirectory(source, destination);
+
+    static void CopyDirectory(string currentSource, string currentDestination)
+    {
+        foreach (string entry in Directory.EnumerateFileSystemEntries(currentSource))
+        {
+            FileAttributes attributes = File.GetAttributes(entry);
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("MultiplyWord fixture contains a reparse point: " + entry);
+
+            string target = Path.Combine(currentDestination, Path.GetFileName(entry));
+            if ((attributes & FileAttributes.Directory) != 0)
+            {
+                Directory.CreateDirectory(target);
+                CopyDirectory(entry, target);
+            }
+            else
+            {
+                Directory.CreateDirectory(currentDestination);
+                File.Copy(entry, target, overwrite: false);
+            }
+        }
     }
 }

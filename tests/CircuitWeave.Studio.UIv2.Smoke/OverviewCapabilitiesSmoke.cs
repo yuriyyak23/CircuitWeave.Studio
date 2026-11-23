@@ -1,6 +1,8 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Navigation;
+using CircuitWeave.Studio.UIv2.Localization;
+using CircuitWeave.Studio.UIv2.Services;
 
 // Synthetic, TEST-ONLY fixtures; never hardware evidence.
 internal static class OverviewCapabilitiesSmoke
@@ -21,6 +23,53 @@ internal static class OverviewCapabilitiesSmoke
             x.Evidence == OverviewEvidenceState.Unknown &&
             x.Tool == OverviewToolState.NotInspected),
             "all empty facets are unknown/no-project");
+        Check(OverviewUiStrings.Translate("Project Overview", UiLanguage.Russian) == "Обзор проекта" &&
+            OverviewUiStrings.StageTitle(StageId.Hwir, UiLanguage.Russian) == "HWIR" &&
+            OverviewUiStrings.StageTitle(StageId.Sources, UiLanguage.Russian) == "Исходники" &&
+            OverviewUiStrings.ArtifactSummary(empty.Single(x => x.Stage.Id == StageId.Sources), UiLanguage.Russian) == "Нет проекта" &&
+            OverviewUiStrings.Translate("fixture publication title", UiLanguage.Russian) == "fixture publication title",
+            "Russian Overview localizes UI-owned labels while preserving unknown producer/project text");
+        Check(OverviewUiStrings.Translate("Open repository sample · StructuralOnly", UiLanguage.Russian) ==
+            "Открыть тестовый проект · только структурные данные" &&
+            OverviewUiStrings.Translate("Explicitly open HybridCPU repository sample; no tools or producer are started", UiLanguage.Russian)
+                .Contains("не запускаются", StringComparison.Ordinal),
+            "sample entry is Russian and explicitly states that producer/tools do not start");
+        Check(RepositorySampleLocator.HasExpectedProjectId("hybridcpu-studio-examples") &&
+            !RepositorySampleLocator.HasExpectedProjectId("replacement-project"),
+            "repository sample admission is bound to its expected project identity");
+
+        string locatorRoot = Path.Combine(Path.GetTempPath(), "cw-sample-locator-" + Guid.NewGuid().ToString("N"));
+        string packagedRoot = Path.Combine(Path.GetTempPath(), "cw-packaged-sample-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string marker = Path.Combine(locatorRoot, "src", "CircuitWeave.Studio.UIv2", "CircuitWeave.Studio.UIv2.csproj");
+            string sample = Path.Combine(locatorRoot, "samples", "HybridCPU", "studio.project.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(marker)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(sample)!);
+            File.WriteAllText(marker, "TEST-ONLY");
+            File.WriteAllText(sample, "TEST-ONLY");
+            string nested = Path.Combine(locatorRoot, "bin", "x64");
+            Directory.CreateDirectory(nested);
+            Check(RepositorySampleLocator.Find(nested) == Path.GetFullPath(sample),
+                "repository sample locator resolves only from an ancestor checkout marker");
+            File.Delete(sample);
+            Check(RepositorySampleLocator.Find(nested) is null,
+                "repository sample locator reports unavailable when fixture is missing");
+
+            string packagedManifest = Path.Combine(packagedRoot, "samples", "HybridCPU", "studio.project.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(packagedManifest)!);
+            File.WriteAllText(packagedManifest, "TEST-ONLY");
+            Check(RepositorySampleLocator.Find(packagedRoot) == Path.GetFullPath(packagedManifest),
+                "packaged sample resolves beside the app without source-checkout markers");
+            File.Delete(packagedManifest);
+            Check(RepositorySampleLocator.Find(packagedRoot) is null,
+                "packaged sample remains unavailable when its fixture is absent");
+        }
+        finally
+        {
+            if (Directory.Exists(locatorRoot)) Directory.Delete(locatorRoot, recursive: true);
+            if (Directory.Exists(packagedRoot)) Directory.Delete(packagedRoot, recursive: true);
+        }
 
         const string sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         const string wrongSha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -35,6 +84,26 @@ internal static class OverviewCapabilitiesSmoke
             sha, true, 128);
         var session = new StudioWorkspaceSession("TEST-ONLY/studio.project.json",
             project, graph, [inspected], null, null, null, null, []);
+        Check(session.ArtifactSetCoherence == StudioArtifactSetCoherence.Pinned,
+            "fully pinned artifact set exposes byte coherence availability");
+        Check((session with { Artifacts = [inspected with { HasDeclaredDigest = false }] })
+                .ArtifactSetCoherence == StudioArtifactSetCoherence.Unavailable,
+            "missing declared SHA exposes unavailable coherence");
+        Check((session with { Artifacts = [inspected with { Artifact = artifact with { ByteLength = null } }] })
+                .ArtifactSetCoherence == StudioArtifactSetCoherence.Unavailable,
+            "missing declared length exposes unavailable coherence");
+        Check((session with { Artifacts = [] }).ArtifactSetCoherence ==
+            StudioArtifactSetCoherence.Unavailable,
+            "empty artifact set does not claim publication coherence");
+        Check((session with { Artifacts = [inspected with { ActualSha256 = wrongSha }] })
+                .ArtifactSetCoherence == StudioArtifactSetCoherence.Unavailable &&
+            (session with { Artifacts = [inspected with { ActualSize = 127 }] })
+                .ArtifactSetCoherence == StudioArtifactSetCoherence.Unavailable,
+            "mismatched inspected bytes cannot claim pinned artifact set");
+        Check((session with { Artifacts = [inspected with
+            { Artifact = artifact with { Sha256 = "x" }, ActualSha256 = "x" }] })
+                .ArtifactSetCoherence == StudioArtifactSetCoherence.Unavailable,
+            "invalid digest cannot claim a pinned artifact set");
 
         StageOverviewRow Row(StudioWorkspaceSession value, long revision = 5, bool stale = false) =>
             StageOverviewProjector.Build(value, stale, revision)
@@ -45,6 +114,17 @@ internal static class OverviewCapabilitiesSmoke
             admitted.ObservedItems == 1 &&
             admitted.ArtifactSummary.Contains("graph nodes", StringComparison.Ordinal),
             "unique HWIR SHA/length and top module reveal one graph node");
+        Check(OverviewUiStrings.ArtifactSummary(admitted, UiLanguage.Russian) == "Узлов графа: 1" &&
+            OverviewUiStrings.TranslateDynamic("Choose a node in the published structural graph.", UiLanguage.Russian) ==
+                "Выберите узел в опубликованном структурном графе.",
+            "Russian Overview localizes stage summaries and guided task copy");
+        Check(OverviewUiStrings.TranslateDynamic("Open an accepted studio.project.json before inspecting this stage.", UiLanguage.Russian) ==
+            "Откройте принятый studio.project.json, чтобы изучить этот этап." &&
+            OverviewUiStrings.WorkspaceAutomationName(StageId.Sources, UiLanguage.Russian) == "Открыть рабочую область «Исходники»",
+            "Russian Overview localizes next actions and stage workspace accessible names");
+        Check(OverviewUiStrings.TranslateDynamic("HWIR unavailable: fixture refusal detail", UiLanguage.Russian) ==
+            "HWIR недоступен: fixture refusal detail",
+            "Russian Overview translates only the fixed refusal prefix and preserves producer detail");
         Check(admitted.Evidence == OverviewEvidenceState.Unknown &&
             admitted.Execution == OverviewExecutionState.Unknown &&
             admitted.Tool == OverviewToolState.NotInspected,

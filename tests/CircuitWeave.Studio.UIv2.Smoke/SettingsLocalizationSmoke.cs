@@ -1,0 +1,46 @@
+using CircuitWeave.Studio.UIv2.Localization;
+
+internal static class SettingsLocalizationSmoke
+{
+    public static int Run()
+    {
+        int checks = 0;
+        void Check(bool ok, string name)
+        {
+            checks++;
+            if (!ok) throw new InvalidOperationException("Settings localization smoke: " + name);
+        }
+
+        Check(SettingsUiStrings.ChoiceAutomationName("Тёмная", true, UiLanguage.Russian) ==
+            "Выбрать Тёмная, выбрано" &&
+            SettingsUiStrings.ChoiceAutomationName("Dark", true, UiLanguage.English) ==
+            "Choose Dark, selected", "choice names follow the selected UI language");
+        Check(SettingsUiStrings.PathPickerAutomationName("Корень установки", UiLanguage.Russian) ==
+            "Выбрать: Корень установки" &&
+            SettingsUiStrings.StepAutomationName(3, UiLanguage.Russian) == "Шаг настройки 3 из 6",
+            "path picker and wizard step automation names are localized");
+        Check(SettingsUiStrings.AutomationName("Discard setup changes; preserve accepted publication", UiLanguage.Russian) ==
+            "Отменить изменения настройки; сохранить принятую публикацию" &&
+            SettingsUiStrings.AutomationName("Discard setup changes; preserve accepted publication", UiLanguage.English) ==
+            "Discard setup changes; preserve accepted publication", "wizard action name is localized");
+        Check(SettingsUiStrings.InspectionCopy("Downloaded", UiLanguage.Russian) == "Загружено" &&
+            SettingsUiStrings.InspectionCopy("Declared", UiLanguage.Russian) == "Объявлено" &&
+            SettingsUiStrings.InspectionCopy("Configured", UiLanguage.Russian) == "Настроено" &&
+            SettingsUiStrings.InspectionCopy("Inspected", UiLanguage.Russian) == "Проверено" &&
+            SettingsUiStrings.InspectionCopy("profile only", UiLanguage.Russian) == "только профиль" &&
+            SettingsUiStrings.InspectionCopy("Not inspected", UiLanguage.Russian) == "Не проверено",
+            "fixed passive inspection labels and fallbacks are localized");
+        Check(SettingsUiStrings.InspectionCopy("Approved", UiLanguage.Russian) == "Одобрено" &&
+            SettingsUiStrings.InspectionCopy("NO", UiLanguage.Russian) == "НЕТ" &&
+            SettingsUiStrings.InspectionCopy("Launch", UiLanguage.Russian) == "Запуск" &&
+            SettingsUiStrings.InspectionCopy("NOT ALLOWED", UiLanguage.Russian) == "НЕ РАЗРЕШЁН" &&
+            SettingsUiStrings.InspectionCopy("Downloaded", UiLanguage.English) == "Downloaded",
+            "approval and launch copy is localized while English remains stable");
+        const string producerStatus = "TOOL_PROFILE_CONFIGURED_NOT_APPROVED";
+        Check(SettingsUiStrings.AutomationName(producerStatus, UiLanguage.Russian) == producerStatus,
+            "unknown producer status is preserved verbatim");
+        Check(SettingsUiStrings.InspectionCopy(producerStatus, UiLanguage.Russian) == producerStatus,
+            "unknown inspection/profile state is preserved verbatim");
+        return checks;
+    }
+}

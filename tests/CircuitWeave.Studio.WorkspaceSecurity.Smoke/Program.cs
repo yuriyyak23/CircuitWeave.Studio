@@ -72,17 +72,19 @@ var snapshotDir = Path.Combine(root, "snapshots", digest, "nested");
 Directory.CreateDirectory(snapshotDir);
 var snapshotPath = Path.Combine(snapshotDir, "image.bin");
 var flatPath = Path.Combine(root, "old-flat.bin");
+var emptyPath = Path.Combine(root, "empty.bin");
 var outsidePath = Path.Combine(outside, "external.bin");
 var safeBytes = Encoding.UTF8.GetBytes("candidate artifact bytes only — NOT VERIFIED RTL");
 await File.WriteAllBytesAsync(snapshotPath, safeBytes);
 await File.WriteAllTextAsync(flatPath, "flat artifact");
+await File.WriteAllBytesAsync(emptyPath, Array.Empty<byte>());
 await File.WriteAllBytesAsync(outsidePath, safeBytes);
 var snapshotRelative = "snapshots/" + digest + "/nested/image.bin";
 var snap = await Reference(root, snapshotRelative);
 var flat = await Reference(root, "old-flat.bin");
 var locator = new WorkspaceArtifactLocator();
 var secure = new StudioSecureArtifactReader();
-var canSecure = OperatingSystem.IsLinux() &&
+var canSecure = (OperatingSystem.IsLinux() || OperatingSystem.IsWindows()) &&
                 RuntimeInformation.ProcessArchitecture == Architecture.X64;
 
 try
@@ -104,7 +106,7 @@ try
         Check(content.Content.Span.SequenceEqual(safeBytes) &&
               content.ByteLength == safeBytes.LongLength &&
               content.Sha256 == snap.Sha256,
-            "openat2 handle read and declared SHA-256 on read-only snapshot");
+            "secure handle read and declared SHA-256 on read-only snapshot");
         // ReadOnlyMemory<byte> over an ordinary byte[] is not immutable:
         // mutate a caller-extracted array and prove it cannot alter the
         // verified artifact's internal bytes or its subsequent Content.
@@ -120,6 +122,11 @@ try
         var optionalLength = await secure.ReadVerifiedAsync(root, flat with { ByteLength = null });
         Check(optionalLength.ByteLength == flat.ByteLength,
             "legacy flat artifact remains readable without declared byte length");
+        var empty = await secure.ReadVerifiedAsync(root, new StudioArtifactReference(
+            "empty", StudioArtifactKind.HardwareIr, "empty.bin",
+            Convert.ToHexString(SHA256.HashData(Array.Empty<byte>())).ToLowerInvariant(), 0), maxBytes: 0);
+        Check(empty.ByteLength == 0 && empty.Content.IsEmpty,
+            "zero-byte pinned artifact is accepted at a zero remaining project budget");
         await RejectAsync(async () =>
         {
             await secure.ReadVerifiedAsync(root, snap with { ByteLength = null });
@@ -218,7 +225,7 @@ try
         CancellationConfirmed: ;
     }
 
-    if (canSecure)
+    if (OperatingSystem.IsLinux() && canSecure)
     {
         // Both fixtures are owned by our temporary sandbox and Linux-only.
         // Hard links bypass openat2 RESOLVE_NO_SYMLINKS unless fstat.nlink
@@ -284,11 +291,11 @@ try
         if (canSecure)
         {
             await RejectAsync(async () => { await secure.ReadVerifiedAsync(root, linkedFileRef); },
-                "openat2 file symlink escape");
+                "secure handle open rejects file symlink");
             await RejectAsync(async () => { await secure.ReadVerifiedAsync(root, linkedDirRef); },
-                "openat2 directory symlink escape");
+                "secure handle open rejects directory symlink");
             await RejectAsync(async () => { await secure.ReadVerifiedAsync(rootLink, flat); },
-                "openat2 linked root");
+                "secure handle open rejects linked workspace root");
         }
         File.Delete(fileLink);
         Directory.Delete(dirLink);
@@ -302,12 +309,71 @@ try
         {
             Reject(() => locator.ResolveExistingPath(root, snap with
                 { RelativePath = "junction-to-outside/external.bin" }), "Windows junction escape");
+            await RejectAsync(async () =>
+            {
+                await secure.ReadVerifiedAsync(root, snap with
+                    { RelativePath = "junction-to-outside/external.bin" });
+            }, "secure Windows handle open rejects junction escape");
             Directory.Delete(junction);
         }
         else Console.WriteLine("SKIP Windows junction fixture unavailable");
+
+        // The native hard-link fixture is created only inside this owned temp sandbox.
+        var hardLink = Path.Combine(root, "windows-hardlink.bin");
+        if (CreateHardLinkW(hardLink, outsidePath, IntPtr.Zero))
+        {
+            try
+            {
+                var hardLinkRef = await Reference(root, "windows-hardlink.bin");
+                await RejectAsync(async () => await secure.ReadVerifiedAsync(root, hardLinkRef),
+                    "secure Windows handle open rejects hard link");
+            }
+            finally { File.Delete(hardLink); }
+        }
+        else Console.WriteLine("SKIP Windows hard-link fixture unavailable: " + Marshal.GetLastPInvokeError());
+
+        // Pause at a deterministic point: the reader has opened and validated
+        // race-folder relative to its parent handle, but has not opened race.bin.
+        // Try to replace that name with a junction to attacker-controlled bytes.
+        // The read must remain bound to the already-open directory handle (or
+        // Windows must refuse the rename because the handle omitted SHARE_DELETE).
+        var raceFolder = Path.Combine(root, "race-folder");
+        var savedRaceFolder = Path.Combine(root, "race-folder-held");
+        Directory.CreateDirectory(raceFolder);
+        var originalRaceBytes = Encoding.UTF8.GetBytes("original directory entry");
+        await File.WriteAllBytesAsync(Path.Combine(raceFolder, "race.bin"), originalRaceBytes);
+        await File.WriteAllBytesAsync(Path.Combine(outside, "race.bin"), Encoding.UTF8.GetBytes("attacker replacement"));
+        var raceReference = await Reference(root, "race-folder/race.bin");
+        bool replacementBlocked = false, replacementInstalled = false, callbackReached = false;
+        var racingReader = new StudioSecureArtifactReader(component =>
+        {
+            if (!component.Equals("race-folder", StringComparison.OrdinalIgnoreCase)) return;
+            callbackReached = true;
+            try { Directory.Move(raceFolder, savedRaceFolder); }
+            catch (IOException) { replacementBlocked = true; return; }
+            catch (UnauthorizedAccessException) { replacementBlocked = true; return; }
+
+            if (TryWindowsJunction(raceFolder, outside)) replacementInstalled = true;
+            else Directory.Move(savedRaceFolder, raceFolder);
+        });
+        try
+        {
+            var raced = await racingReader.ReadVerifiedAsync(root, raceReference);
+            Check(callbackReached && (replacementBlocked || replacementInstalled) &&
+                  raced.Content.Span.SequenceEqual(originalRaceBytes),
+                "directory component replacement cannot redirect an already-pinned Windows handle read");
+        }
+        finally
+        {
+            if (Directory.Exists(raceFolder) && (File.GetAttributes(raceFolder) & FileAttributes.ReparsePoint) != 0)
+                Directory.Delete(raceFolder);
+            if (Directory.Exists(savedRaceFolder) && !Directory.Exists(raceFolder))
+                Directory.Move(savedRaceFolder, raceFolder);
+            Directory.Delete(raceFolder, recursive: true);
+        }
     }
 
-    if (canSecure)
+    if (OperatingSystem.IsLinux() && canSecure)
     {
         // A successful earlier ResolveExistingPath never grants permission to a
         // later read: replace the checked name with a symlink before opening.
@@ -345,6 +411,10 @@ finally
     // Only the owned temporary sandbox is removed.
     Directory.Delete(sandbox, recursive: true);
 }
+
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "CreateHardLinkW")]
+[return: MarshalAs(UnmanagedType.Bool)]
+static extern bool CreateHardLinkW(string fileName, string existingFileName, IntPtr securityAttributes);
 Console.WriteLine("S02 workspace security smoke PASS (platform-specific skips above). No RTL proof claimed.");
 
 internal static class S02LinuxFixtures

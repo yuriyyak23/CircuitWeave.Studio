@@ -22,19 +22,111 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
 {
     private (DocumentWorkspace Workspace, int SourceIndex)? _drag;
     private long _tabStripGeneration;
+    private long _focusRequestGeneration;
+    private string? _lastFocusIdentity;
+    private bool _focusPending = true;
+    private bool _initialActivationAttempted;
+    private Microsoft.UI.Xaml.Controls.TabViewItem? _pendingFocusTab;
+    private Microsoft.UI.Xaml.RoutedEventHandler? _pendingFocusLoadedHandler;
 
     public override Element Render()
     {
         DocumentWorkspace docs = Props.Workspace;
         ArtifactTabState artifacts = docs.Artifacts;
         (long generation, Action<long> setGeneration) = UseState(0L);
-        var (tabRef, focusTabs) = this.UseElementFocus();
+        bool isWindowActive = UseIsActive();
+        var tabRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TabView>();
         bool CanUseNativeIndex() => _drag is null && generation == _tabStripGeneration &&
             ReferenceEquals(docs, Props.Workspace);
-        // Restore a keyboard target after a selected tab is changed or restored.
-        // Native UIA/keyboard behavior remains a separate Windows acceptance gate.
-        UseEffect(() => focusTabs(),
-            docs.Revision, docs.Active.ToString(), docs.ActiveArtifact?.ToString() ?? "", generation);
+        async Task FocusSelectedAsync(long request, int selectedIndex)
+        {
+            if (request != Volatile.Read(ref _focusRequestGeneration) ||
+                tabRef.Current is not { } tabView) return;
+
+            Microsoft.UI.Xaml.DependencyObject focusTarget =
+                tabView.TabItems.ElementAtOrDefault(selectedIndex)
+                    is Microsoft.UI.Xaml.Controls.TabViewItem selectedTab
+                        ? selectedTab : tabView;
+            if (focusTarget is Microsoft.UI.Xaml.Controls.TabViewItem unloadedTab &&
+                !unloadedTab.IsLoaded)
+            {
+                CancelPendingFocusWait();
+                Microsoft.UI.Xaml.RoutedEventHandler? loadedHandler = null;
+                loadedHandler = (_, _) =>
+                {
+                    unloadedTab.Loaded -= loadedHandler;
+                    if (ReferenceEquals(_pendingFocusLoadedHandler, loadedHandler))
+                    {
+                        _pendingFocusTab = null;
+                        _pendingFocusLoadedHandler = null;
+                    }
+                    if (request == Volatile.Read(ref _focusRequestGeneration))
+                        _ = FocusSelectedAsync(request, selectedIndex);
+                };
+                _pendingFocusTab = unloadedTab;
+                _pendingFocusLoadedHandler = loadedHandler;
+                unloadedTab.Loaded += loadedHandler;
+                return;
+            }
+            Microsoft.UI.Xaml.Input.FocusMovementResult result =
+                await Microsoft.UI.Xaml.Input.FocusManager.TryFocusAsync(
+                    focusTarget, Microsoft.UI.Xaml.FocusState.Programmatic);
+            if (request != Volatile.Read(ref _focusRequestGeneration)) return;
+            bool focusSucceeded = result.Succeeded;
+            if (!result.Succeeded && !ReferenceEquals(focusTarget, tabView))
+            {
+                result = await Microsoft.UI.Xaml.Input.FocusManager.TryFocusAsync(
+                    tabView, Microsoft.UI.Xaml.FocusState.Programmatic);
+                focusSucceeded = result.Succeeded;
+            }
+            if (request != Volatile.Read(ref _focusRequestGeneration)) return;
+            if (!focusSucceeded)
+                focusSucceeded = tabView.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+            if (request == Volatile.Read(ref _focusRequestGeneration) && focusSucceeded)
+                _focusPending = false;
+        }
+        void CancelPendingFocusWait()
+        {
+            if (_pendingFocusTab is { } pendingTab &&
+                _pendingFocusLoadedHandler is { } loadedHandler)
+                pendingTab.Loaded -= loadedHandler;
+            _pendingFocusTab = null;
+            _pendingFocusLoadedHandler = null;
+        }
+        void QueueFocus(long request, int selectedIndex)
+        {
+            CancelPendingFocusWait();
+            ReactorApp.UIDispatcher?.TryEnqueue(() =>
+            {
+                if (request != Volatile.Read(ref _focusRequestGeneration)) return;
+                ReactorApp.UIDispatcher?.TryEnqueue(() =>
+                    _ = FocusSelectedAsync(request, selectedIndex));
+            });
+        }
+
+        string focusIdentity = $"{docs.Active}:{docs.ActiveArtifact}:{docs.SelectedTabIndex}";
+
+        // Keep a failed focus request pending until the owning window is active
+        // again. Selection changes request focus; ordinary window restoration
+        // does not steal focus after the initial activation retry has completed.
+        UseEffect(() =>
+        {
+            long request = Interlocked.Increment(ref _focusRequestGeneration);
+            bool selectionChanged = !string.Equals(_lastFocusIdentity, focusIdentity,
+                StringComparison.Ordinal);
+            if (selectionChanged)
+            {
+                _lastFocusIdentity = focusIdentity;
+                _focusPending = true;
+            }
+            bool initialActivation = isWindowActive && !_initialActivationAttempted;
+            if (initialActivation) _initialActivationAttempted = true;
+            if (!isWindowActive || (!_focusPending && !selectionChanged && !initialActivation))
+                return;
+
+            QueueFocus(request, docs.SelectedTabIndex);
+        },
+            focusIdentity, generation, isWindowActive);
 
         TabViewItemData[] stages = docs.Tabs.Select(view =>
             Tab(StageCatalog.Label(view), Empty()) with
@@ -86,7 +178,8 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
                 setGeneration(++_tabStripGeneration);
                 if (move is { } target) Props.MoveArtifact(target.Key, target.Index);
             }
-        }).VAlign(VerticalAlignment.Top).AutomationName("Engineering document tabs")
+        }).VAlign(VerticalAlignment.Top).IsTabStop(true)
+            .AutomationName("Engineering document tabs")
             .Ref(tabRef).WithKey("document-tab-strip:" + generation);
 
         Element actions = HStack(7,
@@ -95,8 +188,6 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
                     ? "Unpin artifact" : "Pin artifact", () => Props.TogglePin(current))
                     .AutomationName("Pin or unpin exact artifact tab")
                 : Empty(),
-            Button(artifacts.Split ? "Close split" : "Split document",
-                Props.ToggleSplit).AutomationName("Toggle independent artifact split"),
             artifacts.Tabs.Count < 2
                 ? Empty()
                 : ScrollView(HStack(4,
@@ -113,7 +204,7 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
         Element primary = Props.ActiveContent.WithKey(docs.ActiveArtifact is { } active
             ? "artifact:" + active
             : "stage:" + docs.Active);
-        Element contents = artifacts.Split && Props.SecondaryContent is not null
+        Element contents = Props.SecondaryContent is not null
             ? Grid(columns: [GridSize.Star(), GridSize.Star()],
                 rows: [GridSize.Star()],
                 primary.Grid(row: 0, column: 0),
@@ -124,8 +215,14 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
             : primary;
         return Grid(columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Star()],
-            actions.Grid(row: 0, column: 0),
-            tabView.Grid(row: 1, column: 0),
+            actions.Grid(row: 1, column: 0),
+            Grid(columns: [GridSize.Star(), GridSize.Auto], rows: [GridSize.Auto],
+                tabView.Grid(row: 0, column: 0),
+                Button("\uE8A7", Props.ToggleSplit)
+                    .FontFamily(new Microsoft.UI.Xaml.Media.FontFamily("Segoe Fluent Icons"))
+                    .ToolTip(Props.SecondaryContent is null ? "Split document" : "Close split")
+                    .AutomationName(Props.SecondaryContent is null ? "Split document" : "Close split")
+                    .Grid(row: 0, column: 1)).Grid(row: 0, column: 0),
             contents.Grid(row: 2, column: 0));
     }
 }

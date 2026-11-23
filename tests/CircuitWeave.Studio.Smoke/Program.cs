@@ -1589,7 +1589,9 @@ try
     await File.WriteAllTextAsync(publishedManifest, JsonSerializer.Serialize(bundleManifest, StudioJson.Options));
     await File.AppendAllTextAsync(sv, "// tampered\n");
     StudioLoadResult<StudioWorkspaceSession> tampered = await workspaceLoader.OpenAsync(publishedManifest);
-    Check(!tampered.Success && tampered.Error?.Contains("SHA-256", StringComparison.Ordinal) == true,
+    Check(!tampered.Success &&
+          (tampered.Error?.Contains("SHA-256", StringComparison.Ordinal) == true ||
+           tampered.Error?.Contains("byte length differs", StringComparison.OrdinalIgnoreCase) == true),
         "tampered RTL fails closed");
     await File.WriteAllTextAsync(sv, "module top; endmodule\n");
 
@@ -1721,7 +1723,8 @@ try
     await File.AppendAllTextAsync(Path.Combine(snapshotFolder, "rtl.jsonl"), "//tampered");
     StudioLoadResult<StudioWorkspaceSession> corruptedTrace = await new StudioWorkspaceLoader().OpenAsync(publishedPointer);
     Check(!corruptedTrace.Success &&
-        corruptedTrace.Error?.Contains("SHA-256", StringComparison.Ordinal) == true,
+        (corruptedTrace.Error?.Contains("SHA-256", StringComparison.Ordinal) == true ||
+         corruptedTrace.Error?.Contains("byte length differs", StringComparison.OrdinalIgnoreCase) == true),
         "referenced trace SHA-256 mismatch fails closed");
     await File.WriteAllTextAsync(Path.Combine(snapshotFolder, "rtl.jsonl"), rtlJsonl);
 

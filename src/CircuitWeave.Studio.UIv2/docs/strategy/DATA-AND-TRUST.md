@@ -9,6 +9,14 @@ studio.project.json через StudioWorkspaceLoader и его SHA/size/containm
 получая immutable StudioWorkspaceSession. UIv2 не читает arbitrary "похожие JSON"
 или исходники с диска вне безопасного explicit picker.
 
+Для совместимости `cwstudio.project/v1` допускает legacy-ссылки без SHA и/или
+byteLength вне `snapshots/`. Такой набор остаётся доступным для чтения, но
+`StudioWorkspaceSession.ArtifactSetCoherence` становится `Unavailable`, а Overview
+показывает, что принадлежность артефактов одной immutable publication generation
+не подтверждена. Фактически захваченные байты имеют вычисленный локальный SHA/size;
+это не заменяет отсутствующие manifest pins и не устраняет возможность смешения
+поколений. `snapshots/` по прежнему требует оба pins на schema admission.
+
 Существующие контракты: cwstudio.project/v1, hw ir/graph v0.1/v1,
 source-map, systemVerilog, vcdWaveform, retireTrace, source inventory,
 toolchain/lock, receipt sidecars (non-attested). Прежде чем добавлять новый тип,

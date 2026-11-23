@@ -32,14 +32,31 @@ public sealed class StudioVerifiedArtifact
 }
 
 /// <summary>
-/// Opt-in hardened artifact read. Only Linux x64 with openat2 is supported.
+/// Opt-in hardened artifact read. Linux x64 uses openat2; Windows x64 uses
+/// handle-relative NtCreateFile with no-reparse opens. Other platforms fail closed.
 /// Hard-linked and unlinked files are refused; returned bytes are defensively copied.
-/// Windows, macOS, unsupported architectures and kernels fail closed; callers must
-/// not silently fall back to ResolveExistingPath + File.Open for untrusted workspaces.
 /// </summary>
 public sealed class StudioSecureArtifactReader
 {
     public const long HardMaximumBytes = 32L * 1024 * 1024;
+    private readonly Action<string>? _afterWindowsDirectoryOpen;
+    private readonly Action<string>? _afterArtifactHandleOpen;
+
+    public StudioSecureArtifactReader() { }
+
+    // Deterministic filesystem-race seam for the owned security smoke only.
+    // Production callers use the parameterless constructor and cannot inject callbacks.
+    internal StudioSecureArtifactReader(Action<string> afterWindowsDirectoryOpen) =>
+        _afterWindowsDirectoryOpen = afterWindowsDirectoryOpen ?? throw new ArgumentNullException(nameof(afterWindowsDirectoryOpen));
+
+    // Test-only mutation seam, called after the OS handle is opened and sized but
+    // before any bytes are read. It cannot substitute the opened file identity.
+    internal StudioSecureArtifactReader(Action<string> afterWindowsDirectoryOpen,
+        Action<string> afterArtifactHandleOpen)
+    {
+        _afterWindowsDirectoryOpen = afterWindowsDirectoryOpen ?? throw new ArgumentNullException(nameof(afterWindowsDirectoryOpen));
+        _afterArtifactHandleOpen = afterArtifactHandleOpen ?? throw new ArgumentNullException(nameof(afterArtifactHandleOpen));
+    }
 
     public async Task<StudioVerifiedArtifact> ReadVerifiedAsync(
         string projectDirectory,
@@ -50,7 +67,7 @@ public sealed class StudioSecureArtifactReader
         ArgumentNullException.ThrowIfNull(artifact);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (maxBytes is <= 0 or > HardMaximumBytes)
+        if (maxBytes is < 0 or > HardMaximumBytes)
             throw new ArgumentOutOfRangeException(nameof(maxBytes));
         string[] segments = ArtifactPathPolicy.ParseRelativePath(artifact.RelativePath);
         if (string.IsNullOrEmpty(artifact.Sha256) || artifact.Sha256.Length != 64 ||
@@ -60,36 +77,198 @@ public sealed class StudioSecureArtifactReader
             throw new InvalidDataException(
                 "Secure read requires a SHA-256; snapshots additionally require declared byte length.");
 
-        if (!OperatingSystem.IsLinux() ||
-            RuntimeInformation.ProcessArchitecture != Architecture.X64)
-            throw new PlatformNotSupportedException(
-                "Secure handle-open requires Linux x64 openat2; legacy path resolution is not race-safe.");
-
         string root = ArtifactPathPolicy.GetWorkspaceRoot(projectDirectory);
-        using SafeFileHandle rootHandle = LinuxOpenAt2.OpenWorkspaceDirectory(root);
-        using SafeFileHandle fileHandle = LinuxOpenAt2.OpenRegularFile(rootHandle, string.Join('/', segments));
-        int fd = fileHandle.DangerousGetHandle().ToInt32();
-        long initial = LinuxOpenAt2.GetFileSize(fd);
+        SafeFileHandle fileHandle;
+        if (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64)
+        {
+            using SafeFileHandle rootHandle = LinuxOpenAt2.OpenWorkspaceDirectory(root);
+            fileHandle = LinuxOpenAt2.OpenRegularFile(rootHandle, string.Join('/', segments));
+        }
+        else if (OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64)
+        {
+            fileHandle = WindowsNoFollowArtifactReader.OpenRegularFile(root, segments, _afterWindowsDirectoryOpen);
+        }
+        else
+            throw new PlatformNotSupportedException(
+                "Secure handle-open requires Linux x64 openat2 or Windows x64 handle-relative no-follow opens.");
+
+        using (fileHandle)
+        {
+        int fd = OperatingSystem.IsLinux() ? fileHandle.DangerousGetHandle().ToInt32() : -1;
+        long initial = OperatingSystem.IsLinux()
+            ? LinuxOpenAt2.GetFileSize(fd)
+            : WindowsNoFollowArtifactReader.GetFileSize(fileHandle);
         if (initial > maxBytes || initial > int.MaxValue)
             throw new InvalidDataException("Artifact exceeds configured byte budget.");
         if (artifact.ByteLength.HasValue && artifact.ByteLength.Value != initial)
             throw new InvalidDataException("Artifact byte length differs from manifest.");
 
-        await using FileStream stream = new FileStream(fileHandle, FileAccess.Read, 81920, isAsync: true);
+        await using FileStream stream = new FileStream(fileHandle, FileAccess.Read, 81920,
+            isAsync: OperatingSystem.IsLinux());
+        _afterArtifactHandleOpen?.Invoke(artifact.RelativePath);
         byte[] bytes = new byte[(int)initial];
-        await stream.ReadExactlyAsync(bytes.AsMemory(), cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await stream.ReadExactlyAsync(bytes.AsMemory(), cancellationToken).ConfigureAwait(false);
+        }
+        catch (EndOfStreamException ex)
+        {
+            throw new InvalidDataException("Artifact changed size during handle-based read.", ex);
+        }
 
         // Do not accept growth, truncation, or a changed file size after opening.
         byte[] extra = new byte[1];
         if (await stream.ReadAsync(extra.AsMemory(), cancellationToken).ConfigureAwait(false) != 0 ||
-            LinuxOpenAt2.GetFileSize(fd) != initial)
+            (OperatingSystem.IsLinux()
+                ? LinuxOpenAt2.GetFileSize(fd)
+                : WindowsNoFollowArtifactReader.GetFileSize(fileHandle)) != initial)
             throw new InvalidDataException("Artifact changed size during handle-based read.");
 
         byte[] digest = SHA256.HashData(bytes);
         if (!CryptographicOperations.FixedTimeEquals(digest, Convert.FromHexString(artifact.Sha256)))
             throw new InvalidDataException("Artifact SHA-256 mismatch.");
         return new StudioVerifiedArtifact(bytes, Convert.ToHexString(digest).ToLowerInvariant());
+        }
     }
+}
+
+/// <summary>
+/// Windows x64 local-volume reader. Pins each ancestor directory handle and opens
+/// each next component relative to it with OBJ_DONT_REPARSE and FILE_OPEN_REPARSE_POINT.
+/// Files are opened with read sharing only, and hard links are refused. This is a
+/// data admission primitive, not an isolation boundary against hostile filesystem
+/// owners, kernel drivers, or pre-existing writable handles.
+/// </summary>
+internal static class WindowsNoFollowArtifactReader
+{
+    private const uint ReadData = 0x0001, ReadAttributes = 0x0080, Traverse = 0x0020;
+    private const uint Synchronize = 0x00100000, ShareRead = 1, ShareWrite = 2, ShareDelete = 4;
+    private const uint OpenExisting = 3, BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000;
+    private const uint FileDirectoryFile = 1, FileSynchronousIoNonAlert = 0x20;
+    private const uint FileOpen = 1, ObjCaseInsensitive = 0x40, ObjDontReparse = 0x1000;
+    private const uint FileAttributeDirectory = 0x10, FileAttributeReparsePoint = 0x400;
+    private const int FileAttributeTagInfoClass = 9, FileStandardInfoClass = 1;
+
+    internal static SafeFileHandle OpenRegularFile(string rootPath, string[] segments,
+        Action<string>? afterDirectoryOpen = null)
+    {
+        if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+            throw new PlatformNotSupportedException("Windows secure reader requires x64 Windows.");
+        string volume = Path.GetPathRoot(rootPath) ?? throw new IOException("Local volume root required.");
+        if (volume.StartsWith("\\\\", StringComparison.Ordinal) || GetDriveType(volume) is not (2 or 3))
+            throw new IOException("Network workspaces are not supported by secure artifact reads.");
+        using SafeFileHandle volumeHandle = CreateFile(volume, ReadAttributes | Traverse | Synchronize,
+            ShareRead | ShareWrite, IntPtr.Zero, OpenExisting,
+            BackupSemantics | OpenReparsePoint, IntPtr.Zero);
+        EnsureDirectory(volumeHandle);
+        var owned = new List<SafeFileHandle>();
+        try
+        {
+            SafeFileHandle parent = volumeHandle;
+            foreach (string component in rootPath[volume.Length..]
+                         .Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            {
+                SafeFileHandle child = OpenRelative(parent, component, directory: true);
+                owned.Add(child);
+                EnsureDirectory(child);
+                parent = child;
+            }
+            foreach (string component in segments[..^1])
+            {
+                SafeFileHandle child = OpenRelative(parent, component, directory: true);
+                owned.Add(child);
+                EnsureDirectory(child);
+                parent = child;
+                afterDirectoryOpen?.Invoke(component);
+            }
+            SafeFileHandle file = OpenRelative(parent, segments[^1], directory: false);
+            try { EnsureRegularFile(file); return file; }
+            catch { file.Dispose(); throw; }
+        }
+        finally { foreach (SafeFileHandle handle in owned) handle.Dispose(); }
+    }
+
+    internal static long GetFileSize(SafeFileHandle handle)
+    {
+        if (!GetFileStandardInformationByHandleEx(handle, FileStandardInfoClass, out var info,
+                (uint)Marshal.SizeOf<FileStandardInfo>()))
+            throw new IOException("Unable to inspect artifact handle.", new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError()));
+        if (info.Directory || info.DeletePending || info.EndOfFile < 0 || info.NumberOfLinks != 1)
+            throw new InvalidDataException("Artifact must be a linked, single-link regular file.");
+        return info.EndOfFile;
+    }
+
+    private static SafeFileHandle OpenRelative(SafeFileHandle parent, string name, bool directory)
+    {
+        if (name.Length == 0 || name.IndexOfAny(['\\', '/', ':']) >= 0)
+            throw new IOException("Invalid path component.");
+        IntPtr nameBuffer = Marshal.StringToHGlobalUni(name);
+        IntPtr unicodeBuffer = IntPtr.Zero, attributesBuffer = IntPtr.Zero;
+        try
+        {
+            var unicode = new UnicodeString { Length = checked((ushort)(name.Length * 2)),
+                MaximumLength = checked((ushort)(name.Length * 2)), Buffer = nameBuffer };
+            unicodeBuffer = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeString>());
+            Marshal.StructureToPtr(unicode, unicodeBuffer, false);
+            var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>(),
+                RootDirectory = parent.DangerousGetHandle(), ObjectName = unicodeBuffer,
+                Attributes = ObjCaseInsensitive | ObjDontReparse };
+            attributesBuffer = Marshal.AllocHGlobal(Marshal.SizeOf<ObjectAttributes>());
+            Marshal.StructureToPtr(attributes, attributesBuffer, false);
+            int status = NtCreateFile(out IntPtr raw, ReadAttributes | Synchronize | (directory ? Traverse : ReadData),
+                attributesBuffer, out _, IntPtr.Zero, directory ? FileAttributeDirectory : 0,
+                directory ? ShareRead | ShareWrite : ShareRead, FileOpen,
+                OpenReparsePoint | FileSynchronousIoNonAlert | (directory ? FileDirectoryFile : 0), IntPtr.Zero, 0);
+            if (status < 0)
+                throw new IOException("Handle-relative no-follow artifact open failed.",
+                    new System.ComponentModel.Win32Exception(unchecked((int)RtlNtStatusToDosError(status))));
+            return new SafeFileHandle(raw, ownsHandle: true);
+        }
+        finally
+        {
+            if (attributesBuffer != IntPtr.Zero) Marshal.FreeHGlobal(attributesBuffer);
+            if (unicodeBuffer != IntPtr.Zero) Marshal.FreeHGlobal(unicodeBuffer);
+            Marshal.FreeHGlobal(nameBuffer);
+        }
+    }
+
+    private static void EnsureDirectory(SafeFileHandle handle)
+    {
+        var tag = QueryTag(handle);
+        if ((tag.FileAttributes & FileAttributeReparsePoint) != 0 ||
+            (tag.FileAttributes & FileAttributeDirectory) == 0)
+            throw new IOException("Reparse points and non-directory workspace components are rejected.");
+    }
+    private static void EnsureRegularFile(SafeFileHandle handle)
+    {
+        var tag = QueryTag(handle);
+        if ((tag.FileAttributes & (FileAttributeReparsePoint | FileAttributeDirectory)) != 0)
+            throw new InvalidDataException("Reparse points and directories are not artifacts.");
+        _ = GetFileSize(handle);
+    }
+    private static FileAttributeTagInfo QueryTag(SafeFileHandle handle)
+    {
+        if (!GetFileAttributeTagInformationByHandleEx(handle, FileAttributeTagInfoClass, out var info,
+                (uint)Marshal.SizeOf<FileAttributeTagInfo>()))
+            throw new IOException("Unable to inspect opened artifact path.", new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError()));
+        return info;
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct UnicodeString { public ushort Length, MaximumLength; public IntPtr Buffer; }
+    [StructLayout(LayoutKind.Sequential)] private struct ObjectAttributes { public int Length; public IntPtr RootDirectory, ObjectName; public uint Attributes; public IntPtr SecurityDescriptor, SecurityQualityOfService; }
+    [StructLayout(LayoutKind.Sequential)] private struct IoStatusBlock { public IntPtr Status, Information; }
+    [StructLayout(LayoutKind.Sequential)] private struct FileAttributeTagInfo { public uint FileAttributes, ReparseTag; }
+    [StructLayout(LayoutKind.Sequential)] private struct FileStandardInfo { public long AllocationSize, EndOfFile; public uint NumberOfLinks; [MarshalAs(UnmanagedType.U1)] public bool DeletePending, Directory; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "CreateFileW")]
+    private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetDriveTypeW")]
+    private static extern uint GetDriveType(string rootPath);
+    [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "GetFileInformationByHandleEx")]
+    [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetFileAttributeTagInformationByHandleEx(SafeFileHandle handle, int infoClass, out FileAttributeTagInfo info, uint size);
+    [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "GetFileInformationByHandleEx")]
+    [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetFileStandardInformationByHandleEx(SafeFileHandle handle, int infoClass, out FileStandardInfo info, uint size);
+    [DllImport("ntdll.dll")] private static extern int NtCreateFile(out IntPtr handle, uint access, IntPtr objectAttributes, out IoStatusBlock ioStatus, IntPtr allocationSize, uint fileAttributes, uint shareAccess, uint createDisposition, uint createOptions, IntPtr eaBuffer, uint eaLength);
+    [DllImport("ntdll.dll")] private static extern uint RtlNtStatusToDosError(int status);
 }
 
 /// <summary>

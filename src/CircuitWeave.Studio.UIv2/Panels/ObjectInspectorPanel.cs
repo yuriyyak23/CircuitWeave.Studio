@@ -145,6 +145,10 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                         UiSafetyPolicy.Preview(sourceFacts.Reason, 240))
                         .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap).Padding(10));
             IReadOnlyList<StudioObservedDependency> dependencies = sourceFacts.Dependencies;
+            // Bridge values are visible only from this exact, current accepted
+            // session. They remain producer claims and are not joined to the
+            // source member or cross-checked against other artifact bytes here.
+            StudioBridgeProvenance? bridge = Props.Stale ? null : Props.Session.BridgeProvenance;
             return VStack(8,
                 TextBlock("SOURCE INSPECTOR").Bold().FontSize(13).Padding(12),
                 ScrollView(VStack(8,
@@ -175,8 +179,20 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                             .WithKey("dep-" + i)),
                     TextBlock("Publication-wide bridge facts (not symbol-specific)").Bold()
                         .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
-                    WorkspaceLine("Base commit", Props.Session.BridgeProvenance?.BaseCommit ?? "Not published"),
-                    WorkspaceLine("Bridge source kind", Props.Session.BridgeProvenance?.SourceKind ?? "Not published"),
+                    TextBlock(Props.Stale
+                        ? "STALE · bridge provenance hidden until this session is revalidated."
+                        : bridge is null
+                            ? "No admitted bridge provenance in this publication."
+                            : "Producer-reported · unqualified · not independently verified; digests below are not asserted to match other artifacts.")
+                        .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                    WorkspaceLine("Snapshot digest", bridge?.SnapshotDigest ?? "Not published"),
+                    WorkspaceLine("Original source SHA-256", bridge?.OriginalSourceSha256 ?? "Not published"),
+                    WorkspaceLine("Metadata SHA-256", bridge?.MetadataSha256 ?? "Not published"),
+                    WorkspaceLine("HWIR SHA-256", bridge?.HwirSha256 ?? "Not published"),
+                    WorkspaceLine("Producer-reported virtual source path", bridge is null ? "Not published" : UiSafetyPolicy.Preview(bridge.SourcePath, 180)),
+                    WorkspaceLine("Source kind", bridge?.SourceKind ?? "Not published"),
+                    WorkspaceLine("Base commit", bridge?.BaseCommit ?? "Not published"),
+                    WorkspaceLine("Source capture SHA-256", bridge?.SourceCaptureSha256 ?? "Not published"),
                     WorkspaceLine("Repository", "Not published as an exact source-member property"),
                     WorkspaceLine("Semantic report SHA-256", Props.Session.SourceInventory?.SemanticReportSha256),
                     TextBlock("Source-map relation is not digest-bound to a Roslyn member ID. Cross-probe blocked.")

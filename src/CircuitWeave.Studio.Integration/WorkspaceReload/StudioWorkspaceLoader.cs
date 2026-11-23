@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Model;
+using CircuitWeave.Studio.Model.SecureArtifacts;
 using CircuitWeave.Studio.Traces;
 
 namespace CircuitWeave.Studio.Integration;
@@ -24,6 +25,29 @@ public sealed class StudioWorkspaceLoader
     private readonly VcdTimelineReader _timeline = new();
     private readonly StudioCandidateRetireTraceReader _retire = new();
     private readonly StudioBuildStateReader _buildState = new();
+    private readonly StudioSecureArtifactReader _secureArtifacts = new();
+    private readonly StudioSecureArtifactReader? _secureArtifactsForTests;
+    private readonly Func<string, CancellationToken, Task>? _afterManifestCapture;
+    private readonly Func<string, long, CancellationToken, Task>? _afterArtifactChunkCopied;
+
+    public StudioWorkspaceLoader() { }
+
+    internal StudioWorkspaceLoader(Func<string, CancellationToken, Task> afterManifestCapture)
+    {
+        _afterManifestCapture = afterManifestCapture ?? throw new ArgumentNullException(nameof(afterManifestCapture));
+    }
+
+    internal StudioWorkspaceLoader(
+        Func<string, CancellationToken, Task> afterManifestCapture,
+        Func<string, long, CancellationToken, Task> afterArtifactChunkCopied)
+        : this(afterManifestCapture)
+    {
+        _afterArtifactChunkCopied = afterArtifactChunkCopied ??
+            throw new ArgumentNullException(nameof(afterArtifactChunkCopied));
+    }
+
+    internal StudioWorkspaceLoader(StudioSecureArtifactReader secureArtifactsForTests) =>
+        _secureArtifactsForTests = secureArtifactsForTests ?? throw new ArgumentNullException(nameof(secureArtifactsForTests));
 
     public async Task<StudioLoadResult<StudioWorkspaceSession>> OpenAsync(
         string projectPath, CancellationToken cancellationToken = default)
@@ -48,6 +72,8 @@ public sealed class StudioWorkspaceLoader
             string pinnedPointer = Path.Combine(pinnedRoot, "studio.project.json");
             await File.WriteAllBytesAsync(pinnedPointer, pointerBytes, cancellationToken)
                 .ConfigureAwait(false);
+            if (_afterManifestCapture is not null)
+                await _afterManifestCapture(fullPath, cancellationToken).ConfigureAwait(false);
             StudioLoadResult<StudioProjectManifest> manifestResult = await _projects.ReadAsync(pinnedPointer, cancellationToken)
                 .ConfigureAwait(false);
             if (!manifestResult.Success || manifestResult.Value is null)
@@ -60,6 +86,25 @@ public sealed class StudioWorkspaceLoader
             // The manifest can legally contain distinct IDs but must not alias one
             // physical path via case or separator variants. Reject before copying.
             WorkspaceArtifactLocator.EnsureNoPathCollisions(project.Artifacts);
+            bool allArtifactsPinned = project.Artifacts.Count > 0 && project.Artifacts.All(a =>
+                a.Sha256 is { Length: 64 } hash && hash.All(Uri.IsHexDigit) &&
+                a.ByteLength is >= 0);
+            // SecureArtifactReader currently materializes one artifact in memory.
+            // Require declared lengths to bound that allocation and the aggregate
+            // before opening any artifact handle.
+            if (allArtifactsPinned)
+            {
+                long declaredTotal = 0;
+                foreach (StudioArtifactReference artifact in project.Artifacts)
+                {
+                    long declared = artifact.ByteLength!.Value;
+                    if (declared > MaxArtifactBytes || declared > MaxProjectBytes - declaredTotal)
+                        return new(null, declared > MaxArtifactBytes
+                            ? "Artifact exceeds 32 MiB inspection limit."
+                            : "Project inspection exceeds 128 MiB.");
+                    declaredTotal += declared;
+                }
+            }
             List<StudioArtifactInspection> inspections = new List<StudioArtifactInspection>();
             Dictionary<string, string> pinnedFiles = new Dictionary<string, string>(StringComparer.Ordinal);
             long totalBytes = 0;
@@ -67,16 +112,41 @@ public sealed class StudioWorkspaceLoader
             foreach (StudioArtifactReference artifact in project.Artifacts)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                string originalPath = _paths.ResolveExistingPath(root, artifact);
-                string relative = Path.GetRelativePath(root, originalPath);
-                string pinnedPath = Path.Combine(pinnedRoot, relative);
                 long remainingProjectBytes = MaxProjectBytes - totalBytes;
                 long artifactLimit = RemainingArtifactLimit(totalBytes);
                 string limitMessage = remainingProjectBytes < MaxArtifactBytes
                     ? "Project inspection exceeds 128 MiB."
                     : "Artifact exceeds 32 MiB inspection limit.";
-                (string? digest, long count) = await CopyAndHashAsync(originalPath, pinnedPath,
-                    artifactLimit, cancellationToken, limitMessage).ConfigureAwait(false);
+                string originalPath;
+                string relative;
+                string pinnedPath;
+                string? digest;
+                long count;
+                if (allArtifactsPinned)
+                {
+                    // Secure reads deliberately fail closed on unsupported OS/architectures.
+                    // Resolve the display path separately; it is not used to open bytes.
+                    originalPath = _paths.ResolveExistingPath(root, artifact);
+                    relative = artifact.RelativePath.Replace('/', Path.DirectorySeparatorChar);
+                    pinnedPath = Path.Combine(pinnedRoot, relative);
+                    if (artifact.ByteLength!.Value > artifactLimit)
+                        throw new InvalidDataException(limitMessage);
+                    StudioVerifiedArtifact verified = await (_secureArtifactsForTests ?? _secureArtifacts).ReadVerifiedAsync(
+                        root, artifact, artifactLimit, cancellationToken).ConfigureAwait(false);
+                    count = verified.ByteLength;
+                    digest = verified.Sha256;
+                    Directory.CreateDirectory(Path.GetDirectoryName(pinnedPath)!);
+                    await File.WriteAllBytesAsync(pinnedPath, verified.Content, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                else
+                {
+                    originalPath = _paths.ResolveExistingPath(root, artifact);
+                    relative = Path.GetRelativePath(root, originalPath);
+                    pinnedPath = Path.Combine(pinnedRoot, relative);
+                    (digest, count) = await CopyAndHashAsync(originalPath, pinnedPath,
+                        artifactLimit, cancellationToken, limitMessage, _afterArtifactChunkCopied).ConfigureAwait(false);
+                }
                 totalBytes += count;
                 if (artifact.Sha256 is not null &&
                     !string.Equals(digest, artifact.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -464,6 +534,8 @@ public sealed class StudioWorkspaceLoader
                 "Artifact hashes prove file integrity only, not RTL equivalence.",
                 "Source-to-RTL names remain unqualified until compiler evidence is available."
             };
+            if (!allArtifactsPinned)
+                diagnostics.Add("Legacy artifact admission: one or more artifacts lack a complete SHA-256/byte-length pin; path-based reads were used, filesystem race resistance is unavailable, and artifact-set coherence is unavailable.");
             if (sourceInventoryUnavailable)
                 diagnostics.Add("Source inventory/captured-source linkage is unavailable or unsupported; no source bytes were joined to project artifacts.");
             if (mlirArtifacts.Length > 8)
@@ -1307,7 +1379,7 @@ public sealed class StudioWorkspaceLoader
                 smtDuplicateRetryCrosscheck, smtNominationRepeatCandidate, typedSlotFactsRunReceipt), null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or
             ArgumentException or JsonException or InvalidOperationException or
             System.Security.SecurityException or KeyNotFoundException or FormatException or OverflowException)
         {
@@ -1928,7 +2000,8 @@ public sealed class StudioWorkspaceLoader
 
     private static async Task<(string Hash, long Length)> CopyAndHashAsync(
         string sourcePath, string pinnedPath, long limit, CancellationToken token,
-        string limitMessage = "Artifact exceeds 32 MiB inspection limit.")
+        string limitMessage = "Artifact exceeds 32 MiB inspection limit.",
+        Func<string, long, CancellationToken, Task>? afterChunkCopied = null)
     {
         if ((File.GetAttributes(sourcePath) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidDataException("Artifact became a symbolic link.");
@@ -1943,7 +2016,9 @@ public sealed class StudioWorkspaceLoader
         Directory.CreateDirectory(Path.GetDirectoryName(pinnedPath)!);
         await using FileStream output = new FileStream(pinnedPath, FileMode.CreateNew, FileAccess.Write,
             FileShare.None, 64 * 1024, FileOptions.Asynchronous);
-        (string Hash, long Length) captured = await CopyAndHashContentAsync(input, output, limit, token, limitMessage)
+        (string Hash, long Length) captured = await CopyAndHashContentAsync(input, output, limit, token,
+                limitMessage, afterChunkCopied is null ? null :
+                    (length, callbackToken) => afterChunkCopied(sourcePath, length, callbackToken))
             .ConfigureAwait(false);
         if ((File.GetAttributes(sourcePath) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidDataException("Artifact became a symbolic link.");
@@ -1951,7 +2026,8 @@ public sealed class StudioWorkspaceLoader
     }
 
     internal static async Task<(string Hash, long Length)> CopyAndHashContentAsync(
-        Stream input, Stream output, long limit, CancellationToken token, string limitMessage)
+        Stream input, Stream output, long limit, CancellationToken token, string limitMessage,
+        Func<long, CancellationToken, Task>? afterChunkCopied = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -1963,7 +2039,7 @@ public sealed class StudioWorkspaceLoader
         try
         {
             int count;
-            while ((count = await input.ReadAsync(buffer.AsMemory(), token)
+            while ((count = await input.ReadAsync(buffer.AsMemory(0, 64 * 1024), token)
                        .ConfigureAwait(false)) != 0)
             {
                 if (count > limit - length)
@@ -1971,6 +2047,8 @@ public sealed class StudioWorkspaceLoader
                 length += count;
                 sha.AppendData(buffer, 0, count);
                 await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
+                if (afterChunkCopied is not null)
+                    await afterChunkCopied(length, token).ConfigureAwait(false);
             }
             await output.FlushAsync(token).ConfigureAwait(false);
         }

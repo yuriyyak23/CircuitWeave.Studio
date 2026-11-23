@@ -1,5 +1,25 @@
 # UXV2-WELCOME · Guided Tasks, Recent и контролируемый Watcher UX16 — план переноса и закрытия UX-фазы
 
+## WELCOME-01 · Явный repository sample в Project Overview (2026-11-23)
+
+В source checkout Overview находит `samples/HybridCPU/studio.project.json` по
+относительному пути от каталога приложения при наличии маркера проекта UIv2.
+Пользователь явно открывает его обычным validated loader; автоматического
+открытия, producer, EDA и инструментов нет. Sample обозначен как StructuralOnly,
+не как результат producer. В установке без исходного fixture UI сообщает, что
+sample недоступен. Locator smoke покрывает marker checkout и отсутствующий
+fixture; loader требует ожидаемый ProjectId `hybridcpu-studio-examples`, чтобы
+заменённая публикация не получила метку sample. ConsumerE2E продолжает проверять
+sample через loader. Нативная кнопка
+проверена в Release x64 и показала принятый sample в Overview. Все 15 файлов
+fixture копируются в build и publish output как `samples/HybridCPU`; 10 путей
+артефактов манифеста присутствуют в обоих каталогах. Locator поддерживает этот
+app-local путь и source checkout. Release x64 publish прошёл; нативный запуск
+именно из `publish` output также открыл fixture через эту кнопку и штатный
+loader, показав `NOT VERIFIED`/StructuralOnly. Producer и инструменты не
+запускались. Fixture остаётся демонстрационным sample и не доказывает работу
+реального producer.
+
 **Приоритет:** P1. **Owner:** UIv2 read-only presentation; исключения требуют отдельного владельца. **Нормативная стратегия:** [SHARED-UX](../SHARED-UX.md) / [DELIVERY-PLAN](../DELIVERY-PLAN.md), [DATA-AND-TRUST](../DATA-AND-TRUST.md), [ACCEPTANCE](../ACCEPTANCE.md), [External Tools Roadmap](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/docs/roadmap/External_Tools_Refactor_Plan.md).
 
 ## 1. Ценность и границы
@@ -24,7 +44,7 @@
 - [ ] **UXV2-WELCOME-T01.** Расширить честный first-run NoProject до Welcome действий Open Publication/Explore Artifact/Inspect Tools/Import Template без автоимпорта.
 - [ ] **UXV2-WELCOME-T02.** Перенести six-entry bounded Recent Publications в UI-local preferences; recheck availability и полную SHA/size validation при каждом reopen.
 - [ ] **UXV2-WELCOME-T03.** Вернуть guided workflows Graph, Source/RTL, Waveforms, Evidence, Physical с точными prerequisites и blocked cases.
-- [ ] **UXV2-WELCOME-T04.** Включить существующий StudioProjectWatcher как opt-in read-only stale notification, а не безусловный auto-accept changed bytes.
+- [~] **UXV2-WELCOME-T04.** UIv2 Overview supports an opt-in session-scoped stale notice via the existing StudioProjectWatcher; one native default-DPI flow spot check passed; forced overflow and broader native gates remain open.
 - [ ] **UXV2-WELCOME-T05.** Сохранить manual load priority, latest-wins cancellation, rollback A after failed B, display progress/cancel stage.
 - [ ] **UXV2-WELCOME-T06.** Добавить safe diagnostic summary/copy без paths/secrets, glossary HWIR/RTL/PDK/Unqualified и понятное UI-only keyboard help.
 - [ ] **UXV2-WELCOME-T07.** Проверить broken recent path, symlink, ACL, watcher overflow, wrong digest, empty profile и real producer HybridCPU publication.
@@ -82,3 +102,23 @@ and evidence facets retain their independent states. A stale or absent
 publication disables these actions. Two smoke assertions cover an exact RTL
 artifact, wrong report SHA and the Physical prerequisite state. The optional
 watcher and native acceptance remain open.
+
+## WELCOME-04 · Opt-in accepted-publication stale notice (23.11.2026)
+
+Project Overview now offers per-session `Watch publication manifest`, initially
+off. It reuses the shared `StudioProjectWatcher`, which watches only the
+accepted `studio.project.json` pointer. A change or watcher fault is marshalled
+to the UI and accepted only when the watcher generation, exact session object,
+ProjectId, revision and normalized manifest path still match. The notice retains
+the last accepted snapshot, marks it stale and requires an explicit reopen via
+the existing loader; it never auto-reloads, starts producer/tools, or persists
+watch consent. A new load attempt, disable action, accepted snapshot change or
+app teardown disposes the watcher. UIv2 pure smoke covers disabled state,
+current identity, generation, session/revision/path mismatch; full smoke PASS
+(999). Shared WorkspaceReload watcher smoke PASS, including notification after
+manifest pointer bursts. Release x64 solution build PASS (84 warnings, 0 errors).
+This verifies source/contract and local smoke behavior, not native user flow or
+forced watcher overflow; those and real-producer publication acceptance remain
+NotRun.
+
+**Native WELCOME-04 follow-up 23.11.2026:** on the current Release x64 UIv2, loaded an isolated temporary copy of the HybridCPU sample through explicit `--project`. Monitoring was initially off. After explicitly enabling it, appended only whitespace to that temporary copy's manifest; UIA showed the stale notice, `Snapshot 1` remained, stage actions were disabled, and `Re-open publication` opened the standard Windows picker. Cancelling the picker kept the last-good snapshot and stale state. The repository sample was not modified. A process snapshot after the interaction found no direct child of Studio and no process named for the scanned EDA tools; this is one snapshot, not continuous process monitoring. Native default-DPI spot check PASS for the opt-in/change/stale/cancel flow. Forced overflow, other DPI/window sizes, Narrator/High Contrast, continuous process monitoring and a real producer publication remain NotRun.

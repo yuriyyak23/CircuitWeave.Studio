@@ -4,7 +4,7 @@
 
 ## 1. Ценность и границы
 
-Перенести действительно работающие пользовательские возможности старого `CircuitWeave.Studio.WinUI` в `CircuitWeave.Studio.UIv2` **аддитивно**: существующие UIv2 рабочие экраны не переписывать, только закрывать недостающие сценарии. Факт наличия C# кода в старом приложении не означает успешной native Windows QA. Статусы `Present`, `NotRun`, `Unqualified`, `Blocked`, `Stale`, `Qualified` и `Verified` не взаимозаменяемы.
+Развивать только `CircuitWeave.Studio.UIv2` по его действующим контрактам и пользовательским сценариям; старый `CircuitWeave.Studio.WinUI` исключён из дальнейшей модернизации. Оставшиеся ссылки на старую оболочку — архивный контекст, не план портирования. Наличие исходного кода не означает успешной native Windows QA. Статусы `Present`, `NotRun`, `Unqualified`, `Blocked`, `Stale`, `Qualified` и `Verified` не взаимозаменяемы.
 
 **Непреодолимая граница:** Artifact tabs не превращаются в hardware claims; никаких автоматических relation по displayName.
 
@@ -27,7 +27,8 @@
 - [ ] **UXV2-DOCS-T02.** Перенести full document key projectId/revision/artifactId/sha256/viewKind/selection с проверкой unique admitted artifact.
 - [ ] **UXV2-DOCS-T03.** Добавить разные artifact tabs в общем TabView, pin/reorder/favorites и guards на stale/duplicate SHA, закрытие с MRU focus fallback.
 - [ ] **UXV2-DOCS-T04.** Реализовать split-view с двумя независимо прокручиваемыми документами и независимым selection, без implicit cross-probe.
-- [ ] **UXV2-DOCS-T05.** Сделать persist local UI-only layout/history с bounded JSON, symlink/reparse/ACL guard и повторной validation sha/size при restore.
+- [x] **UXV2-DOCS-T05a.** Реализовать bounded UI-only Save/Restore layout и exact artifact tabs с повторным admission artifact SHA/identity в текущей сессии; команды явные, автоматического восстановления при старте нет.
+- [ ] **UXV2-DOCS-T05b.** Добавить, если требуется UX-контрактом, persistence stage/document MRU и историю навигации; отдельно провести native restart, ACL/reparse и отказ записи acceptance. Сохранённые подсказки не являются admission или разрешением.
 - [ ] **UXV2-DOCS-T06.** Добавить deterministic focus restoration, Ctrl+Tab/MRU, command palette/Quick Open без tool execution; F12 лишь после unique exact source-map.
 - [ ] **UXV2-DOCS-T07.** Тестировать lost focus, keyboard collisions, project A→B, refused reload, wrong SHA, popup cancellation, UIA/Narrator/DPI.
 
@@ -66,6 +67,14 @@ performance are the later acceptance gate. Read
 No producer/ToolBridge/evidence authority was added; source presence is not
 Windows build PASS.
 
+23.11.2026 current workspace: bounded layout/artifact Save/Restore remains
+explicit through the View menu and re-admits every exact artifact against the
+currently accepted session. Reset currently resets the in-memory workspace;
+the saved profile remains available to a later explicit Restore. Preference
+settings are saved on Finish, and tool profiles are passively inspected from
+the selected profile. Native restart, ACL, UIA/Narrator and keyboard acceptance
+remain NotRun. See UXV2-DOCS-T05a/T05b for the split backlog.
+
 
 
 ### DOCS-01 · Native TabView artifact reorder (P0)
@@ -101,4 +110,147 @@ The smoke entry point covers mixed strip index resolution and stage activation
 from an active artifact. Windows acceptance should reproduce the reported click
 path between two stages and an exact artifact, then repeat using Ctrl+Tab,
 close, drag and split. Verify the content below the strip, selected header and
-keyboard focus after each switch. Native Windows acceptance remains NotRun.
+keyboard focus after each switch. The limited local native observations are
+recorded below; full Windows acceptance remains open.
+
+### DOCS-02 · Native partial pass (23.11.2026)
+
+On the current local Release x64 UIv2, opened the repository HybridCPU sample
+through its explicit Overview action. Native UIA showed a non-empty Sources
+editor, then a non-empty Bindings & IP matrix after stage navigation. With the
+split open, Ctrl+Tab selected Bindings & IP while the secondary Project Overview
+remained visible; Ctrl+W closed Bindings and returned the primary document to
+Sources without clearing the secondary content. The visible tab strip and body
+matched after these operations. This is one local pass at the current display
+geometry using the sample fixture. Native drag/reorder, exact artifact tabs,
+revision replacement, lost-focus restoration, UIA/Narrator semantics, High
+Contrast, DPI and resize acceptance remain NotRun. The full DOCS-02 gate remains
+open.
+
+### Exact artifact tabs · native revision pass (23.11.2026)
+
+Opened the existing `hybridcpu-multiplyword` candidate through the explicit
+publication picker; no producer or EDA process was launched. Its five
+manifest-declared artifacts had SHA-256 and byte length pins (independently
+checked against the files before this UI pass). Opened exact `hwir` and
+`source-map` documents. UIA exposed each tab's own artifact ID, kind, SHA-256
+and inspected byte count (HWIR 11,657 bytes; source-map 6,938 bytes). Ctrl+Tab
+switched primary/secondary identity between them; Ctrl+W closed the active tab
+and retained the other exact tab. Loading the repository sample as Snapshot 2
+removed the old revision's artifact tabs and left only Project Overview; no
+automatic re-admission occurred.
+
+The exact-tab shell and revision reset behaved consistently, but its generic
+viewer returned `NoData` for decoded HWIR/SourceMap content. This is an explicit
+content-viewer gap, not a failed artifact admission and not a reason to show
+project-wide content in its place. Native pointer reorder was attempted but no
+reorder was confirmed, so drag/reorder remains NotRun. This bounded candidate is
+StructuralOnly and does not prove equivalence. Other native focus, DPI,
+Narrator/UIA, High Contrast, and resize gates remain open.
+
+### Exact artifact tabs · bounded text preview (23.11.2026)
+
+Superseding the earlier `NoData` observation for the allowlisted text formats:
+the rebuilt Release x64 UIv2 reopened the same candidate through the normal
+picker and opened `scalar-mlir`. The native artifact tab showed kind `Mlir`,
+artifact ID, pinned SHA-256, 1,053 inspected bytes, the bounded UTF-8 preview
+notice, and actual read-only payload text. This confirms the exact viewer can
+read and display a pinned supported text artifact in the native app.
+
+The reader is limited to 256 KiB, checks the admitted artifact identity and
+manifest pins, reopens the manifest-relative path through
+`StudioSecureArtifactReader`, and fails closed on stale/missing/mismatched,
+oversize, invalid UTF-8, or unsupported data. UIv2 smoke covers those cases
+(PASS, 891 checks); Release x64 UIv2 build passed (84 warnings, 0 errors).
+Native confirmation here covers `scalar-mlir` only. HWIR and SourceMap payload
+previews, failure states in the native UI, and drag/reorder remain NotRun. This
+preview is not verification evidence or permission to execute the artifact.
+
+**Build follow-up:** the first full Release x64 UIv2 rebuild was blocked because
+the native test window still held runtime DLLs. After closing that window, the
+rebuild passed with 84 warnings and 0 errors. It exposed a nullable hook
+dependency warning in `ArtifactDocumentPanel`; that warning was fixed by using
+a stable non-null dependency sentinel. A fresh UIv2 Release rebuild then passed
+with 83 warnings and 0 errors; the 82 remaining warnings are elsewhere in the
+project and are outside this text-preview change.
+
+### DOCS-02 · Stage split lifecycle follow-up (23.11.2026)
+
+Code review confirmed that the previous split selection lived outside
+`DocumentWorkspace`; closing or reactivating its secondary stage and accepting
+a replacement snapshot could leave stale split state. Stage split ownership is
+now in `DocumentWorkspace`: activation/close clears a matching secondary,
+replacement snapshots clear the split, and shell transitions normalize an
+invalid secondary. Smoke covers selection, close/reopen without split
+resurrection, and new-snapshot clearing of stage and exact-artifact state
+(UIv2 pure smoke: 963 checks; Release x64 UIv2 build: 83 warnings, 0 errors).
+
+Native UIA spot check on the repository sample showed Overview and the captured
+read-only `AddWordSample.cs` in independent primary/secondary panes. Closing
+Sources removed the secondary pane; reopening Sources did not resurrect it.
+This confirms only that local split lifecycle path. Native revision replacement,
+artifact-tab focus recovery, drag/reorder, full Ctrl+Tab/close/split paths,
+UIA/Narrator semantics, High Contrast, DPI, resize, and minimum-window behavior
+remain NotRun; DOCS-02 and the overall native acceptance gate remain open.
+
+### DOCS-02 · Current-window keyboard switch/close spot check (23.11.2026)
+
+On the already-running local UIv2 Debug window, explicitly opened the bundled
+HybridCPU example. Navigated Sources → HWIR → RTL through the stage explorer;
+each selected tab matched its visible stage body. Ctrl+Tab returned to the
+most-recent HWIR document, and Ctrl+W closed it and displayed RTL again. The
+focused control after close was RTL's search field, a live control in the
+selected document. The sample remains `NOT VERIFIED` and this interaction did
+not invoke producer or EDA tools.
+
+This confirms only those stage-tab selection and keyboard close transitions in
+the current Debug window. It does not test exact artifact tab focus, split
+keyboard traversal, drag/reorder, focus after a failed publication replacement,
+or UIA/Narrator semantics; those remain NotRun, as do DPI and High Contrast.
+
+### DOCS-02 · Exact artifact focus follow-up (23.11.2026)
+
+The pinned `hybridcpu-golden-addword-raw` candidate was admitted through the
+normal picker despite a zero-byte `.studio-publish.lock`; a read-only exclusive
+open confirmed that no process held the lock, and every artifact SHA/length pin
+matched before admission. UIv2 showed exact `hwir` and `scalar-mlir` tabs with
+their own artifact IDs, kinds, SHA-256 values and byte counts, and rendered the
+pinned UTF-8 text. This candidate remains StructuralOnly / NOT VERIFIED.
+
+Native observation confirmed exact `hwir` admission and display: UIA showed the
+separate `hwir · HardwareIr` tab, its manifest SHA-256 and 8,864 inspected
+bytes; the rendered text was pinned and read-only. After opening that exact
+artifact, UIA still reported focus on the root pane. The selected-header focus
+request therefore remains an open defect. `DocumentTabHost` now delays focus
+through two dispatcher turns, invalidates stale queued requests, tries the
+TabView before its selected item, and queues one retry from a mount-only handler
+after the first window activation (which can overwrite startup focus). The
+handler unsubscribes after the first activation, so later app restores do not
+steal focus. The latest rebuild now uses WinUI `FocusManager.TryFocusAsync` and
+checks its result before falling back to the selected TabViewItem/TabView.
+Native UIA re-check of that build still reported root-pane focus both at startup
+and after opening an exact `native-run-provenance` tab (its own ID, SHA-256 and
+3,225 inspected bytes were visible; that kind's decoded payload correctly
+showed NoData). Thus the focus defect persists despite the additional attempts.
+Debug x64 build passed (84 warnings, 0 errors) and UIv2 pure smoke passed (999
+checks). Exact-tab focus, keyboard navigation, Narrator/UIA semantics, High
+Contrast and DPI remain open. A pointer reorder was attempted but no new order
+was confirmed; drag/reorder remains NotRun.
+
+### DOCS-02 · Focus lifecycle experiment (23.11.2026)
+
+The latest source replaces the mount-only `Activated` subscription with
+Reactor's `UseIsActive` hook, retains a pending focus request across inactive
+startup, and retries once when the selected TabViewItem enters the loaded
+visual tree. Selection identity excludes publication revision so background
+revision changes alone do not move focus away from an editor. Pending Loaded
+handlers are detached when a newer request supersedes them. Release x64 UIv2
+build passed (84 warnings, 0 errors); pure UIv2 smoke passed (1000 checks).
+
+A native observation of the intermediate activation-aware build still showed
+the root pane focused at startup. The subsequent exact-tab transition could not
+be exercised: Windows automation reported active user input in the target
+window and blocked the click. Therefore this final Loaded-aware revision has
+not received native focus confirmation, and DOCS-02 remains open. The exact
+artifact, restore-after-revision, keyboard traversal, split, drag/reorder,
+Narrator/UIA, High Contrast and DPI gates remain NotRun.

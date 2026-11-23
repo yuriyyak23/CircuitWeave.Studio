@@ -75,6 +75,15 @@ public static class UiPreferenceStore
         };
     }
 
+    /// <summary>
+    /// A Tool Center profile selection is committed immediately. Preserve that
+    /// confirmed hint if an older Settings draft remains open, without replacing
+    /// any other staged UI choices.
+    /// </summary>
+    internal static UiUserPreferences ReconcileProfileSelection(
+        UiUserPreferences setupDraft, UiUserPreferences currentPreferences) =>
+        setupDraft with { ProfilePath = currentPreferences.ProfilePath };
+
     private static bool ValidHint(string? path, string? fileName) =>
         path is null || (path.Length is > 0 and <= 4096 &&
             Path.IsPathFullyQualified(path) &&

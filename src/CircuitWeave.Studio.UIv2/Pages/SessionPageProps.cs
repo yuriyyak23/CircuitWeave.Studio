@@ -3,6 +3,7 @@ using CircuitWeave.Studio.UIv2.Bindings;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.UIv2.Tooling;
+using CircuitWeave.Studio.UIv2.Localization;
 
 namespace CircuitWeave.Studio.UIv2.Pages;
 
@@ -13,7 +14,8 @@ internal sealed record HwirPageProps(StudioWorkspaceSession? Session, bool Stale
 internal sealed record SourcePageProps(StudioWorkspaceSession? Session, bool Stale,
     long Revision, Action OpenPublication, Action<SourceWorkspaceSelection?> ShowSourceDetails,
     SourceComparisonPin? Pinned, Action<SourceComparisonPin?> Pin,
-    SourceEditorUiState EditorState, Action<SourceEditorUiState> SaveEditorState);
+    SourceEditorUiState EditorState, Action<SourceEditorUiState> SaveEditorState,
+    UiLanguage Language = UiLanguage.English);
 internal sealed record BindingsPageProps(StudioWorkspaceSession? Session,
     BindingMatrixSnapshot? Matrix, bool Stale, long Revision,
     BindingRowSelection? Selected, Action<BindingRowSelection> Select,

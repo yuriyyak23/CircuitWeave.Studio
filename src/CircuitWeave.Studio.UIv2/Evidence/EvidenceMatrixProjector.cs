@@ -137,8 +137,12 @@ public static class EvidenceMatrixProjector
             bool admitted = uniqueCandidate && goodReceipt && goodReport;
             EvidenceArtifactState artifactState = stale ? EvidenceArtifactState.Stale :
                 admitted ? EvidenceArtifactState.Inspected : EvidenceArtifactState.Unsupported;
-            string reason = !admitted ?
-                "Blocked: missing, duplicate or mismatched report/receipt identity, SHA-256 or size." :
+            string reason = !uniqueCandidate ?
+                "Blocked: duplicate candidate or report identity." :
+                !goodReceipt ?
+                    "Blocked: candidate receipt is missing, ambiguous or has mismatched identity, SHA-256 or size." :
+                !goodReport ?
+                    "Blocked: formal report is missing, ambiguous or has mismatched identity, SHA-256 or size." :
                 "Unqualified: producer-reported formal outcome lacks independently admitted verifier, " +
                 "Golden/RTL relation, target/clock/mode, assumptions and complete proof coverage.";
             if (stale) reason = "Stale: previous accepted publication retained; refresh the project before inspecting.";

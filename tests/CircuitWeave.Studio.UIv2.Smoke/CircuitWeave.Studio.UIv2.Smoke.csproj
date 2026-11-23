@@ -24,6 +24,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SolutionOutline.cs" Link="SolutionOutline.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/CSharpSyntaxColors.cs" Link="CSharpSyntaxColors.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceDocumentIdentity.cs" Link="SourceDocumentIdentity.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceWorkspaceLayoutProjection.cs" Link="SourceWorkspaceLayoutProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceEditorUiState.cs" Link="SourceEditorUiState.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceOpenDocument.cs" Link="SourceOpenDocument.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceSymbolFacts.cs" Link="SourceSymbolFacts.cs" />
@@ -32,6 +33,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Graph/HwirGraphCapture.cs" Link="HwirGraphCapture.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Comparison/ComparisonScope.cs" Link="ComparisonScope.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Comparison/ComparisonProjection.cs" Link="ComparisonProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Comparison/ComparisonLayoutProjection.cs" Link="ComparisonLayoutProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Review/ReviewBookmark.cs" Link="ReviewBookmark.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Graph/HwirDirectedLayout.cs" Link="HwirDirectedLayout.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Graph/HwirHierarchyMemberPage.cs" Link="HwirHierarchyMemberPage.cs" />
@@ -56,16 +58,25 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/ProjectLoadGate.cs" Link="ProjectLoadGate.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/SelectionIdentity.cs" Link="SelectionIdentity.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ArtifactDocumentIdentity.cs" Link="ArtifactDocumentIdentity.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ArtifactTextPreviewProjection.cs" Link="ArtifactTextPreviewProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ManifestWatchIdentity.cs" Link="ManifestWatchIdentity.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ManifestWatchPolicy.cs" Link="ManifestWatchPolicy.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/VerifiedArtifactTextPreviewReader.cs" Link="VerifiedArtifactTextPreviewReader.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/UiLayoutState.cs" Link="UiLayoutState.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/UiLayoutStore.cs" Link="UiLayoutStore.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Settings/UiPreferenceStore.cs" Link="UiPreferenceStore.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Settings/PassiveSetupInspection.cs" Link="PassiveSetupInspection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Localization/UiStrings.cs" Link="UiStrings.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Localization/SettingsUiStrings.cs" Link="SettingsUiStrings.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Localization/WorkspaceLayoutUiStrings.cs" Link="WorkspaceLayoutUiStrings.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Localization/PhysicalUiStrings.cs" Link="PhysicalUiStrings.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/DesignSystem/VisualDensity.cs" Link="VisualDensity.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Integrations/ToolRouteCatalog.cs" Link="ToolRouteCatalog.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/ToolCenterLayoutProjection.cs" Link="ToolCenterLayoutProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Optimization/OptimizationPreviewProjector.cs" Link="OptimizationPreviewProjector.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Optimization/OptimizationWorkbenchProjector.cs" Link="OptimizationWorkbenchProjector.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Bindings/BindingMatrixProjection.cs" Link="BindingMatrixProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Bindings/BindingMatrixLayoutProjection.cs" Link="BindingMatrixLayoutProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Bindings/CsrCaptureProjection.cs" Link="CsrCaptureProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Bindings/BindingArtifactSelection.cs" Link="BindingArtifactSelection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Bindings/BindingLockComparisonProjection.cs" Link="BindingLockComparisonProjection.cs" />
@@ -81,10 +92,14 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformCursorResolution.cs" Link="WaveformCursorResolution.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformSignalSearch.cs" Link="WaveformSignalSearch.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformRulerProjection.cs" Link="WaveformRulerProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/SimulationWorkspaceLayoutProjection.cs" Link="SimulationWorkspaceLayoutProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.WinUI/Components/WaveformSignalHierarchy.cs" Link="WaveformSignalHierarchy.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformArtifactAssociation.cs" Link="WaveformArtifactAssociation.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageAvailability.cs" Link="StageAvailability.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageOverviewProjection.cs" Link="StageOverviewProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Localization/OverviewUiStrings.cs" Link="OverviewUiStrings.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Localization/SourceUiStrings.cs" Link="SourceUiStrings.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/RepositorySampleLocator.cs" Link="RepositorySampleLocator.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Analytics/EngineeringAnalyticsProjection.cs" Link="EngineeringAnalyticsProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/PassiveToolProfile.cs" Link="PassiveToolProfile.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/ToolReadiness.cs" Link="ToolReadiness.cs" />

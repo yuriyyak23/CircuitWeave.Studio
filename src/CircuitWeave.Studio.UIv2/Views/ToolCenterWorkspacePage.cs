@@ -14,6 +14,8 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
 {
     public override Element Render()
     {
+        (double viewportWidth, Action<double> setViewportWidth) = UseState(1000d);
+        bool compact = ToolCenterLayoutProjection.ForWidth(viewportWidth) == ToolCenterLayoutMode.Compact;
         (ToolProfileDetailsSelection? selection, Action<ToolProfileDetailsSelection?> setSelection) =
             UseState<ToolProfileDetailsSelection?>(null);
         ToolProfileSnapshot snapshot = Props.Profile;
@@ -53,20 +55,74 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                 TextBlock("Approval: NotRun · existing approved host unavailable in UIv2; Inspect never approves.")
                     .Bold().FontSize(12));
 
+        Element ChooseProfile = Button("Choose profile JSON…", Props.BrowseProfile)
+            .IsEnabled(!Props.Loading && !Props.Inspecting)
+            .AutomationName("Choose and save local external tool profile path for passive inspection");
+        Element Refresh = Button("Refresh passive inventory", Props.Refresh)
+            .IsEnabled(!Props.Loading && !Props.Inspecting)
+            .AutomationName("Refresh local tool setup without starting processes");
+        Element OpenSetup = Button("Settings & Setup", Props.OpenSetup)
+            .AutomationName("Open setup wizard and recent publications");
+        Element CancelInspection = Button("Cancel inspection", Props.CancelInspection)
+            .IsEnabled(Props.Inspecting)
+            .AutomationName("Cancel executable SHA inspection; no approval is granted");
+
+        Element Toolbar = compact
+            ? VStack(6, ChooseProfile, Refresh, OpenSetup, CancelInspection)
+            : HStack(9, ChooseProfile, Refresh, OpenSetup, CancelInspection);
+
+        Element PinRow(ToolProfileRow pin)
+        {
+            Element details = Button("Details", () =>
+                {
+                    if (settings is not null)
+                        setSelection(new ToolProfileDetailsSelection(settings, pin.Id));
+                }).IsEnabled(settings is not null && snapshot.Readiness != ToolReadiness.Stale)
+                .AutomationName("Show pinned identity and runtime files for " + pin.Id);
+            Element inspect = Button("Inspect SHA", () => Props.Inspect(pin.Id))
+                .IsEnabled(!Props.Loading && !Props.Inspecting &&
+                    snapshot.Readiness == ToolReadiness.Configured &&
+                    (pin.Readiness == ToolReadiness.Configured ||
+                     pin.Readiness == ToolReadiness.Inspected ||
+                     pin.Readiness == ToolReadiness.Blocked))
+                .AutomationName("Explicitly hash pinned executable for " + pin.Id);
+
+            if (compact)
+            {
+                return Border(VStack(5,
+                    TextBlock(PathText(pin.Id)).Bold()
+                        .AutomationName("Tool pin " + pin.Id),
+                    TextBlock("Version: " + PathText(pin.Version)).FontSize(12),
+                    TextBlock("Readiness: " + pin.Readiness + " · " + pin.ReasonCode)
+                        .FontSize(12),
+                    HStack(8, details, inspect)
+                ).Padding(6)).Background(Theme.CardBackground).WithKey(pin.Id);
+            }
+
+            return HStack(10,
+                TextBlock(PathText(pin.Id)).Width(135).Bold(),
+                TextBlock(PathText(pin.Version)).Width(95).FontSize(12),
+                TextBlock(pin.Readiness + " · " + pin.ReasonCode).Width(275).FontSize(12),
+                details,
+                inspect
+            ).Padding(5).WithKey(pin.Id);
+        }
+
+        Element CatalogRow(ToolRouteDefinition tool) => compact
+            ? Border(VStack(4,
+                TextBlock(tool.Name).Bold(),
+                TextBlock("Stages: " + tool.Stages).FontSize(12),
+                TextBlock(tool.Policy).FontSize(12).Opacity(0.7)
+            ).Padding(6)).Background(Theme.CardBackground).WithKey(tool.Id)
+            : HStack(12,
+                TextBlock(tool.Name).Width(175).Bold(),
+                TextBlock(tool.Stages).Width(140),
+                TextBlock(tool.Policy).FontSize(12).Opacity(0.7)
+            ).Padding(6).WithKey(tool.Id);
+
         return VStack(7,
             WorkspaceChrome.Header("Tool Center", "Machine-local profile & passive capability inspection", false),
-            HStack(9,
-                Button("Choose profile JSON…", Props.BrowseProfile)
-                    .IsEnabled(!Props.Loading && !Props.Inspecting)
-                    .AutomationName("Choose local external tool profile for passive inspection"),
-                Button("Refresh passive inventory", Props.Refresh)
-                    .IsEnabled(!Props.Loading && !Props.Inspecting)
-                    .AutomationName("Refresh local tool setup without starting processes"),
-                Button("Settings & Setup", Props.OpenSetup)
-                    .AutomationName("Open setup wizard and recent publications"),
-                Button("Cancel inspection", Props.CancelInspection)
-                    .IsEnabled(Props.Inspecting)
-                    .AutomationName("Cancel executable SHA inspection; no approval is granted")),
+            Toolbar,
             TextBlock(settings is null
                 ? "Setup inventory: no current profile capture."
                 : "Download report entries " + settings.DownloadedArtifacts.Count +
@@ -80,6 +136,8 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                 .Bold().Padding(5),
             ScrollView(VStack(8,
                 TextBlock("Profile JSON (local, not project): " + PathText(settings?.ProfilePath)).FontSize(12),
+                TextBlock("Profile path is saved as an untrusted local hint; approval and runtime pins are never saved here.")
+                    .FontSize(11).Opacity(0.7),
                 TextBlock("Installed root (report parent, not downloader): " + PathText(installRoot)).FontSize(12),
                 TextBlock("Installation report (untrusted declarations): " + PathText(settings?.ReportPath)).FontSize(12),
                 TextBlock("Download inventory (not installed/approved): " +
@@ -89,25 +147,7 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                     settings?.Problem ?? "None", 300)).FontSize(12),
                 TextBlock("Configured pins: " + snapshot.Pins.Count +
                     " · HostAvailable: 0 (adapter unavailable) · no fixed-argv Run").Bold().FontSize(12),
-                ForEach(snapshot.Pins, pin =>
-                    HStack(10,
-                        TextBlock(PathText(pin.Id)).Width(135).Bold(),
-                        TextBlock(PathText(pin.Version)).Width(95).FontSize(12),
-                        TextBlock(pin.Readiness + " · " + pin.ReasonCode).Width(275).FontSize(12),
-                        Button("Details", () =>
-                        {
-                            if (settings is not null)
-                                setSelection(new ToolProfileDetailsSelection(settings, pin.Id));
-                        }).IsEnabled(settings is not null && snapshot.Readiness != ToolReadiness.Stale)
-                            .AutomationName("Show pinned identity and runtime files for " + pin.Id),
-                        Button("Inspect SHA", () => Props.Inspect(pin.Id))
-                            .IsEnabled(!Props.Loading && !Props.Inspecting &&
-                                snapshot.Readiness == ToolReadiness.Configured &&
-                                (pin.Readiness == ToolReadiness.Configured ||
-                                 pin.Readiness == ToolReadiness.Inspected ||
-                                 pin.Readiness == ToolReadiness.Blocked))
-                            .AutomationName("Explicitly hash pinned executable for " + pin.Id)
-                    ).Padding(5).WithKey(pin.Id)),
+                ForEach(snapshot.Pins, PinRow),
                 Details(),
                 TextBlock("Setup guidance · commands for operator, not executable buttons").Bold(),
                 TextBlock("First run Install-ExternalTools.ps1 -Profile core (plan-only). " +
@@ -122,14 +162,14 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                     "Graphviz and GTKWave remain no-launch here; HDL source execution is Blocked.")
                     .FontSize(12),
                 TextBlock("Catalog (descriptive only; no registry)").Bold(),
-                ForEach(ToolRouteCatalog.All, tool =>
-                    HStack(12,
-                        TextBlock(tool.Name).Width(175).Bold(),
-                        TextBlock(tool.Stages).Width(140),
-                        TextBlock(tool.Policy).FontSize(12).Opacity(0.7))
-                    .Padding(6).WithKey(tool.Id)),
+                ForEach(ToolRouteCatalog.All, CatalogRow),
                 WorkspaceChrome.Disclaimer()
             ).Padding(12))
-        );
+        ).OnSizeChanged((_, args) =>
+        {
+            double nextWidth = args.NewSize.Width;
+            if (double.IsFinite(nextWidth) && Math.Abs(nextWidth - viewportWidth) >= 1)
+                setViewportWidth(nextWidth);
+        });
     }
 }

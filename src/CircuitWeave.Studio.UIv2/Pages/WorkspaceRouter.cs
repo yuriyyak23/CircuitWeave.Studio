@@ -9,6 +9,7 @@ using CircuitWeave.Studio.UIv2.Traceability;
 using CircuitWeave.Studio.UIv2.Views;
 using CircuitWeave.Studio.UIv2.Tooling;
 using CircuitWeave.Studio.UIv2.Settings;
+using CircuitWeave.Studio.UIv2.Localization;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 
@@ -35,18 +36,21 @@ internal static class WorkspaceRouter
         Action cancelToolInspection, ExactSourceTarget? definitionTarget,
         TraceabilitySnapshot? traceBaseline, Action<TraceabilitySnapshot?> pinTraceBaseline,
         Action<StudioArtifactInspection> openArtifact, ComparisonPageProps compareProps,
-        SettingsSetupProps settings, Action openSetup) => view switch
+        string? repositorySamplePath, Action<string> openSample,
+        bool manifestWatchEnabled, string manifestWatchNotice, Action toggleManifestWatch,
+        SettingsSetupProps settings, Action openSetup, UiLanguage language = UiLanguage.English) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision,
-                openImportTemplate, openArtifact, openSetup)),
+                openImportTemplate, openArtifact, openSetup, repositorySamplePath, openSample,
+                manifestWatchEnabled, manifestWatchNotice, toggleManifestWatch, language)),
         WorkbenchView.ImportTemplate => Microsoft.UI.Reactor.Factories.Component<
             ImportTemplatePage, ImportTemplatePageProps>(new(importTemplateState,
                 browseImportSource, browseImportDestination, createImportTemplate,
                 cancelImportTemplate, saveImportTemplate)),
         WorkbenchView.Sources => Microsoft.UI.Reactor.Factories.Component<
             SourceWorkspacePage, SourcePageProps>(new(session, stale, revision, browse, showSourceDetails, pinnedSource, pinSource,
-                sourceEditor, saveSourceEditor))
+                sourceEditor, saveSourceEditor, language))
             .WithKey("s01:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Bindings => Microsoft.UI.Reactor.Factories.Component<
             BindingsWorkspacePage, BindingsPageProps>(new(
@@ -70,7 +74,7 @@ internal static class WorkspaceRouter
                 selectedNode, selectNode, definitionTarget, traceBaseline, pinTraceBaseline)),
         WorkbenchView.Physical => Microsoft.UI.Reactor.Factories.Component<
             PhysicalWorkspacePage, PhysicalPageProps>(new(session, stale, navigate, revision, Browse: browse,
-                ToolProfile: toolProfile, ToolsLoading: toolsLoading))
+                ToolProfile: toolProfile, ToolsLoading: toolsLoading, Language: language))
             .WithKey("s08:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Tools => Microsoft.UI.Reactor.Factories.Component<
             ToolCenterWorkspacePage, ToolCenterPageProps>(new(toolProfile, toolsLoading,

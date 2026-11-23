@@ -24,8 +24,13 @@ public sealed record DocumentWorkspace(
 
     public string? ProjectId { get; init; }
     public ArtifactTabState Artifacts { get; init; } = ArtifactTabState.Empty;
+    /// <summary>Optional second stage document in the UI-only split.</summary>
+    public WorkbenchView? StageSecondary { get; init; }
     public ArtifactDocumentIdentity? ActiveArtifact => Artifacts.Active;
     public IReadOnlyList<WorkbenchView> Mru => Recent;
+    /// <summary>Most-recent-first history across stage and exact artifact tabs.</summary>
+    public IReadOnlyList<DocumentTabMruEntry> DocumentMru { get; init; } =
+        [DocumentTabMruEntry.ForStage(new StageTabKey(null, 0, WorkbenchView.Overview))];
     public IReadOnlyList<WorkbenchView> BackHistory { get; init; } = [];
     public IReadOnlyList<WorkbenchView> ForwardHistory { get; init; } = [];
 
@@ -80,10 +85,12 @@ public sealed record DocumentWorkspace(
         return (this with
         {
             Artifacts = Artifacts.Deactivate(),
+            StageSecondary = StageSecondary == view ? null : StageSecondary,
             Active = view,
             BackHistory = Push(BackHistory, Active),
             ForwardHistory = []
-        }).Remember(view);
+        }).Remember(view).RememberDocument(DocumentTabMruEntry.ForStage(
+            new StageTabKey(ProjectId, Revision, view)));
     }
 
     /// <summary>Explicit visual tab order. Native Ctrl+Tab uses CycleRecent, not this method.</summary>
@@ -100,16 +107,26 @@ public sealed record DocumentWorkspace(
     public DocumentWorkspace PreviousDocument() =>
         Activate(Recent.FirstOrDefault(view => view != Active && Tabs.Contains(view), Active));
 
+    public DocumentWorkspace ToggleStageSplit()
+    {
+        if (StageSecondary is not null) return this with { StageSecondary = null };
+        WorkbenchView? secondary = Tabs.Where(view => view != Active)
+            .Cast<WorkbenchView?>().FirstOrDefault();
+        return secondary is null ? this : this with { StageSecondary = secondary };
+    }
+
     public DocumentWorkspace Back()
     {
         if (BackHistory.Count == 0 || !Tabs.Contains(BackHistory[0])) return this;
         WorkbenchView destination = BackHistory[0];
         return (this with
         {
+            Artifacts = Artifacts.Deactivate(),
             Active = destination,
             BackHistory = BackHistory.Skip(1).ToArray(),
             ForwardHistory = Push(ForwardHistory, Active)
-        }).Remember(destination);
+        }).Remember(destination).RememberDocument(DocumentTabMruEntry.ForStage(
+            new StageTabKey(ProjectId, Revision, destination)));
     }
 
     public DocumentWorkspace Forward()
@@ -118,10 +135,12 @@ public sealed record DocumentWorkspace(
         WorkbenchView destination = ForwardHistory[0];
         return (this with
         {
+            Artifacts = Artifacts.Deactivate(),
             Active = destination,
             ForwardHistory = ForwardHistory.Skip(1).ToArray(),
             BackHistory = Push(BackHistory, Active)
-        }).Remember(destination);
+        }).Remember(destination).RememberDocument(DocumentTabMruEntry.ForStage(
+            new StageTabKey(ProjectId, Revision, destination)));
     }
 
     /// <summary>
@@ -145,23 +164,49 @@ public sealed record DocumentWorkspace(
         WorkbenchView active = Active != view ? Active :
             remainingRecent.Length > 0 ? remainingRecent[0] : WorkbenchView.Overview;
         // Remember(active) ensures the surviving selection heads the bounded MRU.
-        return (this with
+        DocumentWorkspace result = (this with
         {
             Tabs = rest, Active = active, Recent = remainingRecent,
+            StageSecondary = StageSecondary == view ? null : StageSecondary,
+            DocumentMru = DocumentMru.Where(x => x.Stage?.View != view).ToArray(),
             BackHistory = BackHistory.Where(rest.Contains).Take(MaxHistory).ToArray(),
             ForwardHistory = ForwardHistory.Where(rest.Contains).Take(MaxHistory).ToArray()
         }).Remember(active);
+        return result.RememberDocument(result.ActiveArtifact is { } selected
+            ? DocumentTabMruEntry.ForArtifact(selected)
+            : DocumentTabMruEntry.ForStage(new StageTabKey(ProjectId, Revision, active)));
     }
 
     /// <summary>Only an exact inspection in the accepted session may open a separate tab.</summary>
-    public DocumentWorkspace OpenArtifact(StudioWorkspaceSession? session, ArtifactDocumentIdentity key) =>
-        this with { Artifacts = Artifacts.Open(session, Revision, key) };
+    public DocumentWorkspace OpenArtifact(StudioWorkspaceSession? session, ArtifactDocumentIdentity key)
+    {
+        DocumentWorkspace opened = this with { Artifacts = Artifacts.Open(session, Revision, key) };
+        return opened.ActiveArtifact is { } active && active.IsAdmitted(session, Revision)
+            ? opened.RememberDocument(DocumentTabMruEntry.ForArtifact(active)) : opened;
+    }
 
-    public DocumentWorkspace ActivateArtifact(StudioWorkspaceSession? session, ArtifactDocumentIdentity key) =>
-        this with { Artifacts = Artifacts.Activate(session, Revision, key) };
+    public DocumentWorkspace ActivateArtifact(StudioWorkspaceSession? session, ArtifactDocumentIdentity key)
+    {
+        DocumentWorkspace activated = this with { Artifacts = Artifacts.Activate(session, Revision, key) };
+        return activated.ActiveArtifact is { } active && active.IsAdmitted(session, Revision)
+            ? activated.RememberDocument(DocumentTabMruEntry.ForArtifact(active)) : activated;
+    }
 
-    public DocumentWorkspace CloseArtifact(ArtifactDocumentIdentity key) =>
-        this with { Artifacts = Artifacts.Close(key) };
+    public DocumentWorkspace CloseArtifact(ArtifactDocumentIdentity key)
+    {
+        if (!Artifacts.Tabs.Any(t => t.Key == key)) return this;
+        ArtifactTabState closed = Artifacts.Close(key);
+        if (closed.Tabs.Any(t => t.Key == key)) return this;
+        DocumentWorkspace next = this with
+        {
+            Artifacts = closed,
+            DocumentMru = DocumentMru.Where(x => x.Artifact != key).ToArray()
+        };
+        DocumentTabMruEntry current = closed.Active is { } active
+            ? DocumentTabMruEntry.ForArtifact(active)
+            : DocumentTabMruEntry.ForStage(new StageTabKey(ProjectId, Revision, Active));
+        return next.RememberDocument(current);
+    }
 
     public DocumentWorkspace PinArtifact(ArtifactDocumentIdentity key) =>
         this with { Artifacts = Artifacts.Pin(key) };
@@ -195,20 +240,25 @@ public sealed record DocumentWorkspace(
 
     public DocumentWorkspace CycleDocumentRecent(StudioWorkspaceSession? session, bool reverse = false)
     {
-        ArtifactDocumentIdentity[] others = Artifacts.Mru
-            .Where(k => k != ActiveArtifact && Artifacts.Tabs.Any(t => t.Key == k) &&
-                        k.IsAdmitted(session, Revision)).ToArray();
-        if (others.Length > 0)
-            return ActivateArtifact(session, reverse ? others[^1] : others[0]);
-        if (ActiveArtifact is not null)
-            return Activate(Active);
-        return CycleRecent(reverse);
+        DocumentTabMruEntry? current = ActiveArtifact is { } artifact
+            ? DocumentTabMruEntry.ForArtifact(artifact)
+            : DocumentTabMruEntry.ForStage(new StageTabKey(ProjectId, Revision, Active));
+        DocumentTabMruEntry[] candidates = DocumentMru.Where(entry =>
+            entry != current && IsOpenAndCurrent(entry, session)).Distinct().ToArray();
+        if (candidates.Length == 0) return this;
+
+        DocumentTabMruEntry next = reverse ? candidates[^1] : candidates[0];
+        return next.Artifact is { } artifactKey
+            ? ActivateArtifact(session, artifactKey)
+            : Activate(next.Stage!.View);
     }
 
     public DocumentWorkspace NewSnapshot(string? projectId = null) =>
         new([WorkbenchView.Overview], WorkbenchView.Overview, checked(Revision + 1))
         {
-            ProjectId = projectId
+            ProjectId = projectId,
+            DocumentMru = [DocumentTabMruEntry.ForStage(
+                new StageTabKey(projectId, checked(Revision + 1), WorkbenchView.Overview))]
         };
 
     private static IReadOnlyList<WorkbenchView> Push(
@@ -220,4 +270,27 @@ public sealed record DocumentWorkspace(
         Recent = [view, .. Recent.Where(x => x != view && Tabs.Contains(x))
             .Distinct().Take(MaxTabs - 1)]
     };
+
+    private bool IsOpenAndCurrent(DocumentTabMruEntry entry, StudioWorkspaceSession? session) =>
+        IsOpen(entry) && (entry.Artifact is not { } artifact ||
+            artifact.IsAdmitted(session, Revision));
+
+    private bool IsOpen(DocumentTabMruEntry entry) => entry.Stage is { } stage
+        ? stage.IsCurrent(ProjectId, Revision) && Tabs.Contains(stage.View)
+        : entry.Artifact is { } artifact && artifact.Revision == Revision &&
+          string.Equals(artifact.ProjectId, ProjectId, StringComparison.Ordinal) &&
+          Artifacts.Tabs.Any(t => t.Key == artifact);
+
+    private DocumentWorkspace RememberDocument(DocumentTabMruEntry entry) => this with
+    {
+        DocumentMru = [entry, .. DocumentMru.Where(x => x != entry && IsOpen(x))
+            .Distinct().Take(MaxTabs * 2 - 1)]
+    };
+}
+
+/// <summary>Discriminated identity for the combined document-tab MRU.</summary>
+public sealed record DocumentTabMruEntry(StageTabKey? Stage, ArtifactDocumentIdentity? Artifact)
+{
+    public static DocumentTabMruEntry ForStage(StageTabKey key) => new(key, null);
+    public static DocumentTabMruEntry ForArtifact(ArtifactDocumentIdentity key) => new(null, key);
 }

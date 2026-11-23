@@ -57,7 +57,35 @@ public sealed record StudioWorkspaceSession(
     StudioPageFaultComposedRtlReceipt? PageFaultComposedRtlReceipt = null,
     StudioSmtDuplicateRetryCrosscheck? SmtDuplicateRetryCrosscheck = null,
     StudioSmtNominationRepeatCandidate? SmtNominationRepeatCandidate = null,
-    StudioTypedSlotFactsRunReceipt? TypedSlotFactsRunReceipt = null);
+    StudioTypedSlotFactsRunReceipt? TypedSlotFactsRunReceipt = null)
+{
+    /// <summary>
+    /// Whether every admitted artifact was pinned by the publication manifest. This describes
+    /// load-time byte identity only; it does not establish a common generation or current file state.
+    /// </summary>
+    public StudioArtifactSetCoherence ArtifactSetCoherence =>
+        StudioArtifactSetCoherenceProjector.Project(Artifacts);
+}
+
+public enum StudioArtifactSetCoherence
+{
+    Unavailable,
+    Pinned
+}
+
+public static class StudioArtifactSetCoherenceProjector
+{
+    public static StudioArtifactSetCoherence Project(IReadOnlyList<StudioArtifactInspection>? artifacts)
+    {
+        if (artifacts is null || artifacts.Count == 0 || artifacts.Any(item =>
+                !item.HasDeclaredDigest || item.Artifact.Sha256 is not { Length: 64 } digest ||
+                !digest.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F') ||
+                item.Artifact.ByteLength is null || item.ActualSize < 0 || item.Artifact.ByteLength != item.ActualSize ||
+                !string.Equals(item.Artifact.Sha256, item.ActualSha256, StringComparison.OrdinalIgnoreCase)))
+            return StudioArtifactSetCoherence.Unavailable;
+        return StudioArtifactSetCoherence.Pinned;
+    }
+}
 /// <summary>Observed source metadata only; the report is not an attested build or hardware proof.</summary>
 public sealed record StudioSemanticReplaySummary(string ReportSha256, int Types, int Members, int Dependencies, bool ProvidesDependencies = false);
 public sealed record StudioSchedulerCallSource(string Path, string Sha256, string Symbol, string Role);

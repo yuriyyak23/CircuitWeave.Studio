@@ -15,6 +15,7 @@ using CircuitWeave.Studio.UIv2.State;
 using CircuitWeave.Studio.UIv2.Integrations;
 using CircuitWeave.Studio.UIv2.Optimization;
 using CircuitWeave.Studio.UIv2.Settings;
+using CircuitWeave.Studio.UIv2.DesignSystem;
 using CircuitWeave.Studio.UIv2.Localization;
 using System.Text;
 using CircuitWeave.Studio.UIv2.Traceability;
@@ -28,10 +29,19 @@ void Check(bool ok, string name)
 }
 checks += ComparisonSmoke.Run();
 checks += SourceEditorS01Checks.Run();
+checks += SourceLocalizationSmoke.Run();
+checks += SettingsLocalizationSmoke.Run();
 checks += ImportTemplateSmoke.Run();
 checks += SourceStageThreeChecks.Run();
 checks += OverviewCapabilitiesSmoke.Run();
 checks += ToolProfileSmoke.Run();
+checks += ToolCenterLayoutSmoke.Run();
+checks += BindingMatrixLayoutSmoke.Run();
+checks += ComparisonLayoutSmoke.Run();
+checks += SourceWorkspaceLayoutSmoke.Run();
+checks += SimulationWorkspaceLayoutSmoke.Run();
+checks += await ArtifactTextPreviewSmoke.RunAsync();
+checks += ManifestWatchSmoke.Run();
 if (OperatingSystem.IsWindows())
 {
     var root = new DirectoryInfo(AppContext.BaseDirectory);
@@ -211,6 +221,29 @@ Check(UiStrings.Overview(russianUi.Language) == "Обзор проекта" &&
           .Language == UiLanguage.Russian,
     "SET: UI language is bounded and never transforms C#/SV artifact bytes");
 
+string settingsRoot = Path.Combine(Path.GetTempPath(), "cwstudio-settings-smoke-" + Guid.NewGuid().ToString("N"));
+string settingsFile = Path.Combine(settingsRoot, "preferences.json");
+var persistDraft = defaults with
+{
+    Language = UiLanguage.Russian, Theme = UiThemeChoice.Dark,
+    Density = VisualDensity.Compact, ReducedMotion = false,
+    ProfilePath = pickedSetupProfile,
+    Recent = [Path.Combine(Path.GetTempPath(), "fixture", "studio.project.json")]
+};
+try
+{
+    bool saved = UiPreferenceStore.TrySave(persistDraft, out _, settingsFile);
+    var reopened = UiPreferenceStore.Load(settingsFile);
+    Check(saved && reopened.Language == persistDraft.Language && reopened.Theme == persistDraft.Theme &&
+          reopened.Density == persistDraft.Density && reopened.ReducedMotion == persistDraft.ReducedMotion &&
+          reopened.ProfilePath == persistDraft.ProfilePath && reopened.Recent.SequenceEqual(persistDraft.Recent),
+        "SET: saved theme, language, density, motion and tool profile hint survive reopening the local settings file");
+}
+finally
+{
+    if (Directory.Exists(settingsRoot)) Directory.Delete(settingsRoot, recursive: true);
+}
+
 var acceptedPaths = Enumerable.Range(0, 8).Select(i =>
     Path.Combine(Path.GetTempPath(), "fixture" + i, "studio.project.json")).ToArray();
 var remembered = defaults;
@@ -229,6 +262,7 @@ Check(!UiSafetyPolicy.CanExecuteExternalTools && !UiSafetyPolicy.CanCompileSourc
 Check(!UiSafetyPolicy.CanVerifyHardware, "no proof grant");
 Check(UiSafetyPolicy.Preview(new string('x', 100), 20).Length > 20, "bounded preview");
 Check(new UiLayoutState(ExplorerWidth: 999).Normalize().ExplorerWidth == 480, "layout bounds");
+checks += WorkspaceLayoutLocalizationSmoke.Run();
 UiLayoutState layout = new(InspectorVisible: true, OutputVisible: true);
 UiLayoutState resized = layout.ResizePane(UiLayoutPane.Explorer, 252, 10_000)
     .ResizePane(UiLayoutPane.Inspector, 292, 10_000)
@@ -242,6 +276,16 @@ UiLayoutState hidden = new();
 Check(hidden.ResizePane(UiLayoutPane.Inspector, 292, -20) == hidden &&
     hidden.ResizePane(UiLayoutPane.Explorer, 252, double.NaN) == hidden,
     "hidden panes and invalid pointer deltas preserve layout");
+UiLayoutState keyboardResized = layout.ResizePaneByKeyboard(UiLayoutPane.Explorer, -8)
+    .ResizePaneByKeyboard(UiLayoutPane.Inspector, 32)
+    .ResizePaneByKeyboard(UiLayoutPane.Output, 8);
+Check(keyboardResized.ExplorerWidth == 244 && keyboardResized.InspectorWidth == 324 &&
+    keyboardResized.OutputHeight == 160 &&
+    keyboardResized.ResizePaneByKeyboard(UiLayoutPane.Explorer, -8_000) ==
+        keyboardResized.ResizePaneByKeyboard(UiLayoutPane.Explorer, 0, toMinimum: true) &&
+    keyboardResized.ResizePaneByKeyboard(UiLayoutPane.Output, 0, toMaximum: true).OutputHeight == 400 &&
+    hidden.ResizePaneByKeyboard(UiLayoutPane.Inspector, 8) == hidden,
+    "keyboard pane resizing uses bounded steps, Home/End limits, and visibility");
 Check(new SelectionIdentity("p", 2, "n").IsCurrent("p", 2, ["n"]), "exact node");
 Check(!new SelectionIdentity("p", 2, "n").IsCurrent("p", 3, ["n"]), "old selection");
 Check(!new ArtifactDocumentIdentity("p", 2, "a", new string('1',64))
@@ -390,6 +434,20 @@ try
         preview.Children[0].Children[1].Children.Single().Label == "Example.cs" &&
         preview.Children[1].Label.Contains("unavailable", StringComparison.Ordinal),
         "Solution preview lists declared dependencies and local files but refuses out-of-scope projects");
+    File.WriteAllText(solutionFixturePath,
+        """<Solution><Project Path="Core.csproj"/><Project Path="Core.csproj"/></Solution>""");
+    var duplicatePreview = SolutionOutline.Read(solutionFixturePath, CancellationToken.None);
+    Check(duplicatePreview.Children.Length == 2 &&
+        duplicatePreview.Children.All(node => node.Label.Contains("duplicate reference",
+            StringComparison.Ordinal) && node.Children.Length == 0),
+        "Solution preview preserves duplicate project declarations as ambiguous instead of silently collapsing them");
+    File.WriteAllText(solutionFixturePath,
+        """<Solution><Project Path="Core.csproj"/><Project Path="./Core.csproj"/></Solution>""");
+    var aliasedDuplicatePreview = SolutionOutline.Read(solutionFixturePath, CancellationToken.None);
+    Check(aliasedDuplicatePreview.Children.Length == 2 &&
+        aliasedDuplicatePreview.Children.All(node => node.Label.Contains("duplicate reference",
+            StringComparison.Ordinal) && node.Children.Length == 0),
+        "Solution preview treats normalized path aliases as ambiguous duplicate declarations");
     File.WriteAllText(projectFixturePath, """<!DOCTYPE Project [<!ENTITY x SYSTEM "file:///missing">]><Project>&x;</Project>""");
     Check(SolutionOutline.Read(projectFixturePath, CancellationToken.None).Label.Contains("unavailable",
         StringComparison.Ordinal), "Solution preview refuses DTDs");
@@ -830,6 +888,11 @@ Check(overviewStale.All(row => row.Artifact == OverviewArtifactState.Stale &&
     "UX P0 stale accepted capture cannot retain affirmative evidence");
 
 var m = EvidenceMatrixProjector.Build(good, 4, false);
+Check(EvidenceMatrixProjector.Build(Fixture([reportInspected], [testCandidate]), 4, false)
+        .Rows.Single().FailReason.Contains("receipt", StringComparison.Ordinal) &&
+    EvidenceMatrixProjector.Build(Fixture([receiptInspected], [testCandidate]), 4, false)
+        .Rows.Single().FailReason.Contains("report", StringComparison.Ordinal),
+    "S07 distinguishes unavailable formal receipt from unavailable report");
 Check(m.Rows.Count == 1 && m.Rows[0].Method == EvidenceMethod.Formal,
     "S07 candidate produces exact report row");
 Check(m.Rows[0].ProducerReport.Contains("PASS") &&

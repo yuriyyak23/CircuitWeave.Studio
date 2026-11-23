@@ -66,3 +66,41 @@ profile is stale or replaced. The controls expose declared pins only. Runtime
 closure, host approval and execution still require their owning integrations.
 Two checks are wired into ToolProfileSmoke. Windows build, smoke and native
 keyboard/UIA acceptance require executed CI and native evidence.
+
+## TOOLS-02 · Profile path persistence parity (2026-11-23)
+
+The Tool Center picker now saves only the selected `external-tools.local.json`
+path as a bounded untrusted local preference hint; it persists no tool pins or
+approval. Setup still stages its selection and commits on Finish. Picker cancel
+does not alter the preference. A denied preference write is surfaced, while
+passive inspection may continue for the current session and the previous disk
+value stays intact. Smoke covers valid/cancel/invalid path, reload round-trip
+and write failure. This does not qualify tool/runtime bytes, approve a host or
+permit execution. Native Windows x64 UIv2 selected the same already-saved
+profile path through the Tool Center picker; the picker closed and reported the
+path saved. Preferences JSON retained Russian/Light/Compact, reduced motion off,
+and the selected profile path. After closing and relaunching UIv2, Tool Center
+loaded that profile as `Configured / TOOL_PROFILE_CONFIGURED_NOT_APPROVED`,
+10 configured pins, approval `NotRun`, `HostAvailable: 0`. No SHA inspection or
+process launch occurred. Native picker cancel, alternate-path behavior,
+permission-denied UI, DPI/accessibility acceptance, and hosted CI remain
+NotRun.
+
+## TOOLS-03 · Current persisted profile read-back (23.11.2026)
+
+The current user-local preferences file still contains a profile path hint, and
+the referenced profile file exists. Release x64 publish starts Tool Center in
+`Configured` state with 10 pins, `approval NotRun`, `HostAvailable: 0`, and no
+fixed-argv Run path. This confirms passive read-back from the currently saved
+profile; it does not qualify binaries or runtime closure. No executable hash
+inspection or process monitoring was performed in this spot check. Actual
+execution and viewer handoff remain blocked pending the security-owned approved
+host; native picker cancel/alternate path/denied write and hosted CI remain
+open.
+
+**Responsive layout follow-up 23.11.2026:** below 760 DIP, Tool Center stacks
+its command buttons and presents pinned tools and catalog entries as cards;
+the existing columns remain at 760 DIP and wider. Pure smoke covers compact,
+wide, threshold and non-finite widths. This changes presentation only; profile
+inspection remains passive, and no launch or approval path was added. Native
+compact-layout and accessibility acceptance remain NotRun.

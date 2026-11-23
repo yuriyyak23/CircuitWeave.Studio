@@ -114,6 +114,16 @@ internal static class SolutionOutline
             }
         }
 
+        static string CanonicalDeclarationPath(string directory, string relative)
+        {
+            try { return Path.GetFullPath(relative, directory); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                // Keep malformed declarations distinct unless their raw spelling matches.
+                return relative;
+            }
+        }
+
         try
         {
             string name = Path.GetFileName(path);
@@ -123,8 +133,18 @@ internal static class SolutionOutline
                 ? ReadXml(path).Descendants("Project").Select(e => (string?)e.Attribute("Path")).OfType<string>()
                 : ReadText(path).Split('\n').Select(line => SolutionProject.Match(line.TrimStart()))
                     .Where(m => m.Success).Select(m => m.Groups[2].Value);
-            var nodes = projects.Distinct(StringComparer.OrdinalIgnoreCase).Take(48)
-                .Select(p => Project(scope, p)).ToList();
+            // Keep duplicate declarations visible. Silently collapsing them makes
+            // a malformed/ambiguous solution look like a clean project inventory.
+            var declarations = projects.Take(49).ToArray();
+            var duplicatePaths = declarations
+                .GroupBy(p => CanonicalDeclarationPath(scope, p), StringComparer.OrdinalIgnoreCase)
+                .Where(group => group.Count() > 1)
+                .Select(group => group.Key)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var nodes = declarations.Take(48).Select(p => duplicatePaths.Contains(CanonicalDeclarationPath(scope, p))
+                ? Leaf(Path.GetFileNameWithoutExtension(p) + " · duplicate reference",
+                    "The solution declares this project path more than once; project preview is ambiguous.")
+                : Project(scope, p)).ToList();
             if (nodes.Count == 48 || budget <= 0) nodes.Add(Leaf("Preview limit reached"));
             if (nodes.Count == 0) nodes.Add(Leaf("No C# projects declared"));
             return new(name, nodes.ToArray(), path, SolutionNodeKind.Solution);

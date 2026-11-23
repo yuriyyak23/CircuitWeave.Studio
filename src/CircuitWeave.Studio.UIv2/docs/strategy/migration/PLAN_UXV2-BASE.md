@@ -73,3 +73,133 @@ bounds, hidden panes and non-finite deltas.
 
 T03 remains Partial pending native focus/keyboard, scaling and small-window
 acceptance. Windows build and smoke are NotRun until execution is observed.
+
+## BASE-01 · Resize handle localization and accessibility names (23.11.2026)
+
+The three existing resize handles now expose Russian AutomationName and HelpText
+when Russian is the selected UI language, and English labels remain available
+for English UI. The instructions identify the correct arrow direction for side
+panes versus Output, explain Ctrl's 32-DIP step and Home/End limits, and report
+pane size as DIP. The active Settings draft language is passed into the shell,
+so preview changes are reflected before Finish. Three grouped pure smoke checks
+cover pane names, directions and limits; UIv2 smoke passes 970 checks and the
+Release x64 UIv2 build passes with 83 warnings and 0 errors. Native UIA on the
+rebuilt app confirmed Russian Explorer label/help. Pointer drag, keyboard
+activation, 1366×768/1440×900, DPI scaling and saved-layout restoration remain
+NotRun.
+
+## BASE-04 · Compact Tool Center (23.11.2026)
+
+Tool Center switches below 760 DIP to a vertical command stack and stacked
+cards for configured pins and descriptive catalog entries; existing columns
+remain at 760 DIP and wider. A pure projection smoke covers compact, wide,
+threshold and non-finite widths. The Release x64 UIv2 build and pure-contract
+smoke passed (978 checks). This source/contract evidence does not replace native
+acceptance at 680×360 or DPI/accessibility checks. Later BASE-05/06/07 entries
+cover compact Bindings, Compare and Sources source/smoke layouts; their native
+acceptance remains open. Simulation still needs focused width review.
+
+## BASE-02 · Minimum window and OS-sized startup (23.11.2026)
+
+The fixed 1480×920-DIP startup extent was removed because it exceeded the
+available native desktop capture and clipped the window frame. UIv2 now lets
+Windows choose the initial extent and declares a minimum of 680×360 DIP using
+Reactor `WindowSpec`; no Win32 subclass or display settings change is involved.
+Release x64 build passed (83 warnings, 0 errors). Native resize spot check on
+the current build at 96 DPI confirmed the bound: a Win32 `SetWindowPos` request
+for 500×250 pixels resulted in an outer window of 680×360 pixels. This proves
+the clamp on this machine/display only. Below 960 DIP the transient narrow mode
+replaces side-by-side panes with an accessible pane selector, so the saved
+252-DIP Explorer no longer consumes document width. Overview switches to
+stacked status rows below 760 DIP. Keep T03 Partial: native UIA on the sample
+confirmed the selector and compact row fields at 680×360, but the full
+workspace matrix, keyboard/focus and accessibility still need acceptance.
+Bindings, Compare, Tool Center, Simulation and Sources also need width review
+and possible wrapping or horizontal scrolling. The capture did not test other
+DPI settings or work areas; at 200%,
+680 DIP is approximately the full 1366-pixel display width before window chrome.
+1366×768/1440×900, 100–200% DPI, keyboard-resize, layout-save, Narrator and
+High Contrast acceptance remain NotRun.
+
+## BASE-03 · Narrow viewport projection (23.11.2026)
+
+`WorkspaceLayout` switches below 960 DIP to a pane selector for Documents,
+Explorer, Inspector and Output. The selection is transient; it does not
+overwrite saved pane visibility or dimensions. Project Overview switches to
+compact stage rows below 760 DIP. Release x64 UIv2 build passed (84 warnings,
+0 errors), and pure-contract smoke passed 978 checks. Native UIA on the
+`NOT VERIFIED` HybridCPU test sample at 680×360 showed all four pane controls
+and compact status fields for all eight stages; selecting Project showed
+Explorer. Selected pane remains enabled and exposes the localized current-pane
+AutomationName; native UIA reported `Текущая панель: Проект`. Selecting
+Inspector and Output showed their corresponding panels. Widening to 1200
+pixels restored the saved side-by-side Explorer layout. This is one 96-DPI
+spot check, not full accessibility acceptance. Tool Center, Bindings, Compare
+and Sources compact layouts lack native acceptance. Simulation still needs
+focused width review and, where needed, wrapping or horizontal scrolling.
+1366×768/1440×900, 100–200% DPI,
+keyboard/focus, Narrator and High Contrast acceptance remain NotRun.
+
+## BASE-05 · Compact Bindings Matrix (23.11.2026)
+
+The Bindings contract matrix now switches below 760 DIP from the wide sortable
+table to vertically stacked contract cards. Each card retains the exact row
+selection action and exposes source, target, provider, width, clock/reset,
+latency/II, lock, state, qualification, and reason. Search/provider/status
+controls and explicit artifact-pair selection stack vertically at this width;
+the existing table and columns remain at 760 DIP and wider. Native compact
+acceptance, keyboard/focus, accessibility and 100–200% DPI checks are NotRun.
+Other Bindings modes and Compare remain part of the outstanding narrow-width
+review.
+
+## BASE-06 · Compact Compare workspace (23.11.2026)
+
+At widths below 760 DIP, Compare now stacks its command buttons and independently
+loaded primary/secondary publication cards. At 760 DIP and wider, the existing
+side-by-side layout remains. Independent admission, no name-based pairing, and
+the explicit unqualified status are unchanged. Release x64 UIv2 build passed
+with 0 warnings and 0 errors; pure smoke covers compact/wide threshold and
+non-finite widths (combined UIv2 smoke: 984 checks). The latest build reported
+84 warnings and 0 errors; warnings remain elsewhere in UIv2. Native narrow-window,
+keyboard/focus, DPI and accessibility acceptance remain NotRun. Compare still
+does not provide Added/Removed/Changed/Ambiguous semantic correspondence or
+paired navigation; producer-owned typed relations remain a separate dependency.
+
+## BASE-07 · Compact Sources outline/editor navigation (23.11.2026)
+
+At widths below 760 DIP, Sources provides a transient Editor/Symbols selector;
+the selected view takes the available workspace width. Symbols retains its
+existing Symbols/Projects switch. At wider widths the existing outline plus
+editor layout remains. The selector does not replace or reset source editor
+state, open-document identity or revision checks. Russian labels and control
+AutomationNames are provided. Release x64 UIv2 build passed with 84 warnings
+and 0 errors; UIv2 pure smoke passed 987 checks. Native compact UIA, keyboard/
+focus, DPI and accessibility acceptance remain NotRun. Simulation is covered
+by the later BASE-08 entry; its compact native acceptance remains open.
+
+## BASE-08 · Compact Simulation signal tree / waveform (23.11.2026)
+
+At widths below 760 DIP, the Simulation workspace uses the existing Signals
+control to switch between the signal browser and waveform, giving each the
+full available workspace width. The current scope/search/page and pinned
+signal state are retained while switching. At wider widths the existing
+204-DIP signal browser remains beside the waveform. Long control and save/copy
+rows keep their existing horizontal scrolling. No VCD admission, SHA check,
+cancellation, bounded paging, export consent or external-viewer policy changed.
+Release x64 UIv2 build passed with 84 warnings and 0 errors; pure smoke passed
+990 checks. Native compact-window, UIA, keyboard/focus, DPI and accessibility
+acceptance remain NotRun.
+
+**Native compact-window spot check (23.11.2026):** the Release x64 UIv2 window
+was reduced to approximately 680×360 DIP/pixels as reported by the local
+capture; exact effective DPI was not measured. The narrow-shell selector
+switched to Project and back to Document, and the Document area displayed the
+Bindings workspace. UI Automation exposed the compact workspace, exact binding
+sample, and its truthful `Blocked / PRODUCER_BLOCKED` and `Unqualified`
+qualification states. The project sample title remained `NOT VERIFIED`; no
+resolver or external tool was launched. This verifies only a local shell and
+Bindings spot check at one narrow size. Other compact workspaces, keyboard and
+focus, DPI scaling, Narrator, High Contrast, resizing and minimum-size
+acceptance remain NotRun. A first capture was black, but a later capture
+rendered the window; the initial black frame is inconclusive and is not treated
+as a confirmed product defect.

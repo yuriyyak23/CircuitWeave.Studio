@@ -71,3 +71,18 @@ unqualified delta. An incompatible pair has no derived values. The Timing
 view labels the aggregate values table as the fallback while its host-bound
 EXT13 report has no path samples for a histogram. The producer path samples,
 signoff scope and native acceptance remain open.
+
+## S08-LOC · Russian UI chrome
+
+Partial SET-02. The selected saved/draft `UiLanguage` now flows through
+`StudioRoot` → `WorkspaceRouter` → `PhysicalPageProps`. The Physical workbench
+localizes its panes, fixed headings, instructions, empty states, controls and
+accessibility names in Russian. Artifact IDs, producer metrics, report text,
+readiness/evidence states, digests and physical values are left verbatim; this
+does not change report admission or qualification. Focused UIv2 smoke covers
+the language map and checks that status/format identifiers stay unchanged.
+Local `dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke/CircuitWeave.Studio.UIv2.Smoke.csproj --no-restore`
+passed 861 checks; `dotnet build src/CircuitWeave.Studio.UIv2/CircuitWeave.Studio.UIv2.csproj --no-restore`
+succeeded with 0 errors and 83 warnings.
+Native language switching, UIA/Narrator, DPI and High Contrast acceptance
+remain `NotRun`; S01–S07 localization remains open.

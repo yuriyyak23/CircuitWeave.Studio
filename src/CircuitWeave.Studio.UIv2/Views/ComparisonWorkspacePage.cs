@@ -21,6 +21,8 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
 {
     public override Element Render()
     {
+        (double viewportWidth, Action<double> setViewportWidth) = UseState(1000d);
+        bool compact = ComparisonLayoutProjection.IsCompact(viewportWidth);
         ComparisonInventory? inventory = Props.Inventory;
         (bool secondary, Action<bool> setSecondary) = UseState(false);
         ((ComparisonInventory? Inventory, bool Secondary, int Page) cursor,
@@ -189,10 +191,8 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
                                 .AutomationName("Next unmapped artifact page"))));
         }
 
-        return ScrollView(VStack(10,
-            TextBlock("Independent publication comparison").Bold().FontSize(24),
-            TextBlock("UNQUALIFIED · UI REVIEW ONLY · NOT PROOF/SIGNOFF. No name-based graph, edge, source or artifact pairing."),
-            HStack(8,
+        Element Commands = compact
+            ? VStack(8,
                 Button("Pin current as primary", Props.PinPrimary)
                     .IsEnabled(Props.CanPinPrimary)
                     .AutomationName("Pin currently accepted read-only primary publication"),
@@ -204,15 +204,39 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
                 Button("Swap", Props.Swap)
                     .IsEnabled(!Props.Busy && inventory is not null),
                 Button("Reset pins", Props.Reset)
-                    .IsEnabled(Props.Pair.Primary is not null)),
+                    .IsEnabled(Props.Pair.Primary is not null))
+            : HStack(8,
+                Button("Pin current as primary", Props.PinPrimary)
+                    .IsEnabled(Props.CanPinPrimary)
+                    .AutomationName("Pin currently accepted read-only primary publication"),
+                Button("Browse and validate secondary…", Props.BrowseSecondary)
+                    .IsEnabled(Props.Pair.Primary is not null && !Props.Busy)
+                    .AutomationName("Choose independent secondary studio project publication"),
+                Button("Cancel secondary load", Props.CancelSecondary)
+                    .IsEnabled(Props.Busy),
+                Button("Swap", Props.Swap)
+                    .IsEnabled(!Props.Busy && inventory is not null),
+                Button("Reset pins", Props.Reset)
+                    .IsEnabled(Props.Pair.Primary is not null));
+
+        Element Sides = compact
+            ? VStack(10,
+                Side("PRIMARY · independently loaded", Props.Pair.Primary, inventory?.Primary),
+                Side("SECONDARY · independently loaded", Props.Pair.Secondary, inventory?.Secondary))
+            : HStack(10,
+                Side("PRIMARY · independently loaded", Props.Pair.Primary, inventory?.Primary),
+                Side("SECONDARY · independently loaded", Props.Pair.Secondary, inventory?.Secondary));
+
+        return ScrollView(VStack(10,
+            TextBlock("Independent publication comparison").Bold().FontSize(24),
+            TextBlock("UNQUALIFIED · UI REVIEW ONLY · NOT PROOF/SIGNOFF. No name-based graph, edge, source or artifact pairing."),
+            Commands,
             TextBlock(UiSafetyPolicy.Preview(Props.Status, 360)),
             Props.Busy ? TextBlock("Validating secondary through a separate loader ticket; old pins retained.") : Empty(),
             Props.Pair.Primary is not null && !Props.PrimaryCurrent
                 ? TextBlock("HISTORICAL PRIMARY PIN · not the current accepted root publication. Explicit re-pin to replace.")
                 : Empty(),
-            HStack(10,
-                Side("PRIMARY · independently loaded", Props.Pair.Primary, inventory?.Primary),
-                Side("SECONDARY · independently loaded", Props.Pair.Secondary, inventory?.Secondary)),
+            Sides,
             inventory is null
                 ? TextBlock("Pin primary, then explicitly choose a second studio.project.json. No guessed snapshot relation.")
                 : VStack(6,
@@ -238,6 +262,11 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
                                 .FontFamily("Consolas").FontSize(11)).Height(230))
                         : TextBlock("Clipboard disabled until preview requested. No automatic file writes; Save Picker export is not implemented.")),
             inventory is not null || bookmarks.Count > 0 || draft is not null ? Bookmarks() : Empty()
-        ).Padding(12));
+        ).Padding(12)).OnSizeChanged((_, args) =>
+        {
+            double nextWidth = args.NewSize.Width;
+            if (double.IsFinite(nextWidth) && Math.Abs(nextWidth - viewportWidth) >= 1)
+                setViewportWidth(nextWidth);
+        });
     }
 }

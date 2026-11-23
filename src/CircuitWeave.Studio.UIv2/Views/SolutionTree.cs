@@ -1,5 +1,6 @@
 using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Source;
+using CircuitWeave.Studio.UIv2.Localization;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml;
@@ -7,7 +8,7 @@ using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Views;
 
-internal sealed record SolutionTreeProps(string Path, string Query, Action Remove);
+internal sealed record SolutionTreeProps(string Path, string Query, Action Remove, UiLanguage Language);
 
 internal sealed class SolutionTree : Component<SolutionTreeProps>
 {
@@ -17,6 +18,15 @@ internal sealed class SolutionTree : Component<SolutionTreeProps>
         var (collapsed, setCollapsed) = UseState<IReadOnlySet<string>>(new HashSet<string>());
         var (refresh, setRefresh) = UseState(0);
         string path = Props.Path;
+        string T(string value) => SourceUiStrings.Translate(value, Props.Language);
+        string Label(string value)
+        {
+            if (value.EndsWith(" · duplicate reference", StringComparison.Ordinal))
+                return value[..^" · duplicate reference".Length] + T(" · duplicate reference");
+            if (value.EndsWith(" · unavailable", StringComparison.Ordinal))
+                return value[..^" · unavailable".Length] + T(" · unavailable");
+            return T(value);
+        }
         UseEffect(() =>
         {
             var cancellation = new CancellationTokenSource();
@@ -57,13 +67,13 @@ internal sealed class SolutionTree : Component<SolutionTreeProps>
                         setCollapsed(next);
                     }).IsEnabled(!filtering).Width(25).Height(27).Padding(0)
                         .FontFamily("Segoe Fluent Icons").FontSize(10)
-                        .AutomationName((expanded ? "Collapse " : "Expand ") + node.Label)
+                        .AutomationName(T(expanded ? "Collapse " : "Expand ") + Label(node.Label))
                         .Grid(row: 0, column: 1) : Empty(),
                     NodeIcon(node.Kind, expanded).Grid(row: 0, column: 2),
-                    TextBlock(UiSafetyPolicy.Preview(node.Label, 160))
+                    TextBlock(UiSafetyPolicy.Preview(Label(node.Label), 160))
                         .FontSize(12).VAlign(VerticalAlignment.Center)
                         .TextWrapping(TextWrapping.NoWrap).TextTrimming(TextTrimming.CharacterEllipsis)
-                        .ToolTip(UiSafetyPolicy.Preview(node.Detail ?? node.Label, 260))
+                        .ToolTip(UiSafetyPolicy.Preview(T(node.Detail ?? node.Label), 260))
                         .Grid(row: 0, column: 3)).MinHeight(27),
                 canExpand && expanded ? ForEach(node.Children.Select((child, i) => (child, i))
                     .Where(pair => !filtering || showAll || Matches(pair.child)),
@@ -73,12 +83,12 @@ internal sealed class SolutionTree : Component<SolutionTreeProps>
 
         return VStack(3,
             HStack(4,
-                TreeAction("\uE72C", "Refresh", () => setRefresh(refresh + 1)),
-                TreeAction("\uE70E", "Collapse all", () => setCollapsed(new HashSet<string> { "root" }))
+                TreeAction("\uE72C", T("Refresh"), () => setRefresh(refresh + 1)),
+                TreeAction("\uE70E", T("Collapse all"), () => setCollapsed(new HashSet<string> { "root" }))
                     .IsEnabled(root is { Children.Length: > 0 } && !filtering),
-                TreeAction("\uE711", "Remove from list", Props.Remove)),
-            root is null ? TextBlock("Reading " + Path.GetFileName(path) + "…") :
-                filtering && !Matches(root) ? TextBlock("No matches in " + Path.GetFileName(path)) :
+                TreeAction("\uE711", T("Remove from list"), Props.Remove)),
+            root is null ? TextBlock(T("Reading ") + Path.GetFileName(path) + "…") :
+                filtering && !Matches(root) ? TextBlock(T("No matches in ") + Path.GetFileName(path)) :
                 Row(root, "root", 0, false));
 
         ButtonElement TreeAction(string glyph, string title, Action action) =>

@@ -1,5 +1,8 @@
 using CircuitWeave.Studio.ToolProviders.External;
+using CircuitWeave.Studio.UIv2.DesignSystem;
+using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.UIv2.Tooling;
+using CircuitWeave.Studio.UIv2.Settings;
 
 // Pure TEST-ONLY fixtures; no EDA, process runner or host approval is constructed.
 internal static class ToolProfileSmoke
@@ -65,6 +68,62 @@ internal static class ToolProfileSmoke
             ReferenceEquals(second.CurrentSettings, secondSettings) &&
             stale.CurrentSettings is null && ToolProfileSnapshot.NotLoaded.CurrentSettings is null,
             "passive setup inventory follows the current Tool Center capture only");
+
+        string root = Path.Combine(Path.GetTempPath(), "cw-profile-hint-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            string profilePath = Path.Combine(root, "external-tools.local.json");
+            UiUserPreferences? cancelled = UiPreferenceStore.StagePickedPath(
+                UiUserPreferences.Default, "profile", null, isCurrent: true);
+            UiUserPreferences? rejected = UiPreferenceStore.StagePickedPath(
+                UiUserPreferences.Default, "profile", Path.Combine(root, "other.json"), isCurrent: true);
+            UiUserPreferences? selectedProfile = UiPreferenceStore.StagePickedPath(
+                UiUserPreferences.Default, "profile", profilePath, isCurrent: true);
+            var setupDraft = UiUserPreferences.Default with
+            {
+                Language = UiLanguage.Russian,
+                Theme = UiThemeChoice.Dark,
+                Density = VisualDensity.Compact,
+                ReducedMotion = false,
+                ProfilePath = Path.Combine(root, "previous", "external-tools.local.json"),
+                Recent = [Path.Combine(root, "project", "studio.project.json")]
+            };
+            UiUserPreferences reconciled = UiPreferenceStore.ReconcileProfileSelection(
+                setupDraft, selectedProfile!);
+            Check(reconciled.ProfilePath == profilePath &&
+                reconciled.Language == setupDraft.Language && reconciled.Theme == setupDraft.Theme &&
+                reconciled.Density == setupDraft.Density &&
+                reconciled.ReducedMotion == setupDraft.ReducedMotion &&
+                reconciled.Recent.SequenceEqual(setupDraft.Recent),
+                "Tool Center profile selection survives a later Finish without discarding other staged Settings values");
+            string preferenceFile = Path.Combine(root, "preferences.json");
+            bool finishSaved = UiPreferenceStore.TrySave(reconciled, out _, preferenceFile);
+            UiUserPreferences finished = UiPreferenceStore.Load(preferenceFile);
+            Check(finishSaved && finished.ProfilePath == profilePath &&
+                finished.Language == setupDraft.Language && finished.Theme == setupDraft.Theme &&
+                finished.Density == setupDraft.Density &&
+                finished.ReducedMotion == setupDraft.ReducedMotion &&
+                finished.Recent.SequenceEqual(setupDraft.Recent),
+                "Settings Finish round-trip preserves the reconciled profile and staged preferences");
+            bool saved = selectedProfile is not null &&
+                UiPreferenceStore.TrySave(selectedProfile, out _, preferenceFile);
+            Check(cancelled is null && rejected is null && saved &&
+                UiPreferenceStore.Load(preferenceFile).ProfilePath == profilePath,
+                "Tool Center picker commits only a named profile path hint and it survives a settings reload");
+
+            string blocker = Path.Combine(root, "not-a-directory");
+            File.WriteAllText(blocker, "TEST-ONLY");
+            bool denied = !UiPreferenceStore.TrySave(selectedProfile!, out string failure,
+                Path.Combine(blocker, "preferences.json"));
+            Check(denied && failure.Length > 0 &&
+                UiPreferenceStore.Load(preferenceFile).ProfilePath == profilePath,
+                "failed preference save reports failure and leaves the previously saved profile hint intact");
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
         return checks;
     }
 }

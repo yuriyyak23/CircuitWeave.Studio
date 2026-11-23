@@ -1,6 +1,6 @@
 # План рефакторинга внешних инструментов
 
-**Актуализация 2026-11-16:** пользователь перенёс WinUIv2 проект из `src/WinUI3v2` в `src/CircuitWeave.Studio.WinUI` без изменения кода. Текущий путь проверен в рабочем дереве, solution и launch/build targets синхронизированы. Исторические записи ниже описывают прежнее расположение; дальнейшие UI изменения и UX долги относятся к `src/CircuitWeave.Studio.WinUI`.
+**Актуализация 2026-11-23:** основной интерфейс находится в `src/CircuitWeave.Studio.UIv2`. Tool Center UIv2 пассивно читает локальный профиль и pins. UIv2 approval bridge, runtime closure и lifecycle viewers остаются открытыми. Ниже зафиксированы возможности и проверки прежнего `src/CircuitWeave.Studio.WinUI`, включая перенос из `src/WinUI3v2` от 16.11.2026. Текущие приоритеты основного UI см. в [плане модернизации Studio](Studio_Refactoring_Plan.md).
 
 **Историческая граница изменений (2026-11-15; интеграция registry superseded):**
 на тот момент legacy `src/CircuitWeave.Studio.WinUI` был запрещён к изменению без
@@ -117,3 +117,16 @@ restored 75 results across seven pages. No inspection, approval, receipt or EDA
 process occurred. This supersedes the prior native NotRun for immediate search
 entry. The CUA focus summary still reports Explorer, so UIA focus reporting,
 complete card/page traversal and Narrator acceptance remain open.
+
+**UIv2 native Tool Center recheck (2026-11-23):** the primary UIv2 loaded the
+machine-local profile and download inventory passively (12 downloaded, 19
+declared, 10 configured). The selected profile is configured but not approved;
+the host adapter is unavailable (`HostAvailable: 0`), and there is no fixed-argv
+Run capability. Setup inspection explicitly says runtime is NOT qualified,
+Approved NO and Launch NOT ALLOWED. One deliberate GTKWave executable SHA
+inspection reached `TOOL_SHA_PE_INSPECTED_NO_APPROVAL`; this did not create
+runtime/version evidence or consent. A process query found no known EDA process.
+External execution and viewer handoff therefore remain blocked pending a
+complete profile and approved host/runtime boundary. This observation is on
+UIv2; legacy WinUI is excluded from further modernization. DPI/accessibility,
+approved handoff, runtime closure and cancellation acceptance remain open.

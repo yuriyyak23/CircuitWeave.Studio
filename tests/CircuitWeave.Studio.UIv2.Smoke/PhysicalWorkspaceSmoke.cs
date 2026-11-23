@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Physical;
+using CircuitWeave.Studio.UIv2.Localization;
 
 // All fixtures here are TEST-ONLY synthetic session records; no hardware execution or proof.
 internal static class PhysicalWorkspaceSmoke
@@ -14,6 +15,24 @@ internal static class PhysicalWorkspaceSmoke
 
     internal static void Run(Action<bool, string> check)
     {
+        check(PhysicalUiStrings.Translate("Physical Design · report workbench", UiLanguage.Russian) ==
+              "Physical Design · рабочая область отчётов" &&
+              PhysicalUiStrings.Translate("No accepted project", UiLanguage.Russian) == "Нет принятого проекта",
+            "S08 workbench chrome localizes with the selected Russian UI language");
+        check(PhysicalUiStrings.Translate(" independently bound report(s)", UiLanguage.Russian) ==
+              " независимо закреплённых отчётов" &&
+              PhysicalUiStrings.Translate(" · incomplete first-4096 scan", UiLanguage.Russian) ==
+                  " · неполное сканирование первых 4096 записей" &&
+              PhysicalUiStrings.Translate("Next physical report inventory page", UiLanguage.Russian) ==
+                  "Следующая страница списка physical-отчётов",
+            "S08 composed report count, bounded-scan notice and accessible paging are localized");
+        check(PhysicalUiStrings.Translate("NotRun", UiLanguage.Russian) == "NotRun" &&
+              PhysicalUiStrings.Translate("opensta/wns-tns-text/v1", UiLanguage.Russian) ==
+                  "opensta/wns-tns-text/v1" &&
+              PhysicalUiStrings.Translate("Physical Design · report workbench", UiLanguage.English) ==
+                  "Physical Design · report workbench",
+            "S08 localization leaves evidence/status identifiers and English UI unchanged");
+
         var noProject = PhysicalWorkspaceProjection.Build(null, false);
         check(!noProject.HasProject && noProject.Prerequisites.Count == 5, "S08 no project");
         check(!noProject.CanDisplayMetrics && !noProject.CanClaimSignoff,

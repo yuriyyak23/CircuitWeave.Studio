@@ -9,7 +9,7 @@
 | P0 | [Shell](PLAN_UXV2-BASE.md) / [Docs](PLAN_UXV2-DOCS.md) | Нативная приёмка разделителей, малых окон, TabView, split focus и точного восстановления. |
 | P0 | [Compare](PLAN_UXV2-COMPARE.md) / [Trace](PLAN_UXV2-TRACE.md) | Проверить устаревание и фокус. Added/Removed/Changed, парная навигация и source→RTL ждут точного producer-контракта. |
 | P0 | [CPU Retire](PLAN_UXV2-CPU-RETIRE.md) | Нативная приёмка таблицы и поиска sequence. Golden↔RTL alignment и typed lanes ждут producer clock/scope и probe schema. |
-| P0/P1 | [Settings](PLAN_UXV2-SETTINGS-SETUP.md) | Проверить native picker, ACL и покрытие локализацией. Tool Center уже использует единый снимок выбранного профиля. |
+| P0/P1 | [Settings](PLAN_UXV2-SETTINGS-SETUP.md) | Проверить native picker, ACL и покрытие локализацией; S08 fixed chrome локализован, S01–S07 и native language QA остаются открыты. Tool Center уже использует единый снимок выбранного профиля. |
 | P1 | [Welcome](PLAN_UXV2-WELCOME.md) | Предусмотреть опциональное уведомление об устаревании публикации и проверить нативный first-run UX. |
 | P1 | [Sources](PLAN_S01-SOURCES.md) | Вложенные типы и точная навигация по достижимости. Опубликованные зависимости доступны постранично с фильтром. Roslyn mapping остаётся у producer. |
 | P1 | [Bindings](PLAN_S02-BINDINGS.md) | Типизированные SystemRDL, PeakRDL и FuseSoC, producer resolver/qualification. |

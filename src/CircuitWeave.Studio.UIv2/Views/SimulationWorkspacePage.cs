@@ -51,6 +51,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     {
         StudioWorkspaceSession? session = Props.Session;
         StudioVcdTimeline? timeline = session?.Timeline;
+        (double viewportWidth, Action<double> setViewportWidth) = UseState(1000d);
+        bool compactViewport = SimulationWorkspaceLayoutProjection.IsCompact(viewportWidth);
         (Prepared? prepared, Action<Prepared?> setPrepared) = UseState<Prepared?>(null);
         (string? error, Action<string?> setError) = UseState<string?>(null);
         (string query, Action<string> setQuery) = UseState("");
@@ -91,6 +93,11 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             UseState("Observations are Unqualified; independent verification NotRun.");
 
         long revision = Props.Revision;
+        GridSize[] waveformColumns = compactViewport
+            ? showSignalBrowser
+                ? [GridSize.Star(), GridSize.Px(0)]
+                : [GridSize.Px(0), GridSize.Star()]
+            : [GridSize.Px(showSignalBrowser ? 204 : 0), GridSize.Star()];
         UseEffect(() =>
         {
             CancellationTokenSource cancellation = new CancellationTokenSource();
@@ -785,7 +792,9 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                             : "HWIR → VCD · " + moduleId + " → " + mappedScope)
                                             .FontSize(12),
                                     ToolRow(
-                                        Button(showSignalBrowser ? "Hide signals" : "Show signals",
+                                        Button(compactViewport
+                                                ? showSignalBrowser ? "Show waveform" : "Show signals"
+                                                : showSignalBrowser ? "Hide signals" : "Show signals",
                                             () => setShowSignalBrowser(!showSignalBrowser)),
                                         Button("Fit", () => setWindow(WaveformTickWindow.Fit(last)))
                                             .AutomationName("Fit indexed or preview tick range"),
@@ -827,14 +836,15 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 : "SHA-checked multirow index")
                                             .FontSize(11).Opacity(0.75)),
                                     Grid(
-                                        columns: [GridSize.Px(showSignalBrowser ? 204 : 0), GridSize.Star()],
+                                        columns: waveformColumns,
                                         rows: [GridSize.Auto],
                                         showSignalBrowser ? SignalBrowser(hierarchy!, choices, hasNextSignals, browser is null,
                                             browser?.Error, pinNames,
                                             signalPage, scopePage, scope, query,
-                                            setQuery, setSignalPage, setScopePage, setScope, Pin, RevealPinned)
+                                            setQuery, setSignalPage, setScopePage, setScope, Pin, RevealPinned,
+                                            compactViewport)
                                             .Grid(row: 0, column: 0) : Empty(),
-                                        VStack(6,
+                                        (compactViewport && showSignalBrowser ? Empty() : VStack(6,
                                             HStack(6,
                                                 TextBlock(pinNames.Length == 0 ? "No pinned signals" :
                                                     "Pinned " + pinNames.Length + " · rows " +
@@ -1015,8 +1025,14 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                             TextBlock(diagnostic).FontSize(11),
                                             WorkspaceChrome.Disclaimer())
                                         : TextBlock(diagnostic).FontSize(11).Opacity(0.65)
+                                        )
                                 ).Padding(8))).Grid(row: 1, column: 0)
-        );
+        ).OnSizeChanged((_, args) =>
+        {
+            double nextWidth = args.NewSize.Width;
+            if (double.IsFinite(nextWidth) && Math.Abs(nextWidth - viewportWidth) >= 1)
+                setViewportWidth(nextWidth);
+        });
     }
 
     private static Element ToolRow(params Element[] children) =>
@@ -1034,10 +1050,10 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         string? searchError, IReadOnlyList<string> pins, int page, int scopePage,
         string scope, string query, Action<string> search, Action<int> move,
         Action<int> moveScope, Action<string> chooseScope, Action<StudioSignalDescription> pin,
-        Action<StudioSignalDescription> reveal)
+        Action<StudioSignalDescription> reveal, bool compact)
     {
         IReadOnlyList<string> scopes = hierarchy.Children(scope);
-        return VStack(3,
+        Element browser = VStack(3,
             TextBlock("SIGNAL TREE / PINS").Bold().FontSize(11),
             HStack(3,
                 Button("Root", () => { chooseScope(""); moveScope(0); move(0); })
@@ -1096,7 +1112,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             hierarchy.ScopeTruncated
                 ? TextBlock("Scope tree bounded; more scopes not materialized.").FontSize(10)
                 : Empty()
-        ).Width(194);
+        );
+        return compact ? browser : browser.Width(194);
     }
 
     private static Element DrawRuler(WaveformTickWindow window, ulong cursor, ulong? a,

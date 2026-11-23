@@ -23,6 +23,12 @@
     <Compile Include="../CircuitWeave.Studio.WinUI/Components/WaveformSignalHierarchy.cs" Link="Waveforms/WaveformSignalHierarchy.cs" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="../../samples/HybridCPU/**"
+             Link="samples/HybridCPU/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
     <ProjectReference Include="../CircuitWeave.Studio.ToolProviders/CircuitWeave.Studio.ToolProviders.csproj" />
     <ProjectReference Include="../CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />

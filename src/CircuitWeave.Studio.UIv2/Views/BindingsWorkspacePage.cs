@@ -16,6 +16,9 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
 {
     public override Element Render()
     {
+        (double viewportWidth, Action<double> setViewportWidth) = UseState(1000d);
+        bool compact = BindingMatrixLayoutProjection.ForWidth(viewportWidth) ==
+            BindingMatrixLayoutMode.Compact;
         (int mode, Action<int>? setMode) = UseState(0);
         (string? query, Action<string>? setQuery) = UseState("");
         (string? provider, Action<string>? setProvider) = UseState("");
@@ -79,7 +82,35 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
             choices.Refusal is not null
                 ? TextBlock(UiSafetyPolicy.Preview(choices.Refusal, 250))
                     .FontSize(12).Padding(6)
-                : HStack(9,
+                : (compact ? VStack(7,
+                    TextBlock("Accepted artifact pair (explicit only)").Bold().FontSize(11),
+                    ComboBox(manifestLabels, selectedManifest, i =>
+                    {
+                        if (i != selectedManifest) Props.ChangeArtifactChoice();
+                        setChosenManifest(i);
+                    })
+                        .Header("Manifest ID / SHA")
+                        .AutomationName("Select exact admitted bindings manifest"),
+                    choices.Locks.Length == 0
+                        ? TextBlock("Lock: none published · unqualified").FontSize(11)
+                        : ComboBox(lockLabels, selectedLock, i =>
+                        {
+                            if (i != selectedLock) Props.ChangeArtifactChoice();
+                            setChosenLock(i);
+                        })
+                            .Header("Lock ID / SHA")
+                            .AutomationName("Select exact admitted bindings lock"),
+                    Button(Props.ArtifactChoiceBusy ? "Reading…" : "Inspect pair", () =>
+                        Props.SelectArtifacts(
+                            choices.Manifests[selectedManifest].Artifact.Id,
+                            choices.Locks.Length == 0 ? null :
+                                choices.Locks[selectedLock].Artifact.Id))
+                        .IsEnabled(!Props.ArtifactChoiceBusy)
+                        .AutomationName("Recheck explicitly chosen manifest and lock bytes"),
+                    Button("Cancel read", Props.CancelArtifactChoice)
+                        .IsEnabled(Props.ArtifactChoiceBusy)
+                        .AutomationName("Cancel explicit binding artifact read and clear old matrix")
+                ) : HStack(9,
                     TextBlock("Accepted artifact pair (explicit only)").Bold().FontSize(11),
                     ComboBox(manifestLabels, selectedManifest, i =>
                     {
@@ -107,7 +138,7 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                     Button("Cancel read", Props.CancelArtifactChoice)
                         .IsEnabled(Props.ArtifactChoiceBusy)
                         .AutomationName("Cancel explicit binding artifact read and clear old matrix")
-                ).Padding(5);
+                )).Padding(5);
 
         void InspectReason(string code)
         {
@@ -279,6 +310,26 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                 () => Sort(key)).Width(width)
                 .AutomationName("Sort bindings by " + key);
 
+        Element CompactRow(BindingMatrixRow row) =>
+            Button(VStack(4,
+                HStack(6,
+                    TextBlock((selected?.BindingId == row.BindingId ? "● " : "") +
+                        UiSafetyPolicy.Preview(row.Source, 90)).Bold().FontSize(12),
+                    TextBlock(row.Resolution.ToString()).FontSize(11).Opacity(0.8)),
+                TextBlock("Target · " + UiSafetyPolicy.Preview(row.Target, 100)).FontSize(11),
+                TextBlock("Provider · " + UiSafetyPolicy.Preview(row.Provider, 100) +
+                    " · width " + UiSafetyPolicy.Preview(row.Width, 24)).FontSize(11),
+                TextBlock("Clock / reset · " + UiSafetyPolicy.Preview(row.ClockReset, 100)).FontSize(11),
+                TextBlock("Latency / II · " + UiSafetyPolicy.Preview(row.Timing, 70) +
+                    " · lock " + UiSafetyPolicy.Preview(row.LockState, 70)).FontSize(11),
+                TextBlock("Evidence · " + UiSafetyPolicy.Preview(row.Qualification, 90) +
+                    " · reason " + UiSafetyPolicy.Preview(row.ReasonCode, 90)).FontSize(11)
+            ).Padding(8), () => Choose(row))
+                .AutomationName("Inspect exact binding " +
+                    UiSafetyPolicy.Preview(row.BindingId, 100) +
+                    " · " + row.Resolution + " · " + row.ReasonCode)
+                .WithKey(row.ManifestArtifactId + "|" + row.BindingId);
+
         string[] statuses =
             ["All", "Proposed", "Blocked", "Unknown", "Needs attention",
                 "Reader issue", "Lock conflict", "Provider missing", "Unresolved", "Qualified"];
@@ -293,7 +344,32 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                 UiSafetyPolicy.Preview(snapshot.ManifestSha256, 16) +
                 " · lock " + UiSafetyPolicy.Preview(snapshot.LockArtifactId ?? "not published", 75) +
                 " · never independently qualified").FontSize(11).Opacity(0.7),
-            HStack(7,
+            (compact ? VStack(7,
+                TextBox(query, text =>
+                {
+                    setQuery(text.Length > BindingMatrixProjection.MaxQuery
+                        ? text[..BindingMatrixProjection.MaxQuery] : text);
+                    setPage(0);
+                }, placeholderText: "Exact ID / symbol / target")
+                    .AutomationName("Search exact binding identities"),
+                TextBox(provider, text =>
+                {
+                    setProvider(text.Length > BindingMatrixProjection.MaxQuery
+                        ? text[..BindingMatrixProjection.MaxQuery] : text);
+                    setProviderExact(false);
+                    setProviderVersion("");
+                    setVersionExact(false);
+                    setPage(0);
+                }, placeholderText: "Provider ID")
+                    .AutomationName("Filter binding provider IDs"),
+                ComboBox(statuses, statusIndex, i =>
+                {
+                    setFilter(statuses[Math.Clamp(i, 0, statuses.Length - 1)]);
+                    setPage(0);
+                }).AutomationName("Filter binding resolution"),
+                Button(dense ? "Comfortable rows" : "Compact rows", () => setDense(!dense))
+                    .AutomationName("Toggle contract matrix row density")
+            ) : HStack(7,
                 TextBox(query, text =>
                 {
                     setQuery(text.Length > BindingMatrixProjection.MaxQuery
@@ -318,7 +394,7 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                 }).Width(160).AutomationName("Filter binding resolution"),
                 Button(dense ? "Comfortable rows" : "Compact rows", () => setDense(!dense))
                     .AutomationName("Toggle contract matrix row density")
-            ).Padding(5),
+            )).Padding(5),
             reasonCode is { Length: > 0 } || providerExact || versionExact
                 ? HStack(8,
                     TextBlock(reasonCode is { Length: > 0 }
@@ -336,7 +412,16 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                         setPage(0);
                     }).AutomationName("Clear exact binding triage filter")
                 ) : Empty(),
-            HStack(12,
+            (compact ? VStack(6,
+                TextBlock($"{matches} / {rows.Count} · {filter} · page {currentPage + 1}/{pages}").Bold(),
+                TextBlock(UiSafetyPolicy.Preview(snapshot.Detail, 65)).FontSize(11),
+                HStack(8,
+                    Button("Sources (manual)", () => Props.Navigate(WorkbenchView.Sources))
+                        .AutomationName("Manual Sources navigation, not exact cross probe"),
+                    Button("HWIR (manual)", () => Props.Navigate(WorkbenchView.Hwir))
+                        .AutomationName("Manual HWIR navigation, not exact cross probe"),
+                    Button("Tool Center", () => Props.Navigate(WorkbenchView.Tools))
+                        .AutomationName("Open passive Tool Center"))) : HStack(12,
                 TextBlock($"{matches} / {rows.Count} · {filter} · page {currentPage + 1}/{pages}").Bold(),
                 TextBlock(UiSafetyPolicy.Preview(snapshot.Detail, 65)).FontSize(11),
                 Button("Sources (manual)", () => Props.Navigate(WorkbenchView.Sources))
@@ -345,9 +430,9 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                     .AutomationName("Manual HWIR navigation, not exact cross probe"),
                 Button("Tool Center", () => Props.Navigate(WorkbenchView.Tools))
                     .AutomationName("Open passive Tool Center")
-            ).Padding(5),
+            )).Padding(5),
             Border(ScrollView(VStack(2,
-                HStack(5,
+                compact ? ForEach(visible, CompactRow) : HStack(5,
                     Heading("Source", "Source", 210),
                     Heading("Target", "Target", 125),
                     Heading("Provider", "Provider", 150),
@@ -358,7 +443,7 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                     Heading("State", "Resolution", 90),
                     TextBlock("Evidence").Bold().Width(90)
                 ).Padding(6),
-                ForEach(visible, row =>
+                compact ? Empty() : ForEach(visible, row =>
                     Button(HStack(5,
                         Cell((selected?.BindingId == row.BindingId ? "● " : "") + row.Source, 210),
                         Cell(row.Target, 125),
@@ -392,6 +477,11 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                 TextBlock("IP dependencies: NoData · producer-owned exact provider/edge IDs required")
                     .FontSize(11)
             ).Padding(5)
-        );
+        ).OnSizeChanged((_, args) =>
+        {
+            double nextWidth = args.NewSize.Width;
+            if (double.IsFinite(nextWidth) && Math.Abs(nextWidth - viewportWidth) >= 1)
+                setViewportWidth(nextWidth);
+        });
     }
 }

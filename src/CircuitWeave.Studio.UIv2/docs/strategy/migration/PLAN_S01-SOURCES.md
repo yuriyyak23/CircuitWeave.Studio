@@ -117,15 +117,41 @@ with 100–200% DPI before recording native PASS.
 
 ## Открытый долг C# authoring
 
-- [ ] **Простой C# Solution Explorer.** Показать дерево добавленных решений, проектов и доступных файлов. Поддержать добавление, удаление и повторное открытие списка из конфигурации. Для `.sln`, `.slnx` и `.csproj` определить ограниченное чтение деклараций и статусы для отсутствующих, дублирующихся и неподдерживаемых ссылок. Просмотр не вычисляет MSBuild imports и не запускает сборки, генераторы или hooks. Результат сборки и принадлежность символа к компиляции устанавливает producer.
+- [~] **Локальный C# Solution Explorer — Partial.** Есть добавление до 32 выбранных `.sln`, `.slnx`, `.csproj`, bounded дерево, поиск, удаление и повторное чтение. Список живёт только в редакторском состоянии; повторное открытие из конфигурации и виртуальные папки решения остаются открытыми. Просмотр не вычисляет MSBuild imports и не запускает сборки, генераторы или hooks. Результат сборки и принадлежность символа к компиляции устанавливает producer.
 - [ ] **Единая JSON-конфигурация проекта Studio.** Спроектировать версионированный редактируемый файл настроек, где перечислены C# входы, модули и выбранные части проекта, их зависимости, IP/CSR bindings, параметры целей и конфигурации стадий. Отдельно определить поля путей и схему миграции, атомарное сохранение, валидацию ссылок и неизвестных версий. Существующий `studio.project.json` остаётся контрактом опубликованного снимка. Машинные профили инструментов и одноразовые разрешения остаются вне проектного JSON.
 
-Локальная проверка Windows: на публикации HybridCPU видны цвета ключевых слов и строк, корневой проект показан в Projects. Нативным диалогом добавлены `.slnx` и `.csproj`, обе записи видны в списке. Сборка UIv2 прошла, smoke выполнил 834 проверки, включая многострочный комментарий на границе страниц. Dark, High Contrast и CI отдельно не проверялись.
+Локальная проверка Windows (историческая): на публикации HybridCPU видны цвета ключевых слов и строк, корневой проект показан в Projects. Нативным диалогом добавлены `.slnx` и `.csproj`, обе записи видны в списке. Тогда smoke выполнил 834 проверки, включая многострочный комментарий на границе страниц. Dark, High Contrast и CI отдельно не проверялись.
 
 ## Локальный Solution Explorer
 
 Режим Projects показывает раскрываемые решения, проекты, объявленные зависимости и папки с C# файлами на диске. Добавлены поиск и повторное чтение. Перечень файлов отражает содержимое папок, а состав компиляции определяет producer. Просмотр ограничен каталогом выбранного входа и бюджетом элементов. MSBuild не вычисляется. В долге остаются сохранение списка в JSON и отображение виртуальных папок решения.
 
+## S01 · Partial ru-RU chrome (23.11.2026)
+
+The saved `UiLanguage` now reaches `SourceWorkspacePage`. A dedicated
+`SourceUiStrings` map localizes the no-project state, source/project browser
+headings, core search/filter controls, editor navigation and accessibility
+names. Captured C# text, IDs, producer facts and unrecognized refusal details
+remain verbatim. English/Russian identity and verbatim passthrough have smoke
+coverage; UIv2 smoke PASS 956 checks and Release x64 UIv2
+rebuild PASS (83 warnings, 0 errors). The follow-up also localizes the bounded
+inventory summary, source tree level/state labels, comparison and line
+automation names, and UI-owned solution-preview statuses/details/actions.
+Dynamic filesystem paths and captured/producer values remain verbatim. Native Release UIA spot check on the
+repository sample showed localized Symbols/Projects, search placeholders,
+grouping/filter controls, browser toggle, Sources Explorer heading and Add
+action; captured `AddWordSample.cs` remained visible as read-only accepted
+text. That native spot check predates the latest summary/solution-tree
+localization and is not a native acceptance of the current build. Russian
+chrome remains partial: some stage/tab captions, editor actions, dynamic
+diagnostics and producer facts retain their source language by design or await
+review. Narrator, keyboard, contrast, DPI/resize and filesystem acceptance
+remain NotRun.
+
 ## Файл решения Studio
 
 Файл `*.cwsolution` использует JSON-схему `cwstudio.solution/v1`. Команды меню «Файл» сохраняют и открывают ссылку на `studio.project.json`, список C#-входов, открытые вкладки стадий и активную вкладку. Studio заново проверяет публикацию, затем восстанавливает этот список и вкладки. Пути на том же диске записываются относительно файла решения. Публикация и исходные файлы остаются отдельными. Пользовательская компоновка и профиль инструментов по-прежнему хранятся локально, состояние отдельных редакторов не входит в v1. Настройки сборки, модулей и стадий остаются отдельной задачей.
+
+## SOURCES-05 · Повторные project declarations
+
+`SolutionOutline` previously removed repeated solution project paths with `Distinct`, hiding an ambiguous declaration as if the inventory were clean. Repeated declarations are now kept as explicit `duplicate reference` rows and their project trees are not read. The focused UIv2 contract smoke verifies that both declarations remain visible and neither is expanded as a project preview. `dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke/CircuitWeave.Studio.UIv2.Smoke.csproj -c Debug` passed 857 checks on 2026-11-23; it emitted existing nullable warnings in unrelated traceability, optimization, waveform, and smoke code. This closes only duplicate-reference handling in the local Solution Explorer. Native UI, filesystem race/ACL behavior, and the rest of the S01 backlog remain NotRun/open.

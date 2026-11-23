@@ -7,11 +7,12 @@ namespace CircuitWeave.Studio.UIv2.Views;
 
 internal static class WorkspaceChrome
 {
-    internal static Element Header(string title, string subtitle, bool stale) =>
+    internal static Element Header(string title, string subtitle, bool stale,
+        string staleLabel = "Stale capture", string normalLabel = "Structural only") =>
         VStack(4,
             HStack(10,
                 TextBlock(title).Bold().FontSize(24),
-                TextBlock(stale ? "Stale capture" : "Structural only")
+                TextBlock(stale ? staleLabel : normalLabel)
                     .FontSize(12).Opacity(0.65)),
             TextBlock(subtitle).FontSize(12).Opacity(0.7)).Padding(12);
 
@@ -26,8 +27,9 @@ internal static class WorkspaceChrome
             TextBlock(key).Bold().Width(145),
             TextBlock(UiSafetyPolicy.Preview(value, 240))).Padding(5);
 
-    internal static Element Disclaimer() =>
-        TextBlock("Published observations are UNQUALIFIED. No C# ↔ RTL equivalence or hardware proof is inferred.")
+    internal static Element Disclaimer(string text =
+        "Published observations are UNQUALIFIED. No C# ↔ RTL equivalence or hardware proof is inferred.") =>
+        TextBlock(text)
             .FontSize(11).Opacity(0.65).Padding(8);
 }
 

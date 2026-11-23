@@ -21,7 +21,12 @@ internal static class Program
         }
 
         StartupOptions.Preferences = UiPreferenceStore.Load();
-        ReactorApp.Run<Application.StudioRoot>("CircuitWeave Studio — UIv2", 1480, 920);
+        ReactorApp.Run<Application.StudioRoot>(new WindowSpec
+        {
+            Title = "CircuitWeave Studio — UIv2",
+            MinWidth = 680,
+            MinHeight = 360
+        }, _ => { });
     }
 }
 
