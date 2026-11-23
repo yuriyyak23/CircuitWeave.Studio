@@ -139,7 +139,8 @@ internal sealed class StudioRoot : Component
                     _manifestWatchIdentity, _manifestWatchGeneration, generation,
                     _acceptedSelectionSession, _acceptedSelectionSession?.Project.ProjectId,
                     _acceptedSelectionRevision, _acceptedSelectionSession?.ProjectPath);
-                if (!outcome.IsCurrent || !ReferenceEquals(_manifestWatchIdentity, identity))
+                if (!outcome.IsCurrent || !outcome.RetainAcceptedSnapshot || outcome.RequestReload ||
+                    !ReferenceEquals(_manifestWatchIdentity, identity))
                     return;
 
                 if (outcome.StopMonitoring) DisposeManifestWatcher();
