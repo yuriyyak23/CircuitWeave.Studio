@@ -23,18 +23,41 @@ internal static class ManifestWatchSmoke
         Check(ManifestWatchPolicy.IsCurrentNotification(true, identity, 3, 3,
                 acceptedSession, "project-a", 7, manifest),
             "enabled notification is accepted for the exact session, revision and manifest");
+        ManifestWatchSignalOutcome currentFault = ManifestWatchPolicy.EvaluateSignal(true,
+            identity, 3, 3, acceptedSession, "project-a", 7, manifest);
+        Check(currentFault.IsCurrent && currentFault.MarkStale && currentFault.StopMonitoring &&
+            currentFault.RetainAcceptedSnapshot && !currentFault.RequestReload,
+            "current watcher fault marks the accepted snapshot stale, stops monitoring, and never reloads it");
         Check(!ManifestWatchPolicy.IsCurrentNotification(true, identity, 4, 3,
                 acceptedSession, "project-a", 7, manifest),
             "queued callback from an earlier watch generation is ignored");
+        ManifestWatchSignalOutcome obsoleteFault = ManifestWatchPolicy.EvaluateSignal(true,
+            identity, 4, 3, acceptedSession, "project-a", 7, manifest);
+        Check(!obsoleteFault.IsCurrent && !obsoleteFault.MarkStale &&
+            !obsoleteFault.StopMonitoring && obsoleteFault.RetainAcceptedSnapshot &&
+            !obsoleteFault.RequestReload,
+            "obsolete watcher fault cannot change accepted state or request reload");
         Check(!ManifestWatchPolicy.IsCurrentNotification(true, identity, 3, 3,
                 replacementSession, "project-a", 7, manifest),
             "notification from a replaced accepted session is ignored");
+        ManifestWatchSignalOutcome replacedSessionFault = ManifestWatchPolicy.EvaluateSignal(true,
+            identity, 3, 3, replacementSession, "project-a", 7, manifest);
+        Check(!replacedSessionFault.IsCurrent && !replacedSessionFault.MarkStale &&
+            !replacedSessionFault.StopMonitoring && replacedSessionFault.RetainAcceptedSnapshot &&
+            !replacedSessionFault.RequestReload,
+            "fault from a replaced session leaves the replacement and its watcher untouched");
         Check(!ManifestWatchPolicy.IsCurrentNotification(true, identity, 3, 3,
                 acceptedSession, "project-a", 8, manifest),
             "notification from an earlier accepted revision is ignored");
         Check(!ManifestWatchPolicy.IsCurrentNotification(true, identity, 3, 3,
                 acceptedSession, "project-a", 7, replacementManifest),
             "notification from another manifest path is ignored");
+        ManifestWatchSignalOutcome wrongPathFault = ManifestWatchPolicy.EvaluateSignal(true,
+            identity, 3, 3, acceptedSession, "project-a", 7, replacementManifest);
+        Check(!wrongPathFault.IsCurrent && !wrongPathFault.MarkStale &&
+            !wrongPathFault.StopMonitoring && wrongPathFault.RetainAcceptedSnapshot &&
+            !wrongPathFault.RequestReload,
+            "fault from another manifest path is ignored without replacing the accepted snapshot");
         return checks;
     }
 }
