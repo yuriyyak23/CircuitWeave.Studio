@@ -5,9 +5,9 @@ using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.WaveformViewers;
 
-if (args.Length == 3 && args[0] == "--pipe-fixture")
+if (args.Length >= 3 && args[0] == "--pipe-fixture")
 {
-    await PipeLifecycleSmoke.RunChildAsync(args[1], args[2]);
+    await PipeLifecycleSmoke.RunChildAsync(args[1], args[2], args.Length >= 4 ? args[3] : null);
     return;
 }
 if (args.Length == 1 && args[0] == "--graphviz-runtime-smoke")
@@ -2144,6 +2144,11 @@ if (OperatingSystem.IsWindows() && Environment.Is64BitProcess)
         GtkWaveRuntime: gtkRuntime, ExecutionLimits: ExternalToolExecutionLimitDefaults.Create());
     var noLaunchGtkRunner = new GtkWaveHostFakeRunner("GTKWave Analyzer v" + gtkVersion + "\n");
     var noLaunchGtkHost = ExternalToolHostSession.Create(gtkHostProfile, fixture.WorkRoot, noLaunchGtkRunner);
+    var gtkPrepared = await new GtkWaveApprovedHandoff().PreviewAsync(noLaunchGtkHost,
+        tracePath, traceHash);
+    Check(gtkPrepared.Status == ViewerStatus.Blocked && gtkPrepared.Preview is { } preparedPreview &&
+          preparedPreview.WaveformSha256 == traceHash && noLaunchGtkRunner.Count == 0,
+        "GTKWave preview binds exact VCD bytes and pinned runtime without invoking the host runner");
     var noConsentGtk = await new GtkWaveApprovedHandoff().OpenAsync(noLaunchGtkHost, gtkPreview, userApproved: false);
     Check(noConsentGtk.Status == ViewerStatus.Blocked && noLaunchGtkRunner.Count == 0 &&
           noLaunchGtkHost.Registry.TryGet("gtkwave", out var sharedGtkProvider) &&

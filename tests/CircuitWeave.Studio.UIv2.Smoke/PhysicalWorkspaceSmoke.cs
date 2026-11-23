@@ -6,6 +6,7 @@ using System.Text;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Physical;
 using CircuitWeave.Studio.UIv2.Localization;
+using CircuitWeave.Studio.UIv2.Integrations;
 
 // All fixtures here are TEST-ONLY synthetic session records; no hardware execution or proof.
 internal static class PhysicalWorkspaceSmoke
@@ -15,6 +16,13 @@ internal static class PhysicalWorkspaceSmoke
 
     internal static void Run(Action<bool, string> check)
     {
+        var physicalToolRoutes = ToolRouteCatalog.All
+            .Where(tool => tool.Id is "openroad" or "opensta").ToArray();
+        check(physicalToolRoutes.Length == 2 &&
+              physicalToolRoutes.All(tool => tool.Stages == "Physical" &&
+                  tool.Policy == "Published report only"),
+            "S08 OpenROAD/OpenSTA catalog routes remain report-only, not executable capabilities");
+
         check(PhysicalUiStrings.Translate("Physical Design · report workbench", UiLanguage.Russian) ==
               "Physical Design · рабочая область отчётов" &&
               PhysicalUiStrings.Translate("No accepted project", UiLanguage.Russian) == "Нет принятого проекта",

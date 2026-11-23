@@ -5,7 +5,9 @@ using CircuitWeave.Studio.Traces.VcdIndex;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Waveforms;
-using CircuitWeave.Studio.WinUI.Components;
+using CircuitWeave.Studio.UIv2.Graph;
+using CircuitWeave.Studio.UIv2.Tooling;
+using CircuitWeave.Studio.WaveformViewers;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml.Controls;
@@ -22,6 +24,7 @@ namespace CircuitWeave.Studio.UIv2.Views;
 /// </summary>
 internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
 {
+    private const double SignalBrowserHeight = 420;
     private CancellationTokenSource? _indexOperation;
     private CancellationTokenSource? _probeOperation;
     private CancellationTokenSource? _edgeOperation;
@@ -31,6 +34,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     private long _probeTicket;
     private long _exportTicket;
     private WaveformExportContext? _exportContext;
+    private CancellationTokenSource? _gtkWaveOperation;
     private sealed record Prepared(StudioWorkspaceSession Session, long Revision,
         WaveformPreviewIndex Index, WaveformSignalHierarchy Hierarchy);
     private const int SignalColumnWidth = 225;
@@ -79,6 +83,10 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         (IndexedViewport? viewport, Action<IndexedViewport?> setViewport) =
             UseState<IndexedViewport?>(null);
         (bool details, Action<bool> setDetails) = UseState(false);
+        (GtkWavePreviewSelection? gtkWaveSelection, Action<GtkWavePreviewSelection?> setGtkWaveSelection) =
+            UseState<GtkWavePreviewSelection?>(null);
+        (string? gtkWaveDiagnostic, Action<string?> setGtkWaveDiagnostic) = UseState<string?>(null);
+        (bool gtkWaveBusy, Action<bool> setGtkWaveBusy) = UseState(false);
         (IReadOnlyList<ulong> bookmarks, Action<IReadOnlyList<ulong>> setBookmarks) =
             UseState<IReadOnlyList<ulong>>([]);
         (ulong? rangeStart, Action<ulong?> setRangeStart) = UseState<ulong?>(null);
@@ -118,6 +126,11 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             setExactPage(null);
             setViewport(null);
             setDetails(false);
+            setGtkWaveSelection(null);
+            setGtkWaveDiagnostic(null);
+            setGtkWaveBusy(false);
+            _gtkWaveOperation?.Cancel();
+            _gtkWaveOperation = null;
             setBookmarks([]);
             setRangeStart(null);
             setRangeEnd(null);
@@ -172,6 +185,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 _indexOperation?.Cancel();
                 _probeOperation?.Cancel();
                 _edgeOperation?.Cancel();
+                _gtkWaveOperation?.Cancel();
             };
         }, session, Props.Revision, timeline);
 
@@ -184,6 +198,84 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         StudioArtifactInspection? artifact = session is null ? null :
             WaveformArtifactAssociation.FindUnique(session.Artifacts, session.Signals, timeline);
         bool associated = artifact is not null;
+        ToolProfileSnapshot toolProfile = Props.ToolProfile ?? ToolProfileSnapshot.NotLoaded;
+        string? gtkWaveProfileIdentity = GtkWaveActionPolicy.ProfileIdentity(toolProfile);
+        UseEffect(() =>
+        {
+            _gtkWaveOperation?.Cancel();
+            _gtkWaveOperation = null;
+            setGtkWaveSelection(null);
+            setGtkWaveDiagnostic(null);
+            setGtkWaveBusy(false);
+        }, gtkWaveProfileIdentity, session, revision);
+        bool gtkWaveCanPrepare = artifact is not null && Props.PrepareGtkWave is not null &&
+            GtkWaveActionPolicy.CanPrepare(toolProfile, Props.ToolsLoading,
+                currentWorkspace: current && !busy, running: gtkWaveBusy);
+        bool gtkWavePreviewCurrent = GtkWaveActionPolicy.IsCurrent(gtkWaveSelection,
+            session, revision, Props.Stale, artifact, toolProfile);
+        async Task PrepareGtkWaveAsync()
+        {
+            if (!gtkWaveCanPrepare || session is null || artifact is null || gtkWaveProfileIdentity is null ||
+                Props.PrepareGtkWave is not { } prepare) return;
+            _gtkWaveOperation?.Cancel();
+            CancellationTokenSource operation = new();
+            _gtkWaveOperation = operation;
+            setGtkWaveBusy(true);
+            setGtkWaveSelection(null);
+            setGtkWaveDiagnostic("Checking the exact GTKWave runtime and VCD bytes; no process will be launched.");
+            try
+            {
+                ViewerOpenResult result = await prepare(session, revision, artifact.AbsolutePath,
+                    artifact.ActualSha256, operation.Token);
+                if (operation.IsCancellationRequested || !ReferenceEquals(Props.Session, session) ||
+                    Props.Revision != revision || !ReferenceEquals(Props.ToolProfile, toolProfile)) return;
+                if (result.Preview is { } preview)
+                    setGtkWaveSelection(new GtkWavePreviewSelection(session, revision,
+                        artifact.Artifact.Id, artifact.ActualSha256, gtkWaveProfileIdentity, preview));
+                setGtkWaveDiagnostic(result.Diagnostic);
+            }
+            catch (OperationCanceledException) when (operation.IsCancellationRequested) { }
+            finally
+            {
+                if (ReferenceEquals(_gtkWaveOperation, operation))
+                {
+                    _gtkWaveOperation = null;
+                    setGtkWaveBusy(false);
+                }
+                operation.Dispose();
+            }
+        }
+        async Task OpenGtkWaveAsync()
+        {
+            if (!gtkWavePreviewCurrent || gtkWaveSelection is null || session is null ||
+                Props.OpenGtkWave is not { } open) return;
+            GtkWavePreviewSelection selection = gtkWaveSelection;
+            _gtkWaveOperation?.Cancel();
+            CancellationTokenSource operation = new();
+            _gtkWaveOperation = operation;
+            setGtkWaveBusy(true);
+            setGtkWaveDiagnostic("Opening the exact reviewed VCD in the pinned GTKWave profile…");
+            try
+            {
+                ViewerOpenResult result = await open(session, revision, selection.Preview, operation.Token);
+                if (!operation.IsCancellationRequested && ReferenceEquals(Props.Session, session) &&
+                    Props.Revision == revision && ReferenceEquals(Props.ToolProfile, toolProfile))
+                {
+                    setGtkWaveSelection(null);
+                    setGtkWaveDiagnostic(result.Diagnostic);
+                }
+            }
+            catch (OperationCanceledException) when (operation.IsCancellationRequested) { }
+            finally
+            {
+                if (ReferenceEquals(_gtkWaveOperation, operation))
+                {
+                    _gtkWaveOperation = null;
+                    setGtkWaveBusy(false);
+                }
+                operation.Dispose();
+            }
+        }
         StudioGraphNode? graphNode = Props.SelectedHwirNode is { } selectedId
             ? session?.Graph.Nodes.Where(node => node.Id == selectedId).Take(2).ToArray()
                 is [var uniqueNode] ? uniqueNode : null
@@ -835,6 +927,107 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 ? "PARTIAL or unknown carry-in — zoom for exact intervals"
                                                 : "SHA-checked multirow index")
                                             .FontSize(11).Opacity(0.75)),
+                                    Expander("Transitions, range and export", VStack(5,
+                                        ToolRow(
+                                            Button("Read selected page", () => _ = ReadExactAsync(null))
+                                                .IsEnabled(!busy && checkedIndex is not null && active is not null),
+                                            Button("Next page", () => _ = ReadExactAsync(pageData?.Page.NextCursor))
+                                                .IsEnabled(!busy && pageData?.Page.NextCursor is not null),
+                                            Button(textFallback ? "Hide transitions" : "Transitions table",
+                                                () => setTextFallback(!textFallback)),
+                                            Button(details ? "Hide details" : "Details / provenance",
+                                                () => setDetails(!details)),
+                                            Button("Bookmark", () =>
+                                            {
+                                                if (!bookmarks.Contains(at) && bookmarks.Count < 8)
+                                                    setBookmarks([.. bookmarks, at]);
+                                            }).AutomationName("Bookmark raw tick in current snapshot"),
+                                            Button("Range start", () => setRangeStart(at)),
+                                            Button("Range end", () => setRangeEnd(at)),
+                                            Button("Zoom range", () => ZoomToWindow(selectedWindow))
+                                                .IsEnabled(selectedWindow is not null)
+                                                .AutomationName("Zoom shared waveform time axis to selected raw-tick range")),
+                                        ToolRow(
+                                            ForEach(bookmarks.Take(8), tick =>
+                                                Button("@" + tick, () => Seek(tick))
+                                                    .AutomationName("Go to UI-only tick bookmark " + tick)
+                                                    .WithKey(tick.ToString())),
+                                            TextBlock(rangeStart is not null && rangeEnd is not null
+                                                ? "UI-only selection " + Math.Min(rangeStart.Value, rangeEnd.Value) +
+                                                    "–" + Math.Max(rangeStart.Value, rangeEnd.Value) + " ticks"
+                                                : "Time-range selection: not set").FontSize(11)),
+                                        ToolRow(
+                                            Button("Copy visible transitions as CSV", () => CopyVisibleTransitions(false))
+                                                .IsEnabled(indexedActive is { PageComplete: true } csvRow &&
+                                                    csvRow.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
+                                                .AutomationName("Copy current indexed signal transitions with source SHA"),
+                                            Button("Copy transition SVG markup", () => CopyVisibleTransitions(true))
+                                                .IsEnabled(indexedActive is { PageComplete: true } svgRow &&
+                                                    svgRow.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
+                                                .AutomationName("Copy static indexed transition SVG markup with source SHA"),
+                                            TextBlock("Clipboard includes the selected signal name and SHA-256. " +
+                                                "UI-derived, Unqualified.").FontSize(11)),
+                                        ToolRow(
+                                            Button("Save transitions CSV…", () => _ = SaveVisibleTransitionsAsync(false))
+                                                .IsEnabled(indexedActive is { PageComplete: true } saveCsv &&
+                                                    saveCsv.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
+                                                .AutomationName("Save current indexed signal transitions as CSV"),
+                                            Button("Save transition SVG…", () => _ = SaveVisibleTransitionsAsync(true))
+                                                .IsEnabled(indexedActive is { PageComplete: true } saveSvg &&
+                                                    saveSvg.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
+                                                .AutomationName("Save current indexed signal transitions as SVG"),
+                                            TextBlock("Includes signal name and SHA-256; new local file only. UI-derived, Unqualified.")
+                                                .FontSize(11)),
+                                            textFallback
+                                            ? TransitionTable(active, indexedActive, pageData, plots) : Empty())),
+                                    details
+                                        ? (Element)VStack(3,
+                                            TextBlock("Published observation, execution origin unproven; " +
+                                                "independent verification NotRun/Unqualified.").FontSize(11),
+                                            TextBlock("Project " + UiSafetyPolicy.Preview(session.Project.ProjectId, 64) +
+                                                " · Artifact " + UiSafetyPolicy.Preview(artifact!.Artifact.Id, 64) +
+                                                " · SHA-256 " + artifact.ActualSha256 +
+                                                " · bytes " + artifact.ActualSize).FontSize(11),
+                                            TextBlock(checkedIndex is null
+                                                ? "Timebase Unknown · preview ticks only"
+                                                : checkedIndex.Index.Timescale is null
+                                                    ? "Pinned VCD has no timescale; raw ticks only."
+                                                    : "Pinned timescale " +
+                                                        checkedIndex.Index.Timescale.Magnitude + " " +
+                                                        checkedIndex.Index.Timescale.Unit +
+                                                        "; exact integer unit conversion only.").FontSize(11),
+                                            TextBlock("Candidate retire / first mismatch: Unmapped; missing exact " +
+                                                "RTL digest, Golden oracle, clock/reset, signal map, retire IDs and timebase.")
+                                                .FontSize(11),
+                                            TextBlock(gtkWaveDiagnostic ?? (gtkWavePreviewCurrent
+                                                ? "GTKWave preview is bound to this publication, VCD SHA-256 and inspected tool profile."
+                                                : gtkWaveProfileIdentity is null
+                                                    ? "GTKWave preview is unavailable: configure one valid pinned executable and runtime map in Tool Center."
+                                                    : toolProfile.Pins.Any(pin => pin.Id.Equals("gtkwave", StringComparison.OrdinalIgnoreCase) &&
+                                                        pin.Readiness == ToolReadiness.Inspected)
+                                                        ? "GTKWave remains NotRun. Prepare a digest-bound preview; preparation never launches a process."
+                                                        : "GTKWave remains NotRun. Inspect the pinned executable in Tool Center before preparing a preview.")).FontSize(11),
+                                            HStack(6,
+                                                Button("Prepare GTKWave preview",
+                                                    () => _ = PrepareGtkWaveAsync())
+                                                    .IsEnabled(gtkWaveCanPrepare && !gtkWaveBusy)
+                                                    .AutomationName("Prepare exact GTKWave preview without launching"),
+                                                gtkWavePreviewCurrent
+                                                    ? Button("Open in GTKWave…", () => _ = OpenGtkWaveAsync())
+                                                        .IsEnabled(!gtkWaveBusy)
+                                                        .AutomationName("Explicitly open the reviewed VCD in pinned GTKWave")
+                                                    : Empty(),
+                                                gtkWaveBusy
+                                                    ? Button("Cancel", () =>
+                                                    {
+                                                        setGtkWaveDiagnostic("Cancelled · no GTKWave window was opened.");
+                                                        _gtkWaveOperation?.Cancel();
+                                                    })
+                                                        .AutomationName("Cancel GTKWave preview or launch")
+                                                    : Empty()),
+                                            TextBlock(diagnostic).FontSize(11),
+                                            WorkspaceChrome.Disclaimer())
+                                        : TextBlock(diagnostic).FontSize(11).Opacity(0.65),
                                     Grid(
                                         columns: waveformColumns,
                                         rows: [GridSize.Auto],
@@ -844,7 +1037,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                             setQuery, setSignalPage, setScopePage, setScope, Pin, RevealPinned,
                                             compactViewport)
                                             .Grid(row: 0, column: 0) : Empty(),
-                                        (compactViewport && showSignalBrowser ? Empty() : VStack(6,
+                                        (compactViewport && showSignalBrowser ? Empty() : ScrollView(VStack(6,
                                             HStack(6,
                                                 TextBlock(pinNames.Length == 0 ? "No pinned signals" :
                                                     "Pinned " + pinNames.Length + " · rows " +
@@ -946,86 +1139,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                         .FontSize(11).Opacity(0.72)),
                                             TextBlock(active is null ? "" : hierarchy!.AliasNotice(active.VcdCode))
                                                 .FontSize(11).Opacity(0.75)
-                                        ).Grid(row: 0, column: 1)
-                                    ),
-                                    Expander("Transitions, range and export", VStack(5,
-                                        ToolRow(
-                                            Button("Read selected page", () => _ = ReadExactAsync(null))
-                                                .IsEnabled(!busy && checkedIndex is not null && active is not null),
-                                            Button("Next page", () => _ = ReadExactAsync(pageData?.Page.NextCursor))
-                                                .IsEnabled(!busy && pageData?.Page.NextCursor is not null),
-                                            Button(textFallback ? "Hide transitions" : "Transitions table",
-                                                () => setTextFallback(!textFallback)),
-                                            Button(details ? "Hide details" : "Details / provenance",
-                                                () => setDetails(!details)),
-                                            Button("Bookmark", () =>
-                                            {
-                                                if (!bookmarks.Contains(at) && bookmarks.Count < 8)
-                                                    setBookmarks([.. bookmarks, at]);
-                                            }).AutomationName("Bookmark raw tick in current snapshot"),
-                                            Button("Range start", () => setRangeStart(at)),
-                                            Button("Range end", () => setRangeEnd(at)),
-                                            Button("Zoom range", () => ZoomToWindow(selectedWindow))
-                                                .IsEnabled(selectedWindow is not null)
-                                                .AutomationName("Zoom shared waveform time axis to selected raw-tick range")),
-                                        ToolRow(
-                                            ForEach(bookmarks.Take(8), tick =>
-                                                Button("@" + tick, () => Seek(tick))
-                                                    .AutomationName("Go to UI-only tick bookmark " + tick)
-                                                    .WithKey(tick.ToString())),
-                                            TextBlock(rangeStart is not null && rangeEnd is not null
-                                                ? "UI-only selection " + Math.Min(rangeStart.Value, rangeEnd.Value) +
-                                                    "–" + Math.Max(rangeStart.Value, rangeEnd.Value) + " ticks"
-                                                : "Time-range selection: not set").FontSize(11)),
-                                        ToolRow(
-                                            Button("Copy visible transitions as CSV", () => CopyVisibleTransitions(false))
-                                                .IsEnabled(indexedActive is { PageComplete: true } csvRow &&
-                                                    csvRow.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
-                                                .AutomationName("Copy current indexed signal transitions with source SHA"),
-                                            Button("Copy transition SVG markup", () => CopyVisibleTransitions(true))
-                                                .IsEnabled(indexedActive is { PageComplete: true } svgRow &&
-                                                    svgRow.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
-                                                .AutomationName("Copy static indexed transition SVG markup with source SHA"),
-                                            TextBlock("Clipboard includes the selected signal name and SHA-256. " +
-                                                "UI-derived, Unqualified.").FontSize(11)),
-                                        ToolRow(
-                                            Button("Save transitions CSV…", () => _ = SaveVisibleTransitionsAsync(false))
-                                                .IsEnabled(indexedActive is { PageComplete: true } saveCsv &&
-                                                    saveCsv.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
-                                                .AutomationName("Save current indexed signal transitions as CSV"),
-                                            Button("Save transition SVG…", () => _ = SaveVisibleTransitionsAsync(true))
-                                                .IsEnabled(indexedActive is { PageComplete: true } saveSvg &&
-                                                    saveSvg.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
-                                                .AutomationName("Save current indexed signal transitions as SVG"),
-                                            TextBlock("Includes signal name and SHA-256; new local file only. UI-derived, Unqualified.")
-                                                .FontSize(11)),
-                                            textFallback
-                                            ? TransitionTable(active, indexedActive, pageData, plots) : Empty())),
-                                    details
-                                        ? VStack(3,
-                                            TextBlock("Published observation, execution origin unproven; " +
-                                                "independent verification NotRun/Unqualified.").FontSize(11),
-                                            TextBlock("Project " + UiSafetyPolicy.Preview(session.Project.ProjectId, 64) +
-                                                " · Artifact " + UiSafetyPolicy.Preview(artifact!.Artifact.Id, 64) +
-                                                " · SHA-256 " + artifact.ActualSha256 +
-                                                " · bytes " + artifact.ActualSize).FontSize(11),
-                                            TextBlock(checkedIndex is null
-                                                ? "Timebase Unknown · preview ticks only"
-                                                : checkedIndex.Index.Timescale is null
-                                                    ? "Pinned VCD has no timescale; raw ticks only."
-                                                    : "Pinned timescale " +
-                                                        checkedIndex.Index.Timescale.Magnitude + " " +
-                                                        checkedIndex.Index.Timescale.Unit +
-                                                        "; exact integer unit conversion only.").FontSize(11),
-                                            TextBlock("Candidate retire / first mismatch: Unmapped; missing exact " +
-                                                "RTL digest, Golden oracle, clock/reset, signal map, retire IDs and timebase.")
-                                                .FontSize(11),
-                                            TextBlock("External viewer: Blocked. UIv2 has no bound approved " +
-                                                "one-use GTKWave host; navigation never launches tools.").FontSize(11),
-                                            TextBlock(diagnostic).FontSize(11),
-                                            WorkspaceChrome.Disclaimer())
-                                        : TextBlock(diagnostic).FontSize(11).Opacity(0.65)
-                                        )
+                                        ))).Grid(row: 0, column: 1)
+                                    )
                                 ).Padding(8))).Grid(row: 1, column: 0)
         ).OnSizeChanged((_, args) =>
         {
@@ -1113,7 +1228,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 ? TextBlock("Scope tree bounded; more scopes not materialized.").FontSize(10)
                 : Empty()
         );
-        Element constrainedBrowser = ScrollView(browser).Height(420);
+        Element constrainedBrowser = ScrollView(browser).Height(SignalBrowserHeight);
         return compact ? constrainedBrowser : constrainedBrowser.Width(194);
     }
 

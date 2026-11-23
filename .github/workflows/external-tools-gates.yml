@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   windows-contracts:
-    name: Windows contracts and static WinUI build
+    name: Windows contracts and UIv2 build
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
@@ -37,9 +37,13 @@ jobs:
           }
           Write-Output "SDK_PIN_MATCH: $actual"
 
-      - name: Build and inspect WinUI apphost
+      - name: Restore main UIv2 solution
         shell: pwsh
-        run: pwsh -File eng/build-winui.ps1
+        run: dotnet restore CircuitWeave.Studio.UIv2.slnx
+
+      - name: Build main UIv2 Release x64
+        shell: pwsh
+        run: dotnet build CircuitWeave.Studio.UIv2.slnx -c Release -p:Platform=x64 --no-restore
 
       - name: Run ToolProviders fake-runner and negative suite
         shell: pwsh
@@ -53,12 +57,16 @@ jobs:
         shell: pwsh
         run: dotnet run --project tests/CircuitWeave.Studio.EXT15.Release/CircuitWeave.Studio.EXT15.Release.csproj -c Release -- selftest
 
-      - name: Run UX11 semantic projection smoke without starting the UI
+      - name: Run UIv2 pure contract smoke without starting the UI
         shell: pwsh
-        run: dotnet run --project src/CircuitWeave.Studio.WinUI/CircuitWeave.Studio.WinUI.csproj -c Release -r win-x64 --no-build -- --ux11-self-test
+        run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release
+
+      - name: Run UIv2 consumer publication smoke without starting the UI
+        shell: pwsh
+        run: dotnet run --project tests/CircuitWeave.Studio.UIv2.ConsumerE2E.Smoke -c Release
 
       - name: State untested boundaries
         shell: pwsh
         run: |
           Write-Output 'No EDA tools run in this workflow; SDK setup and NuGet restore may use network access.'
-          Write-Output 'Interactive GUI, UIA/Narrator, package signing, clean-image install, and production isolation are NOT RUN.'
+          Write-Output 'Interactive GUI, UIA/Narrator, High Contrast, DPI, package signing, clean-image install, and production isolation are NOT RUN.'

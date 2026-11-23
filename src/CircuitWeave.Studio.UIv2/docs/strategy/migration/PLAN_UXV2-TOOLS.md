@@ -24,7 +24,7 @@
 - [~] **UXV2-TOOLS-T01.** UIv2 reads the existing passive profile/runtime inventory; native accessibility and missing/stale/invalid-profile matrix remain open.
 - [~] **UXV2-TOOLS-T02.** Download/report/profile/pin readiness and refusal reasons are projected; truthful native coverage and some installation states remain open.
 - [~] **UXV2-TOOLS-T03.** Bounded executable/runtime hashes and PE inspection exist; runtime closure, exact version probes, missing-DLL native cases and approval remain unqualified.
-- [ ] **UXV2-TOOLS-T04 · Blocked/security-owned.** One-use inspect/approve/fixed-argv version and GTKWave handoff require an approved host, explicit consent, bounded cancellation/output and separate security acceptance.
+- [~] **UXV2-TOOLS-T04 · Partial.** ToolProviders has the pinned, one-use `GtkWaveApprovedHandoff`; UIv2 Simulation now exposes prepare-only preview plus a separate explicit open action bound to the current session/revision, unique artifact SHA and inspected profile/runtime identity. The internal VCD path remains available. Host and pure policy smoke pass; native keyboard/UIA/DPI acceptance and installed GTKWave process cleanup remain `NotRun` in [technical debt](../../../../../docs/technical-debt/TODO.md#uiv2-td-05--gtkwave-handoff-in-uiv2-simulation).
 - [x] **UXV2-TOOLS-T05 · invariant.** UIv2 has no second ApprovedToolRegistry/ToolBridge/executor/sandbox, downloader or arbitrary shell commands; retain this boundary.
 - [ ] **UXV2-TOOLS-T06.** Provider workflows: safe Yosys JSON, Verible lint, Graphviz, GTKWave, formal reports and CSR/IP pass-through require their owners and admitted contracts.
 - [~] **UXV2-TOOLS-T07.** Pure negative checks and passive no-launch observations exist; refusal/cancel/timeout/symlink, native no-launch monitoring and release gates remain incomplete.
@@ -138,3 +138,7 @@ file was backed up at SHA-256
 closing UIv2, the exact bytes were restored and the hash matched. No producer,
 EDA tool, viewer, or compiler was launched. This is a one-host native flow, not
 runtime closure/version qualification or full no-launch monitoring.
+
+## GTKWave UIv2 wiring audit · 2026-11-23
+
+This 2026-11-23 wiring audit is superseded by the implemented Simulation preview/open action above and in [technical debt](../../../../../docs/technical-debt/TODO.md#uiv2-td-05--gtkwave-handoff-in-uiv2-simulation). Keep native interaction and installed-process acceptance `NotRun` until separately observed. Do not add a second registry/runner or launch on project open.

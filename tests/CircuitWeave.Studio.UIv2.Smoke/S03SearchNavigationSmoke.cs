@@ -1,5 +1,5 @@
 using CircuitWeave.Studio.Contracts;
-using CircuitWeave.Studio.WinUI.Components;
+using CircuitWeave.Studio.UIv2.Graph;
 
 // UIv2 S03 Stage IV: synthetic ID-only search/fan-in fixtures, NOT real HW evidence.
 internal static class S03SearchNavigationSmoke

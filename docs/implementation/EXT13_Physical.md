@@ -6,6 +6,10 @@
 
 **Status:** scoped read-only report projection, **NOT production-qualified**; native external GUI execution **BLOCKED** pending secure input broker and WinUI wiring. This document supersedes the merged PR #54 handoff description, which had incorrectly implied that a caller-provided SHA digest was sufficient to authorize a GUI launch. Parent reviewed: current Studio main `bfdee9cb56144db1c0d786f54dcd88991a8eaf49`, after merged [#54](https://github.com/yuriyyak23/CircuitWeave-Studio/pull/54). No producer-side changes and no changes outside EXT13 allowlist.
 
+## Native smoke repeat · 2026-11-23
+
+`dotnet run --project tests/CircuitWeave.Studio.EXT13.Physical/CircuitWeave.Studio.EXT13.Physical.csproj --no-restore` first stopped before compilation because this checkout had no `obj/project.assets.json` (`NETSDK1004`). After `dotnet restore tests/CircuitWeave.Studio.EXT13.Physical/CircuitWeave.Studio.EXT13.Physical.csproj --disable-parallel` exited 0, the same `--no-restore` command passed **45 assertions**. Coverage included exact target/version and digest binding, stale/malformed/oversized report refusals, consent and GUI input gates, URL/URI injection, and no approval callback or executor before a secure input broker. Native EDA invocations: `NOT RUN`. This is a local contract regression, not a physical tool qualification or signoff result.
+
 ## Post-merge audit: defects and fixes
 
 | ID | Severity | Merged #54 defect | Remediation |
@@ -146,3 +150,11 @@ null-forgiving access or behavior changes. EXT13 Release smoke passed **45
 assertions**, including new null current-target, null current-tool-version,
 and null report-target negatives; each returns the existing `Blocked` error
 before any metric is projected. Native EDA invocations were not run.
+
+## Inspector wrapping correction · 2026-11-23
+
+The Physical page's fixed-width report inspector now uses constrained label/value columns with wrapping and keeps bounded report text in its vertical scroll view. Prerequisite rows use a fixed/fixed/star grid so long recommendation text wraps in the available third column. The root launcher opened the clean-baseline MultiplyWord publication (SHA-256 `441e9fb32d358b36d353cf225b2e08c6ea82b328e9da7f7dd6443d622212581a`). At the native 1426×746 capture, the empty inspector prompts and the long Signoff evidence recommendation were fully visible after wrapping; display scale was not measured. UIv2 pure smoke passed 1048 checks; the launcher build completed with 0 errors and 83 warnings. The publication had no physical report candidates, so selected report/candidate detail wrapping, DPI, keyboard/UIA/Narrator and High Contrast remain `NotRun`. This presentation correction does not change EXT13 admission, evidence status, or the PHYS-EXT-01 execution gate.
+
+### Consumer regression recheck · 2026-11-23
+
+On Studio HEAD `6dc41b37c8da8bd64cc55be836bc911a641af86a` (dirty tree), UIv2 pure contract smoke passed **1,048 checks** and EXT10 ToolPanels passed **76 assertions** with fake native headers and a mocked runner. Both `dotnet run` commands used `--no-restore` and exited 0; UI smoke compilation reported existing nullable warnings. These checks do not exercise native UI acceptance or real EDA binaries. Core HEAD `23c01bf5baeb1377a1317e2523a25f96713a1c75` and HardwareBridge HEAD `2be1784125193911ea635cbf4ce0661b0b4a4bda` were rechecked read-only; the allowed HardwareBridge subtree remains dirty with existing changes and no physical stage export binding was found. PHYS-EXT-01 remains blocked on the owner-produced versioned bounded publication and reviewed authenticated input broker described above.

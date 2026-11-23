@@ -555,7 +555,7 @@ internal static class WaveformSmoke
             check(raw.Index.Timescale is null &&
                 WaveformIndexedViewport.FormatTick(25, raw.Index.Timescale) == "25 ticks",
                 "S06 no timescale never manufactures nanoseconds");
-            var hierarchy = CircuitWeave.Studio.WinUI.Components.WaveformSignalHierarchy.Build(
+            var hierarchy = CircuitWeave.Studio.UIv2.Graph.WaveformSignalHierarchy.Build(
                 pinned.Index.Catalog);
             check(hierarchy.Children("").Contains("top") &&
                 hierarchy.UniqueSignals.ContainsKey("top.alias") &&

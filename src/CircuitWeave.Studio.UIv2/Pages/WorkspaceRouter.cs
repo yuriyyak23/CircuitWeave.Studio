@@ -1,4 +1,6 @@
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.Export.GraphLayouts;
+using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.UIv2.Bindings;
 using CircuitWeave.Studio.UIv2.Comparison;
 using CircuitWeave.Studio.UIv2.Import;
@@ -39,7 +41,12 @@ internal static class WorkspaceRouter
         Action<StudioArtifactInspection> openArtifact, ComparisonPageProps compareProps,
         string? repositorySamplePath, Action<string> openSample,
         bool manifestWatchEnabled, string manifestWatchNotice, Action toggleManifestWatch,
-        SettingsSetupProps settings, Action openSetup, UiLanguage language = UiLanguage.English) => view switch
+        SettingsSetupProps settings, Action openSetup, UiLanguage language = UiLanguage.English,
+        bool graphvizReady = false,
+        Func<StudioGraphSnapshot, CancellationToken, Task<GraphvizLayoutResult>>? runGraphviz = null,
+        Func<string, Task<string?>>? saveGraphvizSvg = null,
+        Func<StudioWorkspaceSession, long, string, string, CancellationToken, Task<CircuitWeave.Studio.WaveformViewers.ViewerOpenResult>>? prepareGtkWave = null,
+        Func<StudioWorkspaceSession, long, CircuitWeave.Studio.WaveformViewers.ViewerLaunchPreview, CancellationToken, Task<CircuitWeave.Studio.WaveformViewers.ViewerOpenResult>>? openGtkWave = null) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision,
@@ -61,8 +68,10 @@ internal static class WorkspaceRouter
                 language))
             .WithKey("bindings:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Hwir => Microsoft.UI.Reactor.Factories.Component<
-            HwirWorkspacePage, HwirPageProps>(new(session, stale, selectedNode, selectNode, revision, language))
-            .WithKey("s03:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
+            HwirWorkspacePage, HwirPageProps>(new(session, stale, selectedNode, selectNode, revision,
+                language, graphvizReady, runGraphviz, saveGraphvizSvg))
+            .WithKey("s03:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision +
+                ":graphviz:" + (GraphvizActionPolicy.ProfileIdentity(toolProfile) ?? "unavailable")),
         WorkbenchView.Optimization => Microsoft.UI.Reactor.Factories.Component<
             OptimizationWorkspacePage, SessionPageProps>(new(session, stale, revision))
             .WithKey("s04:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
@@ -70,7 +79,8 @@ internal static class WorkspaceRouter
             RtlWorkspacePage, RtlPageProps>(new(session, stale, revision))
             .WithKey("s05:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Simulation => Microsoft.UI.Reactor.Factories.Component<
-            SimulationStagePage, SessionPageProps>(new(session, stale, revision, selectedNode))
+            SimulationStagePage, SessionPageProps>(new(session, stale, revision, selectedNode,
+                toolProfile, toolsLoading, prepareGtkWave, openGtkWave))
             .WithKey("s06:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Verification => Microsoft.UI.Reactor.Factories.Component<
             VerificationWorkspacePage, VerificationPageProps>(new(session, stale, revision,

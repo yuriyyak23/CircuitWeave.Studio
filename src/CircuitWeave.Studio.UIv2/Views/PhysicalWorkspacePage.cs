@@ -34,6 +34,13 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
     public override Element Render()
     {
         string L(string text) => PhysicalUiStrings.Translate(text, Props.Language);
+        Element InspectorLine(string key, string? value) => Grid(
+            columns: [GridSize.Px(108), GridSize.Star()], rows: [GridSize.Auto],
+            TextBlock(key).Bold().TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                .Grid(row: 0, column: 0),
+            TextBlock(UiSafetyPolicy.Preview(value, 240))
+                .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                .Grid(row: 0, column: 1));
         string[] panes = Props.Language == UiLanguage.Russian ? RussianPanes : EnglishPanes;
         (int paneIndex, Action<int>? setPane) = UseState(0);
         (string search, Action<string>? setSearch) = UseState("");
@@ -109,19 +116,24 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             Array.FindIndex(observed.Reports.ToArray(), r => r.Key == selectedRun?.Key) + 1);
 
         Element prerequisiteTable = VStack(5,
-            HStack(8,
-                TextBlock(L("REQUIRED INPUT")).Width(175).Bold(),
-                TextBlock(L("ARTIFACT STATE")).Width(115).Bold(),
-                TextBlock(L("OBSERVATION / NEXT STEP")).Bold()),
+            Grid(columns: [GridSize.Px(175), GridSize.Px(115), GridSize.Star()],
+                rows: [GridSize.Auto],
+                TextBlock(L("REQUIRED INPUT")).Bold().Grid(row: 0, column: 0),
+                TextBlock(L("ARTIFACT STATE")).Bold()
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap).Grid(row: 0, column: 1),
+                TextBlock(L("OBSERVATION / NEXT STEP")).Bold().Grid(row: 0, column: 2)),
             ForEach(data.Prerequisites, item =>
-                Border(HStack(8,
-                    TextBlock(item.Name).Width(175).Bold(),
-                    TextBlock(item.State.ToString()).Width(115),
+                Border(Grid(columns: [GridSize.Px(175), GridSize.Px(115), GridSize.Star()],
+                    rows: [GridSize.Auto],
+                    TextBlock(item.Name).Bold().Grid(row: 0, column: 0),
+                    TextBlock(item.State.ToString()).Grid(row: 0, column: 1),
                     VStack(3,
-                        TextBlock(UiSafetyPolicy.Preview(item.Detail, 260)).FontSize(12),
+                        TextBlock(UiSafetyPolicy.Preview(item.Detail, 260)).FontSize(12)
+                            .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                         TextBlock(UiSafetyPolicy.Preview(item.NextStep, 170))
-                            .FontSize(11).Opacity(0.7))
-                ).Padding(7)).Background(Theme.CardBackground).WithKey(item.Name)));
+                            .FontSize(11).Opacity(0.7)
+                            .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap))
+                        .Grid(row: 0, column: 2)).Padding(7)).Background(Theme.CardBackground).WithKey(item.Name)));
 
         Element metricRows(string title, Func<PhysicalObservedMetric, bool> predicate)
         {
@@ -302,50 +314,53 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         Element inspector = selectedRun is not null
             ? ScrollView(VStack(5,
                 TextBlock(L("Run provenance · unqualified")).Bold().FontSize(16),
-                WorkspaceChrome.Line(L("Report ID"), selectedRun.ReportArtifactId),
-                WorkspaceChrome.Line(L("Tool/version"), selectedRun.Tool + " / " + selectedRun.ToolVersion),
-                WorkspaceChrome.Line(L("Target"), selectedRun.Pins.TargetId),
-                WorkspaceChrome.Line(L("Technology"), selectedRun.Pins.Implementation.ToString()),
-                WorkspaceChrome.Line(L("Corner / mode"), selectedRun.Pins.Corner + " / " + selectedRun.Pins.Mode),
-                WorkspaceChrome.Line(L("Run"), selectedRun.Pins.RunId),
-                WorkspaceChrome.Line(L("Time unit"), selectedRun.Pins.TimeUnit),
-                WorkspaceChrome.Line(L("Unit config SHA"), selectedRun.Pins.TimeUnitConfigurationSha256),
-                WorkspaceChrome.Line(L("Report SHA"), selectedRun.ReportSha256),
-                WorkspaceChrome.Line(L("Snapshot SHA"), selectedRun.Pins.SnapshotSha256),
-                WorkspaceChrome.Line(L("Netlist SHA"), selectedRun.Pins.NetlistSha256),
-                WorkspaceChrome.Line(L("SDC SHA"), selectedRun.Pins.ConstraintsSha256),
-                WorkspaceChrome.Line(L("Liberty SHA"), selectedRun.Pins.LibertySha256),
-                WorkspaceChrome.Line(L("Technology SHA"), selectedRun.Pins.TechnologySha256),
-                WorkspaceChrome.Line(L("Device SHA"), selectedRun.Pins.DeviceSha256),
-                WorkspaceChrome.Line(L("Produced UTC"), selectedRun.ReportProducedUtc),
+                InspectorLine(L("Report ID"), selectedRun.ReportArtifactId),
+                InspectorLine(L("Tool/version"), selectedRun.Tool + " / " + selectedRun.ToolVersion),
+                InspectorLine(L("Target"), selectedRun.Pins.TargetId),
+                InspectorLine(L("Technology"), selectedRun.Pins.Implementation.ToString()),
+                InspectorLine(L("Corner / mode"), selectedRun.Pins.Corner + " / " + selectedRun.Pins.Mode),
+                InspectorLine(L("Run"), selectedRun.Pins.RunId),
+                InspectorLine(L("Time unit"), selectedRun.Pins.TimeUnit),
+                InspectorLine(L("Unit config SHA"), selectedRun.Pins.TimeUnitConfigurationSha256),
+                InspectorLine(L("Report SHA"), selectedRun.ReportSha256),
+                InspectorLine(L("Snapshot SHA"), selectedRun.Pins.SnapshotSha256),
+                InspectorLine(L("Netlist SHA"), selectedRun.Pins.NetlistSha256),
+                InspectorLine(L("SDC SHA"), selectedRun.Pins.ConstraintsSha256),
+                InspectorLine(L("Liberty SHA"), selectedRun.Pins.LibertySha256),
+                InspectorLine(L("Technology SHA"), selectedRun.Pins.TechnologySha256),
+                InspectorLine(L("Device SHA"), selectedRun.Pins.DeviceSha256),
+                InspectorLine(L("Produced UTC"), selectedRun.ReportProducedUtc),
                 Button(L("Copy unqualified summary"), () => CopyRun(PhysicalRunSelection.From(selectedRun)))
                     .AutomationName(L("Copy bounded unqualified physical report summary")),
                 copyStatus is { } feedback && feedback.Selection == runSelection
                     ? TextBlock(feedback.Message).FontSize(11) : Empty(),
                 TextBlock(L("Bounded source report text")).Bold(),
-                TextBlock(UiSafetyPolicy.Preview(selectedRun.Body, 4000)).FontSize(11),
+                TextBlock(UiSafetyPolicy.Preview(selectedRun.Body, 4000)).FontSize(11)
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                 TextBlock(L("Execution observed, evidence unqualified. No timing PASS or signoff."))
                     .FontSize(11)
             ).Padding(6))
             : selectedCandidate is not null
                 ? ScrollView(VStack(5,
                     TextBlock(L("Manifest candidate · NoAdapter")).Bold().FontSize(16),
-                    WorkspaceChrome.Line(L("Artifact ID"), selectedCandidate.ArtifactId),
-                    WorkspaceChrome.Line(L("Format"), selectedCandidate.Format),
-                    WorkspaceChrome.Line(L("Path"), selectedCandidate.RelativePath),
-                    WorkspaceChrome.Line(L("Declared SHA"), selectedCandidate.DeclaredSha256),
-                    WorkspaceChrome.Line(L("Observed SHA"), selectedCandidate.ObservedSha256),
-                    WorkspaceChrome.Line(L("Declared size"), selectedCandidate.DeclaredBytes?.ToString()),
-                    WorkspaceChrome.Line(L("Observed size"), selectedCandidate.ObservedBytes.ToString()),
-                    WorkspaceChrome.Line(L("Integrity"), selectedCandidate.Inspection),
+                    InspectorLine(L("Artifact ID"), selectedCandidate.ArtifactId),
+                    InspectorLine(L("Format"), selectedCandidate.Format),
+                    InspectorLine(L("Path"), selectedCandidate.RelativePath),
+                    InspectorLine(L("Declared SHA"), selectedCandidate.DeclaredSha256),
+                    InspectorLine(L("Observed SHA"), selectedCandidate.ObservedSha256),
+                    InspectorLine(L("Declared size"), selectedCandidate.DeclaredBytes?.ToString()),
+                    InspectorLine(L("Observed size"), selectedCandidate.ObservedBytes.ToString()),
+                    InspectorLine(L("Integrity"), selectedCandidate.Inspection),
                     TextBlock(L("No independently bound target, corner, units, SDC, library or run. Never infer numeric metrics from this row."))
                         .FontSize(12)
                 ).Padding(6))
                 : VStack(8,
                     TextBlock(L("Physical Inspector")).Bold().FontSize(16),
-                    TextBlock(L("Select a report or candidate to inspect exact digests and scope.")),
+                    TextBlock(L("Select a report or candidate to inspect exact digests and scope."))
+                        .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                     TextBlock(L("Candidate bytes establish integrity, not STA/PPA authority."))
-                        .FontSize(12).Opacity(0.75)).Padding(8);
+                        .FontSize(12).Opacity(0.75)
+                        .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)).Padding(8);
 
         return VStack(6,
             WorkspaceChrome.Header(L("Physical Design · report workbench"),

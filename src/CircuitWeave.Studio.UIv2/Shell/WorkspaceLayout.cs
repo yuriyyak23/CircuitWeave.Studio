@@ -157,7 +157,8 @@ internal sealed class WorkspaceLayout : Component<WorkspaceLayoutProps>
                             WorkspaceLayoutUiStrings.NarrowPaneName(pane, Props.Language),
                         () => setNarrowSelection(pane))
                         .AutomationName(WorkspaceLayoutUiStrings.NarrowPaneAutomationName(
-                            pane, narrowSelection == pane, Props.Language)))
+                            pane, narrowSelection == pane, Props.Language))
+                        .WithKey(pane?.ToString() ?? "Documents"))
                     .ToArray())
             ).Padding(4)
             : Empty();

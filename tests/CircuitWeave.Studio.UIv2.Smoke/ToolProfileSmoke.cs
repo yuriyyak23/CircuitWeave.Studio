@@ -3,6 +3,7 @@ using CircuitWeave.Studio.UIv2.DesignSystem;
 using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.UIv2.Tooling;
 using CircuitWeave.Studio.UIv2.Settings;
+using CircuitWeave.Studio.UIv2.Waveforms;
 
 // Pure TEST-ONLY fixtures; no EDA, process runner or host approval is constructed.
 internal static class ToolProfileSmoke
@@ -28,22 +29,68 @@ internal static class ToolProfileSmoke
             "no-profile startup is NotFound and cannot authorize a process");
 
         var pin = new ExternalToolProfileEntry("graphviz", "1.0", executable, sha);
-        var profile = new ExternalToolProfile(report, [pin]);
+        var profile = new ExternalToolProfile(report, [pin], GraphvizRuntime:
+            new GraphvizRuntimeProfile("C:\\test-only\\graphviz\\plugins",
+                new Dictionary<string, string>(), sha));
         var settings = new ExternalToolStartupSettings("C:\\test-only\\external-tools.local.json",
             report, profile, [], null, false, "", [], null);
         var configured = PassiveToolProfile.FromSettings(settings, profileFileExists: true);
+        Check(!GraphvizActionPolicy.CanRun(configured, loading: false,
+                currentWorkspace: true, running: false),
+            "Graphviz action stays disabled until the executable SHA is explicitly inspected");
         var wrongObservation = new DeclaredExecutableObservation(executable, 120, wrong, true);
         var blocked = PassiveToolProfile.RecordInspection(configured, "graphviz", wrongObservation);
         Check(blocked.Pins.Single().Readiness == ToolReadiness.Blocked &&
             blocked.Pins.Single().ReasonCode == "TOOL_SHA_OR_PE_MISMATCH" &&
-            !blocked.CanApproveOrRun, "wrong executable hash is Blocked");
+            !blocked.CanApproveOrRun && !GraphvizActionPolicy.CanRun(blocked, false, true, false),
+            "wrong executable hash is Blocked and cannot enable Graphviz");
 
         var matchingObservation = new DeclaredExecutableObservation(executable, 120, sha, true);
+        var inspected = PassiveToolProfile.RecordInspection(configured, "graphviz", matchingObservation);
+        Check(GraphvizActionPolicy.CanRun(inspected, false, true, false) &&
+            !GraphvizActionPolicy.CanRun(inspected, loading: true, currentWorkspace: true, running: false) &&
+            !GraphvizActionPolicy.CanRun(inspected, loading: false, currentWorkspace: false, running: false) &&
+            !GraphvizActionPolicy.CanRun(inspected, loading: false, currentWorkspace: true, running: true),
+            "Graphviz action requires a current workspace, inspected pin, completed profile load, and idle host");
+        string? identity = GraphvizActionPolicy.ProfileIdentity(inspected);
+        var replacedGraphvizPin = profile with { Tools = [pin with { ExecutableSha256 = wrong }] };
+        var changedIdentity = PassiveToolProfile.FromSettings(
+            settings with { Profile = replacedGraphvizPin }, profileFileExists: true);
+        Check(identity is { Length: 64 } &&
+            GraphvizActionPolicy.ProfileIdentity(changedIdentity) != identity &&
+            GraphvizActionPolicy.ProfileIdentity(PassiveToolProfile.MarkStale(inspected)) is null,
+            "Graphviz candidate identity changes with exact profile pins and clears when stale");
+
+        const string gtkExecutable = "C:\\test-only\\gtkwave\\bin\\gtkwave.exe";
+        var gtkPin = new ExternalToolProfileEntry("gtkwave", "3.3.118", gtkExecutable, sha);
+        var gtkRuntime = new GtkWaveRuntimeProfile("C:\\test-only\\gtkwave\\bin",
+            new Dictionary<string, string> { ["gtkwave.exe"] = sha }, wrong);
+        var gtkProfile = new ExternalToolProfile(report, [gtkPin], GtkWaveRuntime: gtkRuntime);
+        var gtkSettings = settings with { Profile = gtkProfile };
+        var gtkConfigured = PassiveToolProfile.FromSettings(gtkSettings, profileFileExists: true);
+        Check(!GtkWaveActionPolicy.CanPrepare(gtkConfigured, false, true, false),
+            "GTKWave preview stays disabled until its exact executable pin is inspected");
+        var gtkWrong = PassiveToolProfile.RecordInspection(gtkConfigured, "gtkwave",
+            new DeclaredExecutableObservation(gtkExecutable, 120, wrong, true));
+        Check(gtkWrong.Pins.Single().Readiness == ToolReadiness.Blocked &&
+            !GtkWaveActionPolicy.CanPrepare(gtkWrong, false, true, false),
+            "GTKWave wrong SHA remains blocked from preview and launch");
+        var gtkInspected = PassiveToolProfile.RecordInspection(gtkConfigured, "gtkwave",
+            new DeclaredExecutableObservation(gtkExecutable, 120, sha, true));
+        string? gtkIdentity = GtkWaveActionPolicy.ProfileIdentity(gtkInspected);
+        Check(GtkWaveActionPolicy.CanPrepare(gtkInspected, false, true, false) &&
+            !GtkWaveActionPolicy.CanPrepare(gtkInspected, true, true, false) &&
+            !GtkWaveActionPolicy.CanPrepare(gtkInspected, false, false, false) &&
+            !GtkWaveActionPolicy.CanPrepare(gtkInspected, false, true, true) &&
+            gtkIdentity is { Length: 64 } &&
+            GtkWaveActionPolicy.ProfileIdentity(PassiveToolProfile.MarkStale(gtkInspected)) is null,
+            "GTKWave preparation requires current inspected pin, loaded profile and idle current publication");
         var stale = PassiveToolProfile.MarkStale(configured);
         var ignored = PassiveToolProfile.RecordInspection(stale, "graphviz", matchingObservation);
         Check(ignored.Readiness == ToolReadiness.Stale &&
             ignored.Pins.Single().Readiness == ToolReadiness.Stale &&
-            ignored.Approval == "NotRun" && !ignored.CanApproveOrRun,
+            ignored.Approval == "NotRun" && !ignored.CanApproveOrRun &&
+            !GraphvizActionPolicy.CanRun(ignored, false, true, false),
             "cancelled/superseded inspection never grants approval");
         var selection = new ToolProfileDetailsSelection(settings, "graphviz");
         var manyPins = configured.Pins.Single() with

@@ -1,9 +1,9 @@
 [
   {
-    "Name": "CircuitWeave Studio — WinUI 3 (Unpackaged)",
+    "Name": "CircuitWeave Studio UIv2 — WinUI 3 (Unpackaged)",
     "Projects": [
       {
-        "Path": "src\\CircuitWeave.Studio.WinUI\\CircuitWeave.Studio.WinUI.csproj",
+        "Path": "src\\CircuitWeave.Studio.UIv2\\CircuitWeave.Studio.UIv2.csproj",
         "Action": "Start"
       }
     ]

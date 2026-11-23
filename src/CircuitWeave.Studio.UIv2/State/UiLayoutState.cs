@@ -23,6 +23,7 @@ internal static class WorkspaceViewportProjection
             _ => false
         };
     }
+
 }
 
 /// <summary>Local presentation preferences only; never part of compiler evidence.</summary>

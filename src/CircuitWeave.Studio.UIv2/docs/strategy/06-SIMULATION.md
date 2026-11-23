@@ -98,7 +98,7 @@ references; complex FST/GHW delegated to external tools.
 | S06-B · indexed waveform | SHA-bound PinnedVcdIndex, carry-in, 100 событий/страница, до 64 pinned, multirow renderer, cursor/A-B/seek/zoom; worker search 100k и явный Probe exact tick | Реализовано в исходниках; полный 100k-events benchmark и Windows GUI-QA **NotRun** |
 | S06-B · previous/next beyond page | Stage IV добавляет SHA-checked per-code sparse-index поиск ближайшего строгого соседнего tick вне viewport-page; отсутствие перехода отличается от неполного bounded scan | **Draft source implementation**, не квалифицирован как сборка или native UX |
 | S06-C · retire / first mismatch | Только текстовый Blocked/Unmapped; нет exact digest-bound RTL/VCD/Golden/retire/cycle mapping | **Blocked** на producer contract и независимую evidence authority |
-| S06-D · external GTKWave/Surfer | Безусловного автозапуска нет; однократный pinned-host approval из UIv2 отсутствует | **Blocked** до отдельной security/host-интеграции и тестов |
+| S06-D · external GTKWave / Surfer | GTKWave имеет отдельные prepare-only preview и explicit one-use open action через pinned host; Surfer/FST handoff отсутствует | GTKWave wiring implemented; native action/UIA/keyboard/DPI/process acceptance `NotRun` (см. [technical debt](../../../../docs/technical-debt/TODO.md#uiv2-td-05--gtkwave-handoff-in-uiv2-simulation)); Surfer/FST остаются gated |
 | S06-E · scale/accessibility | Cancellable worker/UIA labels/native Canvas/статусы, точный поиск сигналов; Stage IV добавляет bounded edge navigation | **Partial**. Windows DPI 100–200%, 1366×768/1440×900, Narrator/UIA, p95/RSS, zero-EDA-process instrumentation **NotRun** |
 
 **Семантика:** `Observed` — только событие из фактически принятого VCD;

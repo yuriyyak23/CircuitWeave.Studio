@@ -8,6 +8,10 @@
 
 **Непреодолимая граница:** Roslyn ownership и per-member admission остаются у producer; локальные исходники не подменяют publication.
 
+## Current Core intake gate · 2026-11-23
+
+Studio ConsumerE2E accepts the latest available clean-baseline MultiplyWord manifest (SHA-256 `441e9fb32d358b36d353cf225b2e08c6ea82b328e9da7f7dd6443d622212581a`) with 17 checks; this is not a publication from current dirty Core. The current Core root/source join receipt (`processor-root-source-capture-join-20261124/receipt.json`, SHA-256 `04bc1b1e9c8dbb2c4da07058de94035c319c55a3812b1c286c8d405fab819ab0`) is `MismatchRequiresReview` / `NotAdmitted`: claimed `ScalarAluOps.cs` SHA differs from the raw captured source SHA. Studio's non-publication ConsumerE2E rejects it with 3 checks and creates no session. Keep Source↔HWIR↔RTL `Unmapped`; do not add a receipt parser or infer provenance from the staged Csc closure. Unlock this stage with a corrected Core-owned root/source binding to pinned PE/PDB and raw capture, followed by a bounded admitted Studio publication. Stage evidence and commands: [External Tools queue](../../../../../docs/roadmap/External_Tools_Integration_Queue.md).
+
 ## 2. Точки интеграции в UIv2
 
 | Файл или каталог UIv2 (`master`) | Что расширять |
@@ -155,3 +159,7 @@ remain NotRun.
 ## SOURCES-05 · Повторные project declarations
 
 `SolutionOutline` previously removed repeated solution project paths with `Distinct`, hiding an ambiguous declaration as if the inventory were clean. Repeated declarations are now kept as explicit `duplicate reference` rows and their project trees are not read. The focused UIv2 contract smoke verifies that both declarations remain visible and neither is expanded as a project preview. `dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke/CircuitWeave.Studio.UIv2.Smoke.csproj -c Debug` passed 857 checks on 2026-11-23; it emitted existing nullable warnings in unrelated traceability, optimization, waveform, and smoke code. This closes only duplicate-reference handling in the local Solution Explorer. Native UI, filesystem race/ACL behavior, and the rest of the S01 backlog remain NotRun/open.
+
+## Native Sources UIA spot-check (23.11.2026)
+
+On the open stage-aware accepted snapshot, UIA exposed the Sources view summary `Records: 25000 · Tree rows: 25157 · first 25000 shown`, a read-only accepted C# editor, and lines 82–201 of 399. This confirms bounded UI projection presence for one runtime state; it does not establish capture identity correctness beyond the displayed read-only status, latency, memory, keyboard traversal, or Narrator speech. Keep GUI performance and complete native acceptance **NotRun** pending separate measurements. Navigation appeared after the computer-use bridge reported user input, so no test action is claimed as the cause.

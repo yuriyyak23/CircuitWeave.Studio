@@ -1,6 +1,5 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.UIv2.Graph;
-using CircuitWeave.Studio.WinUI.Components;
 
 // Synthetic UI-only fixtures. No compiled hardware, timing, or verification claims.
 internal static class S03DirectedLayoutSmoke

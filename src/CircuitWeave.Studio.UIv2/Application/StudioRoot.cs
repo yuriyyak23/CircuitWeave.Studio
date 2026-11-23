@@ -24,6 +24,9 @@ using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
 using static Microsoft.UI.Reactor.Factories;
 using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Export.GraphLayouts;
+using CircuitWeave.Studio.WaveformViewers;
+using CircuitWeave.Studio.UIv2.Waveforms;
 
 namespace CircuitWeave.Studio.UIv2.Application;
 
@@ -43,6 +46,8 @@ internal sealed class StudioRoot : Component
     private readonly ProjectLoadGate _templateGate = new();
     private readonly ProjectLoadGate _toolSettingsGate = new();
     private readonly ProjectLoadGate _toolInspectionGate = new();
+    private readonly ProjectLoadGate _graphvizGate = new();
+    private readonly ProjectLoadGate _gtkWaveGate = new();
     private readonly ProjectLoadGate _setupInspectionGate = new();
     private readonly ProjectLoadGate _setupPathGate = new();
     private StudioProjectWatcher? _manifestWatcher;
@@ -142,7 +147,12 @@ internal sealed class StudioRoot : Component
             {
                 if (outcome.StopMonitoring) DisposeManifestWatcher();
                 if (outcome.StopMonitoring) setManifestWatchEnabled(false);
-                if (outcome.MarkStale) setStale(true);
+                if (outcome.MarkStale)
+                {
+                    _graphvizGate.Cancel();
+                    _gtkWaveGate.Cancel();
+                    setStale(true);
+                }
                 string notice = isFault
                     ? "Manifest monitoring failed; the accepted capture is retained as stale. Re-open it explicitly to revalidate."
                     : "The publication manifest changed; the accepted capture is retained as stale. Re-open it explicitly to revalidate.";
@@ -867,6 +877,8 @@ internal sealed class StudioRoot : Component
         async Task OpenAsync(string candidate, bool solutionFile = false, bool reloadCurrent = false,
             string? expectedProjectId = null)
         {
+            _graphvizGate.Cancel();
+            _gtkWaveGate.Cancel();
             DisposeManifestWatcher();
             setManifestWatchEnabled(false);
             setManifestWatchNotice("Monitoring is off until you enable it for an accepted publication.");
@@ -963,6 +975,8 @@ internal sealed class StudioRoot : Component
         // Reads are cancellable and cannot publish a superseded profile or inspected pin.
         async Task LoadToolsAsync(string? selectedProfile)
         {
+            _graphvizGate.Cancel();
+            _gtkWaveGate.Cancel();
             _selectedToolProfile = selectedProfile;
             _toolInspectionGate.Cancel();
             setToolInspecting(false);
@@ -1038,6 +1052,153 @@ internal sealed class StudioRoot : Component
             finally
             {
                 if (_toolInspectionGate.IsCurrent(ticket.Epoch, ticket.Token)) setToolInspecting(false);
+            }
+        }
+
+        async Task<GraphvizLayoutResult> RunGraphvizAsync(
+            StudioGraphSnapshot graph, CancellationToken userActionToken)
+        {
+            static GraphvizLayoutResult Blocked(string reason) => new(
+                GraphvizLayoutOutcome.Blocked, null, null, null, null, reason);
+
+            StudioWorkspaceSession? expectedWorkspace = workspace;
+            ToolProfileSnapshot expectedTools = tools;
+            long expectedRevision = docs.Revision;
+            if (expectedWorkspace is null || stale || busy ||
+                !ReferenceEquals(graph, expectedWorkspace.Graph) ||
+                !GraphvizActionPolicy.CanRun(expectedTools, toolsLoading,
+                    currentWorkspace: true, running: false) ||
+                expectedTools.CurrentSettings?.Profile is not { } profile)
+                return Blocked("Blocked: open a current publication and inspect the pinned Graphviz profile first.");
+
+            ExternalToolProfileEntry? graphviz = profile.Tools.SingleOrDefault(tool =>
+                string.Equals(tool.Id, "graphviz", StringComparison.OrdinalIgnoreCase));
+            if (graphviz is null)
+                return Blocked("Blocked: the trusted local profile has no unique Graphviz pin.");
+
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _graphvizGate.Begin(); }
+            catch (ObjectDisposedException) { return Blocked("Blocked: the Graphviz host is shutting down."); }
+            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
+                ticket.Token, userActionToken);
+            try
+            {
+                // This path is reachable only from the explicit “Run Graphviz once” button.
+                ExternalToolHostSession host = ExternalToolHostSession.Create(
+                    profile, Path.GetFullPath(AppContext.BaseDirectory));
+                GraphvizLayoutResult result = await new GraphvizApprovedHost(host).RenderAsync(
+                    graph, "dot - graphviz version " + graphviz.Version,
+                    userApproved: true, linked.Token);
+                bool current = _graphvizGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                    ReferenceEquals(workspace, expectedWorkspace) && !stale &&
+                    docs.Revision == expectedRevision && ReferenceEquals(tools, expectedTools);
+                return current ? result : Blocked(
+                    "Blocked: publication or tool profile changed while Graphviz was running.");
+            }
+            catch (OperationCanceledException) when (linked.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                System.Security.SecurityException or InvalidDataException or ArgumentException or
+                InvalidOperationException or System.Text.Json.JsonException)
+            {
+                return Blocked("Blocked: Graphviz host setup failed (" + ex.GetType().Name + ").");
+            }
+        }
+
+        async Task<ViewerOpenResult> PrepareGtkWaveAsync(StudioWorkspaceSession expectedWorkspace,
+            long expectedRevision, string waveformPath, string expectedSha, CancellationToken userToken)
+        {
+            static ViewerOpenResult Blocked(string reason) => new(ViewerStatus.Blocked, reason);
+            ToolProfileSnapshot expectedTools = tools;
+            if (stale || busy || !ReferenceEquals(workspace, expectedWorkspace) ||
+                docs.Revision != expectedRevision ||
+                !GtkWaveActionPolicy.CanPrepare(expectedTools, toolsLoading, true, false) ||
+                expectedTools.CurrentSettings?.Profile is not { } profile)
+                return Blocked("Blocked: current publication and inspected GTKWave pin are required.");
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _gtkWaveGate.Begin(); }
+            catch (ObjectDisposedException) { return Blocked("Blocked: GTKWave host is shutting down."); }
+            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, userToken);
+            try
+            {
+                ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
+                    Path.GetFullPath(AppContext.BaseDirectory));
+                ViewerOpenResult result = await new GtkWaveApprovedHandoff().PreviewAsync(
+                    host, waveformPath, expectedSha, linked.Token);
+                bool current = _gtkWaveGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                    ReferenceEquals(workspace, expectedWorkspace) && !stale &&
+                    docs.Revision == expectedRevision && ReferenceEquals(tools, expectedTools);
+                return current ? result : Blocked("Blocked: publication or tool profile changed during preview.");
+            }
+            catch (OperationCanceledException) when (linked.IsCancellationRequested)
+            { return new(ViewerStatus.Cancelled, "Cancelled."); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                System.Security.SecurityException or InvalidDataException or ArgumentException or InvalidOperationException)
+            { return Blocked("Blocked: GTKWave host setup failed (" + ex.GetType().Name + ")."); }
+        }
+
+        async Task<ViewerOpenResult> OpenGtkWaveAsync(StudioWorkspaceSession expectedWorkspace,
+            long expectedRevision, ViewerLaunchPreview preview, CancellationToken userToken)
+        {
+            static ViewerOpenResult Blocked(string reason) => new(ViewerStatus.Blocked, reason);
+            ToolProfileSnapshot expectedTools = tools;
+            StudioArtifactInspection? artifact = WaveformArtifactAssociation.FindUnique(
+                expectedWorkspace.Artifacts, expectedWorkspace.Signals, expectedWorkspace.Timeline);
+            string? identity = GtkWaveActionPolicy.ProfileIdentity(expectedTools);
+            ExternalToolProfile? profile = expectedTools.CurrentSettings?.Profile;
+            if (stale || busy || !ReferenceEquals(workspace, expectedWorkspace) ||
+                docs.Revision != expectedRevision || identity is null || profile is null ||
+                artifact is null || !string.Equals(preview.WaveformPath, artifact.AbsolutePath,
+                    StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(preview.WaveformSha256, artifact.ActualSha256, StringComparison.OrdinalIgnoreCase) ||
+                !GtkWaveActionPolicy.CanPrepare(expectedTools, toolsLoading, true, false))
+                return Blocked("Blocked: the preview no longer matches the current publication and inspected GTKWave pin.");
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _gtkWaveGate.Begin(); }
+            catch (ObjectDisposedException) { return Blocked("Blocked: GTKWave host is shutting down."); }
+            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, userToken);
+            try
+            {
+                ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
+                    Path.GetFullPath(AppContext.BaseDirectory));
+                // This callback is reachable only from the separate explicit “Open in GTKWave” action.
+                ViewerOpenResult result = await new GtkWaveApprovedHandoff().OpenAsync(
+                    host, preview, userApproved: true, linked.Token);
+                bool current = _gtkWaveGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                    ReferenceEquals(workspace, expectedWorkspace) && !stale &&
+                    docs.Revision == expectedRevision && ReferenceEquals(tools, expectedTools);
+                return current ? result : Blocked("Blocked: publication or tool profile changed during launch.");
+            }
+            catch (OperationCanceledException) when (linked.IsCancellationRequested)
+            { return new(ViewerStatus.Cancelled, "Cancelled."); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                System.Security.SecurityException or InvalidDataException or ArgumentException or InvalidOperationException)
+            { return Blocked("Blocked: GTKWave host setup failed (" + ex.GetType().Name + ")."); }
+        }
+
+        async Task<string?> SaveGraphvizSvgAsync(string svgMarkup,
+            StudioWorkspaceSession expectedWorkspace, long expectedRevision)
+        {
+            if (stale || !ReferenceEquals(workspace, expectedWorkspace) ||
+                docs.Revision != expectedRevision)
+                return "Save refused: the accepted publication changed.";
+            if (!SvgDisplaySanitizer.TryCreate(svgMarkup, out SafeSvgDocument? safe,
+                    out string diagnostic) || safe is null)
+                return diagnostic;
+            try
+            {
+                string? path = await ProjectPicker.PickGraphvizSvgOutputAsync();
+                if (path is null) return null;
+                if (stale || !ReferenceEquals(workspace, expectedWorkspace) ||
+                    docs.Revision != expectedRevision)
+                    return "Save refused: the accepted publication changed.";
+                await File.WriteAllTextAsync(path, safe.Markup, new System.Text.UTF8Encoding(false));
+                setMessage("Sanitized Graphviz SVG saved · visualization candidate only; no hardware evidence.");
+                return "Saved sanitized SVG candidate · no hardware evidence.";
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                System.Security.SecurityException or ArgumentException or InvalidOperationException)
+            {
+                return "SVG save refused (" + ex.GetType().Name + ").";
             }
         }
 
@@ -1199,6 +1360,8 @@ internal sealed class StudioRoot : Component
                 _bindingChoiceGate.Dispose();
                 _comparisonGate.Dispose();
                 _templateGate.Dispose();
+                _graphvizGate.Dispose();
+                _gtkWaveGate.Dispose();
                 _toolInspectionGate.Dispose();
                 _toolSettingsGate.Dispose();
                 _setupInspectionGate.Dispose();
@@ -1244,7 +1407,16 @@ internal sealed class StudioRoot : Component
                 kind => _ = PickSetupPathAsync(kind), () => _ = InspectSetupAsync(),
                 CopyPinCommand, () => _ = OpenSetupInstructionsAsync(),
                 () => ExitSettings(true), () => ExitSettings(false)),
-            BeginSettings, wizardDraft?.Language ?? preferences.Language);
+            BeginSettings, wizardDraft?.Language ?? preferences.Language,
+            graphvizReady: GraphvizActionPolicy.CanRun(tools, toolsLoading,
+                currentWorkspace: workspace is not null && !stale && !busy && DocumentsCurrent(),
+                running: false),
+            runGraphviz: RunGraphvizAsync,
+            saveGraphvizSvg: markup => workspace is null
+                ? Task.FromResult<string?>("Save refused: no current publication.")
+                : SaveGraphvizSvgAsync(markup, workspace, docs.Revision),
+            prepareGtkWave: PrepareGtkWaveAsync,
+            openGtkWave: OpenGtkWaveAsync);
         Element stage = RenderStage(docs.Active, isSelected: true);
         Element active = docs.ActiveArtifact is { } activeKey
             ? WorkspaceRouter.RenderArtifact(activeKey, workspace, stale, docs.Revision,

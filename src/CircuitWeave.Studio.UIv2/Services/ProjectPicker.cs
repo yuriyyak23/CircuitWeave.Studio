@@ -82,6 +82,24 @@ internal static class ProjectPicker
         return Path.GetFullPath(path);
     }
 
+    public static async Task<string?> PickGraphvizSvgOutputAsync()
+    {
+        Window window = ReactorApp.PrimaryWindow?.NativeWindow ??
+            throw new InvalidOperationException("UIv2 main window is not ready.");
+        FileSavePicker picker = new FileSavePicker(window.AppWindow.Id)
+        {
+            SuggestedFileName = "hwir-graph-candidate.svg",
+            DefaultFileExtension = ".svg"
+        };
+        picker.FileTypeChoices.Add("Sanitized Graphviz SVG", new List<string> { ".svg" });
+        string? path = (await picker.PickSaveFileAsync())?.Path;
+        if (path is null) return null;
+        if (!Path.IsPathFullyQualified(path) ||
+            !Path.GetExtension(path).Equals(".svg", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Graphviz output must be saved as an SVG file.");
+        return Path.GetFullPath(path);
+    }
+
     public static async Task<string?> PickAsync()
     {
         Window window = ReactorApp.PrimaryWindow?.NativeWindow ??

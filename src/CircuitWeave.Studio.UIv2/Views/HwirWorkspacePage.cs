@@ -1,10 +1,10 @@
 using System.Numerics;
+using CircuitWeave.Studio.Export.GraphLayouts;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.UIv2.Graph;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.UIv2.Safety;
-using CircuitWeave.Studio.WinUI.Components;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
@@ -46,6 +46,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
 {
     private const double InitialViewportWidth = 930;
     private const double InitialViewportHeight = 510;
+    private CancellationTokenSource? _graphvizStop;
 
     public override Element Render()
     {
@@ -83,6 +84,9 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             UseState<(HwirGraphProjection.Slice?, string)>((null, ""));
         ElementRef<TextBox> windowJumpRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         (string? notice, Action<string>? setNotice) = UseState("");
+        (GraphvizLayoutResult? graphvizResult, Action<GraphvizLayoutResult?>? setGraphvizResult) =
+            UseState<GraphvizLayoutResult?>(null);
+        (bool graphvizRunning, Action<bool>? setGraphvizRunning) = UseState(false);
         (S03IndexResult? indexed, Action<S03IndexResult?>? setIndexed) = UseState<S03IndexResult?>(null);
         (S03ProjectionResult? projected, Action<S03ProjectionResult?>? setProjected) = UseState<S03ProjectionResult?>(null);
         (S03FindRequest? findRequest, Action<S03FindRequest?>? setFindRequest) =
@@ -188,6 +192,95 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
 
         // Reset per-graph navigation state; the document key includes project,
         // revision, inspected artifact and SHA. No stale query may cross to B.
+        UseEffect(() =>
+        {
+            return () =>
+            {
+                try { _graphvizStop?.Cancel(); } catch (ObjectDisposedException) { }
+                _graphvizStop?.Dispose();
+                _graphvizStop = null;
+            };
+        }, new object[] { capture!, Props.GraphvizReady });
+
+        void RunGraphviz()
+        {
+            if (!Props.GraphvizReady || Props.Stale || capture is null ||
+                Props.RunGraphviz is null || graphvizRunning ||
+                !capture.IsCurrent(Props.Session, Props.Revision)) return;
+            CancellationTokenSource stop = new();
+            _graphvizStop = stop;
+            setGraphvizRunning(true);
+            setGraphvizResult(null);
+            _ = Task.Run(async () =>
+            {
+                GraphvizLayoutResult result;
+                try { result = await Props.RunGraphviz(capture.Graph, stop.Token); }
+                catch (OperationCanceledException)
+                {
+                    result = new(GraphvizLayoutOutcome.Blocked, null, null, null, null,
+                        "Graphviz action cancelled.");
+                }
+                catch (Exception ex)
+                {
+                    result = new(GraphvizLayoutOutcome.Blocked, null, null, null, null,
+                        "Graphviz action failed: " + ex.GetType().Name);
+                }
+                if (stop.IsCancellationRequested) return;
+                ReactorApp.UIDispatcher?.TryEnqueue(() =>
+                {
+                    if (stop.IsCancellationRequested || Props.Stale ||
+                        !capture.IsCurrent(Props.Session, Props.Revision)) return;
+                    setGraphvizResult(result);
+                    setGraphvizRunning(false);
+                    _graphvizStop = null;
+                    stop.Dispose();
+                    setNotice(result.Outcome == GraphvizLayoutOutcome.CandidateReady
+                        ? "Sanitized Graphviz layout ready · visualization only · not evidence."
+                        : "Graphviz blocked: " + result.Diagnostic);
+                });
+            }, stop.Token);
+        }
+
+        void CancelGraphviz()
+        {
+            try { _graphvizStop?.Cancel(); } catch (ObjectDisposedException) { }
+            try { _graphvizStop?.Dispose(); } catch (ObjectDisposedException) { }
+            setGraphvizRunning(false);
+            _graphvizStop = null;
+            setNotice("Graphviz action cancelled.");
+        }
+
+        async Task SaveGraphvizSvgAsync()
+        {
+            if (graphvizResult is not { Outcome: GraphvizLayoutOutcome.CandidateReady,
+                    DisplaySvg: { } svg } || Props.SaveGraphvizSvg is null || capture is null ||
+                Props.Stale || !capture.IsCurrent(Props.Session, Props.Revision)) return;
+            try
+            {
+                string expectedSha = graphvizResult.DisplaySvgSha256 ?? "";
+                if (!SvgDisplaySanitizer.TryCreate(svg.Markup, out SafeSvgDocument? verified,
+                        out _) || verified is null ||
+                    !string.Equals(expectedSha, Convert.ToHexString(
+                        System.Security.Cryptography.SHA256.HashData(
+                            System.Text.Encoding.UTF8.GetBytes(verified.Markup))),
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    setNotice("SVG candidate changed or failed sanitization; it was not saved.");
+                    return;
+                }
+                string? outcome = await Props.SaveGraphvizSvg(verified.Markup);
+                setNotice(outcome is null
+                    ? "SVG save cancelled."
+                    : outcome.StartsWith("Saved", StringComparison.Ordinal)
+                        ? "Sanitized SVG saved for visualization only · not evidence."
+                        : outcome);
+            }
+            catch (Exception ex)
+            {
+                setNotice("SVG save failed: " + ex.GetType().Name);
+            }
+        }
+
         UseEffect(() =>
         {
             setFindRequest(null);
@@ -771,6 +864,23 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 .AutomationName(T("HWIR hierarchy view")),
             Button(T("Table"), () => { setMode(2); setTablePage(0); })
                 .AutomationName(T("HWIR table view")),
+            Props.GraphvizReady && !Props.Stale
+                ? Button(graphvizRunning ? "Graphviz running…" : "Run pinned Graphviz once",
+                    RunGraphviz).IsEnabled(!graphvizRunning)
+                    .AutomationName("Run explicitly approved pinned Graphviz once")
+                : Button("Graphviz unavailable", () => { }).IsEnabled(false)
+                    .AutomationName("Graphviz unavailable; inspect the pinned profile in Tool Center"),
+            graphvizRunning ? Button("Cancel Graphviz", CancelGraphviz)
+                .AutomationName("Cancel Graphviz process") : Empty(),
+            graphvizResult is { Outcome: GraphvizLayoutOutcome.CandidateReady,
+                    DisplaySvg: not null }
+                ? HStack(4,
+                    TextBlock("Visualization candidate · " +
+                        (graphvizResult.CandidateSvgSha256 ?? "SHA unavailable") + " · not evidence"),
+                    Button("Save sanitized SVG", () => _ = SaveGraphvizSvgAsync())
+                        .IsEnabled(Props.SaveGraphvizSvg is not null && !Props.Stale)
+                        .AutomationName("Save sanitized Graphviz SVG for visualization only"))
+                : Empty(),
             TextBox(search, value =>
                 {
                     setSearch(value.Length > 128 ? value[..128] : value);

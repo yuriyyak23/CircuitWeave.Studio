@@ -260,7 +260,12 @@ var approval = new GraphvizToolApproval(Path.GetFullPath(ownExe), actualSha, Fix
 var good = await provider.RenderAsync(Graph(1), approval);
 Check(good.Outcome == GraphvizLayoutOutcome.CandidateReady &&
       good.DisplaySvg?.Markup.Contains("<svg", StringComparison.Ordinal) == true &&
-      good.CandidateSvgSha256?.Length == 64 && !good.SourceIsVerified,
+      good.CandidateSvgSha256?.Length == 64 &&
+      good.DisplaySvgSha256 == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+          System.Text.Encoding.UTF8.GetBytes(good.DisplaySvg.Markup))).ToLowerInvariant() &&
+      !string.Equals(good.CandidateSvgSha256, good.DisplaySvgSha256,
+          StringComparison.OrdinalIgnoreCase) &&
+      !good.SourceIsVerified,
     "approved fixture returns sanitized candidate SVG, never verified");
 var canonical = layout.Create(Graph(1));
 Check(good.CacheIdentity ==

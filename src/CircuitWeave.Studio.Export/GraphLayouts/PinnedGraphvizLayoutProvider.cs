@@ -26,6 +26,11 @@ public sealed record GraphvizLayoutResult(
     string Diagnostic)
 {
     public bool SourceIsVerified => false;
+
+    /// <summary>Digest of the exact sanitized markup returned for display/save.</summary>
+    public string? DisplaySvgSha256 => DisplaySvg is null ? null :
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(DisplaySvg.Markup)))
+            .ToLowerInvariant();
 }
 
 /// <summary>

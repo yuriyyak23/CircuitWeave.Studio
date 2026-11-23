@@ -1,10 +1,10 @@
 # Реестр открытых задач UIv2
 
-[Единая очередь Studio, producer и External Tools](OPEN_STUDIO_QUEUE_2026-11-18.md). Срез объединённого кода приведён в [сводке](../PHASE_PROGRESS.md). Сверяйте задачи с текущим master и открытыми PR. Native Windows QA остаётся `NotRun`.
+[Единая очередь Studio, producer и External Tools](OPEN_STUDIO_QUEUE_2026-11-18.md). Срез объединённого кода приведён в [сводке](../PHASE_PROGRESS.md). Сверяйте задачи с текущим master и открытыми PR. Native Windows QA выполнена частично. Стартовый фокус кнопки открытия публикации подтверждён Windows UIA. Полная приёмка остаётся открытой.
 
 | Приоритет | Направление | Следующая работа |
 |---|---|---|
-| P0 | [QA](PLAN_UXV2-QA.md) | Получить выполненные Windows restore/build/smoke и доступные логи. Проверить focus, UIA/Narrator, High Contrast, DPI и отсутствие неявных child processes. |
+| P0 | [QA](PLAN_UXV2-QA.md) | Получить hosted CI с логами для проверяемого SHA и продолжить native acceptance. Проверить focus, UIA/Narrator, High Contrast, DPI и отсутствие неявных child processes. |
 | P0 | [Воспроизводимость UI по скриншотам](#приёмка-дефектов-ui) | HWIR viewport, переключение вкладок, Light, компоновка Sources, подсветка SystemVerilog и MLIR. |
 | P0 | [Shell](PLAN_UXV2-BASE.md) / [Docs](PLAN_UXV2-DOCS.md) | Нативная приёмка разделителей, малых окон, TabView, split focus и точного восстановления. |
 | P0 | [Compare](PLAN_UXV2-COMPARE.md) / [Trace](PLAN_UXV2-TRACE.md) | Проверить устаревание и фокус. Added/Removed/Changed, парная навигация и source→RTL ждут точного producer-контракта. |

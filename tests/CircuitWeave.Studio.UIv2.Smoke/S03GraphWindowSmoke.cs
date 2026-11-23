@@ -1,6 +1,5 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.UIv2.Graph;
-using CircuitWeave.Studio.WinUI.Components;
 
 // S03 UI-only regression fixtures: never real compiled hardware or proof.
 internal static class S03GraphWindowSmoke

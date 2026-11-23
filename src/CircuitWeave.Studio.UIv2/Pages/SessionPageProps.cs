@@ -4,14 +4,22 @@ using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.UIv2.Tooling;
 using CircuitWeave.Studio.UIv2.Localization;
+using CircuitWeave.Studio.Export.GraphLayouts;
+using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.WaveformViewers;
 
 namespace CircuitWeave.Studio.UIv2.Pages;
 
 internal sealed record SessionPageProps(StudioWorkspaceSession? Session, bool Stale,
-    long Revision = 0, string? SelectedHwirNode = null);
+    long Revision = 0, string? SelectedHwirNode = null,
+    ToolProfileSnapshot? ToolProfile = null, bool ToolsLoading = false,
+    Func<StudioWorkspaceSession, long, string, string, CancellationToken, Task<ViewerOpenResult>>? PrepareGtkWave = null,
+    Func<StudioWorkspaceSession, long, ViewerLaunchPreview, CancellationToken, Task<ViewerOpenResult>>? OpenGtkWave = null);
 internal sealed record HwirPageProps(StudioWorkspaceSession? Session, bool Stale,
     string? SelectedId, Action<string> SelectNode, long Revision,
-    UiLanguage Language = UiLanguage.English);
+    UiLanguage Language = UiLanguage.English, bool GraphvizReady = false,
+    Func<StudioGraphSnapshot, CancellationToken, Task<GraphvizLayoutResult>>? RunGraphviz = null,
+    Func<string, Task<string?>>? SaveGraphvizSvg = null);
 internal sealed record SourcePageProps(StudioWorkspaceSession? Session, bool Stale,
     long Revision, Action OpenPublication, Action<SourceWorkspaceSelection?> ShowSourceDetails,
     SourceComparisonPin? Pinned, Action<SourceComparisonPin?> Pin,

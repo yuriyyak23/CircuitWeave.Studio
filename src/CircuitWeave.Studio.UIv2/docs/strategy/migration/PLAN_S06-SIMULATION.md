@@ -24,7 +24,7 @@
 - [ ] **S06-SIMULATION-T02.** Перенести старую иерархию сигналов, группировки, pin/unpin, ruler/unknown-state, быстрые переходы к переходам и fallback таблицы.
 - [ ] **S06-SIMULATION-T03.** Показать различие manifest SHA-bound VCD, operator-selected local file и DEMO, не выдавая выбранный файл за producer capture.
 - [ ] **S06-SIMULATION-T04.** Добавить bounded visible-range CSV/SVG export как UI-derived visualization после явного согласия, с source SHA и предупреждением.
-- [ ] **S06-SIMULATION-T05.** Вернуть безопасный GTKWave one-use viewer handoff через готовый профиль/runtime и cancellation; Surfer/FST оставить gated до проверки профиля и reader.
+- [x] **S06-SIMULATION-T05 · implemented, acceptance partial.** UIv2 provides a prepare-only GTKWave preview and a separate explicit open action bound to accepted session/revision, unique admitted VCD ID/SHA and inspected executable/runtime identity; cancellation and stale/profile/revision invalidation are wired. Surfer/FST remain gated. Native keyboard/focus/UIA/Narrator/High Contrast/DPI, installed-process cleanup and explicit action acceptance remain deferred in [technical debt](../../../../../docs/technical-debt/TODO.md#uiv2-td-05--gtkwave-handoff-in-uiv2-simulation).
 - [ ] **S06-SIMULATION-T06.** Retire/Golden alignment оформить смежной зависимостью UXV2-CPU-RETIRE, не выводить тактовую связь из совпадения timestamps.
 - [ ] **S06-SIMULATION-T07.** Проверить VCD huge/sparse/X/Z/timescale/wrong SHA, stale cancel и native 100k viewport/perf.
 

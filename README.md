@@ -34,7 +34,7 @@ flowchart LR
 | `CircuitWeave.Studio.Integration` | Read-only `hwir/v0.1` projection and versioned compiler bridge | net11.0 |
 | `CircuitWeave.Studio.Traces` | VCD signal declaration catalog; retire trace contracts | net11.0 |
 | `CircuitWeave.Studio.Presentation` | UI-independent workspace/panel state | net11.0 |
-| `CircuitWeave.Studio.WinUI` | Microsoft.UI.Reactor WinUI 3 preview shell | net11.0-windows |
+| `CircuitWeave.Studio.UIv2` | Current Microsoft.UI.Reactor WinUI 3 workbench | net11.0-windows |
 | `CircuitWeave.Studio.Smoke` | Cross-platform model/export/import/trace tests | net11.0 |
 
 ## Toolchain and build
@@ -51,13 +51,19 @@ dotnet run --project tests/CircuitWeave.Studio.Smoke -c Release
 **Windows x64 (complete solution):**
 ```powershell
 dotnet restore CircuitWeave.Studio.Core.slnx
-dotnet restore src/CircuitWeave.Studio.WinUI/CircuitWeave.Studio.WinUI.csproj -p:Platform=x64
+dotnet restore src/CircuitWeave.Studio.UIv2/CircuitWeave.Studio.UIv2.csproj -p:Platform=x64
 dotnet build CircuitWeave.Studio.Core.slnx --no-restore -c Release
-dotnet build src/CircuitWeave.Studio.WinUI/CircuitWeave.Studio.WinUI.csproj --no-restore -c Release -p:Platform=x64
-dotnet run --project src/CircuitWeave.Studio.WinUI -p:Platform=x64
+dotnet build src/CircuitWeave.Studio.UIv2/CircuitWeave.Studio.UIv2.csproj --no-restore -c Release -p:Platform=x64
+dotnet run --project src/CircuitWeave.Studio.UIv2 -p:Platform=x64
 ```
 
-Run the desktop UI on a Windows machine. The project is unpackaged and configured as `WindowsAppSDKSelfContained=true` for `win-x64`; actual installer/startup validation is still pending. CI compile is distinct from real UI launch testing.
+**Supported Windows launcher (from the repository root):**
+```cmd
+Run-CircuitWeave-Studio.cmd
+Run-CircuitWeave-Studio.cmd --project "C:\path with spaces\studio.project.json"
+```
+
+The launcher starts UIv2 and forwards arguments unchanged. `--project` accepts an absolute publication path; quote paths containing spaces. The project is unpackaged and configured as `WindowsAppSDKSelfContained=true` for `win-x64`; installer validation remains pending. A clean-source snapshot launch is recorded in the [UIv2 launch checkpoint](docs/implementation/UIV2_LAUNCH_CHECKPOINT_2026-11-23.md). CI compile remains distinct from real UI launch testing.
 
 ## Documentation
 
@@ -116,20 +122,18 @@ Studio displays only published source/graph facts and does not manufacture SV or
 
 ## Run the actual Windows application
 
-The only executable project is **`CircuitWeave.Studio.WinUI`**. Use **Visual Studio 2026 with .NET 11 tooling** (not Visual Studio 2022). Open `CircuitWeave.Studio.WinUI.slnx` to avoid accidentally starting a library. In the full solution choose the shared `CircuitWeave.Studio.slnLaunch` profile or set this project as startup; choosing a Contracts/Model project shows **Cannot start a class library**. See [WinUI launch and file publication](docs/architecture/FILE_PUBLICATION_AND_LAUNCH.md).
+The current desktop project is **`CircuitWeave.Studio.UIv2`**. Use Visual Studio 2026 with .NET 11 tooling, open `CircuitWeave.Studio.slnx` and choose the shared `CircuitWeave.Studio.slnLaunch` profile, or open `CircuitWeave.Studio.UIv2.slnx` and select UIv2 as startup project.
 
-```powershell
-cmd /c Run-CircuitWeave-Studio.cmd
-cmd /c "Run-CircuitWeave-Studio.cmd C:\\work\\studio.project.json"
+```cmd
+Run-CircuitWeave-Studio.cmd
+Run-CircuitWeave-Studio.cmd --project "C:\work with spaces\studio.project.json"
 ```
 
-The full Reactor workbench contains Project Explorer, HWIR Graph, candidate RTL text, partial Source Map, waveform declarations, CPU view, Verification, IP and Diagnostics panels. Browse/Open loads an actual **published** project folder and rechecks artifact hashes; watcher refreshes it on filesystem changes. **It neither runs CircuitWeave automatically nor claims verified RTL.** Required compiler pipeline and evidence changes are tracked in [the compiler-side TODO](docs/roadmap/CIRCUITWEAVE_COMPILER_TODO.md), not silently implemented in Studio.
+Pass an absolute publication, `.cwsolution` or `.cwproject` path. A quoted positional path is also accepted. To select a tools profile, add `--external-tools-profile "C:\absolute path\external-tools.local.json"`. The launcher forwards arguments to UIv2 and does not change PowerShell execution policy. Opening a publication validates it through the existing loader; inspecting artifacts does not run the compiler or external tools.
 
 ### Troubleshooting local launch
 
-If Windows PowerShell blocks an unsigned `eng/run-winui.ps1` with `PSSecurityException`, use the included `Run-CircuitWeave-Studio.cmd` instead. It launches `dotnet run` and **does not change PowerShell execution policy**. For a trusted downloaded copy under `RemoteSigned`, `Unblock-File .\\eng\\run-winui.ps1` is an optional alternative. For policies requiring signed scripts, use the command launcher or direct `dotnet run`. See [launch troubleshooting](docs/architecture/FILE_PUBLICATION_AND_LAUNCH.md).
-
-The repository's `global.json` requests SDK `11.0.100` exactly. Check `dotnet --list-sdks` and use a Visual Studio 2026 version compatible with .NET 11. An IDE that can open a project is not necessarily capable of debugging its target framework.
+The launcher does not require a PowerShell execution policy change. The repository's `global.json` requests SDK `11.0.100` exactly. Check `dotnet --list-sdks` and use a Visual Studio 2026 version compatible with .NET 11. The launcher first uses `dotnet` on PATH and falls back to the standard Program Files installation.
 
 ## Producer snapshot and candidate trace integration
 

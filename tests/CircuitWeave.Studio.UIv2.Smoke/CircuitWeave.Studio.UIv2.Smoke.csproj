@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
     <ProjectReference Include="../../src/CircuitWeave.Studio.ToolProviders/CircuitWeave.Studio.ToolProviders.csproj" />
+    <ProjectReference Include="../../src/CircuitWeave.Studio.WaveformViewers/CircuitWeave.Studio.WaveformViewers.csproj" />
     <ProjectReference Include="../../src/CircuitWeave.Studio.EvidenceExplorer/CircuitWeave.Studio.EvidenceExplorer.csproj" />
     <ProjectReference Include="../../src/CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
     <ProjectReference Include="../../src/CircuitWeave.Studio.Presentation/CircuitWeave.Studio.Presentation.csproj" />
@@ -29,7 +30,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceOpenDocument.cs" Link="SourceOpenDocument.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceSymbolFacts.cs" Link="SourceSymbolFacts.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceSnapshotComparison.cs" Link="SourceSnapshotComparison.cs" />
-    <Compile Include="../../src/CircuitWeave.Studio.WinUI/Components/HwirGraphProjection.cs" Link="HwirGraphProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Graph/HwirGraphProjection.cs" Link="HwirGraphProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Graph/HwirGraphCapture.cs" Link="HwirGraphCapture.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Comparison/ComparisonScope.cs" Link="ComparisonScope.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Comparison/ComparisonProjection.cs" Link="ComparisonProjection.cs" />
@@ -94,7 +95,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformSignalSearch.cs" Link="WaveformSignalSearch.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformRulerProjection.cs" Link="WaveformRulerProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/SimulationWorkspaceLayoutProjection.cs" Link="SimulationWorkspaceLayoutProjection.cs" />
-    <Compile Include="../../src/CircuitWeave.Studio.WinUI/Components/WaveformSignalHierarchy.cs" Link="WaveformSignalHierarchy.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Graph/WaveformSignalHierarchy.cs" Link="WaveformSignalHierarchy.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/WaveformArtifactAssociation.cs" Link="WaveformArtifactAssociation.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageAvailability.cs" Link="StageAvailability.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageOverviewProjection.cs" Link="StageOverviewProjection.cs" />
@@ -105,6 +106,8 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/RepositorySampleLocator.cs" Link="RepositorySampleLocator.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Analytics/EngineeringAnalyticsProjection.cs" Link="EngineeringAnalyticsProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/PassiveToolProfile.cs" Link="PassiveToolProfile.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/GraphvizActionPolicy.cs" Link="GraphvizActionPolicy.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/GtkWaveActionPolicy.cs" Link="GtkWaveActionPolicy.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Settings/SettingsWizardDraftPolicy.cs" Link="SettingsWizardDraftPolicy.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Pages/OverviewFocusPolicy.cs" Link="OverviewFocusPolicy.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/ToolReadiness.cs" Link="ToolReadiness.cs" />

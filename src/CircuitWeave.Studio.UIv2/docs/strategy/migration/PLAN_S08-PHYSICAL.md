@@ -86,3 +86,35 @@ passed 861 checks; `dotnet build src/CircuitWeave.Studio.UIv2/CircuitWeave.Studi
 succeeded with 0 errors and 83 warnings.
 Native language switching, UIA/Narrator, DPI and High Contrast acceptance
 remain `NotRun`; S01–S07 localization remains open.
+
+### Native layout spot-check 23.11.2026
+
+At 100% scale in the accepted MultiplyWord publication, the localized
+`СОСТОЯНИЕ АРТЕФАКТА` prerequisite heading was clipped by its fixed 115-DIP
+column. It now wraps; Release x64 build passed with 0 warnings/errors, the
+pure UIv2 smoke passed 1,041 checks, and a native screenshot confirmed the
+whole heading across two lines. The page still reports `Unsupported` physical
+reports/signoff and `Unknown` execution/evidence. Full-page and multi-scale
+layout, Narrator and High Contrast remain `NotRun`.
+
+## External Tools integration handoff · PHYS-EXT-01
+
+**State:** Consumer projections are partial; actual stage execution is Blocked. At Core `23c01bf5baeb1377a1317e2523a25f96713a1c75`, `Sky130HdPhysicalPreflight` and `Sky130HdStageReceiptInspector` define a data-only nominal Sky130HD profile and an ordered stage chain. The chain names Yosys synth, OpenROAD floorplan/place/CTS/route/extract/area/power, OpenSTA setup/hold, Magic DRC and Netgen LVS. These are caller-supplied observations: the inspector explicitly does not execute EDA, authenticate execution, or grant signoff. HardwareBridge `2be1784125193911ea635cbf4ce0661b0b4a4bda` was inspected read-only; its current compiler-capture work does not establish physical input/output ownership.
+
+UIv2 already has bounded EXT13 report observations, but no producer binding for a full stage run. The shared pinned process bridge is not sufficient on its own: native Physical GUI handoff remains fail-closed until the reviewed handle-pinned input broker and host UI integration exist. Keep all stage actions unavailable and all claims below `Verified` until the queue's PHYS-EXT-01 unlock conditions pass. UI layout/focus items are tracked in [Studio technical debt](../../../../../docs/technical-debt/TODO.md).
+
+Required owner contract before adapter implementation: exact target/PDK revision/corner/voltage/temperature; accepted RTL/netlist, SDC, Liberty/LEF/RC collateral IDs and SHA-256; fixed stage/tool/version identity; ordered consumed/produced artifact IDs and hashes; run ID and bounded report bytes; independent authenticated execution provenance. A chain hash or caller-supplied ToolAuditRecord is not proof. HardwareBridge changes remain out of scope unless its owner assigns an explicit producer-contract component there.
+
+Checks this iteration: read-only source/contract inspection only. No EDA executable was launched. No adapter, host action, or process smoke was added; runtime pins, actual OpenROAD/OpenSTA execution, cancellation/timeout/overflow, report publication and physical signoff remain `NotRun`/`Blocked` as specified in the queue.
+
+## Core stage-contract smoke · 2026-11-23
+
+Read-only Core inspection at dirty HEAD `23c01bf5baeb1377a1317e2523a25f96713a1c75` found `tests/CircuitWeave.CWINT16.Sky130Hd`. After the initial `--no-restore` attempt reported missing cached `Microsoft.CodeAnalysis.Analyzers` 5.9.0, ordinary project restore succeeded; no Core source files were edited. `dotnet run --project tests/CircuitWeave.CWINT16.Sky130Hd/CircuitWeave.CWINT16.Sky130Hd.csproj --no-restore` then exited 0: 57 data-only assertions and 24 synthetic stage-chain checks. The stage-chain checks reject missing/reordered stages, wrong tool pins, changed stage inputs/outputs, timeout/truncation, stale SDC/PDK associations and forged receipts; the positive synthetic chain remains report-only. The test output says native ToolBridge invoked: NO and physical signoff BLOCKED. This validates Core's data contract only; it does not unlock a Studio adapter or authenticate a real execution receipt.
+
+## Publication and lineage availability recheck · 2026-11-23
+
+Read-only search of Core `artifacts` found no available `studio.project.json` declaring the stage-chain, Sky130HD or physical EDA output roles. The current Core inspector binds stage role names to hashes in caller-supplied DTOs; its unkeyed digest and `ToolAuditRecord` do not authenticate execution. Core's accepted RTL digest/receipt are claims without Studio publication artifact IDs or Source/HWIR endpoints. HardwareBridge's allowed subtree still has compiler-capture/closure changes only and no physical stage binding. Therefore Source ↔ HWIR ↔ RTL remains `Unmapped`; no Studio-side parser or launcher is justified yet. Unlock with owner-exported exact artifact IDs/SHA, revision, endpoints, and lineage in a bounded publication consumed through `StudioWorkspaceLoader`, plus the reviewed handle-pinned broker. See the [External Tools queue](../../../../../docs/roadmap/External_Tools_Integration_Queue.md). EXT13 remains a 45-assertion read-only/data contract smoke; native EDA and signoff remain `NotRun`/`Blocked`.
+
+## Studio consumer recheck · 2026-11-23
+
+On dirty Studio HEAD `6dc41b37c8da8bd64cc55be836bc911a641af86a`, Release UIv2 smoke passed **1,045 checks** and the independent EXT13 physical host-contract smoke passed **45 assertions** (`--no-restore`). The UI checks retain absent/unknown/not-supported statuses for missing physical inputs and reports and reject stale, duplicate, wrong-digest and ambiguous bindings. A new catalog regression check fixes OpenROAD/OpenSTA to the `Physical` / `Published report only` route and prevents either catalog item from being described as an executable capability. EXT13 confirms native launch stays refused before approval/executor callbacks when the secure broker is absent. No EDA process was launched. This does not satisfy the producer export or authenticated execution gate; actual physical flow and native UI acceptance remain `NotRun`.

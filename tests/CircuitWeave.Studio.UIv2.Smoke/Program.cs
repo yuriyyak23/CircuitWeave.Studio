@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using CircuitWeave.Studio.UIv2.Analytics;
 using CircuitWeave.Studio.UIv2.Graph;
-using CircuitWeave.Studio.WinUI.Components;
 using CircuitWeave.Studio.UIv2.Evidence;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Commands;

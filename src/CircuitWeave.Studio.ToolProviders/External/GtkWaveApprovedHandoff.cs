@@ -10,6 +10,45 @@ namespace CircuitWeave.Studio.ToolProviders.External;
 /// <summary>Explicit, one-use GUI handoff using the common approval bridge.</summary>
 public sealed class GtkWaveApprovedHandoff
 {
+    /// <summary>
+    /// Build a byte-bound viewer preview without invoking GTKWave. The UI must
+    /// present this result and call OpenAsync only from a separate explicit action.
+    /// </summary>
+    public async Task<ViewerOpenResult> PreviewAsync(ExternalToolHostSession hostSession,
+        string waveformPath, string expectedWaveformSha256,
+        CancellationToken token = default)
+    {
+        if (!OperatingSystem.IsWindows() || System.Runtime.InteropServices.RuntimeInformation.OSArchitecture != System.Runtime.InteropServices.Architecture.X64)
+            return new(ViewerStatus.Blocked, "GTKWave handoff requires Windows x64.");
+        if (hostSession?.GtkWaveRuntime is not { } runtime ||
+            !hostSession.Registry.TryGet("gtkwave", out ApprovedToolProvider? provider) ||
+            !provider.Actions.ContainsKey("version") || !provider.Actions.ContainsKey("open"))
+            return new(ViewerStatus.Blocked, "GTKWave is not registered with a pinned runtime in the trusted host session.");
+
+        try
+        {
+            GtkWaveRuntimeSnapshot current = await GtkWaveRuntimeSnapshot.CaptureAsync(
+                provider.AbsoluteExecutablePath, runtime.LibraryDirectory, token);
+            if (!MatchesRuntime(current, runtime))
+                return new(ViewerStatus.Blocked, "STALE: GTKWave executable/runtime differs from the trusted profile.");
+
+            string profileId = "gtkwave:" + provider.VersionPin + ":" +
+                provider.ExecutableSha256[..16].ToLowerInvariant();
+            ApprovedViewerProfile profile = new ApprovedViewerProfile(profileId,
+                ViewerKind.GtkWave, provider.AbsoluteExecutablePath,
+                provider.ExecutableSha256, true);
+            WaveformViewerAdapter adapter = new(new FixedProfile(profile),
+                new DeclineConsent(), new NeverRunViewer());
+            return await adapter.PreviewAsync(new ViewerOpenRequest(ViewerKind.GtkWave,
+                waveformPath, ExpectedWaveformSha256: expectedWaveformSha256), token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        { return new(ViewerStatus.Cancelled, "Cancelled."); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or
+                                   UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        { return new(ViewerStatus.Blocked, "Blocked: " + ex.Message); }
+    }
+
     /// <summary>Digest-bound explicit handoff through the already accepted shared host registry/bridge.</summary>
     public async Task<ViewerOpenResult> OpenAsync(ExternalToolHostSession hostSession,
         ViewerLaunchPreview approvedPreview, bool userApproved, CancellationToken token = default)
@@ -80,6 +119,24 @@ public sealed class GtkWaveApprovedHandoff
         public ValueTask<bool> ConfirmAsync(ViewerLaunchPreview preview, CancellationToken token) =>
             ValueTask.FromResult(preview == expected);
     }
+    private sealed class DeclineConsent : IViewerUserConsent
+    {
+        public ValueTask<bool> ConfirmAsync(ViewerLaunchPreview preview, CancellationToken token) =>
+            ValueTask.FromResult(false);
+    }
+    private sealed class NeverRunViewer : IViewerProcessRunner
+    {
+        public Task<ViewerProcessOutcome> RunAsync(ViewerProcessInvocation invocation,
+            CancellationToken token) =>
+            throw new InvalidOperationException("Preview cannot invoke a viewer process.");
+    }
+
+    private static bool MatchesRuntime(GtkWaveRuntimeSnapshot current,
+        GtkWaveRuntimeProfile pinned) =>
+        string.Equals(current.IdentitySha256, pinned.IdentitySha256, StringComparison.OrdinalIgnoreCase) &&
+        current.FileSha256.Count == pinned.FileSha256.Count &&
+        current.FileSha256.All(file => pinned.FileSha256.TryGetValue(file.Key, out string? sha) &&
+            string.Equals(file.Value, sha, StringComparison.OrdinalIgnoreCase));
     private sealed class BridgeViewerRunner(Func<CancellationToken, Task<ToolExecutionReceipt>> execute) : IViewerProcessRunner
     {
         public async Task<ViewerProcessOutcome> RunAsync(ViewerProcessInvocation invocation, CancellationToken token)

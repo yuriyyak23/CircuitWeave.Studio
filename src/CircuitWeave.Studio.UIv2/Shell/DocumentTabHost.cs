@@ -34,6 +34,7 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
         DocumentWorkspace docs = Props.Workspace;
         ArtifactTabState artifacts = docs.Artifacts;
         (long generation, Action<long> setGeneration) = UseState(0L);
+        (bool showSplit, Action<bool> setShowSplit) = UseState(false);
         bool isWindowActive = UseIsActive();
         var tabRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TabView>();
         bool CanUseNativeIndex() => _drag is null && generation == _tabStripGeneration &&
@@ -216,13 +217,13 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
             ? "artifact:" + active
             : "stage:" + docs.Active);
         Element contents = Props.SecondaryContent is not null
-            ? Grid(columns: [GridSize.Star(), GridSize.Star()],
+            ? Grid(columns: [GridSize.Star(), showSplit ? GridSize.Star() : GridSize.Px(0)],
                 rows: [GridSize.Star()],
                 primary.Grid(row: 0, column: 0),
-                Border(ScrollView(VStack(5,
+                (showSplit ? Border(ScrollView(VStack(5,
                     TextBlock("SECONDARY · independent selection").Bold().FontSize(12),
                     Props.SecondaryContent
-                ))).Grid(row: 0, column: 1))
+                ))) : Empty()).Grid(row: 0, column: 1))
             : primary;
         return Grid(columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Star()],
@@ -234,6 +235,14 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
                     .ToolTip(Props.SecondaryContent is null ? "Split document" : "Close split")
                     .AutomationName(Props.SecondaryContent is null ? "Split document" : "Close split")
                     .Grid(row: 0, column: 1)).Grid(row: 0, column: 0),
-            contents.Grid(row: 2, column: 0));
+            contents.Grid(row: 2, column: 0))
+            .OnSizeChanged((_, args) =>
+            {
+                // Measure the document host after the shell's side panes take their space.
+                // Leave the selected documents in the workspace model.
+                bool fits = args.NewSize.Width >= 760;
+                if (fits != showSplit)
+                    setShowSplit(fits);
+            });
     }
 }

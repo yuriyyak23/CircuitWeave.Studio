@@ -1,5 +1,5 @@
 using CircuitWeave.Studio.Contracts;
-using CircuitWeave.Studio.WinUI.Components;
+using CircuitWeave.Studio.UIv2.Graph;
 
 namespace CircuitWeave.Studio.UIv2.Graph;
 

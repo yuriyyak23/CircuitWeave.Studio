@@ -1,5 +1,54 @@
 # EXT11 — snapshot, graph and waveform performance
 
+## Large local producer-corpus repeat · 2026-11-23
+
+Ran the existing user-supplied-corpus benchmark twice against the same
+absolute-path, SHA-256-pinned local candidate publication. Manifest:
+`C:\Users\Yuriy\Desktop\CircuitWeave-main\artifacts\processor-20261114\dispatch-signedrem-publication-v1\studio.project.json`,
+SHA-256 `968da08b4a80b1450c426c7bcb32165fc7a46c8645772ff4fed9348c7c6ebbc7`.
+The publication declares 11 artifacts / 94,744,517 bytes and produces a
+structural graph of 8,911 nodes / 24,464 edges. It is an unqualified local
+candidate bundle, not authenticated output from the current dirty Core HEAD.
+
+Host: Windows `10.0.26300`, X64, .NET `11.0.0` / SDK `11.0.100`, 16 logical
+CPUs. Both runs exited 0 and reported `PASS_FOR_MEASURED_STAGES_ONLY`.
+
+| Stage | Run 1 | Same-input repeat |
+|---|---:|---:|
+| Workspace admission | 5,383 ms | 4,487 ms |
+| Gross managed allocation during admission | 1,174 MiB | 1,158 MiB |
+| 20 ms sampled process working-set peak | 474 MiB | 476 MiB |
+| Independent snapshot revalidation/hash | 303 ms | 270 ms |
+| CSR graph build | 64.2 ms | 64.8 ms |
+| 64 incident queries via CSR | 3.31 ms | 3.16 ms |
+| Same 64 queries via linear control | 72.5 ms | 59.0 ms |
+| Injected graph cancellation at node 1,024 | 1.43 ms | 1.44 ms |
+| VCD sparse index (21,507,509 bytes) | 1,241 ms | 1,197 ms |
+| First indexed VCD range | 1.70 ms | 1.50 ms |
+
+The admitted VCD contained 551,091 events and 1,216 checkpoints; both runs
+reported the same counts and checksum. Rehash covered 11 files / 94,744,517
+bytes. The graph and VCD measurements are reader/index work only. OS file-cache
+state was uncontrolled; these are repeat observations, not cold/warm claims or
+release budgets. Sampled working set can miss short spikes and includes the
+benchmark process only. Graphviz and Wellen were `NOT RUN`; no external process,
+EDA execution or evidence promotion occurred. Trust stayed
+`STRUCTURAL_ONLY_NOT_VERIFIED`, and the 1 GiB VCD stress case remains blocked by
+the configured VCD limit.
+
+Exact reproduction command (repeat it once for the second observation):
+
+```powershell
+dotnet run --project tests/CircuitWeave.Studio.EXT11.Performance/CircuitWeave.Studio.EXT11.Performance.csproj --no-restore -- --bench --project "C:\Users\Yuriy\Desktop\CircuitWeave-main\artifacts\processor-20261114\dispatch-signedrem-publication-v1\studio.project.json" --project-sha256 968da08b4a80b1450c426c7bcb32165fc7a46c8645772ff4fed9348c7c6ebbc7 --vcd "C:\Users\Yuriy\Desktop\CircuitWeave-main\artifacts\processor-20261114\dispatch-signedrem-publication-v1\dispatch.vcd" --vcd-sha256 cdbb60e18ff1e85b036bc94f563218a06e1e6a377e95f4ca7a687434a43d84b7
+```
+
+Supporting smaller candidate observations on the same host: the 16.6 MB
+`dispatch-addiw` VCD indexed 427,355 events in 923 ms (884 graph nodes); the
+`scheduler-outer-gate-refresh` graph had 2,010 nodes / 5,587 edges and passed
+the injected cancellation check at node 1,024. These runs likewise do not
+establish current-Core provenance. GUI render/interaction latency was `NotRun`;
+loader/reader measurements do not substitute for native UI profiling.
+
 ## What is implemented
 
 - Independent `net11.0` C# 15 console runner in `tests/CircuitWeave.Studio.EXT11.Performance/`, with no new packages, runner/registry, or shared `.slnx` changes. `dotnet run ... -- --test` is the **real test command**; this repo's smoke pattern uses executable tests, not MSTest/xUnit discovery. A successful `dotnet test` on a plain console project alone is **not** a test PASS.
