@@ -122,3 +122,17 @@ forced watcher overflow; those and real-producer publication acceptance remain
 NotRun.
 
 **Native WELCOME-04 follow-up 23.11.2026:** on the current Release x64 UIv2, loaded an isolated temporary copy of the HybridCPU sample through explicit `--project`. Monitoring was initially off. After explicitly enabling it, appended only whitespace to that temporary copy's manifest; UIA showed the stale notice, `Snapshot 1` remained, stage actions were disabled, and `Re-open publication` opened the standard Windows picker. Cancelling the picker kept the last-good snapshot and stale state. The repository sample was not modified. A process snapshot after the interaction found no direct child of Studio and no process named for the scanned EDA tools; this is one snapshot, not continuous process monitoring. Native default-DPI spot check PASS for the opt-in/change/stale/cancel flow. Forced overflow, other DPI/window sizes, Narrator/High Contrast, continuous process monitoring and a real producer publication remain NotRun.
+
+## WELCOME-04 · Deterministic watcher fault outcome (23.11.2026)
+
+`ManifestWatchPolicy.EvaluateSignal` now projects current versus obsolete
+notifications into explicit state effects. For the exact active session/revision/
+manifest/generation, the outcome marks the accepted capture stale, stops
+monitoring, retains the accepted snapshot and requests no reload. Old generation,
+replacement session and wrong manifest path all retain current state and do not
+stop the replacement watch. `StudioRoot` applies the outcome and keeps explicit
+reopen as the only revalidation path. UIv2 smoke passes 1004 checks; Release x64
+UIv2 build passes with 84 warnings and 0 errors. This is deterministic policy
+coverage, not a simulated OS buffer overflow: forced FileSystemWatcher overflow,
+watcher fault delivery on Windows, and continuous no-child-process observation
+remain NotRun.
