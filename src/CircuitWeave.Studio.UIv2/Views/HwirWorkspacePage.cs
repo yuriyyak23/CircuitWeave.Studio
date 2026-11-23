@@ -2,6 +2,7 @@ using System.Numerics;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.UIv2.Graph;
 using CircuitWeave.Studio.UIv2.Pages;
+using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.WinUI.Components;
 using Microsoft.UI.Reactor;
@@ -48,6 +49,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
 
     public override Element Render()
     {
+        string T(string value) => HwirUiStrings.Translate(value, Props.Language);
         (int mode, Action<int>? setMode) = UseState(0); // Graph / Hierarchy / Table
         (int grouping, Action<int>? setGrouping) = UseState(0); // Module / Kind / Instance
         (string? search, Action<string>? setSearch) = UseState("");
@@ -457,28 +459,28 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             Element details;
             if (selectedEdge is not null)
                 details = VStack(7,
-                    TextBlock("Directed edge").Bold(),
-                    TextBlock("ID: " + selectedEdge.Id)
+                    TextBlock(T("Directed edge")).Bold(),
+                    TextBlock(T("ID: ") + selectedEdge.Id)
                         .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
-                    TextBlock("Kind: " + selectedEdge.Kind),
-                    TextBlock("Pin / bus width: Unknown (not published)"),
-                    TextBlock("Label: " + (selectedEdge.Label ?? "Unknown")),
-                    Button("From · " + UiSafetyPolicy.Preview(selectedEdge.FromId, 35),
+                    TextBlock(T("Kind: ") + selectedEdge.Kind),
+                    TextBlock(T("Pin / bus width: Unknown (not published)")),
+                    TextBlock(T("Label: ") + (selectedEdge.Label ?? T("Unknown"))),
+                    Button(T("From · ") + UiSafetyPolicy.Preview(selectedEdge.FromId, 35),
                         () => { Select(selectedEdge.FromId); setSelectedEdgeId(null); }),
-                    Button("To · " + UiSafetyPolicy.Preview(selectedEdge.ToId, 35),
+                    Button(T("To · ") + UiSafetyPolicy.Preview(selectedEdge.ToId, 35),
                         () => { Select(selectedEdge.ToId); setSelectedEdgeId(null); }));
             else if (selectedNode is not null)
             {
                 IReadOnlyList<StudioGraphEdge> incidents = index!.SelectedEdges(selectedNode.Id, 8);
                 details = VStack(7,
-                    TextBlock("Node · " + selectedNode.Kind).Bold(),
-                    TextBlock("ID: " + selectedNode.Id)
+                    TextBlock(T("Node · ") + selectedNode.Kind).Bold(),
+                    TextBlock(T("ID: ") + selectedNode.Id)
                         .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
-                    TextBlock("Module: " + (selectedNode.ModuleId ?? "Unknown")),
-                    TextBlock("Width: " + (selectedNode.Width ?? "Unknown")),
-                    TextBlock("Source: candidate hint only · cross-probe unavailable")
+                    TextBlock(T("Module: ") + (selectedNode.ModuleId ?? T("Unknown"))),
+                    TextBlock(T("Width: ") + (selectedNode.Width ?? T("Unknown"))),
+                    TextBlock(T("Source: candidate hint only · cross-probe unavailable"))
                         .FontSize(11),
-                    TextBlock("Published incident edges: " + index.IncidentEdgeCount(selectedNode.Id)),
+                    TextBlock(T("Published incident edges: ") + index.IncidentEdgeCount(selectedNode.Id)),
                     ForEach(incidents, edge =>
                         Button(edge.Kind + " · " + UiSafetyPolicy.Preview(edge.Id, 27), () =>
                         {
@@ -487,28 +489,28 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                             setDepth(2);
                             setGroupFilter(null);
                             setAutoFit(true);
-                        }).AutomationName("Inspect published edge " +
+                        }).AutomationName(T("Inspect published edge ") +
                             UiSafetyPolicy.Preview(edge.Id, 100)).WithKey("incident:" + edge.Id)));
             }
             else
                 details = TextBlock(selectedEdgeId is null
-                    ? "Select a published node or edge on the canvas."
-                    : "Selected edge is outside the bounded slice; select its endpoint or narrow the scope.");
+                    ? T("Select a published node or edge on the canvas.")
+                    : T("Selected edge is outside the bounded slice; select its endpoint or narrow the scope."));
             Element inspector = ScrollView(VStack(9,
-                HStack(6, TextBlock("Graph Inspector").Bold(),
+                HStack(6, TextBlock(T("Graph Inspector")).Bold(),
                     Button("×", () => setInspectorOpen(false))
-                        .AutomationName("Close HWIR Inspector")),
+                        .AutomationName(T("Close HWIR Inspector"))),
                 details,
-                TextBlock("Snapshot: " + UiSafetyPolicy.Preview(
+                TextBlock(T("Snapshot: ") + UiSafetyPolicy.Preview(
                     capture?.Graph.SnapshotId, 64)).FontSize(11)
                     .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
-                TextBlock("Artifact: " + (capture?.ArtifactId ?? "Unknown"))
+                TextBlock(T("Artifact: ") + (capture?.ArtifactId ?? T("Unknown")))
                     .FontSize(11),
-                TextBlock("SHA-256: " + (capture?.Sha256 ?? "Unknown"))
+                TextBlock(T("SHA-256: ") + (capture?.Sha256 ?? T("Unknown")))
                     .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
-                TextBlock("Unresolved/ambiguous edges: " + (index?.IssueCount ?? 0))
+                TextBlock(T("Unresolved/ambiguous edges: ") + (index?.IssueCount ?? 0))
                     .FontSize(11),
-                TextBlock("No exact source/RTL relation admitted in this view.")
+                TextBlock(T("No exact source/RTL relation admitted in this view."))
                     .FontSize(11).Opacity(0.7)
             ).Padding(10)).Width(278);
 
@@ -763,44 +765,44 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             body = mode == 0 ? Draw(view) : RenderTable(view);
 
         Element toolbar = HStack(6,
-            Button("Graph", () => { setMode(0); setAutoFit(true); })
-                .AutomationName("HWIR graph view"),
-            Button("Hierarchy", () => setMode(1))
-                .AutomationName("HWIR hierarchy view"),
-            Button("Table", () => { setMode(2); setTablePage(0); })
-                .AutomationName("HWIR table view"),
+            Button(T("Graph"), () => { setMode(0); setAutoFit(true); })
+                .AutomationName(T("HWIR graph view")),
+            Button(T("Hierarchy"), () => setMode(1))
+                .AutomationName(T("HWIR hierarchy view")),
+            Button(T("Table"), () => { setMode(2); setTablePage(0); })
+                .AutomationName(T("HWIR table view")),
             TextBox(search, value =>
                 {
                     setSearch(value.Length > 128 ? value[..128] : value);
                     setFindRequest(null);
                     setFindResult(null);
                 },
-                placeholderText: "HWIR ID / name / kind").Width(170).Ref(searchRef)
-                .AutomationName("Search admitted HWIR node IDs, Control F"),
-            Button("Find", () => FindNode()).IsEnabled(index is not null && !Props.Stale)
-                .AutomationName("Find first matching published HWIR node, Enter"),
+                placeholderText: T("HWIR ID / name / kind")).Width(170).Ref(searchRef)
+                .AutomationName(T("Search admitted HWIR node IDs, Control F")),
+            Button(T("Find"), () => FindNode()).IsEnabled(index is not null && !Props.Stale)
+                .AutomationName(T("Find first matching published HWIR node, Enter")),
             Button("‹", () => FindNode(reverse: true, advance: true))
                 .IsEnabled(hasSearchHit && findResult!.Hit!.Count > 1)
-                .AutomationName("Previous matching HWIR node, Shift F3"),
+                .AutomationName(T("Previous matching HWIR node, Shift F3")),
             Button("›", () => FindNode(advance: true))
                 .IsEnabled(hasSearchHit && findResult!.Hit!.Count > 1)
-                .AutomationName("Next matching HWIR node, F3"),
-            Button("Fit", Fit).IsEnabled(view is not null),
+                .AutomationName(T("Next matching HWIR node, F3")),
+            Button(T("Fit"), Fit).IsEnabled(view is not null),
             Button("−", () =>
             {
                 setAutoFit(false);
                 HwirDirectedLayout.Viewport next = HwirDirectedLayout.ZoomAt(new(zoom, panX, panY),
                     viewportWidth / 2, viewportHeight / 2, 1 / 1.12);
                 setZoom(next.Zoom); setPanX(next.PanX); setPanY(next.PanY);
-            }).AutomationName("Zoom out HWIR"),
+            }).AutomationName(T("Zoom out HWIR")),
             Button("+", () =>
             {
                 setAutoFit(false);
                 HwirDirectedLayout.Viewport next = HwirDirectedLayout.ZoomAt(new(zoom, panX, panY),
                     viewportWidth / 2, viewportHeight / 2, 1.12);
                 setZoom(next.Zoom); setPanX(next.PanX); setPanY(next.PanY);
-            }).AutomationName("Zoom in HWIR"),
-            Button("Top scope", () =>
+            }).AutomationName(T("Zoom in HWIR")),
+            Button(T("Top scope"), () =>
             {
                 if (capture is null) return;
                 string top = capture.Graph.TopModuleId;
@@ -810,30 +812,30 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                     ? top["module:".Length..] : top);
                 setFocus(false); setGraphWindow(0); setAutoFit(true); setMode(0);
             }).IsEnabled(capture is not null && index is not null),
-            Button(focus ? "Exit focus" : "Focus node", () =>
+            Button(T(focus ? "Exit focus" : "Focus node"), () =>
                 { setFocus(!focus); setGraphWindow(0); setAutoFit(true); })
-                .AutomationName("Toggle bounded graph neighbourhood")
+                .AutomationName(T("Toggle bounded graph neighbourhood"))
                 .IsEnabled(Props.SelectedId is not null),
-            Button("Filters" + (showFilters ? " ▴" : " ▾"),
+            Button(T("Filters") + (showFilters ? " ▴" : " ▾"),
                 () => setShowFilters(!showFilters))
-                .AutomationName("Show HWIR graph filters"),
-            Button(inspectorOpen ? "Hide details" : "Inspect",
+                .AutomationName(T("Show HWIR graph filters")),
+            Button(T(inspectorOpen ? "Hide details" : "Inspect"),
                 () => setInspectorOpen(!inspectorOpen))
-                .AutomationName("Toggle HWIR context inspector"));
+                .AutomationName(T("Toggle HWIR context inspector")));
 
         Element filters = showFilters ? HStack(7,
-            Button("Depth " + depth, () =>
+            Button(T("Depth ") + depth, () =>
                 { setDepth((depth + 1) % 4); setGraphWindow(0); }),
-            Button(focusDirection switch
-                { 1 => "Fan-in", 2 => "Fan-out", _ => "Both directions" },
+            Button(T(focusDirection switch
+                { 1 => "Fan-in", 2 => "Fan-out", _ => "Both directions" }),
                 () => { setFocusDirection((focusDirection + 1) % 3); setGraphWindow(0); }),
-            Button(typedFilter switch
-                { 1 => "Ports", 2 => "Clock edges", 3 => "Reset edges", _ => "All types" },
+            Button(T(typedFilter switch
+                { 1 => "Ports", 2 => "Clock edges", 3 => "Reset edges", _ => "All types" }),
                 () => { setTypedFilter((typedFilter + 1) % 4);
                     setGraphWindow(0); setAutoFit(true); }),
-            Button(selectedEdgesOnly ? "Selected edges" : "All edges",
+            Button(T(selectedEdgesOnly ? "Selected edges" : "All edges"),
                 () => { setSelectedEdgesOnly(!selectedEdgesOnly); setGraphWindow(0); }),
-            Button("Clear filters", () =>
+            Button(T("Clear filters"), () =>
             {
                 setSearch(""); setFindRequest(null); setFindResult(null);
                 setGrouping(0); setGroupFilter(null);

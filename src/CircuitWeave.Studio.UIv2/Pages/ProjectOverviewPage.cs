@@ -5,6 +5,8 @@ using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Localization;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hooks;
+using Microsoft.UI.Xaml;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Pages;
@@ -14,13 +16,169 @@ internal sealed record OverviewProps(StudioWorkspaceSession? Session,
     Action ImportTemplate, Action<StudioArtifactInspection> OpenArtifact,
     Action OpenSetup, string? RepositorySamplePath, Action<string> OpenSample,
     bool ManifestWatchEnabled, string ManifestWatchNotice, Action ToggleManifestWatch,
-    UiLanguage Language = UiLanguage.English);
+    UiLanguage Language = UiLanguage.English, bool IsSelected = true);
 
 /// <summary>Four independent status axes; only accepted, read-only inputs are surfaced.</summary>
 internal sealed class ProjectOverviewPage : Component<OverviewProps>
 {
+    private string? _lastFocusedIdentity;
+    private long _focusRequestGeneration;
+    private long _userInputGeneration;
+
+    private static bool FocusIsWithin(Microsoft.UI.Xaml.DependencyObject expected,
+        Microsoft.UI.Xaml.DependencyObject? focused)
+    {
+        for (Microsoft.UI.Xaml.DependencyObject? current = focused; current is not null;
+            current = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(current))
+            if (ReferenceEquals(current, expected)) return true;
+        return false;
+    }
+
     public override Element Render()
     {
+        var overviewFocusRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.Button>();
+        var overviewRootRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.ScrollViewer>();
+        bool isWindowActive = UseIsActive();
+        string focusIdentity = $"{Props.Session?.Project.ProjectId ?? "no-project"}:{Props.Revision}";
+        UseEffect(() =>
+        {
+            long request = Interlocked.Increment(ref _focusRequestGeneration);
+            long inputAtRequest = -1;
+            bool inputObservationEstablishedAtRequest = false;
+            bool inputObservationLost = false;
+            Microsoft.UI.Xaml.UIElement? inputRoot = null;
+            Microsoft.UI.Xaml.RoutedEventHandler? loadedHandler = null;
+            Microsoft.UI.Xaml.Controls.Button? pendingTarget = null;
+
+            void RecordInput(object sender, Microsoft.UI.Xaml.RoutedEventArgs args) =>
+                Interlocked.Increment(ref _userInputGeneration);
+
+            bool FocusIsUnclaimed(Microsoft.UI.Xaml.Controls.Button target,
+                Microsoft.UI.Xaml.DependencyObject? focused)
+            {
+                if (focused is null || ReferenceEquals(focused, target.XamlRoot.Content)) return true;
+                if (overviewRootRef.Current is not { } root || !FocusIsWithin(root, focused))
+                    return true;
+                // WinUI may leave focus on a generic page container (including a
+                // ScrollViewer) after route activation. Only an interactive control
+                // inside this Overview is a competing page-level focus owner.
+                return focused is not Microsoft.UI.Xaml.Controls.Control control ||
+                    !control.IsTabStop || FocusIsWithin(target, focused);
+            }
+
+            bool RequestIsCurrent() => request == Volatile.Read(ref _focusRequestGeneration);
+            bool InputIsUnchanged() => OverviewFocusPolicy.InputGenerationIsUnchanged(
+                inputObservationEstablishedAtRequest, inputObservationLost, inputAtRequest,
+                Volatile.Read(ref _userInputGeneration));
+
+            bool EnsureInputListeners()
+            {
+                var xamlRoot = overviewRootRef.Current?.XamlRoot ?? overviewFocusRef.Current?.XamlRoot;
+                if (xamlRoot?.Content is not Microsoft.UI.Xaml.UIElement root) return false;
+                if (ReferenceEquals(inputRoot, root)) return true;
+                if (inputRoot is not null)
+                {
+                    inputObservationLost = true;
+                    inputRoot.KeyDown -= RecordInput;
+                    inputRoot.PointerPressed -= RecordInput;
+                }
+                inputRoot = root;
+                inputRoot.KeyDown += RecordInput;
+                inputRoot.PointerPressed += RecordInput;
+                if (inputAtRequest < 0 && !inputObservationEstablishedAtRequest)
+                    inputAtRequest = Volatile.Read(ref _userInputGeneration);
+                return !inputObservationLost && inputAtRequest >= 0;
+            }
+
+            // Establish the input baseline before any dispatcher delay. A later
+            // attachment cannot prove that no user input happened in the gap.
+            inputObservationEstablishedAtRequest = EnsureInputListeners();
+
+            void RetryTargetReadiness(int nextAttempt)
+            {
+                if (OverviewFocusPolicy.ShouldRetryTargetReadiness(Props.IsSelected,
+                    isWindowActive, RequestIsCurrent(), InputIsUnchanged(), nextAttempt))
+                    ReactorApp.UIDispatcher?.TryEnqueue(() => TryFocusOverviewAction(nextAttempt));
+            }
+
+            void TryFocusOverviewAction(int attempt)
+            {
+                if (!OverviewFocusPolicy.CanAttempt(Props.IsSelected, isWindowActive,
+                    RequestIsCurrent(), inputUnchanged: true, focusIsUnclaimed: true,
+                    attempt: attempt)) return;
+                if (!EnsureInputListeners())
+                {
+                    RetryTargetReadiness(attempt + 1);
+                    return;
+                }
+                if (!InputIsUnchanged()) return;
+                if (overviewFocusRef.Current is not { } target)
+                {
+                    RetryTargetReadiness(attempt + 1);
+                    return;
+                }
+                pendingTarget = target;
+                if (!target.IsLoaded)
+                {
+                    if (loadedHandler is not null) pendingTarget.Loaded -= loadedHandler;
+                    loadedHandler = (_, _) =>
+                    {
+                        target.Loaded -= loadedHandler;
+                        loadedHandler = null;
+                        pendingTarget = null;
+                        TryFocusOverviewAction(attempt);
+                    };
+                    target.Loaded += loadedHandler;
+                    return;
+                }
+                Microsoft.UI.Xaml.DependencyObject? focusedBefore =
+                    Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(target.XamlRoot)
+                        as Microsoft.UI.Xaml.DependencyObject;
+                bool focusIsUnclaimed = FocusIsUnclaimed(target, focusedBefore);
+                if (!OverviewFocusPolicy.CanAttempt(Props.IsSelected, isWindowActive,
+                    RequestIsCurrent(), InputIsUnchanged(), focusIsUnclaimed, attempt)) return;
+
+                bool focusResult = target.Focus(FocusState.Keyboard);
+                Microsoft.UI.Xaml.DependencyObject? focusedAfter =
+                    Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(target.XamlRoot)
+                        as Microsoft.UI.Xaml.DependencyObject;
+                bool focusConfirmed = FocusIsWithin(target, focusedAfter);
+                if (focusConfirmed)
+                {
+                    _lastFocusedIdentity = focusIdentity;
+                    return;
+                }
+
+                bool focusIsStillUnclaimed = FocusIsUnclaimed(target, focusedAfter);
+                if (OverviewFocusPolicy.ShouldRetry(focusConfirmed, Props.IsSelected,
+                    isWindowActive, RequestIsCurrent(), InputIsUnchanged(), focusIsStillUnclaimed,
+                    attempt + 1))
+                    ReactorApp.UIDispatcher?.TryEnqueue(() => TryFocusOverviewAction(attempt + 1));
+            }
+
+            if (!Props.IsSelected)
+                _lastFocusedIdentity = null;
+
+            if (Props.IsSelected && isWindowActive &&
+                !string.Equals(_lastFocusedIdentity, focusIdentity, StringComparison.Ordinal))
+                ReactorApp.UIDispatcher?.TryEnqueue(() =>
+                {
+                    if (!Props.IsSelected || !isWindowActive || !RequestIsCurrent()) return;
+                    ReactorApp.UIDispatcher?.TryEnqueue(() => TryFocusOverviewAction(0));
+                });
+
+            return () =>
+            {
+                if (RequestIsCurrent()) Interlocked.Increment(ref _focusRequestGeneration);
+                if (inputRoot is not null)
+                {
+                    inputRoot.KeyDown -= RecordInput;
+                    inputRoot.PointerPressed -= RecordInput;
+                }
+                if (pendingTarget is { } target && loadedHandler is not null)
+                    target.Loaded -= loadedHandler;
+            };
+        }, "project-overview-focus", isWindowActive, focusIdentity, Props.IsSelected);
         (double viewportWidth, Action<double> setViewportWidth) = UseState(1000d);
         bool compact = double.IsFinite(viewportWidth) && viewportWidth < 760;
         StudioWorkspaceSession? session = Props.Session;
@@ -90,7 +248,8 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                     TextBlock(T("Start with a published Studio project")).Bold().FontSize(17),
                     TextBlock(T("Open studio.project.json using the native picker. The existing loader revalidates publication bytes; no build or EDA starts.")),
                     Button(T("Open published studio.project.json"), Props.OpenPublication)
-                        .AutomationName(T("Open validated Studio project manifest")),
+                        .AutomationName(T("Open validated Studio project manifest"))
+                        .Ref(overviewFocusRef),
                     Button(T("Settings & Setup · Recent publications"), Props.OpenSetup)
                         .AutomationName(T("Open accessible setup wizard and recent publications")),
                     Props.RepositorySamplePath is { } samplePath
@@ -119,7 +278,8 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                             .IsEnabled(!Props.Stale || Props.ManifestWatchEnabled)
                             .AutomationName(T(Props.ManifestWatchEnabled
                                 ? "Stop watching accepted studio.project.json"
-                                : "Start watching accepted studio.project.json; never reload automatically")),
+                                : "Start watching accepted studio.project.json; never reload automatically"))
+                            .Ref(overviewFocusRef),
                         TextBlock(OverviewUiStrings.TranslateDynamic(Props.ManifestWatchNotice, Props.Language))
                             .FontSize(11).Opacity(0.72)
                     ),
@@ -175,7 +335,7 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
             ),
             TextBlock(T("Presence means inspected data only. Execution needs scoped producer observations; evidence needs independent authority; tool readiness needs an approved profile."))
                 .FontSize(11).Opacity(0.7).Padding(4)
-        ).Padding(14)).OnSizeChanged((_, args) =>
+        ).Padding(14)).Ref(overviewRootRef).OnSizeChanged((_, args) =>
         {
             double nextWidth = args.NewSize.Width;
             if (double.IsFinite(nextWidth) && Math.Abs(nextWidth - viewportWidth) >= 1)

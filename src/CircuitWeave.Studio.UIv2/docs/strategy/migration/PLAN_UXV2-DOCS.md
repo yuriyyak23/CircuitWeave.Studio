@@ -1,4 +1,4 @@
-# UXV2-DOCS · Artifact Tabs, split, focus и keyboard UX — план переноса и закрытия UX-фазы
+# UXV2-DOCS · Artifact Tabs, split, focus и keyboard UX — план развития и закрытия UX-фазы
 
 **Приоритет:** P0. **Owner:** UIv2 read-only presentation; исключения требуют отдельного владельца. **Нормативная стратегия:** [SHARED-UX](../SHARED-UX.md) / [DELIVERY-PLAN](../DELIVERY-PLAN.md), [DATA-AND-TRUST](../DATA-AND-TRUST.md), [ACCEPTANCE](../ACCEPTANCE.md), [External Tools Roadmap](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/docs/roadmap/External_Tools_Refactor_Plan.md).
 
@@ -19,7 +19,7 @@
 | [Commands/CommandPaletteIndex.cs](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/src/CircuitWeave.Studio.UIv2/Commands/CommandPaletteIndex.cs) | Актуальный компонент / архитектурная точка интеграции |
 | [State/UiLayoutState.cs](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/src/CircuitWeave.Studio.UIv2/State/UiLayoutState.cs) | Актуальный компонент / архитектурная точка интеграции |
 
-Открытие публикаций — только через `StudioWorkspaceLoader` и существующий `ReadOnlyProjectGateway`. При переносе проверять контракты/вызовы, **не переносить слепо** старый `StudioWorkbench`/ToolBridge/парсер/registry.
+Открытие публикаций — только через `StudioWorkspaceLoader` и существующий `ReadOnlyProjectGateway`. UIv2 не создаёт альтернативные loader, parser, tool bridge или provider registry; старый WinUI не портируется и остаётся только историческим справочником.
 
 ## 3. Backlog — весь выявленный недостающий функционал
 
@@ -34,10 +34,12 @@
 
 ## 4. План поставки отдельными PR
 
-1. **Inventory + contracts:** проверить реально подключённые old handlers и текущий UIv2 API; составить матрицу «есть / partial / blocked», зафиксировать producer owner. Никакого переименования `NotRun` в `Verified`.
+1. **UIv2 inventory + contracts:** проверить текущие UIv2 API/state и producer contract; составить матрицу «есть / partial / blocked», зафиксировать владельца. Старый WinUI остаётся историческим справочником и не входит в план модернизации. Никакого переименования `NotRun` в `Verified`.
 2. **Read-only view model + UI:** подключить только валидированные `StudioWorkspaceSession`/artifact identities; использовать bounded projections, cancellation и существующие WinUI 3/Reactor controls. Оставить явные empty/blocked states.
 3. **UX wiring:** tab/focus/Inspector/selection/Command Palette интегрировать в текущий shell; не создавать второй navigation/host; внешние инструменты — только existing approved integration.
 4. **Negative smoke + native gates:** написать сценарии, выполнить на .NET 11 Windows, получить логи, screenshots/UIA/Narrator/DPI и zero unsolicited process observation. Обновить strategy ledger и acceptance отдельным коммитом.
+
+**Проверка восстановления после смены revision (23.11.2026):** pure smoke теперь сериализует captured exact artifact-tab hints, создаёт новый `DocumentWorkspace` epoch и проверяет повторный admission текущим session с теми же SHA, artifact IDs и view kinds, включая порядок, pin, active и secondary. Неверный SHA и отсутствующий artifact отказывают целиком и не оставляют табов старой revision. Это contract-level evidence; native restart, focus и UIA/Narrator acceptance остаются `NotRun`.
 
 **Зависимости:** `UXV2-BASE` → `UXV2-DOCS` (точные artifact tabs) → соответствующая функциональная стадия. `UXV2-COMPARE` и `UXV2-TRACE` можно развивать параллельно после закрепления typed identity. Producer/tool/verification contracts являются отдельными gates, не частью UI PR.
 
@@ -226,12 +228,13 @@ through two dispatcher turns, invalidates stale queued requests, tries the
 TabView before its selected item, and queues one retry from a mount-only handler
 after the first window activation (which can overwrite startup focus). The
 handler unsubscribes after the first activation, so later app restores do not
-steal focus. The latest rebuild now uses WinUI `FocusManager.TryFocusAsync` and
-checks its result before falling back to the selected TabViewItem/TabView.
-Native UIA re-check of that build still reported root-pane focus both at startup
-and after opening an exact `native-run-provenance` tab (its own ID, SHA-256 and
-3,225 inspected bytes were visible; that kind's decoded payload correctly
-showed NoData). Thus the focus defect persists despite the additional attempts.
+steal focus. At that historical revision, the host used WinUI
+`FocusManager.TryFocusAsync` and then fell back to the selected TabViewItem or
+TabView. Native UIA re-check of that build reported root-pane focus both at
+startup and after opening an exact `native-run-provenance` tab (its own ID,
+SHA-256 and 3,225 inspected bytes were visible; that kind's decoded payload
+correctly showed NoData). The later implementation below removes this fallback;
+the historical native observation does not validate the current focus code.
 Debug x64 build passed (84 warnings, 0 errors) and UIv2 pure smoke passed (999
 checks). Exact-tab focus, keyboard navigation, Narrator/UIA semantics, High
 Contrast and DPI remain open. A pointer reorder was attempted but no new order
@@ -254,3 +257,51 @@ window and blocked the click. Therefore this final Loaded-aware revision has
 not received native focus confirmation, and DOCS-02 remains open. The exact
 artifact, restore-after-revision, keyboard traversal, split, drag/reorder,
 Narrator/UIA, High Contrast and DPI gates remain NotRun.
+
+### DOCS-02 · Native focus recheck (23.11.2026)
+
+The final Release x64 build was checked with the repository sample at 1426×746.
+At startup UIA reported the root pane focused. Stage navigation to Sources
+showed the matching read-only source body and focused its symbol search field.
+Ctrl+Tab to Overview showed the correct body but returned focus to the root pane;
+Ctrl+Tab back to Sources focused its search field. Thus stage content switching
+works for this sample, while startup and Overview focus recovery are still
+incorrect. The publication picker opened and was cancelled without changing the
+accepted sample. A single process snapshot showed no direct Studio child or
+scanned EDA process; it is not a continuous process audit. This supersedes the
+previous note that the Loaded-aware build had no native observation, but it does
+not close DOCS-02: exact artifact tabs, revision restore, split keyboard traversal,
+drag/reorder, Narrator/UIA, High Contrast, DPI, and full keyboard/focus acceptance
+remain open.
+
+### DOCS-02 · Focus target follow-up (23.11.2026)
+
+Current source now treats `TryFocusAsync.Succeeded` as target eligibility only:
+`DocumentTabHost` checks `FocusManager.GetFocusedElement` and clears its pending
+request only when actual focus is within the selected header. It no longer falls
+back to the generic TabView/root pane; stage tabs defer focus ownership to their
+page. `ProjectOverviewPage` declares an explicit action focus target, and
+`ArtifactDocumentPanel` declares its bounded exact-artifact ScrollViewer target
+with identity/revision scoping. These are implementation facts, not proof that
+native focus moved. A native AX snapshot of the rebuilt Release process still
+showed the root pane on Overview, so the Overview target hook has not resolved
+the UIA-reported focus state. That window did not exercise an exact artifact;
+exact-artifact focus on this revision is therefore **NotRun**. Header-versus-content
+focus, exact-tab revision restore, split traversal,
+drag/reorder, keyboard coverage, UIA/Narrator, High Contrast and DPI remain open.
+
+### DOCS-02 · Current Overview focus verification (23.11.2026)
+
+The input-observation gate was corrected after source review found that its
+listeners were installed only after two dispatcher turns. Current
+`ProjectOverviewPage` attaches them and captures the generation baseline before
+dispatch; late attachment, a missing baseline, an intervening input generation,
+or a changed XamlRoot fails closed. UIv2 pure smoke passed 1031 checks and the
+Release x64 UIv2 project build passed with 83 warnings and 0 errors. On that
+fresh binary, Windows UI Automation's `AutomationElement.FocusedElement`
+reported the startup publication action as a focused Button. The computer-use
+accessibility summary still reports the containing pane; this discrepancy is
+specific to that summary and is not evidence that the button lacks keyboard
+focus. Native confirmation after opening a sample, Ctrl+Tab return, early-input
+cancellation, exact-artifact focus/revision restore, split traversal, reorder,
+Narrator, High Contrast and DPI remain NotRun. DOCS-02 and QA-01 stay open.

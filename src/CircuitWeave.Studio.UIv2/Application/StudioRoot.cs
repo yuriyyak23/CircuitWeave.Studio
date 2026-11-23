@@ -132,26 +132,23 @@ internal sealed class StudioRoot : Component
         void ReportManifestWatchSignal(ManifestWatchIdentity identity, long generation, bool fault)
         {
             // FileSystemWatcher invokes on a worker thread. Never mutate Reactor state there.
-            ReactorApp.UIDispatcher?.TryEnqueue(() =>
-            {
-                ManifestWatchSignalOutcome outcome = ManifestWatchPolicy.EvaluateSignal(
-                    _manifestWatcher is not null,
-                    _manifestWatchIdentity, _manifestWatchGeneration, generation,
+            ManifestWatchSignalRouter.Dispatch(
+                enqueue: action => { ReactorApp.UIDispatcher?.TryEnqueue(() => action()); },
+                readCurrent: () => new ManifestWatchContext(
+                    _manifestWatcher is not null, _manifestWatchIdentity, _manifestWatchGeneration,
                     _acceptedSelectionSession, _acceptedSelectionSession?.Project.ProjectId,
-                    _acceptedSelectionRevision, _acceptedSelectionSession?.ProjectPath);
-                if (!outcome.IsCurrent || !outcome.RetainAcceptedSnapshot || outcome.RequestReload ||
-                    !ReferenceEquals(_manifestWatchIdentity, identity))
-                    return;
-
+                    _acceptedSelectionRevision, _acceptedSelectionSession?.ProjectPath),
+                apply: (outcome, isFault) =>
+            {
                 if (outcome.StopMonitoring) DisposeManifestWatcher();
                 if (outcome.StopMonitoring) setManifestWatchEnabled(false);
                 if (outcome.MarkStale) setStale(true);
-                string notice = fault
+                string notice = isFault
                     ? "Manifest monitoring failed; the accepted capture is retained as stale. Re-open it explicitly to revalidate."
                     : "The publication manifest changed; the accepted capture is retained as stale. Re-open it explicitly to revalidate.";
                 setManifestWatchNotice(notice);
                 setMessage(notice);
-            });
+            }, identity: identity, generation: generation, fault: fault);
         }
 
         void ToggleManifestWatch()
@@ -218,10 +215,16 @@ internal sealed class StudioRoot : Component
             if (!DocumentsCurrent()) return;
             _setupPathGate.Cancel();
             _setupInspectionGate.Cancel();
-            setInspection(PassiveSetupInspection.NotRun);
-            setWizardDraft(preferences);
-            setWizardStep(0);
-            setSetupMessage("");
+            bool settingsTabAlreadyOpen = docs.Tabs.Contains(WorkbenchView.Settings);
+            bool resumeOpenDraft = settingsTabAlreadyOpen && wizardDraft is not null;
+            setWizardDraft(SettingsWizardDraftPolicy.SelectDraft(
+                settingsTabAlreadyOpen, wizardDraft, preferences));
+            if (!resumeOpenDraft)
+            {
+                setInspection(PassiveSetupInspection.NotRun);
+                setWizardStep(0);
+                setSetupMessage("");
+            }
             Open(WorkbenchView.Settings);
         }
         void ChangeDraft(UiUserPreferences next)
@@ -1214,7 +1217,8 @@ internal sealed class StudioRoot : Component
             () => { if (compareInventory is not null) setPreviewComparison(true); },
             CopyComparisonPreview);
 
-        Element RenderStage(WorkbenchView view) => WorkspaceRouter.Render(view, workspace, Open, () => _ = BrowseAsync(),
+        Element RenderStage(WorkbenchView view, bool isSelected) => WorkspaceRouter.Render(view, isSelected,
+            workspace, Open, () => _ = BrowseAsync(),
             selectedNode, SelectNode, stale, docs.Revision, ShowSourceDetails,
             bindings, selectedBinding, SelectBinding, pinnedSource, pinSource,
             layout.InspectorVisible && sourceEditor is { FactsVisible: true }
@@ -1241,7 +1245,7 @@ internal sealed class StudioRoot : Component
                 CopyPinCommand, () => _ = OpenSetupInstructionsAsync(),
                 () => ExitSettings(true), () => ExitSettings(false)),
             BeginSettings, wizardDraft?.Language ?? preferences.Language);
-        Element stage = RenderStage(docs.Active);
+        Element stage = RenderStage(docs.Active, isSelected: true);
         Element active = docs.ActiveArtifact is { } activeKey
             ? WorkspaceRouter.RenderArtifact(activeKey, workspace, stale, docs.Revision,
                 docs.Artifacts.LineFor(activeKey), line => SelectArtifactLine(activeKey, line))
@@ -1250,7 +1254,7 @@ internal sealed class StudioRoot : Component
             ? WorkspaceRouter.RenderArtifact(second, workspace, stale, docs.Revision,
                 docs.Artifacts.LineFor(second), line => SelectArtifactLine(second, line))
             : docs.StageSecondary is { } split && docs.Tabs.Contains(split) && split != docs.Active
-                ? RenderStage(split) : null;
+                ? RenderStage(split, isSelected: false) : null;
 
         Element menu = Component<MainMenuBar, MainMenuProps>(new(
             () => _ = BrowseAsync(), StartImportTemplate, Refresh, Cancel, Open,

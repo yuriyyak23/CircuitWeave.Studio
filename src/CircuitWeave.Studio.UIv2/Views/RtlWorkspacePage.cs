@@ -413,10 +413,10 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 .Set(box =>
                 {
                     box.IsReadOnly = true;
-                    box.IsTabStop = !gutter;
                     box.AcceptsReturn = true;
                     box.TextWrapping = TextWrapping.NoWrap;
                 })
+                .IsTabStop(!gutter)
                 .FontFamily("Cascadia Mono").FontSize(13).Height(height)
                 .AutomationName(description);
 

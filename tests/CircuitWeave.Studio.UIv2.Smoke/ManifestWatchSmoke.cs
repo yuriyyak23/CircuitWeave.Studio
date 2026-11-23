@@ -28,6 +28,41 @@ internal static class ManifestWatchSmoke
         Check(currentFault.IsCurrent && currentFault.MarkStale && currentFault.StopMonitoring &&
             currentFault.RetainAcceptedSnapshot && !currentFault.RequestReload,
             "current watcher fault marks the accepted snapshot stale, stops monitoring, and never reloads it");
+        var dispatchQueue = new Queue<Action>();
+        bool watchEnabled = true;
+        bool acceptedIsStale = false;
+        int reloadRequests = 0;
+        object lastGoodSession = acceptedSession;
+        ManifestWatchContext currentContext = new(true, identity, 3, acceptedSession,
+            "project-a", 7, manifest);
+        ManifestWatchSignalRouter.Dispatch(dispatchQueue.Enqueue, () => currentContext,
+            (outcome, fault) =>
+            {
+                if (outcome.StopMonitoring) watchEnabled = false;
+                if (outcome.MarkStale) acceptedIsStale = true;
+                if (outcome.RequestReload) reloadRequests++;
+                Check(fault, "fault route preserves fault classification through dispatcher");
+            }, identity, 3, fault: true);
+        Check(dispatchQueue.Count == 1 && watchEnabled && !acceptedIsStale && reloadRequests == 0,
+            "watcher callback is queued before UI state is changed");
+        dispatchQueue.Dequeue()();
+        Check(!watchEnabled && acceptedIsStale && ReferenceEquals(lastGoodSession, acceptedSession) &&
+            reloadRequests == 0,
+            "dispatched current fault disables the watch, retains last-good and does not reload");
+
+        bool replacementWatchEnabled = true;
+        bool replacementStale = false;
+        currentContext = new(true, identity, 4, replacementSession, "project-a", 8, manifest);
+        ManifestWatchSignalRouter.Dispatch(dispatchQueue.Enqueue, () => currentContext,
+            (outcome, _) =>
+            {
+                if (outcome.StopMonitoring) replacementWatchEnabled = false;
+                if (outcome.MarkStale) replacementStale = true;
+            }, identity, 3, fault: true);
+        dispatchQueue.Dequeue()();
+        Check(replacementWatchEnabled && !replacementStale &&
+            ReferenceEquals(lastGoodSession, acceptedSession),
+            "queued old fault is rechecked at dispatch and cannot stale or stop a replacement");
         Check(!ManifestWatchPolicy.IsCurrentNotification(true, identity, 4, 3,
                 acceptedSession, "project-a", 7, manifest),
             "queued callback from an earlier watch generation is ignored");

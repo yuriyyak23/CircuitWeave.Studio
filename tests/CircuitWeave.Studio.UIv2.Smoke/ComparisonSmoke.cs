@@ -16,12 +16,16 @@ internal static class ComparisonSmoke
             if (!value) throw new InvalidOperationException("UXV2-COMPARE smoke: " + name);
         }
 
-        static StudioWorkspaceSession Capture(string project, char shaChar, int extraArtifacts = 0)
+        static StudioWorkspaceSession Capture(string project, char shaChar, int extraArtifacts = 0,
+            char? graphActualShaChar = null, long graphActualSize = 120,
+            bool duplicateGraphReference = false, int graphNodeCount = 1)
         {
             string sha = new(shaChar, 64);
             var artifact = new StudioArtifactReference("graph", StudioArtifactKind.HardwareIr,
                 "graph.json", sha, 120);
-            StudioArtifactReference[] artifacts = [artifact, .. Enumerable.Range(0, extraArtifacts)
+            StudioArtifactReference[] artifacts = [artifact,
+                .. (duplicateGraphReference ? new[] { artifact } : Array.Empty<StudioArtifactReference>()),
+                .. Enumerable.Range(0, extraArtifacts)
                 .Select(i => new StudioArtifactReference("extra-" + i, StudioArtifactKind.HardwareIr,
                     "extra-" + i + ".json", sha, 120))];
             var manifest = new StudioProjectManifest(StudioContractVersions.Project,
@@ -29,14 +33,20 @@ internal static class ComparisonSmoke
             // Repeated graph node ID and name deliberately do NOT establish identity.
             var graph = new StudioGraphSnapshot(StudioContractVersions.Graph,
                 project, "same-id", "TEST-ONLY",
-                [new StudioGraphNode("same-id", "same-name", StudioGraphNodeKind.Module)],
+                Enumerable.Range(0, graphNodeCount).Select(i => new StudioGraphNode(
+                    i == 0 ? "same-id" : "node-" + i,
+                    i == 0 ? "same-name" : "node-" + i,
+                    i == 0 ? StudioGraphNodeKind.Module : StudioGraphNodeKind.Operation)).ToArray(),
                 [], Trust: StudioDocumentTrust.StructuralOnly);
             return new StudioWorkspaceSession(
                 @"C:\private\pii\" + project + @"\studio.project.json",
                 manifest, graph,
                 artifacts.Select(reference => new StudioArtifactInspection(reference,
                     @"C:\private\pii\" + reference.Id + ".json",
-                    reference.Id == "extra-23" ? new string('f', 64) : sha, true, 120)).ToArray(),
+                    reference.Id == "graph" && graphActualShaChar is char actualSha
+                        ? new string(actualSha, 64)
+                        : reference.Id == "extra-23" ? new string('f', 64) : sha,
+                    true, reference.Id == "graph" ? graphActualSize : 120)).ToArray(),
                 null, null, null, null, []);
         }
 
@@ -51,6 +61,21 @@ internal static class ComparisonSmoke
               report.Primary.Nodes == 1 && report.Secondary.Nodes == 1 &&
               report.SameExactGraphBytes == false,
             "unrelated graphs sharing node names/IDs must not be paired");
+
+        var duplicateGraph = Capture("duplicate-graph", 'd', duplicateGraphReference: true);
+        var duplicateGraphScope = new ComparisonScope(new(duplicateGraph, 1), new(duplicateGraph, 1));
+        ComparisonInventory duplicateGraphReport = ComparisonProjection.Build(duplicateGraphScope);
+        Check(!duplicateGraphScope.SameExactGraphBytes && !duplicateGraphReport.SameExactGraphBytes &&
+              duplicateGraphReport.Primary.GraphArtifactId == "NotAvailable" &&
+              duplicateGraphReport.Primary.GraphStatus.Contains("Unqualified", StringComparison.Ordinal),
+            "duplicate graph artifact identity stays unqualified even when duplicate bytes match");
+
+        var exactA = Capture("same-project", 'a');
+        var digestDrift = Capture("same-project", 'a', graphActualShaChar: 'f');
+        var sizeDrift = Capture("same-project", 'a', graphActualSize: 121);
+        Check(!new ComparisonScope(new(exactA, 1), new(digestDrift, 1)).SameExactGraphBytes &&
+              !new ComparisonScope(new(exactA, 1), new(sizeDrift, 1)).SameExactGraphBytes,
+            "same project and declared graph identity cannot claim exact-byte coincidence after inspected SHA or size drift");
 
         // Same separate gate and admission guard as the native comparison picker.
         using (ProjectLoadGate gate = new())
@@ -86,6 +111,15 @@ internal static class ComparisonSmoke
               paged.UnmappedPage(true, 1).Rows is [{ ArtifactId: "graph" }] &&
               !paged.PreviewMarkdown().Contains("extra-23", StringComparison.Ordinal),
             "inventory pages are side-local and bounded; wrong SHA remains unqualified and preview stays capped");
+
+        var overBudget = Capture("over-budget", 'e', graphNodeCount: ComparisonProjection.MaxItemsPerSide);
+        ComparisonInventory overBudgetReport = ComparisonProjection.Build(
+            new(new(overBudget, 9), new(b, 1)));
+        Check(overBudgetReport.OverBudget && overBudgetReport.Primary.Nodes == ComparisonProjection.MaxItemsPerSide &&
+              overBudgetReport.Primary.Artifacts.Count == 0 && overBudgetReport.Secondary.Artifacts.Count == 0 &&
+              overBudgetReport.UnmappedPage(false, 0) is { Rows.Count: 0, PageCount: 0 } &&
+              overBudgetReport.PreviewMarkdown().Contains("only count summaries shown", StringComparison.Ordinal),
+            "over-budget comparison exposes aggregate counts only and has no artifact pages");
 
         ComparisonArtifactRow graphRow = report.Primary.Artifacts.Single();
         ReviewBookmarkTarget? bookmark = ReviewBookmarkTarget.Capture(accepted.Primary, graphRow);

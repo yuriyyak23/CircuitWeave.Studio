@@ -122,11 +122,16 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
                 TextBlock(Props.Inspection.Guidance).FontSize(12)),
             _ => VStack(spacing,
                 TextBlock(T("Summary · Finish or Cancel", "Итог · Завершить или отменить")).Bold().FontSize(20),
-                TextBlock(T("Language: ", "Язык: ") + d.Language + " · Theme: " + d.Theme +
-                    " · Density: " + d.Density + " · Reduced motion: " + d.ReducedMotion),
+                TextBlock(T("Language: ", "Язык: ") +
+                    (d.Language == UiLanguage.Russian ? "Русский" : "English") +
+                    " · " + T("Theme: ", "Тема: ") + SettingsUiStrings.ThemeValue(d.Theme, d.Language) +
+                    " · " + T("Density: ", "Плотность: ") + SettingsUiStrings.DensityValue(d.Density, d.Language) +
+                    " · " + T("Reduced motion: ", "Уменьшение анимации: ") +
+                    SettingsUiStrings.BooleanValue(d.ReducedMotion, d.Language)),
                 TextBlock(T("Selected installation root: ", "Выбранный корень установки: ") +
-                    (d.InstallRoot ?? "Not selected")),
-                TextBlock(T("Local profile: ", "Локальный профиль: ") + (d.ProfilePath ?? "Default hint")),
+                    (d.InstallRoot ?? SettingsUiStrings.EmptyPathValue("Not selected", d.Language))),
+                TextBlock(T("Local profile: ", "Локальный профиль: ") +
+                    (d.ProfilePath ?? SettingsUiStrings.EmptyPathValue("Default hint", d.Language))),
                 TextBlock(Props.Inspection.Status),
                 TextBlock(Props.Inspection.PinCommand is null ?
                     T("Setup scripts unavailable here (or no installation root selected). Use a source checkout.",

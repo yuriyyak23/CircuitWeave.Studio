@@ -24,7 +24,7 @@ loader, показав `NOT VERIFIED`/StructuralOnly. Producer и инструм
 
 ## 1. Ценность и границы
 
-Перенести действительно работающие пользовательские возможности старого `CircuitWeave.Studio.WinUI` в `CircuitWeave.Studio.UIv2` **аддитивно**: существующие UIv2 рабочие экраны не переписывать, только закрывать недостающие сценарии. Факт наличия C# кода в старом приложении не означает успешной native Windows QA. Статусы `Present`, `NotRun`, `Unqualified`, `Blocked`, `Stale`, `Qualified` и `Verified` не взаимозаменяемы.
+Развивать пользовательские сценарии в `CircuitWeave.Studio.UIv2` аддитивно, сохраняя его текущие рабочие экраны и закрывая подтверждённые пробелы. Старый `CircuitWeave.Studio.WinUI` исключён из дальнейшей модернизации; исторические заметки о нём не задают scope. Статусы `Present`, `NotRun`, `Unqualified`, `Blocked`, `Stale`, `Qualified` и `Verified` не взаимозаменяемы.
 
 **Непреодолимая граница:** Recent path hint не разрешает произвольную загрузку и не становится trusted manifest.
 
@@ -41,13 +41,13 @@ loader, показав `NOT VERIFIED`/StructuralOnly. Producer и инструм
 
 ## 3. Backlog — весь выявленный недостающий функционал
 
-- [ ] **UXV2-WELCOME-T01.** Расширить честный first-run NoProject до Welcome действий Open Publication/Explore Artifact/Inspect Tools/Import Template без автоимпорта.
-- [ ] **UXV2-WELCOME-T02.** Перенести six-entry bounded Recent Publications в UI-local preferences; recheck availability и полную SHA/size validation при каждом reopen.
+- [~] **UXV2-WELCOME-T01.** NoProject Overview сейчас содержит явное Open publication, открытие HybridCPU sample и guided actions; unified template/import journey и полное native acceptance остаются открыты.
+- [x] **UXV2-WELCOME-T02.** Recent сохраняет максимум шесть успешно принятых project manifest path hints в UI-local preferences; каждый reopen проходит существующий loader и повторную проверку. Это не доверенная публикация и не auto-open.
 - [ ] **UXV2-WELCOME-T03.** Вернуть guided workflows Graph, Source/RTL, Waveforms, Evidence, Physical с точными prerequisites и blocked cases.
 - [~] **UXV2-WELCOME-T04.** UIv2 Overview supports an opt-in session-scoped stale notice via the existing StudioProjectWatcher; one native default-DPI flow spot check passed; forced overflow and broader native gates remain open.
 - [ ] **UXV2-WELCOME-T05.** Сохранить manual load priority, latest-wins cancellation, rollback A after failed B, display progress/cancel stage.
 - [ ] **UXV2-WELCOME-T06.** Добавить safe diagnostic summary/copy без paths/secrets, glossary HWIR/RTL/PDK/Unqualified и понятное UI-only keyboard help.
-- [ ] **UXV2-WELCOME-T07.** Проверить broken recent path, symlink, ACL, watcher overflow, wrong digest, empty profile и real producer HybridCPU publication.
+- [~] **UXV2-WELCOME-T07.** Loader/reload smoke covers wrong digest, missing referenced artifacts and now a missing Recent manifest with last-good retention; native Recent button, symlink/ACL, forced watcher overflow and real producer HybridCPU publication remain open or owner-blocked.
 
 ## 4. План поставки отдельными PR
 
@@ -66,16 +66,15 @@ loader, показав `NOT VERIFIED`/StructuralOnly. Producer и инструм
 - [ ] Подтверждены `dotnet build`/smoke на Windows .NET 11, GUI/Narrator/UIA, High Contrast, 1366×768 и 1440×900, DPI 100/125/150/200%, focus/keyboard, performance и отсутствие спонтанных дочерних процессов.
 - [ ] Документация фазы обновлена с доказательствами, снимками экрана, результатами тестов, `NotRun` для непроведённых проверок и отдельными upstream blocker issues.
 
-## Draft source note — Recent/first-run (18.11.2026)
+## Historical source note — Recent/first-run (18.11.2026)
 
 In the independent Settings safe-slice Draft PR (master baseline
 9eb44128f424d20407b4cd28d3354aa823e598ab), **UXV2-WELCOME-T01/T02**
-are partially implemented: NoProject Overview links to Settings/Setup and
-versioned user-local Recent stores at most six successfully admitted
-studio.project.json paths. Every reopen uses the same gateway/loader; a rejected
-candidate does not commit a new session. In the settings wizard, recent entries
-are displayed as untrusted path hints. Guided workflows, watcher, demo, native
-ACL/symlink tests and UIA gates remain **open / NotRun**. See
+were partially implemented in that proposed source snapshot. Current status is
+tracked by WELCOME-01, the task matrix above and the current Settings/Setup
+implementation ledger; this historical note is not evidence of today's source
+or CI state. Recent hints remain untrusted and every open is revalidated by the
+loader. Native ACL/symlink and UIA gates remain **open / NotRun**. See
 [implementation ledger](PLAN_UXV2-SETTINGS-SETUP.md).
 
 ## WELCOME-01 · Guided read-only tasks
@@ -136,3 +135,45 @@ UIv2 build passes with 84 warnings and 0 errors. This is deterministic policy
 coverage, not a simulated OS buffer overflow: forced FileSystemWatcher overflow,
 watcher fault delivery on Windows, and continuous no-child-process observation
 remain NotRun.
+
+### WELCOME-04 · Dispatcher routing smoke (23.11.2026)
+
+The signal delivery path is now factored into `ManifestWatchSignalRouter`, which
+is called by `StudioRoot` with the UI dispatcher, a read of current accepted
+identity and the existing stale/stop effect. UIv2 smoke drives that same router
+through a deterministic queue: a current synthetic fault is inert before the UI
+callback runs, then disables monitoring, marks stale, preserves the last-good
+session reference and requests no reload. A queued fault is revalidated at
+delivery and ignored after session/generation replacement. The smoke now passes
+1008 checks; Release x64 build passes (84 warnings, 0 errors). This covers the
+shared dispatcher-routing decision and effect contract; actual Reactor window
+state binding, `FileSystemWatcher.Error` delivery and OS overflow remain
+NotRun.
+
+**Integration fault delivery detail:** `StudioProjectWatcher.Error` now delegates to the same internal `PublishFault` method exercised by `WorkspaceReload.Smoke` with a synthetic exception. The test confirms diagnostic delivery and that a throwing fault subscriber does not prevent a later subscriber. `Studio S03 workspace reload smoke PASS`. It does not invoke the OS `FileSystemWatcher.Error` callback or force an overflow.
+
+## WELCOME-05 · Missing Recent manifest keeps last-good session (23.11.2026)
+
+A Recent entry remains a fully-qualified but untrusted path hint; the loader
+revalidates the manifest and referenced bytes on every open. `WorkspaceReload.Smoke`
+now loads a last-good session, moves its manifest away, explicitly reloads the
+same path and asserts a rejected event while retaining the exact accepted
+session object; the fixture restores the manifest in `finally`. The targeted
+`dotnet run --project tests/CircuitWeave.Studio.WorkspaceReload.Smoke -c Release`
+passed. This verifies loader/coordinator refusal and last-good retention. It does
+not exercise the native Recent button, stale banner, ACL or reparse-point path;
+those remain open.
+
+## WELCOME-06 · Current Release sample and Recent persistence (23.11.2026)
+
+Native Release x64 UIv2 opened the explicit HybridCPU sample from Project
+Overview using its normal loader. The window title showed `NOT VERIFIED`;
+Overview showed `Snapshot 1`, `Structural only`, and unavailable artifact
+coherence because the fixture has no digest/length pins. The app-local sample
+path was written to the six-entry Recent list; preferences SHA changed to
+`F32FAC91216A14F1E6713FBC1F2B1562F552AAF324B7D7E730B9F7FA1C382BE5`. One
+post-action process snapshot had no known EDA/producer process names. UIv2 was
+closed and the exact original preferences bytes restored (SHA-256
+`030FC2D0B12C067DDE7E82FFAA552A81FAC07B80BBFFE5649DEB52BC880D71AE`). This
+confirms one native sample/Recent flow only; it does not qualify producer output
+or continuous no-launch monitoring.

@@ -1,6 +1,8 @@
 # План рефакторинга внешних инструментов
 
-**Актуализация 2026-11-23:** основной интерфейс находится в `src/CircuitWeave.Studio.UIv2`. Tool Center UIv2 пассивно читает локальный профиль и pins. UIv2 approval bridge, runtime closure и lifecycle viewers остаются открытыми. Ниже зафиксированы возможности и проверки прежнего `src/CircuitWeave.Studio.WinUI`, включая перенос из `src/WinUI3v2` от 16.11.2026. Текущие приоритеты основного UI см. в [плане модернизации Studio](Studio_Refactoring_Plan.md).
+**Актуализация 2026-11-23:** основной интерфейс находится в `src/CircuitWeave.Studio.UIv2`. Tool Center UIv2 пассивно читает локальный профиль и pins. UIv2 approval bridge, runtime closure и lifecycle viewers остаются открытыми. Нижеследующие записи о прежнем `src/CircuitWeave.Studio.WinUI` и переносе из `src/WinUI3v2` от 16.11.2026 — исторический журнал, не активные задачи на модернизацию legacy UI. Старый WinUI остаётся только справочным архивом. Текущие приоритеты основного UI см. в [плане модернизации Studio](Studio_Refactoring_Plan.md).
+
+**Платформа:** standalone запуск/портирование CircuitWeave Studio под Linux не планируется. Linux поддерживается только для требований интеграции external tools, когда Windows-hosted Studio вызывает/обслуживает их через WSL по утверждённому host workflow. WSL сам по себе не является production security boundary; запуск остаётся gated по pinned identity, approval, resource bounds, cancellation и отдельному evidence roadmap.
 
 **Историческая граница изменений (2026-11-15; интеграция registry superseded):**
 на тот момент legacy `src/CircuitWeave.Studio.WinUI` был запрещён к изменению без

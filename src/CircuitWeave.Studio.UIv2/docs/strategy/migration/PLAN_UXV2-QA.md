@@ -227,3 +227,78 @@ continuous process monitoring remain NotRun. Hosted CI is unavailable and
 remains Unknown; this is not release qualification.
 
 **Native WELCOME-04 acceptance increment 23.11.2026:** Release UIv2 launched with a temporary copy of the repository fixture. UIA confirmed default-off; after explicit opt-in and a whitespace-only manifest update, the same `Snapshot 1` remained and the Overview became stale with guided actions disabled. Explicit re-open presented the standard picker; cancelling preserved stale/last-good state. No producer, EDA or viewer launch was seen in the post-interaction process snapshot (no direct Studio child and none of the scanned EDA process names). This is a one-host/default-DPI spot check, not a continuous process audit or forced-overflow/DPI/accessibility gate.
+
+**QA-01 current-tree workflow 23.11.2026:** reran the exact root workflow commands against local HEAD `13bf533474f043d861063945c2f7f77cb559e1c0` and its uncommitted working tree. Root restore and Release x64 UIv2 solution build passed (84 warnings, 0 errors); UIv2 pure smoke passed 1008; WorkspaceReload passed; WorkspaceSecurity passed with only the Windows symbolic-link privilege fixture skipped; Studio integration passed; repository ConsumerE2E passed 9 checks. This is local evidence for this working tree. The branch is one commit ahead of `origin/master` and contains uncommitted changes; `gh` is unavailable and the public Actions page/API did not expose a run (404), so hosted status/logs for this exact state are Unknown. Native window/UIA/Narrator, DPI, High Contrast, full keyboard/focus, drag/reorder and continuous child-process monitoring remain NotRun. No release qualification is claimed.
+
+**Native focus recheck 23.11.2026 — current Release x64:** launched the rebuilt UIv2 with the explicit repository HybridCPU sample (`NOT VERIFIED`). At startup UIA reported the root pane focused. Opening Sources via the stage explorer showed the accepted, read-only captured C# document and focused the Symbols search field. `Ctrl+Tab` selected Overview and showed its content, but focus returned to the root pane; another `Ctrl+Tab` selected Sources and restored its search field focus. This confirms stage content selection and one usable Sources focus path, while root focus remains after startup and on Overview. The publication picker opened and was cancelled without changing the accepted sample. Capture was 1426×746; DPI and accessibility modes were not identified or changed. One process snapshot showed no direct Studio child and no scanned EDA process name; this is not continuous monitoring. Exact artifact tabs, revision restoration, drag/reorder, Narrator, High Contrast, DPI and full native acceptance remain NotRun.
+
+**QA-01 / DOCS-02 focus follow-up 23.11.2026:** inspected the running Release x64
+process after the current binary was written. Its native AX snapshot still
+reported the root pane focused on Overview, despite the new explicit Overview
+focus target. This confirms the UIA-reported Overview focus issue persists; it
+does not establish whether a visual keyboard cue is present. The window did not
+open an exact artifact, so the new `ArtifactDocumentPanel` hook is **NotRun**.
+Exact-artifact focus, revision recovery, split/reorder, full keyboard,
+UIA/Narrator, High Contrast and DPI are **NotRun**. Keep this separate from
+local build/smoke evidence; no release or accessibility qualification is
+implied.
+
+**QA-01 current-tree workflow rerun 23.11.2026:** reran the exact steps from `.github/workflows/ui-v2-windows.yml` on HEAD `13bf533474f043d861063945c2f7f77cb559e1c0` plus the existing uncommitted worktree. The running UIv2 process was closed through its window before build. `dotnet restore CircuitWeave.Studio.UIv2.slnx` passed; Release x64 solution build passed with 0 warnings and 0 errors; `UIv2.Smoke` passed 1009 checks; `WorkspaceReload.Smoke` passed; `WorkspaceSecurity.Smoke` passed with the Windows symbolic-link fixture skipped because the privilege was unavailable (junction, hard-link and directory-replacement checks passed); Studio integration smoke passed; repository-sample ConsumerE2E passed 9 checks. This is local workflow evidence for a dirty tree, not hosted CI or release qualification. `global.json` and `ui-v2-windows.yml` both pin SDK 11.0.100. Hosted CI for these uncommitted changes remains Unknown: local HEAD is one commit ahead of `origin/master`, `gh` is unavailable, and unauthenticated Actions API returned 404. Native UIA still reports root-pane focus on Overview in the rebuilt Release process; exact-artifact focus, full keyboard, split/reorder, Narrator, High Contrast, DPI and continuous process monitoring remain NotRun.
+
+**QA-01 native follow-up 23.11.2026 — same rebuilt Release x64:** launched the output after the successful workflow build. Startup displayed the explicit Open-publication action with a visible keyboard focus outline while AX reported the root pane. The explicit repository HybridCPU test-project action opened through its normal loader as `NOT VERIFIED` / `Structural only`; Overview's Watch button also had a visible focus outline while AX again reported the root pane. Sources displayed the captured read-only `AddWordSample.cs` and AX focused its Symbols search field; `Ctrl+Tab` returned to Overview with AX root-pane focus. This confirms the visual keyboard cue and UIA focus report disagree on Overview; no Narrator run was made. An attempt to continue into the pinned exact-artifact fixture was stopped when the app reported ongoing user input; that fixture and its focus remain NotRun. This spot check did not change display/DPI/accessibility settings and is not full native acceptance.
+
+**QA-01 Overview focus retry increment 23.11.2026:** added selected-route state, a generation-scoped focus request, XamlRoot key/pointer input tracking, a single retry while focus remains unclaimed, and pure policy coverage. UIv2 smoke passed 1024 checks; isolated Release x64 build passed with 84 warnings and 0 errors. Native test on that exact isolated build opened the repository sample as `NOT VERIFIED`, navigated Sources → Overview with `Ctrl+Tab`, and still reported UIA focus on the pane; a subsequent `Tab` focused the left stage-navigation buttons rather than the Overview action. On initial startup the action showed a visible focus outline while UIA still reported the pane. Thus the bounded source change does not close the native UIA focus defect; investigate the Reactor/WinUI focus provider and page activation lifecycle before claiming recovery. Narrator, High Contrast, DPI and full keyboard acceptance remain NotRun.
+
+**QA-01 focus gate correction 23.11.2026:** code review found that the prior guard treated any non-target descendant of Overview (including generic scroll/pane containers) as user-owned focus and could skip `Button.Focus()` before trying. The guard now allows generic containers while retaining protection for tab-stop controls and the XamlRoot input-generation cancellation. A second review finding resets the remembered focus identity on deselection, so returning to the same project/revision can request focus again. UIv2 smoke remains PASS (1024); isolated Release x64 build after these corrections passed (84 warnings, 0 errors). Native test on that exact build opened the explicit HybridCPU sample through its UI action, correctly marked `NOT VERIFIED` / `Structural only`; however UIA still reported the root pane after load and after Tab. This correction therefore remains unconfirmed against native focus and QA-01 stays open. Resolve the visual cue/UIA discrepancy with a targeted focus trace or native accessibility inspection before changing more focus policy. Producer and EDA processes were not launched by the sample action.
+
+**UIv2 sample-path persistence observation 23.11.2026:** explicit open of the repository HybridCPU sample in the isolated native UIv2 build wrote its validated sample path into `UiUserPreferences.Recent`. The current preferences hash is `030FC2D0B12C067DDE7E82FFAA552A81FAC07B80BBFFE5649DEB52BC880D71AE` (baseline before this native sample action was `50DFD38AAA87F8184EEF9CB4DCF945798C7A453E997446CAC406BFF460CA2AF8`). Inspection shows Language=Russian, Theme=Light, Density=Compact, ReducedMotion=false, and the original local tools ProfilePath are preserved; Recent now contains the temporary isolated-build sample paths. This confirms that the explicit sample loader updates local recent hints; it does not test Settings Finish/restart persistence. The paths remain untrusted hints and are revalidated on reopen.
+
+**Separate native sample/profile recheck later on 23.11.2026:** do not combine its preference hashes or sample location with the preceding historical run. This Release x64 pass began with SHA `030FC2D0B12C067DDE7E82FFAA552A81FAC07B80BBFFE5649DEB52BC880D71AE`, opened the app-local Release sample (not the repository sample), observed SHA `F32FAC91216A14F1E6713FBC1F2B1562F552AAF324B7D7E730B9F7FA1C382BE5` after Recent was updated, then closed the app and restored the original bytes; final SHA again matched `030FC2D0B12C067DDE7E82FFAA552A81FAC07B80BBFFE5649DEB52BC880D71AE`. See [WELCOME-06](PLAN_UXV2-WELCOME.md), [TOOLS-05](PLAN_UXV2-TOOLS.md), and the [Studio refactoring plan](../../../../../docs/roadmap/Studio_Refactoring_Plan.md). The sample remains untrusted and `NOT VERIFIED`; this does not qualify producer output or continuous no-launch monitoring.
+
+**QA-01 Overview focus lifecycle correction 23.11.2026:** the temporary native trace showed listener setup could run before the selected Overview target had a loaded `XamlRoot`; `inputAtRequest` then remained unset and the later request cancelled before `Button.Focus()`. Input listeners now attach/rebaseline immediately before the bounded focus attempt, after the target is loaded; the gate only preserves an interactive focus already inside Overview. On an isolated Release x64 build, the trace confirmed `FocusResult=True` and `FocusManager.GetFocusedElement` resolving to the target Button on startup, sample load, and `Ctrl+Tab` return from Sources. Native screenshots showed the focus cue on Watch after return; a subsequent Tab moved to the first Overview action. UIv2 pure smoke passed 1024; final non-instrumented Release x64 build passed (84 warnings, 0 errors). The CUA accessibility tree still reported the containing pane instead of the focused Button, so native UIA/Narrator acceptance is not closed and requires independent verification. Temporary diagnostic instrumentation was removed from source. The sample remains explicitly `NOT VERIFIED` / `Structural only`; no producer or EDA process was launched.
+
+**QA-01 native inspector attempt 23.11.2026:** Windows SDK Inspect was present
+at `C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\inspect.exe`,
+but its UIAccess window was at a higher integrity level than the CUA helper;
+the helper could not control its target-selection/focus-tracking UI. The SDK
+`VisualUIAVerifyNative.exe` also could not start its verification workflow
+because registration of global hotkey Ctrl+Shift+F5 failed. No independent
+Inspect/UIAVerify result was obtained. Treat native UIA/Narrator and the
+Overview visual-cue versus AX-focus discrepancy as **NotRun / unresolved**;
+the helper's pane-only AX snapshot is not evidence of a product defect.
+
+**QA-01 native Settings Cancel 23.11.2026:** on the isolated Release x64 build,
+staged Dark while saved Theme was Light in Settings step 2/6 and pressed Cancel.
+The wizard closed to Overview; preferences SHA-256 remained exactly
+`030FC2D0B12C067DDE7E82FFAA552A81FAC07B80BBFFE5649DEB52BC880D71AE`.
+This confirms the Cancel discard path for Theme only. Other fields and UIA /
+Narrator acceptance remain open.
+
+**QA-01 bounded target-readiness retry 23.11.2026:** code review found that the
+Overview focus effect stopped immediately when its action `ElementRef` was null;
+only a found-but-unloaded Button received a Loaded retry. Input listeners are now
+attached using the page ScrollViewer's `XamlRoot` when the action ref is not yet
+available, and a single bounded target-readiness retry uses the same selected
+route, active window, generation, unchanged-input and attempt-limit gates. Pure
+UIv2 smoke passed 1029 checks; Release x64 UIv2 project build passed with 83
+warnings and 0 errors. This is a lifecycle improvement based on source review,
+not evidence that it resolves the native pane-vs-button AX discrepancy. Native
+UIA/Narrator, keyboard, DPI and High Contrast remain NotRun; no focus defect is
+closed by this change alone.
+
+**QA-01 focus observation gap correction 23.11.2026:** review found that the
+input listeners were attached only after two dispatcher turns, leaving an
+unobserved interval where user input could be missed and later focus restoration
+could steal focus. `ProjectOverviewPage` now subscribes to the XamlRoot content
+before scheduling any dispatcher work, captures the input-generation baseline
+there, and refuses automatic focus if the listener was late or its root changed.
+Pure UIv2 smoke passed 1031 checks (including late/missing/lost-observation
+negative cases); Release x64 UIv2 project build passed (83 warnings, 0 errors).
+On that freshly built binary, Windows `AutomationElement.FocusedElement`
+reported the startup target `Открыть проверенный манифест проекта Studio` as a
+`ControlType.Button` with `HasKeyboardFocus=true`. The computer-use tree still
+reported the containing pane, so that provider view is not a reliable focused
+element query. This confirms initial focus only; the explicit sample-open,
+Ctrl+Tab return, early-input cancellation, exact-artifact tabs and revision
+recovery were not exercised on this build. Narrator, full keyboard, DPI and
+High Contrast remain NotRun; QA-01/DOCS-02 stay open.

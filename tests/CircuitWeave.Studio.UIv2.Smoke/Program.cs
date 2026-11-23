@@ -31,9 +31,12 @@ checks += ComparisonSmoke.Run();
 checks += SourceEditorS01Checks.Run();
 checks += SourceLocalizationSmoke.Run();
 checks += SettingsLocalizationSmoke.Run();
+checks += BindingsLocalizationSmoke.Run();
+checks += HwirLocalizationSmoke.Run();
 checks += ImportTemplateSmoke.Run();
 checks += SourceStageThreeChecks.Run();
 checks += OverviewCapabilitiesSmoke.Run();
+checks += OverviewFocusPolicySmoke.Run();
 checks += ToolProfileSmoke.Run();
 checks += ToolCenterLayoutSmoke.Run();
 checks += BindingMatrixLayoutSmoke.Run();
@@ -238,6 +241,15 @@ try
           reopened.Density == persistDraft.Density && reopened.ReducedMotion == persistDraft.ReducedMotion &&
           reopened.ProfilePath == persistDraft.ProfilePath && reopened.Recent.SequenceEqual(persistDraft.Recent),
         "SET: saved theme, language, density, motion and tool profile hint survive reopening the local settings file");
+    byte[] validSettings = File.ReadAllBytes(settingsFile);
+    bool rejectedNullRecent = !UiPreferenceStore.TrySave(persistDraft with { Recent = null! }, out _, settingsFile);
+    Check(rejectedNullRecent && File.ReadAllBytes(settingsFile).SequenceEqual(validSettings) &&
+          UiPreferenceStore.Load(settingsFile).Recent.SequenceEqual(persistDraft.Recent),
+        "SET: null Recent list is rejected without throwing or replacing the last valid settings bytes");
+    bool rejectedNullPreferences = !UiPreferenceStore.TrySave(null!, out _, settingsFile);
+    Check(rejectedNullPreferences && File.ReadAllBytes(settingsFile).SequenceEqual(validSettings) &&
+          UiPreferenceStore.Load(settingsFile).Recent.SequenceEqual(persistDraft.Recent),
+        "SET: null preferences are rejected without throwing or replacing the last valid settings bytes");
 }
 finally
 {
@@ -352,6 +364,37 @@ var resetLayout = UiLayoutStore.Restore(artifactDocs, artifactSession, badLayout
 Check(badLayout is null && resetLayout.Revision == artifactDocs.Revision &&
     resetLayout.Artifacts.Tabs.Count == 0 && resetLayout.ActiveArtifact is null,
     "UXV2-DOCS malformed persisted layout safely resets at current epoch");
+var pinnedLayoutSource = artifactDocs.PinArtifact(artifactA);
+var savedArtifactLayout = UiLayoutStore.Capture(pinnedLayoutSource, layout);
+var nextArtifactRevision = artifactDocs.NewSnapshot("p");
+var restoredArtifactLayout = UiLayoutStore.Restore(nextArtifactRevision, artifactSession,
+    UiLayoutStore.Parse(UiLayoutStore.Serialize(savedArtifactLayout)));
+Check(restoredArtifactLayout.Revision == nextArtifactRevision.Revision &&
+    restoredArtifactLayout.Artifacts.Tabs.Select(t => t.Key.ArtifactId)
+        .SequenceEqual(["rtl-a", "rtl-b"]) &&
+    restoredArtifactLayout.Artifacts.Tabs.All(t => t.Key.Revision == nextArtifactRevision.Revision) &&
+    restoredArtifactLayout.Artifacts.Tabs[0].Pinned &&
+    restoredArtifactLayout.ActiveArtifact?.ArtifactId == "rtl-b" &&
+    restoredArtifactLayout.Artifacts.Secondary?.ArtifactId == "rtl-a" &&
+    restoredArtifactLayout.Artifacts.Tabs.All(t =>
+        t.Key.Sha256 == (t.Key.ArtifactId == "rtl-a" ? exactSha : otherSha) &&
+        t.Key.ViewKind == nameof(StudioArtifactKind.SystemVerilog)),
+    "UXV2-DOCS exact tabs re-admit at the new revision and restore order, pin, active and secondary identities");
+var wrongShaLayout = savedArtifactLayout with
+{
+    Artifacts = savedArtifactLayout.Artifacts.Select(t => t.ArtifactId == "rtl-a"
+        ? t with { Sha256 = otherSha } : t).ToArray()
+};
+var refusedWrongShaRestore = UiLayoutStore.Restore(nextArtifactRevision, artifactSession, wrongShaLayout);
+var missingArtifactSession = artifactSession with { Artifacts = [inspectedRtl] };
+var refusedMissingRestore = UiLayoutStore.Restore(nextArtifactRevision, missingArtifactSession,
+    savedArtifactLayout);
+Check(refusedWrongShaRestore.Artifacts.Tabs.Count == 0 &&
+      refusedWrongShaRestore.ActiveArtifact is null &&
+      refusedMissingRestore.Artifacts.Tabs.Count == 0 && refusedMissingRestore.ActiveArtifact is null &&
+      refusedWrongShaRestore.Revision == nextArtifactRevision.Revision &&
+      refusedMissingRestore.Revision == nextArtifactRevision.Revision,
+    "UXV2-DOCS wrong SHA or missing artifact rejects the entire restore without leaking an old-revision tab");
 
 using var gate = new ProjectLoadGate();
 var t1 = gate.Begin();

@@ -61,6 +61,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ArtifactTextPreviewProjection.cs" Link="ArtifactTextPreviewProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ManifestWatchIdentity.cs" Link="ManifestWatchIdentity.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ManifestWatchPolicy.cs" Link="ManifestWatchPolicy.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ManifestWatchSignalRouter.cs" Link="ManifestWatchSignalRouter.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/VerifiedArtifactTextPreviewReader.cs" Link="VerifiedArtifactTextPreviewReader.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/UiLayoutState.cs" Link="UiLayoutState.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/UiLayoutStore.cs" Link="UiLayoutStore.cs" />
@@ -99,9 +100,13 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageOverviewProjection.cs" Link="StageOverviewProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Localization/OverviewUiStrings.cs" Link="OverviewUiStrings.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Localization/SourceUiStrings.cs" Link="SourceUiStrings.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Localization/BindingsUiStrings.cs" Link="BindingsUiStrings.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Localization/HwirUiStrings.cs" Link="HwirUiStrings.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/RepositorySampleLocator.cs" Link="RepositorySampleLocator.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Analytics/EngineeringAnalyticsProjection.cs" Link="EngineeringAnalyticsProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/PassiveToolProfile.cs" Link="PassiveToolProfile.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Settings/SettingsWizardDraftPolicy.cs" Link="SettingsWizardDraftPolicy.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Pages/OverviewFocusPolicy.cs" Link="OverviewFocusPolicy.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/ToolReadiness.cs" Link="ToolReadiness.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Traceability/ExactSourceTarget.cs" Link="ExactSourceTarget.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Traceability/TraceabilityProjection.cs" Link="TraceabilityProjection.cs" />

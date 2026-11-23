@@ -4,7 +4,7 @@
 
 ## 1. Ценность и границы
 
-Перенести действительно работающие пользовательские возможности старого `CircuitWeave.Studio.WinUI` в `CircuitWeave.Studio.UIv2` **аддитивно**: существующие UIv2 рабочие экраны не переписывать, только закрывать недостающие сценарии. Факт наличия C# кода в старом приложении не означает успешной native Windows QA. Статусы `Present`, `NotRun`, `Unqualified`, `Blocked`, `Stale`, `Qualified` и `Verified` не взаимозаменяемы.
+Развивать RTL viewer и диагностику непосредственно в `CircuitWeave.Studio.UIv2`, сохраняя текущие рабочие экраны и закрывая подтверждённые пробелы. Старый `CircuitWeave.Studio.WinUI` исключён из дальнейшей модернизации; исторические упоминания в записях не задают scope. Статусы `Present`, `NotRun`, `Unqualified`, `Blocked`, `Stale`, `Qualified` и `Verified` не взаимозаменяемы.
 
 **Непреодолимая граница:** SV compilation, compiler source-map authority и EDA host ownership вне UIv2.
 
@@ -21,7 +21,7 @@
 ## 3. Backlog — весь выявленный недостающий функционал
 
 - [ ] **S05-RTL-T01.** Сохранить read-only RTL viewer, bounded lexical navigation, netlist connectivity и диагностику в UIv2.
-- [ ] **S05-RTL-T02.** Перенести улучшенные old code-document controls: per-artifact tabs, compare, selection/search and syntax/diagnostic panels.
+- [~] **S05-RTL-T02.** UIv2 owns per-artifact tabs through shared DOCS host and includes bounded search/selection and syntax/diagnostic panels; producer-bound source spans and exact diagnostic navigation remain open.
 - [ ] **S05-RTL-T03.** Подключить Yosys JSON connectivity только как validated producer artifact с bounded parser/reader текущего SDK, без универсального SV parser.
 - [ ] **S05-RTL-T04.** Перенести ясную разницу between lint candidate, published diagnostics, accepted RTL и independently verified correspondence.
 - [ ] **S05-RTL-T05.** Verible/Slang/Yosys выводить через existing pinned host только при явно разрешённой операции, source execution оставить Blocked по isolation gate.
@@ -30,7 +30,7 @@
 
 ## 4. План поставки отдельными PR
 
-1. **Inventory + contracts:** проверить реально подключённые old handlers и текущий UIv2 API; составить матрицу «есть / partial / blocked», зафиксировать producer owner. Никакого переименования `NotRun` в `Verified`.
+1. **Inventory + contracts:** сверять текущие UIv2 компоненты с опубликованными producer contracts; составить матрицу «есть / partial / blocked», зафиксировать owner. Старый WinUI не является scope модернизации. Никакого переименования `NotRun` в `Verified`.
 2. **Read-only view model + UI:** подключить только валидированные `StudioWorkspaceSession`/artifact identities; использовать bounded projections, cancellation и существующие WinUI 3/Reactor controls. Оставить явные empty/blocked states.
 3. **UX wiring:** tab/focus/Inspector/selection/Command Palette интегрировать в текущий shell; не создавать второй navigation/host; внешние инструменты — только existing approved integration.
 4. **Negative smoke + native gates:** написать сценарии, выполнить на .NET 11 Windows, получить логи, screenshots/UIA/Narrator/DPI и zero unsolicited process observation. Обновить strategy ledger и acceptance отдельным коммитом.
@@ -110,3 +110,14 @@ Windows-приёмки.
 ## Локальная проверка подсветки · 18.11.2026
 
 Палитра подключается к фактически созданному элементу и обновляется при смене темы и High Contrast. Если регистрация системного события недоступна, состояние High Contrast считывается таймером до размонтирования. На Windows в Light визуально проверены SystemVerilog и MLIR на публикации stage-aware fault winner; CI, Dark и High Contrast acceptance остаются NotRun. Smoke проверяет границы страниц и сохранение текста. Подсветка лексическая и не является семантическим анализом.
+
+## RTL-04 · Preserve read-only preview tab-stop policy (23.11.2026)
+
+Release build analysis found `ReadOnlyText` setting `IsTabStop` through a raw
+`.Set(...)` callback. Reactor resets pooled properties on return, so that value
+could be lost on rerender and read-only code preview could re-enter keyboard
+traversal. The helper now uses the `IsTabStop(!gutter)` modifier supported by
+the control builder. Release x64 UIv2 project build passes with 83 warnings
+and 0 errors; the prior `REACTOR_POOL_001` warning at this control is gone.
+This is build/analyzer evidence, not native keyboard/UIA acceptance; RTL focus,
+selection and keyboard traversal remain open.

@@ -10,7 +10,8 @@ namespace CircuitWeave.Studio.UIv2.Pages;
 internal sealed record SessionPageProps(StudioWorkspaceSession? Session, bool Stale,
     long Revision = 0, string? SelectedHwirNode = null);
 internal sealed record HwirPageProps(StudioWorkspaceSession? Session, bool Stale,
-    string? SelectedId, Action<string> SelectNode, long Revision);
+    string? SelectedId, Action<string> SelectNode, long Revision,
+    UiLanguage Language = UiLanguage.English);
 internal sealed record SourcePageProps(StudioWorkspaceSession? Session, bool Stale,
     long Revision, Action OpenPublication, Action<SourceWorkspaceSelection?> ShowSourceDetails,
     SourceComparisonPin? Pinned, Action<SourceComparisonPin?> Pin,
@@ -21,7 +22,8 @@ internal sealed record BindingsPageProps(StudioWorkspaceSession? Session,
     BindingRowSelection? Selected, Action<BindingRowSelection> Select,
     Action<WorkbenchView> Navigate,
     Action<string, string?> SelectArtifacts, bool ArtifactChoiceBusy,
-    Action CancelArtifactChoice, Action ChangeArtifactChoice);
+    Action CancelArtifactChoice, Action ChangeArtifactChoice,
+    UiLanguage Language = UiLanguage.English);
 internal sealed record RtlPageProps(StudioWorkspaceSession? Session, bool Stale, long Revision);
 
 internal sealed record ToolCenterPageProps(ToolProfileSnapshot Profile,

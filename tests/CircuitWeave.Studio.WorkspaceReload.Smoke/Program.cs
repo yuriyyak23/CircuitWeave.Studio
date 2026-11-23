@@ -100,6 +100,33 @@ try
         "published inspection list is not mutable List");
     Check(firstSession.ArtifactSetCoherence == StudioArtifactSetCoherence.Pinned,
         "fully pinned v1 publication exposes available artifact coherence");
+
+    // A persisted Recent entry is only a path hint. If the manifest disappears,
+    // a reload must refuse it without replacing the already accepted snapshot.
+    var missingManifestPath = manifestPath + ".recent-missing";
+    var missingManifestEvents = new ConcurrentQueue<StudioWorkspaceReloadEventArgs>();
+    using (var missingManifestCoordinator = new StudioWorkspaceReloadCoordinator(
+               manifestPath, loader.OpenAsync, TimeSpan.FromSeconds(5)))
+    {
+        await missingManifestCoordinator.ReloadAsync();
+        var acceptedBeforeMissing = missingManifestCoordinator.CurrentSession;
+        Check(acceptedBeforeMissing?.Project.ProjectId == "first",
+            "Recent missing-manifest fixture establishes last-good session");
+        missingManifestCoordinator.StateChanged += (_, e) => missingManifestEvents.Enqueue(e);
+        File.Move(manifestPath, missingManifestPath);
+        try
+        {
+            await missingManifestCoordinator.ReloadAsync();
+            Check(ReferenceEquals(missingManifestCoordinator.CurrentSession, acceptedBeforeMissing) &&
+                missingManifestEvents.Any(e => e.Phase == StudioWorkspaceReloadPhase.Rejected &&
+                    e.CurrentSession?.Project.ProjectId == "first"),
+                "missing Recent manifest is refused and the last-good accepted session remains available");
+        }
+        finally
+        {
+            File.Move(missingManifestPath, manifestPath, overwrite: true);
+        }
+    }
     if (OperatingSystem.IsWindows() && System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture ==
         System.Runtime.InteropServices.Architecture.X64)
     {
@@ -583,6 +610,23 @@ try
         for (var i = 0; i < 30; i++) await Publish(first.Manifest);
         await Eventually(() => Volatile.Read(ref delivered) > 0,
             "watcher notifies healthy subscriber after burst");
+    }
+
+    var faulted = 0;
+    var faultDiagnostic = "";
+    using (var faultWatcher = new StudioProjectWatcher(manifestPath, TimeSpan.FromSeconds(30)))
+    {
+        faultWatcher.Faulted += (_, _) => throw new InvalidOperationException("broken fault observer");
+        faultWatcher.Faulted += (_, e) =>
+        {
+            Interlocked.Increment(ref faulted);
+            faultDiagnostic = e.Diagnostic;
+        };
+        faultWatcher.PublishFault(new IOException("synthetic buffer overflow"));
+        Check(Volatile.Read(ref faulted) == 1 &&
+              faultDiagnostic.Contains("synthetic buffer overflow", StringComparison.Ordinal),
+            "synthetic watcher fault is delivered to healthy observers despite a throwing subscriber");
+        faultWatcher.Dispose(); // cancel the scheduled rescan before any change notification
     }
 
     var late = new TaskCompletionSource<StudioLoadResult<StudioWorkspaceSession>>(

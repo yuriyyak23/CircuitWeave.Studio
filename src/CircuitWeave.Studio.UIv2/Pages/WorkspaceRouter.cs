@@ -17,7 +17,8 @@ namespace CircuitWeave.Studio.UIv2.Pages;
 
 internal static class WorkspaceRouter
 {
-    internal static Element Render(WorkbenchView view, StudioWorkspaceSession? session,
+    internal static Element Render(WorkbenchView view, bool isSelected,
+        StudioWorkspaceSession? session,
         Action<WorkbenchView> navigate, Action browse, string? selectedNode,
         Action<string> selectNode, bool stale, long revision,
         Action<SourceWorkspaceSelection?> showSourceDetails,
@@ -43,7 +44,8 @@ internal static class WorkspaceRouter
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision,
                 openImportTemplate, openArtifact, openSetup, repositorySamplePath, openSample,
-                manifestWatchEnabled, manifestWatchNotice, toggleManifestWatch, language)),
+                manifestWatchEnabled, manifestWatchNotice, toggleManifestWatch, language,
+                IsSelected: isSelected)),
         WorkbenchView.ImportTemplate => Microsoft.UI.Reactor.Factories.Component<
             ImportTemplatePage, ImportTemplatePageProps>(new(importTemplateState,
                 browseImportSource, browseImportDestination, createImportTemplate,
@@ -55,10 +57,11 @@ internal static class WorkspaceRouter
         WorkbenchView.Bindings => Microsoft.UI.Reactor.Factories.Component<
             BindingsWorkspacePage, BindingsPageProps>(new(
                 session, bindings, stale, revision, selectedBinding, selectBinding, navigate,
-                selectBindingArtifacts, bindingChoiceBusy, cancelBindingArtifacts, changeBindingArtifacts))
+                selectBindingArtifacts, bindingChoiceBusy, cancelBindingArtifacts, changeBindingArtifacts,
+                language))
             .WithKey("bindings:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Hwir => Microsoft.UI.Reactor.Factories.Component<
-            HwirWorkspacePage, HwirPageProps>(new(session, stale, selectedNode, selectNode, revision))
+            HwirWorkspacePage, HwirPageProps>(new(session, stale, selectedNode, selectNode, revision, language))
             .WithKey("s03:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Optimization => Microsoft.UI.Reactor.Factories.Component<
             OptimizationWorkspacePage, SessionPageProps>(new(session, stale, revision))

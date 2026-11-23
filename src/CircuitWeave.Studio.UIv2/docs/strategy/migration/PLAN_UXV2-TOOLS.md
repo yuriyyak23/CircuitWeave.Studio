@@ -1,10 +1,10 @@
 # UXV2-TOOLS · Safe Tool Capability Inspector UX11 — план переноса и закрытия UX-фазы
 
-**Приоритет:** P1. **Статус:** *Partial · passive profile inspector proposed in Draft PR; CI/native acceptance NotRun until evidence*. **Baseline:** `master` `f76f2dcace434877a644ec70e42b0e2f682f47cc` (18.11.2026). **Owner:** UIv2 read-only presentation; исключения требуют отдельного владельца. **Нормативная стратегия:** [SHARED-UX](../SHARED-UX.md) / [DELIVERY-PLAN](../DELIVERY-PLAN.md), [DATA-AND-TRUST](../DATA-AND-TRUST.md), [ACCEPTANCE](../ACCEPTANCE.md), [External Tools Roadmap](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/docs/roadmap/External_Tools_Refactor_Plan.md).
+**Приоритет:** P1. **Статус:** *Partial · passive profile inventory and runtime declarations are implemented in UIv2; host approval, execution and viewer handoff remain blocked/security-owned; native acceptance is incomplete*. **Historical baseline:** `master` `f76f2dcace434877a644ec70e42b0e2f682f47cc` (18.11.2026); later entries below describe additional local implementation, not hosted CI. **Owner:** UIv2 read-only presentation; exceptions require their own owner. **Нормативная стратегия:** [SHARED-UX](../SHARED-UX.md) / [DELIVERY-PLAN](../DELIVERY-PLAN.md), [DATA-AND-TRUST](../DATA-AND-TRUST.md), [ACCEPTANCE](../ACCEPTANCE.md), [External Tools Roadmap](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/docs/roadmap/External_Tools_Refactor_Plan.md).
 
 ## 1. Ценность и границы
 
-Перенести действительно работающие пользовательские возможности старого `CircuitWeave.Studio.WinUI` в `CircuitWeave.Studio.UIv2` **аддитивно**: существующие UIv2 рабочие экраны не переписывать, только закрывать недостающие сценарии. Факт наличия C# кода в старом приложении не означает успешной native Windows QA. Статусы `Present`, `NotRun`, `Unqualified`, `Blocked`, `Stale`, `Qualified` и `Verified` не взаимозаменяемы.
+Развивать passive External Tools workflow в `CircuitWeave.Studio.UIv2` аддитивно, сохраняя его текущие рабочие экраны и закрывая подтверждённые пробелы. Старый `CircuitWeave.Studio.WinUI` исключён из дальнейшей модернизации; исторические заметки о нём не задают scope. Статусы `Present`, `NotRun`, `Unqualified`, `Blocked`, `Stale`, `Qualified` и `Verified` не взаимозаменяемы.
 
 **Непреодолимая граница:** Источник полномочий approved host, external tools isolation roadmap и security integration owner.
 
@@ -21,13 +21,13 @@
 
 ## 3. Backlog — весь выявленный недостающий функционал
 
-- [ ] **UXV2-TOOLS-T01.** Сохранить descriptive catalog и добавить read-only local profile/runtime declaration inventory через существующую безопасную интеграцию.
-- [ ] **UXV2-TOOLS-T02.** Перенести различение DownloadMetadata/SourceCheckout/Configured/InspectedBinary/HostAvailable/Blocked с конкретными reason codes.
-- [ ] **UXV2-TOOLS-T03.** Показывать SHA-pinned tool/runtime, reported installation, missing DLL, expected version, stale/approval-not-granted без ложного Ready.
-- [ ] **UXV2-TOOLS-T04.** One-use inspect/approve/fixed-argv version and GTKWave handoff могут вызываться только existing ToolCenterHostSession после explicit gesture и отдельного security QA.
-- [ ] **UXV2-TOOLS-T05.** Не переносить в UIv2 second ApprovedToolRegistry/ToolBridge/executor/sandbox, downloader, arbitrary shell commands.
-- [ ] **UXV2-TOOLS-T06.** Разбить адекватные UX adapters: Yosys JSON read, Verible lint, Graphviz candidate, GTKWave, formal reports, CSR/IP metadata как безопасные pass-through.
-- [ ] **UXV2-TOOLS-T07.** Пройти refusal/cancel/timeout/pin mismatch/symlink/source execution blocked/native no-launch regression.
+- [~] **UXV2-TOOLS-T01.** UIv2 reads the existing passive profile/runtime inventory; native accessibility and missing/stale/invalid-profile matrix remain open.
+- [~] **UXV2-TOOLS-T02.** Download/report/profile/pin readiness and refusal reasons are projected; truthful native coverage and some installation states remain open.
+- [~] **UXV2-TOOLS-T03.** Bounded executable/runtime hashes and PE inspection exist; runtime closure, exact version probes, missing-DLL native cases and approval remain unqualified.
+- [ ] **UXV2-TOOLS-T04 · Blocked/security-owned.** One-use inspect/approve/fixed-argv version and GTKWave handoff require an approved host, explicit consent, bounded cancellation/output and separate security acceptance.
+- [x] **UXV2-TOOLS-T05 · invariant.** UIv2 has no second ApprovedToolRegistry/ToolBridge/executor/sandbox, downloader or arbitrary shell commands; retain this boundary.
+- [ ] **UXV2-TOOLS-T06.** Provider workflows: safe Yosys JSON, Verible lint, Graphviz, GTKWave, formal reports and CSR/IP pass-through require their owners and admitted contracts.
+- [~] **UXV2-TOOLS-T07.** Pure negative checks and passive no-launch observations exist; refusal/cancel/timeout/symlink, native no-launch monitoring and release gates remain incomplete.
 
 ## 4. План поставки отдельными PR
 
@@ -46,7 +46,7 @@
 - [ ] Подтверждены `dotnet build`/smoke на Windows .NET 11, GUI/Narrator/UIA, High Contrast, 1366×768 и 1440×900, DPI 100/125/150/200%, focus/keyboard, performance и отсутствие спонтанных дочерних процессов.
 - [ ] Документация фазы обновлена с доказательствами, снимками экрана, результатами тестов, `NotRun` для непроведённых проверок и отдельными upstream blocker issues.
 
-## 18.11.2026 · Draft PR increment / source status (not Windows acceptance)
+## Historical 18.11.2026 · proposed-source status (not current CI/native acceptance)
 
 - **T01 Implemented in proposed source:** `PassiveToolProfile` projects the existing public `ExternalToolStartupSettingsLoader.LoadForInspectionAsync`; UI shows profile, installation/download report and typed pin inventory. No new parser, registry or host.
 - **T02 Partial:** `NotFound/Configured/Inspected/Blocked/Stale` and explicit reason codes; `HostAvailable` is displayed as unavailable, not forged. Download metadata stays visibly untrusted. Source checkout guidance comes only from `ExternalToolSetupGuidance`.
@@ -56,7 +56,7 @@
 - **T06 NotImplemented:** actual provider workflows remain phase-/security-owned.
 - **T07 Partial:** three pure TEST-ONLY assertions (no profile, wrong SHA, stale/no approval); Windows no-process/UIA/keyboard/DPI acceptance deferred.
 
-[Class-level wiring and acceptance notes](../../implementation/UXV2_TOOLS_PASSIVE_PROFILE.md). All local Windows tests NotRun; inspect the Draft PR's real Actions logs before recording PASS/FAIL.
+[Class-level wiring and acceptance notes](../../implementation/UXV2_TOOLS_PASSIVE_PROFILE.md). The 18.11 statement above that local Windows tests were NotRun belongs to that historical proposal snapshot; later dated entries record the checks actually run. Hosted CI and the remaining native acceptance matrix must still be verified independently.
 
 ## TOOLS-01 · Runtime declaration pages
 
@@ -104,3 +104,37 @@ the existing columns remain at 760 DIP and wider. Pure smoke covers compact,
 wide, threshold and non-finite widths. This changes presentation only; profile
 inspection remains passive, and no launch or approval path was added. Native
 compact-layout and accessibility acceptance remain NotRun.
+
+## TOOLS-04 · Current local profile byte recheck (23.11.2026)
+
+Passive inventory recheck of the still-selected profile found 10/10 executable
+SHA pins matching and 656/656 files matching across seven typed runtime pin
+sets. The installation report contains 19 declarations; eight directly
+corresponding profile pins match its declared version/path, while GTKWave/vvp
+are derived from the OSS CAD Suite. Windows file-version metadata is absent or
+non-informative for most binaries, and no command-line version probe was run.
+No executable launched. This confirms local declared-byte alignment only;
+dynamic closure, signatures, version execution, host approval, launch and
+production isolation stay Blocked/NotRun under their owners.
+
+## TOOLS-05 · Native current-profile inspection and sample flow (23.11.2026)
+
+The current Release x64 UIv2 opened Settings → passive diagnostics and read the
+selected local profile: 12 downloaded entries, 19 installation declarations,
+10 configured profile pins, `approval NO`, launch not permitted. Tool Center
+read the same profile as `Configured / TOOL_PROFILE_CONFIGURED_NOT_APPROVED`,
+`HostAvailable: 0 (adapter unavailable)`, no fixed-argv Run, and no startup
+problem. The explicit `Inspect SHA` action for `slang-server` returned
+`Inspected · TOOL_SHA_PE_INSPECTED_NO_APPROVAL`; it did not start the tool.
+No known EDA/producer process names were present in one post-action snapshot.
+
+The same UI then opened the explicit HybridCPU repository sample via Overview.
+The title showed `NOT VERIFIED`; Overview showed `Snapshot 1`,
+`Structural only`, and artifact coherence unavailable because pins are absent.
+Preferences Recent recorded the app-local sample path (preferences SHA changed
+to `F32FAC91216A14F1E6713FBC1F2B1562F552AAF324B7D7E730B9F7FA1C382BE5`). The pre-test preferences
+file was backed up at SHA-256
+`030FC2D0B12C067DDE7E82FFAA552A81FAC07B80BBFFE5649DEB52BC880D71AE`; after
+closing UIv2, the exact bytes were restored and the hash matched. No producer,
+EDA tool, viewer, or compiler was launched. This is a one-host native flow, not
+runtime closure/version qualification or full no-launch monitoring.

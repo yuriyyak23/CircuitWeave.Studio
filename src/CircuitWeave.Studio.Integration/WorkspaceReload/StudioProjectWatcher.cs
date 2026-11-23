@@ -62,13 +62,16 @@ public sealed class StudioProjectWatcher : IDisposable
                                         : StringComparison.Ordinal);
 
     private void Error(object sender, ErrorEventArgs args)
+        => PublishFault(args.GetException());
+
+    internal void PublishFault(Exception error)
     {
         lock (_gate)
         {
             if (_disposed) return;
         }
         StudioWatcherFaultEventArgs fault = new StudioWatcherFaultEventArgs(
-            "File watcher overflow/fault; rescan required: " + args.GetException().Message);
+            "File watcher overflow/fault; rescan required: " + error.Message);
         if (Faulted is { } subscribers)
             foreach (EventHandler<StudioWatcherFaultEventArgs> observer in subscribers.GetInvocationList())
             {

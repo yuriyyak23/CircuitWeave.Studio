@@ -73,7 +73,7 @@ only to clipboard and never to publication or filesystem.
 | T03 | Partial: independent provenance, counts, digest, Swap/Reset | richer source-map scope and larger viewport |
 | T04 | Partial: bounded inventory rows and count deltas | owner-qualified row correspondence/filters, paging |
 | T05 / T06 | Blocked: no accepted cross-snapshot unique relation or PPA tuple | producer contracts and future UI PR |
-| T07 | 3 targeted smoke assertions added, **NotRun**: Actions jobs had zero steps (Infrastructure/Unknown) | genuine fixtures, Windows keyboard/UIA/Narrator/DPI |
+| T07 | Partial: targeted negative checks run locally; native acceptance remains NotRun | genuine admitted fixtures, Windows keyboard/UIA/Narrator/DPI |
 
 **Not implemented:** any disk export, persistent notes/bookmarks, semantic
 equivalence, paired node navigation, or EDA execution. Unknown/NotRun is
@@ -89,5 +89,18 @@ preview remains limited to the first 24 entries per side.
 
 T04 remains Partial. Added/Removed/Changed/Ambiguous and paired navigation
 require producer-owned, admitted cross-snapshot correspondence. Wrong SHA or
-size never grants digest-bound status. Build, smoke and native QA remain
-NotRun until execution evidence is available.
+size never grants digest-bound status. Native QA remains NotRun.
+
+## COMPARE-02 · Negative identity and over-budget smoke (23.11.2026)
+
+`ComparisonSmoke` now exercises three more fail-closed boundaries against the
+current projections: duplicate graph artifact IDs do not produce an exact
+graph capture; inspected SHA or size drift prevents exact-byte coincidence
+even when project and declared graph identity match; and a side with 12,000
+graph nodes plus an artifact (over the 12,000-item limit) exposes aggregate
+counts with no artifact rows, pages, or detail inventory. UIv2 pure smoke
+passes 1013 total checks; the
+latest local Release UIv2 build passes with 84 warnings and 0 errors. These are
+synthetic contract checks, not producer-backed publication evidence or native
+UI acceptance. Typed cross-snapshot Added/Removed/Changed/Ambiguous mapping,
+paired navigation, and native UIA remain open.

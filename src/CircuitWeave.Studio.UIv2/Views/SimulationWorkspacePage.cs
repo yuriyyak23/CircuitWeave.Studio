@@ -999,7 +999,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 .AutomationName("Save current indexed signal transitions as SVG"),
                                             TextBlock("Includes signal name and SHA-256; new local file only. UI-derived, Unqualified.")
                                                 .FontSize(11)),
-                                        textFallback
+                                            textFallback
                                             ? TransitionTable(active, indexedActive, pageData, plots) : Empty())),
                                     details
                                         ? VStack(3,
@@ -1113,7 +1113,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 ? TextBlock("Scope tree bounded; more scopes not materialized.").FontSize(10)
                 : Empty()
         );
-        return compact ? browser : browser.Width(194);
+        Element constrainedBrowser = ScrollView(browser).Height(420);
+        return compact ? constrainedBrowser : constrainedBrowser.Width(194);
     }
 
     private static Element DrawRuler(WaveformTickWindow window, ulong cursor, ulong? a,

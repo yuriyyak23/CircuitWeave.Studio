@@ -4,6 +4,8 @@ using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.State;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hooks;
+using Microsoft.UI.Xaml;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Pages;
@@ -19,9 +21,49 @@ internal sealed record ArtifactTextReadState(
 internal sealed class ArtifactDocumentPanel : Component<ArtifactDocumentProps>
 {
     private static readonly object NoSessionDependency = new();
+    private string? _lastFocusedIdentity;
 
     public override Element Render()
     {
+        var contentRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.ScrollViewer>();
+        bool isWindowActive = UseIsActive();
+        string focusIdentity = $"{Props.Identity}:{Props.Revision}";
+        UseEffect(() =>
+        {
+            if (!isWindowActive || Props.Stale ||
+                !Props.Identity.IsAdmitted(Props.Session, Props.Revision) ||
+                string.Equals(_lastFocusedIdentity, focusIdentity, StringComparison.Ordinal))
+                return static () => { };
+            Microsoft.UI.Xaml.Controls.ScrollViewer? pendingTarget = null;
+            Microsoft.UI.Xaml.RoutedEventHandler? loadedHandler = null;
+            void FocusArtifactContent()
+            {
+                if (contentRef.Current is not { } target) return;
+                pendingTarget = target;
+                if (!target.IsLoaded)
+                {
+                    loadedHandler = (_, _) =>
+                    {
+                        target.Loaded -= loadedHandler;
+                        target.Focus(FocusState.Keyboard);
+                        loadedHandler = null;
+                        pendingTarget = null;
+                    };
+                    target.Loaded += loadedHandler;
+                    return;
+                }
+                target.Focus(FocusState.Keyboard);
+            }
+            _lastFocusedIdentity = focusIdentity;
+            ReactorApp.UIDispatcher?.TryEnqueue(() =>
+                ReactorApp.UIDispatcher?.TryEnqueue(FocusArtifactContent));
+            return () =>
+            {
+                if (pendingTarget is { } target && loadedHandler is not null)
+                    target.Loaded -= loadedHandler;
+            };
+        }, "artifact-content-focus", isWindowActive, focusIdentity, Props.Stale);
+
         (ArtifactTextReadState? textRead, Action<ArtifactTextReadState?> setTextRead) =
             UseState<ArtifactTextReadState?>(null);
         ArtifactDocumentIdentity key = Props.Identity;
@@ -124,6 +166,8 @@ internal sealed class ArtifactDocumentPanel : Component<ArtifactDocumentProps>
             TextBlock("SHA-256: " + key.Sha256).FontSize(11),
             TextBlock("Inspected bytes: " + inspected.ActualSize),
             artifactContent
-        ).Padding(12));
+        ).Padding(12)).IsTabStop(true)
+            .AutomationName("Exact artifact read-only content")
+            .Ref(contentRef);
     }
 }

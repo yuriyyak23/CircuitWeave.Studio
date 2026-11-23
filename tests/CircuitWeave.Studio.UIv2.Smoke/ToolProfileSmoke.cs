@@ -91,6 +91,13 @@ internal static class ToolProfileSmoke
             };
             UiUserPreferences reconciled = UiPreferenceStore.ReconcileProfileSelection(
                 setupDraft, selectedProfile!);
+            Check(ReferenceEquals(SettingsWizardDraftPolicy.SelectDraft(
+                    settingsTabAlreadyOpen: true, setupDraft, UiUserPreferences.Default), setupDraft) &&
+                ReferenceEquals(SettingsWizardDraftPolicy.SelectDraft(
+                    settingsTabAlreadyOpen: false, setupDraft, UiUserPreferences.Default), UiUserPreferences.Default) &&
+                ReferenceEquals(SettingsWizardDraftPolicy.SelectDraft(
+                    settingsTabAlreadyOpen: true, null, UiUserPreferences.Default), UiUserPreferences.Default),
+                "re-entering an open Settings tab resumes its staged draft while a new or closed tab starts from saved preferences");
             Check(reconciled.ProfilePath == profilePath &&
                 reconciled.Language == setupDraft.Language && reconciled.Theme == setupDraft.Theme &&
                 reconciled.Density == setupDraft.Density &&
@@ -106,6 +113,21 @@ internal static class ToolProfileSmoke
                 finished.ReducedMotion == setupDraft.ReducedMotion &&
                 finished.Recent.SequenceEqual(setupDraft.Recent),
                 "Settings Finish round-trip preserves the reconciled profile and staged preferences");
+            byte[] validPreferenceBytes = File.ReadAllBytes(preferenceFile);
+            UiUserPreferences[] invalidEnums =
+            [
+                finished with { Language = (UiLanguage)int.MaxValue },
+                finished with { Theme = (UiThemeChoice)int.MaxValue },
+                finished with { Density = (VisualDensity)int.MaxValue }
+            ];
+            foreach (UiUserPreferences invalid in invalidEnums)
+            {
+                bool invalidRejected = !UiPreferenceStore.TrySave(invalid, out string invalidReason, preferenceFile);
+                Check(invalidRejected && invalidReason == "Invalid local settings" &&
+                    File.ReadAllBytes(preferenceFile).SequenceEqual(validPreferenceBytes) &&
+                    UiPreferenceStore.Load(preferenceFile).Theme == finished.Theme,
+                    "undefined preference enum is rejected without replacing the prior valid settings");
+            }
             bool saved = selectedProfile is not null &&
                 UiPreferenceStore.TrySave(selectedProfile, out _, preferenceFile);
             Check(cancelled is null && rejected is null && saved &&

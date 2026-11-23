@@ -140,10 +140,16 @@ public static class UiPreferenceStore
         string? temporary = null;
         try
         {
-            if (value.Recent.Count > MaxRecent || !ValidHint(value.ProfilePath, "external-tools.local.json") ||
+            if (value is null) throw new InvalidDataException("Missing local settings.");
+            string[] recent = value.Recent?.ToArray() ??
+                throw new InvalidDataException("Missing Recent list.");
+            if (!Enum.IsDefined(value.Language) || !Enum.IsDefined(value.Theme) ||
+                !Enum.IsDefined(value.Density) ||
+                recent.Length > MaxRecent ||
+                !ValidHint(value.ProfilePath, "external-tools.local.json") ||
                 !ValidHint(value.ReportPath, "installation-report.json") ||
                 !ValidHint(value.InstallRoot, null) ||
-                value.Recent.Any(p => string.IsNullOrWhiteSpace(p) || !ValidHint(p, "studio.project.json")))
+                recent.Any(p => string.IsNullOrWhiteSpace(p) || !ValidHint(p, "studio.project.json")))
                 throw new InvalidDataException("Invalid local preference path hint.");
             string path = file ?? LocalPath;
             string directory = Path.GetDirectoryName(path) ?? throw new InvalidDataException();
@@ -153,7 +159,7 @@ public static class UiPreferenceStore
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new Payload(1,
                 value.Language.ToString(), value.Theme.ToString(), value.Density.ToString(),
                 value.ReducedMotion, value.ProfilePath, value.ReportPath, value.InstallRoot,
-                value.Recent.ToArray()));
+                recent));
             if (bytes.Length > MaxBytes) throw new InvalidDataException();
             temporary = Path.Combine(directory, ".uiv2-" + Guid.NewGuid().ToString("N") + ".tmp");
             using (FileStream stream = new(temporary, FileMode.CreateNew, FileAccess.Write,

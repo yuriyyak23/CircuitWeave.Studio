@@ -72,18 +72,24 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
                 await Microsoft.UI.Xaml.Input.FocusManager.TryFocusAsync(
                     focusTarget, Microsoft.UI.Xaml.FocusState.Programmatic);
             if (request != Volatile.Read(ref _focusRequestGeneration)) return;
-            bool focusSucceeded = result.Succeeded;
-            if (!result.Succeeded && !ReferenceEquals(focusTarget, tabView))
-            {
-                result = await Microsoft.UI.Xaml.Input.FocusManager.TryFocusAsync(
-                    tabView, Microsoft.UI.Xaml.FocusState.Programmatic);
-                focusSucceeded = result.Succeeded;
-            }
-            if (request != Volatile.Read(ref _focusRequestGeneration)) return;
-            if (!focusSucceeded)
-                focusSucceeded = tabView.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
-            if (request == Volatile.Read(ref _focusRequestGeneration) && focusSucceeded)
+            // Succeeded means the target can receive focus; it does not prove
+            // that the native focused element actually moved. In particular,
+            // focusing the TabView itself reports a generic root pane to UIA.
+            // Keep the request pending when the selected header did not become
+            // the real focus target so the active document can own restoration.
+            Microsoft.UI.Xaml.DependencyObject? focused =
+                Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(tabView.XamlRoot)
+                    as Microsoft.UI.Xaml.DependencyObject;
+            if (result.Succeeded && IsWithin(focusTarget, focused))
                 _focusPending = false;
+        }
+        static bool IsWithin(Microsoft.UI.Xaml.DependencyObject expected,
+            Microsoft.UI.Xaml.DependencyObject? focused)
+        {
+            for (Microsoft.UI.Xaml.DependencyObject? current = focused; current is not null;
+                current = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(current))
+                if (ReferenceEquals(current, expected)) return true;
+            return false;
         }
         void CancelPendingFocusWait()
         {
@@ -123,6 +129,11 @@ internal sealed class DocumentTabHost : Component<DocumentTabProps>
             if (initialActivation) _initialActivationAttempted = true;
             if (!isWindowActive || (!_focusPending && !selectionChanged && !initialActivation))
                 return;
+
+            // Stage pages own their focus restoration. Moving focus back to
+            // the TabView here overrides page-level targets and reports the
+            // generic shell pane to UIA (notably for Project Overview).
+            if (docs.ActiveArtifact is null) return;
 
             QueueFocus(request, docs.SelectedTabIndex);
         },

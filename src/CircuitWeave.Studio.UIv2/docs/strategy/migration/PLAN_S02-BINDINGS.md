@@ -105,6 +105,19 @@ license/ports/protocol/clock/reset diagnostics; admitted SystemRDL,
 PeakRDL and FuseSoC capture contracts; durable handle-bound immutable read
 under hostile concurrent replacement; real Windows native acceptance.
 
+## S02 · Russian UI-owned chrome increment (23.11.2026)
+
+The accepted Bindings route now receives the saved `UiLanguage`. The
+`BindingsUiStrings` slice translates workspace headers, the four view choices,
+artifact-pair controls, matrix search/filter commands, status labels, table
+headers, navigation labels and representative accessibility names. Status
+keys used by filtering remain the original English enum-like values; producer
+diagnostics, exact provider/artifact IDs, manifest SHA and captured values are
+left verbatim. English remains a pass-through. Smoke coverage checks Russian
+copy and preservation of provider/diagnostic strings. This is partial S02
+localization, not a translation of every row/detail, native Narrator or DPI
+acceptance, and it does not change producer-owned resolver/qualification gates.
+
 ## BINDINGS-01 · CSR provenance drill-down
 
 Passive CSR capture now shows producer-reported source and tool hashes and the
@@ -119,3 +132,9 @@ pins and stale state, same-digest receipt substitution, and run graph size misma
 T02 remains Partial. RDL/dump and FuseSoC capture require typed importer contracts.
 Independent qualification and exact cross-stage links remain producer-owned.
 Windows build, smoke and native accessibility require executed evidence.
+
+**Bindings localization check 23.11.2026:** `dotnet run --project
+tests/CircuitWeave.Studio.UIv2.Smoke -c Release` passed 1034 checks.
+`dotnet build src/CircuitWeave.Studio.UIv2/CircuitWeave.Studio.UIv2.csproj
+-c Release -r win-x64` passed with 83 warnings and 0 errors. Native Russian
+Bindings acceptance was not run.

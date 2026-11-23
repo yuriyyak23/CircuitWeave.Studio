@@ -1,3 +1,6 @@
+using CircuitWeave.Studio.UIv2.DesignSystem;
+using CircuitWeave.Studio.UIv2.Settings;
+
 namespace CircuitWeave.Studio.UIv2.Localization;
 
 /// <summary>UI-owned Settings labels and automation names. Values from profiles and producers stay verbatim.</summary>
@@ -13,6 +16,51 @@ public static class SettingsUiStrings
 
     public static string StepAutomationName(int step, UiLanguage language) =>
         language == UiLanguage.Russian ? $"Шаг настройки {step} из 6" : $"Setup step {step} of 6";
+
+    public static string ThemeValue(UiThemeChoice theme, UiLanguage language) => language == UiLanguage.Russian
+        ? theme switch
+        {
+            UiThemeChoice.System => "Системная",
+            UiThemeChoice.Light => "Светлая",
+            UiThemeChoice.Dark => "Тёмная",
+            _ => theme.ToString()
+        }
+        : theme switch
+        {
+            UiThemeChoice.System => "System",
+            UiThemeChoice.Light => "Light",
+            UiThemeChoice.Dark => "Dark",
+            _ => theme.ToString()
+        };
+
+    public static string DensityValue(VisualDensity density, UiLanguage language) => language == UiLanguage.Russian
+        ? density switch
+        {
+            VisualDensity.Comfortable => "Свободная",
+            VisualDensity.Balanced => "Сбалансированная",
+            VisualDensity.Compact => "Компактная",
+            _ => density.ToString()
+        }
+        : density switch
+        {
+            VisualDensity.Comfortable => "Comfortable",
+            VisualDensity.Balanced => "Balanced",
+            VisualDensity.Compact => "Compact",
+            _ => density.ToString()
+        };
+
+    public static string BooleanValue(bool value, UiLanguage language) => language == UiLanguage.Russian
+        ? value ? "Да" : "Нет"
+        : value ? "Yes" : "No";
+
+    public static string EmptyPathValue(string key, UiLanguage language) => language == UiLanguage.Russian
+        ? key switch
+        {
+            "Not selected" => "Не выбрано",
+            "Default hint" => "Подсказка по умолчанию",
+            _ => key
+        }
+        : key;
 
     /// <summary>Fixed diagnostic copy only. Profile paths, counts and unknown states remain caller-owned.</summary>
     public static string InspectionCopy(string key, UiLanguage language)

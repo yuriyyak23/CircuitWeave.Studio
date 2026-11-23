@@ -1,10 +1,10 @@
-# S03 · HWIR Graph, hierarchy и source-bound navigation — план переноса и закрытия UX-фазы
+# S03 · HWIR Graph, hierarchy и source-bound navigation — план развития и закрытия UX-фазы
 
-**Приоритет:** P1. **Owner:** UIv2 read-only presentation; исключения требуют отдельного владельца. **Нормативная стратегия:** [03-HWIR.md](../03-HWIR.md), [DATA-AND-TRUST](../DATA-AND-TRUST.md), [ACCEPTANCE](../ACCEPTANCE.md), [External Tools Roadmap](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/docs/roadmap/External_Tools_Refactor_Plan.md).
+**Приоритет:** P1. **Owner:** UIv2 read-only presentation; исключения требуют отдельного владельца. Старый `CircuitWeave.Studio.WinUI` сохранён только как исторический справочник и исключён из дальнейшей модернизации. **Нормативная стратегия:** [03-HWIR.md](../03-HWIR.md), [DATA-AND-TRUST](../DATA-AND-TRUST.md), [ACCEPTANCE](../ACCEPTANCE.md), [External Tools Roadmap](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/docs/roadmap/External_Tools_Refactor_Plan.md).
 
 ## 1. Ценность и границы
 
-Перенести действительно работающие пользовательские возможности старого `CircuitWeave.Studio.WinUI` в `CircuitWeave.Studio.UIv2` **аддитивно**: существующие UIv2 рабочие экраны не переписывать, только закрывать недостающие сценарии. Факт наличия C# кода в старом приложении не означает успешной native Windows QA. Статусы `Present`, `NotRun`, `Unqualified`, `Blocked`, `Stale`, `Qualified` и `Verified` не взаимозаменяемы.
+Развивать пользовательские возможности `CircuitWeave.Studio.UIv2` **аддитивно**: существующие рабочие экраны не переписывать, закрывать подтверждённые недостающие сценарии. Старый `CircuitWeave.Studio.WinUI` допустим только как исторический справочник уже существовавшего поведения и исключён из дальнейшей модернизации. Факт наличия C# кода не означает успешной native Windows QA. Статусы `Present`, `NotRun`, `Unqualified`, `Blocked`, `Stale`, `Qualified` и `Verified` не взаимозаменяемы.
 
 **Непреодолимая граница:** HWIR semantics, compilation и Graphviz executor не принадлежат Studio.
 
@@ -17,26 +17,31 @@
 | [Panels/ProjectExplorerPanel.cs](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/src/CircuitWeave.Studio.UIv2/Panels/ProjectExplorerPanel.cs) | Актуальный компонент / архитектурная точка интеграции |
 | [Traceability/ExactSourceTarget.cs](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/master/src/CircuitWeave.Studio.UIv2/Traceability/ExactSourceTarget.cs) | Актуальный компонент / архитектурная точка интеграции |
 
-Открытие публикаций — только через `StudioWorkspaceLoader` и существующий `ReadOnlyProjectGateway`. При переносе проверять контракты/вызовы, **не переносить слепо** старый `StudioWorkbench`/ToolBridge/парсер/registry.
+Открытие публикаций — только через `StudioWorkspaceLoader` и существующий `ReadOnlyProjectGateway`. UIv2 не создаёт альтернативные loader, parser, tool bridge или provider registry; старый WinUI не портируется и остаётся только историческим справочником.
 
 ## 3. Backlog — весь выявленный недостающий функционал
 
 - [ ] **S03-HWIR-T01.** Сохранить существующие bounded graph projection, directed layout, exact SHA/size gate и выбор уникального node ID.
-- [ ] **S03-HWIR-T02.** Перенести старые virtualized hierarchy, kind/port/clock filters, таблицу fallback и object neighborhood для крупного проекта.
+- [ ] **S03-HWIR-T02.** Довести virtualized hierarchy, kind/port/clock filters, table fallback и object neighborhood на крупных проектах до проверенного UIv2 сценария.
 - [ ] **S03-HWIR-T03.** Усовершенствовать 10k узлов: поиск/fit/zoom/pan, отмена layout, viewport budget и visual recycling без работы в Render.
 - [ ] **S03-HWIR-T04.** Добавить typed artifact-tab state с независимым viewport/focus и split сравнения двух открытых graph artifacts.
 - [ ] **S03-HWIR-T05.** Источник по F12 показывать только при unique digest-bound source-map и exact node, а RTL jump оставить disabled без backend relation.
 - [ ] **S03-HWIR-T06.** Показать Graphviz только как optional existing approved host handoff, export с меткой visualization-not-proof.
 - [ ] **S03-HWIR-T07.** Пройти native 884/10k-node, duplicate IDs, wrong digest, stale и keyboard/UIA/HiDPI QA.
+- [x] **S03-HWIR-T08 (partial).** Пропустить сохранённый `UiLanguage` в HWIR и локализовать базовые режимы, поиск, масштаб, область, фокус и фильтры; graph identities, producer labels/diagnostics остаются verbatim. Smoke покрывает RU/EN и passthrough. Остальные подписи Inspector/иерархии/пустых состояний, native locale/Narrator и UIA проверка остаются открытыми.
 
 ## 4. План поставки отдельными PR
 
-1. **Inventory + contracts:** проверить реально подключённые old handlers и текущий UIv2 API; составить матрицу «есть / partial / blocked», зафиксировать producer owner. Никакого переименования `NotRun` в `Verified`.
+1. **UIv2 inventory + contracts:** проверить текущие API, состояния и producer contracts; составить матрицу «есть / partial / blocked», зафиксировать owner. Исторические заметки старого UI не являются задачей модернизации. Никакого переименования `NotRun` в `Verified`.
 2. **Read-only view model + UI:** подключить только валидированные `StudioWorkspaceSession`/artifact identities; использовать bounded projections, cancellation и существующие WinUI 3/Reactor controls. Оставить явные empty/blocked states.
 3. **UX wiring:** tab/focus/Inspector/selection/Command Palette интегрировать в текущий shell; не создавать второй navigation/host; внешние инструменты — только existing approved integration.
 4. **Negative smoke + native gates:** написать сценарии, выполнить на .NET 11 Windows, получить логи, screenshots/UIA/Narrator/DPI и zero unsolicited process observation. Обновить strategy ledger и acceptance отдельным коммитом.
 
 **Зависимости:** `UXV2-BASE` → `UXV2-DOCS` (точные artifact tabs) → соответствующая функциональная стадия. `UXV2-COMPARE` и `UXV2-TRACE` можно развивать параллельно после закрепления typed identity. Producer/tool/verification contracts являются отдельными gates, не частью UI PR.
+
+## 6. Подтверждённый прогресс 23.11.2026
+
+Добавлена частичная локализация UI chrome HWIR через `HwirUiStrings` и сохранённую настройку языка: режимы, поиск, масштаб, scope/focus, фильтры и фиксированные подписи Inspector. UIv2 smoke PASS: 1041 проверка; Release x64 UIv2 build PASS: 83 предупреждения, 0 ошибок. Наиболее свежая локальная synthetic 10k projection запись в smoke: p95 33,58 ms за 8 запусков, retained memory delta 1 894 544 bytes; это test-only результат и не native GUI acceptance. Native zoom/pan/focus/cancellation, UIA/Narrator, DPI, real HybridCPU graph и producer-owned semantic cross-probe — NotRun/Blocked как указано выше.
 
 ## 5. Definition of Done и отрицательная приёмка
 

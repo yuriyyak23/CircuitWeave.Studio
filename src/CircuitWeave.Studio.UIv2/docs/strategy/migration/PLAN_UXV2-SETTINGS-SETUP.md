@@ -1,14 +1,14 @@
 # UXV2-SETTINGS-SETUP · Настройки интерфейса, языка и мастер настройки внешних программ
 
-**Приоритет:** P0/P1. **Состояние на актуальном master 18.11.2026:** **Partial, source merged (PR #48)**: Settings route, UI-only preferences, Recent-6 и passive wizard уже находятся в master. Native QA и complete localization **NotRun/Partial**; проверять через [post-merge register](OPEN_ITERATION_REGISTER_2026-11-18.md). **Исторический baseline ниже:** Planned / NotImplemented в UIv2 (состояние сверить с актуальным master перед реализацией). **Владение:** WinUI3/Reactor + локальные UI preferences; ToolProviders API остаётся единственным инструментальным контрактом. **Не изменять Core/ToolProviders policy без отдельного согласованного изменения.**
+**Приоритет:** P0/P1. **Текущая локальная сверка 23.11.2026:** Settings route, versioned UI-only preferences, Recent-6, passive setup wizard and Tool Center profile reading are implemented in UIv2. Theme native Finish/restart/Cancel and profile/sample flows have focused evidence; broad native accessibility and complete localization remain open. Entries below are historical baselines or dated implementation notes, not hosted-CI evidence. **Владение:** UIv2/Reactor + локальные UI preferences; ToolProviders API остаётся единственным инструментальным контрактом. **Не изменять Core/ToolProviders policy без отдельного согласованного изменения.**
 
 ## Исторический inventory и текущая сверка
 
 Ниже исходный inventory, он больше не описывает актуальное состояние без пометок последующих итераций. Срез 23.11.2026: UIv2 уже предоставляет versioned local preferences через `UiPreferenceStore`, явные Settings/Setup и Recent, сохранение при Finish, пассивную загрузку профиля ToolProviders и явное bounded сохранение layout. Native UI/restart/accessibility acceptance остаётся NotRun; локально установлен .NET 11.
 
 - **Исторически:** `Localization/UiStrings.cs` содержал ограниченный набор переводов, а settings persistence ещё не был обнаружен. Сейчас предпочтения языка/темы/плотности/reduced motion сохраняются локально; локализация S01–S07 и shell-wide acceptance остаются открытыми.
-- UIv2 `Program.cs` принимает лишь `--project`; отдельного settings/setup wizard и `--external-tools-profile` в нём пока нет.
-- UIv2 `Views/ToolCenterWorkspacePage.cs` — только descriptive catalog. `ExternalToolStartupSettingsLoader`/approved hosts **уже существуют** в shared ToolProviders, а не в UIv2; нельзя добавлять второй JSON profile parser, registry или process runner.
+- Current UIv2 has a Settings/Setup wizard routed through `StudioRoot`; `Program.cs` has no optional `--external-tools-profile` override. Profile path selection and reading use the shared ToolProviders contract.
+- UIv2 `Views/ToolCenterWorkspacePage.cs` shows a descriptive catalog plus passive local profile/runtime inventory. `ExternalToolStartupSettingsLoader`/approved hosts **уже существуют** в shared ToolProviders, а не в UIv2; нельзя добавлять второй JSON profile parser, registry или process runner.
 - Старый `Program.cs` загружает `ShellLayoutStore`, `StudioAppearanceStore`, `OnboardingHintsStore` и `ExternalToolStartupSettingsLoader`, используя `StudioStartupCommandLine` с ``--external-tools-profile` `. Старые UI классы `internal`, прямой import не сработает.
 
 ## Архивные референсы старого WinUI (не цель модернизации)
@@ -52,16 +52,16 @@
 
 ## Поэтапный план (Settings / Setup Wizard)
 
-- [ ] **SET-01 — Shell routing:** добавить Settings view/menu и route к Setup Wizard, команда только UI-only. Не нарушить `Project Overview` и immutable accepted snapshot.
-- [ ] **SET-02 — UI language:** переключение `English` / `Русский` с bounded versioned local preferences; менять только UI strings. Не переводить и не переписывать C# / SV / VCD / manifests / tool output, не делать Roslyn/HDL parser.
-- [ ] **SET-03 — Appearance:** `System/Light/Dark`, density `Comfortable/Balanced/Compact`, размеры шрифта и reduce motion в отдельном UI-only persistence; сброс invalid JSON/ACL/link к default без исключений в Render.
-- [ ] **SET-04 — Wizard welcome:** короткий help/проверка first-run, Open Publication, Recent (макс. 6; revalidation через единый loader), Guided Tasks; Cancel не меняет уже принятую публикацию.
-- [ ] **SET-05 — Paths:** отдельные поля/pickers для `studio.project.json`, `external-tools.local.json`, installation report, install root (опционально), с явным отображением выбранного пути и типом пути; не считать downloader cache installed root.
-- [ ] **SET-06 — Tool profile validation:** прочитать существующий `circuitweave.studio.external-tools-profile/v1` через `ExternalToolStartupSettingsLoader.LoadForInspectionAsync` и `ExternalToolProfileReader.ReadAsync`; различить `NotFound`, `Configured`, `Inspected`, `HostAvailable`, `Blocked`; report/download metadata не дают approvals.
-- [ ] **SET-07 — Инструкция установки:** показывать `Install-ExternalTools.ps1` только при наличии (plan-only по умолчанию, `-Install` только внешнее явное решение пользователя), `New-ExternalToolProfile.ps1 -OutputPath <chosen>`; безопасный copy-command/link к инструкции. Мастер UIv2 **не запускает PowerShell, downloader, EDA или Python** при открытии и Finish. При отсутствии checkout показать «setup scripts unavailable here».
-- [ ] **SET-08 — Versioning/security:** `%LOCALAPPDATA%/CircuitWeaveStudio` для локальных preferences; профили/пины не копировать внутрь project, не логировать secret paths по умолчанию; no symlink/reparse points и fail closed. Допустимы disabled input + reason, не fake Ready.
-- [ ] **SET-09 — Wiring:** `Program` опционально принимает explicit ``--external-tools-profile` ` через уже существующий startup contract лишь после проверки совместимости; `StudioRoot` получает settings snapshot; Tool Center использует **тот же** inspected profile state. При недоступном публичном адаптере показать Blocked и вынести integration в отдельный PR.
-- [ ] **SET-10 — Minimal validation:** не больше трёх узконаправленных тестов (invalid settings, change language keeps source bytes, cancel/tool no-launch). Windows .NET 11 GUI/UIA/DPI — deferred acceptance через GitHub runner с честным `NotRun`.
+- [x] **SET-01 — Shell routing:** Settings view/menu/Setup Wizard route are in the existing shell and were reached in native Release x64 UI. User-facing shell routing is implemented; broader UIA/accessibility remains a separate gate.
+- [~] **SET-02 — UI language:** English/Russian is persisted through bounded versioned local preferences and changes UI-owned strings only. Full shell and S01–S08 localization plus native acceptance remain open.
+- [~] **SET-03 — Appearance:** System/Light/Dark, density and reduced-motion are persisted; native Finish/restart and Cancel were confirmed for Theme only. Complete field-by-field native persistence, shell-wide density/motion, invalid JSON/ACL/link recovery and High Contrast remain open.
+- [~] **SET-04 — Wizard welcome:** first-run help, Open Publication, bounded Recent/revalidation, guided actions and Cancel are implemented; missing-manifest coordinator negative smoke passes. Full import/template journey, watcher overflow and native stale Recent acceptance remain open.
+- [~] **SET-05 — Paths:** distinct project/profile/report/root pickers and path labels exist; native Tool Center selected-profile persistence and sample Recent persistence were checked. Picker ACL/denial and all hint lifecycle combinations remain open.
+- [~] **SET-06 — Tool profile validation:** shared `ExternalToolStartupSettingsLoader.LoadForInspectionAsync` and `ExternalToolProfileReader.ReadAsync` read the local profile. Current passive inspection found 10 configured pins; 10/10 executable and 656/656 typed runtime file hashes match. Approval remains `NotRun`, `HostAvailable=0`; command-line versions, full dynamic closure and source execution remain unqualified/Blocked.
+- [~] **SET-07 — Setup instructions:** source-checkout guidance and copy-only profile command exist when scripts are available; the published application correctly reports scripts unavailable. This wizard never runs PowerShell, downloader, EDA or Python. Installer UX in a source checkout still needs native review.
+- [~] **SET-08 — Versioning/security:** UI preferences use a bounded versioned atomic local store and reject linked path components; profiles/pins remain outside projects. ACL-denied native behavior, broader corruption recovery and secret-path logging review remain open.
+- [~] **SET-09 — Wiring:** StudioRoot and Tool Center use the shared passive profile capture; native Tool Center loaded the persisted selected profile. The optional startup CLI override remains absent; do not add another registry/parser/runner.
+- [~] **SET-10 — Validation:** valid field round-trip, invalid enum rejection, Cancel and no-launch code paths have smoke coverage; native Theme Finish/restart/Cancel, profile read, one explicit SHA/PE inspection, and sample/Recent were observed. Windows hosted CI, Narrator, High Contrast, DPI 100–200%, broad keyboard/focus/UIA and runtime gates remain `NotRun`.
 
 ## Отличия установки / выбора путей / разрешения на запуск
 
@@ -170,6 +170,17 @@ HybridCPU sample and showed Russian Overview labels; reopening that sample in
 the latest Release process remains NotRun. Localization of S01–S08 engineering
 workspaces remains open.
 
+**Localization inventory update 23.11.2026:** S02 Bindings and S03 HWIR now have partial
+UI-owned Russian layer for workspace/mode headings, artifact selection,
+matrix filters/status labels, table headings, commands and selected
+AutomationNames, plus HWIR graph modes/search/navigation/filters, fixed
+Inspector labels and related accessibility strings; evidence is recorded in [PLAN S02](PLAN_S02-BINDINGS.md)
+and [PLAN S03](PLAN_S03-HWIR.md). S01 Sources and S08 Physical have separate
+partial helpers. S04 Optimization, S05 RTL, S06 Simulation and S07 Verification
+still contain English UI chrome; native locale/Narrator acceptance remains
+NotRun. Project, producer and provider data, identifiers and diagnostics remain
+verbatim.
+
 ## SET-02 · Settings labels and automation names (23.11.2026)
 
 Russian UI now translates the fixed Settings choices for theme and density,
@@ -195,3 +206,95 @@ unknown-value passthrough (993 checks total). Release x64 UIv2 project build
 passed with 84 warnings and 0 errors. This closes one localization slice only;
 native UIA/Narrator and different-profile Tool Center → Finish → restart remain
 NotRun, as does full S01–S08 localization.
+
+## SET-02 · Summary-step value localization (23.11.2026)
+
+The Finish summary now localizes the displayed theme, density, reduced-motion
+boolean, and empty installation-root/profile hints. The persisted enum values,
+preference schema, and actual user paths are unchanged; unknown fallback keys
+remain verbatim. Smoke covers every defined theme and density value, both
+boolean values in Russian and English, both Russian empty hints, and unknown
+value passthrough. UIv2 pure smoke passes 1009 checks. Release x64 UIv2
+solution build passes with 0 warnings and 0 errors after the previously running
+Studio process was closed gracefully. Native Settings UIA/Narrator and
+different-profile Finish/restart remain NotRun; dynamic diagnostic guidance
+and producer/tool status values are still intentionally verbatim.
+
+## SET-08 · Native Tool Center profile-path persistence (23.11.2026)
+
+On the running Release UIv2 window, the Tool Center picker selected a prepared
+temporary copy of the local profile. Preferences recorded that exact path
+(SHA-256 `551361CAAF906BE1DC2BE96802ED515719A82185869A70BB5B29A90C7A489CB5`).
+After passive reading settled, Tool Center showed `Configured` with 10
+configured pins, `approval NotRun`, and no process start. The original profile
+path was then reselected through the UI; Tool Center returned to Configured and
+the preferences file SHA-256 returned exactly to its baseline
+`50DFD38AAA87F8184EEF9CB4DCF945798C7A453E997446CAC406BFF460CA2AF8`.
+
+This confirms the native Tool Center path selection writes the local preference
+and the original user settings were restored. It does not verify Settings
+Finish or a process restart; those remain NotRun. Host discovery, runtime
+identity/closure, approval and launches were not attempted.
+
+## SET-02 · Resume an open Settings draft (23.11.2026)
+
+Re-entering Settings from the command while its tab is still open now resumes
+the staged preferences and wizard step instead of replacing them with saved
+preferences. A newly opened Settings tab still starts from saved preferences;
+Cancel or closing Settings still discards the draft. Switching to another
+workspace continues to show the saved theme, while returning to the open
+Settings tab restores the staged preview. Durable persistence remains explicit
+through Finish; no autosave-on-tab-switch behavior was added.
+
+UIv2 pure smoke passes 1010 checks, including the open-tab/new-tab/empty-draft
+selection policy. Existing nullable warnings remain in unrelated projections
+and smoke fixtures. The current local preferences file SHA-256 remained
+`50DFD38AAA87F8184EEF9CB4DCF945798C7A453E997446CAC406BFF460CA2AF8`; this
+iteration did not exercise Finish or mutate user preferences. Native
+Tool Center → alternate profile → Finish → restart, Cancel, picker/ACL, UIA,
+and Narrator acceptance remain NotRun.
+
+## SET-03 · Native Finish and restart persistence (23.11.2026)
+
+Backed up the exact current preferences bytes (SHA-256
+`030FC2D0B12C067DDE7E82FFAA552A81FAC07B80BBFFE5649DEB52BC880D71AE`),
+then launched an isolated Release x64 UIv2 build. In Settings → step 2/6,
+changed only Theme from Light to Dark; Language remained Russian, Density
+Compact, ReducedMotion false, and the Tools profile hint unchanged. The step
+6/6 summary showed the staged Dark choice. Finish closed Settings and wrote
+`Theme: Dark` to `%LOCALAPPDATA%\CircuitWeaveStudio\uiv2-preferences.v1.json`
+(SHA-256 `B51FE1772102301B832C6D8C4EEB418C93A4ADC6F6EB862EA467001431279BB1`).
+After gracefully closing and relaunching the same binary, the startup shell was
+dark and Settings step 2/6 marked Dark selected, confirming load after process
+restart. Cancelled the read-only verification draft, closed the test process,
+and restored the original preferences bytes; final SHA-256 exactly matched
+`030FC2D0B12C067DDE7E82FFAA552A81FAC07B80BBFFE5649DEB52BC880D71AE`.
+
+This confirms native Finish + restart persistence for Theme only. It does not
+qualify localization coverage, picker/ACL, Cancel-on-unsaved-change beyond the
+post-restart verification draft, UIA/Narrator, or every preference field.
+Previous “Finish/restart NotRun” entries above are historical and superseded
+for this one tested field; remaining acceptance stays open.
+
+## SET-03 · Native Cancel of staged theme (23.11.2026)
+
+On the isolated Release x64 build, opened Settings, advanced to step 2/6,
+selected Dark while the saved theme was Light, then pressed Cancel. The
+Settings tab closed and Project Overview returned. The preferences file kept
+its baseline SHA-256 `030FC2D0B12C067DDE7E82FFAA552A81FAC07B80BBFFE5649DEB52BC880D71AE`,
+so the staged theme was not persisted. This confirms the native Cancel
+discard path for Theme and complements the Finish/restart test above. Other
+preference fields, picker/ACL and UIA/Narrator remain open.
+
+## SET-04 · Reject undefined preference enums on save (23.11.2026)
+
+Code review found an asymmetric validation boundary: `Parse` rejected undefined
+Language/Theme/Density enum values, while `TrySave` serialized them. A future
+load would then replace the entire preferences document with defaults. `TrySave`
+now rejects undefined values before writing. Three negative smoke cases submit
+invalid Language, Theme and Density and verify each returns `Invalid local
+settings`, leaves the previous valid bytes untouched and keeps that valid value
+loadable. `dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release`
+passed 1027 checks; build emitted 7 nullable warnings in existing projection /
+smoke code and exited 0. Native persistence smoke for all fields and UIA remain
+separate acceptance gates.

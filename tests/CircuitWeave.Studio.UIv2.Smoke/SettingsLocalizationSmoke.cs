@@ -1,4 +1,6 @@
 using CircuitWeave.Studio.UIv2.Localization;
+using CircuitWeave.Studio.UIv2.DesignSystem;
+using CircuitWeave.Studio.UIv2.Settings;
 
 internal static class SettingsLocalizationSmoke
 {
@@ -23,6 +25,22 @@ internal static class SettingsLocalizationSmoke
             "Отменить изменения настройки; сохранить принятую публикацию" &&
             SettingsUiStrings.AutomationName("Discard setup changes; preserve accepted publication", UiLanguage.English) ==
             "Discard setup changes; preserve accepted publication", "wizard action name is localized");
+        Check(SettingsUiStrings.ThemeValue(UiThemeChoice.Dark, UiLanguage.Russian) == "Тёмная" &&
+            SettingsUiStrings.ThemeValue(UiThemeChoice.Dark, UiLanguage.English) == "Dark" &&
+            SettingsUiStrings.ThemeValue(UiThemeChoice.System, UiLanguage.Russian) == "Системная" &&
+            SettingsUiStrings.ThemeValue(UiThemeChoice.Light, UiLanguage.Russian) == "Светлая" &&
+            SettingsUiStrings.DensityValue(VisualDensity.Balanced, UiLanguage.Russian) == "Сбалансированная" &&
+            SettingsUiStrings.DensityValue(VisualDensity.Balanced, UiLanguage.English) == "Balanced" &&
+            SettingsUiStrings.DensityValue(VisualDensity.Comfortable, UiLanguage.Russian) == "Свободная" &&
+            SettingsUiStrings.DensityValue(VisualDensity.Compact, UiLanguage.Russian) == "Компактная" &&
+            SettingsUiStrings.BooleanValue(true, UiLanguage.Russian) == "Да" &&
+            SettingsUiStrings.BooleanValue(false, UiLanguage.Russian) == "Нет" &&
+            SettingsUiStrings.BooleanValue(true, UiLanguage.English) == "Yes" &&
+            SettingsUiStrings.BooleanValue(false, UiLanguage.English) == "No" &&
+            SettingsUiStrings.EmptyPathValue("Not selected", UiLanguage.Russian) == "Не выбрано" &&
+            SettingsUiStrings.EmptyPathValue("Default hint", UiLanguage.Russian) == "Подсказка по умолчанию" &&
+            SettingsUiStrings.EmptyPathValue("producer supplied value", UiLanguage.Russian) == "producer supplied value",
+            "Settings summary values and empty path fallbacks follow UI language while unknown values pass through");
         Check(SettingsUiStrings.InspectionCopy("Downloaded", UiLanguage.Russian) == "Загружено" &&
             SettingsUiStrings.InspectionCopy("Declared", UiLanguage.Russian) == "Объявлено" &&
             SettingsUiStrings.InspectionCopy("Configured", UiLanguage.Russian) == "Настроено" &&
