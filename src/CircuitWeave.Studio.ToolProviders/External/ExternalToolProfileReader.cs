@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Text.Json;
 using System.Security.Cryptography;
 using System.Text;
@@ -19,7 +20,15 @@ public sealed record ExternalToolProfile(string InstallationReportPath,
     CirctFirtoolRuntimeProfile? CirctFirtoolRuntime = null,
     VvpRuntimeProfile? VvpRuntime = null,
     VerilatorRuntimeProfile? VerilatorRuntime = null,
-    IverilogRuntimeProfile? IverilogRuntime = null);
+    IverilogRuntimeProfile? IverilogRuntime = null,
+    NextpnrIce40TargetDataProfile? NextpnrIce40TargetData = null,
+    NextpnrIce40RuntimeProfile? NextpnrIce40Runtime = null,
+    YosysWslRuntimeProfile? YosysWslRuntime = null,
+    NextpnrWslRuntimeProfile? NextpnrWslRuntime = null);
+
+/// <summary>Locked Linux nextpnr runtime and its complete file inventory manifest; grants no launch permission.</summary>
+public sealed record NextpnrWslRuntimeProfile(string RuntimeDirectory, string LockFilePath,
+    string LockFileSha256, string IdentitySha256, string ExpectedVersion = "nextpnr-ice40 0.9-3");
 
 public sealed record ExternalToolProfileEntry(string Id, string Version,
     string ExecutablePath, string ExecutableSha256);
@@ -49,9 +58,57 @@ public sealed record VvpRuntimeProfile(string BinDirectory, string LibraryDirect
 public sealed record VerilatorRuntimeProfile(string BinDirectory, string LibraryDirectory,
     IReadOnlyDictionary<string, string> FileSha256, string IdentitySha256, string ExpectedVersion);
 
-/// <summary>Saved Icarus package support-tree identity for fixed -V inspection only.</summary>
+/// <summary>Saved Icarus package support-tree identity for fixed version and compile-only actions.</summary>
 public sealed record IverilogRuntimeProfile(string SuiteRoot,
     IReadOnlyDictionary<string, string> FileSha256, string IdentitySha256, string ExpectedVersion);
+
+/// <summary>Candidate iCE40 HX8K data hashes; not target admission or runtime qualification.</summary>
+public sealed class NextpnrIce40TargetDataProfile
+{
+    public NextpnrIce40TargetDataProfile(string iceboxDirectory,
+        IReadOnlyDictionary<string, string> fileSha256, string identitySha256)
+    {
+        ArgumentNullException.ThrowIfNull(fileSha256);
+        SortedDictionary<string, string> copy = new(StringComparer.Ordinal);
+        foreach (KeyValuePair<string, string> pin in fileSha256)
+            copy.Add(pin.Key, pin.Value);
+        IceboxDirectory = iceboxDirectory;
+        FileSha256 = new ReadOnlyDictionary<string, string>(copy);
+        IdentitySha256 = identitySha256;
+    }
+
+    public string IceboxDirectory { get; }
+    public IReadOnlyDictionary<string, string> FileSha256 { get; }
+    public string IdentitySha256 { get; }
+}
+
+/// <summary>Saved static nextpnr executable/DLL import closure; no plugin or execution authority.</summary>
+public sealed class NextpnrIce40RuntimeProfile
+{
+    public NextpnrIce40RuntimeProfile(string suiteRoot,
+        IReadOnlyDictionary<string, string> fileSha256, string identitySha256,
+        string pythonLibraryDirectory, string pythonTreeIdentitySha256, int pythonFileCount, long pythonTotalBytes)
+    {
+        ArgumentNullException.ThrowIfNull(fileSha256);
+        SuiteRoot = suiteRoot;
+        SortedDictionary<string, string> copy = new(StringComparer.Ordinal);
+        foreach (KeyValuePair<string, string> pin in fileSha256) copy.Add(pin.Key, pin.Value);
+        FileSha256 = new ReadOnlyDictionary<string, string>(copy);
+        IdentitySha256 = identitySha256;
+        PythonLibraryDirectory = pythonLibraryDirectory;
+        PythonTreeIdentitySha256 = pythonTreeIdentitySha256;
+        PythonFileCount = pythonFileCount;
+        PythonTotalBytes = pythonTotalBytes;
+    }
+
+    public string SuiteRoot { get; }
+    public IReadOnlyDictionary<string, string> FileSha256 { get; }
+    public string IdentitySha256 { get; }
+    public string PythonLibraryDirectory { get; }
+    public string PythonTreeIdentitySha256 { get; }
+    public int PythonFileCount { get; }
+    public long PythonTotalBytes { get; }
+}
 
 /// <summary>Saved bounded Graphviz executable, direct-bin DLL and GVBINDIR observation; not launch approval or full loader closure.</summary>
 public sealed record GraphvizRuntimeProfile(string PluginDirectory,
@@ -112,7 +169,7 @@ public static class ExternalToolProfileReader
             !root.TryGetProperty("tools", out JsonElement tools) || tools.ValueKind != JsonValueKind.Array ||
             tools.GetArrayLength() > 32)
             throw new InvalidDataException("Invalid external tool profile.");
-        RejectUnknownProperties(root, "schema", "installationReport", "tools", "generatedUtc", "gtkWaveRuntime", "yosysRuntime", "circtRuntime", "circtFirtoolRuntime", "graphvizRuntime", "vvpRuntime", "verilatorRuntime", "iverilogRuntime", "executionLimits");
+        RejectUnknownProperties(root, "schema", "installationReport", "tools", "generatedUtc", "gtkWaveRuntime", "yosysRuntime", "yosysWslRuntime", "nextpnrWslRuntime", "circtRuntime", "circtFirtoolRuntime", "graphvizRuntime", "vvpRuntime", "verilatorRuntime", "iverilogRuntime", "nextpnrIce40TargetData", "nextpnrIce40Runtime", "executionLimits");
 
         List<ExternalToolProfileEntry> result = new List<ExternalToolProfileEntry>();
         HashSet<string> ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -148,6 +205,9 @@ public static class ExternalToolProfileReader
             if (id.Equals("iverilog", StringComparison.OrdinalIgnoreCase) &&
                 !Path.GetFileName(executable).Equals("iverilog.exe", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The iverilog inventory ID is pinned only to iverilog.exe.");
+            if (id.Equals("nextpnr-ice40", StringComparison.OrdinalIgnoreCase) &&
+                !Path.GetFileName(executable).Equals("nextpnr-ice40.exe", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The nextpnr-ice40 inventory ID is pinned only to nextpnr-ice40.exe.");
             if (id.Equals("verible-format", StringComparison.OrdinalIgnoreCase) &&
                 !Path.GetFileName(executable).Equals("verible-verilog-format.exe", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The verible-format profile ID is pinned to verible-verilog-format.exe.");
@@ -236,6 +296,68 @@ public static class ExternalToolProfileReader
                 expectedVersion = version;
             }
             yosysRuntime = new YosysRuntimeProfile(library, files, identity.ToUpperInvariant(), expectedVersion);
+        }
+        YosysWslRuntimeProfile? yosysWslRuntime = null;
+        if (root.TryGetProperty("yosysWslRuntime", out JsonElement yosysWsl))
+        {
+            if (yosysWsl.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Invalid WSL Yosys runtime profile.");
+            RejectDuplicateProperties(yosysWsl);
+            RejectUnknownProperties(yosysWsl, "distribution", "runtimeDirectory", "expectedVersionOutput", "identitySha256", "fileSha256");
+            string RequiredText(string name, int maxLength)
+            {
+                if (!yosysWsl.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.String ||
+                    value.GetString() is not { Length: > 0 } text || text.Length > maxLength)
+                    throw new InvalidDataException("Invalid WSL Yosys runtime field: " + name);
+                return text;
+            }
+            string distribution = RequiredText("distribution", 64);
+            string runtimeDirectory = SafeToolPaths.RequireCanonicalAbsolute(RequiredText("runtimeDirectory", 4096));
+            string expectedVersion = RequiredText("expectedVersionOutput", 128);
+            string identity = RequiredText("identitySha256", 64);
+            if (!yosysWsl.TryGetProperty("fileSha256", out JsonElement filesElement) ||
+                filesElement.ValueKind != JsonValueKind.Object ||
+                filesElement.EnumerateObject().Count() != YosysWslRuntimeSnapshot.RequiredFileKeys.Count)
+                throw new InvalidDataException("Invalid WSL Yosys runtime file inventory.");
+            RejectDuplicateProperties(filesElement);
+            SortedDictionary<string, string> files = new(StringComparer.Ordinal);
+            foreach (JsonProperty file in filesElement.EnumerateObject())
+            {
+                if (file.Value.ValueKind != JsonValueKind.String || file.Value.GetString() is not { } hash ||
+                    !Regex.IsMatch(hash, @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant) ||
+                    !files.TryAdd(file.Name, hash.ToUpperInvariant()))
+                    throw new InvalidDataException("Invalid WSL Yosys runtime file pin.");
+            }
+            YosysWslRuntimeProfile candidate = new(distribution, runtimeDirectory, expectedVersion, files,
+                identity.ToUpperInvariant());
+            YosysWslRuntimeSnapshot.ValidateProfile(candidate);
+            yosysWslRuntime = candidate;
+        }
+        NextpnrWslRuntimeProfile? nextpnrWslRuntime = null;
+        if (root.TryGetProperty("nextpnrWslRuntime", out JsonElement nextpnrWsl))
+        {
+            if (nextpnrWsl.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Invalid WSL nextpnr runtime profile.");
+            RejectDuplicateProperties(nextpnrWsl);
+            RejectUnknownProperties(nextpnrWsl, "runtimeDirectory", "lockFilePath", "lockFileSha256", "identitySha256", "expectedVersion");
+            string RequiredNextpnrText(string name, int maximum)
+            {
+                if (!nextpnrWsl.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.String ||
+                    value.GetString() is not { Length: > 0 } text || text.Length > maximum)
+                    throw new InvalidDataException("Invalid WSL nextpnr profile field: " + name);
+                return text;
+            }
+            string runtimeDirectory = SafeToolPaths.RequireCanonicalAbsolute(RequiredNextpnrText("runtimeDirectory", 4096));
+            string lockPath = SafeToolPaths.RequireCanonicalAbsolute(RequiredNextpnrText("lockFilePath", 4096));
+            string lockSha = RequiredNextpnrText("lockFileSha256", 64);
+            string identity = RequiredNextpnrText("identitySha256", 64);
+            string expectedVersion = RequiredNextpnrText("expectedVersion", 64);
+            if (!Regex.IsMatch(lockSha, @"\A[0-9a-fA-F]{64}\z") ||
+                !Regex.IsMatch(identity, @"\A[0-9a-fA-F]{64}\z") ||
+                expectedVersion != "nextpnr-ice40 0.9-3")
+                throw new InvalidDataException("Invalid WSL nextpnr identity or version pin.");
+            nextpnrWslRuntime = new(runtimeDirectory, lockPath, lockSha.ToUpperInvariant(),
+                identity.ToUpperInvariant(), expectedVersion);
         }
         CirctRuntimeProfile? circtRuntime = null;
         if (root.TryGetProperty("circtRuntime", out JsonElement circt))
@@ -473,6 +595,101 @@ public static class ExternalToolProfileReader
                 throw new InvalidDataException("Icarus runtime identity does not match its file hashes.");
             iverilogRuntime = new IverilogRuntimeProfile(suiteRoot, files, identity.ToUpperInvariant(), expectedVersion);
         }
+        NextpnrIce40TargetDataProfile? nextpnrIce40TargetData = null;
+        if (root.TryGetProperty("nextpnrIce40TargetData", out JsonElement nextpnrDataJson))
+        {
+            if (nextpnrDataJson.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Invalid nextpnr-ice40 target data profile.");
+            RejectDuplicateProperties(nextpnrDataJson);
+            RejectUnknownProperties(nextpnrDataJson, "iceboxDirectory", "identitySha256", "fileSha256");
+            if (!nextpnrDataJson.TryGetProperty("iceboxDirectory", out JsonElement directoryElement) ||
+                directoryElement.ValueKind != JsonValueKind.String ||
+                !nextpnrDataJson.TryGetProperty("identitySha256", out JsonElement identityElement) ||
+                identityElement.ValueKind != JsonValueKind.String ||
+                !nextpnrDataJson.TryGetProperty("fileSha256", out JsonElement filesElement) ||
+                filesElement.ValueKind != JsonValueKind.Object || filesElement.EnumerateObject().Count() != 2)
+                throw new InvalidDataException("Invalid nextpnr-ice40 target data profile fields.");
+            string directory = SafeToolPaths.RequireCanonicalAbsolute(directoryElement.GetString()!);
+            string identity = identityElement.GetString()!;
+            if (!Regex.IsMatch(identity, "\\A[0-9a-fA-F]{64}\\z"))
+                throw new InvalidDataException("Invalid nextpnr-ice40 target data identity hash.");
+            SortedDictionary<string, string> files = new(StringComparer.Ordinal);
+            foreach (JsonProperty file in filesElement.EnumerateObject())
+            {
+                if (file.Name is not (NextpnrIce40TargetDataSnapshot.ChipDatabaseFile or
+                        NextpnrIce40TargetDataSnapshot.TimingFile) ||
+                    file.Value.ValueKind != JsonValueKind.String || file.Value.GetString() is not { } hash ||
+                    !Regex.IsMatch(hash, "\\A[0-9a-fA-F]{64}\\z") || !files.TryAdd(file.Name, hash.ToUpperInvariant()))
+                    throw new InvalidDataException("Invalid nextpnr-ice40 target data file pin.");
+            }
+            ExternalToolProfileEntry? nextpnrPin = result.SingleOrDefault(x =>
+                x.Id.Equals("nextpnr-ice40", StringComparison.OrdinalIgnoreCase));
+            string expectedDirectory = nextpnrPin is null ? string.Empty : Path.GetFullPath(Path.Combine(
+                Directory.GetParent(Path.GetDirectoryName(nextpnrPin.ExecutablePath)!)!.FullName, "share", "icebox"));
+            if (nextpnrPin is null || !SamePath(directory, expectedDirectory) ||
+                !files.ContainsKey(NextpnrIce40TargetDataSnapshot.ChipDatabaseFile) ||
+                !files.ContainsKey(NextpnrIce40TargetDataSnapshot.TimingFile) ||
+                !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(
+                    NextpnrIce40TargetDataSnapshot.ComputeIdentity(files)), Convert.FromHexString(identity)))
+                throw new InvalidDataException("nextpnr-ice40 target data must bind the exact HX8K files beside the locked executable package.");
+            nextpnrIce40TargetData = new NextpnrIce40TargetDataProfile(directory, files, identity.ToUpperInvariant());
+        }
+        bool hasNextpnrIce40Pin = result.Any(x => x.Id.Equals("nextpnr-ice40", StringComparison.OrdinalIgnoreCase));
+        if (hasNextpnrIce40Pin != (nextpnrIce40TargetData is not null))
+            throw new InvalidDataException("nextpnr-ice40 executable and bounded HX8K candidate data pins must be declared together.");
+        NextpnrIce40RuntimeProfile? nextpnrIce40Runtime = null;
+        if (root.TryGetProperty("nextpnrIce40Runtime", out JsonElement nextpnrRuntimeJson))
+        {
+            if (nextpnrRuntimeJson.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Invalid nextpnr-ice40 runtime profile.");
+            RejectDuplicateProperties(nextpnrRuntimeJson);
+            RejectUnknownProperties(nextpnrRuntimeJson, "suiteRoot", "identitySha256", "fileSha256",
+                "pythonLibraryDirectory", "pythonTreeIdentitySha256", "pythonFileCount", "pythonTotalBytes");
+            if (!nextpnrRuntimeJson.TryGetProperty("suiteRoot", out JsonElement suiteElement) ||
+                suiteElement.ValueKind != JsonValueKind.String ||
+                !nextpnrRuntimeJson.TryGetProperty("identitySha256", out JsonElement runtimeIdentityElement) ||
+                runtimeIdentityElement.ValueKind != JsonValueKind.String ||
+                !nextpnrRuntimeJson.TryGetProperty("fileSha256", out JsonElement runtimeFilesElement) ||
+                runtimeFilesElement.ValueKind != JsonValueKind.Object ||
+                !nextpnrRuntimeJson.TryGetProperty("pythonLibraryDirectory", out JsonElement pythonDirectoryElement) || pythonDirectoryElement.ValueKind != JsonValueKind.String ||
+                !nextpnrRuntimeJson.TryGetProperty("pythonTreeIdentitySha256", out JsonElement pythonIdentityElement) || pythonIdentityElement.ValueKind != JsonValueKind.String ||
+                !nextpnrRuntimeJson.TryGetProperty("pythonFileCount", out JsonElement pythonCountElement) || !pythonCountElement.TryGetInt32(out int pythonFileCount) ||
+                !nextpnrRuntimeJson.TryGetProperty("pythonTotalBytes", out JsonElement pythonBytesElement) || !pythonBytesElement.TryGetInt64(out long pythonTotalBytes) ||
+                runtimeFilesElement.EnumerateObject().Count() != NextpnrIce40RuntimeSnapshot.RequiredFileKeys.Count)
+                throw new InvalidDataException("Invalid nextpnr-ice40 runtime profile fields.");
+            string suiteRoot = SafeToolPaths.RequireCanonicalAbsolute(suiteElement.GetString()!);
+            string pythonDirectory = SafeToolPaths.RequireCanonicalAbsolute(pythonDirectoryElement.GetString()!);
+            string expectedPythonDirectory = SafeToolPaths.RequireCanonicalAbsolute(Path.Combine(suiteRoot, "lib", "python3.11"));
+            string pythonIdentity = pythonIdentityElement.GetString()!;
+            if (!SamePath(pythonDirectory, expectedPythonDirectory) || !Regex.IsMatch(pythonIdentity, "\\A[0-9a-fA-F]{64}\\z") ||
+                pythonFileCount is < 1 or > NextpnrPythonRuntimeSnapshot.MaximumFileCount ||
+                pythonTotalBytes < 0 || pythonTotalBytes > NextpnrPythonRuntimeSnapshot.MaximumTotalBytes)
+                throw new InvalidDataException("Invalid nextpnr embedded Python runtime inventory.");
+            string runtimeIdentity = runtimeIdentityElement.GetString()!;
+            if (!Regex.IsMatch(runtimeIdentity, "\\A[0-9a-fA-F]{64}\\z"))
+                throw new InvalidDataException("Invalid nextpnr-ice40 runtime identity hash.");
+            SortedDictionary<string, string> runtimeFiles = new(StringComparer.Ordinal);
+            foreach (JsonProperty file in runtimeFilesElement.EnumerateObject())
+            {
+                if (!NextpnrIce40RuntimeSnapshot.RequiredFileKeys.Contains(file.Name, StringComparer.Ordinal) ||
+                    file.Value.ValueKind != JsonValueKind.String || file.Value.GetString() is not { } hash ||
+                    !Regex.IsMatch(hash, "\\A[0-9a-fA-F]{64}\\z") || !runtimeFiles.TryAdd(file.Name, hash.ToUpperInvariant()))
+                    throw new InvalidDataException("Invalid nextpnr-ice40 runtime file pin.");
+            }
+            ExternalToolProfileEntry? nextpnrPin = result.SingleOrDefault(x =>
+                x.Id.Equals("nextpnr-ice40", StringComparison.OrdinalIgnoreCase));
+            string expectedRoot = nextpnrPin is null ? string.Empty :
+                Directory.GetParent(Path.GetDirectoryName(nextpnrPin.ExecutablePath)!)?.FullName ?? string.Empty;
+            if (nextpnrPin is null || nextpnrIce40TargetData is null || !SamePath(suiteRoot, expectedRoot) ||
+                !runtimeFiles.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(NextpnrIce40RuntimeSnapshot.RequiredFileKeys) ||
+                !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(runtimeFiles["bin/nextpnr-ice40.exe"]),
+                    Convert.FromHexString(nextpnrPin.ExecutableSha256)) ||
+                !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(
+                    NextpnrIce40RuntimeSnapshot.ComputeIdentity(runtimeFiles, pythonIdentity.ToUpperInvariant(), pythonFileCount, pythonTotalBytes)), Convert.FromHexString(runtimeIdentity)))
+                throw new InvalidDataException("nextpnr-ice40 runtime inventory must bind the exact locked package and executable pin.");
+            nextpnrIce40Runtime = new NextpnrIce40RuntimeProfile(suiteRoot, runtimeFiles, runtimeIdentity.ToUpperInvariant(),
+                pythonDirectory, pythonIdentity.ToUpperInvariant(), pythonFileCount, pythonTotalBytes);
+        }
         GraphvizRuntimeProfile? graphvizRuntime = null;
         if (root.TryGetProperty("graphvizRuntime", out JsonElement graphvizJson))
         {
@@ -514,10 +731,10 @@ public static class ExternalToolProfileReader
         IReadOnlyDictionary<string, ApprovedToolExecutionLimits>? executionLimits = null;
         if (root.TryGetProperty("executionLimits", out JsonElement limitsElement))
         {
-            if (limitsElement.ValueKind != JsonValueKind.Object || limitsElement.EnumerateObject().Count() is < 1 or > 10)
+            if (limitsElement.ValueKind != JsonValueKind.Object || limitsElement.EnumerateObject().Count() is < 1 or > 11)
                 throw new InvalidDataException("Invalid external-tool execution limits.");
             HashSet<string> knownProviderIds = new HashSet<string>(StringComparer.Ordinal)
-                { "circt", "circt-firtool", "graphviz", "gtkwave", "iverilog", "slang-server", "verible", "verilator", "vvp", "yosys" };
+                { "circt", "circt-firtool", "graphviz", "gtkwave", "iverilog", "nextpnr-ice40", "slang-server", "verible", "verilator", "vvp", "yosys" };
             Dictionary<string, ApprovedToolExecutionLimits> limits = new Dictionary<string, ApprovedToolExecutionLimits>(StringComparer.Ordinal);
             foreach (JsonProperty tool in limitsElement.EnumerateObject())
             {
@@ -561,7 +778,8 @@ public static class ExternalToolProfileReader
         executionLimits = new System.Collections.ObjectModel.ReadOnlyDictionary<string, ApprovedToolExecutionLimits>(effectiveLimits);
         return new(SafeToolPaths.RequireCanonicalAbsolute(report.GetString()!), result.AsReadOnly(),
             gtkWaveRuntime, yosysRuntime, executionLimits, circtRuntime, graphvizRuntime, circtFirtoolRuntime,
-            vvpRuntime, verilatorRuntime, iverilogRuntime);
+            vvpRuntime, verilatorRuntime, iverilogRuntime, nextpnrIce40TargetData, nextpnrIce40Runtime,
+            yosysWslRuntime, nextpnrWslRuntime);
     }
 
     private static bool SamePath(string left, string right)

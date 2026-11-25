@@ -6,7 +6,7 @@ using System.Security.Principal;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
 
-/// <summary>Runs only pinned iverilog -V from a private copy of its package support tree.</summary>
+/// <summary>Runs only pinned Icarus version and compile-only actions from a private package/input snapshot.</summary>
 [SupportedOSPlatform("windows")]
 public sealed class WindowsIverilogVersionAppContainerRunner(
     string executablePath, IverilogRuntimeProfile runtime) : IToolProcessRunner
@@ -16,11 +16,26 @@ public sealed class WindowsIverilogVersionAppContainerRunner(
         if (!OperatingSystem.IsWindows() || RuntimeInformation.OSArchitecture != Architecture.X64)
             throw new PlatformNotSupportedException("Icarus version inspection requires Windows x64.");
         ArgumentNullException.ThrowIfNull(runtime);
+        bool versionAction = launch.Arguments.SequenceEqual(["-V"], StringComparer.Ordinal);
+        bool compileAction = launch.Arguments.SequenceEqual(IverilogSyntaxCheck.CompileAction.ExactArguments,
+            StringComparer.Ordinal);
+        AppContainerInputTreeManifest inputTree = launch.AppContainerInputTree ??
+            new AppContainerInputTreeManifest(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), [""]);
+        bool validInput = versionAction
+            ? inputTree.FileSha256.Count == 0 && inputTree.Directories.Count == 1 && inputTree.Directories.Contains("")
+            : compileAction && inputTree.FileSha256.Count == 1 &&
+              inputTree.FileSha256.ContainsKey(IverilogSyntaxCheck.StagedName) &&
+              inputTree.Directories.Count == 1 && inputTree.Directories.Contains("");
         if (!SafeToolPaths.Equal(launch.ExecutablePath, executablePath) ||
-            !launch.Arguments.SequenceEqual(["-V"], StringComparer.Ordinal) ||
+            !(versionAction || compileAction) || !validInput ||
             !runtime.FileSha256.TryGetValue("bin/iverilog.exe", out string? exePin) ||
             !string.Equals(launch.ExecutableSha256, exePin, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Only the exact pinned Icarus -V invocation is registered.");
+            throw new InvalidDataException("Only pinned Icarus -V and compile-only actions over the exact staged input are registered.");
+        string tempRoot = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
+        SafeToolPaths.CheckComponentsNoLinks(launch.WorkingDirectory, directory: true);
+        if (!SafeToolPaths.Equal(Path.GetDirectoryName(launch.WorkingDirectory)!, tempRoot) ||
+            !Path.GetFileName(launch.WorkingDirectory).StartsWith("cw-iverilog-", StringComparison.Ordinal))
+            throw new InvalidDataException("Icarus action requires its private temporary input stage.");
 
         IverilogRuntimeSnapshot current = await IverilogRuntimeSnapshot.CaptureAsync(executablePath, cancellationToken);
         if (!Matches(current)) throw new InvalidDataException("STALE: Icarus runtime changed before launch.");
@@ -33,9 +48,7 @@ public sealed class WindowsIverilogVersionAppContainerRunner(
         foreach (string relative in installDirectories.Where(x => x.Length > 0))
             Directory.CreateDirectory(Path.Combine(installPath, relative.Replace('/', Path.DirectorySeparatorChar)));
         string stagePath = Path.Combine(journal.RunDirectory, "stage");
-        journal.PlanDirectory("private-stage", stagePath,
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), [""]);
-        Directory.CreateDirectory(stagePath);
+        journal.PlanDirectory("private-stage", stagePath, inputTree.FileSha256, inputTree.Directories);
 
         string profileName = "CircuitWeave.Iverilog." + journal.RunId;
         journal.PlanProfile(profileName);
@@ -61,15 +74,18 @@ public sealed class WindowsIverilogVersionAppContainerRunner(
             }
 
             int hr = WindowsSlangAppContainerRunner.Native.CreateAppContainerProfile(profileName,
-                profileName, "CircuitWeave temporary Icarus version query", IntPtr.Zero, 0, out sid);
+                profileName, "CircuitWeave temporary Icarus action", IntPtr.Zero, 0, out sid);
             if (hr != 0) Marshal.ThrowExceptionForHR(hr);
             SecurityIdentifier container = new(sid);
+            string privateTemp = journal.CreatePrivateTempDirectory(container, profileName);
+            DirectoryInfo privateStage = await WindowsPinnedToolAppContainer.CopyInputTreeAsync(
+                launch.WorkingDirectory, inputTree, "cw-iverilog-private-", cancellationToken, stagePath);
             await using WindowsAppContainerReadOnlyTreeLease installLease =
                 await WindowsAppContainerReadOnlyTreeLease.AcquireAsync(installPath, installPins,
                     installDirectories, container, cancellationToken, IverilogRuntimeSnapshot.MaximumTotalBytes);
             await using WindowsAppContainerReadOnlyTreeLease stageLease =
-                await WindowsAppContainerReadOnlyTreeLease.AcquireAsync(stagePath,
-                    new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), [""], container, cancellationToken);
+                await WindowsAppContainerReadOnlyTreeLease.AcquireAsync(privateStage.FullName,
+                    inputTree.FileSha256, inputTree.Directories, container, cancellationToken);
 
             string stagedExe = Path.Combine(installPath, "bin", "iverilog.exe");
             Dictionary<string, string> environment = new(StringComparer.OrdinalIgnoreCase)
@@ -78,11 +94,13 @@ public sealed class WindowsIverilogVersionAppContainerRunner(
                 ["IVERILOG_ROOT"] = installPath,
                 ["YOSYSHQ_ROOT"] = installPath
             };
-            ToolLaunchSpec stagedLaunch = new(stagedExe, stagePath, ["-V"], environment,
+            string[] stagedArguments = launch.Arguments.ToArray();
+            ToolLaunchSpec stagedLaunch = new(stagedExe, privateStage.FullName, stagedArguments, environment,
                 launch.MaximumOutputBytesPerStream, exePin, launch.MaximumInputBytes,
-                new AppContainerInputTreeManifest(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), [""]));
-            return await WindowsSlangAppContainerRunner.RunOneShotAsync(stagedExe, "-V", stagedLaunch,
-                sid, cancellationToken, childCreated: journal.RecordChild, additionalEnvironment: environment);
+                inputTree);
+            string exactArguments = string.Join(" ", stagedArguments);
+            return await WindowsSlangAppContainerRunner.RunOneShotAsync(stagedExe, exactArguments, stagedLaunch,
+                sid, cancellationToken, privateTemp, childCreated: journal.RecordChild, additionalEnvironment: environment);
         }
         finally
         {

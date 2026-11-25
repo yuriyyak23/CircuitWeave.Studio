@@ -38,6 +38,13 @@ internal sealed record S03FindRequest(HwirGraphCapture Capture,
 internal sealed record S03FindResult(S03FindRequest Request,
     HwirGraphProjection.SearchHit? Hit, string? Error);
 
+internal readonly record struct S03ProjectionMemoKey(HwirGraphProjection.Index? Index,
+    string? SelectedId, HwirGraphProjection.GroupBy Group, string? GroupFilter,
+    IReadOnlySet<string> Collapsed, bool Focus, int Depth, bool SelectedEdgesOnly,
+    int TypedFilter, int FocusDirection, int GraphWindow);
+
+internal readonly record struct S03ViewportEffectKey(double Width, double Height, int Mode);
+
 /// <summary>
 /// Read-only native viewport. Only the pinned accepted graph is drawn;
 /// no ambient Graphviz launch, HDL parsing, or trust/proof promotion.
@@ -46,6 +53,8 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
 {
     private const double InitialViewportWidth = 930;
     private const double InitialViewportHeight = 510;
+    private static readonly IReadOnlySet<string> EmptyCollapsedNodes =
+        new HashSet<string>(StringComparer.Ordinal);
     private CancellationTokenSource? _graphvizStop;
 
     public override Element Render()
@@ -56,7 +65,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
         (string? search, Action<string>? setSearch) = UseState("");
         (string? groupFilter, Action<string?>? setGroupFilter) = UseState<string?>(null);
         (IReadOnlySet<string>? collapsed, Action<IReadOnlySet<string>>? setCollapsed) =
-            UseState<IReadOnlySet<string>>(new HashSet<string>(StringComparer.Ordinal));
+            UseState(EmptyCollapsedNodes);
         (bool focus, Action<bool>? setFocus) = UseState(false);
         (int depth, Action<int>? setDepth) = UseState(1);
         (int typedFilter, Action<int>? setTypedFilter) = UseState(0); // All / Ports / Clock / Reset
@@ -99,7 +108,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
 
         (HwirGraphCapture? capture, string? captureReason) = UseMemo(
             () => HwirGraphCapture.Inspect(Props.Session, Props.Revision),
-            new object[] { Props.Session!, Props.Revision });
+            Props.Session, Props.Revision);
 
         // The accepted byte identity (not just a module name) owns every worker.
         UseEffect(() =>
@@ -122,7 +131,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 });
             }, stop.Token);
             return () => stop.Cancel();
-        }, new object[] { capture! });
+        }, capture);
 
         HwirGraphProjection.Index? index =
             ReferenceEquals(indexed?.Capture, capture) ? indexed?.Index : null;
@@ -188,7 +197,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 });
             }, stop.Token);
             return () => stop.Cancel();
-        }, new object[] { findRequest!, capture!, index! });
+        }, findRequest, capture, index);
 
         // Reset per-graph navigation state; the document key includes project,
         // revision, inspected artifact and SHA. No stale query may cross to B.
@@ -200,7 +209,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 _graphvizStop?.Dispose();
                 _graphvizStop = null;
             };
-        }, new object[] { capture!, Props.GraphvizReady });
+        }, capture, Props.GraphvizReady);
 
         void RunGraphviz()
         {
@@ -293,19 +302,22 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             setSelectedEdgeId(null);
             setAutoFit(true);
             return () => { };
-        }, new object[] { capture! });
+        }, capture);
 
         HwirGraphProjection.GroupBy group = (HwirGraphProjection.GroupBy)Math.Clamp(grouping, 0, 2);
+        S03ProjectionMemoKey projectionKey = new(index, Props.SelectedId, group,
+            groupFilter, collapsed!, focus, depth, selectedEdgesOnly, typedFilter,
+            focusDirection, graphWindow);
         S03ProjectionRequest? request = UseMemo(
-            () => index is null ? null :
+            () => projectionKey.Index is null ? null :
                 // Search is an action, not a filter that can hide the selected
                 // fan-in/fan-out path. Use explicit bounded group/kind filters.
-                new S03ProjectionRequest(index, Props.SelectedId, "", group,
-                    groupFilter, collapsed, focus, depth, selectedEdgesOnly, typedFilter,
-                    focusDirection, graphWindow * HwirGraphProjection.MaxVisibleNodes),
-            new object[] { index!, Props.SelectedId!, group, groupFilter!,
-                collapsed, focus, depth, selectedEdgesOnly, typedFilter, focusDirection,
-                graphWindow });
+                new S03ProjectionRequest(projectionKey.Index, projectionKey.SelectedId, "",
+                    projectionKey.Group, projectionKey.GroupFilter, projectionKey.Collapsed,
+                    projectionKey.Focus, projectionKey.Depth, projectionKey.SelectedEdgesOnly,
+                    projectionKey.TypedFilter, projectionKey.FocusDirection,
+                    projectionKey.GraphWindow * HwirGraphProjection.MaxVisibleNodes),
+            projectionKey);
 
         // Projection scans and layout are off the Reactor Render/UI thread.
         // Both the query and the capture are checked before accepting callbacks.
@@ -348,7 +360,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 });
             }, stop.Token);
             return () => stop.Cancel();
-        }, new object[] { request! });
+        }, request);
 
         HwirGraphProjection.Slice? view = ReferenceEquals(projected?.Request, request)
             ? projected?.Slice : null;
@@ -393,7 +405,9 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 setPanY(fit.PanY);
             }
             return () => { };
-        }, new object[] { view!, autoFit, viewportWidth, viewportHeight, mode });
+        }, view, autoFit, UseMemo(
+            () => new S03ViewportEffectKey(viewportWidth, viewportHeight, mode),
+            viewportWidth, viewportHeight, mode));
 
         bool Select(string id)
         {

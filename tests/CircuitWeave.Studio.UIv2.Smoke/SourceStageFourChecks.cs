@@ -34,6 +34,40 @@ internal static class SourceStageFourChecks
             ]);
         var inventory = new StudioSourceInventory("TEST-ONLY", "TEST-ONLY", inventorySha,
             [symbol], CapturedSourceFiles: [new StudioCapturedSourceFile(file, fileSha, 100)]);
+        var noAdmission = SourceAdmissionProjection.Build(null, stale: false);
+        Check(noAdmission.Any(row => row.Label == "Roslyn/Csc admission" && row.Value == "Not established") &&
+            noAdmission.Any(row => row.Label == "Inventory disposition" && row.Value == "Not published") &&
+            SourceAdmissionProjection.Build(null, stale: true).First().Value == "Stale accepted snapshot",
+            "missing or stale source inventory cannot project Roslyn admission or producer status");
+        var producerOnlyInventory = inventory with
+        {
+            ProducerAdmissionDisposition = "incomplete-unqualified",
+            ProducerCheckedFiles = 2,
+            ProducerRootProjectStatus = "matched",
+            ProducerCheckedImports = 1,
+            ProducerCheckedImportProjects = 1,
+            ProducerImportFileOccurrences = 2,
+            GeneratedSourceFiles = [new StudioGeneratedSourceFile("generated/Only.cs", fileSha, 20, "FixtureGenerator", "Only.cs")],
+            GeneratedSourceProvenance = new StudioGeneratedSourceProvenance("generator.json", fileSha, captureSha, "opt-in-unqualified"),
+            Symbols = [symbol with
+            {
+                BlockingReason = "source-only unresolved mapping",
+                ProducerStageStatus = new("present", "unmapped", "unmapped", "not-run", "not-run", "not-assessed")
+            }]
+        };
+        IReadOnlyList<SourceAdmissionRow> admission = SourceAdmissionProjection.Build(producerOnlyInventory, stale: false);
+        Check(admission.Any(row => row.Label == "Inventory disposition" && row.Value == "incomplete-unqualified") &&
+            admission.Any(row => row.Label == "Listed input capture" && row.Value.Contains("producer-reported match, unqualified", StringComparison.Ordinal)) &&
+            admission.Any(row => row.Label == "Producer-declared type-stage rows" && row.Value.Contains("unqualified", StringComparison.Ordinal)) &&
+            admission.Any(row => row.Label == "Generated source provenance" && row.Value.Contains("opt-in-unqualified", StringComparison.Ordinal)) &&
+            admission.Any(row => row.Label == "Roslyn/Csc admission" && row.Value == "Not established") &&
+            admission.Any(row => row.Label == "Source reachability" && row.Value == "Not established"),
+            "bounded source summary separates producer claims from missing Roslyn/reachability admission");
+        Check(SourceAdmissionProjection.Build(producerOnlyInventory, stale: true)
+                .First().Value == "Stale accepted snapshot" &&
+            SourceAdmissionProjection.Build(producerOnlyInventory with { ProducerAdmissionDisposition = "verified" }, false)
+                .Single(row => row.Label == "Inventory disposition").Value == "Unknown / unsupported",
+            "stale source admission remains stale and unexpected disposition cannot become qualified");
         var invArtifact = new StudioArtifactReference(
             "inventory", StudioArtifactKind.SourceInventory, "fixture-inventory.json", inventorySha, 90);
         var capArtifact = new StudioArtifactReference(
@@ -52,6 +86,93 @@ internal static class SourceStageFourChecks
             ], null, null, null, null, [],
             SourceInventory: inventory,
             CapturedSourceTexts: new Dictionary<string, string> { [file] = "class Symbol {}" });
+
+        var hwirArtifact = new StudioArtifactReference(
+            "fixture-hwir", StudioArtifactKind.HardwareIr, "fixture-hwir.json", captureSha, 300);
+        var bridge = new StudioBridgeProvenance(captureSha, fileSha, inventorySha,
+            captureSha, "Capture/Symbol.cs");
+        StudioWorkspaceSession bridgeSession = session with
+        {
+            Project = session.Project with { Artifacts = [.. session.Project.Artifacts, hwirArtifact] },
+            Artifacts = [.. session.Artifacts,
+                new StudioArtifactInspection(hwirArtifact, "TEST-ONLY/fixture-hwir.json", captureSha, true, 300)],
+            BridgeProvenance = bridge
+        };
+        BridgeHwirDigestComparison bridgeMatch = BridgeHwirDigestProjection.Build(bridgeSession, stale: false);
+        Check(bridgeMatch.State == BridgeHwirDigestState.DigestMatch &&
+            bridgeMatch.ArtifactId == hwirArtifact.Id &&
+            bridgeMatch.Detail.Contains("byte digest only", StringComparison.Ordinal) &&
+            !bridgeMatch.Detail.Contains("lineage is established", StringComparison.Ordinal),
+            "HardwareBridge digest match is exact to one manifest HWIR artifact and does not claim lineage");
+        Check(BridgeHwirDigestProjection.Build(
+                bridgeSession with { BridgeProvenance = bridge with { HwirSha256 = inventorySha } }, false).State ==
+                BridgeHwirDigestState.DigestMismatch,
+            "mismatched HardwareBridge HWIR digest is surfaced against the exact manifest artifact");
+        Check(BridgeHwirDigestProjection.Build(bridgeSession with { Artifacts = session.Artifacts }, false).State ==
+                BridgeHwirDigestState.Unmapped &&
+            BridgeHwirDigestProjection.Build(bridgeSession with { BridgeProvenance = null }, false).State ==
+                BridgeHwirDigestState.NotPublished &&
+            BridgeHwirDigestProjection.Build(bridgeSession, stale: true).State == BridgeHwirDigestState.Stale,
+            "missing HWIR, missing Bridge provenance, and stale accepted session remain distinct");
+        StudioArtifactReference secondHwir = hwirArtifact with { Id = "fixture-hwir-2", RelativePath = "other.json" };
+        Check(BridgeHwirDigestProjection.Build(bridgeSession with
+        {
+            Project = bridgeSession.Project with { Artifacts = [.. bridgeSession.Project.Artifacts, secondHwir] },
+            Artifacts = [.. bridgeSession.Artifacts,
+                new StudioArtifactInspection(secondHwir, "TEST-ONLY/other.json", captureSha, true, 300)]
+        }, false).State == BridgeHwirDigestState.Ambiguous,
+            "multiple HWIR artifacts do not receive an arbitrary Bridge digest association");
+        Check(BridgeHwirDigestProjection.Build(bridgeSession with
+        {
+            Artifacts = [.. bridgeSession.Artifacts,
+                new StudioArtifactInspection(hwirArtifact, "TEST-ONLY/fixture-hwir.json", inventorySha, true, 300)]
+        }, false).State == BridgeHwirDigestState.Ambiguous,
+            "duplicate manifest HWIR identity fails closed as ambiguous");
+        Check(BridgeHwirDigestProjection.Build(bridgeSession with
+        {
+            Artifacts = [.. bridgeSession.Artifacts,
+                new StudioArtifactInspection(hwirArtifact with
+                { Kind = StudioArtifactKind.VerificationReport, RelativePath = "fake-report.json" },
+                    "TEST-ONLY/fake-report.json", captureSha, true, 300)]
+        }, false).State == BridgeHwirDigestState.Ambiguous,
+            "same-ID inspection under another kind is surfaced as ambiguous before Bridge comparison");
+        Check(BridgeHwirDigestProjection.Build(bridgeSession with
+        {
+            Artifacts = [.. bridgeSession.Artifacts.Take(2),
+                new StudioArtifactInspection(hwirArtifact, "TEST-ONLY/fixture-hwir.json", inventorySha, true, 300)]
+        }, false).State == BridgeHwirDigestState.InvalidArtifact,
+            "HWIR declared-versus-observed digest mismatch cannot produce a Bridge match");
+        Check(BridgeHwirDigestProjection.Build(bridgeSession with
+        {
+            Project = bridgeSession.Project with
+            { Artifacts = bridgeSession.Project.Artifacts.Where(a => a.Id != hwirArtifact.Id).ToArray() }
+        }, false).State == BridgeHwirDigestState.InvalidArtifact &&
+            BridgeHwirDigestProjection.Build(bridgeSession with
+            {
+                Project = bridgeSession.Project with
+                { Artifacts = [.. bridgeSession.Project.Artifacts,
+                    hwirArtifact with { Sha256 = inventorySha }] }
+            }, false).State == BridgeHwirDigestState.InvalidArtifact &&
+            BridgeHwirDigestProjection.Build(bridgeSession with
+            {
+                Project = bridgeSession.Project with
+                { Artifacts = [.. bridgeSession.Project.Artifacts, hwirArtifact] }
+            }, false).State == BridgeHwirDigestState.InvalidArtifact &&
+            BridgeHwirDigestProjection.Build(bridgeSession with
+            {
+                Project = bridgeSession.Project with
+                {
+                Artifacts = bridgeSession.Project.Artifacts.Select(a => a.Id == hwirArtifact.Id
+                    ? hwirArtifact with { Sha256 = new string('e', 64), ByteLength = 0 }
+                    : a).ToArray()
+                },
+                Artifacts = [.. bridgeSession.Artifacts.Take(2),
+                    new StudioArtifactInspection(hwirArtifact with
+                    { Sha256 = new string('e', 64), ByteLength = 0 },
+                        "TEST-ONLY/empty-hwir.json", new string('e', 64), true, 0)]
+            }, false).State == BridgeHwirDigestState.InvalidArtifact,
+            "Bridge-to-HWIR comparison requires one exact non-empty manifest member, not an orphan or altered entry");
+
         SourceWorkspaceIndex index = SourceWorkspaceIndex.Create(
             session.SourceInventory, session.CapturedSourceTexts);
         SourceOutlineEntry a = index.FindExact("Fixture.Assembly", "Example.Symbol", memberA).Single();

@@ -96,3 +96,6 @@ Native pointer, resize, split pane and DPI acceptance remain open.
 Если в одном слое больше 12 узлов, Graph показывает сетку. Выбор карточки открывает инспектор и показывает её связи внутри окна. Show all window edges включает все связи этого окна, а Focus node ограничивает просмотр окрестностью узла. Для длинных имён карточка сохраняет начало и конец имени. Полные сведения доступны в подсказке и инспекторе.
 
 На Windows проверены первое окно HybridCPU stage-aware fault winner с 56 узлами, выбор узла и показ рёбер. Smoke проверяет компоновку, сохранение идентичности и направления рёбер. Полная приёмка DPI и Narrator остаётся NotRun.
+## S03 graph capture exact manifest membership · 2026-11-25
+
+`HwirGraphCapture.Inspect` now rejects a graph artifact when its ID is shared across artifact kinds, absent from the accepted manifest, duplicated in the manifest, or not an exact manifest record with matching declared SHA/size. This shared gate protects HWIR, comparison, analytics and F12 consumers. UIv2 pure smoke passed **1,112**; dispatch-v7 ConsumerE2E **21/21**; Release x64 UIv2 build **0 errors / 63 warnings**. Native UI and accessibility acceptance remain `NotRun`.

@@ -32,11 +32,11 @@ internal sealed class TraceabilityExplorerPanel : Component<TraceabilityExplorer
         (int statusIndex, Action<int> setStatusIndex) = UseState(0);
         TraceabilitySnapshot snapshot = UseMemo(() => TraceabilityProjector.Build(
             Props.Session, Props.Revision, Props.Stale),
-            new object[] { Props.Session, Props.Revision, Props.Stale });
+            Props.Session, Props.Revision, Props.Stale);
         string search = query ?? "";
         IReadOnlyList<TraceRelationRow> filtered = UseMemo(
             () => TraceabilityProjector.Filter(snapshot, search, Statuses[statusIndex]),
-            new object[] { snapshot, search, statusIndex });
+            snapshot, search, statusIndex);
         int pages = Math.Max(1, (filtered.Count + TraceabilityProjector.PageSize - 1) /
             TraceabilityProjector.PageSize);
         int current = Math.Clamp(page, 0, pages - 1);
@@ -44,6 +44,30 @@ internal sealed class TraceabilityExplorerPanel : Component<TraceabilityExplorer
             snapshot, filtered, selectedRow, Props.DefinitionNode);
         TraceabilityDifference? difference = Props.Baseline is null ? null :
             TraceabilityProjector.Compare(Props.Baseline, snapshot);
+        int mappedRows = snapshot.Rows.Count(row => row.Mapping is not null);
+        int sourceArtifactUnmapped = snapshot.Rows.Count(row => row.Mapping is not null &&
+            TraceabilityProjector.SourceArtifactRelation(row) == TraceSourceArtifactStatus.Unmapped);
+        int sourceArtifactAmbiguous = snapshot.Rows.Count(row => row.Mapping is not null &&
+            TraceabilityProjector.SourceArtifactRelation(row) == TraceSourceArtifactStatus.Ambiguous);
+        int sourceArtifactUnavailable = snapshot.Rows.Count(row => row.Mapping is not null &&
+            TraceabilityProjector.SourceArtifactRelation(row) == TraceSourceArtifactStatus.NotAvailable);
+        int rtlEndpointUnmapped = snapshot.Rows.Count(row => row.Mapping is not null &&
+            TraceabilityProjector.RtlRelation(row) == TraceRtlRelationStatus.Unmapped);
+        int rtlEndpointAmbiguous = snapshot.Rows.Count(row => row.Mapping is not null &&
+            TraceabilityProjector.RtlRelation(row) == TraceRtlRelationStatus.Ambiguous);
+        int rtlEndpointUnavailable = snapshot.Rows.Count(row => row.Mapping is not null &&
+            TraceabilityProjector.RtlRelation(row) == TraceRtlRelationStatus.NotAvailable);
+
+        string RtlRelationLabel(TraceRelationRow row)
+        {
+            TraceRtlRelationStatus status = TraceabilityProjector.RtlRelation(row);
+            if (status != TraceRtlRelationStatus.Unmapped)
+                return status + " · source-map row is " + row.Status;
+            return TraceabilityProjector.CandidateRtlSignalHint(row) is { } hint
+                ? status + " · candidate signal-name hint " + UiSafetyPolicy.Preview(hint, 35) +
+                    " · exact RTL artifact/SHA, revision, endpoints and lineage absent"
+                : status + " · exact RTL artifact/SHA, revision, endpoints and lineage absent";
+        }
 
         Element Relation(TraceRelationRow row) => Button(
             VStack(2,
@@ -51,9 +75,8 @@ internal sealed class TraceabilityExplorerPanel : Component<TraceabilityExplorer
                     TextBlock(UiSafetyPolicy.Preview(row.GraphNodeId, 72)).Width(200).Bold(),
                     TextBlock(row.Status.ToString()).Width(120),
                     TextBlock(UiSafetyPolicy.Preview(row.Mapping?.Source.RelativePath, 100))),
-                TextBlock("Source " + UiSafetyPolicy.Preview(row.Mapping?.Source.Symbol, 50) +
-                    " → HWIR " + UiSafetyPolicy.Preview(row.GraphNodeId, 45) +
-                    " → RTL candidate " + UiSafetyPolicy.Preview(row.Mapping?.RtlSignal, 35))
+                TextBlock("SourceMap row→HWIR " + row.Status + " · Source artifact " +
+                    TraceabilityProjector.SourceArtifactRelation(row) + " · RTL " + RtlRelationLabel(row))
                     .FontSize(11),
                 TextBlock(UiSafetyPolicy.Preview(row.Reason, 120)).FontSize(11).Opacity(0.75)
             ).Padding(5), () =>
@@ -64,8 +87,9 @@ internal sealed class TraceabilityExplorerPanel : Component<TraceabilityExplorer
                 if (row.Status == TraceRelationStatus.ExactPublished && row.GraphNodeId is { } node &&
                     ExactSourceTargets.Resolve(Props.Session, node, Props.Revision, Props.Stale) is not null)
                     Props.SelectNode(node);
-            }).AutomationName("Inspect published trace relation " +
-                UiSafetyPolicy.Preview(row.GraphNodeId, 80) + ", " + row.Status)
+            }).AutomationName("Inspect Source to HWIR relation " +
+                UiSafetyPolicy.Preview(row.GraphNodeId, 80) + ", " + row.Status +
+                "; RTL relation " + TraceabilityProjector.RtlRelation(row))
             .WithKey(row.Key);
 
         return VStack(8,
@@ -78,6 +102,12 @@ internal sealed class TraceabilityExplorerPanel : Component<TraceabilityExplorer
                 " · total " + snapshot.TotalRows +
                 (snapshot.Truncated ? " · PREVIEW TRUNCATED: cross-probe beyond bound disabled" : "") +
                 " · coverage denominator Unknown").FontSize(11),
+            TextBlock("Source artifact links: Unmapped " + sourceArtifactUnmapped +
+                ", Ambiguous " + sourceArtifactAmbiguous + ", NotAvailable " + sourceArtifactUnavailable +
+                " / " + mappedRows + " · RTL endpoints: Unmapped " + rtlEndpointUnmapped +
+                ", Ambiguous " + rtlEndpointAmbiguous + ", NotAvailable " + rtlEndpointUnavailable +
+                " / " + mappedRows)
+                .FontSize(11),
             HStack(8,
                 TextBox(search, value =>
                     {
@@ -112,9 +142,13 @@ internal sealed class TraceabilityExplorerPanel : Component<TraceabilityExplorer
                     TextBlock("Commit: " + UiSafetyPolicy.Preview(selected.Mapping?.Source.Commit, 100)),
                     TextBlock("File/line: " + UiSafetyPolicy.Preview(selected.Mapping?.Source.RelativePath, 90) +
                         ":" + (selected.Mapping?.Source.Line?.ToString() ?? "Unknown")),
-                    TextBlock("Source identity SHA: " +
+                    TextBlock("Source identity digest (opaque): " +
                         UiSafetyPolicy.Preview(selected.Mapping?.SourceIdentityDigest, 85)),
-                    TextBlock("RTL hint is not an admitted net relation; no cross-stage RTL jump.")
+                    TextBlock("Source artifact relation: " +
+                        TraceabilityProjector.SourceArtifactRelation(selected) +
+                        " · no captured-source artifact ID/SHA binding is published."),
+                    TextBlock("RTL relation: " + RtlRelationLabel(selected) +
+                        ". No exact RTL artifact/endpoint lineage is admitted; no cross-stage jump.")
                 ),
             HStack(8,
                 Button("Pin mapping baseline", () => Props.PinBaseline(snapshot))

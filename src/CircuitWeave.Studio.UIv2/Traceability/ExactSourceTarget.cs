@@ -39,6 +39,14 @@ public static class ExactSourceTargets
         if (graph is null || session.Graph.Nodes.Count(n =>
             string.Equals(n.Id, graphNodeId, StringComparison.Ordinal)) != 1)
             return null;
+        StudioArtifactInspection[] graphEntries = session.Artifacts.Where(a =>
+            string.Equals(a.Artifact.Id, graph.ArtifactId, StringComparison.Ordinal))
+            .Take(2).ToArray();
+        if (graphEntries.Length != 1 ||
+            !HasUniquePinnedArtifactMember(session, graphEntries[0]) ||
+            !string.Equals(graphEntries[0].ActualSha256, graph.Sha256,
+                StringComparison.OrdinalIgnoreCase) ||
+            graphEntries[0].ActualSize != graph.Size) return null;
         StudioImportedSourceMap? map = session.SourceMap;
         if (map is null || map.SchemaVersion != StudioContractVersions.SourceMap ||
             map.SnapshotId != graph.ProjectId || map.Mappings is null)
@@ -48,17 +56,10 @@ public static class ExactSourceTargets
             a.Artifact.Kind == StudioArtifactKind.SourceMap).Take(2).ToArray();
         if (maps.Length != 1) return null;
         StudioArtifactInspection inspected = maps[0];
-        if (string.IsNullOrWhiteSpace(inspected.Artifact.Id) ||
+        if (!HasUniquePinnedArtifactMember(session, inspected) ||
             inspected.Artifact.ByteLength is not long declaredBytes ||
             declaredBytes <= 0 || declaredBytes != inspected.ActualSize ||
-            !inspected.HasDeclaredDigest || !Sha256(inspected.ActualSha256) ||
-            !string.Equals(inspected.Artifact.Sha256, inspected.ActualSha256,
-                StringComparison.OrdinalIgnoreCase) ||
-            session.Project.Artifacts.Count(a =>
-                a.Id == inspected.Artifact.Id && a.Kind == StudioArtifactKind.SourceMap &&
-                a.ByteLength == declaredBytes &&
-                string.Equals(a.Sha256, inspected.ActualSha256,
-                    StringComparison.OrdinalIgnoreCase)) != 1) return null;
+            inspected.Artifact.Kind != StudioArtifactKind.SourceMap) return null;
 
         StudioImportedSourceMapping[] matches = map.Mappings.Where(m =>
             m is not null && m.GraphNodeId == graphNodeId).Take(2).ToArray();
@@ -71,7 +72,7 @@ public static class ExactSourceTargets
             !SafeRelativePath(source.RelativePath) ||
             source.Line is <= 0 || source.Column is <= 0 ||
             (mapping.HwirNodeId is { Length: > 0 } &&
-             mapping.HwirNodeId != graphNodeId))
+             !MatchesHwirHint(mapping.HwirNodeId, graphNodeId)))
             return null;
         StudioGraphNode node = session.Graph.Nodes.Single(n => n.Id == graphNodeId);
         if (node.Source is not null && node.Source != source) return null;
@@ -84,7 +85,7 @@ public static class ExactSourceTargets
             graph.Size, inspected.ActualSize);
     }
 
-    /// <summary>F12 requires BOTH admitted document identities AND a unique projected location.</summary>
+    /// <summary>F12 requires admitted document identities and one exact graph-node origin row.</summary>
     public static ExactSourceTarget? Resolve(StudioWorkspaceSession session,
         string? graphNodeId, long revision, bool stale)
     {
@@ -107,9 +108,26 @@ public static class ExactSourceTargets
         value is { Length: 64 } && value.All(c =>
             c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F');
 
+    private static bool HasUniquePinnedArtifactMember(StudioWorkspaceSession session,
+        StudioArtifactInspection inspected) =>
+        !string.IsNullOrWhiteSpace(inspected.Artifact.Id) &&
+        inspected.Artifact.ByteLength is long size && size > 0 &&
+        inspected.HasDeclaredDigest && size == inspected.ActualSize &&
+        Sha256(inspected.Artifact.Sha256) && Sha256(inspected.ActualSha256) &&
+        string.Equals(inspected.Artifact.Sha256, inspected.ActualSha256,
+            StringComparison.OrdinalIgnoreCase) &&
+        session.Artifacts.Count(a => a.Artifact.Id == inspected.Artifact.Id) == 1 &&
+        session.Project.Artifacts.Count(a => a.Id == inspected.Artifact.Id) == 1 &&
+        session.Project.Artifacts.Count(a => a == inspected.Artifact) == 1;
+
     private static bool SafeRelativePath(string? path) =>
         !string.IsNullOrWhiteSpace(path) && !Path.IsPathRooted(path) &&
         !path.Contains(':') &&
         !path.Replace('\\', '/').Split('/').Any(segment =>
             segment is "" or "." or "..");
+
+    internal static bool MatchesHwirHint(string hwirNodeId, string graphNodeId) =>
+        string.Equals(hwirNodeId, graphNodeId, StringComparison.Ordinal) ||
+        graphNodeId.StartsWith("hwir:", StringComparison.Ordinal) &&
+        string.Equals(hwirNodeId, graphNodeId["hwir:".Length..], StringComparison.Ordinal);
 }

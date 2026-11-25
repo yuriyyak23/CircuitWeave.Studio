@@ -57,3 +57,8 @@ The executable harness covers module and bit identities, pin ordinals,
 aliases, reused modules, exact export and selection digests, malformed
 JSON and display text, bounds, stale input and cancellation. Results remain
 `StructuralOnly` with verification `NotRun`.
+
+
+## Проверка отказа запуска HDL · 2026-11-25
+
+EXT02 `--blocked` завершился успешно после согласования фикстуры `-V` с контрактом пустого staging и исправления именованного аргумента тестового вызова. Yosys дважды выполнил `-V` с отдельными разрешениями. Source execution остаётся заблокированным из-за открытого дефекта чтения за пределами staging. [Контрольная запись и критерии разблокировки](STAGE8_HDL_BOUNDARY_RECHECK_2026-11-25.md)

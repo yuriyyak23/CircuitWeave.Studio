@@ -1,6 +1,10 @@
 using System.Globalization;
+using System.Text.Json;
 using Windows.ApplicationModel.DataTransfer;
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.ToolProviders;
+using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Physical;
 using CircuitWeave.Studio.UIv2.Localization;
@@ -16,13 +20,20 @@ internal sealed record PhysicalPageProps(StudioWorkspaceSession? Session, bool S
     Action<WorkbenchView> Navigate, long Revision = 0,
     IReadOnlyList<PhysicalBoundReport>? BoundReports = null, Action? Browse = null,
     ToolProfileSnapshot? ToolProfile = null, bool ToolsLoading = false,
-    UiLanguage Language = UiLanguage.English);
+    UiLanguage Language = UiLanguage.English,
+    Action<string>? InspectNextpnrVersion = null,
+    bool ToolInspecting = false, Action? CancelToolInspection = null,
+    Action<string, string, YosysWslAnalysisMode>? RunYosys = null, bool YosysRunning = false,
+    YosysWslStructuralResult? YosysResult = null, Action? CancelYosys = null,
+    Action<string, string>? RunNextpnr = null, bool NextpnrRunning = false,
+    NextpnrWslPhysicalResult? NextpnrResult = null, Action? CancelNextpnr = null);
 
 internal enum PhysicalPane { Overview, Timing, Area, Power, Placement, Routing, DrcLvs, Reports }
 
 /// <summary>
-/// Native read-only physical workbench. The normal loader supplies candidates,
-/// not host-bound reports. There is no parser, tool invocation or signoff in Render.
+/// Physical workbench for accepted publications. It displays producer candidates
+/// and host-bound reports; an explicit callback may run the isolated structural
+/// experiment. Render itself performs no parsing, tool invocation or signoff.
 /// </summary>
 internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
 {
@@ -46,6 +57,9 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         (string search, Action<string>? setSearch) = UseState("");
         (int page, Action<int>? setPage) = UseState(0);
         (int metricPage, Action<int>? setMetricPage) = UseState(0);
+        ((StudioWorkspaceSession? Session, long Revision, string Top) experiment,
+            Action<(StudioWorkspaceSession? Session, long Revision, string Top)>? setExperiment) =
+            UseState<(StudioWorkspaceSession?, long, string)>((null, -1, ""));
         (PhysicalCandidateSelection? selection, Action<PhysicalCandidateSelection?>? setSelection) =
             UseState<PhysicalCandidateSelection?>(null);
         (PhysicalRunSelection? runSelection, Action<PhysicalRunSelection?>? setRun) =
@@ -60,6 +74,8 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
 
         PhysicalPane pane = (PhysicalPane)Math.Clamp(paneIndex, 0, panes.Length - 1);
         PhysicalWorkspaceData data = PhysicalWorkspaceProjection.Build(Props.Session, Props.Stale);
+        StudioYosysNetlistPreview? yosysPreview =
+            PhysicalWorkspaceProjection.FindUniqueYosysNetlistPreview(Props.Session, Props.Stale);
         string ToolStatus(string id)
         {
             if (Props.ToolsLoading) return L("Loading");
@@ -69,12 +85,39 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 ?.Readiness.ToString();
             return readiness is null ? L("No pin in profile") : readiness;
         }
+        string NextpnrTargetDataStatus()
+        {
+            if (Props.ToolsLoading) return L("Loading");
+            if (Props.ToolProfile?.Readiness == ToolReadiness.Stale) return L("Stale profile");
+            if (Props.ToolProfile?.CurrentSettings?.Profile is not { } profile)
+                return L("Profile unavailable");
+            if (!Props.ToolProfile.Pins.Any(p =>
+                    p.Id.Equals("nextpnr-ice40", StringComparison.OrdinalIgnoreCase)))
+                return L("No pin in profile");
+            return profile.NextpnrIce40TargetData is null
+                ? L("No HX8K data pin")
+                : L("HX8K data pins declared · publication target not selected");
+        }
+        PhysicalToolIdentityDisplay nextpnrIdentity = PhysicalToolIdentityDisplay.From(
+            Props.ToolProfile, Props.ToolsLoading);
+        string DeclaredIdentity(string label, string? sha256) => sha256 is null
+            ? L(label + " unavailable")
+            : L(label) + ": " + sha256;
+        string nextpnrIdentitySummary = DeclaredIdentity(
+                "Profile executable SHA-256 (declared)", nextpnrIdentity.ExecutableSha256) +
+            " · " + DeclaredIdentity("Runtime SHA-256 (declared)", nextpnrIdentity.RuntimeSha256) +
+            " · " + DeclaredIdentity("HX8K data SHA-256 (declared)", nextpnrIdentity.TargetDataSha256);
+        bool CanInspectNextpnrVersion() => NextpnrVersionActionPolicy.CanRun(
+            Props.ToolProfile, Props.ToolsLoading || Props.ToolInspecting,
+            Props.InspectNextpnrVersion is not null);
         PhysicalCandidatePage candidates =
             PhysicalWorkspaceProjection.SearchCandidates(Props.Session, Props.Stale, search, page);
         PhysicalObservationData observed = PhysicalObservationProjection.Build(
             Props.Session, Props.Revision, Props.Stale, Props.BoundReports);
         PhysicalReportCandidate? selectedCandidate = candidates.Rows.FirstOrDefault(x =>
             selection?.IsCurrent(Props.Session, Props.Revision, Props.Stale, x) == true);
+        StudioPhysicalReportPreview? selectedCandidatePreview =
+            PhysicalWorkspaceProjection.FindCapturedPreview(Props.Session, selectedCandidate, Props.Stale);
         PhysicalObservedRun? Resolve(PhysicalRunSelection? picked) =>
             picked?.Resolve(observed, Props.Session, Props.Revision, Props.Stale);
         PhysicalObservedRun? selectedRun = Resolve(runSelection);
@@ -128,12 +171,24 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                     TextBlock(item.Name).Bold().Grid(row: 0, column: 0),
                     TextBlock(item.State.ToString()).Grid(row: 0, column: 1),
                     VStack(3,
-                        TextBlock(UiSafetyPolicy.Preview(item.Detail, 260)).FontSize(12)
+                        TextBlock(L(UiSafetyPolicy.Preview(item.Detail, 260))).FontSize(12)
                             .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                         TextBlock(UiSafetyPolicy.Preview(item.NextStep, 170))
                             .FontSize(11).Opacity(0.7)
                             .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap))
                         .Grid(row: 0, column: 2)).Padding(7)).Background(Theme.CardBackground).WithKey(item.Name)));
+
+        Element netlistSummary = yosysPreview is null ? Empty() :
+            yosysPreview.HasSummary
+                ? TextBlock(L("Yosys JSON structure · Unqualified") + ": " +
+                    yosysPreview.Modules!.Value.ToString(CultureInfo.InvariantCulture) + L(" modules · ") +
+                    yosysPreview.Ports!.Value.ToString(CultureInfo.InvariantCulture) + L(" ports · ") +
+                    yosysPreview.Cells!.Value.ToString(CultureInfo.InvariantCulture) + L(" cells · ") +
+                    L("target and run lineage not established"))
+                    .AutomationName(L("Unqualified Yosys netlist structural summary"))
+                : TextBlock(L("Yosys JSON structure unavailable · ") +
+                    UiSafetyPolicy.Preview(yosysPreview.UnavailableReason, 160))
+                    .AutomationName(L("Yosys JSON structural summary unavailable"));
 
         Element metricRows(string title, Func<PhysicalObservedMetric, bool> predicate)
         {
@@ -180,9 +235,112 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                     : Empty());
         }
 
+        PhysicalRtlExperimentInput? experimentInput =
+            PhysicalWorkspaceProjection.FindRtlExperimentInput(Props.Session, Props.Stale);
+        string experimentTop = ReferenceEquals(experiment.Session, Props.Session) &&
+            experiment.Revision == Props.Revision ? experiment.Top : "";
+        ToolProfileRow? yosysPin = Props.ToolsLoading || Props.ToolProfile?.CurrentSettings is null
+            ? null : Props.ToolProfile.Pins.FirstOrDefault(p => p.Id == "oss-cad-suite");
+        PhysicalToolIdentityDisplay yosysIdentity = PhysicalToolIdentityDisplay.From(yosysPin);
+        bool hasWslRuntime = Props.ToolProfile?.CurrentSettings?.Profile?.YosysWslRuntime is not null;
+        bool hasNextpnrWslRuntime = Props.ToolProfile?.CurrentSettings?.Profile?.NextpnrWslRuntime is not null;
+        Element experimentResult = Empty();
+        if (Props.YosysResult is { } runResult)
+        {
+            experimentResult = VStack(4,
+                TextBlock(L(PhysicalExperimentSummary.Yosys(runResult)))
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                InspectorLine(L("Run artifact ID"), runResult.ArtifactId),
+                InspectorLine(L("Analysis mode"), runResult.AnalysisMode == YosysWslAnalysisMode.Ice40HxSynthesis
+                    ? L("iCE40 HX-family synthesis") : L("Generic logic structure")),
+                InspectorLine(L("Run top"), runResult.Top),
+                InspectorLine(L("Run input SHA"), runResult.SourceSha256),
+                InspectorLine(L("Yosys version"), runResult.ToolVersion),
+                InspectorLine(L("Yosys executable SHA-256"), runResult.ToolSha256),
+                InspectorLine(L("Runtime identity SHA"), runResult.RuntimeIdentitySha256),
+                InspectorLine(L("Result JSON SHA"), runResult.JsonSha256));
+        }
+        Element nextpnrResult = Empty();
+        if (Props.NextpnrResult is { } physicalResult)
+        {
+            nextpnrResult = VStack(4,
+                TextBlock(L(PhysicalExperimentSummary.Nextpnr(physicalResult)))
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                InspectorLine(L("P&R artifact ID"), physicalResult.ArtifactId),
+                InspectorLine(L("P&R top"), physicalResult.Top),
+                InspectorLine(L("P&R source SHA"), physicalResult.SourceSha256),
+                InspectorLine(L("Yosys netlist SHA"), physicalResult.NetlistSha256),
+                InspectorLine(L("nextpnr version"), physicalResult.ToolVersion),
+                InspectorLine(L("nextpnr executable SHA"), physicalResult.ToolSha256),
+                InspectorLine(L("nextpnr runtime identity"), physicalResult.RuntimeIdentitySha256),
+                InspectorLine(L("PCF SHA-256 (empty experiment PCF)"), physicalResult.PcfSha256),
+                InspectorLine(L("ASC SHA-256"), physicalResult.AscSha256),
+                InspectorLine(L("Report SHA-256"), physicalResult.ReportSha256));
+        }
+        bool currentHxNetlist = Props.YosysResult is { Status: ToolRunStatus.CompletedUnqualified,
+            AnalysisMode: YosysWslAnalysisMode.Ice40HxSynthesis, Json: not null, JsonSha256: not null } hx &&
+            hx.ArtifactId == experimentInput?.ArtifactId && hx.Top == experimentTop &&
+            string.Equals(hx.SourceSha256, experimentInput?.Sha256, StringComparison.OrdinalIgnoreCase);
+        Element experimentPanel = experimentInput is null ? Empty() : VStack(5,
+            TextBlock(L("Yosys RTL experiment")).Bold(),
+            InspectorLine(L("Artifact ID"), experimentInput.ArtifactId),
+            InspectorLine(L("Observed SHA"), experimentInput.Sha256),
+            TextBox(experimentTop, value => setExperiment?.Invoke(
+                    (Props.Session, Props.Revision, value[..Math.Min(value.Length, 129)])),
+                placeholderText: L("Top module"))
+                .AutomationName(L("Top module")),
+            PhysicalWorkspaceProjection.IsExperimentTop(experimentTop)
+                ? InspectorLine(L("Generic Yosys script"),
+                    "read_verilog -sv input.sv; hierarchy -top " + experimentTop + "; proc; opt; write_json")
+                : TextBlock(L("Enter a simple top module name.")),
+            PhysicalWorkspaceProjection.IsExperimentTop(experimentTop)
+                ? InspectorLine(L("iCE40 HX-family script"),
+                    "read_verilog -sv input.sv; synth_ice40 -device hx -top " + experimentTop + "; write_json -")
+                : Empty(),
+            InspectorLine(L("Windows Yosys package SHA-256 (declared; not used here)"), yosysIdentity.ExecutableSha256),
+            InspectorLine(L("WSL runtime identity SHA-256 (declared)"),
+                Props.ToolProfile?.CurrentSettings?.Profile?.YosysWslRuntime?.IdentitySha256),
+            Props.YosysRunning
+                ? Button(L("Cancel Yosys experiment"), () => Props.CancelYosys?.Invoke())
+                    .IsEnabled(Props.CancelYosys is not null)
+                    .AutomationName(L("Cancel the active isolated Yosys experiment"))
+                : VStack(3,
+                    Button(L("Run generic Yosys analysis"), () =>
+                            Props.RunYosys?.Invoke(experimentInput.ArtifactId, experimentTop,
+                                YosysWslAnalysisMode.GenericStructure))
+                        .IsEnabled(!Props.Stale && !Props.ToolsLoading && !Props.NextpnrRunning && hasWslRuntime &&
+                            PhysicalWorkspaceProjection.IsExperimentTop(experimentTop) && Props.RunYosys is not null)
+                        .AutomationName(L("Explicitly run pinned WSL Yosys on the accepted RTL snapshot")),
+                    Button(L("Run iCE40 HX-family synthesis"), () =>
+                            Props.RunYosys?.Invoke(experimentInput.ArtifactId, experimentTop,
+                                YosysWslAnalysisMode.Ice40HxSynthesis))
+                        .IsEnabled(!Props.Stale && !Props.ToolsLoading && !Props.NextpnrRunning && hasWslRuntime &&
+                            PhysicalWorkspaceProjection.IsExperimentTop(experimentTop) && Props.RunYosys is not null)
+                        .AutomationName(L("Explicitly synthesize the accepted RTL for the pinned iCE40 HX-family Yosys flow"))),
+            currentHxNetlist && hasNextpnrWslRuntime && Props.NextpnrRunning
+                ? Button(L("Cancel nextpnr placement/routing"), () => Props.CancelNextpnr?.Invoke())
+                    .IsEnabled(Props.CancelNextpnr is not null)
+                    .AutomationName(L("Cancel the active isolated nextpnr experiment"))
+                : currentHxNetlist && hasNextpnrWslRuntime
+                    ? Button(L("Run boardless nextpnr HX8K experiment"), () =>
+                            Props.RunNextpnr?.Invoke(experimentInput!.ArtifactId, experimentTop))
+                        .IsEnabled(!Props.Stale && !Props.ToolsLoading && !Props.NextpnrRunning &&
+                            Props.RunNextpnr is not null)
+                        .AutomationName(L("Explicitly run pinned nextpnr on the current exact Yosys HX netlist"))
+                    : Empty(),
+            TextBlock(L(hasWslRuntime
+                ? hasNextpnrWslRuntime
+                    ? "Pinned WSL Yosys and nextpnr boardless experiment available; board pinout/timing/verification NotRun; lineage Unmapped"
+                    : "Pinned WSL Yosys generic and iCE40 HX-family synthesis are available; nextpnr runtime unavailable; lineage Unmapped"
+                : "Unmapped · pinned isolated WSL Yosys runtime unavailable"))
+                .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+            experimentResult, nextpnrResult);
+
         Element overview = VStack(10,
             TextBlock(L("Publication prerequisites")).Bold().FontSize(17),
             prerequisiteTable,
+            netlistSummary,
+            experimentPanel,
             observed.HasObservations
                 ? VStack(5,
                     TextBlock(L("Observed reports · ") + observed.Reports.Count +
@@ -206,8 +364,27 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 TextBlock(L("OpenSTA: ") + ToolStatus("opensta") + " · OpenROAD: " + ToolStatus("openroad"))
                     .FontSize(12).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                 Button(L("Tool Center"), () => Props.Navigate(WorkbenchView.Tools))
-                    .AutomationName(L("Open Tool Center to inspect physical tool profile"))),
-            TextBlock(L("Physical Design reads reports. Tool launch is unavailable here."))
+                    .AutomationName(L("Open Tool Center to inspect physical tool profile")),
+                Props.ToolInspecting
+                    ? Button(L("Cancel tool inspection"), () => Props.CancelToolInspection?.Invoke())
+                        .IsEnabled(Props.CancelToolInspection is not null)
+                        .AutomationName(L("Cancel the running external tool inspection"))
+                    : Button(L("Check nextpnr --version once"), () =>
+                        Props.InspectNextpnrVersion?.Invoke("nextpnr-ice40"))
+                        .IsEnabled(CanInspectNextpnrVersion())
+                        .AutomationName(L("Explicitly check the pinned nextpnr version once; no design input is launched"))),
+            TextBlock(L(" · nextpnr-ice40 package: ") + ToolStatus("nextpnr-ice40"))
+                .FontSize(12).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+            TextBlock(L(" · nextpnr HX8K data: ") + NextpnrTargetDataStatus())
+                .FontSize(12).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+            TextBlock(nextpnrIdentitySummary)
+                .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                .AutomationName(nextpnrIdentitySummary),
+            TextBlock(L("Qualified Stage 8 runs require producer-bound netlist, target, constraints and ordered stage lineage, qualified pinned tool/runtime/PDK, and a reviewed isolated cancellable broker."))
+                .FontSize(11).Opacity(0.75),
+            TextBlock(L("Pinned boardless nextpnr experiment is available; Python-hook runtime and board constraints are not qualified for product design."))
+                .FontSize(11).Opacity(0.75),
+            TextBlock(L("Yosys and boardless nextpnr experiments are available; qualified physical design remains unavailable."))
                 .FontSize(11).Opacity(0.75));
 
         Element reportInventory = VStack(7,
@@ -351,6 +528,13 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                     InspectorLine(L("Declared size"), selectedCandidate.DeclaredBytes?.ToString()),
                     InspectorLine(L("Observed size"), selectedCandidate.ObservedBytes.ToString()),
                     InspectorLine(L("Integrity"), selectedCandidate.Inspection),
+                    TextBlock(L("Published report text · candidate only")).Bold(),
+                    selectedCandidatePreview?.Text is { } candidateText
+                        ? TextBlock(UiSafetyPolicy.Preview(candidateText, 16_000))
+                            .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                        : TextBlock(L(selectedCandidatePreview?.UnavailableReason ??
+                            "No bounded text preview was captured by the loader."))
+                            .FontSize(11).Opacity(0.75),
                     TextBlock(L("No independently bound target, corner, units, SDC, library or run. Never infer numeric metrics from this row."))
                         .FontSize(12)
                 ).Padding(6))

@@ -1,0 +1,182 @@
+{
+  "entries": {
+    "bender": {
+      "commit": "e80020910fc91fd223dd64a240fd3bd5fb607b9d",
+      "kind": "git-source",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\sources\\bender",
+      "role": "HDL dependency manager; build from source separately",
+      "status": "source-only"
+    },
+    "circt": {
+      "archive": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\cache\\circt-firtool-1.163.0-windows-x64.zip",
+      "executable": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\circt-firtool-1.163.0\\firtool-1.163.0\\bin\\circt-opt.exe",
+      "executableSha256": "8997e1567ee76ffe5bc1943df19790ed551e0a52ec4131076f7542870f89bc85",
+      "kind": "binary-archive",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\circt-firtool-1.163.0",
+      "sha256": "f3e9c208bb7d95b8eee434f9318ed8228768852d1fb8228e67c3f3eecec0079d",
+      "status": "extracted",
+      "version": "firtool-1.163.0"
+    },
+    "circt-firtool": {
+      "archive": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\cache\\circt-firtool-1.163.0-windows-x64.zip",
+      "executable": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\circt-firtool-1.163.0\\firtool-1.163.0\\bin\\firtool.exe",
+      "executableSha256": "1f954eb8a466aa5d6ce1ddaffa978a4a13788ecbaaad3bbfd8ee7bb18010ace4",
+      "kind": "binary-archive",
+      "packageId": "circt",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\circt-firtool-1.163.0",
+      "sha256": "f3e9c208bb7d95b8eee434f9318ed8228768852d1fb8228e67c3f3eecec0079d",
+      "status": "extracted",
+      "version": "firtool-1.163.0"
+    },
+    "downloader-catalog": {
+      "catalog": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\CircuitWeave_External_Tools_Install\\downloader-catalog.json",
+      "kind": "download-catalog",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\downloads",
+      "report": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\downloads\\download-report.json",
+      "status": "downloaded-with-errors"
+    },
+    "eqy": {
+      "archive": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\cache\\oss-cad-suite-2026-11-10-windows-x64.tgz",
+      "executable": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite\\bin\\eqy.exe",
+      "executableSha256": "6eccec0f9ef3e9e493b9b0ce7d60369a1ecf3fe0f20ec9ccce0b03f334a61811",
+      "kind": "binary-archive",
+      "packageId": "oss-cad-suite",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10",
+      "sha256": "d6fac6825bc6f3ed4295fe521804a21358c5e84fb08df5e701584aee885c5657",
+      "status": "extracted",
+      "version": "2026-11-10"
+    },
+    "iverilog": {
+      "archive": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\cache\\oss-cad-suite-2026-11-10-windows-x64.tgz",
+      "executable": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite\\bin\\iverilog.exe",
+      "executableSha256": "d6fcb17a2fd25b045ff2f65437c162f57a7bf675c51e9a859c28baa4338b3f87",
+      "kind": "binary-archive",
+      "packageId": "oss-cad-suite",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10",
+      "sha256": "d6fac6825bc6f3ed4295fe521804a21358c5e84fb08df5e701584aee885c5657",
+      "status": "extracted",
+      "version": "2026-11-10"
+    },
+    "mcy": {
+      "archive": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\cache\\oss-cad-suite-2026-11-10-windows-x64.tgz",
+      "executable": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite\\bin\\mcy.exe",
+      "executableSha256": "6eccec0f9ef3e9e493b9b0ce7d60369a1ecf3fe0f20ec9ccce0b03f334a61811",
+      "kind": "binary-archive",
+      "packageId": "oss-cad-suite",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10",
+      "sha256": "d6fac6825bc6f3ed4295fe521804a21358c5e84fb08df5e701584aee885c5657",
+      "status": "extracted",
+      "version": "2026-11-10"
+    },
+    "oss-cad-suite": {
+      "archive": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\cache\\oss-cad-suite-2026-11-10-windows-x64.tgz",
+      "executable": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite\\bin\\yosys.exe",
+      "executableSha256": "d97c400b77e048b1ec4578faffed4c6d40c33befb2aae30ad82af85f635adf41",
+      "kind": "binary-archive",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10",
+      "sha256": "d6fac6825bc6f3ed4295fe521804a21358c5e84fb08df5e701584aee885c5657",
+      "status": "extracted",
+      "version": "2026-11-10"
+    },
+    "pulp-axi": {
+      "commit": "d436bd4936ba1c49cd87521df54580c5159114d3",
+      "kind": "git-source",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\sources\\pulp-axi",
+      "role": "AXI IP source; not qualified",
+      "status": "source-only"
+    },
+    "pulp-common-cells": {
+      "commit": "e73baaec2ca665cd80c3c384e9258e35242b829c",
+      "kind": "git-source",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\sources\\pulp-common-cells",
+      "role": "RTL IP source; not qualified",
+      "status": "source-only"
+    },
+    "python-eda": {
+      "directRequirements": [
+        "fusesoc==2.4.7",
+        "edalize==0.6.8",
+        "peakrdl==1.5.0"
+      ],
+      "executable": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\python\\eda-venv\\Scripts\\python.exe",
+      "executableSha256": "15602729911d32e3ec40ba144bca6b720a12176436c867fface126a4d5dccb20",
+      "freeze": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\python\\resolved-packages.txt",
+      "kind": "venv",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\python\\eda-venv",
+      "python": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\python\\eda-venv\\Scripts\\python.exe",
+      "status": "installed-dev-only",
+      "version": "Python 3.15.2"
+    },
+    "rohd-schematic-viewer": {
+      "commit": "a55cd71210e8e642add9da553ffb75d974a1775d",
+      "kind": "git-source",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\sources\\rohd-schematic-viewer",
+      "role": "Flutter schematic source, not a WinUI control",
+      "status": "source-only"
+    },
+    "rohd-wave-viewer": {
+      "commit": "3951b937d6f32fb3adbccb0632b3ae86e40784b4",
+      "kind": "git-source",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\sources\\rohd-wave-viewer",
+      "role": "Flutter waveform source",
+      "status": "source-only"
+    },
+    "sby": {
+      "archive": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\cache\\oss-cad-suite-2026-11-10-windows-x64.tgz",
+      "executable": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite\\bin\\sby.exe",
+      "executableSha256": "6eccec0f9ef3e9e493b9b0ce7d60369a1ecf3fe0f20ec9ccce0b03f334a61811",
+      "kind": "binary-archive",
+      "packageId": "oss-cad-suite",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10",
+      "sha256": "d6fac6825bc6f3ed4295fe521804a21358c5e84fb08df5e701584aee885c5657",
+      "status": "extracted",
+      "version": "2026-11-10"
+    },
+    "slang-server": {
+      "archive": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\cache\\slang-server-v0.3.1-windows-x64.zip",
+      "executable": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\slang-server-v0.3.1\\slang-server.exe",
+      "executableSha256": "b257efd3177adf7360b942179fb8083e5ed1a37186304f23595f20ca2e73b9f3",
+      "kind": "binary-archive",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\slang-server-v0.3.1",
+      "sha256": "8ceac5165ad30f0a7bd2cf2501a8152e2dfb9deb370dc72d706daded5ab6a623",
+      "status": "extracted",
+      "version": "v0.3.1"
+    },
+    "verible": {
+      "archive": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\cache\\verible-v0.0-4298-g085eef05-windows-x64.zip",
+      "executable": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\verible-v0.0-4298-g085eef05\\verible-v0.0-4298-g085eef05-win64\\verible-verilog-lint.exe",
+      "executableSha256": "ecc0944bf9e16d5037c8b4a26cc025685092bdb724a8846f35e392b19c874586",
+      "kind": "binary-archive",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\verible-v0.0-4298-g085eef05",
+      "sha256": "5d22bb16318ec8b1134fdff95ecdcf64a493dfddea7f5ce8fd47c23c63c1da3f",
+      "status": "extracted",
+      "version": "v0.0-4298-g085eef05"
+    },
+    "verilator": {
+      "archive": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\cache\\oss-cad-suite-2026-11-10-windows-x64.tgz",
+      "executable": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10\\oss-cad-suite\\bin\\verilator_bin.exe",
+      "executableSha256": "3e8b7aaf870ff3eb11ea0cc6df7499df1d841812a56d23fdb7e0b2921822797a",
+      "kind": "binary-archive",
+      "packageId": "oss-cad-suite",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\packages\\oss-cad-suite-2026-11-10",
+      "sha256": "d6fac6825bc6f3ed4295fe521804a21358c5e84fb08df5e701584aee885c5657",
+      "status": "extracted",
+      "version": "2026-11-10"
+    },
+    "wavecrux": {
+      "commit": "43a8f1a5481804e70dd84f1abbd6e72a1db26dbf",
+      "kind": "git-source",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\sources\\wavecrux",
+      "role": "Flutter/Rust source, licensed Apache-2.0 core",
+      "status": "source-only"
+    },
+    "wellen": {
+      "commit": "2ce18a4e73bdfbd0f65c87b76512e7cd92291a39",
+      "kind": "git-source",
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave ExTool\\sources\\wellen",
+      "role": "Rust parsing library; NOT a ready .NET binary",
+      "status": "source-only"
+    }
+  },
+  "schema": "circuitweave.install-report/v1"
+}

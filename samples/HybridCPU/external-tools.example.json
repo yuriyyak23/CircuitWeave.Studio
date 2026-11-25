@@ -1,0 +1,212 @@
+{
+  "schema": "circuitweave.studio.external-tools-profile/v1",
+  "installationReport": "C:\\replace-with-absolute-path\\installation-report.json",
+  "tools": [
+    {
+      "id": "slang-server",
+      "version": "v0.3.1",
+      "executable": "C:\\replace-with-absolute-path\\slang-server.exe",
+      "sha256": "replace-with-the-64-character-executable-sha256"
+    },
+    {
+      "id": "verible",
+      "version": "v0.0-4298-g085eef05",
+      "executable": "C:\\replace-with-absolute-path\\verible\\bin\\verible-verilog-lint.exe",
+      "sha256": "replace-with-the-64-character-executable-sha256"
+    },
+    {
+      "id": "verible-format",
+      "version": "v0.0-4298-g085eef05",
+      "executable": "C:\\replace-with-absolute-path\\verible\\bin\\verible-verilog-format.exe",
+      "sha256": "replace-with-the-64-character-executable-sha256"
+    },
+    {
+      "id": "gtkwave",
+      "version": "4.0.0-prealpha",
+      "executable": "C:\\replace-with-absolute-path\\oss-cad-suite\\bin\\gtkwave.exe",
+      "sha256": "replace-with-the-64-character-executable-sha256"
+    },
+    {
+      "id": "oss-cad-suite",
+      "version": "2026-11-10",
+      "executable": "C:\\replace-with-absolute-path\\oss-cad-suite\\bin\\yosys.exe",
+      "sha256": "replace-with-the-64-character-executable-sha256"
+    },
+    {
+      "id": "iverilog",
+      "version": "2026-11-10",
+      "executable": "C:\\replace-with-absolute-path\\oss-cad-suite\\bin\\iverilog.exe",
+      "sha256": "replace-with-the-64-character-executable-sha256"
+    },
+    {
+      "id": "vvp",
+      "version": "2026-11-10",
+      "executable": "C:\\replace-with-absolute-path\\oss-cad-suite\\bin\\vvp.exe",
+      "sha256": "replace-with-the-64-character-executable-sha256"
+    },
+    {
+      "id": "verilator",
+      "version": "2026-11-10",
+      "executable": "C:\\replace-with-absolute-path\\oss-cad-suite\\bin\\verilator_bin.exe",
+      "sha256": "replace-with-the-64-character-executable-sha256"
+    },
+    {
+      "id": "circt",
+      "version": "firtool-1.163.0",
+      "executable": "C:\\replace-with-absolute-path\\circt\\bin\\circt-opt.exe",
+      "sha256": "replace-with-the-64-character-executable-sha256"
+    },
+    {
+      "id": "circt-firtool",
+      "version": "firtool-1.163.0",
+      "executable": "C:\\replace-with-absolute-path\\circt\\bin\\firtool.exe",
+      "sha256": "replace-with-the-64-character-executable-sha256"
+    },
+    {
+      "id": "graphviz",
+      "version": "replace-with-the-exact-observed-version",
+      "executable": "C:\\replace-with-absolute-path\\graphviz\\bin\\dot.exe",
+      "sha256": "replace-with-the-64-character-executable-sha256"
+    }
+  ],
+  "executionLimits": {
+    "circt": { "maximumDurationMilliseconds": 10000, "maximumOutputBytesPerStream": 65536, "maximumInputBytes": 1024, "maximumArtifactBytes": 1048576 },
+    "circt-firtool": { "maximumDurationMilliseconds": 10000, "maximumOutputBytesPerStream": 65536, "maximumInputBytes": 1024, "maximumArtifactBytes": 1048576 },
+    "graphviz": { "maximumDurationMilliseconds": 30000, "maximumOutputBytesPerStream": 1048576, "maximumInputBytes": 4194304, "maximumArtifactBytes": 4194304 },
+    "gtkwave": { "maximumDurationMilliseconds": 60000, "maximumOutputBytesPerStream": 65536, "maximumInputBytes": 65536, "maximumArtifactBytes": 4194304 },
+    "slang-server": { "maximumDurationMilliseconds": 120000, "maximumOutputBytesPerStream": 8388608, "maximumInputBytes": 117440512, "maximumArtifactBytes": 67108864 },
+    "verible": { "maximumDurationMilliseconds": 10000, "maximumOutputBytesPerStream": 262144, "maximumInputBytes": 262144, "maximumArtifactBytes": 4194304 },
+    "iverilog": { "maximumDurationMilliseconds": 20000, "maximumOutputBytesPerStream": 131072, "maximumInputBytes": 1024, "maximumArtifactBytes": 1048576 },
+    "nextpnr-ice40": { "maximumDurationMilliseconds": 15000, "maximumOutputBytesPerStream": 16384, "maximumInputBytes": 1024, "maximumArtifactBytes": 1048576 },
+    "vvp": { "maximumDurationMilliseconds": 10000, "maximumOutputBytesPerStream": 65536, "maximumInputBytes": 1024, "maximumArtifactBytes": 1048576 },
+    "verilator": { "maximumDurationMilliseconds": 15000, "maximumOutputBytesPerStream": 65536, "maximumInputBytes": 1024, "maximumArtifactBytes": 1048576 },
+    "yosys": { "maximumDurationMilliseconds": 20000, "maximumOutputBytesPerStream": 1048576, "maximumInputBytes": 1048576, "maximumArtifactBytes": 67108864 }
+  },
+  "graphvizRuntime": {
+    "pluginDirectory": "C:\\replace-with-absolute-path\\graphviz\\lib\\graphviz",
+    "identitySha256": "replace-with-the-64-character-runtime-identity-sha256",
+    "fileSha256": {
+      "bin/dot.exe": "replace-with-the-64-character-executable-sha256",
+      "bin/gvc.dll": "replace-with-the-64-character-dll-sha256",
+      "plugins/config6": "replace-with-the-64-character-config-sha256",
+      "plugins/plugins/gvplugin_core.dll": "replace-with-the-64-character-dll-sha256"
+    }
+  },
+  "circtRuntime": {
+    "libraryDirectory": "C:\\replace-with-absolute-path\\circt\\bin",
+    "identitySha256": "replace-with-the-64-character-runtime-identity-sha256",
+    "fileSha256": {
+      "circt-opt.exe": "replace-with-the-64-character-executable-sha256",
+      "MLIR-C.dll": "replace-with-the-64-character-dll-sha256"
+    }
+  },
+  "gtkWaveRuntime": {
+    "libraryDirectory": "C:\\replace-with-absolute-path\\oss-cad-suite\\lib",
+    "identitySha256": "replace-with-the-64-character-runtime-identity-sha256",
+    "fileSha256": {
+      "bin/gtkwave.exe": "replace-with-the-64-character-executable-sha256",
+      "bin/libgtk-3-0.dll": "replace-with-the-64-character-dll-sha256",
+      "lib/libgtk-3-0.dll": "replace-with-the-64-character-dll-sha256"
+    }
+  },
+  "yosysRuntime": {
+    "libraryDirectory": "C:\\replace-with-absolute-path\\oss-cad-suite\\lib",
+    "expectedVersion": "0.70+368",
+    "identitySha256": "replace-with-the-64-character-runtime-identity-sha256",
+    "fileSha256": {
+      "yosys.exe": "replace-with-the-64-character-executable-sha256",
+      "libgcc_s_seh-1.dll": "replace-with-the-64-character-dll-sha256",
+      "libwinpthread-1.dll": "replace-with-the-64-character-dll-sha256",
+      "libstdc++-6.dll": "replace-with-the-64-character-dll-sha256",
+      "libffi-8.dll": "replace-with-the-64-character-dll-sha256",
+      "libreadline8.dll": "replace-with-the-64-character-dll-sha256",
+      "libtermcap-0.dll": "replace-with-the-64-character-dll-sha256",
+      "tcl86.dll": "replace-with-the-64-character-dll-sha256",
+      "zlib1.dll": "replace-with-the-64-character-dll-sha256"
+    }
+  },
+  "vvpRuntime": {
+    "binDirectory": "C:\\replace-with-absolute-path\\oss-cad-suite\\bin",
+    "libraryDirectory": "C:\\replace-with-absolute-path\\oss-cad-suite\\lib",
+    "expectedVersion": "replace-with-explicitly-reviewed-candidate-version",
+    "identitySha256": "replace-with-the-64-character-runtime-identity-sha256",
+    "fileSha256": {
+      "bin/vvp.exe": "replace-with-the-64-character-executable-sha256",
+      "bin/libvvp-1.dll": "replace-with-the-64-character-dll-sha256",
+      "lib/libgcc_s_seh-1.dll": "replace-with-the-64-character-dll-sha256",
+      "lib/libreadline8.dll": "replace-with-the-64-character-dll-sha256",
+      "lib/libstdc++-6.dll": "replace-with-the-64-character-dll-sha256",
+      "lib/libwinpthread-1.dll": "replace-with-the-64-character-dll-sha256",
+      "lib/libtermcap-0.dll": "replace-with-the-64-character-dll-sha256"
+    }
+  },
+  "iverilogRuntime": {
+    "suiteRoot": "C:\\replace-with-absolute-path\\oss-cad-suite",
+    "expectedVersion": "Icarus Verilog version 14.0 (devel) (s20260301-948-gbd5af2914-dirty)",
+    "identitySha256": "replace-with-the-64-character-runtime-identity-sha256",
+    "fileSha256": {
+      "bin/iverilog.exe": "replace-with-the-64-character-executable-sha256",
+      "lib/ivl/blif-s.conf": "replace-with-the-64-character-config-sha256",
+      "lib/ivl/blif.conf": "replace-with-the-64-character-config-sha256",
+      "lib/ivl/blif.tgt": "replace-with-the-64-character-target-sha256",
+      "lib/ivl/flow-s.conf": "replace-with-the-64-character-config-sha256",
+      "lib/ivl/flow.conf": "replace-with-the-64-character-config-sha256",
+      "lib/ivl/flow.tgt": "replace-with-the-64-character-target-sha256",
+      "lib/ivl/include/constants.vams": "replace-with-the-64-character-data-sha256",
+      "lib/ivl/include/disciplines.vams": "replace-with-the-64-character-data-sha256",
+      "lib/ivl/ivl.exe": "replace-with-the-64-character-dll-sha256",
+      "lib/ivl/ivlpp.exe": "replace-with-the-64-character-dll-sha256",
+      "lib/ivl/vhdlpp.exe": "replace-with-the-64-character-dll-sha256",
+      "lib/ivl/null-s.conf": "replace-with-the-64-character-config-sha256",
+      "lib/ivl/null.conf": "replace-with-the-64-character-config-sha256",
+      "lib/ivl/null.tgt": "replace-with-the-64-character-target-sha256",
+      "lib/ivl/pcb-s.conf": "replace-with-the-64-character-config-sha256",
+      "lib/ivl/pcb.conf": "replace-with-the-64-character-config-sha256",
+      "lib/ivl/pcb.tgt": "replace-with-the-64-character-target-sha256",
+      "lib/ivl/sizer-s.conf": "replace-with-the-64-character-config-sha256",
+      "lib/ivl/sizer.conf": "replace-with-the-64-character-config-sha256",
+      "lib/ivl/sizer.tgt": "replace-with-the-64-character-target-sha256",
+      "lib/ivl/stub-s.conf": "replace-with-the-64-character-config-sha256",
+      "lib/ivl/stub.conf": "replace-with-the-64-character-config-sha256",
+      "lib/ivl/stub.tgt": "replace-with-the-64-character-target-sha256",
+      "lib/ivl/system.vpi": "replace-with-the-64-character-plugin-sha256",
+      "lib/ivl/v2005_math.vpi": "replace-with-the-64-character-plugin-sha256",
+      "lib/ivl/v2009.vpi": "replace-with-the-64-character-plugin-sha256",
+      "lib/ivl/va_math.vpi": "replace-with-the-64-character-plugin-sha256",
+      "lib/ivl/vhdl_sys.vpi": "replace-with-the-64-character-plugin-sha256",
+      "lib/ivl/vhdl_textio.vpi": "replace-with-the-64-character-plugin-sha256",
+      "lib/ivl/vhdl-s.conf": "replace-with-the-64-character-config-sha256",
+      "lib/ivl/vhdl.conf": "replace-with-the-64-character-config-sha256",
+      "lib/ivl/vhdl.tgt": "replace-with-the-64-character-target-sha256",
+      "lib/ivl/vpi_debug.vpi": "replace-with-the-64-character-plugin-sha256",
+      "lib/ivl/vvp-s.conf": "replace-with-the-64-character-config-sha256",
+      "lib/ivl/vvp.conf": "replace-with-the-64-character-config-sha256",
+      "lib/ivl/vvp.tgt": "replace-with-the-64-character-target-sha256",
+      "lib/ivl/vlog95-s.conf": "replace-with-the-64-character-config-sha256",
+      "lib/ivl/vlog95.conf": "replace-with-the-64-character-config-sha256",
+      "lib/ivl/vlog95.tgt": "replace-with-the-64-character-target-sha256",
+      "lib/libgcc_s_seh-1.dll": "replace-with-the-64-character-dll-sha256",
+      "lib/libstdc++-6.dll": "replace-with-the-64-character-dll-sha256",
+      "lib/libwinpthread-1.dll": "replace-with-the-64-character-dll-sha256"
+    }
+  },
+  "verilatorRuntime": {
+    "binDirectory": "C:\\replace-with-absolute-path\\oss-cad-suite\\bin",
+    "libraryDirectory": "C:\\replace-with-absolute-path\\oss-cad-suite\\lib",
+    "expectedVersion": "5.055 devel (9040f8666)",
+    "identitySha256": "replace-with-the-64-character-runtime-identity-sha256",
+    "fileSha256": {
+      "bin/verilator_bin.exe": "replace-with-the-64-character-executable-sha256",
+      "bin/libvvp-1.dll": "replace-with-the-64-character-dll-sha256",
+      "lib/libstdc++-6.dll": "replace-with-the-64-character-dll-sha256"
+    }
+  },
+  "circtFirtoolRuntime": {
+    "libraryDirectory": "C:\\replace-with-absolute-path\\circt\\bin",
+    "identitySha256": "replace-with-the-64-character-runtime-identity-sha256",
+    "fileSha256": {
+      "firtool.exe": "replace-with-the-64-character-executable-sha256",
+      "LLVM-C.dll": "replace-with-the-64-character-dll-sha256"
+    }
+  }
+}

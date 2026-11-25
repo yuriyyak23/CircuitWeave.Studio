@@ -1,11 +1,14 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.Schematic;
-using CircuitWeave.Studio.UIv2.Integrations;
+using CircuitWeave.Studio.RtlSource.External;
+using CircuitWeave.Studio.ToolProviders.External;
+using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.UIv2.DesignSystem;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Rtl;
 using CircuitWeave.Studio.UIv2.Safety;
+using CircuitWeave.Studio.UIv2.Tooling;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
@@ -42,12 +45,22 @@ internal sealed record RtlBitInspection(
 internal sealed record RtlIndexedSearchCapture(
     RtlIndexedTextCapture Source, string Query, RtlIndexedSearchResult Result);
 
+internal sealed record RtlVeribleRunCapture(StudioWorkspaceSession Session, long Revision,
+    RtlDocumentIdentity Document, string ToolIdentity, VeribleLintResult Result);
+internal sealed record RtlVeribleFormatCapture(StudioWorkspaceSession Session, long Revision,
+    RtlDocumentIdentity Document, string ToolIdentity, VeribleFormatResult Result);
+internal sealed record RtlIverilogCompileCapture(StudioWorkspaceSession Session, long Revision,
+    RtlDocumentIdentity Document, string ToolIdentity, IverilogSyntaxCheckResult Result);
+
 internal sealed class RtlWorkspacePage : Component<RtlPageProps>
 {
     private CancellationTokenSource? _netlistRequest;
     private CancellationTokenSource? _bitRequest;
     private CancellationTokenSource? _textIndexRequest;
     private CancellationTokenSource? _textSearchRequest;
+    private CancellationTokenSource? _veribleRequest;
+    private CancellationTokenSource? _veribleFormatRequest;
+    private CancellationTokenSource? _iverilogCompileRequest;
 
     private readonly SyntaxThemeObserver _syntaxTheme = new();
 
@@ -66,6 +79,15 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         (RtlIndexedSearchCapture? searched, Action<RtlIndexedSearchCapture?>? setSearched) =
             UseState<RtlIndexedSearchCapture?>(null);
         (bool searchBusy, Action<bool>? setSearchBusy) = UseState(false);
+        (bool veribleBusy, Action<bool>? setVeribleBusy) = UseState(false);
+        (RtlVeribleRunCapture? veribleCapture, Action<RtlVeribleRunCapture?>? setVeribleCapture) =
+            UseState<RtlVeribleRunCapture?>(null);
+        (bool veribleFormatBusy, Action<bool>? setVeribleFormatBusy) = UseState(false);
+        (RtlVeribleFormatCapture? veribleFormatCapture, Action<RtlVeribleFormatCapture?>? setVeribleFormatCapture) =
+            UseState<RtlVeribleFormatCapture?>(null);
+        (bool iverilogBusy, Action<bool>? setIverilogBusy) = UseState(false);
+        (RtlIverilogCompileCapture? iverilogCapture, Action<RtlIverilogCompileCapture?>? setIverilogCapture) =
+            UseState<RtlIverilogCompileCapture?>(null);
         (string indexStatus, Action<string>? setIndexStatus) = UseState("NotRun");
         (CodePalette palette, Action<CodePalette> setPalette) = UseState(CodePalette.Plain);
         ElementRef<TextBox> lineRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
@@ -102,6 +124,207 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         RtlUiState state = selected is not null && stored.Document == selected.Identity
             ? stored : new RtlUiState(selected?.Identity);
         bool stale = Props.Stale;
+        ToolProfileSnapshot toolProfile = Props.ToolProfile ?? ToolProfileSnapshot.NotLoaded;
+        string? veribleProfileIdentity = VeribleActionPolicy.ProfileIdentity(toolProfile);
+        string? veribleFormatProfileIdentity = VeribleActionPolicy.FormatProfileIdentity(toolProfile);
+        string? iverilogProfileIdentity = IverilogActionPolicy.ProfileIdentity(toolProfile);
+        bool anyRtlToolBusy = RtlToolActionConcurrencyPolicy.IsBusy(
+            veribleBusy, veribleFormatBusy, iverilogBusy);
+        string? rtlReadinessReason = RtlToolActionConcurrencyPolicy.ReadinessReason(
+            Props.ToolsLoading, anyRtlToolBusy);
+        bool canRunVerible = Props.RunVeribleLint is not null &&
+            VeribleActionPolicy.CanRun(toolProfile, Props.ToolsLoading,
+                currentWorkspace: session is not null && !stale,
+                stale, anyRtlToolBusy, session, revision, selected);
+        bool canFormatVerible = Props.RunVeribleFormat is not null &&
+            VeribleActionPolicy.CanFormat(toolProfile, Props.ToolsLoading,
+                currentWorkspace: session is not null && !stale,
+                stale, anyRtlToolBusy, session, revision, selected);
+        string? iverilogSourceBlockReason = IverilogActionPolicy.SourceBlockReason(selected);
+        bool canRunIverilog = Props.RunIverilogCompileCheck is not null &&
+            IverilogActionPolicy.CanRun(toolProfile, Props.ToolsLoading,
+                currentWorkspace: session is not null && !stale,
+                stale, anyRtlToolBusy, session, revision, selected);
+        RtlVeribleRunCapture? currentVeribleCapture = veribleCapture is not null &&
+            ReferenceEquals(veribleCapture.Session, session) && veribleCapture.Revision == revision &&
+            veribleCapture.Document == selected?.Identity &&
+            string.Equals(veribleCapture.ToolIdentity, veribleProfileIdentity, StringComparison.Ordinal) &&
+            !stale ? veribleCapture : null;
+        RtlVeribleFormatCapture? currentVeribleFormatCapture = veribleFormatCapture is not null &&
+            ReferenceEquals(veribleFormatCapture.Session, session) && veribleFormatCapture.Revision == revision &&
+            veribleFormatCapture.Document == selected?.Identity &&
+            string.Equals(veribleFormatCapture.ToolIdentity, veribleFormatProfileIdentity, StringComparison.Ordinal) &&
+            !stale ? veribleFormatCapture : null;
+        RtlIverilogCompileCapture? currentIverilogCapture = iverilogCapture is not null &&
+            ReferenceEquals(iverilogCapture.Session, session) && iverilogCapture.Revision == revision &&
+            iverilogCapture.Document == selected?.Identity &&
+            string.Equals(iverilogCapture.ToolIdentity, iverilogProfileIdentity, StringComparison.Ordinal) &&
+            !stale ? iverilogCapture : null;
+
+        UseEffect(() =>
+        {
+            _veribleRequest?.Cancel();
+            _veribleRequest = null;
+            setVeribleBusy(false);
+            setVeribleCapture(null);
+            _veribleFormatRequest?.Cancel();
+            _veribleFormatRequest = null;
+            setVeribleFormatBusy(false);
+            setVeribleFormatCapture(null);
+            _iverilogCompileRequest?.Cancel();
+            _iverilogCompileRequest = null;
+            setIverilogBusy(false);
+            setIverilogCapture(null);
+            return () =>
+            {
+                _veribleRequest?.Cancel();
+                _veribleFormatRequest?.Cancel();
+                _iverilogCompileRequest?.Cancel();
+            };
+        }, session, revision, stale, selected?.Identity, veribleProfileIdentity,
+            veribleFormatProfileIdentity, iverilogProfileIdentity, Props.ToolsLoading);
+
+        async Task RunVeribleLintAsync()
+        {
+            if (!canRunVerible || session is null || selected is null ||
+                Props.RunVeribleLint is not { } runVerible || veribleProfileIdentity is null)
+                return;
+            if (_veribleRequest is not null || _veribleFormatRequest is not null ||
+                _iverilogCompileRequest is not null) return;
+            var request = new CancellationTokenSource();
+            _veribleRequest = request;
+            setVeribleCapture(null);
+            setVeribleBusy(true);
+            try
+            {
+                VeribleLintResult result = await runVerible(session, revision,
+                    selected.Identity, request.Token);
+                if (!request.IsCancellationRequested && ReferenceEquals(Props.Session, session) &&
+                    Props.Revision == revision && !Props.Stale &&
+                    string.Equals(VeribleActionPolicy.ProfileIdentity(
+                        Props.ToolProfile ?? ToolProfileSnapshot.NotLoaded), veribleProfileIdentity,
+                        StringComparison.Ordinal))
+                    setVeribleCapture(new(session, revision, selected.Identity,
+                        veribleProfileIdentity, result));
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+            catch (OperationCanceledException)
+            {
+                if (!request.IsCancellationRequested)
+                    setVeribleCapture(new(session, revision, selected.Identity, veribleProfileIdentity,
+                        new VeribleLintResult(ToolRunStatus.Cancelled,
+                            "Cancelled: Verible host stopped the request.")));
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or
+                UnauthorizedAccessException or InvalidOperationException or System.Security.SecurityException)
+            {
+                if (!request.IsCancellationRequested)
+                    setVeribleCapture(new(session, revision, selected.Identity, veribleProfileIdentity,
+                        new VeribleLintResult(ToolRunStatus.Blocked,
+                            "Blocked: Verible action failed (" + ex.GetType().Name + ").")));
+            }
+            finally
+            {
+                if (ReferenceEquals(_veribleRequest, request))
+                {
+                    _veribleRequest = null;
+                    setVeribleBusy(false);
+                }
+                request.Dispose();
+            }
+        }
+        async Task RunVeribleFormatAsync()
+        {
+            if (!canFormatVerible || session is null || selected is null ||
+                Props.RunVeribleFormat is not { } runFormat || veribleFormatProfileIdentity is null)
+                return;
+            if (_veribleRequest is not null || _veribleFormatRequest is not null ||
+                _iverilogCompileRequest is not null) return;
+            var request = new CancellationTokenSource();
+            _veribleFormatRequest = request;
+            setVeribleFormatCapture(null);
+            setVeribleFormatBusy(true);
+            try
+            {
+                VeribleFormatResult result = await runFormat(session, revision,
+                    selected.Identity, request.Token);
+                if (!request.IsCancellationRequested && ReferenceEquals(Props.Session, session) &&
+                    Props.Revision == revision && !Props.Stale &&
+                    string.Equals(VeribleActionPolicy.FormatProfileIdentity(
+                        Props.ToolProfile ?? ToolProfileSnapshot.NotLoaded), veribleFormatProfileIdentity,
+                        StringComparison.Ordinal))
+                    setVeribleFormatCapture(new(session, revision, selected.Identity,
+                        veribleFormatProfileIdentity, result));
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+            catch (OperationCanceledException)
+            {
+                if (!request.IsCancellationRequested)
+                    setVeribleFormatCapture(new(session, revision, selected.Identity, veribleFormatProfileIdentity,
+                        new VeribleFormatResult(ToolRunStatus.Cancelled,
+                            "Cancelled: Verible formatter stopped.")));
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or
+                UnauthorizedAccessException or InvalidOperationException or System.Security.SecurityException)
+            {
+                if (!request.IsCancellationRequested)
+                    setVeribleFormatCapture(new(session, revision, selected.Identity, veribleFormatProfileIdentity,
+                        new VeribleFormatResult(ToolRunStatus.Blocked,
+                            "Blocked: Verible formatter failed (" + ex.GetType().Name + ").")));
+            }
+            finally
+            {
+                if (ReferenceEquals(_veribleFormatRequest, request))
+                {
+                    _veribleFormatRequest = null;
+                    setVeribleFormatBusy(false);
+                }
+                request.Dispose();
+            }
+        }
+        async Task RunIverilogCompileCheckAsync()
+        {
+            if (!canRunIverilog || session is null || selected is null ||
+                Props.RunIverilogCompileCheck is not { } runCheck || iverilogProfileIdentity is null ||
+                _iverilogCompileRequest is not null || _veribleRequest is not null || _veribleFormatRequest is not null)
+                return;
+            var request = new CancellationTokenSource();
+            _iverilogCompileRequest = request;
+            setIverilogCapture(null);
+            setIverilogBusy(true);
+            try
+            {
+                IverilogSyntaxCheckResult result = await runCheck(session, revision,
+                    selected.Identity, request.Token);
+                if (!request.IsCancellationRequested && ReferenceEquals(Props.Session, session) &&
+                    Props.Revision == revision && !Props.Stale &&
+                    string.Equals(IverilogActionPolicy.ProfileIdentity(
+                        Props.ToolProfile ?? ToolProfileSnapshot.NotLoaded), iverilogProfileIdentity,
+                        StringComparison.Ordinal))
+                    setIverilogCapture(new(session, revision, selected.Identity, iverilogProfileIdentity, result));
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+            catch (OperationCanceledException)
+            {
+                if (!request.IsCancellationRequested)
+                    setIverilogCapture(new(session, revision, selected.Identity, iverilogProfileIdentity,
+                        new IverilogSyntaxCheckResult(ToolRunStatus.Cancelled, "Cancelled: Icarus host stopped.")));
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or
+                UnauthorizedAccessException or InvalidOperationException or System.Security.SecurityException)
+            {
+                if (!request.IsCancellationRequested)
+                    setIverilogCapture(new(session, revision, selected.Identity, iverilogProfileIdentity,
+                        new IverilogSyntaxCheckResult(ToolRunStatus.Blocked,
+                            "Blocked: Icarus compile-only action failed (" + ex.GetType().Name + ").")));
+            }
+            finally
+            {
+                if (ReferenceEquals(_iverilogCompileRequest, request))
+                { _iverilogCompileRequest = null; setIverilogBusy(false); }
+                request.Dispose();
+            }
+        }
         RtlProblemsPage? problems = UseMemo(
             () => state.ProblemsOpen
                 ? RtlProblems.Query(session, stale, state.ProblemsQuery, state.ProblemsPage) : null,
@@ -408,8 +631,14 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         }
 
         Element ReadOnlyText(string text, string description, double height = 730,
-            bool gutter = false) =>
-            TextBox(text, _ => { })
+            bool gutter = false)
+        {
+            // The DSL requires a change callback, but this published-source viewer
+            // deliberately ignores edits and immediately marks the native control read-only.
+#pragma warning disable REACTOR_HOOKS_011
+            var viewer = TextBox(text, _ => { }).AutomationName(description);
+#pragma warning restore REACTOR_HOOKS_011
+            return viewer
                 .Set(box =>
                 {
                     box.IsReadOnly = true;
@@ -417,8 +646,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                     box.TextWrapping = TextWrapping.NoWrap;
                 })
                 .IsTabStop(!gutter)
-                .FontFamily("Cascadia Mono").FontSize(13).Height(height)
-                .AutomationName(description);
+                .FontFamily("Cascadia Mono").FontSize(13).Height(height);
+        }
 
         Element CodeSurface()
         {
@@ -930,14 +1159,109 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                             TextBlock("Text markers cannot identify ports, signals or source mapping."),
                             TextBlock("RTL source span: Unmapped · no producer-owned exact RTL digest/line relation.")
                                 .FontSize(11),
-                            TextBlock("External tools · NotInspected in UIv2; launch Blocked")
+                            TextBlock("External tools · pinned Verible diagnostics are available only for the exact admitted .sv artifact; Slang/Yosys source execution remains Blocked.")
                                 .Bold().FontSize(11),
-                            ForEach(ToolRouteCatalog.All.Where(t =>
-                                t.Id is "verible" or "slang" or "yosys"), tool =>
-                                TextBlock(tool.Name + " · " + tool.Policy)
-                                    .FontSize(11).WithKey("rtl-tool:" + tool.Id)),
-                            TextBlock("UXV2-TOOLS approved one-use host handoff is not wired; no source execution.")
-                                .FontSize(11)
+                            Button(veribleBusy ? "Verible lint running…" : "Run pinned Verible lint once",
+                                () => _ = RunVeribleLintAsync())
+                                .IsEnabled(canRunVerible)
+                                .AutomationName("Run one explicit pinned Verible lint on the selected admitted RTL bytes"),
+                            veribleBusy
+                                ? Button("Cancel Verible lint", () => _veribleRequest?.Cancel())
+                                    .AutomationName("Cancel the current Verible lint action")
+                                : Empty(),
+                            !canRunVerible && session is not null && !stale
+                                ? TextBlock(rtlReadinessReason is not null
+                                    ? $"Verible unavailable · {rtlReadinessReason}"
+                                    : veribleProfileIdentity is null
+                                        ? "Verible unavailable · inspect its exact executable pin in Tool Center."
+                                        : "Verible unavailable · select a unique bounded admitted UTF-8 .sv artifact.")
+                                    .FontSize(11)
+                                : Empty(),
+                            Button(iverilogBusy ? "Icarus compile-only check running…" :
+                                "Compile admitted RTL with pinned Icarus (no simulation)",
+                                () => _ = RunIverilogCompileCheckAsync())
+                                .IsEnabled(canRunIverilog)
+                                .AutomationName("Run one explicit pinned Icarus compile-only check against the selected admitted RTL bytes; do not simulate"),
+                            iverilogBusy
+                                ? Button("Cancel Icarus compile check", () => _iverilogCompileRequest?.Cancel())
+                                    .AutomationName("Cancel the current Icarus compile-only check")
+                                : Empty(),
+                            !canRunIverilog && session is not null && !stale
+                                ? TextBlock(rtlReadinessReason is not null
+                                    ? $"Icarus unavailable · {rtlReadinessReason}"
+                                    : iverilogSourceBlockReason is not null
+                                        ? iverilogSourceBlockReason
+                                    : iverilogProfileIdentity is null
+                                        ? "Icarus unavailable · inspect its exact executable and package runtime pins in Tool Center."
+                                        : "Icarus unavailable · select a unique bounded admitted UTF-8 .sv artifact.")
+                                    .FontSize(11)
+                                : Empty(),
+                            TextBlock("Compile-only performs no vvp run, does not write publication files, and is not simulation evidence.")
+                                .FontSize(11),
+                            currentIverilogCapture is { } compiled
+                                ? VStack(4,
+                                    TextBlock("Icarus compile-only · " + compiled.Result.Status + " · " + compiled.Result.Message)
+                                        .Bold().FontSize(11),
+                                    TextBlock("Source SHA-256 " + compiled.Document.Sha256 +
+                                        " · Tool pin " + compiled.ToolIdentity)
+                                        .FontSize(10).IsTextSelectionEnabled(),
+                                    !string.IsNullOrWhiteSpace(compiled.Result.Output)
+                                        ? TextBlock(UiSafetyPolicy.Preview(compiled.Result.Output, 4096))
+                                            .FontFamily("Cascadia Mono").FontSize(10).IsTextSelectionEnabled()
+                                        : Empty())
+                                : Empty(),
+                            Button(veribleFormatBusy ? "Verible formatting preview running…" :
+                                "Preview pinned Verible formatting", () => _ = RunVeribleFormatAsync())
+                                .IsEnabled(canFormatVerible)
+                                .AutomationName("Preview one explicit pinned Verible formatting result for the selected admitted RTL bytes"),
+                            veribleFormatBusy
+                                ? Button("Cancel Verible formatting preview", () => _veribleFormatRequest?.Cancel())
+                                    .AutomationName("Cancel the current Verible formatting preview")
+                                : Empty(),
+                            !canFormatVerible && session is not null && !stale
+                                ? TextBlock(rtlReadinessReason is not null
+                                    ? $"Verible formatter unavailable · {rtlReadinessReason}"
+                                    : veribleFormatProfileIdentity is null
+                                        ? "Verible formatter unavailable · inspect matching formatter and lint pins in Tool Center."
+                                        : "Verible formatter unavailable · select a unique bounded admitted UTF-8 .sv artifact.")
+                                    .FontSize(11)
+                                : Empty(),
+                            TextBlock("Verible findings are unqualified diagnostics, never RTL proof or physical evidence.")
+                                .FontSize(11),
+                            currentVeribleCapture is { } lint
+                                ? VStack(4,
+                                    TextBlock("Verible · " + lint.Result.Status + " · " + lint.Result.Message)
+                                        .Bold().FontSize(11),
+                                    TextBlock("Source SHA-256 " + lint.Document.Sha256 +
+                                        " · Tool pin " + lint.ToolIdentity)
+                                        .FontSize(10).IsTextSelectionEnabled(),
+                                    lint.Result.Findings is { } findings && findings.Count > 0
+                                        ? VStack(3, ForEach(findings.Take(50), finding =>
+                                            TextBlock((finding.Location is { } location
+                                                ? "Line " + location.Line + ":" + location.Column + " · "
+                                                : "") + finding.Severity + " · " + finding.DiagnosticId +
+                                                " · " + UiSafetyPolicy.Preview(finding.Message, 240))
+                                                .FontSize(11).WithKey("verible:" + finding.DiagnosticId + ":" +
+                                                    (finding.Location?.Line ?? 0) + ":" + (finding.Location?.Column ?? 0))))
+                                        : TextBlock("No bounded findings were returned; this is not a verification pass.")
+                                            .FontSize(11))
+                                : Empty(),
+                            currentVeribleFormatCapture is { } formatted
+                                ? VStack(4,
+                                    TextBlock("Verible formatter · " + formatted.Result.Status + " · " + formatted.Result.Message)
+                                        .Bold().FontSize(11),
+                                    TextBlock("Input SHA-256 " + formatted.Document.Sha256 +
+                                        " · Tool pins " + formatted.ToolIdentity +
+                                        (formatted.Result.OutputMatchesSource is { } unchanged
+                                            ? unchanged ? " · output identical" : " · output differs"
+                                            : ""))
+                                        .FontSize(10).IsTextSelectionEnabled(),
+                                    formatted.Result.Preview is { } preview
+                                        ? TextBlock("Formatting preview (candidate only):\n" +
+                                            UiSafetyPolicy.Preview(preview, 16 * 1024))
+                                            .FontSize(10).FontFamily("Consolas")
+                                        : Empty())
+                                : Empty()
                         ).Padding(8))).Background(Theme.CardBackground).Grid(row: 0, column: 2)
                         : Empty().Grid(row: 0, column: 2)
                 ).Grid(row: 1, column: 0),

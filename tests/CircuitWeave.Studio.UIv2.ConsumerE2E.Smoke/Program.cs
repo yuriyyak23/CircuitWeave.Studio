@@ -1,6 +1,8 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Navigation;
+using CircuitWeave.Studio.UIv2.Physical;
+using CircuitWeave.Studio.UIv2.Source;
 
 bool producerCandidate = args.Length == 2 && args[0] == "--producer-candidate";
 bool faultWinner = args.Length == 2 && args[0] == "--stage-aware-fault-winner";
@@ -44,18 +46,60 @@ if (publication)
 {
     Check(session.Project.ProjectId == args[2], "generic publication project identity matches the explicit expectation");
     Check(session.Graph.Trust == StudioDocumentTrust.StructuralOnly, "generic publication HWIR remains StructuralOnly");
+    PhysicalWorkspaceData physical = PhysicalWorkspaceProjection.Build(session, stale: false);
+    PhysicalPrerequisite rtlCandidate = physical.Prerequisites.Single(item =>
+        item.Name == "Published RTL candidate");
+    Check(rtlCandidate.State == (session.Artifacts.Any(item =>
+              item.Artifact.Kind == StudioArtifactKind.SystemVerilog)
+              ? PhysicalPrerequisiteState.Inspected : PhysicalPrerequisiteState.Absent) &&
+          !physical.CanDisplayMetrics && !physical.CanClaimSignoff,
+        "Physical Stage 8 RTL prerequisite follows exact publication inventory without granting report or signoff capability");
+    if (session.Project.ProjectId == "hybridcpu-working-scalar-dispatch")
+    {
+        BridgeHwirDigestComparison bridgeHwir = BridgeHwirDigestProjection.Build(session, stale: false);
+        Check(bridgeHwir.State == BridgeHwirDigestState.DigestMismatch && bridgeHwir.ArtifactId == "hwir",
+            "Core dispatch v7 Bridge digest is compared to the exact manifest HWIR bytes without asserting lineage");
+    }
     Check(session.Project.Artifacts.Count > 0 && session.Artifacts.Count == session.Project.Artifacts.Count &&
           session.Project.Artifacts.All(artifact => session.Artifacts.Count(observed =>
               observed.Artifact.Id == artifact.Id && observed.HasDeclaredDigest &&
               observed.ActualSize == artifact.ByteLength &&
               string.Equals(observed.ActualSha256, artifact.Sha256, StringComparison.OrdinalIgnoreCase)) == 1),
         "generic publication inventory is admitted with exact artifact IDs, sizes, and SHA-256");
+    if (session.SourceInventory is { } sourceInventory)
+    {
+        Check(sourceInventory.ProducerAdmissionDisposition == "incomplete-unqualified" &&
+            sourceInventory.CapturedSourceFiles?.Count > 0,
+            "source inventory admits captured C# identities only as incomplete/unqualified");
+        Check(sourceInventory.SourceReachability is null &&
+            sourceInventory.ProducerAdmissionDisposition == "incomplete-unqualified" &&
+            new int?[]
+            {
+                sourceInventory.ProducerCheckedFiles,
+                sourceInventory.ProducerCheckedImports,
+                sourceInventory.ProducerCheckedImportProjects,
+                sourceInventory.ProducerImportFileOccurrences
+            }.All(count => count is null or >= 0),
+            "producer capture/import claims remain unqualified, bounded when present, and separate from source reachability");
+        IReadOnlyList<SourceAdmissionRow> admission = SourceAdmissionProjection.Build(sourceInventory, stale: false);
+        Check(admission.Any(row => row.Label == "Roslyn/Csc admission" && row.Value == "Not established") &&
+            admission.Any(row => row.Label == "Source reachability" && row.Value == "Not established") &&
+            admission.Any(row => row.Label == "Generated source provenance" && row.Value == "Not published"),
+            "source admission projection preserves missing Roslyn, reachability and generator provenance");
+    }
 }
 else if (faultWinner)
 {
     Check(session.Project.ProjectId == "hybridcpu-stage-aware-fault-winner", "stage-aware publication identity is exact");
     Check(session.Graph.Trust == StudioDocumentTrust.StructuralOnly, "stage-aware HWIR remains StructuralOnly");
     Check(session.Artifacts.Any(x => x.Artifact.Id == "winner-systemverilog" && x.Artifact.Kind == StudioArtifactKind.SystemVerilog), "published RTL is admitted as a candidate artifact");
+    PhysicalWorkspaceData physical = PhysicalWorkspaceProjection.Build(session, stale: false);
+    PhysicalPrerequisite rtlCandidate = physical.Prerequisites.Single(item =>
+        item.Name == "Published RTL candidate");
+    Check(rtlCandidate.State == PhysicalPrerequisiteState.Inspected &&
+          rtlCandidate.Detail.Contains("remains a candidate", StringComparison.Ordinal) &&
+          rtlCandidate.Detail.Contains("Source/HWIR lineage", StringComparison.Ordinal),
+        "Physical Stage 8 sees the exact loader-admitted RTL as a candidate without inventing its source lineage");
     Check(session.Artifacts.All(x => x.Artifact.Kind != StudioArtifactKind.VerificationReport), "candidate receipt does not become an independent formal report");
 }
 else if (producerCandidate)
@@ -70,6 +114,17 @@ else
 {
     Check(session.Project.ProjectId == "hybridcpu-studio-examples", "repository sample identity is explicit (sample, not producer output)");
     Check(session.Graph.Trust == StudioDocumentTrust.StructuralOnly, "sample graph trust remains StructuralOnly");
+    PhysicalRtlExperimentInput? experimentInput = PhysicalWorkspaceProjection.FindRtlExperimentInput(session, false);
+    Check(experimentInput is { ArtifactId: "scalar_addw.sample.sv", Size: 262 } &&
+          string.Equals(experimentInput.Sha256, "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4",
+              StringComparison.OrdinalIgnoreCase),
+        "Stage 8 binds the actual accepted handwritten RTL fixture by ID, byte length and SHA");
+    Check(session.Project.Artifacts.Count == session.Artifacts.Count &&
+        session.Project.Artifacts.All(artifact => session.Artifacts.Count(observed =>
+            observed.Artifact.Id == artifact.Id && observed.HasDeclaredDigest &&
+            observed.ActualSize == artifact.ByteLength &&
+            string.Equals(observed.ActualSha256, artifact.Sha256, StringComparison.OrdinalIgnoreCase)) == 1),
+        "repository sample pins every artifact's exact bytes while retaining unverified sample trust");
 }
 
 IReadOnlyList<StageOverviewRow> overview = StageOverviewProjector.Build(session, stale: false, revision: 1);

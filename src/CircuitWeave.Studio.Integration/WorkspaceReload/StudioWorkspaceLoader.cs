@@ -18,6 +18,11 @@ public sealed class StudioWorkspaceLoader
 {
     private const long MaxArtifactBytes = 32L * 1024 * 1024;
     private const long MaxProjectBytes = 128L * 1024 * 1024;
+    private const int MaxPhysicalReportPreviews = 8;
+    private const int MaxPhysicalReportPreviewBytes = 256 * 1024;
+    private const int MaxPhysicalReportPreviewTotalBytes = 512 * 1024;
+    private const int MaxYosysNetlistPreviews = 4;
+    private const int MaxYosysNetlistPreviewTotalBytes = 8 * 1024 * 1024;
     private readonly IStudioProjectReader _projects = new JsonStudioProjectReader();
     private readonly IStudioArtifactLocator _paths = new WorkspaceArtifactLocator();
     private readonly IStudioGraphReader _hwir = new HwirGraphImport();
@@ -107,6 +112,10 @@ public sealed class StudioWorkspaceLoader
             }
             List<StudioArtifactInspection> inspections = new List<StudioArtifactInspection>();
             Dictionary<string, string> pinnedFiles = new Dictionary<string, string>(StringComparer.Ordinal);
+            List<StudioPhysicalReportPreview> physicalReportPreviews = new List<StudioPhysicalReportPreview>();
+            int physicalReportPreviewBytes = 0;
+            List<StudioYosysNetlistPreview> yosysNetlistPreviews = new List<StudioYosysNetlistPreview>();
+            int yosysNetlistPreviewBytes = 0;
             long totalBytes = 0;
 
             foreach (StudioArtifactReference artifact in project.Artifacts)
@@ -122,6 +131,14 @@ public sealed class StudioWorkspaceLoader
                 string pinnedPath;
                 string? digest;
                 long count;
+                byte[]? physicalCandidateBytes = null;
+                bool physicalCandidate = IsPhysicalReportPreviewCandidate(artifact);
+                bool hasPreviewSlot = physicalCandidate && HasExactPhysicalReportPreviewPin(artifact) &&
+                    physicalReportPreviews.Count < MaxPhysicalReportPreviews;
+                bool yosysCandidate = IsYosysNetlistPreviewCandidate(artifact);
+                bool hasYosysPreviewSlot = yosysCandidate && HasExactYosysNetlistPreviewPin(artifact) &&
+                    yosysNetlistPreviews.Count < MaxYosysNetlistPreviews;
+                byte[]? yosysCandidateBytes = null;
                 if (allArtifactsPinned)
                 {
                     // Secure reads deliberately fail closed on unsupported OS/architectures.
@@ -135,6 +152,12 @@ public sealed class StudioWorkspaceLoader
                         root, artifact, artifactLimit, cancellationToken).ConfigureAwait(false);
                     count = verified.ByteLength;
                     digest = verified.Sha256;
+                    if (hasPreviewSlot && count <= MaxPhysicalReportPreviewBytes &&
+                        count <= MaxPhysicalReportPreviewTotalBytes - physicalReportPreviewBytes)
+                        physicalCandidateBytes = verified.Content.ToArray();
+                    if (hasYosysPreviewSlot && count <= YosysNetlistPreviewReader.MaximumBytes &&
+                        count <= MaxYosysNetlistPreviewTotalBytes - yosysNetlistPreviewBytes)
+                        yosysCandidateBytes = verified.Content.ToArray();
                     Directory.CreateDirectory(Path.GetDirectoryName(pinnedPath)!);
                     await File.WriteAllBytesAsync(pinnedPath, verified.Content, cancellationToken)
                         .ConfigureAwait(false);
@@ -146,6 +169,14 @@ public sealed class StudioWorkspaceLoader
                     pinnedPath = Path.Combine(pinnedRoot, relative);
                     (digest, count) = await CopyAndHashAsync(originalPath, pinnedPath,
                         artifactLimit, cancellationToken, limitMessage, _afterArtifactChunkCopied).ConfigureAwait(false);
+                    if (hasPreviewSlot && count <= MaxPhysicalReportPreviewBytes &&
+                        count <= MaxPhysicalReportPreviewTotalBytes - physicalReportPreviewBytes)
+                        physicalCandidateBytes = await File.ReadAllBytesAsync(pinnedPath, cancellationToken)
+                            .ConfigureAwait(false);
+                    if (hasYosysPreviewSlot && count <= YosysNetlistPreviewReader.MaximumBytes &&
+                        count <= MaxYosysNetlistPreviewTotalBytes - yosysNetlistPreviewBytes)
+                        yosysCandidateBytes = await File.ReadAllBytesAsync(pinnedPath, cancellationToken)
+                            .ConfigureAwait(false);
                 }
                 totalBytes += count;
                 if (artifact.Sha256 is not null &&
@@ -156,6 +187,53 @@ public sealed class StudioWorkspaceLoader
                 inspections.Add(new(artifact, originalPath, digest,
                     artifact.Sha256 is not null, count));
                 pinnedFiles.Add(artifact.Id, pinnedPath);
+                if (hasPreviewSlot)
+                {
+                    string? previewText = null;
+                    string? unavailableReason = null;
+                    if (count > MaxPhysicalReportPreviewBytes)
+                        unavailableReason = "Text preview disabled above 256 KiB.";
+                    else if (count > MaxPhysicalReportPreviewTotalBytes - physicalReportPreviewBytes)
+                        unavailableReason = "Aggregate physical report preview budget exceeded.";
+                    else if (physicalCandidateBytes is null)
+                        unavailableReason = "Physical report preview bytes were not captured.";
+                    else if (!string.Equals(Convert.ToHexString(SHA256.HashData(physicalCandidateBytes)),
+                                 digest, StringComparison.OrdinalIgnoreCase))
+                        unavailableReason = "Captured physical report preview digest mismatch.";
+                    else if (!TryDecodePhysicalReportText(physicalCandidateBytes, out previewText))
+                        unavailableReason = "Physical report is not bounded safe ASCII text.";
+                    else physicalReportPreviewBytes += physicalCandidateBytes.Length;
+
+                    physicalReportPreviews.Add(new(artifact.Id, digest, count,
+                        previewText, unavailableReason));
+                }
+                if (yosysCandidate && yosysNetlistPreviews.Count < MaxYosysNetlistPreviews)
+                {
+                    StudioYosysNetlistPreview preview;
+                    if (!HasExactYosysNetlistPreviewPin(artifact))
+                        preview = new(artifact.Id, digest, count, null, null, null,
+                            "A declared SHA-256 and byte length are required for a structural preview.");
+                    else if (count > YosysNetlistPreviewReader.MaximumBytes)
+                        preview = new(artifact.Id, digest, count, null, null, null,
+                            "Yosys JSON preview is limited to 2 MiB; integrity remains separately inspected.");
+                    else if (count > MaxYosysNetlistPreviewTotalBytes - yosysNetlistPreviewBytes)
+                        preview = new(artifact.Id, digest, count, null, null, null,
+                            "Aggregate Yosys JSON preview budget exceeded; integrity remains separately inspected.");
+                    else if (yosysCandidateBytes is null)
+                        preview = new(artifact.Id, digest, count, null, null, null,
+                            "Captured Yosys JSON bytes are unavailable.");
+                    else if (!string.Equals(Convert.ToHexString(SHA256.HashData(yosysCandidateBytes)),
+                                 digest, StringComparison.OrdinalIgnoreCase))
+                        preview = new(artifact.Id, digest, count, null, null, null,
+                            "Captured Yosys JSON digest mismatch.");
+                    else
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        preview = YosysNetlistPreviewReader.Read(artifact.Id, digest, yosysCandidateBytes);
+                        if (preview.HasSummary) yosysNetlistPreviewBytes += yosysCandidateBytes.Length;
+                    }
+                    yosysNetlistPreviews.Add(preview);
+                }
             }
 
             // A changed manifest is an incomplete/overlapping publication, not a reason
@@ -542,6 +620,10 @@ public sealed class StudioWorkspaceLoader
                 diagnostics.Add("MLIR preview limited to the first 8 published artifacts.");
             if (rtlArtifacts.Length > 8)
                 diagnostics.Add("SystemVerilog preview limited to the first 8 published artifacts.");
+            if (inspections.Count(a => IsPhysicalReportPreviewCandidate(a.Artifact)) > MaxPhysicalReportPreviews)
+                diagnostics.Add("Physical report text preview limited to the first 8 published candidates.");
+            if (inspections.Count(a => IsYosysNetlistPreviewCandidate(a.Artifact)) > MaxYosysNetlistPreviews)
+                diagnostics.Add("Yosys JSON structural preview limited to the first 4 published candidates.");
             if (sourceMap is not null && sourceMap.Mappings.Any(m => m.RtlSignal is not null))
                 diagnostics.Add("Candidate RTL signal links present: NOT independently attested.");
             if (project.Artifacts.Any(a => a.Kind == StudioArtifactKind.VerificationReport))
@@ -1376,7 +1458,9 @@ public sealed class StudioWorkspaceLoader
                 consumedDecodedBundleSlots, pageFaultDeliveryRtlReceipt, stageAwareFaultWinnerRtlReceipt,
                 trapEntryRetireRtlReceipt, schedulerTdmPhaseReceipt, vectorSegmentReadRtlReceipt,
                 schedulerTdmLegacyRankReceipt, smtLegalityGuardPlaneCrosscheck, pageFaultComposedRtlReceipt,
-                smtDuplicateRetryCrosscheck, smtNominationRepeatCandidate, typedSlotFactsRunReceipt), null);
+                smtDuplicateRetryCrosscheck, smtNominationRepeatCandidate, typedSlotFactsRunReceipt,
+                Array.AsReadOnly(physicalReportPreviews.ToArray()),
+                Array.AsReadOnly(yosysNetlistPreviews.ToArray())), null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or
@@ -1574,8 +1658,9 @@ public sealed class StudioWorkspaceLoader
             }
             return Array.AsReadOnly(items.ToArray());
         }
+        string disposition = Field(root, "disposition", 64);
         if (Field(root, "schema", 128) != "circuitweave.source-coverage-index/v1" ||
-            Field(root, "disposition", 64) != "incomplete-unqualified")
+            disposition != "incomplete-unqualified")
             throw new InvalidDataException("Unsupported or qualified source inventory.");
         string digest = Field(root, "semanticReportSha256", 64);
         if (digest.Length != 64 || digest.Any(c => !char.IsAsciiHexDigit(c)))
@@ -1913,7 +1998,7 @@ public sealed class StudioWorkspaceLoader
                 throw new InvalidDataException("Bridge model inventory counts differ from published symbols.");
             bridgeModel = new(indexSha, reportSha, typeCount, classes, structs, declarations, memberCount);
         }
-        return new(project, configuration, digest, Array.AsReadOnly(result.ToArray()), checkedFiles, sourceCaptureHash, capturedSources, rootProjectStatus, checkedImports, importInventorySha, importProjects, importOccurrences, generatedSources, generatedProvenance, bridgeModel, metadataReferenceMode, metadataReferenceCount, reachabilitySummary);
+        return new(project, configuration, digest, Array.AsReadOnly(result.ToArray()), checkedFiles, sourceCaptureHash, capturedSources, rootProjectStatus, checkedImports, importInventorySha, importProjects, importOccurrences, generatedSources, generatedProvenance, bridgeModel, metadataReferenceMode, metadataReferenceCount, reachabilitySummary, disposition);
     }
 
     private async Task TryCaptureDiagnosticSidecarsAsync(
@@ -1996,6 +2081,50 @@ public sealed class StudioWorkspaceLoader
         if (capturedBytes is < 0 or > MaxProjectBytes)
             throw new ArgumentOutOfRangeException(nameof(capturedBytes));
         return Math.Min(MaxArtifactBytes, MaxProjectBytes - capturedBytes);
+    }
+
+    private static bool IsPhysicalReportPreviewCandidate(StudioArtifactReference artifact) =>
+        artifact.Kind == StudioArtifactKind.VerificationReport &&
+        artifact.MediaType is "opensta/wns-tns-text/v1" or
+            "openroad/placement-text/v1" or "nextpnr/fpga-text/v1";
+
+    private static bool HasExactPhysicalReportPreviewPin(StudioArtifactReference artifact) =>
+        artifact.Sha256 is { Length: 64 } digest && digest.All(char.IsAsciiHexDigit) &&
+        artifact.ByteLength is >= 0;
+
+    private static bool IsYosysNetlistPreviewCandidate(StudioArtifactReference artifact) =>
+        artifact.Kind == StudioArtifactKind.YosysNetlist && artifact.MediaType == "application/json";
+
+    private static bool HasExactYosysNetlistPreviewPin(StudioArtifactReference artifact) =>
+        IsYosysNetlistPreviewCandidate(artifact) &&
+        artifact.Sha256 is { Length: 64 } digest && digest.All(char.IsAsciiHexDigit) &&
+        artifact.ByteLength is > 0 and <= MaxArtifactBytes;
+
+    private static bool TryDecodePhysicalReportText(byte[] bytes, out string? text)
+    {
+        text = null;
+        int lineLength = 0;
+        int lineCount = 1;
+        for (int index = 0; index < bytes.Length; index++)
+        {
+            byte value = bytes[index];
+            if (value == '\n')
+            {
+                lineCount++;
+                lineLength = 0;
+                continue;
+            }
+            if (value == '\r')
+            {
+                if (index + 1 >= bytes.Length || bytes[index + 1] != '\n') return false;
+                continue;
+            }
+            if (value != '\t' && value is not (>= 32 and <= 126)) return false;
+            if (++lineLength > 4096) return false;
+        }
+        if (lineCount > 4096) return false;
+        text = Encoding.ASCII.GetString(bytes);
+        return true;
     }
 
     private static async Task<(string Hash, long Length)> CopyAndHashAsync(

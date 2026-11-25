@@ -108,15 +108,17 @@ public sealed class SlangLiveWorkspace : IAsyncDisposable
                 Path.GetDirectoryName(path) ?? "", path, stage.Root, [check, action]);
             ApprovedToolBridge bridge = new ApprovedToolBridge(new ApprovedToolRegistry([provider]), new WindowsSlangVersionAppContainerRunner(),
                 duplexRunner: new WindowsSlangAppContainerRunner(), executionLimits: executionLimits);
-            StudioToolRequest checkRequest = new StudioToolRequest(provider.Id, check.ExactArguments, stage.Root, TimeSpan.FromSeconds(5));
+            AppContainerInputTreeManifest inputTree = stage.CreateAppContainerInputManifest();
+            StudioToolRequest checkRequest = inputTree.Bind(new StudioToolRequest(provider.Id, check.ExactArguments, stage.Root, TimeSpan.FromSeconds(5)));
             bridge.ApprovalGate.ApproveOnce(checkRequest, check.Id, check.Permission);
             ToolExecutionReceipt checkResult = await bridge.Executor.RunDetailedWithInputTreeAsync(
-                checkRequest, stage.CreateAppContainerInputManifest(), token);
+                checkRequest, inputTree, token);
             if (checkResult.Status != ToolRunStatus.CompletedUnqualified || checkResult.CapturedStderr.Length != 0 ||
                 checkResult.CapturedStdout.Trim() != "slang-server version " + provider.VersionPin)
                 throw new InvalidDataException("Server version check failed: " + checkResult.Diagnostic);
             string rules = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stage.Workspace.ServerConfigurationJson)));
-            StudioToolRequest request = new StudioToolRequest(provider.Id, action.ExactArguments, stage.Root, TimeSpan.FromMinutes(2));
+            StudioToolRequest request = stage.CreateAppContainerInputManifest().Bind(
+                new StudioToolRequest(provider.Id, action.ExactArguments, stage.Root, TimeSpan.FromMinutes(2)));
             bridge.ApprovalGate.ApproveOnce(request, action.Id, action.Permission);
             SlangPersistentSession session = await SlangPersistentSession.OpenAsync(bridge.Executor, stage, request,
                 provider.VersionPin, provider.ExecutableSha256, rules, token);

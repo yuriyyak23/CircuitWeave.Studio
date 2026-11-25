@@ -25,6 +25,8 @@ public sealed record PhysicalCandidatePage(
     IReadOnlyList<PhysicalReportCandidate> Rows, int TotalMatches, int Page,
     bool Incomplete, bool QueryTooLong);
 
+public sealed record PhysicalRtlExperimentInput(string ArtifactId, string Sha256, long Size);
+
 /// <summary>Selection cannot survive a session instance/revision/epoch change.</summary>
 public sealed record PhysicalCandidateSelection(
     StudioWorkspaceSession Session, long Revision, string Key)
@@ -55,12 +57,74 @@ public static class PhysicalWorkspaceProjection
     public const int MaxInspectedArtifacts = 4096;
     public const int MaxVisibleCandidates = 32;
 
+    public static PhysicalRtlExperimentInput? FindRtlExperimentInput(
+        StudioWorkspaceSession? session, bool stale)
+    {
+        if (session is null || stale || session.Artifacts.Count > MaxInspectedArtifacts ||
+            session.Project.Artifacts.Count > MaxInspectedArtifacts)
+            return null;
+
+        StudioArtifactInspection[] candidates = session.Artifacts
+            .Where(x => x.Artifact.Kind == StudioArtifactKind.SystemVerilog)
+            .Take(2).ToArray();
+        if (candidates.Length != 1 || candidates[0].ActualSize is < 1 or > 1024 * 1024 ||
+            !HasExactManifestMembership(session, candidates[0]) ||
+            session.Project.Artifacts.Count(x => x.Kind == StudioArtifactKind.SystemVerilog) != 1)
+            return null;
+
+        StudioArtifactInspection input = candidates[0];
+        return new(input.Artifact.Id, input.ActualSha256, input.ActualSize);
+    }
+
+    public static bool IsExperimentTop(string value) =>
+        value.Length is > 0 and <= 128 &&
+        (char.IsAsciiLetter(value[0]) || value[0] == '_') &&
+        value.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
+
     // Existing EXT13 report formats are *candidate hints*, not an UIv2 admission schema.
     // Never parse the files or infer target/corner/SDC/lib from a media-type label.
     public static bool IsKnownPhysicalCandidate(StudioArtifactReference artifact) =>
         artifact.Kind == StudioArtifactKind.VerificationReport &&
         artifact.MediaType is ("opensta/wns-tns-text/v1" or
             "openroad/placement-text/v1" or "nextpnr/fpga-text/v1");
+
+    public static StudioPhysicalReportPreview? FindCapturedPreview(
+        StudioWorkspaceSession? session, PhysicalReportCandidate? candidate, bool stale)
+    {
+        if (session is null || candidate is null || stale ||
+            session.Artifacts.Count > MaxInspectedArtifacts ||
+            !candidate.Inspection.StartsWith("Inspected bytes only", StringComparison.Ordinal))
+            return null;
+        StudioArtifactInspection[] matches = session.Artifacts.Take(MaxInspectedArtifacts).Where(x =>
+            x.Artifact.Id == candidate.ArtifactId && IsKnownPhysicalCandidate(x.Artifact) &&
+            x.ActualSize == candidate.ObservedBytes &&
+            string.Equals(x.ActualSha256, candidate.ObservedSha256, StringComparison.OrdinalIgnoreCase) &&
+            HasExactManifestMembership(session, x)).ToArray();
+        if (matches.Length != 1) return null;
+        StudioPhysicalReportPreview[] previews = session.PhysicalReportPreviews?
+            .Where(x => x.ArtifactId == candidate.ArtifactId && x.Size == candidate.ObservedBytes &&
+                string.Equals(x.Sha256, candidate.ObservedSha256, StringComparison.OrdinalIgnoreCase))
+            .Take(2).ToArray() ?? [];
+        return previews.Length == 1 ? previews[0] : null;
+    }
+
+    public static StudioYosysNetlistPreview? FindUniqueYosysNetlistPreview(
+        StudioWorkspaceSession? session, bool stale)
+    {
+        if (session is null || stale || session.Artifacts.Count > MaxInspectedArtifacts) return null;
+        StudioArtifactInspection[] netlists = session.Artifacts.Take(MaxInspectedArtifacts)
+            .Where(x => x.Artifact.Kind == StudioArtifactKind.YosysNetlist)
+            .Take(2).ToArray();
+        if (netlists.Length != 1 ||
+            !string.Equals(netlists[0].Artifact.MediaType, "application/json", StringComparison.Ordinal) ||
+            !HasExactManifestMembership(session, netlists[0])) return null;
+        StudioArtifactInspection netlist = netlists[0];
+        StudioYosysNetlistPreview[] previews = session.YosysNetlistPreviews?
+            .Where(x => x.ArtifactId == netlist.Artifact.Id && x.Size == netlist.ActualSize &&
+                string.Equals(x.Sha256, netlist.ActualSha256, StringComparison.OrdinalIgnoreCase))
+            .Take(2).ToArray() ?? [];
+        return previews.Length == 1 ? previews[0] : null;
+    }
 
     public static PhysicalWorkspaceData Build(StudioWorkspaceSession? session, bool stale)
     {
@@ -78,7 +142,10 @@ public static class PhysicalWorkspaceProjection
         bool incomplete = session.Artifacts.Count > MaxInspectedArtifacts;
         StudioArtifactInspection[] netlists = inspected.Where(a =>
             a.Artifact.Kind == StudioArtifactKind.YosysNetlist).ToArray();
+        StudioArtifactInspection[] rtlCandidates = inspected.Where(a =>
+            a.Artifact.Kind == StudioArtifactKind.SystemVerilog).ToArray();
         StudioArtifactInspection[] reports = inspected.Where(a => IsKnownPhysicalCandidate(a.Artifact)).ToArray();
+        StudioYosysNetlistPreview? structuralPreview = FindUniqueYosysNetlistPreview(session, stale);
 
         HashSet<string> duplicateIds = reports.GroupBy(a => a.Artifact.Id, StringComparer.Ordinal)
             .Where(g => g.Count() > 1).Select(g => g.Key)
@@ -88,33 +155,67 @@ public static class PhysicalWorkspaceProjection
             .Where(g => g.Count() > 1).Select(g => g.Key)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        bool uniqueNetlist = netlists.Any(n => HasExactManifestIntegrity(n) &&
-            netlists.Count(x => string.Equals(x.Artifact.Id, n.Artifact.Id,
-                StringComparison.Ordinal) ||
-                string.Equals(x.ActualSha256, n.ActualSha256,
-                    StringComparison.OrdinalIgnoreCase)) == 1);
+        // Without a producer-published target/run reference, multiple netlists
+        // cannot be disambiguated by their individually valid bytes or names.
+        bool uniqueNetlist = netlists.Length == 1 && HasExactManifestMembership(session, netlists[0]);
+        bool uniqueRtlCandidate = rtlCandidates.Length == 1 &&
+            HasExactManifestMembership(session, rtlCandidates[0]);
         PhysicalPrerequisiteState netlistState = stale ? PhysicalPrerequisiteState.Stale :
             incomplete ? PhysicalPrerequisiteState.Unknown :
             uniqueNetlist ? PhysicalPrerequisiteState.Inspected :
             netlists.Length == 0 ? PhysicalPrerequisiteState.Absent :
             PhysicalPrerequisiteState.NotSupported;
+        bool supportedNetlistJson = netlists.Length == 1 &&
+            string.Equals(netlists[0].Artifact.MediaType, "application/json", StringComparison.Ordinal);
+        bool structurallyInspected = supportedNetlistJson && uniqueNetlist &&
+            structuralPreview is { HasSummary: true };
+        PhysicalPrerequisiteState structureState = stale ? PhysicalPrerequisiteState.Stale :
+            incomplete ? PhysicalPrerequisiteState.Unknown :
+            netlists.Length == 0 ? PhysicalPrerequisiteState.Absent :
+            structurallyInspected ? PhysicalPrerequisiteState.Inspected :
+            PhysicalPrerequisiteState.NotSupported;
 
         PhysicalReportCandidate[] rows = reports.Take(MaxVisibleCandidates)
             .Select(a => Candidate(a, stale, incomplete,
                 duplicateIds.Contains(a.Artifact.Id) ||
-                duplicateHashes.Contains(a.ActualSha256)))
+                duplicateHashes.Contains(a.ActualSha256),
+                HasExactManifestMembership(session, a)))
             .ToArray();
 
         PhysicalPrerequisite[] prerequisiteRows = new[]
         {
+            new PhysicalPrerequisite("Published RTL candidate", stale
+                    ? PhysicalPrerequisiteState.Stale
+                    : incomplete ? PhysicalPrerequisiteState.Unknown
+                    : rtlCandidates.Length == 0 ? PhysicalPrerequisiteState.Absent
+                    : uniqueRtlCandidate ? PhysicalPrerequisiteState.Inspected
+                    : PhysicalPrerequisiteState.NotSupported,
+                incomplete ? "Inventory exceeds bounded scan; RTL candidate completeness is unknown." :
+                rtlCandidates.Length == 0 ? "No SystemVerilog artifact in the accepted manifest." :
+                rtlCandidates.Length > 1 ? "Multiple SystemVerilog artifacts are present; no exact design top/run binding selects one." :
+                uniqueRtlCandidate ? "One SystemVerilog artifact has exact manifest ID/SHA/length integrity; it remains a candidate, with no admitted top or Source/HWIR lineage." :
+                "The SystemVerilog artifact is not one exact, internally consistent manifest member.",
+                "Inspect the RTL candidate; require producer-published Source/HWIR/RTL endpoints and exact top/run binding."),
             new PhysicalPrerequisite("Synthesis netlist", netlistState,
                 incomplete ? "Inventory exceeds bounded scan; completeness unknown." :
                 netlistState == PhysicalPrerequisiteState.Inspected
                     ? "A Yosys netlist entry has declared and observed matching SHA-256/size. Synthesis, target and RTL linkage remain unqualified."
                     : netlists.Length == 0
                         ? "No Yosys netlist artifact in the accepted manifest."
+                    : netlists.Length > 1
+                        ? "Multiple netlist artifacts are present without an exact target/run binding."
                         : "Netlist identity/integrity is insufficient or the capture is stale.",
                 "Inspect the RTL stage; request exact synthesis/RTL/netlist provenance."),
+            new PhysicalPrerequisite("Netlist structure", structureState,
+                incomplete ? "Inventory exceeds bounded scan; structural completeness is unknown." :
+                netlists.Length == 0 ? "No Yosys netlist artifact in the accepted manifest." :
+                netlists.Length > 1 ? "Multiple netlists have no exact target/run binding for structural preview." :
+                !supportedNetlistJson ? "Netlist artifact is not declared as application/json." :
+                !uniqueNetlist ? "Netlist integrity is insufficient for structural preview." :
+                structuralPreview is { HasSummary: true }
+                    ? "Bounded Yosys JSON structure is available; counts remain Unqualified and do not establish target or run lineage."
+                    : structuralPreview?.UnavailableReason ?? "No unique bounded Yosys JSON structure preview is available.",
+                "Inspect the bounded Yosys JSON preview; request producer-published target/run lineage."),
             new PhysicalPrerequisite("Constraints / SDC", stale
                 ? PhysicalPrerequisiteState.Stale : PhysicalPrerequisiteState.Unknown,
                 "No admitted, target-bound SDC/clock/IO constraints contract in UIv2.",
@@ -124,10 +225,13 @@ public static class PhysicalWorkspaceProjection
                 "No admitted Liberty/PDK or FPGA device, mode and PVT corner identity.",
                 "Publish exact library/technology pins, mode and corners upstream."),
             new PhysicalPrerequisite("Physical reports", stale
-                ? PhysicalPrerequisiteState.Stale : PhysicalPrerequisiteState.NotSupported,
-                reports.Length == 0
-                    ? "No physical-format candidates observed; UIv2 has NoAdapter."
-                    : reports.Length + " format candidate(s) inspected in manifest; NoAdapter. No target/corner/units or metric admission.",
+                ? PhysicalPrerequisiteState.Stale
+                : incomplete ? PhysicalPrerequisiteState.Unknown : PhysicalPrerequisiteState.NotSupported,
+                incomplete
+                    ? "Inventory exceeds bounded scan; physical report candidates may exist beyond the inspected prefix."
+                    : reports.Length == 0
+                        ? "No physical-format candidates observed; UIv2 has NoAdapter."
+                        : reports.Length + " format candidate(s) inspected in manifest; NoAdapter. No target/corner/units or metric admission.",
                 "Review Reports inventory; implement reviewed producer/consumer contract."),
             new PhysicalPrerequisite("Signoff evidence", stale
                 ? PhysicalPrerequisiteState.Stale : PhysicalPrerequisiteState.NotSupported,
@@ -176,33 +280,39 @@ public static class PhysicalWorkspaceProjection
             .Take(MaxVisibleCandidates)
             .Select(x => Candidate(x, stale, incomplete,
                 repeatedIds.Contains(x.Artifact.Id) ||
-                repeatedHashes.Contains(x.ActualSha256)))
+                repeatedHashes.Contains(x.ActualSha256),
+                HasExactManifestMembership(session, x)))
             .ToArray();
         return new(rows, matching.Length, current, incomplete, false);
     }
 
     private static PhysicalReportCandidate Candidate(StudioArtifactInspection x,
-        bool stale, bool incomplete, bool ambiguous) =>
+        bool stale, bool incomplete, bool ambiguous, bool exactManifestMember) =>
         new(x.Artifact.Id, x.Artifact.MediaType ?? "unknown",
             x.ActualSha256, x.ActualSize,
             stale ? "Stale · retained capture; do not use" :
             incomplete ? "Unknown · inventory projection truncated" :
             ambiguous ? "NotSupported · ambiguous ID or digest" :
-            !HasExactManifestIntegrity(x)
-                ? "NotSupported · missing/incorrect SHA-256 or byte length" :
+            !exactManifestMember
+                ? "NotSupported · not an exact unique accepted-manifest member" :
             "Inspected bytes only · NoAdapter / Unqualified",
             x.Artifact.RelativePath, x.Artifact.Sha256, x.Artifact.ByteLength);
 
     private static IReadOnlyList<PhysicalPrerequisite> Prerequisites(
         PhysicalPrerequisiteState state, string netlist, string reports) =>
-    [
+    new PhysicalPrerequisite[]
+    {
+        new("Published RTL candidate", state,
+            "No accepted publication is available to inspect for SystemVerilog candidates.",
+            "Open an accepted publication."),
         new("Synthesis netlist", state, netlist, "Open an accepted publication."),
+        new("Netlist structure", state, netlist, "Open an accepted publication."),
         new("Constraints / SDC", state, "No admitted constraints.", "Open an accepted publication."),
         new("Libraries / corners", state, "No admitted library/corner.", "Open an accepted publication."),
         new("Physical reports", PhysicalPrerequisiteState.NotSupported,
             reports + " UIv2 physical adapter is not connected.", "Review producer contract."),
         new("Signoff evidence", state, "No admitted signoff evidence.", "Do not infer PASS.")
-    ];
+    };
 
     private static bool HasExactManifestIntegrity(StudioArtifactInspection a) =>
         !string.IsNullOrWhiteSpace(a.Artifact.Id) &&
@@ -212,6 +322,15 @@ public static class PhysicalWorkspaceProjection
         IsSha256(a.Artifact.Sha256) && IsSha256(a.ActualSha256) &&
         string.Equals(a.Artifact.Sha256, a.ActualSha256,
             StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasExactManifestMembership(StudioWorkspaceSession session,
+        StudioArtifactInspection inspection) =>
+        HasExactManifestIntegrity(inspection) &&
+        session.Artifacts.Count(x => string.Equals(x.Artifact.Id, inspection.Artifact.Id,
+            StringComparison.Ordinal)) == 1 &&
+        session.Project.Artifacts.Count(x => string.Equals(x.Id, inspection.Artifact.Id,
+            StringComparison.Ordinal)) == 1 &&
+        session.Project.Artifacts.Any(x => x == inspection.Artifact);
 
     private static bool IsSha256(string? value) =>
         value is { Length: 64 } && value.All(char.IsAsciiHexDigit);

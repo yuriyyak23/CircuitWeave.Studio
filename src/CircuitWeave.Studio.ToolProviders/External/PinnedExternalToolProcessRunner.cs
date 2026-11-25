@@ -22,13 +22,16 @@ internal sealed class PinnedExternalToolProcessRunner : IToolProcessRunner
     private readonly string? _verilatorPath;
     private readonly IverilogRuntimeProfile? _iverilogRuntime;
     private readonly string? _iverilogPath;
+    private readonly NextpnrIce40RuntimeProfile? _nextpnrIce40Runtime;
+    private readonly string? _nextpnrIce40Path;
     private readonly IToolProcessRunner _fallback = new BoundedProcessRunner();
 
     public PinnedExternalToolProcessRunner(string? lintPath, string? formatPath,
         YosysRuntimeProfile? yosysRuntime = null, GtkWaveRuntimeProfile? gtkWaveRuntime = null,
         GtkWavePreviewTokenStore? gtkWaveTokens = null, string? slangPath = null,
         VvpRuntimeProfile? vvpRuntime = null, VerilatorRuntimeProfile? verilatorRuntime = null,
-        IverilogRuntimeProfile? iverilogRuntime = null)
+        IverilogRuntimeProfile? iverilogRuntime = null,
+        NextpnrIce40RuntimeProfile? nextpnrIce40Runtime = null)
     {
         _lintPath = CanonicalOptional(lintPath);
         _formatPath = CanonicalOptional(formatPath);
@@ -45,6 +48,9 @@ internal sealed class PinnedExternalToolProcessRunner : IToolProcessRunner
         _iverilogRuntime = iverilogRuntime;
         _iverilogPath = iverilogRuntime is null ? null : SafeToolPaths.RequireCanonicalAbsolute(
             Path.Combine(iverilogRuntime.SuiteRoot, "bin", "iverilog.exe"));
+        _nextpnrIce40Runtime = nextpnrIce40Runtime;
+        _nextpnrIce40Path = nextpnrIce40Runtime is null ? null : SafeToolPaths.RequireCanonicalAbsolute(
+            Path.Combine(nextpnrIce40Runtime.SuiteRoot, "bin", "nextpnr-ice40.exe"));
     }
 
     public Task<ToolProcessResult> RunAsync(ToolLaunchSpec launch, CancellationToken cancellationToken)
@@ -55,11 +61,23 @@ internal sealed class PinnedExternalToolProcessRunner : IToolProcessRunner
         if (fileName.Equals("iverilog.exe", StringComparison.OrdinalIgnoreCase))
         {
             if (_iverilogRuntime is null || _iverilogPath is null || !SafeToolPaths.Equal(executable, _iverilogPath) ||
-                !launch.Arguments.SequenceEqual(["-V"], StringComparer.Ordinal))
-                throw new UnauthorizedAccessException("Only the configured Icarus -V version inspection is registered.");
+                !(launch.Arguments.SequenceEqual(["-V"], StringComparer.Ordinal) ||
+                  launch.Arguments.SequenceEqual(IverilogSyntaxCheck.CompileAction.ExactArguments, StringComparer.Ordinal)))
+                throw new UnauthorizedAccessException("Only configured Icarus -V and compile-only actions are registered.");
             if (!OperatingSystem.IsWindows() || RuntimeInformation.OSArchitecture != Architecture.X64)
-                throw new PlatformNotSupportedException("Icarus version inspection requires its Windows x64 AppContainer runner.");
+                throw new PlatformNotSupportedException("Icarus requires its Windows x64 AppContainer runner.");
             return new WindowsIverilogVersionAppContainerRunner(executable, _iverilogRuntime)
+                .RunAsync(launch, cancellationToken);
+        }
+        if (fileName.Equals("nextpnr-ice40.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            if (_nextpnrIce40Runtime is null || _nextpnrIce40Path is null ||
+                !SafeToolPaths.Equal(executable, _nextpnrIce40Path) ||
+                !launch.Arguments.SequenceEqual(["--version"], StringComparer.Ordinal))
+                throw new UnauthorizedAccessException("Only the configured nextpnr-ice40 --version action is registered.");
+            if (!OperatingSystem.IsWindows() || RuntimeInformation.OSArchitecture != Architecture.X64)
+                throw new PlatformNotSupportedException("nextpnr-ice40 version inspection requires its Windows x64 AppContainer runner.");
+            return new WindowsNextpnrIce40VersionAppContainerRunner(executable, _nextpnrIce40Runtime)
                 .RunAsync(launch, cancellationToken);
         }
         if (fileName.Equals("slang-server.exe", StringComparison.OrdinalIgnoreCase))

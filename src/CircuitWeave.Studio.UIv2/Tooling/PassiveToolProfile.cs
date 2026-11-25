@@ -7,7 +7,10 @@ public sealed record ToolProfileRow(
     string Id, string Version, string ExecutablePath, string ExecutableSha256,
     ToolReadiness Readiness, string ReasonCode,
     string? RuntimeDirectory, string? RuntimeIdentity,
-    IReadOnlyList<KeyValuePair<string, string>> RuntimePins);
+    IReadOnlyList<KeyValuePair<string, string>> RuntimePins,
+    string? EmbeddedRuntimeSummary = null,
+    string? TargetDataIdentity = null,
+    IReadOnlyList<KeyValuePair<string, string>>? TargetDataPins = null);
 
 public sealed record ToolProfileSnapshot(
     ExternalToolStartupSettings? Settings, ToolReadiness Readiness, string ReasonCode,
@@ -61,18 +64,26 @@ public static class PassiveToolProfile
             ? ToolReadiness.Configured : ToolReadiness.Blocked;
         ToolProfileRow[] pins = settings.Profile.Tools.Take(32).Select(pin =>
         {
-            (string? directory, string? identity, IReadOnlyList<KeyValuePair<string, string>> files) =
+            (string? directory, string? identity, IReadOnlyList<KeyValuePair<string, string>> files,
+                string? embeddedRuntimeSummary) =
                 Runtime(settings.Profile, pin.Id);
+            (string? targetDataIdentity, IReadOnlyList<KeyValuePair<string, string>>? targetDataPins) =
+                TargetData(settings.Profile, pin.Id);
             return new ToolProfileRow(pin.Id, pin.Version, pin.ExecutablePath,
                 pin.ExecutableSha256, state,
                 settings.Problem is null ? "TOOL_PIN_CONFIGURED_NOT_INSPECTED" : "TOOL_SETUP_BLOCKED",
-                directory, identity, files);
+                directory, identity, files, embeddedRuntimeSummary,
+                targetDataIdentity, targetDataPins);
         }).ToArray();
+        string guidance = settings.NeedsSetup
+            ? ExternalToolSetupGuidance.BuildMessage(AppContext.BaseDirectory, settings)
+            : "Configured pins are only local observations; explicit SHA inspection and separate host approval are required.";
+        if (settings.NextpnrRuntimeInventoryDeferred)
+            guidance += " Full nextpnr runtime inventory, including embedded Python, is deferred in this view and will be revalidated before its explicit --version action.";
+
         return new(settings, state, settings.Problem is null
             ? "TOOL_PROFILE_CONFIGURED_NOT_APPROVED" : "TOOL_PROFILE_BLOCKED", pins,
-            settings.NeedsSetup
-                ? ExternalToolSetupGuidance.BuildMessage(AppContext.BaseDirectory, settings)
-                : "Configured pins are only local observations; explicit SHA inspection and separate host approval are required.");
+            guidance);
     }
 
     public static ToolProfileSnapshot MarkStale(ToolProfileSnapshot current) =>
@@ -127,29 +138,44 @@ public static class PassiveToolProfile
                     ? replacement : row).ToArray()
         };
 
-    private static (string?, string?, IReadOnlyList<KeyValuePair<string, string>>) Runtime(
+    private static (string?, string?, IReadOnlyList<KeyValuePair<string, string>>, string?) Runtime(
         ExternalToolProfile profile, string id)
     {
         // Only typed direct-DLL/profile inventories, never a guessed loader closure.
         return id.ToLowerInvariant() switch
         {
             "gtkwave" when profile.GtkWaveRuntime is { } r =>
-                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray()),
+                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray(), null),
             "oss-cad-suite" when profile.YosysRuntime is { } r =>
-                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray()),
+                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray(), null),
             "circt" when profile.CirctRuntime is { } r =>
-                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray()),
+                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray(), null),
             "circt-firtool" when profile.CirctFirtoolRuntime is { } r =>
-                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray()),
+                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray(), null),
             "graphviz" when profile.GraphvizRuntime is { } r =>
-                (r.PluginDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray()),
+                (r.PluginDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray(), null),
             "vvp" when profile.VvpRuntime is { } r =>
-                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray()),
+                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray(), null),
             "iverilog" when profile.IverilogRuntime is { } r =>
-                (r.SuiteRoot, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray()),
+                (r.SuiteRoot, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray(), null),
             "verilator" when profile.VerilatorRuntime is { } r =>
-                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray()),
-            _ => (null, null, Array.Empty<KeyValuePair<string, string>>())
+                (r.LibraryDirectory, r.IdentitySha256, r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray(), null),
+            "nextpnr-ice40" when profile.NextpnrIce40Runtime is { } r =>
+                (r.SuiteRoot, r.IdentitySha256,
+                    r.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).Take(1025).ToArray(),
+                    $"CPython 3.11 tree · {r.PythonFileCount} files · {r.PythonTotalBytes} bytes · SHA-256 {r.PythonTreeIdentitySha256}"),
+            _ => (null, null, Array.Empty<KeyValuePair<string, string>>(), null)
         };
+    }
+
+    private static (string?, IReadOnlyList<KeyValuePair<string, string>>?) TargetData(
+        ExternalToolProfile profile, string id)
+    {
+        if (!id.Equals("nextpnr-ice40", StringComparison.OrdinalIgnoreCase) ||
+            profile.NextpnrIce40TargetData is not { } data)
+            return (null, null);
+
+        return (data.IdentitySha256,
+            data.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).ToArray());
     }
 }

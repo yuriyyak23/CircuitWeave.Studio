@@ -88,8 +88,23 @@ internal static class IverilogRuntimeSmoke
             IverilogVersionProbeReceipt noConsent = await probe.RunAsync(userApproved: false);
             Check(noConsent.Status == ToolRunStatus.Blocked && noConsentRunner.Count == 0 &&
                   host.Registry.TryGet("iverilog", out ApprovedToolProvider? provider) &&
-                  provider!.Actions.Count == 1 && provider.Actions["version"].ExactArguments.SequenceEqual(["-V"]),
-                "no consent means no process and the registry contains only fixed -V");
+                  provider!.Actions.Count == 2 && provider.Actions["version"].ExactArguments.SequenceEqual(["-V"]) &&
+                  provider.Actions[IverilogSyntaxCheck.CompileAction.Id].ExactArguments
+                      .SequenceEqual(["-g2012", "-tnull", "input.sv"]),
+                "no consent means no process and registry contains only fixed version and compile-only actions");
+            if (OperatingSystem.IsWindows())
+            {
+                var appContainerRunner = new WindowsIverilogVersionAppContainerRunner(
+                    iverilogExe, profile.IverilogRuntime!);
+                var arbitraryArguments = new ToolLaunchSpec(iverilogExe, root,
+                    ["-o", "escape.vvp", "input.sv"], new Dictionary<string, string>(),
+                    4096, snapshot.FileSha256["bin/iverilog.exe"], 1024);
+                bool rejectedArguments = false;
+                try { await appContainerRunner.RunAsync(arbitraryArguments, CancellationToken.None); }
+                catch (InvalidDataException) { rejectedArguments = true; }
+                Check(rejectedArguments,
+                    "AppContainer runner rejects arbitrary Icarus argv before package copy or process creation");
+            }
             IverilogVersionProbeReceipt positive = await probe.RunAsync(userApproved: true);
             Check(positive.Status == ToolRunStatus.CompletedUnqualified && positive.MatchesExpected &&
                   noConsentRunner.Count == 1 && noConsentRunner.LastArguments.SequenceEqual(["-V"]) &&

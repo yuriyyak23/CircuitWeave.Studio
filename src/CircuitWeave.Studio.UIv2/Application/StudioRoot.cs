@@ -19,6 +19,7 @@ using CircuitWeave.Studio.UIv2.Views;
 using Microsoft.UI.Xaml;
 using CircuitWeave.Studio.UIv2.Tooling;
 using CircuitWeave.Studio.ToolProviders.External;
+using CircuitWeave.Studio.ToolProviders;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
@@ -27,12 +28,16 @@ using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Export.GraphLayouts;
 using CircuitWeave.Studio.WaveformViewers;
 using CircuitWeave.Studio.UIv2.Waveforms;
+using CircuitWeave.Studio.UIv2.Safety;
+using CircuitWeave.Studio.Model.SecureArtifacts;
+using CircuitWeave.Studio.UIv2.Physical;
 
 namespace CircuitWeave.Studio.UIv2.Application;
 
 /// <summary>
-/// UI composition only. A validated StudioWorkspaceSession is the single data source.
-/// No process registry, build runner, verification authority or raw project parser here.
+/// UI composition and explicit-action orchestration. A validated StudioWorkspaceSession
+/// is the publication data source; external launches remain behind bounded ToolProviders.
+/// This layer is not a process registry, verification authority or raw project parser.
 /// </summary>
 internal sealed class StudioRoot : Component
 {
@@ -46,8 +51,12 @@ internal sealed class StudioRoot : Component
     private readonly ProjectLoadGate _templateGate = new();
     private readonly ProjectLoadGate _toolSettingsGate = new();
     private readonly ProjectLoadGate _toolInspectionGate = new();
+    private readonly ProjectLoadGate _physicalYosysGate = new();
+    private readonly ProjectLoadGate _physicalNextpnrGate = new();
     private readonly ProjectLoadGate _graphvizGate = new();
     private readonly ProjectLoadGate _gtkWaveGate = new();
+    private readonly ProjectLoadGate _veribleGate = new();
+    private readonly ProjectLoadGate _iverilogGate = new();
     private readonly ProjectLoadGate _setupInspectionGate = new();
     private readonly ProjectLoadGate _setupPathGate = new();
     private StudioProjectWatcher? _manifestWatcher;
@@ -66,6 +75,12 @@ internal sealed class StudioRoot : Component
         (ToolProfileSnapshot tools, Action<ToolProfileSnapshot>? setTools) = UseState(ToolProfileSnapshot.NotLoaded);
         (bool toolsLoading, Action<bool>? setToolsLoading) = UseState(false);
         (bool toolInspecting, Action<bool>? setToolInspecting) = UseState(false);
+        (bool physicalYosysRunning, Action<bool>? setPhysicalYosysRunning) = UseState(false);
+        (YosysWslStructuralResult? physicalYosysResult, Action<YosysWslStructuralResult?>? setPhysicalYosysResult) =
+            UseState<YosysWslStructuralResult?>(null);
+        (bool physicalNextpnrRunning, Action<bool>? setPhysicalNextpnrRunning) = UseState(false);
+        (NextpnrWslPhysicalResult? physicalNextpnrResult, Action<NextpnrWslPhysicalResult?>? setPhysicalNextpnrResult) =
+            UseState<NextpnrWslPhysicalResult?>(null);
         (BindingRowSelection? selectedBinding, Action<BindingRowSelection?>? setSelectedBinding) = UseState<BindingRowSelection?>(null);
         (DocumentWorkspace? docs, Action<DocumentWorkspace>? setDocs) = UseState(DocumentWorkspace.Initial);
         (string? selectedNode, Action<string?>? setSelectedNode) = UseState<string?>(null);
@@ -149,8 +164,13 @@ internal sealed class StudioRoot : Component
                 if (outcome.StopMonitoring) setManifestWatchEnabled(false);
                 if (outcome.MarkStale)
                 {
+                    _physicalYosysGate.Cancel();
+                    _physicalNextpnrGate.Cancel();
+                    setPhysicalYosysRunning(false);
                     _graphvizGate.Cancel();
                     _gtkWaveGate.Cancel();
+                    _veribleGate.Cancel();
+                    _iverilogGate.Cancel();
                     setStale(true);
                 }
                 string notice = isFault
@@ -877,8 +897,14 @@ internal sealed class StudioRoot : Component
         async Task OpenAsync(string candidate, bool solutionFile = false, bool reloadCurrent = false,
             string? expectedProjectId = null)
         {
+            _physicalYosysGate.Cancel();
+            _physicalNextpnrGate.Cancel();
+            setPhysicalYosysRunning(false);
+            setPhysicalYosysResult(null);
             _graphvizGate.Cancel();
             _gtkWaveGate.Cancel();
+            _veribleGate.Cancel();
+            _iverilogGate.Cancel();
             DisposeManifestWatcher();
             setManifestWatchEnabled(false);
             setManifestWatchNotice("Monitoring is off until you enable it for an accepted publication.");
@@ -975,8 +1001,14 @@ internal sealed class StudioRoot : Component
         // Reads are cancellable and cannot publish a superseded profile or inspected pin.
         async Task LoadToolsAsync(string? selectedProfile)
         {
+            _physicalYosysGate.Cancel();
+            _physicalNextpnrGate.Cancel();
+            setPhysicalYosysRunning(false);
+            setPhysicalYosysResult(null);
             _graphvizGate.Cancel();
             _gtkWaveGate.Cancel();
+            _veribleGate.Cancel();
+            _iverilogGate.Cancel();
             _selectedToolProfile = selectedProfile;
             _toolInspectionGate.Cancel();
             setToolInspecting(false);
@@ -987,9 +1019,12 @@ internal sealed class StudioRoot : Component
             setTools(PassiveToolProfile.MarkStale(tools));
             try
             {
+                // Tool Center keeps the large nextpnr Python-tree recapture out of
+                // passive display startup. The only nextpnr action revalidates the
+                // complete runtime immediately before its approved launch.
                 ExternalToolStartupSettings settings =
-                    await ExternalToolStartupSettingsLoader.LoadForInspectionAsync(
-                        AppContext.BaseDirectory, selectedProfile, ticket.Token);
+                    await Task.Run(() => ExternalToolStartupSettingsLoader.LoadForToolCenterAsync(
+                        AppContext.BaseDirectory, selectedProfile, ticket.Token), ticket.Token);
                 if (!_toolSettingsGate.IsCurrent(ticket.Epoch, ticket.Token)) return;
                 // File.Exists conflates ACL/path failures with a missing file. An
                 // inaccessible or malformed profile must be Blocked, not NotFound.
@@ -1017,10 +1052,189 @@ internal sealed class StudioRoot : Component
             }
         }
 
+        async Task RunPhysicalYosysAsync(string artifactId, string top, YosysWslAnalysisMode analysisMode)
+        {
+            StudioWorkspaceSession? expectedWorkspace = workspace;
+            ToolProfileSnapshot expectedTools = tools;
+            long expectedRevision = docs.Revision;
+            PhysicalRtlExperimentInput? input = PhysicalWorkspaceProjection.FindRtlExperimentInput(
+                expectedWorkspace, stale);
+            ExternalToolProfile? profile = expectedTools.CurrentSettings?.Profile;
+            StudioArtifactInspection? inspection = expectedWorkspace?.Artifacts.SingleOrDefault(x =>
+                string.Equals(x.Artifact.Id, artifactId, StringComparison.Ordinal));
+            if (expectedWorkspace is null || stale || busy || toolsLoading || physicalYosysRunning || physicalNextpnrRunning ||
+                input is null || input.ArtifactId != artifactId || inspection is null ||
+                !string.Equals(input.Sha256, inspection.ActualSha256, StringComparison.OrdinalIgnoreCase) ||
+                !PhysicalWorkspaceProjection.IsExperimentTop(top) || profile?.YosysWslRuntime is null)
+            {
+                setPhysicalYosysResult(new(ToolRunStatus.Blocked,
+                    "Blocked: current exact RTL candidate, top and pinned WSL Yosys runtime are required."));
+                return;
+            }
+
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _physicalYosysGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setPhysicalYosysRunning(true);
+            setPhysicalYosysResult(null);
+            try
+            {
+                string? projectDirectory = Path.GetDirectoryName(expectedWorkspace.ProjectPath);
+                if (projectDirectory is null) throw new InvalidDataException("Accepted workspace directory is unavailable.");
+                StudioVerifiedArtifact verified = await new StudioSecureArtifactReader().ReadVerifiedAsync(
+                    projectDirectory, inspection.Artifact, 1024 * 1024, ticket.Token);
+                if (!string.Equals(verified.Sha256, input.Sha256, StringComparison.OrdinalIgnoreCase) ||
+                    verified.ByteLength != input.Size)
+                    throw new InvalidDataException("Secure RTL snapshot no longer matches the accepted candidate.");
+                YosysWslStructuralResult result = await new YosysWslStructuralRun().RunAsync(
+                    profile.YosysWslRuntime, artifactId, verified.Content, input.Sha256,
+                    top, userApproved: true, cancellationToken: ticket.Token, analysisMode: analysisMode);
+                if (_physicalYosysGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                    ReferenceEquals(workspace, expectedWorkspace) && ReferenceEquals(tools, expectedTools) &&
+                    docs.Revision == expectedRevision && !stale)
+                    setPhysicalYosysResult(result);
+            }
+            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                System.Security.SecurityException or InvalidDataException or ArgumentException or
+                InvalidOperationException or NotSupportedException)
+            {
+                if (_physicalYosysGate.IsCurrent(ticket.Epoch, ticket.Token))
+                    setPhysicalYosysResult(new(ToolRunStatus.Blocked,
+                        "Secure WSL Yosys action refused (" + ex.GetType().Name + ")."));
+            }
+            finally
+            {
+                if (_physicalYosysGate.IsCurrent(ticket.Epoch, ticket.Token))
+                    setPhysicalYosysRunning(false);
+            }
+        }
+
+        void CancelPhysicalYosys()
+        {
+            _physicalYosysGate.Cancel();
+            _physicalNextpnrGate.Cancel();
+            setPhysicalYosysRunning(false);
+            setPhysicalNextpnrRunning(false);
+            setPhysicalNextpnrResult(null);
+            setPhysicalYosysResult(new(ToolRunStatus.Cancelled, "Yosys experiment cancelled by user."));
+        }
+
+        static Task DispatchPhysicalUiAsync(Action action)
+        {
+            TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (ReactorApp.UIDispatcher?.TryEnqueue(() =>
+            {
+                try { action(); completion.SetResult(); }
+                catch (Exception ex) { completion.SetException(ex); }
+            }) != true)
+                completion.SetException(new InvalidOperationException("The UI dispatcher is unavailable."));
+            return completion.Task;
+        }
+
+        async Task RunPhysicalNextpnrAsync(string artifactId, string top)
+        {
+            StudioWorkspaceSession? expectedWorkspace = workspace;
+            ToolProfileSnapshot expectedTools = tools;
+            long expectedRevision = docs.Revision;
+            YosysWslStructuralResult? yosysResult = physicalYosysResult;
+            PhysicalRtlExperimentInput? currentInput = PhysicalWorkspaceProjection.FindRtlExperimentInput(
+                expectedWorkspace, stale);
+            NextpnrWslRuntimeProfile? nextpnrProfile = expectedTools.CurrentSettings?.Profile?.NextpnrWslRuntime;
+            YosysWslRuntimeProfile? sandboxProfile = expectedTools.CurrentSettings?.Profile?.YosysWslRuntime;
+            if (expectedWorkspace is null || stale || busy || toolsLoading || physicalYosysRunning ||
+                physicalNextpnrRunning || yosysResult is not { Status: ToolRunStatus.CompletedUnqualified,
+                    AnalysisMode: YosysWslAnalysisMode.Ice40HxSynthesis, Json: not null, JsonSha256: not null,
+                    SourceSha256: not null, Top: not null } ||
+                currentInput is null || currentInput.ArtifactId != artifactId ||
+                !string.Equals(currentInput.Sha256, yosysResult.SourceSha256, StringComparison.OrdinalIgnoreCase) ||
+                yosysResult.ArtifactId != artifactId || yosysResult.Top != top || yosysResult.Json is null ||
+                !PhysicalWorkspaceProjection.IsExperimentTop(top) || nextpnrProfile is null || sandboxProfile is null)
+            {
+                setPhysicalNextpnrResult(new(ToolRunStatus.Blocked,
+                    "Blocked: an exact current RTL candidate, matching completed HX netlist, and both pinned WSL runtimes are required."));
+                return;
+            }
+
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _physicalNextpnrGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setPhysicalNextpnrRunning(true);
+            setPhysicalNextpnrResult(null);
+            bool resultPublished = false;
+            try
+            {
+                byte[] netlist = System.Text.Encoding.UTF8.GetBytes(yosysResult.Json);
+                NextpnrWslPhysicalResult result = await new NextpnrWslPhysicalRun().RunAsync(
+                    nextpnrProfile, sandboxProfile, artifactId, top, currentInput.Sha256,
+                    netlist, yosysResult.JsonSha256, userApproved: true, cancellationToken: ticket.Token);
+                await DispatchPhysicalUiAsync(() =>
+                {
+                    if (ticket.Token.IsCancellationRequested)
+                    {
+                        setPhysicalNextpnrResult(new(ToolRunStatus.Cancelled,
+                            "nextpnr experiment was cancelled before its captured result could be admitted."));
+                        resultPublished = true;
+                        return;
+                    }
+                    bool currentTicket = _physicalNextpnrGate.IsCurrent(ticket.Epoch, ticket.Token);
+                    bool sameWorkspace = currentTicket && ReferenceEquals(workspace, expectedWorkspace) &&
+                        ReferenceEquals(tools, expectedTools) && docs.Revision == expectedRevision && !stale;
+                    setPhysicalNextpnrResult(sameWorkspace ? result : result with
+                    {
+                        Status = ToolRunStatus.Blocked,
+                        Message = result.Message + " · captured run completed, but the workspace or tool profile changed before completion; result is retained with its captured input SHA and is not current."
+                    });
+                    resultPublished = true;
+                });
+            }
+            catch (OperationCanceledException)
+            {
+                await DispatchPhysicalUiAsync(() =>
+                {
+                    setPhysicalNextpnrResult(new(ToolRunStatus.Cancelled,
+                        ticket.Token.IsCancellationRequested
+                            ? "nextpnr experiment cancelled or superseded; no result was admitted."
+                            : "Secure WSL nextpnr action ended unexpectedly with cancellation; no result was admitted."));
+                    resultPublished = true;
+                });
+            }
+            catch (Exception ex)
+            {
+                await DispatchPhysicalUiAsync(() =>
+                {
+                    setPhysicalNextpnrResult(new(ToolRunStatus.Blocked,
+                        "Secure WSL nextpnr action refused or became obsolete (" + ex.GetType().Name + ")."));
+                    resultPublished = true;
+                });
+            }
+            finally
+            {
+                await DispatchPhysicalUiAsync(() =>
+                {
+                    if (!resultPublished)
+                        setPhysicalNextpnrResult(new(ToolRunStatus.Blocked,
+                            ticket.Token.IsCancellationRequested
+                                ? "nextpnr experiment was superseded before a result could be admitted."
+                                : "Secure WSL nextpnr action ended without a result; inspect the captured input identity and retry explicitly."));
+                    setPhysicalNextpnrRunning(false);
+                });
+            }
+        }
+
+        void CancelPhysicalNextpnr()
+        {
+            _physicalNextpnrGate.Cancel();
+            setPhysicalNextpnrRunning(false);
+            setPhysicalNextpnrResult(new(ToolRunStatus.Cancelled, "nextpnr experiment cancelled by user."));
+        }
+
         async Task InspectToolAsync(string id)
         {
             if (toolsLoading || toolInspecting ||
                 tools.Readiness != ToolReadiness.Configured) return;
+            _veribleGate.Cancel();
+            _iverilogGate.Cancel();
             ToolProfileSnapshot expected = tools;
             ToolProfileRow? pin = expected.Pins.SingleOrDefault(row =>
                 string.Equals(row.Id, id, StringComparison.OrdinalIgnoreCase));
@@ -1048,6 +1262,44 @@ internal sealed class StudioRoot : Component
                     setTools(PassiveToolProfile.RefuseInspection(expected, id,
                         ex is InvalidDataException ? "TOOL_SHA_MISMATCH_OR_INVALID" :
                         "TOOL_EXECUTABLE_UNAVAILABLE_OR_REFUSED"));
+            }
+            finally
+            {
+                if (_toolInspectionGate.IsCurrent(ticket.Epoch, ticket.Token)) setToolInspecting(false);
+            }
+        }
+
+        async Task InspectNextpnrVersionAsync(string id)
+        {
+            if (toolsLoading || toolInspecting || tools.Readiness != ToolReadiness.Configured ||
+                !string.Equals(id, NextpnrIce40VersionProbe.ProviderId, StringComparison.OrdinalIgnoreCase) ||
+                tools.CurrentSettings?.Profile is not { NextpnrIce40Runtime: not null } profile)
+                return;
+            ToolProfileSnapshot expected = tools;
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _toolInspectionGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setToolInspecting(true);
+            try
+            {
+                ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
+                    Path.GetFullPath(AppContext.BaseDirectory));
+                NextpnrIce40VersionProbeReceipt result = await new NextpnrIce40VersionProbe(host)
+                    .RunAsync(userApproved: true, ticket.Token);
+                if (_toolInspectionGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                    ReferenceEquals(tools, expected) && !toolsLoading)
+                    setMessage(UiSafetyPolicy.Preview(result.Diagnostic +
+                        (result.RuntimeIdentitySha256 is null ? "" :
+                            "\nPinned runtime identity SHA-256: " + result.RuntimeIdentitySha256) +
+                        (result.CapturedOutput.Length == 0 ? "" : "\n" + result.CapturedOutput), 900));
+            }
+            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                System.Security.SecurityException or InvalidDataException or ArgumentException or InvalidOperationException)
+            {
+                if (_toolInspectionGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                    ReferenceEquals(tools, expected))
+                    setMessage("Blocked: nextpnr-ice40 version host failed (" + ex.GetType().Name + ").");
             }
             finally
             {
@@ -1175,6 +1427,145 @@ internal sealed class StudioRoot : Component
             { return Blocked("Blocked: GTKWave host setup failed (" + ex.GetType().Name + ")."); }
         }
 
+        async Task<VeribleLintResult> RunVeribleLintAsync(StudioWorkspaceSession expectedWorkspace,
+            long expectedRevision, RtlDocumentIdentity expectedDocument, CancellationToken userToken)
+        {
+            static VeribleLintResult Blocked(string reason) =>
+                new(ToolRunStatus.Blocked, reason);
+            ToolProfileSnapshot expectedTools = tools;
+            if (stale || busy || !ReferenceEquals(workspace, expectedWorkspace) ||
+                docs.Revision != expectedRevision || toolsLoading || toolInspecting ||
+                VeribleActionPolicy.ProfileIdentity(expectedTools) is null)
+                return Blocked("Blocked: current RTL publication and inspected Verible pin are required.");
+
+            RtlArtifactDocument? document = RtlWorkspaceProjection.From(expectedWorkspace, expectedRevision)
+                .SingleOrDefault(item => item.Identity == expectedDocument);
+            if (!VeribleActionPolicy.TryCapture(expectedTools, loading: false,
+                    currentWorkspace: true, stale: false, expectedWorkspace, expectedRevision,
+                    document, out VeribleLintInput? input, out string reason) || input is null)
+                return Blocked(reason);
+
+            ExternalToolProfile? profile = expectedTools.CurrentSettings?.Profile;
+            if (profile is null)
+                return Blocked("Blocked: local Verible profile is no longer current.");
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _veribleGate.Begin(); }
+            catch (ObjectDisposedException) { return Blocked("Blocked: Verible host is shutting down."); }
+            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
+                ticket.Token, userToken);
+            try
+            {
+                ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
+                    Path.GetFullPath(AppContext.BaseDirectory));
+                // Reachable only from the explicit one-use "Run Verible lint" button.
+                VeribleLintResult result = await VeribleLint.CreateForHostSession(host).RunCapturedAsync(
+                    input.Pin, input.Bytes, input.ArtifactSha256, userApproved: true, linked.Token);
+                bool current = _veribleGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                    ReferenceEquals(workspace, expectedWorkspace) && !stale && !busy &&
+                    docs.Revision == expectedRevision && ReferenceEquals(tools, expectedTools) &&
+                    string.Equals(VeribleActionPolicy.ProfileIdentity(tools), input.ToolIdentity,
+                        StringComparison.Ordinal);
+                return current ? result : Blocked("Blocked: publication or Verible pin changed during lint.");
+            }
+            catch (OperationCanceledException) when (linked.IsCancellationRequested)
+            { return new(ToolRunStatus.Cancelled, "Cancelled: Verible lint stopped."); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                System.Security.SecurityException or InvalidDataException or ArgumentException or InvalidOperationException)
+            { return Blocked("Blocked: Verible host setup failed (" + ex.GetType().Name + ")."); }
+        }
+
+        async Task<VeribleFormatResult> RunVeribleFormatAsync(StudioWorkspaceSession expectedWorkspace,
+            long expectedRevision, RtlDocumentIdentity expectedDocument, CancellationToken userToken)
+        {
+            static VeribleFormatResult Blocked(string reason) =>
+                new(ToolRunStatus.Blocked, reason);
+            ToolProfileSnapshot expectedTools = tools;
+            string? expectedIdentity = VeribleActionPolicy.FormatProfileIdentity(expectedTools);
+            if (stale || busy || !ReferenceEquals(workspace, expectedWorkspace) ||
+                docs.Revision != expectedRevision || toolsLoading || toolInspecting || expectedIdentity is null)
+                return Blocked("Blocked: current RTL publication and matching inspected Verible pins are required.");
+
+            RtlArtifactDocument? document = RtlWorkspaceProjection.From(expectedWorkspace, expectedRevision)
+                .SingleOrDefault(item => item.Identity == expectedDocument);
+            if (!VeribleActionPolicy.TryCaptureFormat(expectedTools, loading: false,
+                    currentWorkspace: true, stale: false, expectedWorkspace, expectedRevision,
+                    document, out VeribleLintInput? input, out string reason) || input is null)
+                return Blocked(reason);
+
+            ExternalToolProfile? profile = expectedTools.CurrentSettings?.Profile;
+            if (profile is null)
+                return Blocked("Blocked: local Verible profile is no longer current.");
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _veribleGate.Begin(); }
+            catch (ObjectDisposedException) { return Blocked("Blocked: Verible host is shutting down."); }
+            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
+                ticket.Token, userToken);
+            try
+            {
+                ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
+                    Path.GetFullPath(AppContext.BaseDirectory));
+                // Reachable only from the explicit one-use formatting-preview button.
+                VeribleFormatResult result = await VeribleFormat.CreateForHostSession(host).RunCapturedAsync(
+                    input.Pin, input.Bytes, input.ArtifactSha256, userApproved: true, linked.Token);
+                bool current = _veribleGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                    ReferenceEquals(workspace, expectedWorkspace) && !stale && !busy &&
+                    docs.Revision == expectedRevision && ReferenceEquals(tools, expectedTools) &&
+                    string.Equals(VeribleActionPolicy.FormatProfileIdentity(tools), expectedIdentity,
+                        StringComparison.Ordinal);
+                return current ? result : Blocked("Blocked: publication or Verible pins changed during formatting.");
+            }
+            catch (OperationCanceledException) when (linked.IsCancellationRequested)
+            { return new(ToolRunStatus.Cancelled, "Cancelled: Verible formatter stopped."); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                System.Security.SecurityException or InvalidDataException or ArgumentException or InvalidOperationException)
+            { return Blocked("Blocked: Verible formatter setup failed (" + ex.GetType().Name + ")."); }
+        }
+
+        async Task<IverilogSyntaxCheckResult> RunIverilogCompileCheckAsync(
+            StudioWorkspaceSession expectedWorkspace, long expectedRevision,
+            RtlDocumentIdentity expectedDocument, CancellationToken userToken)
+        {
+            static IverilogSyntaxCheckResult Blocked(string reason) => new(ToolRunStatus.Blocked, reason);
+            ToolProfileSnapshot expectedTools = tools;
+            string? expectedIdentity = IverilogActionPolicy.ProfileIdentity(expectedTools);
+            if (stale || busy || !ReferenceEquals(workspace, expectedWorkspace) ||
+                docs.Revision != expectedRevision || toolsLoading || toolInspecting || expectedIdentity is null)
+                return Blocked("Blocked: current RTL publication and inspected Icarus runtime pin are required.");
+
+            RtlArtifactDocument? document = RtlWorkspaceProjection.From(expectedWorkspace, expectedRevision)
+                .SingleOrDefault(item => item.Identity == expectedDocument);
+            if (!IverilogActionPolicy.TryCapture(expectedTools, loading: false, currentWorkspace: true,
+                    stale: false, expectedWorkspace, expectedRevision, document,
+                    out IverilogCompileInput? input, out string reason) || input is null)
+                return Blocked(reason);
+            ExternalToolProfile? profile = expectedTools.CurrentSettings?.Profile;
+            if (profile is null) return Blocked("Blocked: local Icarus profile is no longer current.");
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _iverilogGate.Begin(); }
+            catch (ObjectDisposedException) { return Blocked("Blocked: Icarus host is shutting down."); }
+            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
+                ticket.Token, userToken);
+            try
+            {
+                ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
+                    Path.GetFullPath(AppContext.BaseDirectory));
+                IverilogSyntaxCheckResult result = await new IverilogSyntaxCheck(host)
+                    .RunCapturedAsync(input.Pin, input.Bytes, input.ArtifactSha256,
+                        userApproved: true, linked.Token);
+                bool current = _iverilogGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                    ReferenceEquals(workspace, expectedWorkspace) && !stale && !busy &&
+                    docs.Revision == expectedRevision && ReferenceEquals(tools, expectedTools) &&
+                    string.Equals(IverilogActionPolicy.ProfileIdentity(tools), input.ToolIdentity,
+                        StringComparison.Ordinal);
+                return current ? result : Blocked("Blocked: publication or Icarus pin changed during compile check.");
+            }
+            catch (OperationCanceledException) when (linked.IsCancellationRequested)
+            { return new(ToolRunStatus.Cancelled, "Cancelled: Icarus compile-only check stopped."); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                System.Security.SecurityException or InvalidDataException or ArgumentException or InvalidOperationException)
+            { return Blocked("Blocked: Icarus host setup failed (" + ex.GetType().Name + ")."); }
+        }
+
         async Task<string?> SaveGraphvizSvgAsync(string svgMarkup,
             StudioWorkspaceSession expectedWorkspace, long expectedRevision)
         {
@@ -1285,6 +1676,9 @@ internal sealed class StudioRoot : Component
         void Cancel()
         {
             _loadGate.Cancel();
+            _physicalYosysGate.Cancel();
+            _physicalNextpnrGate.Cancel();
+            setPhysicalYosysRunning(false);
             _bindingChoiceGate.Cancel();
             setBindingChoiceBusy(false);
             _suspendSelection = stale;
@@ -1362,7 +1756,10 @@ internal sealed class StudioRoot : Component
                 _templateGate.Dispose();
                 _graphvizGate.Dispose();
                 _gtkWaveGate.Dispose();
+                _veribleGate.Dispose();
                 _toolInspectionGate.Dispose();
+                _physicalYosysGate.Dispose();
+                _physicalNextpnrGate.Dispose();
                 _toolSettingsGate.Dispose();
                 _setupInspectionGate.Dispose();
                 _setupPathGate.Dispose();
@@ -1397,6 +1794,11 @@ internal sealed class StudioRoot : Component
             tools, toolsLoading, toolInspecting, () => _ = BrowseToolsAsync(),
             () => _ = LoadToolsAsync(_selectedToolProfile),
             id => _ = InspectToolAsync(id), CancelToolInspection,
+            id => _ = InspectNextpnrVersionAsync(id),
+            (artifactId, top, analysisMode) => _ = RunPhysicalYosysAsync(artifactId, top, analysisMode),
+            physicalYosysRunning, physicalYosysResult, CancelPhysicalYosys,
+            (artifactId, top) => _ = RunPhysicalNextpnrAsync(artifactId, top),
+            physicalNextpnrRunning, physicalNextpnrResult, CancelPhysicalNextpnr,
             definitionTarget, traceBaseline, pinTraceBaseline, OpenArtifact, compareProps,
             RepositorySamplePath, sample => _ = OpenAsync(sample,
                 expectedProjectId: RepositorySampleLocator.ExpectedProjectId),
@@ -1416,7 +1818,10 @@ internal sealed class StudioRoot : Component
                 ? Task.FromResult<string?>("Save refused: no current publication.")
                 : SaveGraphvizSvgAsync(markup, workspace, docs.Revision),
             prepareGtkWave: PrepareGtkWaveAsync,
-            openGtkWave: OpenGtkWaveAsync);
+            openGtkWave: OpenGtkWaveAsync,
+            runVeribleLint: RunVeribleLintAsync,
+            runVeribleFormat: RunVeribleFormatAsync,
+            runIverilogCompileCheck: RunIverilogCompileCheckAsync);
         Element stage = RenderStage(docs.Active, isSelected: true);
         Element active = docs.ActiveArtifact is { } activeKey
             ? WorkspaceRouter.RenderArtifact(activeKey, workspace, stale, docs.Revision,

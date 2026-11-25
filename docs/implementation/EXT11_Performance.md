@@ -1,5 +1,22 @@
 # EXT11 — snapshot, graph and waveform performance
 
+## Same-corpus benchmark repeat · 2026-11-24
+
+Revalidated manifest SHA-256 `968da08b4a80b1450c426c7bcb32165fc7a46c8645772ff4fed9348c7c6ebbc7` and its 21,507,509-byte VCD SHA-256 `cdbb60e18ff1e85b036bc94f563218a06e1e6a377e95f4ca7a687434a43d84b7`. The VCD is at `snapshots/95c6d87c97403617105285d757155caf0256147942064f5872ab41cdb082747d/candidate.vcd`; the earlier command below incorrectly pointed to a nonexistent root-level `dispatch.vcd`. Two fresh Release runs on Windows `10.0.26300` x64 / .NET `11.0.0`, 16 logical CPUs, both returned `PASS_FOR_MEASURED_STAGES_ONLY` with the same 8,911-node / 24,464-edge graph and 551,091 VCD events / 1,216 checkpoints.
+
+| Stage | Run 1 | Run 2 |
+|---|---:|---:|
+| Workspace admission | 4,747 ms | 4,563 ms |
+| Gross managed allocation | 1,127 MB | 1,144 MB |
+| Sampled process peak working set | 477 MiB | 475 MiB |
+| Snapshot revalidate/hash, 94,744,517 bytes | 317 ms | 316 ms |
+| Graph CSR build | 83.7 ms | 81.9 ms |
+| Injected cancellation at node 1,024 | 20.9 ms | 25.5 ms |
+| VCD sparse index | 276 ms | 306 ms |
+| First indexed VCD range | 1.34 ms | 0.85 ms |
+
+The lower VCD-index times than the Nov-23 observation (1.20–1.24 s) are not treated as a product speedup: OS file cache was uncontrolled and run-to-run variation is expected. The same candidate manifest remains unqualified and is not output from current dirty Core HEAD. No Graphviz, Wellen, or EDA process ran; GUI latency and 1 GiB stress remain `NotRun`/blocked. Reproduction command below uses the verified content-addressed VCD path.
+
 ## Large local producer-corpus repeat · 2026-11-23
 
 Ran the existing user-supplied-corpus benchmark twice against the same
@@ -39,7 +56,7 @@ the configured VCD limit.
 Exact reproduction command (repeat it once for the second observation):
 
 ```powershell
-dotnet run --project tests/CircuitWeave.Studio.EXT11.Performance/CircuitWeave.Studio.EXT11.Performance.csproj --no-restore -- --bench --project "C:\Users\Yuriy\Desktop\CircuitWeave-main\artifacts\processor-20261114\dispatch-signedrem-publication-v1\studio.project.json" --project-sha256 968da08b4a80b1450c426c7bcb32165fc7a46c8645772ff4fed9348c7c6ebbc7 --vcd "C:\Users\Yuriy\Desktop\CircuitWeave-main\artifacts\processor-20261114\dispatch-signedrem-publication-v1\dispatch.vcd" --vcd-sha256 cdbb60e18ff1e85b036bc94f563218a06e1e6a377e95f4ca7a687434a43d84b7
+dotnet run --project tests/CircuitWeave.Studio.EXT11.Performance/CircuitWeave.Studio.EXT11.Performance.csproj --no-restore -- --bench --project "C:\Users\Yuriy\Desktop\CircuitWeave-main\artifacts\processor-20261114\dispatch-signedrem-publication-v1\studio.project.json" --project-sha256 968da08b4a80b1450c426c7bcb32165fc7a46c8645772ff4fed9348c7c6ebbc7 --vcd "C:\Users\Yuriy\Desktop\CircuitWeave-main\artifacts\processor-20261114\dispatch-signedrem-publication-v1\snapshots\95c6d87c97403617105285d757155caf0256147942064f5872ab41cdb082747d\candidate.vcd" --vcd-sha256 cdbb60e18ff1e85b036bc94f563218a06e1e6a377e95f4ca7a687434a43d84b7
 ```
 
 Supporting smaller candidate observations on the same host: the 16.6 MB
@@ -173,3 +190,29 @@ or release evidence. Source provenance remains unestablished by byte pins.
 VCD and Graphviz were `NOT RUN`; no EDA or proof process ran. This adds the
 larger local corpus and same-corpus repeatability signal. Controlled-cache and
 independently sourced corpus measurements remain open.
+
+## External-tool profile startup identity check (2026-11-24)
+
+Instrumented the existing no-launch `ToolProviders.Smoke --validate-profile`
+path around `ExternalToolStartupSettingsLoader.LoadAsync` only; this excludes
+CLI startup, the preceding explicit executable/runtime probes, GUI rendering,
+and all EDA execution. The current per-user profile (10 configured tools, no
+nextpnr pin) measured **1,294.0 ms** in one sample. A temporary generated
+profile with 11 configured tools and the paired nextpnr-ice40/HX8K data map
+measured **1,349.2 ms** in one sample. Both commands exited 0 and validated
+current pins without launching an executable. The 55.2 ms difference is not a
+stable nextpnr cost estimate: cache state and other host activity were not
+controlled, and no repeated p50/p95 set was collected. No GUI timing was
+measured; native UI remains `NotRun`.
+
+## HWIR inspector and traceability memoization · 2026-11-24
+
+Follow-up build analysis found unstable `UseMemo` dependency arrays in the selected-node Object Inspector and Source↔HWIR Traceability panel. The inspector was rescanning all graph nodes and incident edges for unrelated rerenders; traceability was rebuilding/filtering its snapshot despite unchanged publication, query and status. Replaced those dependency arrays with typed hook dependencies and a memoized session/node identity. Exact selected IDs, revision and stale state remain inputs, so changed publication/selection/status still recomputes.
+
+Release x64 UIv2 build passed with **0 errors / 75 warnings**; no `REACTOR_HOOKS_004` remains in `ObjectInspectorPanel.cs` or `TraceabilityExplorerPanel.cs`. The previously fixed HWIR Graphviz/index hooks and the RTL/Simulation action pages also have no `REACTOR_HOOKS_004` in this build. UIv2 pure smoke passed **1,059 checks**. These are memoization and contract checks; native trace selection, GUI performance, Graphviz/GTKWave/RTL actions, accessibility and system-mode acceptance remain `NotRun`.
+
+## Accepted C# source projection memoization · 2026-11-24
+
+Release analyzer findings in `SourceWorkspacePage` identified newly allocated hook dependency arrays around accepted source indexing, symbol filtering/tree projection, document identity/search, and dependency filtering. Replaced them with typed stable dependencies and memoized identities/options that retain the accepted session, revision, selected exact key, query, collapsed set and filter inputs. Changed revisions and user filters still recompute the corresponding projections; unrelated renders reuse them. No source scanning, compiler invocation, or producer contract was added.
+
+Release x64 UIv2 build passed with **0 errors / 65 warnings**; there is no `REACTOR_HOOKS_004` warning in `SourceWorkspacePage.cs`. UIv2 pure smoke passed **1,061 checks**. Native source-page interaction, GUI timing, UIA/Narrator, keyboard/focus and system modes remain `NotRun`; no external tool was launched.

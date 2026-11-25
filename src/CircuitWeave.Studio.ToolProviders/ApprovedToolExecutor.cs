@@ -162,6 +162,7 @@ public sealed class ApprovedStudioToolExecutor : IStudioToolExecutor
         string id = request?.ToolId ?? "";
         string? actionId = "";
         if (request is null || !_gate.Consume(request, out actionId) ||
+            !InputTreeMatches(request, inputTree) ||
             !_registry.TryGet(id, out ApprovedToolProvider? provider) ||
             !provider.Actions.TryGetValue(actionId, out ApprovedToolAction? action) ||
             !ValidRequest(request, provider, action) || action.Duplex)
@@ -242,7 +243,8 @@ public sealed class ApprovedStudioToolExecutor : IStudioToolExecutor
             if (result.ExitCode != 0)
                 return new(id, actionId, ToolRunStatus.ProcessFailed, result.ExitCode, hash, invocationHash,
                     result.CapturedStdoutSha256, result.CapturedStderrSha256, null, false,
-                    "Blocked: external process returned nonzero exit code", CapturedStderr: result.StderrText);
+                    "Blocked: external process returned nonzero exit code",
+                    CapturedStdout: result.StdoutText, CapturedStderr: result.StderrText);
 
             string artifactDigest;
             if (outputPath is null)
@@ -307,6 +309,7 @@ public sealed class ApprovedStudioToolExecutor : IStudioToolExecutor
         string id = request?.ToolId ?? "";
         string? actionId = "";
         if (request is null || !_gate.Consume(request, out actionId) ||
+            !InputTreeMatches(request, inputTree) ||
             !_registry.TryGet(id, out ApprovedToolProvider? provider) ||
             !provider.Actions.TryGetValue(actionId, out ApprovedToolAction? action) ||
             !ValidRequest(request, provider, action) || !action.Duplex ||
@@ -377,6 +380,12 @@ public sealed class ApprovedStudioToolExecutor : IStudioToolExecutor
         { return false; }
     }
 
+    private static bool InputTreeMatches(StudioToolRequest request,
+        External.AppContainerInputTreeManifest? inputTree) => inputTree is null
+        ? request.InputTreeSha256 is null
+        : request.InputTreeSha256 is { Length: 64 } digest && digest.All(Uri.IsHexDigit) &&
+          string.Equals(digest, inputTree.IdentitySha256, StringComparison.OrdinalIgnoreCase);
+
     private static bool PathEntryExists(string path)
     {
         try { _ = File.GetAttributes(path); return true; }
@@ -437,11 +446,12 @@ internal static class ToolInvocationDigest
     // validation, approval consumption, launch and receipt to one private copy.
     internal static StudioToolRequest Snapshot(StudioToolRequest request) => request is null ? null! :
         new(request.ToolId, request.Arguments?.ToArray()!, request.Workspace, request.Timeout,
-            request.StandardInput?.ToArray());
+            request.StandardInput?.ToArray(), request.InputTreeSha256);
 
     internal static string ForRequest(StudioToolRequest request) => Hash([
         request.ToolId ?? "", request.Workspace ?? "", request.Timeout.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture),
         request.StandardInput is null ? "no-stdin" : Convert.ToHexString(SHA256.HashData(request.StandardInput)),
+        request.InputTreeSha256 ?? "no-input-tree",
         .. (request.Arguments ?? []).Select(x => x ?? "")]);
 
     internal static string ForInvocation(ApprovedToolProvider provider, ApprovedToolAction action, StudioToolRequest request,
@@ -454,6 +464,7 @@ internal static class ToolInvocationDigest
             limits.MaximumInputBytes.ToString(System.Globalization.CultureInfo.InvariantCulture),
             limits.MaximumArtifactBytes.ToString(System.Globalization.CultureInfo.InvariantCulture),
             request.StandardInput is null ? "no-stdin" : Convert.ToHexString(SHA256.HashData(request.StandardInput)),
+            request.InputTreeSha256 ?? "no-input-tree",
             .. action.AllowEmptyStdout ? new[] { "allow-empty-stdout" } : Array.Empty<string>(),
             .. action.Duplex ? new[] { "duplex", action.MaximumInputBytes.ToString(System.Globalization.CultureInfo.InvariantCulture) } : Array.Empty<string>()]);
 

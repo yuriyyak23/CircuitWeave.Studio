@@ -37,6 +37,20 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                 TextBlock("Executable SHA-256: " + selected.ExecutableSha256).FontSize(11),
                 TextBlock("Runtime directory: " + PathText(selected.RuntimeDirectory)).FontSize(12),
                 TextBlock("Runtime identity SHA-256: " + PathText(selected.RuntimeIdentity)).FontSize(11),
+                selected.EmbeddedRuntimeSummary is { } embeddedRuntime
+                    ? TextBlock("Embedded runtime: " + UiSafetyPolicy.Preview(embeddedRuntime, 240)).FontSize(12)
+                    : Empty(),
+                selected.TargetDataIdentity is { } targetDataIdentity
+                    ? VStack(3,
+                        TextBlock("Declared target-data identity SHA-256: " +
+                            UiSafetyPolicy.Preview(targetDataIdentity, 64)).FontSize(11),
+                        TextBlock("Declared target-data pins: " +
+                            (selected.TargetDataPins?.Count ?? 0) +
+                            " · separate from runtime identity; not target admission").FontSize(12),
+                        ForEach(selected.TargetDataPins ?? [], (pin, i) =>
+                            TextBlock(PathText(pin.Key) + " · " + UiSafetyPolicy.Preview(pin.Value, 64))
+                                .FontSize(11).WithKey("target-data-" + i)))
+                    : Empty(),
                 TextBlock("Typed direct-runtime pins: " + selected.RuntimePins.Count +
                     " · inventory only, not loader closure").FontSize(12),
                 ForEach(ToolProfileDetailsSelection.RuntimePage(selected, page), (pin, i) =>
@@ -86,6 +100,14 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                      pin.Readiness == ToolReadiness.Inspected ||
                      pin.Readiness == ToolReadiness.Blocked))
                 .AutomationName("Explicitly hash pinned executable for " + pin.Id);
+            Element version = string.Equals(pin.Id, "nextpnr-ice40", StringComparison.OrdinalIgnoreCase) &&
+                settings?.Profile?.NextpnrIce40Runtime is not null
+                ? Button("Run --version once", () => Props.InspectNextpnrVersion(pin.Id))
+                    .IsEnabled(!Props.Loading && !Props.Inspecting &&
+                        snapshot.Readiness == ToolReadiness.Configured &&
+                        pin.Readiness is ToolReadiness.Configured or ToolReadiness.Inspected)
+                    .AutomationName("Explicitly run pinned nextpnr-ice40 with fixed --version arguments once")
+                : Empty();
 
             if (compact)
             {
@@ -95,7 +117,7 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                     TextBlock("Version: " + PathText(pin.Version)).FontSize(12),
                     TextBlock("Readiness: " + pin.Readiness + " · " + pin.ReasonCode)
                         .FontSize(12),
-                    HStack(8, details, inspect)
+                    HStack(8, details, inspect, version)
                 ).Padding(6)).Background(Theme.CardBackground).WithKey(pin.Id);
             }
 
@@ -104,7 +126,8 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                 TextBlock(PathText(pin.Version)).Width(95).FontSize(12),
                 TextBlock(pin.Readiness + " · " + pin.ReasonCode).Width(275).FontSize(12),
                 details,
-                inspect
+                inspect,
+                version
             ).Padding(5).WithKey(pin.Id);
         }
 
@@ -146,9 +169,9 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                 TextBlock("Startup diagnostics: " + UiSafetyPolicy.Preview(
                     settings?.Problem ?? "None", 300)).FontSize(12),
                 TextBlock("Configured pins: " + snapshot.Pins.Count +
-                    " · HostAvailable: 0 (adapter unavailable) · no fixed-argv Run").Bold().FontSize(12),
-                ForEach(snapshot.Pins, PinRow),
+                " · version probes require an explicit action; design execution remains unavailable").Bold().FontSize(12),
                 Details(),
+                ForEach(snapshot.Pins, PinRow),
                 TextBlock("Setup guidance · commands for operator, not executable buttons").Bold(),
                 TextBlock("First run Install-ExternalTools.ps1 -Profile core (plan-only). " +
                     "Use -Install only as an explicit external operator action. Then run " +

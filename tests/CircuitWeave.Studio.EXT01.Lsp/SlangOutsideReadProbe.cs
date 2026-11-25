@@ -245,7 +245,8 @@ internal static class SlangOutsideReadProbe
             ? new BoundaryProbeRunner(new WindowsSlangAppContainerRunner())
             : new UnconfinedProbeRunner();
         var bridge = new ApprovedToolBridge(new ApprovedToolRegistry([provider]), duplexRunner: runner);
-        var request = new StudioToolRequest("slang-server", [], stage.Root, TimeSpan.FromSeconds(20));
+        var request = stage.CreateAppContainerInputManifest().Bind(
+            new StudioToolRequest("slang-server", [], stage.Root, TimeSpan.FromSeconds(20)));
         bridge.ApprovalGate.ApproveOnce(request, "definition", "studio.tools.language");
         return await new SlangDefinitionSession(bridge.Executor, stage, "0.3.1+2ad996f", sha256,
             new string('a', 64)).NavigateAsync(request,

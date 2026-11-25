@@ -169,7 +169,8 @@ internal static class SlangPersistentLiveSmoke
             var provider = new ApprovedToolProvider("slang-server", "0.3.1+2ad996f", sha,
                 Path.GetDirectoryName(executable)!, executable, stage.Root, [action]);
             var bridge = new ApprovedToolBridge(new ApprovedToolRegistry([provider]), duplexRunner: new WindowsSlangAppContainerRunner());
-            var request = new StudioToolRequest(provider.Id, [], stage.Root, TimeSpan.FromSeconds(3));
+            var request = stage.CreateAppContainerInputManifest().Bind(
+                new StudioToolRequest(provider.Id, [], stage.Root, TimeSpan.FromSeconds(3)));
             bridge.ApprovalGate.ApproveOnce(request, action.Id, action.Permission);
             await using var shortSession = await SlangPersistentSession.OpenAsync(bridge.Executor, stage, request,
                 provider.VersionPin, sha, new string('a', 64));

@@ -341,13 +341,20 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
     // The caller supplies only a broker-validated argument string.
     internal static async Task<ToolProcessResult> RunOneShotAsync(string executable,
         string arguments, ToolLaunchSpec launch, IntPtr sid, CancellationToken cancellationToken,
+        string? privateTempDirectory = null,
         byte[]? probeInput = null, bool testOnlyLessPrivileged = false, bool testOnlyObserveToken = false,
         ulong? testOnlyJobMemoryLimitBytes = null, Action<SafeFileHandle>? testOnlyTokenObserver = null,
         Action<uint, string, string, string>? testOnlyAfterProcessCreate = null,
         string? testOnlyAppContainerProfileName = null, Action<uint>? childCreated = null,
-        IReadOnlyDictionary<string, string>? additionalEnvironment = null)
+        IReadOnlyDictionary<string, string>? additionalEnvironment = null,
+        long maximumPrivateTempBytes = WindowsAppContainerRunJournal.MaximumPrivateTempBytes)
     {
         ValidateJobMemoryLimit(testOnlyJobMemoryLimitBytes);
+        if (maximumPrivateTempBytes is < 1 or > WindowsAppContainerRunJournal.MaximumPrivateTempBytes)
+            throw new ArgumentOutOfRangeException(nameof(maximumPrivateTempBytes));
+        privateTempDirectory ??= launch.WorkingDirectory; // direct test probes use a read-only stage and do not require scratch writes.
+        privateTempDirectory = SafeToolPaths.RequireCanonicalAbsolute(privateTempDirectory);
+        SafeToolPaths.CheckComponentsNoLinks(privateTempDirectory, directory: true);
         if (probeInput is { Length: > 1024 }) throw new ArgumentException("Probe input exceeds 1024 bytes.");
         using SafeFileHandle jobHandle = CreateExecutionJob(testOnlyJobMemoryLimitBytes);
         using NativePipe input = NativePipe.Create(parentReads: false);
@@ -368,8 +375,8 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
         Dictionary<string, string> env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["SystemRoot"] = Environment.GetEnvironmentVariable("SystemRoot") ?? throw new InvalidOperationException("SystemRoot is unavailable."),
-            ["USERPROFILE"] = launch.WorkingDirectory, ["LOCALAPPDATA"] = launch.WorkingDirectory,
-            ["APPDATA"] = launch.WorkingDirectory, ["TEMP"] = launch.WorkingDirectory, ["TMP"] = launch.WorkingDirectory
+            ["USERPROFILE"] = privateTempDirectory, ["LOCALAPPDATA"] = privateTempDirectory,
+            ["APPDATA"] = privateTempDirectory, ["TEMP"] = privateTempDirectory, ["TMP"] = privateTempDirectory
         };
         if (additionalEnvironment is not null)
         {
@@ -434,9 +441,13 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
                 await using FileStream stderr = new FileStream(error.Parent, FileAccess.Read, 4096, isAsync: false);
                 Task<byte[]> outTask = CaptureAsync(stdout, launch.MaximumOutputBytesPerStream, quota, linked.Token);
                 Task<byte[]> errTask = CaptureAsync(stderr, launch.MaximumOutputBytesPerStream, quota, linked.Token);
+                Task scratchTask = EnforcePrivateTempQuotaAsync(privateTempDirectory,
+                    maximumPrivateTempBytes, quota, linked.Token);
                 try
                 {
                     await Task.WhenAll(outTask, errTask, process.WaitForExitAsync(linked.Token));
+                    quota.Cancel();
+                    try { await scratchTask; } catch (OperationCanceledException) { }
                     return new ToolProcessResult(process.ExitCode, await outTask, await errTask, false);
                 }
                 catch (OperationCanceledException) when (quota.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -450,6 +461,46 @@ public sealed class WindowsSlangAppContainerRunner : IConfinedDuplexToolRunner
             }
         }
         finally { Marshal.FreeHGlobal(environmentPtr); }
+    }
+
+    private static async Task EnforcePrivateTempQuotaAsync(string root, long limit,
+        CancellationTokenSource quota, CancellationToken token)
+    {
+        using PeriodicTimer timer = new(TimeSpan.FromMilliseconds(50));
+        while (await timer.WaitForNextTickAsync(token))
+        {
+            long bytes = 0;
+            int entries = 0;
+            Stack<string> pending = new();
+            pending.Push(root);
+            while (pending.TryPop(out string? directory))
+            {
+                foreach (string entry in Directory.EnumerateFileSystemEntries(directory))
+                {
+                    if (++entries > 4096 || Path.GetRelativePath(root, entry).Count(c => c == Path.DirectorySeparatorChar) > 16)
+                    {
+                        quota.Cancel();
+                        return;
+                    }
+                    FileAttributes attributes = File.GetAttributes(entry);
+                    if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        quota.Cancel();
+                        return;
+                    }
+                    if ((attributes & FileAttributes.Directory) != 0) pending.Push(entry);
+                    else
+                    {
+                        bytes = checked(bytes + new FileInfo(entry).Length);
+                        if (bytes > limit)
+                        {
+                            quota.Cancel();
+                            return;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private static async Task<byte[]> CaptureAsync(Stream stream, int limit,

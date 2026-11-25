@@ -132,6 +132,112 @@ public sealed class StudioSecureArtifactReader
     }
 }
 
+/// <summary>Digest of one regular file opened relative to a pinned directory handle.</summary>
+public sealed record StudioSecureFileHash(string RelativePath, long ByteLength, string Sha256);
+
+/// <summary>
+/// Opens a directory tree once and hashes bounded regular files relative to that
+/// pinned directory handle. No path-based file open or reparse traversal is used.
+/// </summary>
+public sealed class StudioSecureFileTree : IDisposable
+{
+    public const long HardMaximumFileBytes = 64L * 1024 * 1024;
+    private readonly SafeFileHandle _directory;
+    private readonly Action<string>? _afterWindowsDirectoryOpen;
+
+    private StudioSecureFileTree(SafeFileHandle directory,
+        Action<string>? afterWindowsDirectoryOpen = null)
+    {
+        _directory = directory;
+        _afterWindowsDirectoryOpen = afterWindowsDirectoryOpen;
+    }
+
+    public static StudioSecureFileTree Open(string directoryPath)
+    {
+        string root = ArtifactPathPolicy.GetWorkspaceRoot(directoryPath);
+        SafeFileHandle directory;
+        if (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64)
+            directory = LinuxOpenAt2.OpenWorkspaceDirectory(root);
+        else if (OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64)
+            directory = WindowsNoFollowArtifactReader.OpenDirectory(root);
+        else
+            throw new PlatformNotSupportedException(
+                "Secure directory snapshots require Linux x64 openat2 or Windows x64 handle-relative no-follow opens.");
+        return new StudioSecureFileTree(directory);
+    }
+
+    // Deterministic race seam for WorkspaceSecurity.Smoke only.
+    internal static StudioSecureFileTree OpenForRaceTest(string directoryPath,
+        Action<string> afterWindowsDirectoryOpen)
+    {
+        string root = ArtifactPathPolicy.GetWorkspaceRoot(directoryPath);
+        if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+            throw new PlatformNotSupportedException("The injected race seam is Windows x64 only.");
+        return new StudioSecureFileTree(
+            WindowsNoFollowArtifactReader.OpenDirectory(root),
+            afterWindowsDirectoryOpen ?? throw new ArgumentNullException(nameof(afterWindowsDirectoryOpen)));
+    }
+
+    public StudioSecureFileHash HashRegularFile(string relativePath, long maximumBytes,
+        CancellationToken cancellationToken = default)
+    {
+        if (maximumBytes is < 0 or > HardMaximumFileBytes)
+            throw new ArgumentOutOfRangeException(nameof(maximumBytes));
+        cancellationToken.ThrowIfCancellationRequested();
+        string[] segments = ArtifactPathPolicy.ParseRelativePath(relativePath);
+        bool addedReference = false;
+        SafeFileHandle fileHandle;
+        try
+        {
+            _directory.DangerousAddRef(ref addedReference);
+            if (_directory.IsInvalid || _directory.IsClosed)
+                throw new ObjectDisposedException(nameof(StudioSecureFileTree));
+            fileHandle = OperatingSystem.IsWindows()
+                ? WindowsNoFollowArtifactReader.OpenRegularFile(_directory, segments,
+                    _afterWindowsDirectoryOpen)
+                : LinuxOpenAt2.OpenRegularFile(_directory, string.Join('/', segments));
+        }
+        finally
+        {
+            if (addedReference) _directory.DangerousRelease();
+        }
+
+        using (fileHandle)
+        {
+            long initialSize = OperatingSystem.IsWindows()
+                ? WindowsNoFollowArtifactReader.GetFileSize(fileHandle)
+                : LinuxOpenAt2.GetFileSize(fileHandle.DangerousGetHandle().ToInt32());
+            if (initialSize > maximumBytes)
+                throw new InvalidDataException("Secure tree file exceeds its byte limit.");
+
+            using FileStream stream = new(fileHandle, FileAccess.Read, 64 * 1024, isAsync: false);
+            using IncrementalHash digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            byte[] buffer = new byte[64 * 1024];
+            long total = 0;
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int read = stream.Read(buffer, 0, buffer.Length);
+                if (read == 0) break;
+                total = checked(total + read);
+                if (total > maximumBytes)
+                    throw new InvalidDataException("Secure tree file grew beyond its byte limit.");
+                digest.AppendData(buffer, 0, read);
+            }
+
+            long finalSize = OperatingSystem.IsWindows()
+                ? WindowsNoFollowArtifactReader.GetFileSize(fileHandle)
+                : LinuxOpenAt2.GetFileSize(fileHandle.DangerousGetHandle().ToInt32());
+            if (total != initialSize || finalSize != initialSize)
+                throw new InvalidDataException("Secure tree file size changed during hashing.");
+            return new(relativePath, total,
+                Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant());
+        }
+    }
+
+    public void Dispose() => _directory.Dispose();
+}
+
 /// <summary>
 /// Windows x64 local-volume reader. Pins each ancestor directory handle and opens
 /// each next component relative to it with OBJ_DONT_REPARSE and FILE_OPEN_REPARSE_POINT.
@@ -152,6 +258,12 @@ internal static class WindowsNoFollowArtifactReader
     internal static SafeFileHandle OpenRegularFile(string rootPath, string[] segments,
         Action<string>? afterDirectoryOpen = null)
     {
+        using SafeFileHandle root = OpenDirectory(rootPath);
+        return OpenRegularFile(root, segments, afterDirectoryOpen);
+    }
+
+    internal static SafeFileHandle OpenDirectory(string rootPath)
+    {
         if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
             throw new PlatformNotSupportedException("Windows secure reader requires x64 Windows.");
         string volume = Path.GetPathRoot(rootPath) ?? throw new IOException("Local volume root required.");
@@ -161,22 +273,41 @@ internal static class WindowsNoFollowArtifactReader
             ShareRead | ShareWrite, IntPtr.Zero, OpenExisting,
             BackupSemantics | OpenReparsePoint, IntPtr.Zero);
         EnsureDirectory(volumeHandle);
-        var owned = new List<SafeFileHandle>();
+        SafeFileHandle? current = null;
         try
         {
-            SafeFileHandle parent = volumeHandle;
             foreach (string component in rootPath[volume.Length..]
                          .Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
             {
-                SafeFileHandle child = OpenRelative(parent, component, directory: true);
-                owned.Add(child);
+                SafeFileHandle child = OpenRelative(current ?? volumeHandle, component, directory: true);
                 EnsureDirectory(child);
-                parent = child;
+                current?.Dispose();
+                current = child;
             }
+            if (current is null)
+                throw new IOException("A non-volume root directory is required.");
+            SafeFileHandle result = current;
+            current = null;
+            return result;
+        }
+        finally { current?.Dispose(); }
+    }
+
+    internal static SafeFileHandle OpenRegularFile(SafeFileHandle rootDirectory,
+        string[] segments, Action<string>? afterDirectoryOpen = null)
+    {
+        if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+            throw new PlatformNotSupportedException("Windows secure reader requires x64 Windows.");
+        if (segments.Length == 0)
+            throw new IOException("A relative file path is required.");
+        var ownedDirectories = new List<SafeFileHandle>();
+        try
+        {
+            SafeFileHandle parent = rootDirectory;
             foreach (string component in segments[..^1])
             {
                 SafeFileHandle child = OpenRelative(parent, component, directory: true);
-                owned.Add(child);
+                ownedDirectories.Add(child);
                 EnsureDirectory(child);
                 parent = child;
                 afterDirectoryOpen?.Invoke(component);
@@ -185,7 +316,7 @@ internal static class WindowsNoFollowArtifactReader
             try { EnsureRegularFile(file); return file; }
             catch { file.Dispose(); throw; }
         }
-        finally { foreach (SafeFileHandle handle in owned) handle.Dispose(); }
+        finally { foreach (SafeFileHandle handle in ownedDirectories) handle.Dispose(); }
     }
 
     internal static long GetFileSize(SafeFileHandle handle)

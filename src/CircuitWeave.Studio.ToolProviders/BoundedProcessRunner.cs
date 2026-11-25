@@ -61,6 +61,13 @@ public interface IToolProcessRunner
 /// </summary>
 public sealed class BoundedProcessRunner : IToolProcessRunner
 {
+    private readonly Action<ToolLaunchSpec>? _afterProcessStart;
+
+    public BoundedProcessRunner() { }
+
+    internal BoundedProcessRunner(Action<ToolLaunchSpec> afterProcessStart) =>
+        _afterProcessStart = afterProcessStart ?? throw new ArgumentNullException(nameof(afterProcessStart));
+
     public async Task<ToolProcessResult> RunAsync(ToolLaunchSpec launch, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -93,6 +100,7 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
         try
         {
             using CancellationTokenRegistration termination = linked.Token.Register(() => KillProcessTree(process));
+            _afterProcessStart?.Invoke(launch);
             // Start both readers before pumping input: the child may fill an output pipe
             // before it consumes stdin. Any failed pump must also stop the other pumps.
             Task Guard(Task task) => task.ContinueWith(t =>

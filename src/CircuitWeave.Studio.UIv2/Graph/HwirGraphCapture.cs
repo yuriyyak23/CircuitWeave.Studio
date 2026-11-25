@@ -35,19 +35,24 @@ public sealed record HwirGraphCapture(
         bool canonical = session.SchedulerCallProvenance?.CanonicalHwirDigestMatched == true;
         string? artifactId = canonical ? "scheduler-canonical-hwir"
             : session.Project.DefaultGraphArtifactId;
+        StudioArtifactKind expectedKind = canonical
+            ? StudioArtifactKind.CandidateRunProvenance
+            : StudioArtifactKind.HardwareIr;
         StudioArtifactInspection[] matches = session.Artifacts
-            .Where(a => a.Artifact.Id == artifactId &&
-                a.Artifact.Kind == (canonical ? StudioArtifactKind.CandidateRunProvenance :
-                    StudioArtifactKind.HardwareIr))
+            .Where(a => a.Artifact.Id == artifactId)
+            .Take(2)
             .ToArray();
-        if (matches.Length != 1)
-            return (null, "NoArtifact: graph has no unique inspected publication identity.");
+        if (matches.Length != 1 || matches[0].Artifact.Kind != expectedKind ||
+            session.Project.Artifacts.Count(a => a.Id == artifactId) != 1 ||
+            session.Project.Artifacts.Count(a => a == matches[0].Artifact) != 1)
+            return (null, "NoArtifact: graph has no unique exact manifest-bound publication identity.");
         StudioArtifactInspection item = matches[0];
-        if (!HexSha(item.ActualSha256) || item.ActualSize <= 0 ||
-            item.ActualSize > 32L * 1024 * 1024 ||
-            (item.Artifact.ByteLength is long size && size != item.ActualSize) ||
-            (item.Artifact.Sha256 is string declared &&
-                !string.Equals(declared, item.ActualSha256, StringComparison.OrdinalIgnoreCase)))
+        if (!item.HasDeclaredDigest || !HexSha(item.ActualSha256) ||
+            item.Artifact.ByteLength is not long size || size <= 0 ||
+            size != item.ActualSize || item.ActualSize > 32L * 1024 * 1024 ||
+            !HexSha(item.Artifact.Sha256) ||
+            !string.Equals(item.Artifact.Sha256, item.ActualSha256,
+                StringComparison.OrdinalIgnoreCase))
             return (null, "Stale: graph artifact SHA-256 or size is invalid.");
 
         return (new(session.Project.ProjectId, revision, item.Artifact.Id,

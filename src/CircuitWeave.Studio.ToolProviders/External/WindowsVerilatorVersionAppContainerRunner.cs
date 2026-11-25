@@ -66,6 +66,7 @@ public sealed class WindowsVerilatorVersionAppContainerRunner(
                 profileName, "CircuitWeave temporary Verilator version query", IntPtr.Zero, 0, out sid);
             if (hr != 0) Marshal.ThrowExceptionForHR(hr);
             SecurityIdentifier container = new(sid);
+            string privateTemp = journal.CreatePrivateTempDirectory(container, profileName);
             await using WindowsAppContainerReadOnlyTreeLease installLease =
                 await WindowsAppContainerReadOnlyTreeLease.AcquireAsync(installPath, installPins, [""],
                     container, cancellationToken, VerilatorRuntimeSnapshot.MaximumTotalBytes);
@@ -78,7 +79,7 @@ public sealed class WindowsVerilatorVersionAppContainerRunner(
                 launch.MaximumOutputBytesPerStream, exePin, launch.MaximumInputBytes,
                 new AppContainerInputTreeManifest(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), [""]));
             return await WindowsSlangAppContainerRunner.RunOneShotAsync(stagedExe, "--version", stagedLaunch,
-                sid, cancellationToken, childCreated: journal.RecordChild);
+                sid, cancellationToken, privateTemp, childCreated: journal.RecordChild);
         }
         finally
         {

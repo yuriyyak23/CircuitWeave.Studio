@@ -57,7 +57,9 @@ public sealed record StudioWorkspaceSession(
     StudioPageFaultComposedRtlReceipt? PageFaultComposedRtlReceipt = null,
     StudioSmtDuplicateRetryCrosscheck? SmtDuplicateRetryCrosscheck = null,
     StudioSmtNominationRepeatCandidate? SmtNominationRepeatCandidate = null,
-    StudioTypedSlotFactsRunReceipt? TypedSlotFactsRunReceipt = null)
+    StudioTypedSlotFactsRunReceipt? TypedSlotFactsRunReceipt = null,
+    IReadOnlyList<StudioPhysicalReportPreview>? PhysicalReportPreviews = null,
+    IReadOnlyList<StudioYosysNetlistPreview>? YosysNetlistPreviews = null)
 {
     /// <summary>
     /// Whether every admitted artifact was pinned by the publication manifest. This describes
@@ -103,6 +105,10 @@ public sealed record StudioCsrCandidateRunHwir(string ArtifactId, string Sha256,
 /// <summary>Bounded text view of one already captured SystemVerilog artifact; it is never compiled or executed.</summary>
 public sealed record StudioRtlPreview(string ArtifactId, string AbsolutePath, string Sha256,
     bool HasDeclaredDigest, long Size, string? Text, string? UnavailableReason);
+
+/// <summary>Captured report text for inspection only; never a physical admission or metric source.</summary>
+public sealed record StudioPhysicalReportPreview(string ArtifactId, string Sha256, long Size,
+    string? Text, string? UnavailableReason);
 
 public sealed record StudioArtifactInspection(
     StudioArtifactReference Artifact, string AbsolutePath, string ActualSha256,
@@ -181,7 +187,8 @@ public sealed record StudioSourceInventory(string Project, string Configuration,
     StudioGeneratedSourceProvenance? GeneratedSourceProvenance = null,
     StudioBridgeModelInventory? BridgeModelInventory = null,
     string? ProducerMetadataReferenceMode = null, int? ProducerMetadataReferenceCount = null,
-    StudioSourceReachabilitySummary? SourceReachability = null);
+    StudioSourceReachabilitySummary? SourceReachability = null,
+    string? ProducerAdmissionDisposition = null);
 public sealed record StudioSourceReachabilitySummary(string ReportSha256, string RootAssembly, string RootSymbol, int TypeCount, bool ProducerCheckedEdges = false);
 public sealed record StudioSourceReachability(int Depth, string? ParentAssembly, string? ParentSymbol, string? EdgeKind, string? FromMember);
 public sealed record StudioCapturedSourceFile(string Path, string Sha256, long Length);

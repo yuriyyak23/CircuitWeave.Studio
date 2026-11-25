@@ -3,6 +3,8 @@ using System.Text;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Rtl;
+using CircuitWeave.Studio.ToolProviders.External;
+using CircuitWeave.Studio.UIv2.Tooling;
 
 // Test-only synthetic fixtures; no hardware claim, native GUI or tool invocation.
 internal static class RtlS05Smoke
@@ -18,6 +20,16 @@ internal static class RtlS05Smoke
             checks++;
             if (!value) throw new InvalidOperationException("UIv2 S05 smoke failed: " + label);
         }
+
+        Check(!RtlToolActionConcurrencyPolicy.IsBusy(false, false, false) &&
+              RtlToolActionConcurrencyPolicy.IsBusy(true, false, false) &&
+              RtlToolActionConcurrencyPolicy.IsBusy(false, true, false) &&
+              RtlToolActionConcurrencyPolicy.IsBusy(false, false, true),
+            "any active RTL external tool serializes lint, format and compile-only actions");
+        Check(RtlToolActionConcurrencyPolicy.ReadinessReason(false, true)?.Contains("serialized") == true &&
+              RtlToolActionConcurrencyPolicy.ReadinessReason(true, false)?.Contains("updating") == true &&
+              RtlToolActionConcurrencyPolicy.ReadinessReason(false, false) is null,
+            "disabled action guidance identifies serialization and profile loading instead of blaming artifact selection");
 
         StudioWorkspaceSession Fixture(
             string? text = "module demo;\n  logic a;\r\nendmodule\n",
@@ -75,6 +87,169 @@ internal static class RtlS05Smoke
               "rtl-candidate", DigestB, "Code"), "changed RTL sha");
         Check(!items[0].Identity.HasExactIdentity("test-only", 2,
               "rtl-candidate", DigestA, "Netlist"), "different view kind");
+
+        const string veribleText = "module lint_target;\nendmodule\n";
+        byte[] veribleBytes = Encoding.UTF8.GetBytes(veribleText);
+        string veribleSha = Convert.ToHexString(SHA256.HashData(veribleBytes));
+        var veribleSession = Fixture(text: veribleText, digest: veribleSha,
+            declared: veribleSha, size: veribleBytes.Length, declaredSize: veribleBytes.Length);
+        RtlArtifactDocument? veribleDocument = RtlWorkspaceProjection.From(veribleSession, 2).SingleOrDefault();
+        string executable = "C:\\test-only\\verible-verilog-lint.exe";
+        string formatterExecutable = "C:\\test-only\\verible-verilog-format.exe";
+        const string executableSha = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+        var veribleEntry = new ExternalToolProfileEntry("verible", "v0.0-fixture", executable, executableSha);
+        var formatterEntry = new ExternalToolProfileEntry("verible-format", "v0.0-fixture",
+            formatterExecutable, executableSha);
+        var veribleSettings = new ExternalToolStartupSettings("C:\\test-only\\external-tools.local.json",
+            "C:\\test-only\\installation-report.json",
+            new ExternalToolProfile("C:\\test-only\\installation-report.json", [veribleEntry, formatterEntry]),
+            [], null, false, "", [], null);
+        ToolProfileSnapshot veribleConfigured = PassiveToolProfile.FromSettings(veribleSettings, true);
+        ToolProfileSnapshot veribleInspected = PassiveToolProfile.RecordInspection(veribleConfigured,
+            "verible", new DeclaredExecutableObservation(executable, 120, executableSha, true));
+        ToolProfileSnapshot formatterInspected = PassiveToolProfile.RecordInspection(veribleInspected,
+            "verible-format", new DeclaredExecutableObservation(formatterExecutable, 120, executableSha, true));
+        Check(!VeribleActionPolicy.CanRun(veribleConfigured, false, true, false, false,
+                veribleSession, 2, veribleDocument),
+            "Verible remains disabled until explicit exact executable inspection");
+        Check(!VeribleActionPolicy.CanFormat(veribleConfigured, false, true, false, false,
+                  veribleSession, 2, veribleDocument) &&
+              !VeribleActionPolicy.CanFormat(veribleInspected, false, true, false, false,
+                  veribleSession, 2, veribleDocument) &&
+              VeribleActionPolicy.CanFormat(formatterInspected, false, true, false, false,
+                  veribleSession, 2, veribleDocument),
+            "Verible format preview requires unique inspected formatter and matching lint sibling pins");
+        Check(VeribleActionPolicy.CanRun(veribleInspected, false, true, false, false,
+                veribleSession, 2, veribleDocument),
+            "Verible action requires a current admitted unique .sv artifact and inspected pin");
+        Check(VeribleActionPolicy.TryCapture(veribleInspected, false, true, false,
+                veribleSession, 2, veribleDocument, out VeribleLintInput? veribleInput, out _) &&
+              veribleInput is not null && veribleInput.Bytes.SequenceEqual(veribleBytes) &&
+              veribleInput.ArtifactSha256 == veribleSha,
+            "Verible input is captured from the exact admitted artifact bytes and SHA");
+        Check(VeribleActionPolicy.TryCaptureFormat(formatterInspected, false, true, false,
+                  veribleSession, 2, veribleDocument, out VeribleLintInput? formatInput, out _) &&
+              formatInput is not null && formatInput.Bytes.SequenceEqual(veribleBytes) &&
+              formatInput.ArtifactSha256 == veribleSha,
+            "Verible formatter preview captures the admitted artifact without reopening publication paths");
+        Check(!VeribleActionPolicy.CanRun(veribleInspected, false, false, false, false,
+                veribleSession, 2, veribleDocument) &&
+              !VeribleActionPolicy.CanRun(veribleInspected, false, true, true, false,
+                veribleSession, 2, veribleDocument) &&
+              !VeribleActionPolicy.CanRun(veribleInspected, true, true, false, false,
+                veribleSession, 2, veribleDocument),
+            "Verible action closes for stale snapshot, workspace switch or profile refresh");
+        Check(!VeribleActionPolicy.CanRun(veribleInspected, false, true, false, true,
+                  veribleSession, 2, veribleDocument) &&
+              !VeribleActionPolicy.CanFormat(formatterInspected, false, true, false, true,
+                  veribleSession, 2, veribleDocument),
+            "Verible lint and format actions stay disabled while a tool action is already running");
+        Check(!VeribleActionPolicy.TryCapture(veribleInspected, false, true, false,
+                veribleSession, 2, veribleDocument! with { Text = veribleText + "// changed\n" },
+                out _, out _) &&
+              !VeribleActionPolicy.TryCapture(veribleInspected, false, true, false,
+                veribleSession, 3, veribleDocument, out _, out _),
+            "Verible refuses decoded-byte mutation and stale document revision");
+
+        string iverilogExecutable = "C:\\test-only\\oss-cad-suite\\bin\\iverilog.exe";
+        const string iverilogSha = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+        const string suiteVersion = "2026-11-10";
+        const string iverilogCliVersion = "Icarus Verilog version 14.0 (devel) (s20260301-948-gbd5af2914-dirty)";
+        var iverilogFiles = new Dictionary<string, string> { ["bin/iverilog.exe"] = iverilogSha };
+        var iverilogRuntime = new IverilogRuntimeProfile("C:\\test-only\\oss-cad-suite", iverilogFiles,
+            IverilogRuntimeSnapshot.ComputeIdentity(iverilogFiles), iverilogCliVersion);
+        var iverilogEntry = new ExternalToolProfileEntry("iverilog", suiteVersion,
+            iverilogExecutable, iverilogSha);
+        var suiteEntry = new ExternalToolProfileEntry("oss-cad-suite", suiteVersion,
+            "C:\\test-only\\oss-cad-suite\\bin\\yosys.exe", new string('a', 64));
+        var iverilogSettings = new ExternalToolStartupSettings("C:\\test-only\\external-tools.local.json",
+            "C:\\test-only\\installation-report.json",
+            new ExternalToolProfile("C:\\test-only\\installation-report.json", [suiteEntry, iverilogEntry],
+                IverilogRuntime: iverilogRuntime), [], null, false, "", [], null);
+        ToolProfileSnapshot iverilogConfigured = PassiveToolProfile.FromSettings(iverilogSettings, true);
+        ToolProfileSnapshot iverilogInspected = PassiveToolProfile.RecordInspection(iverilogConfigured,
+            "iverilog", new DeclaredExecutableObservation(iverilogExecutable, 120, iverilogSha, true));
+        Check(!IverilogActionPolicy.CanRun(iverilogConfigured, false, true, false, false,
+                  veribleSession, 2, veribleDocument) &&
+              IverilogActionPolicy.CanRun(iverilogInspected, false, true, false, false,
+                  veribleSession, 2, veribleDocument),
+            "Icarus package release may differ from CLI version; inspected sibling pin and current RTL enable compile-only");
+        const string sourceWithInclude = "module demo;\n`include \"outside.svh\"\nendmodule\n";
+        byte[] sourceWithIncludeBytes = Encoding.UTF8.GetBytes(sourceWithInclude);
+        string sourceWithIncludeSha = Convert.ToHexString(SHA256.HashData(sourceWithIncludeBytes));
+        StudioWorkspaceSession includeSession = Fixture(text: sourceWithInclude,
+            digest: sourceWithIncludeSha, declared: sourceWithIncludeSha,
+            declaredSize: sourceWithIncludeBytes.Length, size: sourceWithIncludeBytes.Length);
+        RtlArtifactDocument? includeDocument = RtlWorkspaceProjection.From(includeSession, 2).Single();
+        bool includeCapture = IverilogActionPolicy.TryCapture(iverilogInspected, false, true, false,
+            includeSession, 2, includeDocument, out _, out string includeReason);
+        Check(!IverilogActionPolicy.CanRun(iverilogInspected, false, true, false, false,
+                  includeSession, 2, includeDocument) &&
+              IverilogActionPolicy.SourceBlockReason(includeDocument) == IverilogSourcePolicy.IncludeBlockedReason &&
+              !includeCapture && includeReason == IverilogSourcePolicy.IncludeBlockedReason,
+            "Icarus UI policy disables active include inputs and reports the closure gate before explicit approval");
+        Check(!IverilogActionPolicy.CanRun(iverilogInspected, true, true, false, false,
+                  veribleSession, 2, veribleDocument) &&
+              !IverilogActionPolicy.CanRun(iverilogInspected, false, false, false, false,
+                  veribleSession, 2, veribleDocument) &&
+              !IverilogActionPolicy.CanRun(iverilogInspected, false, true, true, false,
+                  veribleSession, 2, veribleDocument) &&
+              !IverilogActionPolicy.CanRun(iverilogInspected, false, true, false, true,
+                  veribleSession, 2, veribleDocument),
+            "Icarus action closes during profile load, workspace switch, stale revision or concurrent action");
+        var changedIverilogRuntimeFiles = new Dictionary<string, string>(iverilogFiles)
+        { ["lib/libiverilog-support.dll"] = new string('e', 64) };
+        IverilogRuntimeProfile changedIverilogRuntime = iverilogRuntime with
+        {
+            FileSha256 = changedIverilogRuntimeFiles,
+            IdentitySha256 = IverilogRuntimeSnapshot.ComputeIdentity(changedIverilogRuntimeFiles)
+        };
+        ToolProfileSnapshot changedIverilogRuntimeSnapshot = PassiveToolProfile.RecordInspection(
+            PassiveToolProfile.FromSettings(iverilogSettings with
+            { Profile = iverilogSettings.Profile! with { IverilogRuntime = changedIverilogRuntime } }, true),
+            "iverilog", new DeclaredExecutableObservation(iverilogExecutable, 120, iverilogSha, true));
+        Check(IverilogActionPolicy.ProfileIdentity(iverilogInspected) is { } originalIverilogIdentity &&
+              IverilogActionPolicy.ProfileIdentity(changedIverilogRuntimeSnapshot) is { } changedIverilogIdentity &&
+              !originalIverilogIdentity.Equals(changedIverilogIdentity, StringComparison.Ordinal),
+            "Icarus action identity changes when the package runtime tree changes behind the same executable pin");
+        ToolProfileSnapshot inconsistentIverilogRuntime = PassiveToolProfile.RecordInspection(
+            PassiveToolProfile.FromSettings(iverilogSettings with
+            { Profile = iverilogSettings.Profile! with
+                { IverilogRuntime = iverilogRuntime with { FileSha256 = changedIverilogRuntimeFiles } } }, true),
+            "iverilog", new DeclaredExecutableObservation(iverilogExecutable, 120, iverilogSha, true));
+        Check(IverilogActionPolicy.ProfileIdentity(inconsistentIverilogRuntime) is null &&
+              !IverilogActionPolicy.CanRun(inconsistentIverilogRuntime, false, true, false, false,
+                  veribleSession, 2, veribleDocument),
+            "Icarus policy refuses a support-tree map whose aggregate runtime identity is stale");
+        ToolProfileSnapshot wrongSuiteVersion = PassiveToolProfile.FromSettings(
+            iverilogSettings with { Profile = iverilogSettings.Profile! with
+            { Tools = [suiteEntry with { Version = "different-package" }, iverilogEntry] } }, true);
+        ToolProfileSnapshot wrongSuiteRoot = PassiveToolProfile.FromSettings(
+            iverilogSettings with { Profile = iverilogSettings.Profile! with
+            { IverilogRuntime = iverilogRuntime with { SuiteRoot = "C:\\other-suite" } } }, true);
+        ToolProfileSnapshot wrongSuitePinRoot = PassiveToolProfile.FromSettings(
+            iverilogSettings with { Profile = iverilogSettings.Profile! with
+            { Tools = [suiteEntry with { ExecutablePath = "C:\\other-suite\\bin\\yosys.exe" }, iverilogEntry] } }, true);
+        Check(!IverilogActionPolicy.CanRun(PassiveToolProfile.RecordInspection(wrongSuiteVersion,
+                  "iverilog", new DeclaredExecutableObservation(iverilogExecutable, 120, iverilogSha, true)),
+                  false, true, false, false, veribleSession, 2, veribleDocument) &&
+              !IverilogActionPolicy.CanRun(PassiveToolProfile.RecordInspection(wrongSuiteRoot,
+                  "iverilog", new DeclaredExecutableObservation(iverilogExecutable, 120, iverilogSha, true)),
+                  false, true, false, false, veribleSession, 2, veribleDocument) &&
+              !IverilogActionPolicy.CanRun(PassiveToolProfile.RecordInspection(wrongSuitePinRoot,
+                  "iverilog", new DeclaredExecutableObservation(iverilogExecutable, 120, iverilogSha, true)),
+                  false, true, false, false, veribleSession, 2, veribleDocument),
+            "Icarus refuses mismatched package version, suite/runtime root, or OSS CAD pin path");
+        Check(IverilogActionPolicy.TryCapture(iverilogInspected, false, true, false,
+                  veribleSession, 2, veribleDocument, out IverilogCompileInput? iverilogInput, out _) &&
+              iverilogInput is not null && iverilogInput.Bytes.SequenceEqual(veribleBytes) &&
+              iverilogInput.ArtifactSha256 == veribleSha &&
+              iverilogInput.ToolIdentity == IverilogActionPolicy.ProfileIdentity(iverilogInspected) &&
+              !IverilogActionPolicy.TryCapture(iverilogInspected, false, true, false,
+                  veribleSession, 3, veribleDocument, out _, out _) &&
+              !IverilogActionPolicy.TryCapture(iverilogInspected, false, true, false,
+                  veribleSession, 2, veribleDocument! with { Text = veribleText + "// changed\n" }, out _, out _),
+            "Icarus stages only exact admitted RTL bytes and refuses stale revisions or changed text");
         // No published typed RTL→source span exists. A cross-stage jump may not
         // use the stage-entry default, name matching, or stale artifact state.
         Check(RtlArtifactSelection.Resolve(items, "test-only", 2, null, false) is null &&

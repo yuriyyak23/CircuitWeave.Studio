@@ -12,6 +12,10 @@
 
 Studio ConsumerE2E accepts the latest available clean-baseline MultiplyWord manifest (SHA-256 `441e9fb32d358b36d353cf225b2e08c6ea82b328e9da7f7dd6443d622212581a`) with 17 checks; this is not a publication from current dirty Core. The current Core root/source join receipt (`processor-root-source-capture-join-20261124/receipt.json`, SHA-256 `04bc1b1e9c8dbb2c4da07058de94035c319c55a3812b1c286c8d405fab819ab0`) is `MismatchRequiresReview` / `NotAdmitted`: claimed `ScalarAluOps.cs` SHA differs from the raw captured source SHA. Studio's non-publication ConsumerE2E rejects it with 3 checks and creates no session. Keep Source↔HWIR↔RTL `Unmapped`; do not add a receipt parser or infer provenance from the staged Csc closure. Unlock this stage with a corrected Core-owned root/source binding to pinned PE/PDB and raw capture, followed by a bounded admitted Studio publication. Stage evidence and commands: [External Tools queue](../../../../../docs/roadmap/External_Tools_Integration_Queue.md).
 
+## Source admission summary · 2026-11-24
+
+S01 now shows the already admitted source-inventory metadata in Projects: disposition, captured source identities, producer-reported listed-input/root-project/import claims, producer-declared type-stage row count, source-only blocking-reason count, generated-source provenance, Roslyn/Csc admission and source reachability. All producer statements are explicitly unqualified; missing states say `Not established` or `Not published`. Native UIA on the current Core dispatch publication showed 1,239 captured source identities, 1,576 producer-reported checked files, 138 imports / 6 projects / 821 occurrences, 3,183 unqualified producer type-stage rows, no generated-source provenance, and no source reachability. Roslyn/Csc admission remains `Not established`. This is **Partial** for T03: bounded summary and source-only blocking counts are exposed, but producer warning detail and complete owner admission remain upstream; no raw argv/capture parsing was added. Narrator, High Contrast and DPI are `NotRun`.
+
 ## 2. Точки интеграции в UIv2
 
 | Файл или каталог UIv2 (`master`) | Что расширять |
@@ -27,7 +31,7 @@ Studio ConsumerE2E accepts the latest available clean-baseline MultiplyWord mani
 
 - [ ] **S01-SOURCES-T01.** Сохранить существующий принятый read-only редактор и typed source-file tabs; не создавать второй редактор.
 - [ ] **S01-SOURCES-T02.** Перенести из старого Explorer навигацию assembly/type/member/partial declarations, nested types, dependencies и source reachability в контекстные панели нового S01.
-- [ ] **S01-SOURCES-T03.** Показать состояние producer type stage, source warnings, provenance generator и missing Roslyn admission, не превращая source inventory в HWIR.
+- [~] **S01-SOURCES-T03.** Частично: Projects показывает producer type-stage summary, source-only blocking-reason count, generator provenance и отсутствие Roslyn/Csc admission; детальные producer warnings и полное admission остаются upstream.
 - [ ] **S01-SOURCES-T04.** Реализовать переход в исходный захваченный документ лишь при единственной точной паре repository/commit/path/span/digest.
 - [ ] **S01-SOURCES-T05.** Связать S01 с общими artifact-tabs/split и локальным сравнением двух SHA-bound source captures.
 - [ ] **S01-SOURCES-T06.** Дополнить безопасный copy diagnostics, фильтрацию, bounded поиск, понятную потерю focus на смене ревизии.
@@ -163,3 +167,12 @@ remain NotRun.
 ## Native Sources UIA spot-check (23.11.2026)
 
 On the open stage-aware accepted snapshot, UIA exposed the Sources view summary `Records: 25000 · Tree rows: 25157 · first 25000 shown`, a read-only accepted C# editor, and lines 82–201 of 399. This confirms bounded UI projection presence for one runtime state; it does not establish capture identity correctness beyond the displayed read-only status, latency, memory, keyboard traversal, or Narrator speech. Keep GUI performance and complete native acceptance **NotRun** pending separate measurements. Navigation appeared after the computer-use bridge reported user input, so no test action is claimed as the cause.
+
+## Bridge → HWIR byte-digest membership admission · 24.11.2026
+
+Сравнение Bridge-reported HWIR digest требует, чтобы inspected artifact был единственной записью manifest с этим ID и единственной точной записью по kind/path/SHA/size. Orphan inspection, повторный ID и одноимённая manifest-запись с иными метаданными теперь fail closed. Это byte comparison, а не source lineage или compiler admission. UIv2 smoke прошёл **1,103 checks**, dispatch-v7 ConsumerE2E — **21/21**; native UIA/Narrator/keyboard/High Contrast/DPI после правки не запускались.
+
+**Повторный ID в inspection inventory · 25.11.2026:** Закрыта вторая половина gate: один точный HWIR manifest member больше не даёт Bridge digest match, если полный `session.Artifacts` содержит ещё одну inspection с тем же ID под другим kind. UIv2 smoke **1,109**, dispatch-v7 ConsumerE2E **21/21**, Release x64 build **0 errors / 63 warnings**. Результат сравнения остаётся только byte digest; Source ↔ HWIR ↔ RTL lineage не выводится.
+## SOURCES-06 · F12 graph/source-map artifact ID collision
+
+The exact F12 resolver now rejects a graph or SourceMap artifact ID that also occurs under another kind in the accepted inspection list or project manifest. Both IDs must resolve to one exact, SHA/length-pinned manifest member before Source navigation is enabled. UIv2 smoke passed **1,111 checks**, including synthetic cross-kind collisions for both inventory sources; dispatch-v7 ConsumerE2E passed **21/21** and Release x64 build passed **0 errors / 63 warnings**. This secures document origin selection only: SourceMap v1 still lacks captured-source artifact bindings and exact Source↔RTL endpoint lineage. Native F12 keyboard/focus acceptance remains `NotRun`.

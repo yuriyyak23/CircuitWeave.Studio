@@ -77,6 +77,7 @@
     "slang-server": { "maximumDurationMilliseconds": 120000, "maximumOutputBytesPerStream": 8388608, "maximumInputBytes": 117440512, "maximumArtifactBytes": 67108864 },
     "verible": { "maximumDurationMilliseconds": 10000, "maximumOutputBytesPerStream": 262144, "maximumInputBytes": 262144, "maximumArtifactBytes": 4194304 },
     "iverilog": { "maximumDurationMilliseconds": 20000, "maximumOutputBytesPerStream": 131072, "maximumInputBytes": 1024, "maximumArtifactBytes": 1048576 },
+    "nextpnr-ice40": { "maximumDurationMilliseconds": 15000, "maximumOutputBytesPerStream": 16384, "maximumInputBytes": 1024, "maximumArtifactBytes": 1048576 },
     "vvp": { "maximumDurationMilliseconds": 10000, "maximumOutputBytesPerStream": 65536, "maximumInputBytes": 1024, "maximumArtifactBytes": 1048576 },
     "verilator": { "maximumDurationMilliseconds": 15000, "maximumOutputBytesPerStream": 65536, "maximumInputBytes": 1024, "maximumArtifactBytes": 1048576 },
     "yosys": { "maximumDurationMilliseconds": 20000, "maximumOutputBytesPerStream": 1048576, "maximumInputBytes": 1048576, "maximumArtifactBytes": 67108864 }

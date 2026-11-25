@@ -19,6 +19,7 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="../../samples/HybridCPU/**"
+             Exclude="../../samples/HybridCPU/yosys-wsl-runtime/**;../../samples/HybridCPU/physical-experiment/nextpnr-runtime/**"
              Link="samples/HybridCPU/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest"
              CopyToPublishDirectory="PreserveNewest" />

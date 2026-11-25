@@ -85,14 +85,14 @@ internal static class YosysPluginProbe
             var pluginStdin = await WindowsSlangAppContainerRunner.RunOneShotAsync(exe,
                 "-Q -T -q -m slang -p \"read_slang --top top -; hierarchy -top top; proc; opt; write_json\"",
                 launch, sid, deadline.Token,
-                System.Text.Encoding.UTF8.GetBytes("module top(input a, output y); assign y = ~a; endmodule\n"));
+                probeInput: System.Text.Encoding.UTF8.GetBytes("module top(input a, output y); assign y = ~a; endmodule\n"));
             var pluginPackage = await WindowsSlangAppContainerRunner.RunOneShotAsync(exe,
                 "-Q -T -q -m slang -p \"read_slang --top top -; hierarchy -top top; proc; opt; write_json\"",
                 launch, sid, deadline.Token,
-                System.Text.Encoding.UTF8.GetBytes("package p; typedef struct packed {logic a; logic b;} pair_t; endpackage\nmodule top(input logic a, b, output logic y); p::pair_t pair; assign pair = {a,b}; assign y = pair.a & pair.b; endmodule\n"));
+                probeInput: System.Text.Encoding.UTF8.GetBytes("package p; typedef struct packed {logic a; logic b;} pair_t; endpackage\nmodule top(input logic a, b, output logic y); p::pair_t pair; assign pair = {a,b}; assign y = pair.a & pair.b; endmodule\n"));
             var pluginOutsideInclude = await WindowsSlangAppContainerRunner.RunOneShotAsync(exe,
                 "-Q -T -q -m slang -p \"read_slang --top top -\"", launch, sid, deadline.Token,
-                System.Text.Encoding.UTF8.GetBytes("`include \"C:/Windows/win.ini\"\nmodule top; endmodule\n"));
+                probeInput: System.Text.Encoding.UTF8.GetBytes("`include \"C:/Windows/win.ini\"\nmodule top; endmodule\n"));
             var builtinOutsideInclude = await WindowsSlangAppContainerRunner.RunOneShotAsync(exe,
                 "-Q -T -q -p \"read_verilog -sv outside.sv\"", launch, sid, deadline.Token);
             Console.WriteLine("Ordinary AppContainer token access check:");
@@ -109,7 +109,7 @@ internal static class YosysPluginProbe
             var lpacPluginStdin = await WindowsSlangAppContainerRunner.RunOneShotAsync(exe,
                 "-Q -T -q -m slang -p \"read_slang --top top -; hierarchy -top top; proc; opt; write_json\"",
                 launch, sid, deadline.Token,
-                System.Text.Encoding.UTF8.GetBytes("module top(input a, output y); assign y = ~a; endmodule\n"),
+                probeInput: System.Text.Encoding.UTF8.GetBytes("module top(input a, output y); assign y = ~a; endmodule\n"),
                 testOnlyLessPrivileged: true);
             var standaloneLaunch = new ToolLaunchSpec(slangExe, sourceRoot.FullName, [],
                 new Dictionary<string, string>(), 1024 * 1024, slangHash, 1024 * 1024);
@@ -119,12 +119,12 @@ internal static class YosysPluginProbe
                 "--top top src/probe.sv", standaloneLaunch, sid, deadline.Token);
             var standardInput = await WindowsSlangAppContainerRunner.RunOneShotAsync(slangExe,
                 "--top top -", standaloneLaunch, sid, deadline.Token,
-                System.Text.Encoding.UTF8.GetBytes("module top(input a, output y); assign y = ~a; endmodule\n"));
+                probeInput: System.Text.Encoding.UTF8.GetBytes("module top(input a, output y); assign y = ~a; endmodule\n"));
             var rootFile = await WindowsSlangAppContainerRunner.RunOneShotAsync(slangExe,
                 "--top top probe.sv", standaloneLaunch, sid, deadline.Token);
             var stdinInclude = await WindowsSlangAppContainerRunner.RunOneShotAsync(slangExe,
                 "--top top -I . -", standaloneLaunch, sid, deadline.Token,
-                System.Text.Encoding.UTF8.GetBytes("`include \"probe.svh\"\nmodule top; wire a = `CW_VALUE; endmodule\n"));
+                probeInput: System.Text.Encoding.UTF8.GetBytes("`include \"probe.svh\"\nmodule top; wire a = `CW_VALUE; endmodule\n"));
             Console.WriteLine("Plugin SHA-256=" + pluginHash);
             Console.WriteLine("Built-in exit=" + baseline.ExitCode + "; plugin exit=" + slang.ExitCode +
                 "; plugin stderr=" + slang.StderrText.Trim());

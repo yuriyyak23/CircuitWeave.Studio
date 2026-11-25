@@ -71,6 +71,24 @@ internal static class JobMemoryLimitAppContainerSmoke
                     confined.ExitCode + ", stdout=" + confined.StdoutText + ", stderr=" + confined.StderrText);
             Console.WriteLine("PASS AppContainer Job Object refused a 128MiB commit under the 64MiB test ceiling");
 
+            ToolProcessResult tempPositive = await WindowsPinnedToolAppContainer.RunAsync(launch,
+                "job-memory-limit-probe.exe", "cw-job-memory-", "--temp-write 131072",
+                appContainerDeadline.Token);
+            if (tempPositive.OutputTruncated || tempPositive.ExitCode != 44 ||
+                !tempPositive.StdoutText.Contains("temp_write_succeeded=131072", StringComparison.Ordinal))
+                throw new InvalidDataException("AppContainer writable temporary directory positive control failed: " +
+                    "exit=" + tempPositive.ExitCode + ", truncated=" + tempPositive.OutputTruncated + ", " +
+                    tempPositive.StdoutText + tempPositive.StderrText);
+            Console.WriteLine("PASS AppContainer tool wrote 128KiB to its private TEMP while staged inputs remained read-only");
+
+            using CancellationTokenSource tempQuotaDeadline = new(TimeSpan.FromSeconds(15));
+            ToolProcessResult tempOverflow = await WindowsPinnedToolAppContainer.RunAsync(launch,
+                "job-memory-limit-probe.exe", "cw-job-memory-", "--temp-write 8388608",
+                tempQuotaDeadline.Token, testOnlyMaximumPrivateTempBytes: 1024 * 1024);
+            if (!tempOverflow.OutputTruncated)
+                throw new InvalidDataException("AppContainer private TEMP quota did not terminate an over-limit writer.");
+            Console.WriteLine("PASS AppContainer private TEMP writer was terminated above the 1MiB test quota and journal cleanup completed");
+
             using (Process waitControl = Process.Start(new ProcessStartInfo
             {
                 FileName = executable, WorkingDirectory = stage.FullName, UseShellExecute = false,

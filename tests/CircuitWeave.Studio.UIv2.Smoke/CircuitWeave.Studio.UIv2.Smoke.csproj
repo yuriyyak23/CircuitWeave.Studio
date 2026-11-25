@@ -29,6 +29,8 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceEditorUiState.cs" Link="SourceEditorUiState.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceOpenDocument.cs" Link="SourceOpenDocument.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceSymbolFacts.cs" Link="SourceSymbolFacts.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceAdmissionProjection.cs" Link="SourceAdmissionProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/BridgeHwirDigestProjection.cs" Link="BridgeHwirDigestProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceSnapshotComparison.cs" Link="SourceSnapshotComparison.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Graph/HwirGraphProjection.cs" Link="HwirGraphProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Graph/HwirGraphCapture.cs" Link="HwirGraphCapture.cs" />
@@ -107,6 +109,10 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Analytics/EngineeringAnalyticsProjection.cs" Link="EngineeringAnalyticsProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/PassiveToolProfile.cs" Link="PassiveToolProfile.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/GraphvizActionPolicy.cs" Link="GraphvizActionPolicy.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/VeribleActionPolicy.cs" Link="VeribleActionPolicy.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/IverilogActionPolicy.cs" Link="IverilogActionPolicy.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/RtlToolActionConcurrencyPolicy.cs" Link="RtlToolActionConcurrencyPolicy.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/NextpnrVersionActionPolicy.cs" Link="NextpnrVersionActionPolicy.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Waveforms/GtkWaveActionPolicy.cs" Link="GtkWaveActionPolicy.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Settings/SettingsWizardDraftPolicy.cs" Link="SettingsWizardDraftPolicy.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Pages/OverviewFocusPolicy.cs" Link="OverviewFocusPolicy.cs" />
@@ -114,6 +120,8 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Traceability/ExactSourceTarget.cs" Link="ExactSourceTarget.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Traceability/TraceabilityProjection.cs" Link="TraceabilityProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalWorkspaceProjection.cs" Link="PhysicalWorkspaceProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalExperimentSummary.cs" Link="PhysicalExperimentSummary.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalToolIdentityProjection.cs" Link="PhysicalToolIdentityProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalReportState.cs" Link="PhysicalReportState.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalObservationProjection.cs" Link="PhysicalObservationProjection.cs" />
   </ItemGroup>

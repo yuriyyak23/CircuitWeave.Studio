@@ -5,8 +5,10 @@ using CircuitWeave.Studio.UIv2.Evidence;
 namespace CircuitWeave.Studio.UIv2.Traceability;
 
 public enum TraceRelationStatus { ExactPublished, Unmapped, Ambiguous, NotAvailable }
+public enum TraceSourceArtifactStatus { Unmapped, Ambiguous, NotAvailable }
+public enum TraceRtlRelationStatus { Unmapped, Ambiguous, NotAvailable }
 
-/// <summary>Source-map correspondence only. RTL names are candidate hints, never net identities.</summary>
+/// <summary>Source-map correspondence only; opaque source identities and RTL names are not byte/net identities.</summary>
 public sealed record TraceRelationRow(string Key, string? GraphNodeId,
     StudioImportedSourceMapping? Mapping, TraceRelationStatus Status, string Reason);
 
@@ -36,8 +38,49 @@ public sealed record TraceabilityDifference(bool Comparable, int Added, int Remo
 /// </summary>
 public static class TraceabilityProjector
 {
-    public const int MaxProjectedRows = 4096;
+    // Current Core publications can exceed 8k explicit Source→HWIR rows. Keep a
+    // bounded preview with headroom so those publications remain fully searchable.
+    public const int MaxProjectedRows = 16_384;
     public const int PageSize = 24;
+
+    /// <summary>
+    /// The current source-map contract has no exact RTL artifact/SHA, revision,
+    /// endpoint and lineage binding. A signal-name hint never upgrades this axis.
+    /// </summary>
+    public static TraceRtlRelationStatus RtlRelation(TraceRelationRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return row.Status switch
+        {
+            TraceRelationStatus.Ambiguous => TraceRtlRelationStatus.Ambiguous,
+            TraceRelationStatus.NotAvailable => TraceRtlRelationStatus.NotAvailable,
+            _ => TraceRtlRelationStatus.Unmapped
+        };
+    }
+
+    /// <summary>
+    /// SourceMap v1 has no captured-source artifact ID/SHA or digest-domain
+    /// binding. Its opaque SourceIdentityDigest cannot establish source bytes.
+    /// </summary>
+    public static TraceSourceArtifactStatus SourceArtifactRelation(TraceRelationRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return row.Status switch
+        {
+            TraceRelationStatus.Ambiguous => TraceSourceArtifactStatus.Ambiguous,
+            TraceRelationStatus.NotAvailable => TraceSourceArtifactStatus.NotAvailable,
+            _ => TraceSourceArtifactStatus.Unmapped
+        };
+    }
+
+    /// <summary>A bounded signal-name hint for inspection; not an admitted relation.</summary>
+    public static string? CandidateRtlSignalHint(TraceRelationRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        string? signal = row.Status == TraceRelationStatus.ExactPublished
+            ? row.Mapping?.RtlSignal : null;
+        return string.IsNullOrWhiteSpace(signal) ? null : signal;
+    }
 
     public static IReadOnlyList<TraceRelationRow> Filter(TraceabilitySnapshot snapshot,
         string search, TraceRelationStatus? status)
@@ -85,11 +128,6 @@ public static class TraceabilityProjector
 
     private static bool IsSha(string? sha) => sha is { Length: 64 } && sha.All(char.IsAsciiHexDigit);
 
-    private static (string Assembly, string Repository, string Commit,
-        string Path, int? Line, int? Column, string? Symbol) Location(StudioImportedSourceMapping m) =>
-        (m.Assembly, m.Source.Repository, m.Source.Commit, m.Source.RelativePath,
-            m.Source.Line, m.Source.Column, m.Source.Symbol);
-
     public static TraceabilitySnapshot Build(StudioWorkspaceSession? session, long revision, bool stale)
     {
         if (session is null) return new("", revision, "", null, null, null, null,
@@ -111,46 +149,48 @@ public static class TraceabilityProjector
             !string.IsNullOrWhiteSpace(m.GraphNodeId)).GroupBy(m => m.GraphNodeId, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         var graphById = session.Graph.Nodes.ToLookup(n => n.Id, StringComparer.Ordinal);
-        Dictionary<(string, string, string, string, int?, int?, string?), int> locationCounts =
-            mappings.Where(m => m is not null && m.Source is not null)
-                .GroupBy(Location).ToDictionary(g => g.Key, g => g.Count());
         HashSet<string> mapped = new(StringComparer.Ordinal);
         List<TraceRelationRow> rows = new();
         int total = 0;
         foreach (StudioImportedSourceMapping mapping in mappings)
         {
             string? id = mapping?.GraphNodeId;
+            StudioSourceLocation? source = mapping?.Source;
             if (id is not null) mapped.Add(id);
             int ordinal = total++;
             if (rows.Count == MaxProjectedRows) continue;
 
-            bool malformed = mapping is null || mapping.Source is null ||
+            bool malformed = mapping is null || source is null ||
                 string.IsNullOrWhiteSpace(id);
             IEnumerable<StudioGraphNode> candidates = malformed ? [] : graphById[id!];
             int candidateCount = candidates.Count();
             bool ambiguous = !malformed &&
-                (nodeCounts.GetValueOrDefault(id!) != 1 ||
-                 locationCounts.GetValueOrDefault(Location(mapping!)) != 1 ||
-                 candidateCount > 1);
+                (nodeCounts.GetValueOrDefault(id!) != 1 || candidateCount > 1);
             StudioGraphNode? node = candidateCount == 1 ? candidates.First() : null;
-            if (node?.Source is not null && !malformed && node.Source != mapping!.Source)
+            if (node?.Source is not null && source is not null && node.Source != source)
                 ambiguous = true;
-            bool identity = !malformed && IsSha(mapping!.SourceIdentityDigest) &&
+            bool identity = !malformed && mapping is not null && source is not null &&
+                IsSha(mapping.SourceIdentityDigest) &&
+                (string.IsNullOrEmpty(mapping.HwirNodeId) ||
+                 ExactSourceTargets.MatchesHwirHint(mapping.HwirNodeId, id!)) &&
                 !string.IsNullOrWhiteSpace(mapping.Assembly) &&
-                !string.IsNullOrWhiteSpace(mapping.Source.Repository) &&
-                !string.IsNullOrWhiteSpace(mapping.Source.Commit) &&
-                SafePath(mapping.Source.RelativePath) &&
-                mapping.Source.Line is null or > 0 && mapping.Source.Column is null or > 0;
+                !string.IsNullOrWhiteSpace(source.Repository) &&
+                !string.IsNullOrWhiteSpace(source.Commit) &&
+                SafePath(source.RelativePath) &&
+                source.Line is null or > 0 && source.Column is null or > 0;
             TraceRelationStatus status = ambiguous || malformed ? TraceRelationStatus.Ambiguous :
                 !admitted ? TraceRelationStatus.NotAvailable :
                 node is null || !identity ? TraceRelationStatus.Unmapped :
                 TraceRelationStatus.ExactPublished;
             string reason = status switch
             {
-                TraceRelationStatus.Ambiguous => "Duplicate node/location, contradictory source origin or malformed row; cross-probe blocked.",
+                TraceRelationStatus.Ambiguous => "Duplicate graph-node identity, contradictory source origin or malformed row; cross-probe blocked.",
                 TraceRelationStatus.NotAvailable => stale ? "Stale revision; revalidate publication." :
                     "Source-map/default graph missing, unpinned or outside accepted project scope.",
-                TraceRelationStatus.Unmapped => "Source identity invalid or graph node absent; no inferred link.",
+                TraceRelationStatus.Unmapped => mapping?.HwirNodeId is { Length: > 0 } hwirHint &&
+                    !ExactSourceTargets.MatchesHwirHint(hwirHint, id!)
+                        ? "Declared HWIR endpoint conflicts with graph-node ID; no inferred link."
+                        : "Source identity invalid or graph node absent; no inferred link.",
                 _ => "Unique inspected source-map correspondence to the default graph; structural, not proof."
             };
             rows.Add(new("map:" + ordinal, id, mapping, status, reason));

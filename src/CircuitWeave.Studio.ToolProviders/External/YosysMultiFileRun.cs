@@ -86,10 +86,10 @@ public sealed class YosysMultiFileRun
 
             Task<ToolExecutionReceipt> ExecuteAsync(ApprovedToolAction selected)
             {
-                StudioToolRequest request = new StudioToolRequest("yosys", selected.ExactArguments, stage.Root, Budget);
+                AppContainerInputTreeManifest inputTree = stage.CreateAppContainerInputManifest();
+                StudioToolRequest request = inputTree.Bind(new StudioToolRequest("yosys", selected.ExactArguments, stage.Root, Budget));
                 bridge.ApprovalGate.ApproveOnce(request, selected.Id, selected.Permission);
-                return bridge.Executor.RunDetailedWithInputTreeAsync(request,
-                    stage.CreateAppContainerInputManifest(), cancellationToken);
+                return bridge.Executor.RunDetailedWithInputTreeAsync(request, inputTree, cancellationToken);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

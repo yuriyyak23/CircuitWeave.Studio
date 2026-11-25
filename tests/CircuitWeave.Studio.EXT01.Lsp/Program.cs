@@ -376,7 +376,8 @@ internal static class Program
             var provider = new ApprovedToolProvider("slang-server", "0.3.1", digest,
                 install.FullName, exe, stage.Root, [action]);
             var bridge = new ApprovedToolBridge(new ApprovedToolRegistry([provider]), duplexRunner: runner);
-            var request = new StudioToolRequest("slang-server", [], stage.Root, TimeSpan.FromSeconds(2));
+            var request = stage.CreateAppContainerInputManifest().Bind(
+                new StudioToolRequest("slang-server", [], stage.Root, TimeSpan.FromSeconds(2)));
             var service = new SlangDefinitionSession(bridge.Executor, stage,
                 "0.3.1", digest, Digest);
             var denied = await service.FindAsync(request, origin);

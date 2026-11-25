@@ -31,7 +31,7 @@ internal static class LintSandboxSmoke
                 { ["input.sv"] = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(input))) }, [""]);
             async Task<ToolExecutionReceipt> Run(ApprovedToolAction action)
             {
-                var request = new StudioToolRequest(provider.Id, action.ExactArguments, stage.FullName, TimeSpan.FromSeconds(5));
+                var request = inputTree.Bind(new StudioToolRequest(provider.Id, action.ExactArguments, stage.FullName, TimeSpan.FromSeconds(5)));
                 bridge.ApprovalGate.ApproveOnce(request, action.Id, action.Permission);
                 return await bridge.Executor.RunDetailedWithInputTreeAsync(request, inputTree);
             }

@@ -4,6 +4,7 @@ using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Source;
 using CircuitWeave.Studio.UIv2.Services;
+using CircuitWeave.Studio.Integration;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
@@ -17,6 +18,11 @@ using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Views;
 
+internal sealed record SourceProjectionIdentity(StudioWorkspaceSession? Session,
+    long Revision, string Identity);
+internal sealed record SourceTreeOptions(string Query, IReadOnlySet<string> Collapsed,
+    bool GroupFiles);
+
 /// <summary>
 /// Native, read-only C# source editor. All text comes exclusively from accepted
 /// StudioWorkspaceSession.CapturedSourceTexts, never a live path or compiler.
@@ -24,6 +30,8 @@ namespace CircuitWeave.Studio.UIv2.Views;
 internal sealed class SourceWorkspacePage : Component<SourcePageProps>
 {
     private const int MaxLocalInputs = 32;
+    private static readonly IReadOnlySet<string> EmptyCollapsed =
+        new HashSet<string>(StringComparer.Ordinal);
     private readonly SyntaxThemeObserver _syntaxTheme = new();
     private bool _pickingInput;
     private long _inputGeneration;
@@ -38,7 +46,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             ? Props.EditorState
             : SourceEditorUiState.Initial(Props.Session?.Project.ProjectId, Props.Revision);
         string symbolSearch = editor.SymbolQuery;
-        IReadOnlySet<string> collapsed = editor.Collapsed ?? new HashSet<string>(StringComparer.Ordinal);
+        IReadOnlySet<string> collapsed = editor.Collapsed ?? EmptyCollapsed;
         string? selectedKey = editor.SelectedKey;
         string codeSearch = editor.CodeQuery;
         string goToLine = editor.GoToText;
@@ -81,12 +89,18 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
 
         SourceWorkspaceIndex index = UseMemo(() =>
             SourceWorkspaceIndex.ForAcceptedSession(Props.Session),
-            new object[] { Props.Session!, Props.Revision });
+            Props.Session, Props.Revision);
+        IReadOnlyList<SourceAdmissionRow> admissionRows = UseMemo(() =>
+            SourceAdmissionProjection.Build(Props.Session?.SourceInventory, Props.Stale),
+            Props.Session, Props.Revision, Props.Stale);
         // Tab trust depends on accepted identity + member anchor, not on every
         // keystroke changing a per-file cursor. Avoid repeated 25k-symbol scans.
         string tabIdentitySignature = string.Concat(editor.Documents.Select(d =>
             d.Key.Length + ":" + d.Key +
             d.SelectedEntryKey.Length + ":" + d.SelectedEntryKey));
+        SourceProjectionIdentity tabIdentity = UseMemo(
+            () => new SourceProjectionIdentity(Props.Session, Props.Revision, tabIdentitySignature),
+            Props.Session, Props.Revision, tabIdentitySignature);
         IReadOnlyDictionary<string, bool> tabValid = UseMemo(() =>
         {
             Dictionary<string, bool> states = new(StringComparer.Ordinal);
@@ -98,7 +112,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                     candidates[0].IsCurrent(Props.Session, Props.Revision, index);
             }
             return states;
-        }, new object[] { Props.Session!, Props.Revision, index, tabIdentitySignature });
+        }, tabIdentity, index);
 
         if (Props.Session is null)
             return VStack(10,
@@ -109,9 +123,13 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                     .AutomationName(T("Open a validated Studio publication"))).Padding(16);
 
         IReadOnlyList<SourceOutlineEntry> matches = UseMemo(() => index.Find(symbolSearch, blockingOnly),
-            new object[] { index, symbolSearch, blockingOnly });
-        IReadOnlyList<SourceTreeRow> tree = UseMemo(() => index.VisibleTree(symbolSearch, collapsed,
-            groupFiles, blockingOnly), new object[] { index, symbolSearch, collapsed, groupFiles, blockingOnly });
+            index, symbolSearch, blockingOnly);
+        SourceTreeOptions treeOptions = UseMemo(
+            () => new SourceTreeOptions(symbolSearch, collapsed, groupFiles),
+            symbolSearch, collapsed, groupFiles);
+        IReadOnlyList<SourceTreeRow> tree = UseMemo(() => index.VisibleTree(treeOptions.Query,
+            treeOptions.Collapsed, treeOptions.GroupFiles, blockingOnly),
+            index, treeOptions, blockingOnly);
         SourceOutlineEntry? selected = index.FindUniqueByKey(selectedKey);
         selected ??= index.Entries.FirstOrDefault(e => e.IsMember &&
             e.TextState == SourceTextState.Available && !index.IsAmbiguous(e)) ??
@@ -120,12 +138,12 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
 
         SourceDocumentIdentity? identity = UseMemo(() => SourceDocumentIdentity.Capture(
             Props.Session, Props.Revision, selected),
-            new object[] { Props.Session, Props.Revision, selected?.Key ?? "" });
+            Props.Session, Props.Revision, selected?.Key ?? "");
         // Never display captured text without BOTH inspected source containers and a
         // unique exact typed identity, even when a forged dictionary contains text.
         SourceDocumentModel? document = UseMemo(() => identity is null || selected is null
             ? null : index.OpenText(selected),
-            new object[] { index, identity! });
+            index, identity);
         UseEffect(() =>
         {
             if (document is null) return static () => { };
@@ -150,26 +168,29 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             selectedKey == selected?.Key ? firstLine : selected?.Line ?? 1);
         IReadOnlyList<SourceCodeLine> visible = document?.VisibleWindow(start) ?? [];
         IReadOnlyList<SourceSearchHit> hits = UseMemo(() => document?.Search(codeSearch) ?? [],
-            new object[] { document!, codeSearch });
+            document, codeSearch);
         SourceWorkspaceSelection? selection = selected is null ? null :
             SourceWorkspaceSelection.Capture(Props.Session, Props.Revision, selected);
         string block = SourceHwirJump.BlockReason(Props.Session, selection,
             Props.Revision, Props.Stale);
 
+        SourceProjectionIdentity factsIdentity = UseMemo(
+            () => new SourceProjectionIdentity(Props.Session, Props.Revision, selected?.Key ?? ""),
+            Props.Session, Props.Revision, selected?.Key ?? "");
         SourceSymbolFacts facts = UseMemo(() => SourceSymbolFacts.Capture(
-            Props.Session, Props.Revision, selected, Props.Stale),
-            new object[] { Props.Session!, Props.Revision, selected?.Key ?? "", Props.Stale });
+            factsIdentity.Session, factsIdentity.Revision, selected, Props.Stale),
+            factsIdentity, Props.Stale);
         bool sameFacts = ReferenceEquals(facts, dependencyBrowse.Facts);
         string dependencyQuery = sameFacts ? dependencyBrowse.Query : "";
         int dependencyPage = sameFacts ? dependencyBrowse.Page : 0;
         var matchingDependencies = UseMemo(
-            () => facts.FilterDependencies(dependencyQuery), new object[] { facts, dependencyQuery });
+            () => facts.FilterDependencies(dependencyQuery), facts, dependencyQuery);
         int dependencyPages = (matchingDependencies.Count + SourceSymbolFacts.DependenciesPerPage - 1) /
             SourceSymbolFacts.DependenciesPerPage;
         SourceComparisonPin? currentPin = SourceComparisonPin.Capture(identity, document);
         SourceComparisonResult? difference = UseMemo(() => compareOpen
             ? SourceComparisonResult.Compare(Props.Pinned, currentPin) : null,
-            new object[] { compareOpen, Props.Pinned!, currentPin! });
+            compareOpen, Props.Pinned, currentPin);
 
         void GoTo(int line, int column = 0, bool hideHits = false)
         {
@@ -377,6 +398,15 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             TextBlock(T("Published root project")).Bold(),
             TextBlock(UiSafetyPolicy.Preview(Props.Session.SourceInventory?.Project ?? "Unavailable", 220))
                 .TextWrapping(TextWrapping.Wrap),
+            Border(ScrollView(VStack(3,
+                TextBlock(T("Source admission · producer-reported, unqualified")).Bold(),
+                ForEach(admissionRows, row => TextBlock(T(row.Label) + ": " +
+                    UiSafetyPolicy.Preview(row.Value, 180))
+                    .TextWrapping(TextWrapping.Wrap)
+                    .IsTextSelectionEnabled()
+                    .WithKey(row.Label))
+            ).Padding(6))).Background(Theme.CardBackground)
+                .AutomationName(T("Bounded source admission and producer stage summary")),
             HStack(8,
                 TextBlock(T("Solution Explorer")).Bold().VAlign(VerticalAlignment.Center),
                 Button("+", () => _ = AddCSharpInputAsync())

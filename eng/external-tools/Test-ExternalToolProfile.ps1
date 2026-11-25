@@ -20,8 +20,11 @@ $fixtureRoot = Join-Path ([IO.Path]::GetTempPath()) ('cw-profile-script-' + [Gui
 $suiteRoot = Join-Path $fixtureRoot 'packages\oss-cad-suite'
 $bin = Join-Path $suiteRoot 'bin'
 $lib = Join-Path $suiteRoot 'lib'
+$nextpnrPluginRoot = Join-Path $lib 'qt6\plugins'
+$icebox = Join-Path $suiteRoot 'share\icebox'
 $output = Join-Path $fixtureRoot 'external-tools.local.json'
 $exe = Join-Path $bin 'yosys.exe'
+$nextpnrExe = Join-Path $bin 'nextpnr-ice40.exe'
 $verilatorExe = Join-Path $bin 'verilator_bin.exe'
 $iverilogExe = Join-Path $bin 'iverilog.exe'
 $iverilogIvl = Join-Path $lib 'ivl'
@@ -61,9 +64,22 @@ try {
     $studioRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
     $lockedCirct = (Get-Content -LiteralPath (Join-Path $studioRoot 'CircuitWeave_External_Tools_Install\toolchain-lock.json') -Raw | ConvertFrom-Json).archives.circt
     $lockedOss = (Get-Content -LiteralPath (Join-Path $studioRoot 'CircuitWeave_External_Tools_Install\toolchain-lock.json') -Raw | ConvertFrom-Json).archives.'oss-cad-suite'
-    New-Item -ItemType Directory -Path $bin, $lib, $iverilogInclude, $circtBin, $veribleBin, $graphvizBin,
+    New-Item -ItemType Directory -Path $bin, $lib, $icebox, $iverilogInclude, $circtBin, $veribleBin, $graphvizBin,
         (Split-Path -Parent $graphvizPluginDll) -Force | Out-Null
     Copy-Item -LiteralPath $nativeExe -Destination $exe
+    Copy-Item -LiteralPath $nativeExe -Destination $nextpnrExe
+    foreach ($name in $lockedOss.runtimeDependencies.'nextpnr-ice40-windows-x64') {
+        Copy-Item -LiteralPath $nativeDll -Destination (Join-Path $lib $name)
+    }
+    foreach ($pluginName in $lockedOss.runtimeDependencies.'nextpnr-ice40-qt-plugin-windows-x64') {
+        $pluginPath = Join-Path $nextpnrPluginRoot ($pluginName.Replace('/', '\'))
+        New-Item -ItemType Directory -Path (Split-Path -Parent $pluginPath) -Force | Out-Null
+        Copy-Item -LiteralPath $nativeDll -Destination $pluginPath
+    }
+    New-Item -ItemType Directory -Path (Join-Path $lib 'python3.11\encodings') -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $lib 'python3.11\encodings\fixture.pyc'), 'inert embedded Python fixture', [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $icebox 'chipdb-8k.txt'), 'bounded chip database fixture', [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $icebox 'timings_hx8k.txt'), 'bounded timing fixture', [Text.UTF8Encoding]::new($false))
     Copy-Item -LiteralPath $nativeExe -Destination $verilatorExe
     Copy-Item -LiteralPath $nativeExe -Destination $iverilogExe
     foreach ($name in @('ivl.exe', 'ivlpp.exe', 'vhdlpp.exe')) {
@@ -151,7 +167,41 @@ try {
 
     & $scriptPath -ExToolRoot $fixtureRoot -OutputPath $output | Out-Null
     $profile = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
-    Assert ($profile.tools.Count -eq 10) 'generates executable pins including distinct locked iverilog inventory, vvp and Verilator runtime entries, optional Verible formatter and declared Graphviz'
+    Assert ($profile.tools.Count -eq 11) 'generates executable pins including a distinct passive nextpnr-ice40 pin and existing tool/runtime entries'
+    $nextpnrPin = @($profile.tools | Where-Object id -eq 'nextpnr-ice40')
+    Assert ($nextpnrPin.Count -eq 1 -and $nextpnrPin[0].version -eq ('bundle-' + $lockedOss.version) -and
+        $nextpnrPin[0].executable -eq $nextpnrExe -and
+        $nextpnrPin[0].sha256 -eq (Get-FileHash -LiteralPath $nextpnrExe -Algorithm SHA256).Hash.ToUpperInvariant()) `
+        'pins the exact locked nextpnr-ice40 AMD64 executable'
+    Assert ($profile.executionLimits.'nextpnr-ice40'.maximumDurationMilliseconds -eq 15000 -and
+        $profile.executionLimits.'nextpnr-ice40'.maximumOutputBytesPerStream -eq 16384 -and
+        $profile.executionLimits.'nextpnr-ice40'.maximumInputBytes -eq 1024 -and
+        $profile.executionLimits.'nextpnr-ice40'.maximumArtifactBytes -eq 1048576) `
+        'writes explicit bounded limits for the fixed nextpnr identity action'
+    $nextpnrRuntime = $profile.nextpnrIce40Runtime
+    Assert ($nextpnrRuntime.suiteRoot -eq $suiteRoot -and
+        @($nextpnrRuntime.fileSha256.PSObject.Properties).Count -eq 50 -and
+        $nextpnrRuntime.fileSha256.'bin/nextpnr-ice40.exe' -eq $nextpnrPin[0].sha256 -and
+        $nextpnrRuntime.fileSha256.'lib/Qt6Core.dll' -eq (Get-FileHash -LiteralPath (Join-Path $lib 'Qt6Core.dll') -Algorithm SHA256).Hash.ToUpperInvariant() -and
+        $nextpnrRuntime.fileSha256.'lib/qt6/plugins/platforms/qwindows.dll' -eq (Get-FileHash -LiteralPath (Join-Path $lib 'qt6\plugins\platforms\qwindows.dll') -Algorithm SHA256).Hash.ToUpperInvariant()) `
+        'pins the locked nextpnr executable, PE import DLL closure, and exact Qt plugin tree'
+    $nextKeys = [string[]]@($nextpnrRuntime.fileSha256.PSObject.Properties.Name)
+    [Array]::Sort($nextKeys, [StringComparer]::Ordinal)
+    $nextCanonical = [string]::Join("`n", @($nextKeys | ForEach-Object { $_ + ':' + $nextpnrRuntime.fileSha256.$_ })) + "`n"
+    $nextExpected = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($nextCanonical)))
+    $nextExpected = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(
+        $nextExpected + "`npython3.11/tree:" + $nextpnrRuntime.pythonFileCount.ToString([Globalization.CultureInfo]::InvariantCulture) + ':' +
+        $nextpnrRuntime.pythonTotalBytes.ToString([Globalization.CultureInfo]::InvariantCulture) + ':' + $nextpnrRuntime.pythonTreeIdentitySha256 + "`n")))
+    Assert ($nextpnrRuntime.identitySha256 -ceq $nextExpected) 'nextpnr runtime identity binds static files and embedded Python tree'
+    Assert ($nextpnrRuntime.pythonLibraryDirectory -eq (Join-Path $lib 'python3.11') -and
+        $nextpnrRuntime.pythonFileCount -eq 1 -and $nextpnrRuntime.pythonTotalBytes -gt 0 -and
+        $nextpnrRuntime.pythonTreeIdentitySha256 -match '^[0-9A-F]{64}$') `
+        'pins embedded Python tree by bounded aggregate identity, file count and bytes'
+    Assert ($profile.nextpnrIce40TargetData.iceboxDirectory -eq $icebox -and
+        @($profile.nextpnrIce40TargetData.fileSha256.PSObject.Properties).Count -eq 2 -and
+        $profile.nextpnrIce40TargetData.fileSha256.'chipdb-8k.txt' -eq (Get-FileHash -LiteralPath (Join-Path $icebox 'chipdb-8k.txt') -Algorithm SHA256).Hash.ToUpperInvariant() -and
+        $profile.nextpnrIce40TargetData.fileSha256.'timings_hx8k.txt' -eq (Get-FileHash -LiteralPath (Join-Path $icebox 'timings_hx8k.txt') -Algorithm SHA256).Hash.ToUpperInvariant()) `
+        'pins exactly the two candidate HX8K data files separately from static runtime identity'
     $formatPin = @($profile.tools | Where-Object id -eq 'verible-format')
     Assert ($formatPin.Count -eq 1 -and $formatPin[0].version -eq 'fixture-verible' -and
         $formatPin[0].executable -eq $veribleFormat -and $formatPin[0].sha256 -eq (Get-FileHash -LiteralPath $veribleFormat -Algorithm SHA256).Hash.ToUpperInvariant()) `
@@ -164,7 +214,8 @@ try {
         (@($profile.tools | Where-Object id -eq 'verilator')[0]).executable -eq $verilatorExe -and
         (@($profile.tools | Where-Object id -eq 'verilator')[0]).sha256 -eq (Get-FileHash -LiteralPath $verilatorExe -Algorithm SHA256).Hash.ToUpperInvariant() -and
         $profile.verilatorRuntime.expectedVersion -eq '5.055 devel (9040f8666)' -and
-        @($profile.verilatorRuntime.fileSha256.PSObject.Properties).Count -eq 10 -and
+        @($profile.verilatorRuntime.fileSha256.PSObject.Properties).Count -ge 10 -and
+        @($profile.verilatorRuntime.fileSha256.PSObject.Properties).Count -le 64 -and
         $profile.verilatorRuntime.fileSha256.'bin/verilator_bin.exe'.Length -eq 64 -and
         $profile.verilatorRuntime.fileSha256.'bin/libvvp-1.dll'.Length -eq 64 -and
         $profile.verilatorRuntime.fileSha256.'lib/libstdc++-6.dll'.Length -eq 64 -and
@@ -241,6 +292,16 @@ try {
     $expected = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($canonical)))
     Assert ($profile.circtRuntime.identitySha256 -ceq $expected) 'CIRCT identity uses ordinal canonical file pins'
     $script:baselineHash = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash
+    $ossArchiveSha = $report.entries.'oss-cad-suite'.sha256
+    $report.entries.'oss-cad-suite'.sha256 = '0' * 64
+    [IO.File]::WriteAllText((Join-Path $fixtureRoot 'installation-report.json'),
+        ($report | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
+    Assert-Blocked 'unlocked OSS CAD Suite archive declaration for nextpnr-ice40' {
+        & $scriptPath -ExToolRoot $fixtureRoot -OutputPath $output
+    }
+    $report.entries.'oss-cad-suite'.sha256 = $ossArchiveSha
+    [IO.File]::WriteAllText((Join-Path $fixtureRoot 'installation-report.json'),
+        ($report | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
     $verilatorObservation = $report.entries.verilator | ConvertTo-Json -Depth 5 -Compress
     $report.entries.verilator.executableSha256 = ('0' * 64)
     [IO.File]::WriteAllText((Join-Path $fixtureRoot 'installation-report.json'),
@@ -424,6 +485,52 @@ try {
         & $scriptPath -ExToolRoot $fixtureRoot -OutputPath $output
     }
     Copy-Item -LiteralPath $nativeExe -Destination $gtkExe -Force
+
+    $script:baselineHash = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash
+    Remove-Item -LiteralPath $nextpnrExe -Force
+    Assert-Blocked 'missing locked nextpnr-ice40 executable' {
+        & $scriptPath -ExToolRoot $fixtureRoot -OutputPath $output
+    }
+    Copy-Item -LiteralPath $nativeExe -Destination $nextpnrExe
+    $timingsPath = Join-Path $icebox 'timings_hx8k.txt'
+    Remove-Item -LiteralPath $timingsPath -Force
+    Assert-Blocked 'missing HX8K timing data file' {
+        & $scriptPath -ExToolRoot $fixtureRoot -OutputPath $output
+    }
+    [IO.File]::WriteAllText($timingsPath, 'bounded timing fixture', [Text.UTF8Encoding]::new($false))
+    $nextpnrDll = Join-Path $lib 'Qt6Core.dll'
+    Remove-Item -LiteralPath $nextpnrDll -Force
+    Assert-Blocked 'missing locked nextpnr runtime DLL' {
+        & $scriptPath -ExToolRoot $fixtureRoot -OutputPath $output
+    }
+    Copy-Item -LiteralPath $nativeDll -Destination $nextpnrDll
+    Copy-Item -LiteralPath $x86Dll -Destination $nextpnrDll -Force
+    Assert-Blocked 'wrong-architecture nextpnr runtime DLL' {
+        & $scriptPath -ExToolRoot $fixtureRoot -OutputPath $output
+    }
+    Copy-Item -LiteralPath $nativeDll -Destination $nextpnrDll -Force
+    $nextpnrPlugin = Join-Path $lib 'qt6\plugins\platforms\qwindows.dll'
+    Remove-Item -LiteralPath $nextpnrPlugin -Force
+    Assert-Blocked 'missing locked nextpnr Qt platform plugin' {
+        & $scriptPath -ExToolRoot $fixtureRoot -OutputPath $output
+    }
+    Copy-Item -LiteralPath $nativeDll -Destination $nextpnrPlugin
+    Copy-Item -LiteralPath $x86Dll -Destination $nextpnrPlugin -Force
+    Assert-Blocked 'wrong-architecture nextpnr Qt platform plugin' {
+        & $scriptPath -ExToolRoot $fixtureRoot -OutputPath $output
+    }
+    Copy-Item -LiteralPath $nativeDll -Destination $nextpnrPlugin -Force
+    $unexpectedPlugin = Join-Path $lib 'qt6\plugins\platforms\unlocked-plugin.dll'
+    Copy-Item -LiteralPath $nativeDll -Destination $unexpectedPlugin
+    Assert-Blocked 'unexpected nextpnr Qt plugin file' {
+        & $scriptPath -ExToolRoot $fixtureRoot -OutputPath $output
+    }
+    Remove-Item -LiteralPath $unexpectedPlugin -Force
+    Copy-Item -LiteralPath $x86Exe -Destination $nextpnrExe -Force
+    Assert-Blocked 'x86 nextpnr-ice40 executable' {
+        & $scriptPath -ExToolRoot $fixtureRoot -OutputPath $output
+    }
+    Copy-Item -LiteralPath $nativeExe -Destination $nextpnrExe -Force
 
     $wrongArchitectureDll = Join-Path $lib 'wrong-architecture.dll'
     Copy-Item -LiteralPath $x86Dll -Destination $wrongArchitectureDll

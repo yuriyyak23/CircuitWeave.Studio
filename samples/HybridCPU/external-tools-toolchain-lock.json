@@ -1,0 +1,86 @@
+{
+  "schema": "circuitweave.external-tools-bootstrap/v1",
+  "asOf": "2026-11-11",
+  "warnings": [
+    "Pinning an archive digest verifies that downloaded asset only. It does not qualify HDL functionality or verify compiler evidence.",
+    "Python direct versions are pinned, but transitive Python wheels are not hash-locked; the development venv is NOT a production supply-chain lock.",
+    "Cloning Flutter/Dart/Rust sources is not equivalent to installing an operational viewer or a .NET FFI.",
+    "Do not let Studio or untrusted project files invoke this installer automatically."
+  ],
+  "archives": {
+    "oss-cad-suite": {
+      "version": "2026-11-10",
+      "purpose": "Yosys, slang, SBY, EQY, MCY, Verilator, Icarus, solvers, nextpnr, Surfer, GTKWave, cocotb",
+      "assets": {
+        "windows-x64": {"url": "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-11-10/oss-cad-suite-windows-x64-20261110.tgz", "sha256": "d6fac6825bc6f3ed4295fe521804a21358c5e84fb08df5e701584aee885c5657"},
+        "linux-x64": {"url": "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-11-10/oss-cad-suite-linux-x64-20261110.tgz", "sha256": "9571b5e82a20d7710d3452704644927b0df0068ae7258e944f9fc03b3940bb8f"},
+        "linux-arm64": {"url": "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-11-10/oss-cad-suite-linux-arm64-20261110.tgz", "sha256": "fc4182968adccf1090eaf2aa280b7172e5cef77e9672a64cc9480b4dee9d7266"}
+      },
+      "runtimeDependencies": {
+        "nextpnr-ice40-windows-x64": [
+          "iconv.dll", "icudata76.dll", "icui18n76.dll", "icuuc76.dll",
+          "libboost_program_options-mt-x64.dll", "libboost_thread-mt-x64.dll",
+          "libcrypto-3-x64.dll",
+          "libbz2-1.dll", "libexpat-1.dll", "libfontconfig-1.dll", "libfreetype-6.dll",
+          "libgcc_s_seh-1.dll", "libglib-2.0-0.dll", "libharfbuzz-0.dll", "libintl-8.dll",
+          "libpcre2-16-0.dll", "libpcre2-8-0.dll", "libpng16-16.dll", "libpython3.11.dll",
+          "libjpeg-62.dll", "libpq.dll", "libsqlite3-0.dll", "libssl-3-x64.dll",
+          "libstdc++-6.dll", "libwinpthread-1.dll", "Qt6Core.dll", "Qt6Gui.dll",
+          "Qt6Network.dll", "Qt6OpenGL.dll", "Qt6OpenGLWidgets.dll", "Qt6Sql.dll",
+          "Qt6Widgets.dll", "zlib1.dll"
+        ],
+        "nextpnr-ice40-qt-plugin-windows-x64": [
+          "generic/qtuiotouchplugin.dll",
+          "imageformats/qgif.dll", "imageformats/qico.dll", "imageformats/qjpeg.dll",
+          "networkinformation/qnetworklistmanager.dll",
+          "platforms/qdirect2d.dll", "platforms/qminimal.dll", "platforms/qoffscreen.dll",
+          "platforms/qwindows.dll",
+          "sqldrivers/qsqlite.dll", "sqldrivers/qsqlodbc.dll", "sqldrivers/qsqlpsql.dll",
+          "styles/qmodernwindowsstyle.dll",
+          "tls/qcertonlybackend.dll", "tls/qopensslbackend.dll", "tls/qschannelbackend.dll"
+        ]
+      }
+    },
+    "slang-server": {
+      "version": "v0.3.1", "purpose": "SystemVerilog language server for Studio",
+      "assets": {
+        "windows-x64": {"url": "https://github.com/hudson-trading/slang-server/releases/download/v0.3.1/slang-server-windows-x64.zip", "sha256": "8ceac5165ad30f0a7bd2cf2501a8152e2dfb9deb370dc72d706daded5ab6a623"},
+        "windows-arm64": {"url": "https://github.com/hudson-trading/slang-server/releases/download/v0.3.1/slang-server-windows-arm64.zip", "sha256": "60f73681fc44e97ec898fcd8c2d775d69e98ab01f70f9ec758a261c6601f1d1a"},
+        "linux-x64": {"url": "https://github.com/hudson-trading/slang-server/releases/download/v0.3.1/slang-server-linux-x64.tar.gz", "sha256": "5162701e675e5b2cc8b43eab1b98a2af8bc2081667fc80d07aa971866bc9b867"},
+        "linux-arm64": {"url": "https://github.com/hudson-trading/slang-server/releases/download/v0.3.1/slang-server-linux-arm64.tar.gz", "sha256": "5cd14dc98e92a622f4627677cc6029f328aed1b8d221a0495fcb4156676264c3"}
+      }
+    },
+    "circt": {
+      "version": "firtool-1.163.0", "purpose": "CIRCT native backend executables; adapter required",
+      "assets": {
+        "windows-x64": {"url": "https://github.com/llvm/circt/releases/download/firtool-1.163.0/circt-full-static-windows-x64.zip", "sha256": "f3e9c208bb7d95b8eee434f9318ed8228768852d1fb8228e67c3f3eecec0079d"},
+        "linux-x64": {"url": "https://github.com/llvm/circt/releases/download/firtool-1.163.0/circt-full-shared-linux-x64.tar.gz", "sha256": "2a3b8a19a8884e7adf9508555346bb9107feb6aaced9ad7fdf247dbf7048a945"}
+      }
+    },
+    "verible": {
+      "version": "v0.0-4298-g085eef05", "purpose": "SystemVerilog lint and formatting",
+      "assets": {
+        "windows-x64": {"url": "https://github.com/chipsalliance/verible/releases/download/v0.0-4298-g085eef05/verible-v0.0-4298-g085eef05-win64.zip", "sha256": "5d22bb16318ec8b1134fdff95ecdcf64a493dfddea7f5ce8fd47c23c63c1da3f"},
+        "linux-x64": {"url": "https://github.com/chipsalliance/verible/releases/download/v0.0-4298-g085eef05/verible-v0.0-4298-g085eef05-linux-static-x86_64.tar.gz", "sha256": "ca83778c7c2b73272277bd670d1851c8caf973fd3283688aeb0d36d4b3598a90"}
+      }
+    }
+  },
+  "python": {"fusesoc": "2.4.7", "edalize": "0.6.8", "peakrdl": "1.5.0"},
+  "gitSources": {
+    "pulp-common-cells": {"url": "https://github.com/pulp-platform/common_cells.git", "commit": "e73baaec2ca665cd80c3c384e9258e35242b829c", "group": "ip", "role": "RTL IP source; not qualified"},
+    "pulp-axi": {"url": "https://github.com/pulp-platform/axi.git", "commit": "d436bd4936ba1c49cd87521df54580c5159114d3", "group": "ip", "role": "AXI IP source; not qualified"},
+    "bender": {"url": "https://github.com/pulp-platform/bender.git", "commit": "e80020910fc91fd223dd64a240fd3bd5fb607b9d", "group": "ip", "role": "HDL dependency manager; build from source separately"},
+    "rohd-schematic-viewer": {"url": "https://github.com/intel/rohd-schematic-viewer.git", "commit": "a55cd71210e8e642add9da553ffb75d974a1775d", "group": "viewers", "role": "Flutter schematic source, not a WinUI control"},
+    "rohd-wave-viewer": {"url": "https://github.com/intel/rohd-wave-viewer.git", "commit": "3951b937d6f32fb3adbccb0632b3ae86e40784b4", "group": "viewers", "role": "Flutter waveform source"},
+    "wavecrux": {"url": "https://github.com/Ferrite-Engineering/wavecrux.git", "commit": "43a8f1a5481804e70dd84f1abbd6e72a1db26dbf", "group": "viewers", "role": "Flutter/Rust source, licensed Apache-2.0 core"},
+    "wellen": {"url": "https://github.com/ekiwi/wellen.git", "commit": "2ce18a4e73bdfbd0f65c87b76512e7cd92291a39", "group": "viewers", "role": "Rust parsing library; NOT a ready .NET binary"}
+  },
+  "manualOrOptional": {
+    "wavecrux-binary": "https://wavecrux.app/download",
+    "rohd-schematic-web": "https://intel.github.io/rohd-schematic-viewer/",
+    "rohd-wave-web": "https://intel.github.io/rohd-wave-viewer/",
+    "graphviz": "https://graphviz.org/download/",
+    "netlistsvg": "https://www.npmjs.com/package/netlistsvg",
+    "slang-lsp": "https://hudson-trading.github.io/slang-server/start/installing/"
+  }
+}

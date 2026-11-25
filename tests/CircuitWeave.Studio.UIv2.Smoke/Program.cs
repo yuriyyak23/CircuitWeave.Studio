@@ -20,6 +20,12 @@ using System.Text;
 using CircuitWeave.Studio.UIv2.Traceability;
 using CircuitWeave.Studio.UIv2.Qa;
 
+bool traceabilityPublication = args.Length == 2 && args[0] == "--traceability-publication";
+if (args.Length != 0 && !traceabilityPublication)
+{
+    throw new ArgumentException("Usage: run without arguments for contract fixtures, or --traceability-publication <studio.project.json> to inspect a real publication through StudioWorkspaceLoader and TraceabilityProjector.");
+}
+
 int checks = 0;
 void Check(bool ok, string name)
 {
@@ -114,6 +120,15 @@ Check(StageCatalog.All.Select(s => s.View).Distinct().Count() == 8, "unique rout
 Check(StageCatalog.All.Select(s => s.Id).SequenceEqual(Enum.GetValues<StageId>()), "stage order");
 Check(StageCatalog.All.All(s => s.Tools.Length > 0), "tool labels");
 Check(ToolRouteCatalog.All.Any(t => t.Id == "gtkwave"), "viewer route inventory");
+Check(ToolRouteCatalog.All.Single(t => t.Id == "verible").Policy ==
+      "Pinned explicit lint/format on admitted RTL",
+    "Verible catalog reflects the existing explicit admitted-RTL actions");
+Check(ToolRouteCatalog.All.Single(t => t.Id == "verilator").Policy ==
+      "Pinned version probe only; compile/simulation blocked",
+    "Verilator catalog distinguishes its version probe from unavailable compile/simulation");
+Check(ToolRouteCatalog.All.Single(t => t.Id == "iverilog").Policy.Contains("compile-only", StringComparison.Ordinal) &&
+      ToolRouteCatalog.All.Single(t => t.Id == "iverilog").Policy.Contains("vvp not launched", StringComparison.Ordinal),
+    "Icarus route advertises compile-only without simulation");
 var docs = DocumentWorkspace.Initial;
 Check(docs.Active == WorkbenchView.Overview, "overview initial");
 docs = docs.Open(WorkbenchView.Hwir).Open(WorkbenchView.Rtl);
@@ -738,6 +753,24 @@ Check(HwirGraphCapture.Inspect(Session(basic, shaA, actualSize: 129), 7).Capture
     "S03 wrong declared size");
 Check(HwirGraphCapture.Inspect(basicSessionWithoutArtifacts(), 7).Capture is null,
     "S03 NoArtifact");
+var graphArtifactCollision = new StudioArtifactReference("hw-1",
+    StudioArtifactKind.VerificationReport, "collision-report.json", shaB, 129);
+var graphArtifactCollisionInspection = new StudioArtifactInspection(
+    graphArtifactCollision, "TEST-ONLY/collision-report.json", shaB, true, 129);
+Check(HwirGraphCapture.Inspect(accepted with
+    {
+        Artifacts = [.. accepted.Artifacts, graphArtifactCollisionInspection]
+    }, 7).Capture is null &&
+      HwirGraphCapture.Inspect(accepted with
+    {
+        Project = accepted.Project with
+        { Artifacts = [.. accepted.Project.Artifacts, graphArtifactCollision] }
+    }, 7).Capture is null &&
+      HwirGraphCapture.Inspect(accepted with
+    {
+        Project = accepted.Project with { Artifacts = [] }
+    }, 7).Capture is null,
+    "S03 graph requires a unique exact manifest member across IDs and kinds");
 Check(HwirGraphCapture.Inspect(Session(basic with { TopModuleId = "missing" }, shaA), 7)
     .Capture is null, "S03 missing TopModule");
 Check(HwirGraphCapture.Inspect(Session(basic with { SchemaVersion = "unknown/v9" }, shaA), 7)
@@ -1022,4 +1055,76 @@ EvidenceS07Smoke.Run(Check);
 WaveformSmoke.Run(Check);
 RetireObservationSmoke.Run(Check);
 PhysicalWorkspaceSmoke.Run(Check);
+if (traceabilityPublication)
+{
+    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader()
+        .OpenAsync(Path.GetFullPath(args[1]));
+    Check(loaded.Success && loaded.Value is not null,
+        "real source-rich publication is admitted through StudioWorkspaceLoader");
+    StudioWorkspaceSession session = loaded.Value!;
+    TraceabilitySnapshot traceability = TraceabilityProjector.Build(session, 1, false);
+    Check(traceability.Admitted && traceability.ScopeAdmitted,
+        "real source map and default HWIR graph have exact inspected publication identities");
+    Check(!traceability.Truncated && traceability.Rows.Count == traceability.TotalRows &&
+          traceability.TotalRows <= TraceabilityProjector.MaxProjectedRows,
+        "large real source map fits the bounded traceability projection and remains searchable");
+    Check(session.SourceMap is { Mappings.Count: > 0 } &&
+          session.SourceMap.Mappings.All(mapping => mapping.Source is not null &&
+              !string.IsNullOrWhiteSpace(mapping.GraphNodeId)),
+        "real source-map rows preserve source locations and explicit graph-node endpoints");
+    Check(session.SourceMap!.Mappings.All(mapping =>
+              TraceabilityProjector.RtlRelation(new TraceRelationRow("audit", mapping.GraphNodeId,
+                  mapping, TraceRelationStatus.ExactPublished, "audit")) ==
+              TraceRtlRelationStatus.Unmapped) &&
+          session.SourceMap.Mappings.All(mapping =>
+              TraceabilityProjector.CandidateRtlSignalHint(new TraceRelationRow("audit",
+                  mapping.GraphNodeId, mapping, TraceRelationStatus.ExactPublished, "audit")) is null),
+        "current Core source map has no exact RTL lineage; missing bindings remain Unmapped");
+    Check(traceability.Rows.Where(row => row.Mapping is not null).All(row =>
+              TraceabilityProjector.SourceArtifactRelation(row) == TraceSourceArtifactStatus.Unmapped),
+        "real SourceMap rows do not claim captured-source artifact identity without a producer crosswalk");
+    if (session.RtlText is not null && session.RtlArtifactPath is not null)
+    {
+        string selectedRtlPath = Path.GetFullPath(session.RtlArtifactPath);
+        StudioArtifactInspection[] selectedRtl = session.Artifacts.Where(item =>
+            Path.GetFullPath(item.AbsolutePath).Equals(selectedRtlPath,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)).ToArray();
+        Check(selectedRtl is [{ Artifact.Kind: StudioArtifactKind.SystemVerilog, HasDeclaredDigest: true }] &&
+              selectedRtl[0].Artifact.ByteLength == selectedRtl[0].ActualSize &&
+              string.Equals(selectedRtl[0].Artifact.Sha256, selectedRtl[0].ActualSha256,
+                  StringComparison.OrdinalIgnoreCase),
+            "real selected Icarus source resolves to one exact manifest-pinned RTL artifact");
+        bool activeInclude = CircuitWeave.Studio.ToolProviders.External.IverilogSourcePolicy
+            .HasActiveIncludeDirective(session.RtlText);
+        Console.WriteLine("Selected RTL include-closure gate: " +
+            (activeInclude ? "BlockedActiveInclude" : "ClosedSingleFile") +
+            " · exact admitted source text inspected; no runner invoked.");
+    }
+    StudioImportedSourceMapping[] f12Samples = session.SourceMap.Mappings
+        .Where(mapping => mapping.Source.Line is > 0).Take(4).ToArray();
+    bool hasExactSourceSpans = session.SourceMap.Mappings.Any(mapping => mapping.Source.Line is > 0);
+    if (hasExactSourceSpans)
+    {
+        Check(f12Samples.Length > 0 && f12Samples.All(mapping =>
+                  ExactSourceTargets.Resolve(session, mapping.GraphNodeId, 1, false) is not null),
+            "real publication rows with source spans retain exact SHA-bound F12 targets");
+    }
+    else
+    {
+        Check(session.SourceMap.Mappings.All(mapping =>
+                  ExactSourceTargets.Resolve(session, mapping.GraphNodeId, 1, false) is null),
+            "real publication without source spans fails closed for F12 navigation");
+    }
+    int exact = traceability.Rows.Count(row => row.Status == TraceRelationStatus.ExactPublished);
+    int ambiguousCount = traceability.Rows.Count(row => row.Status == TraceRelationStatus.Ambiguous);
+    int unmapped = traceability.Rows.Count(row => row.Status == TraceRelationStatus.Unmapped);
+    int notAvailable = traceability.Rows.Count(row => row.Status == TraceRelationStatus.NotAvailable);
+    Check(exact == session.SourceMap.Mappings.Count && ambiguousCount == 0 &&
+          unmapped == traceability.TotalRows - session.SourceMap.Mappings.Count &&
+          notAvailable == 0,
+        "real source-map rows retain exact graph endpoints and graph-only nodes stay Unmapped");
+    int rtlEndpointRows = session.SourceMap.Mappings.Count(mapping =>
+        !string.IsNullOrWhiteSpace(mapping.RtlSignal));
+    Console.WriteLine($"Real publication traceability: project={session.Project.ProjectId}; map={session.SourceMap.Mappings.Count}; projected={traceability.TotalRows}; ExactPublished map rows={exact}; Source artifact links=Unmapped; Ambiguous={ambiguousCount}; Unmapped graph rows={unmapped}; NotAvailable={notAvailable}; RTL candidate endpoint rows={rtlEndpointRows}; F12 rows={f12Samples.Length}.");
+}
 Console.WriteLine("UIv2 pure contract smoke: " + checks + " checks passed (no Windows GUI tested).");

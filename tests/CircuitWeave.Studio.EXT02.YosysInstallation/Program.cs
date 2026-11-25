@@ -15,6 +15,7 @@ Console.WriteLine("PASS installed Windows x64 Yosys and eight DLLs: " + installa
 if (OperatingSystem.IsWindows() && args.Length == 3 && args[2] == "--blocked")
 {
     var fixture = Directory.CreateTempSubdirectory("cw-yosys-refusal-");
+    DirectoryInfo? versionStage = null;
     try
     {
         var source = Path.Combine(fixture.FullName, "input.sv");
@@ -34,32 +35,32 @@ if (OperatingSystem.IsWindows() && args.Length == 3 && args[2] == "--blocked")
         var provider = new ApprovedToolProvider("yosys", "0.70", installation.FileSha256["yosys.exe"],
             Path.GetDirectoryName(installation.ExecutablePath)!, installation.ExecutablePath, fixture.FullName, [action]);
         var bridge = new ApprovedToolBridge(new ApprovedToolRegistry([provider]), new WindowsYosysAppContainerRunner(installation));
-        var request = new StudioToolRequest("yosys", argv, fixture.FullName, TimeSpan.FromSeconds(20));
         byte[] directStageBytes = await File.ReadAllBytesAsync(source);
         var directStageManifest = new AppContainerInputTreeManifest(
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             { ["input.sv"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(directStageBytes)) }, [""]);
+        var request = directStageManifest.Bind(new StudioToolRequest("yosys", argv, fixture.FullName, TimeSpan.FromSeconds(20)));
         bridge.ApprovalGate.ApproveOnce(request, action.Id, action.Permission);
         var direct = await bridge.Executor.RunDetailedWithInputTreeAsync(request, directStageManifest);
-        if (direct.Status != ToolRunStatus.Blocked || direct.CapturedStdout.Length != 0)
+        if (direct.Status != ToolRunStatus.Blocked || direct.StartedAndRunning ||
+            direct.CapturedStdout.Length != 0)
             throw new Exception("Direct approved runner bypassed the source-action block.");
         Console.WriteLine("PASS approved Yosys source action is blocked before HDL execution");
 
         var versionArguments = new[] { WindowsYosysAppContainerRunner.IdentityArgument(installation), "-V" };
+        versionStage = Directory.CreateTempSubdirectory("cw-yosys-version-");
         var versionAction = new ApprovedToolAction("version", "yosys-structural", versionArguments,
             TimeSpan.FromSeconds(20), 4096);
         var versionProvider = new ApprovedToolProvider("yosys", "0.70+368",
             installation.FileSha256["yosys.exe"], Path.GetDirectoryName(installation.ExecutablePath)!,
-            installation.ExecutablePath, fixture.FullName, [versionAction]);
+            installation.ExecutablePath, versionStage.FullName, [versionAction]);
         var versionBridge = new ApprovedToolBridge(new ApprovedToolRegistry([versionProvider]),
             new WindowsYosysAppContainerRunner(installation));
-        var versionRequest = new StudioToolRequest("yosys", versionArguments, fixture.FullName,
-            TimeSpan.FromSeconds(20));
-        versionBridge.ApprovalGate.ApproveOnce(versionRequest, versionAction.Id, versionAction.Permission);
-        byte[] sourceFixtureBytes = await File.ReadAllBytesAsync(Path.Combine(fixture.FullName, "input.sv"));
         var versionStagePins = new AppContainerInputTreeManifest(
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            { ["input.sv"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(sourceFixtureBytes)) }, [""]);
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), [""]);
+        var versionRequest = versionStagePins.Bind(new StudioToolRequest("yosys", versionArguments, versionStage.FullName,
+            TimeSpan.FromSeconds(20)));
+        versionBridge.ApprovalGate.ApproveOnce(versionRequest, versionAction.Id, versionAction.Permission);
         var versionReceipt = await versionBridge.Executor.RunDetailedWithInputTreeAsync(versionRequest, versionStagePins);
         if (versionReceipt.Status != ToolRunStatus.CompletedUnqualified ||
             !versionReceipt.CapturedStdout.StartsWith("Yosys 0.70+368", StringComparison.Ordinal))
@@ -104,7 +105,11 @@ if (OperatingSystem.IsWindows() && args.Length == 3 && args[2] == "--blocked")
 
         await YosysScriptRefusalProbe.RunAsync(installation);
     }
-    finally { fixture.Delete(recursive: true); }
+    finally
+    {
+        versionStage?.Delete();
+        fixture.Delete(recursive: true);
+    }
 }
 
 if (OperatingSystem.IsWindows() && args.Length == 4 && args[2] == "--plugin-probe")
@@ -142,7 +147,11 @@ if (OperatingSystem.IsWindows() && args.Contains("--run"))
         var provider = new ApprovedToolProvider("yosys", "0.70", installation.FileSha256["yosys.exe"],
             Path.GetDirectoryName(installation.ExecutablePath)!, installation.ExecutablePath, stage.FullName, [action]);
         var bridge = new ApprovedToolBridge(new ApprovedToolRegistry([provider]), new WindowsYosysAppContainerRunner(installation));
-        var request = new StudioToolRequest("yosys", argv, stage.FullName, TimeSpan.FromSeconds(20));
+        byte[] initialSource = await File.ReadAllBytesAsync(source);
+        AppContainerInputTreeManifest initialTree = new AppContainerInputTreeManifest(
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            { ["input.sv"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(initialSource)) }, [""]);
+        var request = initialTree.Bind(new StudioToolRequest("yosys", argv, stage.FullName, TimeSpan.FromSeconds(20)));
         async Task<ToolExecutionReceipt> RunApprovedAsync(StudioToolRequest selectedRequest,
             CancellationToken token = default)
         {
@@ -162,8 +171,14 @@ if (OperatingSystem.IsWindows() && args.Contains("--run"))
         if ((await bridge.Executor.RunDetailedAsync(request)).Status != ToolRunStatus.Blocked)
             throw new Exception("Permission reused.");
         await File.WriteAllTextAsync(source, "module top(input ; endmodule\n");
-        bridge.ApprovalGate.ApproveOnce(request, action.Id, action.Permission);
-        result = await RunApprovedAsync(request);
+        byte[] malformedSource = await File.ReadAllBytesAsync(source);
+        AppContainerInputTreeManifest malformedTree = new AppContainerInputTreeManifest(
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            { ["input.sv"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(malformedSource)) }, [""]);
+        StudioToolRequest malformedRequest = malformedTree.Bind(new StudioToolRequest(
+            "yosys", argv, stage.FullName, TimeSpan.FromSeconds(20)));
+        bridge.ApprovalGate.ApproveOnce(malformedRequest, action.Id, action.Permission);
+        result = await RunApprovedAsync(malformedRequest);
         if (result.Status != ToolRunStatus.ProcessFailed) throw new Exception("Invalid source was accepted: " + result.Status);
         Console.WriteLine("PASS no permission, one-use permission and invalid HDL");
         await File.WriteAllTextAsync(source, "module top(input a,b, output y); assign y=a & b; endmodule\n");

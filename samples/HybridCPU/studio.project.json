@@ -24,7 +24,9 @@
       "id": "concept",
       "kind": "dotGraph",
       "relativePath": "hybridcpu.concept.graph.json",
-      "mediaType": "application/json"
+      "mediaType": "application/json",
+      "sha256": "5a6d3309ed635c9d6aaa846453e5e603889569ff082a4cd7623de0ffc8921906",
+      "byteLength": 3378
     },
     {
       "id": "sample-source-inventory",

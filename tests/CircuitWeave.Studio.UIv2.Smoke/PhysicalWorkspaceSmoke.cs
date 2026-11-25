@@ -7,6 +7,9 @@ using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Physical;
 using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.UIv2.Integrations;
+using CircuitWeave.Studio.UIv2.Tooling;
+using CircuitWeave.Studio.ToolProviders.External;
+using CircuitWeave.Studio.ToolProviders;
 
 // All fixtures here are TEST-ONLY synthetic session records; no hardware execution or proof.
 internal static class PhysicalWorkspaceSmoke
@@ -17,11 +20,16 @@ internal static class PhysicalWorkspaceSmoke
     internal static void Run(Action<bool, string> check)
     {
         var physicalToolRoutes = ToolRouteCatalog.All
-            .Where(tool => tool.Id is "openroad" or "opensta").ToArray();
-        check(physicalToolRoutes.Length == 2 &&
-              physicalToolRoutes.All(tool => tool.Stages == "Physical" &&
-                  tool.Policy == "Published report only"),
-            "S08 OpenROAD/OpenSTA catalog routes remain report-only, not executable capabilities");
+            .Where(tool => tool.Id is "openroad" or "opensta" or "nextpnr-ice40" or "magic" or "netgen" or "klayout").ToArray();
+        check(physicalToolRoutes.Length == 6 &&
+              physicalToolRoutes.All(tool => tool.Stages == "Physical") &&
+              physicalToolRoutes.Where(tool => tool.Id is not ("klayout" or "nextpnr-ice40"))
+                  .All(tool => tool.Policy == "Published report only") &&
+              physicalToolRoutes.Single(tool => tool.Id == "nextpnr-ice40").Policy ==
+                  "Pinned experimental boardless HX8K route after matching Yosys HX netlist; output unqualified" &&
+              physicalToolRoutes.Single(tool => tool.Id == "klayout").Policy ==
+                  "Read-only artifact viewer; secure handoff pending",
+            "S08 physical routes distinguish nextpnr identity probe from report-only tools and viewer handoff");
 
         check(PhysicalUiStrings.Translate("Physical Design · report workbench", UiLanguage.Russian) ==
               "Physical Design · рабочая область отчётов" &&
@@ -37,38 +45,285 @@ internal static class PhysicalWorkspaceSmoke
         check(PhysicalUiStrings.Translate("NotRun", UiLanguage.Russian) == "NotRun" &&
               PhysicalUiStrings.Translate("opensta/wns-tns-text/v1", UiLanguage.Russian) ==
                   "opensta/wns-tns-text/v1" &&
+              PhysicalUiStrings.Translate(" · nextpnr-ice40 package: ", UiLanguage.Russian) ==
+                  " · пакет nextpnr-ice40: " &&
+              PhysicalUiStrings.Translate(" · nextpnr HX8K data: ", UiLanguage.Russian) ==
+                  " · данные nextpnr HX8K: " &&
+              PhysicalUiStrings.Translate("Qualified Stage 8 runs require producer-bound netlist, target, constraints and ordered stage lineage, qualified pinned tool/runtime/PDK, and a reviewed isolated cancellable broker.", UiLanguage.Russian) ==
+                  "Для квалифицированных запусков Stage 8 нужны netlist, target, constraints и упорядоченная lineage стадий, закреплённые producer; квалифицированные tool/runtime/PDK; проверенный изолированный broker с отменой." &&
+              PhysicalUiStrings.Translate("Pinned boardless nextpnr experiment is available; Python-hook runtime and board constraints are not qualified for product design.", UiLanguage.Russian) ==
+                  "Доступен закреплённый boardless-эксперимент nextpnr; runtime Python hooks и ограничения платы не квалифицированы для проектного запуска." &&
+              PhysicalUiStrings.Translate("Yosys and boardless nextpnr experiments are available; qualified physical design remains unavailable.", UiLanguage.Russian) ==
+                  "Доступны эксперименты Yosys и boardless nextpnr; квалифицированный Physical Design пока недоступен." &&
+              PhysicalUiStrings.Translate("HX8K data pins declared · publication target not selected", UiLanguage.Russian) ==
+                  "Пины данных HX8K объявлены в профиле · target публикации не выбран" &&
+              PhysicalUiStrings.Translate("Yosys JSON structure · Unqualified", UiLanguage.Russian) ==
+                  "Структура Yosys JSON · без квалификации" &&
+              PhysicalUiStrings.Translate("Netlist structure", UiLanguage.Russian) ==
+                  "Структура netlist" &&
+              PhysicalUiStrings.Translate("Published RTL candidate", UiLanguage.Russian) ==
+                  "Опубликованный кандидат RTL" &&
+              PhysicalUiStrings.Translate("No SystemVerilog artifact in the accepted manifest.", UiLanguage.Russian) ==
+                  "В принятом манифесте нет артефакта SystemVerilog." &&
+              PhysicalUiStrings.Translate("target and run lineage not established", UiLanguage.Russian) ==
+                  "связь с target и запуском не установлена" &&
               PhysicalUiStrings.Translate("Physical Design · report workbench", UiLanguage.English) ==
                   "Physical Design · report workbench",
-            "S08 localization leaves evidence/status identifiers and English UI unchanged");
+            "S08 localization includes nextpnr readiness and unqualified Yosys structure without translating evidence identifiers");
+
+        check(PhysicalUiStrings.Translate("Run iCE40 HX-family synthesis", UiLanguage.Russian) ==
+                  "Синтезировать для семейства iCE40 HX" &&
+              PhysicalUiStrings.Translate("Yosys RTL experiment", UiLanguage.Russian) ==
+                  "Эксперимент Yosys RTL" &&
+              PhysicalUiStrings.Translate("iCE40 HX-family synthesis", UiLanguage.Russian) ==
+                  "Синтез для семейства iCE40 HX" &&
+              PhysicalUiStrings.Translate("Analysis mode", UiLanguage.Russian) == "Режим анализа" &&
+              PhysicalUiStrings.Translate("Generic Yosys script", UiLanguage.Russian) ==
+                  "Сценарий Yosys для общей структуры",
+            "S08 explicit generic and iCE40 HX actions expose localized mode labels");
+
+        check(PhysicalUiStrings.Translate("Check nextpnr --version once", UiLanguage.Russian) ==
+                  "Проверить nextpnr --version один раз" &&
+              PhysicalUiStrings.Translate("Explicitly check the pinned nextpnr version once; no design input is launched", UiLanguage.Russian).Contains("входной проект не запускается", StringComparison.Ordinal),
+            "S08 exposes a localized fixed nextpnr identity action without claiming a design run");
+
+        var completedHx = new YosysWslStructuralResult(ToolRunStatus.CompletedUnqualified,
+            "ICE40 HX-FAMILY MAPPING · package/constraints/P&R NotRun · verification NotRun",
+            "scalar_addw.sample.sv", "scalar_addw_preview", DigestA, "Yosys 0.52", DigestB,
+            "{\"modules\":{\"scalar_addw_preview\":{\"cells\":{" +
+            "\"a\":{\"type\":\"SB_LUT4\"},\"b\":{\"type\":\"SB_CARRY\"}," +
+            "\"c\":{\"type\":\"SB_DFFES\"}}}}}", DigestA, DigestB,
+            YosysWslAnalysisMode.Ice40HxSynthesis);
+        string hxDisplay = PhysicalExperimentSummary.Yosys(completedHx);
+        check(hxDisplay.Contains("CompletedUnqualified", StringComparison.Ordinal) &&
+              hxDisplay.Contains("SB_CARRY=1", StringComparison.Ordinal) &&
+              hxDisplay.Contains("SB_LUT4=1", StringComparison.Ordinal) &&
+              hxDisplay.Contains("registers=1", StringComparison.Ordinal) &&
+              hxDisplay.Contains("package/PCF/placement/routing/timing/power NotRun", StringComparison.Ordinal),
+            "S08 rendered Yosys HX receipt keeps exact counts unqualified and does not claim physical metrics");
+
+        var completedNextpnr = new NextpnrWslPhysicalResult(ToolRunStatus.CompletedUnqualified,
+            "BOARDLESS EXPERIMENT · HX8K candidate / CT256 · all 128 IOs unconstrained",
+            "scalar_addw.sample.sv", "scalar_addw_preview", DigestA, DigestB,
+            "nextpnr-ice40 0.9-3", DigestA, DigestB, DigestA, DigestB, DigestA,
+            "{\"utilization\":{\"ICESTORM_LC\":{\"used\":34,\"available\":7680}," +
+            "\"SB_IO\":{\"used\":128,\"available\":256}," +
+            "\"ICESTORM_RAM\":{\"used\":0,\"available\":32}," +
+            "\"ICESTORM_PLL\":{\"used\":0,\"available\":2}}}");
+        string nextpnrDisplay = PhysicalExperimentSummary.Nextpnr(completedNextpnr);
+        check(nextpnrDisplay.Contains("CompletedUnqualified", StringComparison.Ordinal) &&
+              nextpnrDisplay.Contains("ICESTORM_LC=34/7680", StringComparison.Ordinal) &&
+              nextpnrDisplay.Contains("SB_IO=128/256", StringComparison.Ordinal) &&
+              nextpnrDisplay.Contains("board/timing/power/signoff NotRun", StringComparison.Ordinal) &&
+              nextpnrDisplay.Contains("lineage Unmapped", StringComparison.Ordinal),
+            "S08 rendered nextpnr receipt exposes utilization while preserving all unqualified boundaries");
+
+        check(PhysicalExperimentSummary.Nextpnr(completedNextpnr with { ReportJson = "{}" })
+                  .Contains("utilization unavailable", StringComparison.Ordinal) &&
+              PhysicalExperimentSummary.Yosys(completedHx with { Json = "{}" })
+                  .Contains("selected top summary unavailable", StringComparison.Ordinal),
+            "S08 rendered experiment result degrades malformed receipts to bounded unavailable summaries");
+        string executableSha = new('a', 64);
+        string runtimeSha = new('b', 64);
+        string targetSha = new('c', 64);
+        ToolProfileRow declaredNextpnr = new("nextpnr-ice40", "1", "local.exe", executableSha,
+            ToolReadiness.Configured, "TOOL_PIN_CONFIGURED_NOT_INSPECTED", "runtime", runtimeSha,
+            [], TargetDataIdentity: targetSha);
+        PhysicalToolIdentityDisplay exactPins = PhysicalToolIdentityDisplay.From(declaredNextpnr);
+        check(exactPins.ExecutableSha256 == executableSha.ToUpperInvariant() &&
+              exactPins.RuntimeSha256 == runtimeSha.ToUpperInvariant() &&
+              exactPins.TargetDataSha256 == targetSha.ToUpperInvariant() &&
+              declaredNextpnr.Readiness == ToolReadiness.Configured &&
+              PhysicalToolIdentityDisplay.From(null) == new PhysicalToolIdentityDisplay(null, null, null) &&
+              PhysicalToolIdentityDisplay.From(new ToolProfileSnapshot(null, ToolReadiness.Stale,
+                  "TOOL_PROFILE_REFRESH_PENDING", [declaredNextpnr], "refresh"), loading: false) ==
+                  new PhysicalToolIdentityDisplay(null, null, null) &&
+              PhysicalToolIdentityDisplay.From(new ToolProfileSnapshot(null, ToolReadiness.Configured,
+                  "TOOL_PROFILE_CONFIGURED_NOT_APPROVED", [declaredNextpnr], "configured"), loading: true) ==
+                  new PhysicalToolIdentityDisplay(null, null, null) &&
+              PhysicalToolIdentityDisplay.From(declaredNextpnr with { RuntimeIdentity = "not-a-hash" })
+                  .RuntimeSha256 is null &&
+              PhysicalUiStrings.Translate("Profile executable SHA-256 (declared)", UiLanguage.Russian)
+                  .Contains("объявлен", StringComparison.Ordinal),
+            "S08 shows exact separate declared executable/runtime/HX8K pins and rejects malformed identity without qualifying tool");
+        check(PhysicalUiStrings.Translate("Cancel tool inspection", UiLanguage.Russian) ==
+                  "Отменить проверку инструмента" &&
+              PhysicalUiStrings.Translate("Cancel the running external tool inspection", UiLanguage.Russian).Contains("Отменить", StringComparison.Ordinal),
+            "S08 exposes cancellation for the running one-use version action");
 
         var noProject = PhysicalWorkspaceProjection.Build(null, false);
-        check(!noProject.HasProject && noProject.Prerequisites.Count == 5, "S08 no project");
+        check(!noProject.HasProject && noProject.Prerequisites.Count == 7, "S08 no project");
         check(!noProject.CanDisplayMetrics && !noProject.CanClaimSignoff,
             "S08 no project cannot claim signoff or metrics");
 
         var empty = PhysicalWorkspaceProjection.Build(Session(), false);
-        check(empty.Prerequisites[0].State == PhysicalPrerequisiteState.Absent,
+        check(Prerequisite(empty, "Published RTL candidate").State == PhysicalPrerequisiteState.Absent,
+            "S08 no published RTL candidate is distinct from the absent synthesis netlist");
+        check(empty.Prerequisites[1].State == PhysicalPrerequisiteState.Absent,
             "S08 no netlist is absent");
-        check(empty.Prerequisites[1].State == PhysicalPrerequisiteState.Unknown &&
-              empty.Prerequisites[2].State == PhysicalPrerequisiteState.Unknown,
+        check(empty.Prerequisites[2].State == PhysicalPrerequisiteState.Absent &&
+              empty.Prerequisites[3].State == PhysicalPrerequisiteState.Unknown &&
+              empty.Prerequisites[4].State == PhysicalPrerequisiteState.Unknown,
             "S08 missing SDC/libraries cannot be zero or qualified");
-        check(empty.Prerequisites[3].State == PhysicalPrerequisiteState.NotSupported &&
+        check(empty.Prerequisites[5].State == PhysicalPrerequisiteState.NotSupported &&
               empty.TotalReportCandidates == 0 && !empty.HasAdmittedPhysicalReport,
             "S08 no schema remains NoAdapter");
         check(empty.ExecutionState.StartsWith("Unknown", StringComparison.Ordinal) &&
               empty.ToolState.StartsWith("NotInspected", StringComparison.Ordinal),
             "S08 execution is distinct from tool capability");
 
-        var netlist = Artifact("yosys", StudioArtifactKind.YosysNetlist);
+        StudioArtifactInspection rtlCandidate = Artifact("rtl", StudioArtifactKind.SystemVerilog, "text/plain");
+        var experimentSession = Session(rtlCandidate);
+        var experimentInput = PhysicalWorkspaceProjection.FindRtlExperimentInput(experimentSession, false);
+        check(experimentInput == new PhysicalRtlExperimentInput(rtlCandidate.Artifact.Id,
+                  rtlCandidate.ActualSha256, rtlCandidate.ActualSize) &&
+              PhysicalWorkspaceProjection.FindRtlExperimentInput(experimentSession, true) is null &&
+              PhysicalWorkspaceProjection.FindRtlExperimentInput(Session(rtlCandidate, rtlCandidate), false) is null &&
+              PhysicalWorkspaceProjection.FindRtlExperimentInput(Session(rtlCandidate with { ActualSha256 = DigestB }),
+                  false) is null,
+            "S08 experiment requires a unique, current, digest-bound RTL candidate");
+        check(PhysicalWorkspaceProjection.IsExperimentTop("scalar_addw_preview") &&
+              !PhysicalWorkspaceProjection.IsExperimentTop("") &&
+              !PhysicalWorkspaceProjection.IsExperimentTop("top; proc") &&
+              !PhysicalWorkspaceProjection.IsExperimentTop(new string('a', 129)),
+            "S08 experiment requires an explicit simple top identifier");
+        PhysicalWorkspaceData oneRtl = PhysicalWorkspaceProjection.Build(Session(rtlCandidate), false);
+        check(Prerequisite(oneRtl, "Published RTL candidate").State == PhysicalPrerequisiteState.Inspected &&
+              Prerequisite(oneRtl, "Published RTL candidate").Detail.Contains("remains a candidate", StringComparison.Ordinal) &&
+              Prerequisite(oneRtl, "Published RTL candidate").Detail.Contains("no admitted top", StringComparison.Ordinal),
+            "S08 exact RTL bytes are exposed as candidate only without top or Source/HWIR lineage");
+        check(PhysicalWorkspaceProjection.Build(Session(rtlCandidate, rtlCandidate with
+                { Artifact = rtlCandidate.Artifact with { Id = "rtl-2", RelativePath = "rtl-2.sv" } }), false)
+                .Prerequisites[0].State == PhysicalPrerequisiteState.NotSupported &&
+              PhysicalWorkspaceProjection.Build(Session(rtlCandidate with
+                { Artifact = rtlCandidate.Artifact with { Sha256 = DigestB } }), false)
+                .Prerequisites[0].State == PhysicalPrerequisiteState.NotSupported,
+            "S08 ambiguous or altered RTL candidate cannot be selected by order or label");
+        StudioWorkspaceSession incompleteRtlSession = Session(rtlCandidate) with
+        {
+            Artifacts = new[] { rtlCandidate }.Concat(Enumerable.Range(0,
+                PhysicalWorkspaceProjection.MaxInspectedArtifacts).Select(i => Artifact(
+                "rtl-extra" + i, StudioArtifactKind.VerificationReport, "application/json"))).ToArray()
+        };
+        check(Prerequisite(PhysicalWorkspaceProjection.Build(incompleteRtlSession, false),
+                  "Published RTL candidate").State == PhysicalPrerequisiteState.Unknown &&
+              Prerequisite(PhysicalWorkspaceProjection.Build(Session(rtlCandidate), true),
+                  "Published RTL candidate").State == PhysicalPrerequisiteState.Stale,
+            "S08 incomplete inventory and stale snapshot cannot claim complete/current RTL candidates");
+
+        var netlist = Artifact("yosys", StudioArtifactKind.YosysNetlist, "application/json");
         var withNetlist = Session(netlist);
         var yosysOnly = PhysicalWorkspaceProjection.Build(withNetlist, false);
-        check(yosysOnly.Prerequisites[0].State == PhysicalPrerequisiteState.Inspected,
-            "S08 netlist bytes only inspected");
-        check(yosysOnly.Prerequisites[3].State == PhysicalPrerequisiteState.NotSupported &&
+        check(yosysOnly.Prerequisites[1].State == PhysicalPrerequisiteState.Inspected &&
+              yosysOnly.Prerequisites[2].State == PhysicalPrerequisiteState.NotSupported,
+            "S08 manifest integrity and structural JSON admission remain separate");
+        StudioYosysNetlistPreview netlistSummary = new("yosys", DigestA, 16,
+            1, 2, 3, null);
+        var summarizedNetlist = withNetlist with { YosysNetlistPreviews = [netlistSummary] };
+        check(PhysicalWorkspaceProjection.Build(summarizedNetlist, false)
+                  .Prerequisites[2].State == PhysicalPrerequisiteState.Inspected,
+            "S08 exact bounded Yosys JSON summary satisfies structure inspection only");
+        check(PhysicalWorkspaceProjection.FindUniqueYosysNetlistPreview(summarizedNetlist, false) ==
+                  netlistSummary &&
+              PhysicalWorkspaceProjection.FindUniqueYosysNetlistPreview(summarizedNetlist, true) is null,
+            "S08 Yosys structural summary binds unique exact netlist and hides stale snapshots");
+        StudioWorkspaceSession orphanYosysInspection = summarizedNetlist with
+        {
+            Project = summarizedNetlist.Project with { Artifacts = [] }
+        };
+        StudioWorkspaceSession changedYosysManifestEntry = summarizedNetlist with
+        {
+            Project = summarizedNetlist.Project with
+            {
+                Artifacts = [netlist.Artifact with { RelativePath = "different/netlist.json" }]
+            }
+        };
+        StudioWorkspaceSession duplicateYosysManifestEntry = summarizedNetlist with
+        {
+            Project = summarizedNetlist.Project with { Artifacts = [netlist.Artifact, netlist.Artifact] }
+        };
+        check(PhysicalWorkspaceProjection.FindUniqueYosysNetlistPreview(orphanYosysInspection, false) is null &&
+              PhysicalWorkspaceProjection.FindUniqueYosysNetlistPreview(changedYosysManifestEntry, false) is null &&
+              PhysicalWorkspaceProjection.FindUniqueYosysNetlistPreview(duplicateYosysManifestEntry, false) is null &&
+              PhysicalWorkspaceProjection.Build(orphanYosysInspection, false).Prerequisites[1].State ==
+                  PhysicalPrerequisiteState.NotSupported,
+            "S08 Yosys structural summary requires one exact manifest-bound artifact entry");
+        StudioWorkspaceSession incompleteNetlistSession = summarizedNetlist with
+        {
+            Artifacts = new[] { netlist }.Concat(Enumerable.Range(0,
+                PhysicalWorkspaceProjection.MaxInspectedArtifacts).Select(i => Artifact(
+                "extra" + i, StudioArtifactKind.VerificationReport, "application/json"))).ToArray()
+        };
+        check(PhysicalWorkspaceProjection.FindUniqueYosysNetlistPreview(incompleteNetlistSession, false) is null &&
+              PhysicalWorkspaceProjection.Build(incompleteNetlistSession, false).Prerequisites[2].State ==
+                  PhysicalPrerequisiteState.Unknown,
+            "S08 Yosys preview refuses uniqueness when the bounded artifact inventory is incomplete");
+        StudioYosysNetlistPreview malformedSummary = new("yosys", DigestA, 16,
+            null, null, null, "Yosys JSON is malformed or too deeply nested.");
+        var malformedNetlist = PhysicalWorkspaceProjection.Build(withNetlist with
+        {
+            YosysNetlistPreviews = [malformedSummary]
+        }, false);
+        check(malformedNetlist.Prerequisites[1].State == PhysicalPrerequisiteState.Inspected &&
+              malformedNetlist.Prerequisites[2].State == PhysicalPrerequisiteState.NotSupported &&
+              malformedNetlist.Prerequisites[2].Detail.Contains("malformed", StringComparison.Ordinal),
+            "S08 exact integrity does not turn malformed Yosys JSON into a structural prerequisite");
+        StudioYosysNetlistPreview oversizedSummary = new("yosys", DigestA, 2 * 1024 * 1024 + 1,
+            null, null, null, "Yosys JSON preview is limited to 2 MiB.");
+        StudioArtifactInspection oversizedNetlistArtifact = Artifact("yosys",
+            StudioArtifactKind.YosysNetlist, "application/json",
+            declaredBytes: 2 * 1024 * 1024 + 1, observedBytes: 2 * 1024 * 1024 + 1);
+        StudioWorkspaceSession oversizedNetlistSession = Session(oversizedNetlistArtifact) with
+        {
+            YosysNetlistPreviews = [oversizedSummary]
+        };
+        PhysicalWorkspaceData oversizedNetlist = PhysicalWorkspaceProjection.Build(oversizedNetlistSession, false);
+        check(oversizedNetlist.Prerequisites[2].State == PhysicalPrerequisiteState.NotSupported &&
+              oversizedNetlist.Prerequisites[2].Detail.Contains("2 MiB", StringComparison.Ordinal),
+            "S08 oversized Yosys JSON remains outside structural admission");
+        StudioYosysNetlistPreview forgedOversizedSummary = oversizedSummary with
+        { Modules = 1, Ports = 2, Cells = 3, UnavailableReason = null };
+        StudioWorkspaceSession forgedOversizedSummarySession = oversizedNetlistSession with
+        { YosysNetlistPreviews = [forgedOversizedSummary] };
+        StudioYosysNetlistPreview forgedNegativeCounts = netlistSummary with
+        { Modules = -1 };
+        StudioWorkspaceSession forgedNegativeCountsSession = withNetlist with
+        { YosysNetlistPreviews = [forgedNegativeCounts] };
+        check(!forgedOversizedSummary.HasSummary &&
+              PhysicalWorkspaceProjection.Build(forgedOversizedSummarySession, false)
+                  .Prerequisites[2].State == PhysicalPrerequisiteState.NotSupported &&
+              !forgedNegativeCounts.HasSummary &&
+              PhysicalWorkspaceProjection.Build(forgedNegativeCountsSession, false)
+                  .Prerequisites[2].State == PhysicalPrerequisiteState.NotSupported,
+            "S08 direct summary records cannot bypass size or nonnegative-count bounds");
+        var wrongNetlistMime = Artifact("yosys-text", StudioArtifactKind.YosysNetlist, "text/plain");
+        StudioWorkspaceSession wrongMimeWithPreview = Session(wrongNetlistMime) with
+        {
+            YosysNetlistPreviews = [netlistSummary with { ArtifactId = "yosys-text" }]
+        };
+        check(PhysicalWorkspaceProjection.Build(wrongMimeWithPreview, false)
+                  .Prerequisites[2].State == PhysicalPrerequisiteState.NotSupported &&
+              PhysicalWorkspaceProjection.FindUniqueYosysNetlistPreview(wrongMimeWithPreview, false) is null,
+            "S08 unsupported Yosys netlist media type fails structural admission");
+        check(yosysOnly.Prerequisites[5].State == PhysicalPrerequisiteState.NotSupported &&
               !yosysOnly.HasAdmittedPhysicalReport && !yosysOnly.CanClaimSignoff,
             "S08 Yosys netlist cannot complete physical stage");
         check(StageAvailabilityProjector.For(StageId.Physical, withNetlist).Artifacts == 0,
             "S08 stage availability remains 0");
+
+        var anotherNetlist = Artifact("yosys-other", StudioArtifactKind.YosysNetlist,
+            declaredSha: DigestB, observedSha: DigestB);
+        var multipleNetlists = PhysicalWorkspaceProjection.Build(
+            Session(netlist, anotherNetlist), false);
+        check(PhysicalWorkspaceProjection.FindUniqueYosysNetlistPreview(
+                  Session(netlist, anotherNetlist) with { YosysNetlistPreviews = [netlistSummary] }, false) is null,
+            "S08 multiple netlists have no selected structural summary without producer binding");
+        check(multipleNetlists.Prerequisites[1].State == PhysicalPrerequisiteState.NotSupported &&
+              multipleNetlists.Prerequisites[1].Detail.Contains("target/run binding", StringComparison.Ordinal),
+            "S08 distinct valid netlists remain ambiguous without exact target/run binding");
+        check(PhysicalWorkspaceProjection.Build(Session(netlist, netlist), false)
+                .Prerequisites[1].State == PhysicalPrerequisiteState.NotSupported,
+            "S08 duplicate netlist entries cannot be admitted as unique");
 
         var report = Artifact("r1", StudioArtifactKind.VerificationReport,
             "opensta/wns-tns-text/v1");
@@ -79,8 +334,42 @@ internal static class PhysicalWorkspaceSmoke
         check(!candidate.CanCompareReports && !candidate.CanDisplayMetrics &&
               !candidate.CanClaimSignoff,
             "S08 units/corner/SDC/target missing disable comparison, PPA and signoff");
-        check(candidate.Prerequisites[4].State == PhysicalPrerequisiteState.NotSupported,
+        check(candidate.Prerequisites[6].State == PhysicalPrerequisiteState.NotSupported,
             "S08 signoff cannot be inferred from a generic verification report");
+        var previewSession = Session(report) with
+        {
+            PhysicalReportPreviews = [new("r1", DigestA, 16, "wns -1\ntns -2\n", null)]
+        };
+        var previewCandidate = PhysicalWorkspaceProjection.SearchCandidates(
+            previewSession, false, "r1", 0).Rows.Single();
+        check(PhysicalWorkspaceProjection.FindCapturedPreview(previewSession, previewCandidate, false)?.Text ==
+              "wns -1\ntns -2\n" &&
+              PhysicalWorkspaceProjection.FindCapturedPreview(previewSession, previewCandidate, true) is null,
+            "S08 report text preview binds to current exact candidate and stale snapshots hide it");
+        check(PhysicalWorkspaceProjection.FindCapturedPreview(previewSession,
+                  previewCandidate with { ObservedSha256 = DigestB }, false) is null &&
+              PhysicalWorkspaceProjection.FindCapturedPreview(previewSession,
+                  previewCandidate with { Inspection = "NotSupported · ambiguous ID or digest" }, false) is null,
+            "S08 report text preview refuses digest mismatch and ambiguous candidate selection");
+        StudioWorkspaceSession orphanReportInspection = previewSession with
+        {
+            Project = previewSession.Project with { Artifacts = [] }
+        };
+        PhysicalReportCandidate orphanReportRow = PhysicalWorkspaceProjection.SearchCandidates(
+            orphanReportInspection, false, "r1", 0).Rows.Single();
+        check(orphanReportRow.Inspection.Contains("NotSupported", StringComparison.Ordinal) &&
+              PhysicalWorkspaceProjection.FindCapturedPreview(orphanReportInspection,
+                  orphanReportRow, false) is null,
+            "S08 physical report candidates require exact unique manifest membership");
+        StudioWorkspaceSession incompletePreviewSession = previewSession with
+        {
+            Artifacts = previewSession.Artifacts.Concat(Enumerable.Range(0,
+                PhysicalWorkspaceProjection.MaxInspectedArtifacts).Select(i => Artifact(
+                "preview-extra" + i, StudioArtifactKind.VerificationReport, "application/json"))).ToArray()
+        };
+        check(PhysicalWorkspaceProjection.FindCapturedPreview(incompletePreviewSession,
+                  previewCandidate, false) is null,
+            "S08 physical preview refuses uniqueness scans over an incomplete bounded inventory");
 
         var badSha = Artifact("wrong-sha", StudioArtifactKind.VerificationReport,
             "opensta/wns-tns-text/v1", observedSha: DigestB);
@@ -100,7 +389,7 @@ internal static class PhysicalWorkspaceSmoke
         var wrongNetlist = Artifact("bad-netlist", StudioArtifactKind.YosysNetlist,
             observedSha: DigestB);
         check(PhysicalWorkspaceProjection.Build(Session(wrongNetlist), false)
-            .Prerequisites[0].State == PhysicalPrerequisiteState.NotSupported,
+            .Prerequisites[1].State == PhysicalPrerequisiteState.NotSupported,
             "S08 unsupported netlist integrity");
 
         var sameHash = Artifact("r2", StudioArtifactKind.VerificationReport,
@@ -139,6 +428,17 @@ internal static class PhysicalWorkspaceSmoke
               bounded.ReportCandidates.Count == PhysicalWorkspaceProjection.MaxVisibleCandidates &&
               bounded.TotalReportCandidates == PhysicalWorkspaceProjection.MaxInspectedArtifacts,
             "S08 bounded scan and projection do not pretend completeness");
+
+        var hiddenReport = Enumerable.Range(0, PhysicalWorkspaceProjection.MaxInspectedArtifacts)
+            .Select(i => Artifact("generic" + i, StudioArtifactKind.VerificationReport, "application/json"))
+            .Append(report).ToArray();
+        var hiddenPhysical = PhysicalWorkspaceProjection.Build(Session(hiddenReport), false);
+        check(hiddenPhysical.InventoryIncomplete && hiddenPhysical.TotalReportCandidates == 0 &&
+              hiddenPhysical.Prerequisites[5].State == PhysicalPrerequisiteState.Unknown &&
+              hiddenPhysical.Prerequisites[5].Detail.Contains("beyond the inspected prefix", StringComparison.Ordinal) &&
+              PhysicalUiStrings.Translate(hiddenPhysical.Prerequisites[5].Detail, UiLanguage.Russian)
+                  .Contains("за просмотренной частью", StringComparison.Ordinal),
+            "S08 truncated manifest stays Unknown beyond the scan limit and translates its actionable detail");
 
         var secondPage = PhysicalWorkspaceProjection.SearchCandidates(Session(overBudget),
             false, "opensta", 1);
@@ -196,7 +496,7 @@ internal static class PhysicalWorkspaceSmoke
         var report1 = PhysicalArtifact("sta-1", view1);
         var report2 = PhysicalArtifact("sta-2", view2);
         var session = Session(netlist, report1, report2);
-        var scope = new PhysicalPinnedRun(session, 7, "sta-1", "net", netlistSha,
+        var scope = new PhysicalPinnedRun(session, 7, "sta-1", "net", netlistSha, 16,
             snapshot, "chip-A", PhysicalImplementationKind.Asic,
             "SS_0p80V_125C", "functional", "run-one", sdc, "ns", unitsSha,
             LibertySha256: liberty);
@@ -209,6 +509,34 @@ internal static class PhysicalWorkspaceSmoke
         check(admitted.Reports.Count == 2 && admitted.Rejections.Count == 0 &&
               !admitted.CanClaimSignoff && admitted.Reports[0].Metrics.Count == 2,
             "S08 separately pinned EXT13 observations remain unqualified");
+        StudioWorkspaceSession incompleteSession = session with
+        {
+            Artifacts = session.Artifacts.Concat(Enumerable.Range(0,
+                PhysicalWorkspaceProjection.MaxInspectedArtifacts).Select(i => Artifact(
+                "physical-extra" + i, StudioArtifactKind.VerificationReport, "application/json"))).ToArray()
+        };
+        PhysicalObservationData incompleteObservations = PhysicalObservationProjection.Build(
+            incompleteSession, 7, false, [bound1 with { Pins = scope with { AcceptedSession = incompleteSession } }]);
+        check(incompleteObservations.Reports.Count == 0 && incompleteObservations.Rejections.Count == 1 &&
+              incompleteObservations.Rejections[0].Contains("bounded physical inspection limit", StringComparison.Ordinal),
+            "S08 host-pinned observations refuse to scan an oversized manifest inventory");
+        StudioWorkspaceSession oversizedProjectInventory = session with
+        {
+            Project = session.Project with
+            {
+                Artifacts = [.. session.Project.Artifacts,
+                    .. Enumerable.Range(0, PhysicalWorkspaceProjection.MaxInspectedArtifacts + 1)
+                        .Select(i => new StudioArtifactReference("manifest-extra" + i,
+                            StudioArtifactKind.DotGraph, "test-only/manifest-extra" + i + ".dot"))]
+            }
+        };
+        PhysicalObservationData oversizedManifestObservations = PhysicalObservationProjection.Build(
+            oversizedProjectInventory, 7, false,
+            [bound1 with { Pins = scope with { AcceptedSession = oversizedProjectInventory } }]);
+        check(oversizedManifestObservations.Reports.Count == 0 &&
+              oversizedManifestObservations.Rejections.Single().Contains(
+                  "bounded physical inspection limit", StringComparison.Ordinal),
+            "S08 host-pinned observations reject oversized manifest even when inspection list is small");
         check(admitted.Reports[0].Metrics[0].Value == -0.125 &&
               admitted.Reports[0].Metrics[0].DisplayValue.StartsWith("-", StringComparison.Ordinal) &&
               admitted.Reports[0].Metrics[0].Unit == "ns" &&
@@ -276,6 +604,8 @@ internal static class PhysicalWorkspaceSmoke
             "S08 different ASIC target blocks observations");
         check(Project(scope with { NetlistSha256 = sha('a') }).Reports.Count == 0,
             "S08 stale RTL/netlist digest blocks observations");
+        check(Project(scope with { NetlistBytes = 17 }).Reports.Count == 0,
+            "S08 host netlist byte-length pin must match the accepted artifact");
         check(Project(scope with { Implementation = PhysicalImplementationKind.Fpga }).Reports.Count == 0,
             "S08 ASIC/FPGA mismatch blocks observations");
         check(Project(scope with { SnapshotSha256 = sha('a') }).Reports.Count == 0,
@@ -299,6 +629,67 @@ internal static class PhysicalWorkspaceSmoke
         check(PhysicalObservationProjection.Build(wrongBytes, 7, false,
             [new(view1, scope with { AcceptedSession = wrongBytes })]).Reports.Count == 0,
             "S08 wrong report size blocks metric admission");
+        PhysicalObservationData ReprojectManifest(StudioWorkspaceSession changed) =>
+            PhysicalObservationProjection.Build(changed, 7, false,
+                [bound1 with { Pins = bound1.Pins with { AcceptedSession = changed } }]);
+        var orphanReport = session with
+        {
+            Project = session.Project with
+            { Artifacts = session.Project.Artifacts.Where(a => a.Id != report1.Artifact.Id).ToArray() }
+        };
+        var alteredReport = session with
+        {
+            Project = session.Project with
+            {
+                Artifacts = session.Project.Artifacts.Select(a => a.Id == report1.Artifact.Id
+                    ? a with { MediaType = "opensta/other/v1" }
+                    : a).ToArray()
+            }
+        };
+        var duplicateReportId = session with
+        {
+            Project = session.Project with
+            { Artifacts = [.. session.Project.Artifacts, report1.Artifact with { RelativePath = "other.json" }] }
+        };
+        var duplicateReportDigest = session with
+        {
+            Project = session.Project with
+            { Artifacts = [.. session.Project.Artifacts, report1.Artifact with { Id = "sta-copy" }] }
+        };
+        check(ReprojectManifest(orphanReport).Reports.Count == 0 &&
+              ReprojectManifest(alteredReport).Reports.Count == 0 &&
+              ReprojectManifest(duplicateReportId).Reports.Count == 0 &&
+              ReprojectManifest(duplicateReportDigest).Reports.Count == 0,
+            "S08 report inspection must be a unique exact manifest member");
+        var orphanNetlist = session with
+        {
+            Project = session.Project with
+            { Artifacts = session.Project.Artifacts.Where(a => a.Id != netlist.Artifact.Id).ToArray() }
+        };
+        var alteredNetlist = session with
+        {
+            Project = session.Project with
+            {
+                Artifacts = session.Project.Artifacts.Select(a => a.Id == netlist.Artifact.Id
+                    ? a with { Sha256 = sha('a') }
+                    : a).ToArray()
+            }
+        };
+        var duplicateNetlistId = session with
+        {
+            Project = session.Project with
+            { Artifacts = [.. session.Project.Artifacts, netlist.Artifact with { RelativePath = "other-net.json" }] }
+        };
+        var duplicateNetlistDigest = session with
+        {
+            Project = session.Project with
+            { Artifacts = [.. session.Project.Artifacts, netlist.Artifact with { Id = "net-copy" }] }
+        };
+        check(ReprojectManifest(orphanNetlist).Reports.Count == 0 &&
+              ReprojectManifest(alteredNetlist).Reports.Count == 0 &&
+              ReprojectManifest(duplicateNetlistId).Reports.Count == 0 &&
+              ReprojectManifest(duplicateNetlistDigest).Reports.Count == 0,
+            "S08 netlist inspection must be a unique exact manifest member");
         var boundary = PhysicalObservationProjection.Build(session, 7, false,
             Enumerable.Repeat(bound1, PhysicalObservationProjection.MaxBindings + 1).ToArray());
         check(boundary.TooManyBindings && boundary.Reports.Count == 0,
@@ -446,4 +837,7 @@ internal static class PhysicalWorkspaceSmoke
             new StudioGraphSnapshot(StudioContractVersions.Graph, "test-only-snapshot", "top",
                 "TEST-ONLY", [], []),
             artifacts, null, null, null, null, []);
+
+    private static PhysicalPrerequisite Prerequisite(PhysicalWorkspaceData data, string name) =>
+        data.Prerequisites.Single(item => item.Name == name);
 }

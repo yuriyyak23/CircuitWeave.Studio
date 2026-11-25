@@ -38,6 +38,69 @@ internal static class ToolProfileSmoke
         Check(!GraphvizActionPolicy.CanRun(configured, loading: false,
                 currentWorkspace: true, running: false),
             "Graphviz action stays disabled until the executable SHA is explicitly inspected");
+
+        const string nextpnrSuite = "C:\\test-only\\oss-cad-suite";
+        var nextpnrPin = new ExternalToolProfileEntry("nextpnr-ice40", "bundle-fixture",
+            Path.Combine(nextpnrSuite, "bin", "nextpnr-ice40.exe"), sha);
+        Dictionary<string, string> nextpnrRuntimeFiles = NextpnrIce40RuntimeSnapshot.RequiredFileKeys
+            .ToDictionary(key => key, _ => sha, StringComparer.Ordinal);
+        var nextpnrRuntime = new NextpnrIce40RuntimeProfile(nextpnrSuite, nextpnrRuntimeFiles, sha,
+            Path.Combine(nextpnrSuite, "lib", "python3.11"), wrong, 10535, 250381978);
+        Dictionary<string, string> nextpnrTargetFiles = new(StringComparer.Ordinal)
+        {
+            [NextpnrIce40TargetDataSnapshot.ChipDatabaseFile] = sha,
+            [NextpnrIce40TargetDataSnapshot.TimingFile] = wrong
+        };
+        string nextpnrTargetIdentity = NextpnrIce40TargetDataSnapshot.ComputeIdentity(nextpnrTargetFiles);
+        var nextpnrTargetData = new NextpnrIce40TargetDataProfile(
+            Path.Combine(nextpnrSuite, "share", "icebox"), nextpnrTargetFiles, nextpnrTargetIdentity);
+        var nextpnrProfile = new ExternalToolProfile(report, [nextpnrPin],
+            NextpnrIce40Runtime: nextpnrRuntime, NextpnrIce40TargetData: nextpnrTargetData);
+        ToolProfileSnapshot nextpnrSnapshot = PassiveToolProfile.FromSettings(settings with
+        {
+            Profile = nextpnrProfile,
+            NextpnrRuntimeInventoryDeferred = true
+        }, profileFileExists: true);
+        ToolProfileRow nextpnrRow = nextpnrSnapshot.Pins.Single();
+        Check(nextpnrRow.RuntimeDirectory == nextpnrSuite && nextpnrRow.RuntimeIdentity == sha &&
+            nextpnrRow.RuntimePins.Count == 50 &&
+            nextpnrRow.EmbeddedRuntimeSummary is { } pythonSummary &&
+            nextpnrRow.TargetDataIdentity == nextpnrTargetIdentity &&
+            nextpnrRow.TargetDataIdentity != nextpnrRow.RuntimeIdentity &&
+            nextpnrRow.TargetDataPins?.Count == 2 &&
+            nextpnrRow.TargetDataPins.Any(x => x.Key == NextpnrIce40TargetDataSnapshot.ChipDatabaseFile) &&
+            nextpnrRow.TargetDataPins.Any(x => x.Key == NextpnrIce40TargetDataSnapshot.TimingFile) &&
+            pythonSummary.Contains("10535 files", StringComparison.Ordinal) &&
+            pythonSummary.Contains("250381978 bytes", StringComparison.Ordinal) &&
+            pythonSummary.Contains(wrong, StringComparison.Ordinal),
+            "Tool Center exposes separate nextpnr runtime, Python and HX8K target-data identities without merging their pins");
+        Check(nextpnrSnapshot.Readiness == ToolReadiness.Configured &&
+            nextpnrSnapshot.Guidance.Contains("Full nextpnr runtime inventory", StringComparison.Ordinal) &&
+            nextpnrSnapshot.Guidance.Contains("revalidated before its explicit --version action", StringComparison.Ordinal),
+            "deferred nextpnr runtime is disclosed as unverified and rechecked before the explicit action");
+        Check(NextpnrVersionActionPolicy.CanRun(nextpnrSnapshot, busy: false, actionAvailable: true) &&
+            !NextpnrVersionActionPolicy.CanRun(nextpnrSnapshot, busy: true, actionAvailable: true) &&
+            !NextpnrVersionActionPolicy.CanRun(nextpnrSnapshot, busy: false, actionAvailable: false) &&
+            !NextpnrVersionActionPolicy.CanRun(PassiveToolProfile.MarkStale(nextpnrSnapshot), false, true),
+            "nextpnr identity action requires an idle current configured profile and callback");
+        ToolProfileRow nextpnrWithoutData = PassiveToolProfile.FromSettings(
+            settings with
+            {
+                Profile = new ExternalToolProfile(report, [nextpnrPin], NextpnrIce40Runtime: nextpnrRuntime)
+            }, profileFileExists: true).Pins.Single();
+        Check(nextpnrWithoutData.TargetDataIdentity is null && nextpnrWithoutData.TargetDataPins is null,
+            "Tool Center does not fabricate HX8K target-data pins when the profile omits them");
+        ToolProfileSnapshot nextpnrWithoutRuntime = PassiveToolProfile.FromSettings(settings with
+        {
+            Profile = new ExternalToolProfile(report, [nextpnrPin])
+        }, profileFileExists: true);
+        Check(!NextpnrVersionActionPolicy.CanRun(nextpnrWithoutRuntime, false, true) &&
+            !NextpnrVersionActionPolicy.CanRun(nextpnrSnapshot with
+            {
+                Readiness = ToolReadiness.Blocked,
+                Pins = nextpnrSnapshot.Pins.Select(row => row with { Readiness = ToolReadiness.Blocked }).ToArray()
+            }, false, true),
+            "nextpnr identity action stays disabled without runtime closure or a runnable pin");
         var wrongObservation = new DeclaredExecutableObservation(executable, 120, wrong, true);
         var blocked = PassiveToolProfile.RecordInspection(configured, "graphviz", wrongObservation);
         Check(blocked.Pins.Single().Readiness == ToolReadiness.Blocked &&
@@ -120,7 +183,9 @@ internal static class ToolProfileSmoke
         Directory.CreateDirectory(root);
         try
         {
-            string profilePath = Path.Combine(root, "external-tools.local.json");
+        string profileDirectory = Path.Combine(root, "profiles", "nextpnr");
+        Directory.CreateDirectory(profileDirectory);
+        string profilePath = Path.Combine(profileDirectory, "external-tools.local.json");
             UiUserPreferences? cancelled = UiPreferenceStore.StagePickedPath(
                 UiUserPreferences.Default, "profile", null, isCurrent: true);
             UiUserPreferences? rejected = UiPreferenceStore.StagePickedPath(
@@ -179,7 +244,7 @@ internal static class ToolProfileSmoke
                 UiPreferenceStore.TrySave(selectedProfile, out _, preferenceFile);
             Check(cancelled is null && rejected is null && saved &&
                 UiPreferenceStore.Load(preferenceFile).ProfilePath == profilePath,
-                "Tool Center picker commits only a named profile path hint and it survives a settings reload");
+                "Tool Center picker commits a separately stored nested profile path hint and it survives a settings reload");
 
             string blocker = Path.Combine(root, "not-a-directory");
             File.WriteAllText(blocker, "TEST-ONLY");

@@ -13,7 +13,8 @@ internal static class WindowsPinnedToolAppContainer
         ulong? testOnlyJobMemoryLimitBytes = null,
         Action<string, string, string>? testOnlyBeforeProcessCreate = null,
         Action<uint, string, string, string>? testOnlyAfterProcessCreate = null,
-        Action<string, string, string>? testOnlyAfterPrivateStageFileCopied = null)
+        Action<string, string, string>? testOnlyAfterPrivateStageFileCopied = null,
+        long? testOnlyMaximumPrivateTempBytes = null)
     {
         if (!OperatingSystem.IsWindows() || RuntimeInformation.OSArchitecture != Architecture.X64)
             throw new PlatformNotSupportedException("Tool confinement requires Windows x64.");
@@ -51,6 +52,7 @@ internal static class WindowsPinnedToolAppContainer
                 "CircuitWeave temporary tool process", IntPtr.Zero, 0, out sid);
             if (hr != 0) Marshal.ThrowExceptionForHR(hr);
             SecurityIdentifier container = new SecurityIdentifier(sid);
+            string privateTemp = journal.CreatePrivateTempDirectory(container, profile);
             AppContainerInputTreeManifest installTree = new AppContainerInputTreeManifest(
                 new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [fileName] = hash }, [""]);
             AppContainerInputTreeManifest workingTree = launch.AppContainerInputTree ??
@@ -71,10 +73,11 @@ internal static class WindowsPinnedToolAppContainer
                     workingTree.FileSha256, workingTree.Directories, container, cancellationToken);
             testOnlyBeforeProcessCreate?.Invoke(install.FullName, privateStage.FullName, profile);
             return await WindowsSlangAppContainerRunner.RunOneShotAsync(exe, arguments, privateLaunch, sid,
-                cancellationToken, testOnlyJobMemoryLimitBytes: testOnlyJobMemoryLimitBytes,
+                cancellationToken, privateTemp, testOnlyJobMemoryLimitBytes: testOnlyJobMemoryLimitBytes,
                 testOnlyAfterProcessCreate: testOnlyAfterProcessCreate,
                 testOnlyAppContainerProfileName: testOnlyAfterProcessCreate is null ? null : profile,
-                childCreated: journal.RecordChild);
+                childCreated: journal.RecordChild,
+                maximumPrivateTempBytes: testOnlyMaximumPrivateTempBytes ?? WindowsAppContainerRunJournal.MaximumPrivateTempBytes);
         }
         finally
         {

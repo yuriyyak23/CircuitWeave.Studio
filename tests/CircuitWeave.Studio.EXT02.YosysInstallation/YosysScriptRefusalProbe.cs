@@ -96,6 +96,7 @@ internal static class YosysScriptRefusalProbe
             // Creation negative: delete the positive marker; the identical
             // registered -s request must be blocked before child launch.
             File.Delete(markerPath);
+            request = manifest.Bind(request);
             bridge.ApprovalGate.ApproveOnce(request, action.Id, action.Permission);
             ToolExecutionReceipt createAttempt = await bridge.Executor.RunDetailedWithInputTreeAsync(request, manifest);
             if (createAttempt.Status != ToolRunStatus.Blocked || createAttempt.StartedAndRunning ||
@@ -107,6 +108,7 @@ internal static class YosysScriptRefusalProbe
             byte[] sentinel = System.Text.Encoding.UTF8.GetBytes("CW_TEST_SENTINEL_MUST_REMAIN_UNCHANGED\n");
             await WriteNewFileAsync(markerPath, sentinel);
             string sentinelHash = Convert.ToHexString(SHA256.HashData(sentinel));
+            request = manifest.Bind(request);
             bridge.ApprovalGate.ApproveOnce(request, action.Id, action.Permission);
             ToolExecutionReceipt overwriteAttempt = await bridge.Executor.RunDetailedWithInputTreeAsync(request, manifest);
             byte[] after = await File.ReadAllBytesAsync(markerPath);

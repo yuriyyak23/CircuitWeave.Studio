@@ -24,6 +24,8 @@ public sealed class ExternalToolHostSession
     public string? VerilatorConfigurationProblem { get; }
     public IverilogRuntimeProfile? IverilogRuntime { get; }
     public string? IverilogConfigurationProblem { get; }
+    public NextpnrIce40RuntimeProfile? NextpnrIce40Runtime { get; }
+    public string? NextpnrIce40ConfigurationProblem { get; }
     public string? SlangConfigurationProblem { get; }
     public string? VeribleConfigurationProblem { get; }
 
@@ -38,6 +40,7 @@ public sealed class ExternalToolHostSession
         VvpRuntimeProfile? vvpRuntime, string? vvpConfigurationProblem,
         VerilatorRuntimeProfile? verilatorRuntime, string? verilatorConfigurationProblem,
         IverilogRuntimeProfile? iverilogRuntime, string? iverilogConfigurationProblem,
+        NextpnrIce40RuntimeProfile? nextpnrIce40Runtime, string? nextpnrIce40ConfigurationProblem,
         string? slangConfigurationProblem,
         GtkWavePreviewTokenStore gtkWavePreviewTokens)
     {
@@ -61,6 +64,8 @@ public sealed class ExternalToolHostSession
         VerilatorConfigurationProblem = verilatorConfigurationProblem;
         IverilogRuntime = iverilogRuntime;
         IverilogConfigurationProblem = iverilogConfigurationProblem;
+        NextpnrIce40Runtime = nextpnrIce40Runtime;
+        NextpnrIce40ConfigurationProblem = nextpnrIce40ConfigurationProblem;
         SlangConfigurationProblem = slangConfigurationProblem;
         GtkWavePreviewTokens = gtkWavePreviewTokens;
     }
@@ -214,7 +219,8 @@ public sealed class ExternalToolHostSession
                 throw new InvalidDataException("The Icarus profile entry must match the pinned OSS CAD Suite package release.");
             providers.Add(new ApprovedToolProvider("iverilog", iverilog.Version,
                 iverilog.ExecutableSha256, iverilogRuntime.SuiteRoot, iverilog.ExecutablePath,
-                Path.TrimEndingDirectorySeparator(Path.GetTempPath()), [ExternalToolHostActions.IverilogVersion]));
+                Path.TrimEndingDirectorySeparator(Path.GetTempPath()),
+                [ExternalToolHostActions.IverilogVersion, IverilogSyntaxCheck.CompileAction]));
         }
         VvpRuntimeProfile? vvpRuntime = profile.VvpRuntime;
         string? vvpProblem = vvp is not null && vvpRuntime is null
@@ -254,6 +260,29 @@ public sealed class ExternalToolHostSession
                 verilator.ExecutableSha256, suite, verilator.ExecutablePath,
                 Path.TrimEndingDirectorySeparator(Path.GetTempPath()),
                 [ExternalToolHostActions.VerilatorVersion]));
+        }
+
+        ExternalToolProfileEntry? nextpnrIce40 = profile.Tools.SingleOrDefault(x =>
+            x.Id.Equals("nextpnr-ice40", StringComparison.OrdinalIgnoreCase));
+        NextpnrIce40RuntimeProfile? nextpnrRuntime = profile.NextpnrIce40Runtime;
+        string? nextpnrProblem = nextpnrIce40 is not null && nextpnrRuntime is null
+            ? "nextpnr-ice40 is pinned but its bounded runtime map is missing."
+            : nextpnrIce40 is null && nextpnrRuntime is not null
+                ? "nextpnr-ice40 runtime map is present but its executable pin is missing."
+                : null;
+        if (nextpnrIce40 is not null && nextpnrRuntime is not null)
+        {
+            string expectedExecutable = SafeToolPaths.RequireCanonicalAbsolute(
+                Path.Combine(nextpnrRuntime.SuiteRoot, "bin", "nextpnr-ice40.exe"));
+            if (!Path.GetFileName(nextpnrIce40.ExecutablePath).Equals("nextpnr-ice40.exe", StringComparison.OrdinalIgnoreCase) ||
+                !SafeToolPaths.Equal(nextpnrIce40.ExecutablePath, expectedExecutable) ||
+                !nextpnrRuntime.FileSha256.TryGetValue("bin/nextpnr-ice40.exe", out string? nextpnrExePin) ||
+                !string.Equals(nextpnrExePin, nextpnrIce40.ExecutableSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The nextpnr-ice40 profile pin must match the exact bounded runtime executable.");
+            providers.Add(new ApprovedToolProvider("nextpnr-ice40", nextpnrIce40.Version,
+                nextpnrIce40.ExecutableSha256, nextpnrRuntime.SuiteRoot, nextpnrIce40.ExecutablePath,
+                workRoot,
+                [ExternalToolHostActions.NextpnrIce40Version]));
         }
 
         ExternalToolProfileEntry? verible = profile.Tools.SingleOrDefault(x =>
@@ -305,7 +334,8 @@ public sealed class ExternalToolHostSession
             gtkWave is not null && gtkWaveRuntime is not null ? gtkWaveRuntime : null, gtkWaveTokens,
             slang?.ExecutablePath, vvp is not null && vvpRuntime is not null ? vvpRuntime : null,
             verilator is not null && verilatorRuntime is not null ? verilatorRuntime : null,
-            iverilog is not null && iverilogRuntime is not null ? iverilogRuntime : null);
+            iverilog is not null && iverilogRuntime is not null ? iverilogRuntime : null,
+            nextpnrIce40 is not null && nextpnrRuntime is not null ? nextpnrRuntime : null);
         ApprovedToolBridge bridge = new ApprovedToolBridge(registry, runner,
             executionLimits: profile.ExecutionLimits ?? ExternalToolExecutionLimitDefaults.Create());
         return new ExternalToolHostSession(registry, bridge, workRoot, graphvizProblem, gtkWaveRuntime, gtkWaveProblem, graphvizRuntime,
@@ -316,7 +346,8 @@ public sealed class ExternalToolHostSession
             vvp is not null && vvpRuntime is not null ? vvpRuntime : null, vvpProblem,
             verilator is not null && verilatorRuntime is not null ? verilatorRuntime : null,
             verilatorProblem, iverilog is not null && iverilogRuntime is not null ? iverilogRuntime : null,
-            iverilogProblem, slangProblem, gtkWaveTokens);
+            iverilogProblem, nextpnrIce40 is not null && nextpnrRuntime is not null ? nextpnrRuntime : null,
+            nextpnrProblem, slangProblem, gtkWaveTokens);
     }
 }
 
@@ -348,6 +379,9 @@ internal static class ExternalToolHostActions
         allowEmptyStdout: true);
 
     internal static readonly ApprovedToolAction VerilatorVersion = new("version", "verilator-version",
+        ["--version"], TimeSpan.FromSeconds(15), maximumOutputBytesPerStream: 16 * 1024);
+
+    internal static readonly ApprovedToolAction NextpnrIce40Version = new("version", "nextpnr-ice40-version",
         ["--version"], TimeSpan.FromSeconds(15), maximumOutputBytesPerStream: 16 * 1024);
 
     internal static readonly ApprovedToolAction SlangVersion = new("version", "slang-version",

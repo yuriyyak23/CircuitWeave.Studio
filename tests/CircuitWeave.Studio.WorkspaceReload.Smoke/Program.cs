@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using CircuitWeave.Studio.Contracts;
@@ -22,11 +23,80 @@ static async Task Eventually(Func<bool> condition, string what)
     Check(false, what);
 }
 
+if (args.Length == 1 && args[0] == "--project-artifact-budget-smoke")
+{
+    const int artifactLimit = 10_000;
+    StudioProjectManifest AtCount(int count) => new(
+        StudioContractVersions.Project,
+        "artifact-budget",
+        "Artifact budget boundary",
+        Enumerable.Range(0, count).Select(i => new StudioArtifactReference(
+            "artifact-" + i.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            StudioArtifactKind.HardwareIr,
+            "artifacts/" + i.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".json"))
+            .ToArray());
+
+    byte[] atLimitBytes = JsonSerializer.SerializeToUtf8Bytes(AtCount(artifactLimit), StudioJson.Options);
+    StudioProjectManifest atLimit = StudioJson.DeserializeStrict<StudioProjectManifest>(atLimitBytes);
+    Check(atLimit.Artifacts.Count == artifactLimit,
+        "project admission accepts exactly the maximum artifact reference count");
+
+    byte[] overLimitBytes = JsonSerializer.SerializeToUtf8Bytes(AtCount(artifactLimit + 1), StudioJson.Options);
+    bool overLimitRefused = false;
+    try { _ = StudioJson.DeserializeStrict<StudioProjectManifest>(overLimitBytes); }
+    catch (JsonException ex) when (ex.Message.Contains("artifacts", StringComparison.Ordinal))
+    { overLimitRefused = true; }
+    Check(overLimitRefused, "project admission refuses one artifact reference over the configured maximum");
+
+    string duplicatePath = Path.Combine(Path.GetTempPath(), "cwstudio-duplicate-id-" + Guid.NewGuid().ToString("N") + ".json");
+    try
+    {
+        StudioProjectManifest duplicate = AtCount(2) with
+        {
+            Artifacts = [
+                new("duplicate", StudioArtifactKind.HardwareIr, "artifacts/one.json"),
+                new("duplicate", StudioArtifactKind.HardwareIr, "artifacts/two.json")]
+        };
+        await File.WriteAllBytesAsync(duplicatePath,
+            JsonSerializer.SerializeToUtf8Bytes(duplicate, StudioJson.Options));
+        StudioLoadResult<StudioProjectManifest> result = await new JsonStudioProjectReader().ReadAsync(duplicatePath);
+        Check(!result.Success && result.Error?.Contains("Duplicate or missing artifact ID", StringComparison.Ordinal) == true,
+            "project reader refuses duplicate artifact IDs rather than selecting one");
+    }
+    finally { File.Delete(duplicatePath); }
+
+    Console.WriteLine("S03 project artifact budget smoke: 3 checks passed.");
+    return;
+}
+
 const string Hwir = """
     {"schemaVersion":"hwir/v0.1","topModule":"top","modules":[
       {"id":"top","name":"top","ports":[],"nodes":[],"instances":[]}
     ]}
     """;
+
+byte[] duplicateYosysCellBytes = System.Text.Encoding.UTF8.GetBytes(
+    """{"modules":{"top":{"ports":{},"cells":{"$add":{"type":"$add"},"$add":{"type":"$not"}}}}}""");
+StudioYosysNetlistPreview duplicateYosysCellPreview = YosysNetlistPreviewReader.Read(
+    "duplicate-cell-test", Convert.ToHexString(SHA256.HashData(duplicateYosysCellBytes)),
+    duplicateYosysCellBytes);
+Check(!duplicateYosysCellPreview.HasSummary &&
+      duplicateYosysCellPreview.UnavailableReason?.Contains("Cell inventory is duplicated", StringComparison.Ordinal) == true,
+    "Yosys structural preview refuses duplicate cell names");
+byte[] missingYosysMapsBytes = System.Text.Encoding.UTF8.GetBytes("{\"modules\":{\"top\":{\"ports\":{}}}}");
+StudioYosysNetlistPreview missingYosysMapsPreview = YosysNetlistPreviewReader.Read(
+    "missing-maps-test", Convert.ToHexString(SHA256.HashData(missingYosysMapsBytes)),
+    missingYosysMapsBytes);
+Check(!missingYosysMapsPreview.HasSummary &&
+      missingYosysMapsPreview.UnavailableReason?.Contains("missing, duplicated, or malformed", StringComparison.Ordinal) == true,
+    "Yosys structural preview refuses a module with a missing cells map");
+byte[] malformedYosysMapsBytes = System.Text.Encoding.UTF8.GetBytes("{\"modules\":{\"top\":{\"ports\":[],\"cells\":{}}}}");
+StudioYosysNetlistPreview malformedYosysMapsPreview = YosysNetlistPreviewReader.Read(
+    "malformed-maps-test", Convert.ToHexString(SHA256.HashData(malformedYosysMapsBytes)),
+    malformedYosysMapsBytes);
+Check(!malformedYosysMapsPreview.HasSummary &&
+      malformedYosysMapsPreview.UnavailableReason?.Contains("missing, duplicated, or malformed", StringComparison.Ordinal) == true,
+    "Yosys structural preview refuses a ports map with the wrong JSON shape");
 
 var workspace = Path.Combine(Path.GetTempPath(), "cwstudio-s03-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(workspace);
@@ -46,24 +116,69 @@ async Task<(StudioProjectManifest Manifest, string HwirPath, string RtlPath)> Bu
     var rtl = Path.Combine(snapshot, "candidate.sv");
     var mlir = Path.Combine(snapshot, "candidate.mlir");
     var invalidMlir = Path.Combine(snapshot, "invalid.mlir");
+    var physicalReport = Path.Combine(snapshot, "timing.rpt");
+    var invalidPhysicalReport = Path.Combine(snapshot, "binary.rpt");
+    var oversizedPhysicalReport = Path.Combine(snapshot, "oversized.rpt");
+    var aggregateReportA = Path.Combine(snapshot, "aggregate-a.rpt");
+    var aggregateReportB = Path.Combine(snapshot, "aggregate-b.rpt");
+    var unrelatedReport = Path.Combine(snapshot, "unrelated.json");
+    var yosysNetlist = Path.Combine(snapshot, "netlist.json");
+    var malformedYosysNetlist = Path.Combine(snapshot, "malformed-netlist.json");
+    var duplicateYosysNetlist = Path.Combine(snapshot, "duplicate-netlist.json");
+    var oversizedYosysNetlist = Path.Combine(snapshot, "oversized-netlist.json");
     await File.WriteAllTextAsync(hwir, Hwir);
     await File.WriteAllTextAsync(rtl, "module top; endmodule\n// " + id + "\n");
     await File.WriteAllTextAsync(mlir, "module { hw.module @top() {} }\n");
     await File.WriteAllBytesAsync(invalidMlir, [0xff]);
+    await File.WriteAllTextAsync(physicalReport, "wns -0.125\ntns -1.5\n");
+    await File.WriteAllBytesAsync(invalidPhysicalReport, [0xff]);
+    await File.WriteAllBytesAsync(oversizedPhysicalReport, new byte[256 * 1024 + 1]);
+    byte[] AggregateText(char fill) => System.Text.Encoding.ASCII.GetBytes(
+        string.Concat(Enumerable.Repeat(new string(fill, 4095) + "\n", 64)));
+    await File.WriteAllBytesAsync(aggregateReportA, AggregateText('A'));
+    await File.WriteAllBytesAsync(aggregateReportB, AggregateText('B'));
+    await File.WriteAllTextAsync(unrelatedReport, "{}\n");
+    await File.WriteAllTextAsync(yosysNetlist,
+        """{"creator":"Yosys","modules":{"top":{"ports":{"a":{"direction":"input","bits":[1]},"y":{"direction":"output","bits":[2]}},"cells":{"$add$1":{"type":"$add","connections":{}},"inv":{"type":"not","connections":{}}}},"leaf":{"ports":{},"cells":{}}}}""");
+    await File.WriteAllTextAsync(malformedYosysNetlist, "{\"modules\": [}");
+    await File.WriteAllTextAsync(duplicateYosysNetlist,
+        "{\"modules\":{\"top\":{\"ports\":{},\"cells\":{}},\"top\":{\"ports\":{},\"cells\":{}}}}");
+    await File.WriteAllTextAsync(oversizedYosysNetlist,
+        "{\"modules\":{},\"padding\":\"" + new string('x', YosysNetlistPreviewReader.MaximumBytes) + "\"}");
     async Task<StudioArtifactReference> Artifact(
-        string name, StudioArtifactKind kind, string file)
+        string name, StudioArtifactKind kind, string file, string? mediaType = null)
     {
         var bytes = await File.ReadAllBytesAsync(file);
         var relative = Path.GetRelativePath(workspace, file).Replace('\\', '/');
         return new(name, kind, relative,
-            Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), bytes.LongLength);
+            Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), bytes.LongLength, mediaType);
     }
     var artifacts = new List<StudioArtifactReference>
     {
         await Artifact("hwir", StudioArtifactKind.HardwareIr, hwir),
         await Artifact("rtl", StudioArtifactKind.SystemVerilog, rtl),
         await Artifact("mlir", StudioArtifactKind.Mlir, mlir),
-        await Artifact("mlir-invalid", StudioArtifactKind.Mlir, invalidMlir)
+        await Artifact("mlir-invalid", StudioArtifactKind.Mlir, invalidMlir),
+        await Artifact("sta-report", StudioArtifactKind.VerificationReport, physicalReport,
+            "opensta/wns-tns-text/v1"),
+        await Artifact("binary-report", StudioArtifactKind.VerificationReport, invalidPhysicalReport,
+            "nextpnr/fpga-text/v1"),
+        await Artifact("oversized-report", StudioArtifactKind.VerificationReport, oversizedPhysicalReport,
+            "openroad/placement-text/v1"),
+        await Artifact("aggregate-a", StudioArtifactKind.VerificationReport, aggregateReportA,
+            "openroad/placement-text/v1"),
+        await Artifact("aggregate-b", StudioArtifactKind.VerificationReport, aggregateReportB,
+            "openroad/placement-text/v1"),
+        await Artifact("unrecognized-report", StudioArtifactKind.VerificationReport, unrelatedReport,
+            "application/json"),
+        await Artifact("yosys-netlist", StudioArtifactKind.YosysNetlist, yosysNetlist,
+            "application/json"),
+        await Artifact("malformed-yosys-netlist", StudioArtifactKind.YosysNetlist, malformedYosysNetlist,
+            "application/json"),
+        await Artifact("duplicate-yosys-netlist", StudioArtifactKind.YosysNetlist, duplicateYosysNetlist,
+            "application/json"),
+        await Artifact("oversized-yosys-netlist", StudioArtifactKind.YosysNetlist, oversizedYosysNetlist,
+            "application/json")
     };
     if (externalMlir is not null)
     {
@@ -79,14 +194,30 @@ async Task Publish(StudioProjectManifest manifest)
 {
     var stagedPointer = Path.Combine(workspace, "manifest.next-" + Guid.NewGuid().ToString("N"));
     await File.WriteAllTextAsync(stagedPointer, JsonSerializer.Serialize(manifest, StudioJson.Options));
-    File.Move(stagedPointer, manifestPath, overwrite: true); // manifest published LAST
+    for (int attempt = 0; ; attempt++)
+    {
+        try
+        {
+            File.Move(stagedPointer, manifestPath, overwrite: true); // manifest published LAST
+            return;
+        }
+        catch (UnauthorizedAccessException) when (attempt < 7)
+        {
+            // High-frequency watcher publication can encounter a transient Windows
+            // replacement denial. Retry only the test publisher's atomic commit.
+            await Task.Delay(20);
+        }
+    }
 }
 
 try
 {
     var first = await Bundle("first", 'a');
     await Publish(first.Manifest);
+    Stopwatch loaderTimer = Stopwatch.StartNew();
     var imported = await loader.OpenAsync(manifestPath);
+    loaderTimer.Stop();
+    Console.WriteLine($"S03 synthetic loader sample: {loaderTimer.Elapsed.TotalMilliseconds:F1} ms; includes four Yosys JSON candidates, one above the 2 MiB preview cap; not GUI latency.");
     Check(imported.Success && imported.Value is not null, "original import remains valid");
     var firstSession = imported.Value!;
     Check(firstSession.Project.ProjectId == "first" &&
@@ -100,6 +231,33 @@ try
         "published inspection list is not mutable List");
     Check(firstSession.ArtifactSetCoherence == StudioArtifactSetCoherence.Pinned,
         "fully pinned v1 publication exposes available artifact coherence");
+    Check(firstSession.PhysicalReportPreviews?.Count == 5 &&
+          firstSession.PhysicalReportPreviews.Single(x => x.ArtifactId == "sta-report").Text ==
+              "wns -0.125\ntns -1.5\n" &&
+          firstSession.PhysicalReportPreviews.Single(x => x.ArtifactId == "binary-report").Text is null &&
+          firstSession.PhysicalReportPreviews.Single(x => x.ArtifactId == "binary-report")
+              .UnavailableReason!.Contains("ASCII", StringComparison.Ordinal) &&
+          firstSession.PhysicalReportPreviews.Single(x => x.ArtifactId == "oversized-report").Text is null &&
+          firstSession.PhysicalReportPreviews.Single(x => x.ArtifactId == "oversized-report")
+              .UnavailableReason!.Contains("256 KiB", StringComparison.Ordinal) &&
+          firstSession.PhysicalReportPreviews.Single(x => x.ArtifactId == "aggregate-b").Text is null &&
+          firstSession.PhysicalReportPreviews.Single(x => x.ArtifactId == "aggregate-b")
+              .UnavailableReason!.Contains("budget", StringComparison.Ordinal) &&
+          firstSession.PhysicalReportPreviews.All(x => x.ArtifactId != "unrecognized-report"),
+        "physical report preview is exact-format, hash-bound, safe-text-only and bounded per-report/aggregate");
+    Check(firstSession.YosysNetlistPreviews?.Single(x => x.ArtifactId == "yosys-netlist") is
+        { HasSummary: true, Modules: 2, Ports: 2, Cells: 2 },
+        "Yosys JSON summary counts only modules, ports and cells from the captured exact bytes");
+    Check(firstSession.YosysNetlistPreviews?.Single(x => x.ArtifactId == "malformed-yosys-netlist") is
+        { HasSummary: false, UnavailableReason: not null } malformedYosys &&
+          malformedYosys.UnavailableReason.Contains("malformed", StringComparison.Ordinal) &&
+          firstSession.YosysNetlistPreviews.Single(x => x.ArtifactId == "duplicate-yosys-netlist") is
+              { HasSummary: false, UnavailableReason: not null } duplicateYosys &&
+          duplicateYosys.UnavailableReason.Contains("duplicated", StringComparison.Ordinal) &&
+          firstSession.YosysNetlistPreviews.Single(x => x.ArtifactId == "oversized-yosys-netlist") is
+              { HasSummary: false, UnavailableReason: not null } oversizedYosys &&
+          oversizedYosys.UnavailableReason.Contains("2 MiB", StringComparison.Ordinal),
+        "Yosys JSON preview refuses malformed, duplicate-key and over-limit candidates without losing integrity admission");
 
     // A persisted Recent entry is only a path hint. If the manifest disappears,
     // a reload must refuse it without replacing the already accepted snapshot.

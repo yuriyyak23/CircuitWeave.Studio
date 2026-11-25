@@ -1,5 +1,8 @@
 using System.Security.Cryptography;
+using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.ToolProviders.External;
@@ -21,6 +24,16 @@ if (args.Length == 2 && args[0] == "--inspect-iverilog-runtime")
     Console.WriteLine($"Icarus package support-tree: {runtime.FileSha256.Count} files · {runtime.IdentitySha256} · no executable launched.");
     return;
 }
+if (args.Length == 2 && args[0] == "--inspect-nextpnr-runtime")
+{
+    Stopwatch timer = Stopwatch.StartNew();
+    NextpnrIce40RuntimeSnapshot runtime = await NextpnrIce40RuntimeSnapshot.CaptureAsync(args[1]);
+    timer.Stop();
+    Console.WriteLine($"nextpnr passive package inventory: {runtime.FileSha256.Count} static files + " +
+        $"{runtime.Python.FileCount} embedded Python files / {runtime.Python.TotalBytes} bytes · " +
+        $"{timer.Elapsed.TotalMilliseconds:F1} ms · {runtime.IdentitySha256} · no executable launched.");
+    return;
+}
 if (args.Length == 1 && args[0] == "--iverilog-runtime-smoke")
 {
     await IverilogRuntimeSmoke.RunAsync();
@@ -29,6 +42,464 @@ if (args.Length == 1 && args[0] == "--iverilog-runtime-smoke")
 if (args.Length == 1 && args[0] == "--example-profile-smoke")
 {
     ExternalToolExampleSmoke.Run();
+    return;
+}
+if (args.Length == 4 && args[0] == "--yosys-wsl-experiment")
+{
+    ExternalToolProfile experimentProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile runtime = experimentProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no WSL Yosys runtime pin.");
+    YosysWslRuntimeSnapshot snapshot = await YosysWslRuntimeSnapshot.CaptureAsync(runtime);
+    byte[] source = await File.ReadAllBytesAsync(args[2]);
+    string sourceSha = Convert.ToHexString(SHA256.HashData(source));
+    RecordingToolProcessRunner processRunner = new();
+    var runner = new YosysWslStructuralRun(processRunner);
+    YosysWslStructuralResult refused = await runner.RunAsync(runtime, "scalar_addw.sample.sv",
+        source, sourceSha, args[3], userApproved: false);
+    if (refused.Status != ToolRunStatus.Blocked || refused.Json is not null)
+        throw new Exception("WSL Yosys launch was not refused without explicit approval.");
+    using CancellationTokenSource cancelled = new();
+    cancelled.Cancel();
+    YosysWslStructuralResult cancellation = await runner.RunAsync(runtime, "scalar_addw.sample.sv",
+        source, sourceSha, args[3], userApproved: true, cancelled.Token);
+    if (cancellation.Status != ToolRunStatus.Cancelled || cancellation.Json is not null)
+        throw new Exception("Pre-cancelled WSL Yosys action did not refuse execution.");
+    string substitutedSha = new string(sourceSha[0] == '0' ? '1' : '0', 64);
+    YosysWslStructuralResult substitutedInput = await runner.RunAsync(runtime,
+        "scalar_addw.sample.sv", source, substitutedSha, args[3], userApproved: true);
+    if (substitutedInput.Status != ToolRunStatus.Blocked || substitutedInput.Json is not null)
+        throw new Exception("WSL Yosys accepted input bytes that differ from the captured SHA.");
+    FixedOutputToolRunner wrongWslIdentityRunner = new("uid=0 gid=0 groups=0 caps=000001ffffffffff\n");
+    YosysWslStructuralResult wrongWslIdentity = await new YosysWslStructuralRun(wrongWslIdentityRunner)
+        .RunAsync(runtime, "scalar_addw.sample.sv", source, sourceSha, args[3], userApproved: true);
+    if (wrongWslIdentity.Status != ToolRunStatus.Blocked || wrongWslIdentity.Json is not null ||
+        wrongWslIdentityRunner.Count != 1 || wrongWslIdentityRunner.LastWorkingDirectory is null ||
+        Directory.Exists(wrongWslIdentityRunner.LastWorkingDirectory) ||
+        !wrongWslIdentityRunner.LastArguments.Contains("--user") ||
+        !wrongWslIdentityRunner.LastArguments.Contains("nobody") ||
+        wrongWslIdentityRunner.LastArguments.Any(x => x.Contains("bwrap", StringComparison.OrdinalIgnoreCase) ||
+            x.Contains("yosys -", StringComparison.OrdinalIgnoreCase)))
+        throw new Exception("WSL host did not fail closed and clean staging for a non-pinned execution identity.");
+    YosysWslStructuralResult first = await runner.RunAsync(runtime, "scalar_addw.sample.sv",
+        source, sourceSha, args[3], userApproved: true);
+    YosysWslStructuralResult second = await runner.RunAsync(runtime, "scalar_addw.sample.sv",
+        source, sourceSha, args[3], userApproved: true);
+    if (first.Status != ToolRunStatus.CompletedUnqualified || second.Status != ToolRunStatus.CompletedUnqualified ||
+        first.Json is null || first.JsonSha256 != second.JsonSha256 ||
+        first.SourceSha256 != sourceSha || first.RuntimeIdentitySha256 != snapshot.IdentitySha256 ||
+        first.ToolSha256 != snapshot.FileSha256["usr/bin/yosys"])
+        throw new Exception("Pinned WSL Yosys sample action failed or was not reproducible: " +
+            first.Status + " / " + first.Message + " · " + second.Status + " / " + second.Message);
+    if (string.IsNullOrWhiteSpace(first.Json))
+        throw new Exception("WSL Yosys returned empty structural JSON.");
+    string[] launchedCommands = processRunner.Launches
+        .Select(x => string.Join(" ", x.Arguments)).ToArray();
+    if (launchedCommands.Length != 6 ||
+        processRunner.Launches.Any(x => x.MaximumOutputBytesPerStream > 1024 * 1024) ||
+        processRunner.Launches.Where((_, index) => index % 3 != 0)
+            .Any(x => x.MaximumOutputBytesPerStream != 1024 * 1024) ||
+        processRunner.Launches.Where((_, index) => index % 3 != 0).Any(x =>
+            !string.Join(" ", x.Arguments).Contains("ulimit -v 2097152", StringComparison.Ordinal)) ||
+        launchedCommands.Count(x => x.Contains("/usr/bin/prlimit --nproc=64", StringComparison.Ordinal)) != 2 ||
+        processRunner.Results.Where((_, index) => index % 3 == 0)
+            .Any(x => x.StdoutText.Trim() != "uid=65534 gid=65534 groups=65534 caps=0000000000000000") ||
+        processRunner.Launches.Any(x => !x.Arguments.Contains("--user") || !x.Arguments.Contains("nobody")))
+        throw new Exception("Product-host default memory, output, or process-count limits are not in the fixed invocation.");
+    using JsonDocument netlist = JsonDocument.Parse(first.Json);
+    JsonElement module = netlist.RootElement.GetProperty("modules").GetProperty(args[3]);
+    int cells = module.GetProperty("cells").EnumerateObject().Count();
+    Console.WriteLine("PASS WSL Yosys " + first.ToolVersion + " · top " + args[3] +
+        " · generic cells " + cells + " · JSON SHA-256 " + first.JsonSha256 +
+        " · Yosys SHA-256 " + first.ToolSha256 + " · runtime " + first.RuntimeIdentitySha256 +
+        " · StructuralOnly · verification NotRun");
+    return;
+}
+if (args.Length == 4 && args[0] == "--yosys-wsl-ice40-experiment")
+{
+    ExternalToolProfile experimentProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile runtime = experimentProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no WSL Yosys runtime pin.");
+    YosysWslRuntimeSnapshot snapshot = await YosysWslRuntimeSnapshot.CaptureAsync(runtime);
+    byte[] source = await File.ReadAllBytesAsync(args[2]);
+    string sourceSha = Convert.ToHexString(SHA256.HashData(source));
+    RecordingToolProcessRunner processRunner = new();
+    YosysWslStructuralRun runner = new(processRunner);
+    YosysWslStructuralResult first = await runner.RunAsync(runtime, "scalar_addw.sample.sv",
+        source, sourceSha, args[3], userApproved: true,
+        analysisMode: YosysWslAnalysisMode.Ice40HxSynthesis);
+    YosysWslStructuralResult second = await runner.RunAsync(runtime, "scalar_addw.sample.sv",
+        source, sourceSha, args[3], userApproved: true,
+        analysisMode: YosysWslAnalysisMode.Ice40HxSynthesis);
+    if (first.Status != ToolRunStatus.CompletedUnqualified || first.AnalysisMode != YosysWslAnalysisMode.Ice40HxSynthesis ||
+        first.Json is null || first.JsonSha256 != second.JsonSha256 ||
+        first.SourceSha256 != sourceSha || first.RuntimeIdentitySha256 != snapshot.IdentitySha256 ||
+        first.ToolSha256 != snapshot.FileSha256["usr/bin/yosys"])
+        throw new Exception("Pinned WSL iCE40-HX synthesis failed or was not reproducible: " +
+            first.Status + " / " + first.Message + " · " + second.Status + " / " + second.Message +
+            " · raw=" + string.Join("\n", processRunner.Results.Select(x =>
+                x.StdoutText + x.StderrText).Where(x => x.Length != 0).Select(x => x[..Math.Min(x.Length, 320)])));
+    using JsonDocument netlist = JsonDocument.Parse(first.Json);
+    JsonElement cells = netlist.RootElement.GetProperty("modules").GetProperty(args[3]).GetProperty("cells");
+    Dictionary<string, int> counts = new(StringComparer.Ordinal);
+    foreach (JsonProperty cell in cells.EnumerateObject())
+    {
+        string type = cell.Value.GetProperty("type").GetString() ??
+            throw new InvalidDataException("Mapped iCE40 cell type is missing.");
+        counts[type] = counts.GetValueOrDefault(type) + 1;
+    }
+    if (counts.GetValueOrDefault("SB_LUT4") != 32 || counts.GetValueOrDefault("SB_CARRY") != 31 ||
+        counts.Keys.Any(x => x is not "SB_LUT4" and not "SB_CARRY"))
+        throw new Exception("Unexpected iCE40-HX mapped cell inventory: " +
+            JsonSerializer.Serialize(counts));
+    Console.WriteLine("PASS pinned WSL Yosys iCE40-HX mapping · " + args[3] +
+        " · SB_LUT4=32 · SB_CARRY=31 · registers=0 · JSON SHA-256 " + first.JsonSha256 +
+        " · source " + sourceSha + " · runtime " + snapshot.IdentitySha256 +
+        " · StructuralOnly · package/PCF/P&R NotRun");
+    return;
+}
+if (args.Length == 7 && args[0] == "--nextpnr-wsl-experiment")
+{
+    ExternalToolProfile nextpnrExperimentProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    NextpnrWslRuntimeProfile nextpnr = nextpnrExperimentProfile.NextpnrWslRuntime ??
+        throw new InvalidDataException("The selected profile has no WSL nextpnr runtime pin.");
+    YosysWslRuntimeProfile sandbox = nextpnrExperimentProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no pinned WSL bubblewrap runtime.");
+    byte[] netlist = await File.ReadAllBytesAsync(args[2]);
+    string sourceSha = args[3];
+    string top = args[4];
+    string netlistSha = args[5];
+    NextpnrWslPhysicalRun runner = new();
+    NextpnrWslPhysicalResult refused = await runner.RunAsync(nextpnr, sandbox,
+        "scalar_addw.sample.sv", top, sourceSha, netlist, netlistSha, userApproved: false);
+    if (refused.Status != ToolRunStatus.Blocked || refused.AscSha256 is not null)
+        throw new Exception("nextpnr action was not refused without explicit user approval.");
+    using (CancellationTokenSource cancelled = new())
+    {
+        cancelled.Cancel();
+        NextpnrWslPhysicalResult preCancelled = await runner.RunAsync(nextpnr, sandbox,
+            "scalar_addw.sample.sv", top, sourceSha, netlist, netlistSha, userApproved: true,
+            cancellationToken: cancelled.Token);
+        if (preCancelled.Status != ToolRunStatus.Cancelled || preCancelled.AscSha256 is not null)
+            throw new Exception("Pre-cancelled nextpnr action did not refuse execution.");
+    }
+    string changedSha = new('0', 64);
+    NextpnrWslPhysicalResult staleInput = await runner.RunAsync(nextpnr, sandbox,
+        "scalar_addw.sample.sv", top, sourceSha, netlist, changedSha, userApproved: true);
+    if (staleInput.Status != ToolRunStatus.Blocked || staleInput.AscSha256 is not null)
+        throw new Exception("nextpnr accepted a Yosys netlist that differed from its captured SHA.");
+    NoLaunchProbeRunner noIsolationRunner = new();
+    NextpnrWslRuntimeProfile unavailableRuntime = nextpnr with
+    {
+        RuntimeDirectory = Path.Combine(Path.GetTempPath(), "cw-missing-nextpnr-runtime-" + Guid.NewGuid().ToString("N"))
+    };
+    NextpnrWslPhysicalResult unavailableIsolation = await new NextpnrWslPhysicalRun(noIsolationRunner).RunAsync(
+        unavailableRuntime, sandbox, "scalar_addw.sample.sv", top, sourceSha, netlist, netlistSha,
+        userApproved: true);
+    if (unavailableIsolation.Status != ToolRunStatus.Blocked || unavailableIsolation.AscBytes is not null ||
+        noIsolationRunner.InvocationCount != 0)
+        throw new Exception("nextpnr isolation/runtime unavailability did not fail closed before process launch.");
+    Console.WriteLine("PASS unavailable pinned nextpnr isolation runtime · Blocked before any process launch");
+
+    NextpnrWslRuntimeSnapshot snapshot = await NextpnrWslRuntimeSnapshot.CaptureAsync(nextpnr);
+    string tempRoot = Path.GetTempPath();
+    HashSet<string> stagesBeforeCancel = Directory.GetDirectories(tempRoot, "cw-nextpnr-wsl-*", SearchOption.TopDirectoryOnly)
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    using CancellationTokenSource inFlightCancellation = new();
+    bool nextpnrInputWriteRefused = false;
+    bool nextpnrInputRenameRefused = false;
+    bool nextpnrInputDirectorySwapRefused = false;
+    BoundedProcessRunner cancellingRunner = new(launch =>
+    {
+        if (launch.Arguments.Any(x => x.Contains("--hx8k", StringComparison.Ordinal)))
+        {
+            string stagedInput = Path.Combine(launch.WorkingDirectory, "input", "netlist.json");
+            try
+            {
+                using FileStream replacement = new(stagedInput, FileMode.Open, FileAccess.Write, FileShare.None);
+            }
+            catch (IOException) { nextpnrInputWriteRefused = true; }
+            catch (UnauthorizedAccessException) { nextpnrInputWriteRefused = true; }
+            try { File.Move(stagedInput, stagedInput + ".substitute"); }
+            catch (IOException) { nextpnrInputRenameRefused = true; }
+            catch (UnauthorizedAccessException) { nextpnrInputRenameRefused = true; }
+            string inputDirectory = Path.GetDirectoryName(stagedInput)!;
+            try { Directory.Move(inputDirectory, inputDirectory + ".substitute"); }
+            catch (IOException) { nextpnrInputDirectorySwapRefused = true; }
+            catch (UnauthorizedAccessException) { nextpnrInputDirectorySwapRefused = true; }
+            inFlightCancellation.CancelAfter(TimeSpan.FromMilliseconds(75));
+        }
+    });
+    NextpnrWslPhysicalResult cancelledDuringProcess = await new NextpnrWslPhysicalRun(cancellingRunner).RunAsync(
+        nextpnr, sandbox, "scalar_addw.sample.sv", top, sourceSha, netlist, netlistSha,
+        userApproved: true, cancellationToken: inFlightCancellation.Token);
+    string[] newStagesAfterCancel = Directory.GetDirectories(tempRoot, "cw-nextpnr-wsl-*", SearchOption.TopDirectoryOnly)
+        .Where(x => !stagesBeforeCancel.Contains(x)).ToArray();
+    if (cancelledDuringProcess.Status != ToolRunStatus.Cancelled || cancelledDuringProcess.AscBytes is not null ||
+        newStagesAfterCancel.Length != 0 || !nextpnrInputWriteRefused || !nextpnrInputRenameRefused ||
+        !nextpnrInputDirectorySwapRefused)
+        throw new Exception("In-flight nextpnr cancellation did not clean the isolated stage: " +
+            cancelledDuringProcess.Status + " · new stages=" + newStagesAfterCancel.Length +
+            " · staged write refused=" + nextpnrInputWriteRefused + " · file rename refused=" +
+            nextpnrInputRenameRefused + " · directory substitution refused=" + nextpnrInputDirectorySwapRefused);
+
+    NextpnrWslPhysicalResult first = await runner.RunAsync(nextpnr, sandbox,
+        "scalar_addw.sample.sv", top, sourceSha, netlist, netlistSha, userApproved: true);
+    NextpnrWslPhysicalResult second = await runner.RunAsync(nextpnr, sandbox,
+        "scalar_addw.sample.sv", top, sourceSha, netlist, netlistSha, userApproved: true);
+    if (first.Status != ToolRunStatus.CompletedUnqualified || second.Status != ToolRunStatus.CompletedUnqualified ||
+        first.ArtifactId != "scalar_addw.sample.sv" || first.Top != top || first.SourceSha256 != sourceSha ||
+        first.NetlistSha256 != netlistSha || first.RuntimeIdentitySha256 != snapshot.IdentitySha256 ||
+        first.ToolSha256 != snapshot.FileSha256["usr/bin/nextpnr-ice40"] || first.PcfSha256 !=
+        "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855" ||
+        first.AscSha256 != second.AscSha256 || first.ReportSha256 != second.ReportSha256 || first.ReportJson is null ||
+        first.AscBytes is null || first.AscBytes.Length > 1024 * 1024 ||
+        Convert.ToHexString(SHA256.HashData(first.AscBytes)) != first.AscSha256)
+        throw new Exception("Pinned WSL nextpnr experiment failed or was not reproducible: " +
+            first.Status + " · " + first.Message + " · second=" + second.Status + " · " + second.Message);
+    using JsonDocument report = JsonDocument.Parse(first.ReportJson);
+    JsonElement utilization = report.RootElement.GetProperty("utilization");
+    if (utilization.GetProperty("ICESTORM_LC").GetProperty("used").GetInt32() != 34 ||
+        utilization.GetProperty("SB_IO").GetProperty("used").GetInt32() != 128 ||
+        report.RootElement.GetProperty("fmax").EnumerateObject().Any())
+        throw new Exception("Unexpected boardless nextpnr HX8K report metrics.");
+    await File.WriteAllBytesAsync(args[6], first.AscBytes);
+    string savedReport = Path.ChangeExtension(args[6], ".report.json");
+    await File.WriteAllTextAsync(savedReport, first.ReportJson);
+    Console.WriteLine("PASS product-host nextpnr in-flight Cancel · staged write/file rename/directory substitution refused · " +
+        "process-tree stopped · no captured ASC · temp stage removed");
+    Console.WriteLine("PASS isolated product-host nextpnr P&R · HX8K candidate / CT256 · " + top +
+        " · ICESTORM_LC=34/7680 · SB_IO=128/256 · all IO unconstrained · no clock/fmax · repeat ASC " +
+        first.AscSha256 + " · report " + first.ReportSha256 + " · runtime " + snapshot.IdentitySha256 +
+        " · unqualified / Unmapped");
+    return;
+}
+if (args.Length == 3 && args[0] == "--yosys-wsl-path-alias-probe")
+{
+    ExternalToolProfile probeProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile runtime = probeProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no WSL Yosys runtime pin.");
+    const string existingHostFile = "Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/HybridCPU/scalar_addw.sample.sv";
+    string[] aliases =
+    [
+        "/mnt/c/" + existingHostFile,
+        "/mnt/C/" + existingHostFile,
+        "//mnt/c/" + existingHostFile,
+        "C:/" + existingHostFile
+    ];
+    foreach (string outsidePath in aliases)
+    {
+        byte[] source = Encoding.UTF8.GetBytes("`include \"" + outsidePath + "\"\n" +
+            "module outside_probe(input a, output y); assign y = a; endmodule\n");
+        string sourceSha = Convert.ToHexString(SHA256.HashData(source));
+        YosysWslStructuralResult result = await new YosysWslStructuralRun().RunAsync(runtime,
+            "outside-include-probe.sv", source, sourceSha, args[2], userApproved: true);
+        if (result.Status != ToolRunStatus.Blocked || result.Json is not null)
+            throw new Exception("Outside-staging include alias was not refused: " + outsidePath);
+        Console.WriteLine("PASS outside include alias refused · " + outsidePath + " · no JSON/content returned");
+    }
+    return;
+}
+if (args.Length == 2 && args[0] == "--yosys-wsl-broad-acl-include-probe")
+{
+    ExternalToolProfile probeProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile runtime = probeProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no WSL Yosys runtime pin.");
+    string hostFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+        "System32", "drivers", "etc", "hosts");
+    if (!File.Exists(hostFile))
+        throw new FileNotFoundException("The broad-ACL Windows hosts fixture is unavailable.", hostFile);
+    string? driveRoot = Path.GetPathRoot(Path.GetFullPath(hostFile));
+    if (driveRoot is null || driveRoot.Length != 3 || driveRoot[1] != ':' || driveRoot[2] != '\\')
+        throw new InvalidDataException("The Windows hosts fixture is not on a local drive.");
+    string wslHostFile = "/mnt/" + char.ToLowerInvariant(driveRoot[0]) + "/" +
+        Path.GetFullPath(hostFile)[3..].Replace('\\', '/');
+    byte[] source = Encoding.UTF8.GetBytes("`include \"" + wslHostFile + "\"\n" +
+        "module broad_acl_probe(input a, output y); assign y = a; endmodule\n");
+    string sourceSha = Convert.ToHexString(SHA256.HashData(source));
+    RecordingToolProcessRunner processRunner = new();
+    YosysWslStructuralResult result = await new YosysWslStructuralRun(processRunner).RunAsync(
+        runtime, "broad-acl-probe.sv", source, sourceSha, "broad_acl_probe", userApproved: true);
+    ToolProcessResult? analysisProcess = processRunner.Results.LastOrDefault();
+    string rawToolOutput = (analysisProcess?.StdoutText ?? "") + "\n" + (analysisProcess?.StderrText ?? "");
+    if (result.Status != ToolRunStatus.Blocked || result.Json is not null ||
+        !rawToolOutput.Contains("Can't open include file", StringComparison.OrdinalIgnoreCase))
+        throw new Exception("The product WSL host did not prove denial of the broad-ACL outside include: " +
+            result.Status + " · " + result.Message + " · process results=" + processRunner.Results.Count +
+            " · captured output=" + rawToolOutput[..Math.Min(rawToolOutput.Length, 280)]);
+    Console.WriteLine("PASS product WSL/bwrap refused the outside include from the Windows hosts file " +
+        "(ACL grants All Application Packages and All Restricted Application Packages read access) · no JSON/content returned");
+    return;
+}
+if (args.Length == 2 && args[0] == "--yosys-wsl-output-cap-probe")
+{
+    ExternalToolProfile probeProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile runtime = probeProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no WSL Yosys runtime pin.");
+    const int width = 8000;
+    StringBuilder rtl = new();
+    rtl.Append("module output_cap_probe(input [").Append(width - 1)
+        .Append(":0] a, b, output [").Append(width - 1)
+        .Append(":0] y); genvar i; generate for(i=0; i<")
+        .Append(width).Append("; i=i+1) begin assign y[i] = a[i] ^ b[i]; end endgenerate endmodule\n");
+    byte[] source = Encoding.UTF8.GetBytes(rtl.ToString());
+    string sourceSha = Convert.ToHexString(SHA256.HashData(source));
+    YosysWslStructuralResult result = await new YosysWslStructuralRun().RunAsync(runtime,
+        "output-cap-probe.sv", source, sourceSha, "output_cap_probe", userApproved: true);
+    if (result.Status != ToolRunStatus.OutputLimitExceeded || result.Json is not null)
+        throw new Exception("WSL Yosys output cap did not reject the oversized structural result: " +
+            result.Status + " · " + result.Message);
+    Console.WriteLine("PASS product host output cap · status " + result.Status +
+        " · captured JSON refused · source bytes " + source.Length);
+    return;
+}
+if (args.Length == 2 && args[0] == "--yosys-wsl-memory-cap-probe")
+{
+    ExternalToolProfile probeProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile runtime = probeProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no WSL Yosys runtime pin.");
+    const int width = 512_000;
+    byte[] source = Encoding.UTF8.GetBytes("module memory_cap_probe(input [" + (width - 1) +
+        ":0] a, b, output [" + (width - 1) + ":0] y); assign y = a ^ b; endmodule\n");
+    string sourceSha = Convert.ToHexString(SHA256.HashData(source));
+    RecordingToolProcessRunner processRunner = new();
+    YosysWslStructuralResult result = await new YosysWslStructuralRun(processRunner, 96 * 1024)
+        .RunAsync(runtime, "memory-cap-probe.sv", source, sourceSha, "memory_cap_probe",
+            userApproved: true);
+    ToolProcessResult? analysis = processRunner.Results.LastOrDefault();
+    string diagnostic = (analysis?.StdoutText ?? "") + "\n" + (analysis?.StderrText ?? "");
+    if (processRunner.Results.Count != 2 || result.Status != ToolRunStatus.Blocked || result.Json is not null ||
+        !(diagnostic.Contains("Cannot allocate memory", StringComparison.OrdinalIgnoreCase) ||
+          diagnostic.Contains("std::bad_alloc", StringComparison.OrdinalIgnoreCase) ||
+          diagnostic.Contains("virtual memory exhausted", StringComparison.OrdinalIgnoreCase)))
+        throw new Exception("The product WSL host did not demonstrate its injected 96 MiB analysis address-space cap: " +
+            "calls=" + processRunner.Results.Count + " · status=" + result.Status + " · " +
+            diagnostic[..Math.Min(diagnostic.Length, 320)]);
+    Console.WriteLine("PASS product-host analysis RLIMIT_AS probe · 96 MiB per-process address space refused generated " +
+        width + "-bit XOR design · no JSON · no output-limit substitution");
+    return;
+}
+if (args.Length == 2 && args[0] == "--yosys-wsl-process-cap-probe")
+{
+    ExternalToolProfile probeProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile runtime = probeProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no WSL Yosys runtime pin.");
+    RecordingToolProcessRunner processRunner = new();
+    byte[] source = Encoding.UTF8.GetBytes("module process_cap_probe(input a, output y); assign y=a; endmodule\n");
+    string sourceSha = Convert.ToHexString(SHA256.HashData(source));
+    YosysWslStructuralResult result = await new YosysWslStructuralRun(processRunner,
+        2 * 1024 * 1024, YosysWslTestProbe.ProcessCountLimit).RunAsync(runtime,
+        "process-cap-probe.sv", source, sourceSha, "process_cap_probe", userApproved: true);
+    ToolProcessResult? analysis = processRunner.Results.LastOrDefault();
+    string output = analysis?.StdoutText ?? "";
+    bool reportedLimit = Regex.IsMatch(output, @"(?m)^Max processes\s+64\s+64\s+processes\s*$");
+    bool forkRefused = (analysis?.StderrText ?? "").Contains("Cannot fork", StringComparison.OrdinalIgnoreCase);
+    string[] launches = processRunner.Launches.Select(x => string.Join(" ", x.Arguments)).ToArray();
+    if (processRunner.Results.Count != 3 || analysis?.ExitCode == 0 || !reportedLimit || !forkRefused ||
+        processRunner.Results[0].StdoutText.Trim() != "uid=65534 gid=65534 groups=65534 caps=0000000000000000" ||
+        result.Status != ToolRunStatus.Blocked || result.Json is not null ||
+        launches.Length != 3 || !launches[2].Contains("--nproc=64", StringComparison.Ordinal) ||
+        !launches[2].Contains("process-count-probe.sh", StringComparison.Ordinal) ||
+        processRunner.Launches.Any(x => !x.Arguments.Contains("--user") || !x.Arguments.Contains("nobody")))
+        throw new Exception("The bounded product-host RLIMIT_NPROC probe did not produce a valid observation: " +
+            result.Status + " · exit=" + analysis?.ExitCode + " · " +
+            (analysis?.StderrText ?? "") + output[..Math.Min(output.Length, 320)]);
+    ToolLaunchSpec cleanupLaunch = new(executablePath: processRunner.Launches[1].ExecutablePath,
+        workingDirectory: Environment.CurrentDirectory,
+        arguments: ["-d", runtime.Distribution, "--user", "nobody", "--exec", "/usr/bin/pgrep", "-af",
+            "process-count-child.sh"], environment: processRunner.Launches[1].Environment,
+        maximumOutputBytesPerStream: 1024 * 1024, executableSha256: "", maximumInputBytes: 0);
+    ToolProcessResult cleanupCheck = await new BoundedProcessRunner().RunAsync(cleanupLaunch,
+        CancellationToken.None);
+    if (cleanupCheck.ExitCode != 1 || cleanupCheck.StandardOutput.Length != 0 || cleanupCheck.StandardError.Length != 0)
+        throw new Exception("The product-host PID namespace left a process-count probe child after fork refusal: " +
+            cleanupCheck.ExitCode + " · " + cleanupCheck.StdoutText + cleanupCheck.StderrText);
+    Console.WriteLine("PASS bounded product-host RLIMIT_NPROC probe · soft/hard limit 64 · fork refused at ceiling · " +
+        "PID namespace cleanup left no child · " + output.Replace("\n", " · ", StringComparison.Ordinal).Trim() +
+        " · no JSON");
+    return;
+}
+if (args.Length == 2 && args[0] == "--yosys-wsl-missing-isolation-probe")
+{
+    ExternalToolProfile probeProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile runtime = probeProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no WSL Yosys runtime pin.");
+    DirectoryInfo emptyRuntime = Directory.CreateTempSubdirectory("cw-yosys-missing-isolation-");
+    try
+    {
+        YosysWslRuntimeProfile unavailable = runtime with { RuntimeDirectory = emptyRuntime.FullName };
+        NoLaunchProbeRunner processRunner = new();
+        byte[] source = Encoding.UTF8.GetBytes("module isolation_probe(input a, output y); assign y=a; endmodule\n");
+        string sourceSha = Convert.ToHexString(SHA256.HashData(source));
+        YosysWslStructuralResult result = await new YosysWslStructuralRun(processRunner).RunAsync(
+            unavailable, "isolation_probe.sv", source, sourceSha, "isolation_probe", userApproved: true);
+        if (result.Status != ToolRunStatus.Blocked || result.Json is not null || processRunner.InvocationCount != 0)
+            throw new Exception("WSL Yosys did not fail closed before process launch without the pinned sandbox runtime.");
+        Console.WriteLine("PASS missing pinned WSL/bubblewrap runtime · Blocked before any process launch");
+    }
+    finally
+    {
+        try { Directory.Delete(emptyRuntime.FullName, recursive: true); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+    return;
+}
+if (args.Length == 2 && args[0] == "--yosys-wsl-inflight-cancel-probe")
+{
+    ExternalToolProfile probeProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile runtime = probeProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no WSL Yosys runtime pin.");
+    using CancellationTokenSource cancellation = new();
+    int processStarts = 0;
+    bool stagedWriteRefused = false;
+    bool stagedRenameRefused = false;
+    bool stagedDirectorySubstitutionRefused = false;
+    BoundedProcessRunner processRunner = new(launch =>
+    {
+        if (Interlocked.Increment(ref processStarts) == 3)
+        {
+            string stagedInput = Path.Combine(launch.WorkingDirectory, "stage", "input.sv");
+            try
+            {
+                using FileStream replacement = new(stagedInput, FileMode.Open, FileAccess.Write, FileShare.None);
+            }
+            catch (IOException) { stagedWriteRefused = true; }
+            try { File.Move(stagedInput, stagedInput + ".substitute"); }
+            catch (IOException) { stagedRenameRefused = true; }
+            string stagedDirectory = Path.GetDirectoryName(stagedInput)!;
+            string displacedDirectory = stagedDirectory + ".substitute";
+            bool stageDirectoryMoveSucceeded = false;
+            try
+            {
+                Directory.Move(stagedDirectory, displacedDirectory);
+                stageDirectoryMoveSucceeded = true;
+                Directory.CreateDirectory(stagedDirectory);
+                File.WriteAllText(Path.Combine(stagedDirectory, "input.sv"),
+                    "module cancel_probe(input a,b, output y); assign y=a^b; endmodule\n");
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            stagedDirectorySubstitutionRefused = !stageDirectoryMoveSucceeded;
+            cancellation.CancelAfter(TimeSpan.FromMilliseconds(1500));
+        }
+    });
+    const int width = 100000;
+    byte[] source = Encoding.UTF8.GetBytes("module cancel_probe(input [" + (width - 1) +
+        ":0] a, b, output [" + (width - 1) +
+        ":0] y); genvar i; generate for(i=0; i<" + width +
+        "; i=i+1) begin assign y[i] = a[i] ^ b[i]; end endgenerate endmodule\n");
+    string sourceSha = Convert.ToHexString(SHA256.HashData(source));
+    YosysWslStructuralResult result = await new YosysWslStructuralRun(processRunner).RunAsync(
+        runtime, "cancel-probe.sv", source, sourceSha, "cancel_probe", userApproved: true,
+        cancellation.Token);
+    if (processStarts < 3 || result.Status != ToolRunStatus.Cancelled || result.Json is not null ||
+        !stagedWriteRefused || !stagedRenameRefused || !stagedDirectorySubstitutionRefused)
+        throw new Exception("In-flight cancellation did not stop the active WSL Yosys action: starts=" +
+            processStarts + " · status=" + result.Status + " · write refused=" + stagedWriteRefused +
+            " · rename refused=" + stagedRenameRefused + " · directory substitution refused=" +
+            stagedDirectorySubstitutionRefused + " · " + result.Message);
+    Console.WriteLine("PASS in-flight cancellation after WSL Yosys invocation start · " +
+        processStarts + " launcher processes observed · staged write/file rename/directory substitution refused · no JSON returned");
     return;
 }
 
@@ -58,6 +529,37 @@ if (args.Length == 2 && args[0] == "--validate-profile")
             $"configured {pin.Id} executable matches its SHA-256 pin and is native x64 PE");
     }
     Console.WriteLine("Pinned executable bytes: " + loaded.Tools.Count + " profile entries matched · no executable launched.");
+    ExternalToolProfileEntry? nextpnrPin = loaded.Tools.SingleOrDefault(x => x.Id == "nextpnr-ice40");
+    if (nextpnrPin is not null)
+    {
+        NextpnrIce40TargetDataProfile targetData = loaded.NextpnrIce40TargetData ??
+            throw new InvalidDataException("nextpnr-ice40 candidate HX8K data pins are missing.");
+        NextpnrIce40TargetDataSnapshot capturedTargetData = await NextpnrIce40TargetDataSnapshot.CaptureAsync(
+            nextpnrPin.ExecutablePath);
+        Check(capturedTargetData.Matches(targetData),
+            "configured nextpnr-ice40 HX8K chip database/timing pins match their current files");
+        Console.WriteLine("HX8K candidate data identity: " + capturedTargetData.IdentitySha256 + " · no EDA executable launched.");
+        NextpnrIce40RuntimeProfile runtimeProfile = loaded.NextpnrIce40Runtime ??
+            throw new InvalidDataException("nextpnr-ice40 bounded runtime inventory pins are missing.");
+        NextpnrIce40RuntimeSnapshot capturedRuntime = await NextpnrIce40RuntimeSnapshot.CaptureAsync(
+            nextpnrPin.ExecutablePath);
+        Check(capturedRuntime.Matches(runtimeProfile),
+            "configured nextpnr-ice40 runtime inventory pins match the executable, DLL dependencies, and Qt plugin tree");
+        Console.WriteLine("Bounded runtime inventory identity: " + capturedRuntime.IdentitySha256 + " · " +
+            capturedRuntime.FileSha256.Count + " files · no EDA executable launched.");
+        using (CancellationTokenSource midSnapshotCancellation = new())
+        {
+            Task<NextpnrIce40RuntimeSnapshot> pendingCapture = NextpnrIce40RuntimeSnapshot.CaptureAsync(
+                nextpnrPin.ExecutablePath, midSnapshotCancellation.Token);
+            midSnapshotCancellation.CancelAfter(TimeSpan.FromMilliseconds(10));
+            bool cancelledDuringCapture = false;
+            try { _ = await pendingCapture; }
+            catch (OperationCanceledException) when (midSnapshotCancellation.IsCancellationRequested)
+            { cancelledDuringCapture = true; }
+            Check(cancelledDuringCapture,
+                "nextpnr bounded channel snapshot honors cancellation while walking and hashing the pinned runtime");
+        }
+    }
     var veribleTool = loaded.Tools.Single(x => x.Id == "verible");
     var veribleFormatTool = loaded.Tools.Single(x => x.Id == "verible-format");
     var veribleObservation = await DeclaredExecutableInspector.InspectPinnedAsync(
@@ -142,9 +644,11 @@ if (args.Length == 2 && args[0] == "--validate-profile")
         var iverilogHost = ExternalToolHostSession.Create(loaded,
             Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
         Check(iverilogHost.Registry.TryGet(IverilogVersionProbe.ProviderId, out var registeredIverilog) &&
-              registeredIverilog.Actions.Count == 1 &&
-              registeredIverilog.Actions["version"].ExactArguments.SequenceEqual(["-V"]),
-            "validated Icarus profile registers only fixed -V without launching it");
+              registeredIverilog.Actions.Count == 2 &&
+              registeredIverilog.Actions["version"].ExactArguments.SequenceEqual(["-V"]) &&
+              registeredIverilog.Actions[IverilogSyntaxCheck.CompileAction.Id].ExactArguments
+                  .SequenceEqual(["-g2012", "-tnull", "input.sv"]),
+            "validated Icarus profile registers fixed version and compile-only actions without launching either");
         Console.WriteLine("Icarus support-tree identity: " + capturedIverilog.IdentitySha256 +
             " · " + capturedIverilog.FileSha256.Count + " pinned files · no executable launched.");
     }
@@ -197,10 +701,22 @@ if (args.Length == 2 && args[0] == "--validate-profile")
               registeredVerilator.Actions.Count == 1 &&
               registeredVerilator.Actions["version"].ExactArguments.SequenceEqual(["--version"]),
             "validated Verilator profile registers only fixed --version without launching it");
+        System.Diagnostics.Stopwatch toolCenterTimer = System.Diagnostics.Stopwatch.StartNew();
+        var toolCenter = await ExternalToolStartupSettingsLoader.LoadForToolCenterAsync(
+            Path.GetDirectoryName(loaded.InstallationReportPath), args[1]);
+        toolCenterTimer.Stop();
+        Check(!toolCenter.NeedsSetup && toolCenter.Problem is null &&
+              toolCenter.NextpnrRuntimeInventoryDeferred &&
+              toolCenter.Profile?.Tools.Any(x => x.Id == "nextpnr-ice40") == true,
+            "Tool Center profile load defers only nextpnr's large runtime inventory and keeps the configured pin uninspected");
+        Console.WriteLine($"Tool Center profile load: {loaded.Tools.Count} configured tools · {toolCenterTimer.Elapsed.TotalMilliseconds:F1} ms · nextpnr runtime will be fully revalidated before its fixed action · no executable launched.");
+        System.Diagnostics.Stopwatch startupTimer = System.Diagnostics.Stopwatch.StartNew();
         var startup = await ExternalToolStartupSettingsLoader.LoadAsync(
             Path.GetDirectoryName(loaded.InstallationReportPath), args[1]);
-        Check(!startup.NeedsSetup && startup.Problem is null,
-            "startup validates current profile/report and all configured runtime pins without launching tools");
+        startupTimer.Stop();
+        Check(!startup.NeedsSetup && startup.Problem is null && !startup.NextpnrRuntimeInventoryDeferred,
+            "full startup/diagnostic validation still captures the complete nextpnr runtime inventory without launching tools");
+        Console.WriteLine($"Profile startup validation: {loaded.Tools.Count} configured tools · {startupTimer.Elapsed.TotalMilliseconds:F1} ms · no executable launched.");
         Console.WriteLine("Verilator direct DLL identity: " + capturedVerilator.IdentitySha256 +
             " · " + capturedVerilator.FileSha256.Count + " pinned files · no executable launched.");
     }
@@ -362,7 +878,10 @@ if (args.Length == 1 && args[0] == "--validate-startup")
           startup.Profile.Tools.Any(x => x.Id == "verilator") &&
           startup.Profile.Tools.Any(x => x.Id == "iverilog") &&
           startup.Profile.Tools.Any(x => x.Id == "vvp") &&
-          startup.Profile.ExecutionLimits?.Count == 10 &&
+          startup.Profile.ExecutionLimits?.Count == 11 &&
+          startup.Profile.ExecutionLimits["nextpnr-ice40"] is { MaximumDurationMilliseconds: 15_000,
+              MaximumOutputBytesPerStream: 16 * 1024, MaximumInputBytes: 1_024,
+              MaximumArtifactBytes: 1 * 1024 * 1024 } &&
           startup.Declarations.Count > 0 && startup.Problem is null && !startup.NeedsSetup &&
           startup.DownloadReportPath.Length > 0 && startup.DownloadedArtifacts.Count > 0 &&
           startup.DownloadReportState == ExternalDownloadReportState.Loaded,
@@ -377,6 +896,285 @@ await PipeLifecycleSmoke.RunAsync();
 assertions += await IverilogRuntimeSmoke.RunAsync();
 assertions += ExternalToolExampleSmoke.Run();
 using var fixture = new ToolFixture();
+string nextpnrPackage = Path.Combine(fixture.Root, "nextpnr-fixture");
+string nextpnrBin = Directory.CreateDirectory(Path.Combine(nextpnrPackage, "bin")).FullName;
+string nextpnrLib = Directory.CreateDirectory(Path.Combine(nextpnrPackage, "lib")).FullName;
+string nextpnrPython = Directory.CreateDirectory(Path.Combine(nextpnrLib, "python3.11", "encodings")).Parent!.FullName;
+await File.WriteAllTextAsync(Path.Combine(nextpnrPython, "encodings", "fixture.pyc"), "python runtime fixture; never executed");
+await File.WriteAllTextAsync(Path.Combine(nextpnrPython, "site.py"), "python runtime fixture; never executed");
+string nextpnrIcebox = Directory.CreateDirectory(Path.Combine(nextpnrPackage, "share", "icebox")).FullName;
+string nextpnrExecutable = Path.Combine(nextpnrBin, "nextpnr-ice40.exe");
+File.Copy(Environment.ProcessPath ?? throw new InvalidOperationException("Smoke process path unavailable."),
+    nextpnrExecutable, overwrite: true); // Valid PE bytes for the executor hash preflight; the stub runner never executes them.
+foreach (string runtimeKey in NextpnrIce40RuntimeSnapshot.RequiredFileKeys.Where(x => x.StartsWith("lib/", StringComparison.Ordinal)))
+{
+    string runtimeFile = Path.Combine(nextpnrPackage,
+        runtimeKey.Replace('/', Path.DirectorySeparatorChar));
+    Directory.CreateDirectory(Path.GetDirectoryName(runtimeFile)!);
+    await File.WriteAllTextAsync(runtimeFile, "passive runtime fixture; never executed");
+}
+NextpnrIce40RuntimeSnapshot nextpnrRuntimeSnapshot = await NextpnrIce40RuntimeSnapshot.CaptureAsync(nextpnrExecutable);
+NextpnrIce40RuntimeProfile nextpnrRuntimeProfile = new(nextpnrRuntimeSnapshot.SuiteRoot,
+    nextpnrRuntimeSnapshot.FileSha256, nextpnrRuntimeSnapshot.IdentitySha256,
+    nextpnrRuntimeSnapshot.Python.LibraryDirectory, nextpnrRuntimeSnapshot.Python.IdentitySha256,
+    nextpnrRuntimeSnapshot.Python.FileCount, nextpnrRuntimeSnapshot.Python.TotalBytes);
+Check(nextpnrRuntimeSnapshot.FileSha256.Count == 50 && nextpnrRuntimeSnapshot.Matches(nextpnrRuntimeProfile),
+    "nextpnr runtime snapshot binds the exact bounded DLL and Qt plugin inventory without executing it");
+Dictionary<string, string> malformedNextpnrRuntimePins = nextpnrRuntimeSnapshot.FileSha256
+    .ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
+malformedNextpnrRuntimePins["lib/Qt6Core.dll"] = "not-a-sha256";
+NextpnrIce40RuntimeProfile malformedNextpnrRuntimeProfile = new(nextpnrRuntimeSnapshot.SuiteRoot,
+    malformedNextpnrRuntimePins, nextpnrRuntimeSnapshot.IdentitySha256,
+    nextpnrRuntimeSnapshot.Python.LibraryDirectory, nextpnrRuntimeSnapshot.Python.IdentitySha256,
+    nextpnrRuntimeSnapshot.Python.FileCount, nextpnrRuntimeSnapshot.Python.TotalBytes);
+Check(!nextpnrRuntimeSnapshot.Matches(malformedNextpnrRuntimeProfile),
+    "nextpnr runtime snapshot refuses malformed public runtime pins without throwing");
+NextpnrIce40RuntimeProfile inconsistentNextpnrRuntimeProfile = new(nextpnrRuntimeSnapshot.SuiteRoot,
+    nextpnrRuntimeSnapshot.FileSha256, new string('0', 64),
+    nextpnrRuntimeSnapshot.Python.LibraryDirectory, nextpnrRuntimeSnapshot.Python.IdentitySha256,
+    nextpnrRuntimeSnapshot.Python.FileCount, nextpnrRuntimeSnapshot.Python.TotalBytes);
+Check(!nextpnrRuntimeSnapshot.Matches(inconsistentNextpnrRuntimeProfile),
+    "nextpnr runtime snapshot refuses pins whose package identity is inconsistent");
+var fixtureNextpnrPin = new ExternalToolProfileEntry("nextpnr-ice40", "fixture-package",
+    nextpnrExecutable, nextpnrRuntimeSnapshot.FileSha256["bin/nextpnr-ice40.exe"]);
+bool mutateNextpnrPythonAfterLaunch = false;
+var nextpnrHostRunner = new StubRunner(async (launch, _) =>
+{
+    Check(launch.Arguments.SequenceEqual(["--version"], StringComparer.Ordinal) &&
+          launch.AppContainerInputTree is null && launch.StandardInput is null,
+        "nextpnr version action carries only fixed argv, no source/input tree or stdin");
+    if (mutateNextpnrPythonAfterLaunch)
+        await File.AppendAllTextAsync(Path.Combine(nextpnrPython, "site.py"), "changed-after-run");
+    return new ToolProcessResult(0, Encoding.UTF8.GetBytes("nextpnr-ice40 fixture CLI"), [], false);
+});
+ExternalToolHostSession nextpnrHost = ExternalToolHostSession.Create(
+    new ExternalToolProfile("fixture", [fixtureNextpnrPin], NextpnrIce40Runtime: nextpnrRuntimeProfile),
+    fixture.Root, nextpnrHostRunner);
+NextpnrIce40VersionProbe nextpnrProbe = new(nextpnrHost);
+NextpnrIce40VersionProbeReceipt refusedNextpnrVersion = await nextpnrProbe.RunAsync(userApproved: false);
+Check(refusedNextpnrVersion.Status == ToolRunStatus.Blocked && nextpnrHostRunner.Count == 0,
+    "nextpnr version probe refuses without explicit approval before invoking runner");
+NextpnrIce40VersionProbeReceipt observedNextpnrVersion = await nextpnrProbe.RunAsync(userApproved: true);
+Check(observedNextpnrVersion.Status == ToolRunStatus.CompletedUnqualified &&
+      observedNextpnrVersion.CapturedOutput.Contains("fixture CLI", StringComparison.Ordinal) &&
+      observedNextpnrVersion.RuntimeIdentitySha256 == nextpnrRuntimeProfile.IdentitySha256 &&
+      nextpnrHostRunner.Count == 1 &&
+      nextpnrHostRunner.Last is { MaximumOutputBytesPerStream: 16 * 1024, MaximumInputBytes: 1_024 },
+    "explicit nextpnr version probe returns unqualified output through one approved fixed action (" +
+    observedNextpnrVersion.Status + ": " + observedNextpnrVersion.Diagnostic +
+    "; runner calls=" + nextpnrHostRunner.Count + ")");
+Dictionary<string, string> staleNextpnrPins = new(nextpnrRuntimeProfile.FileSha256, StringComparer.Ordinal);
+staleNextpnrPins["lib/Qt6Core.dll"] = new string('A', 64);
+NextpnrIce40RuntimeProfile staleNextpnrProfile = new(nextpnrRuntimeProfile.SuiteRoot,
+    staleNextpnrPins, nextpnrRuntimeProfile.IdentitySha256,
+    nextpnrRuntimeProfile.PythonLibraryDirectory, nextpnrRuntimeProfile.PythonTreeIdentitySha256,
+    nextpnrRuntimeProfile.PythonFileCount, nextpnrRuntimeProfile.PythonTotalBytes);
+StubRunner staleNextpnrRunner = new((_, _) =>
+    throw new Exception("Stale nextpnr runtime must be rejected before the runner."));
+ExternalToolHostSession staleNextpnrHost = ExternalToolHostSession.Create(
+    new ExternalToolProfile("fixture", [fixtureNextpnrPin], NextpnrIce40Runtime: staleNextpnrProfile),
+    fixture.Root, staleNextpnrRunner);
+NextpnrIce40VersionProbeReceipt staleNextpnrResult = await new NextpnrIce40VersionProbe(staleNextpnrHost)
+    .RunAsync(userApproved: true);
+Check(staleNextpnrResult.Status == ToolRunStatus.Blocked && staleNextpnrRunner.Count == 0,
+    "nextpnr version probe refuses stale runtime pins before executor callback");
+StubRunner malformedNextpnrRunner = new((_, _) =>
+    throw new Exception("Malformed nextpnr runtime must be refused before the runner."));
+ExternalToolHostSession malformedNextpnrHost = ExternalToolHostSession.Create(
+    new ExternalToolProfile("fixture", [fixtureNextpnrPin], NextpnrIce40Runtime: malformedNextpnrRuntimeProfile),
+    fixture.Root, malformedNextpnrRunner);
+NextpnrIce40VersionProbeReceipt malformedNextpnrResult = await new NextpnrIce40VersionProbe(malformedNextpnrHost)
+    .RunAsync(userApproved: true);
+Check(malformedNextpnrResult.Status == ToolRunStatus.Blocked && malformedNextpnrRunner.Count == 0,
+    "approved nextpnr host refuses malformed public runtime pins before executor callback");
+using (CancellationTokenSource cancelledNextpnrProbe = new())
+{
+    cancelledNextpnrProbe.Cancel();
+    NextpnrIce40VersionProbeReceipt cancelledNextpnr = await nextpnrProbe.RunAsync(
+        userApproved: true, cancelledNextpnrProbe.Token);
+    Check(cancelledNextpnr.Status == ToolRunStatus.Cancelled && nextpnrHostRunner.Count == 1,
+        "nextpnr version probe honors cancellation before process launch");
+}
+mutateNextpnrPythonAfterLaunch = true;
+NextpnrIce40VersionProbeReceipt changedDuringNextpnr = await nextpnrProbe.RunAsync(userApproved: true);
+mutateNextpnrPythonAfterLaunch = false;
+await File.WriteAllTextAsync(Path.Combine(nextpnrPython, "site.py"), "python runtime fixture; never executed");
+Check(changedDuringNextpnr.Status == ToolRunStatus.Blocked && nextpnrHostRunner.Count == 2,
+    "nextpnr version probe blocks a runtime mutation during action before returning unqualified output");
+string pythonFixtureHash = new string('A', 64);
+bool nextpnrPythonAliasRejected = false;
+try
+{
+    _ = NextpnrPythonRuntimeSnapshot.ComputeIdentity(new Dictionary<string, (long Length, string Sha256)>
+    {
+        ["Pkg/module.pyc"] = (1, pythonFixtureHash), ["pkg/module.pyc"] = (1, pythonFixtureHash)
+    });
+}
+catch (InvalidDataException) { nextpnrPythonAliasRejected = true; }
+Check(nextpnrPythonAliasRejected, "nextpnr Python tree identity rejects case-colliding module paths");
+bool nextpnrPythonFileOverflowRejected = false;
+try
+{
+    _ = NextpnrPythonRuntimeSnapshot.ComputeIdentity(new Dictionary<string, (long Length, string Sha256)>
+    {
+        ["oversized.pyc"] = (NextpnrPythonRuntimeSnapshot.MaximumFileBytes + 1, pythonFixtureHash)
+    });
+}
+catch (InvalidDataException) { nextpnrPythonFileOverflowRejected = true; }
+Check(nextpnrPythonFileOverflowRejected, "nextpnr Python tree identity rejects a per-file size overflow");
+bool nextpnrPythonNegativeLengthRejected = false;
+try
+{
+    _ = NextpnrPythonRuntimeSnapshot.ComputeIdentity(new Dictionary<string, (long Length, string Sha256)>
+    {
+        ["negative-length.pyc"] = (-1, pythonFixtureHash)
+    });
+}
+catch (InvalidDataException) { nextpnrPythonNegativeLengthRejected = true; }
+Check(nextpnrPythonNegativeLengthRejected,
+    "nextpnr Python tree identity rejects a negative caller-supplied file length");
+bool nextpnrPythonAggregateOverflowRejected = false;
+try
+{
+    Dictionary<string, (long Length, string Sha256)> overLimitPythonTree = Enumerable.Range(0, 6)
+        .ToDictionary(i => $"module{i}.pyc",
+            _ => (NextpnrPythonRuntimeSnapshot.MaximumFileBytes, pythonFixtureHash), StringComparer.Ordinal);
+    _ = NextpnrPythonRuntimeSnapshot.ComputeIdentity(overLimitPythonTree);
+}
+catch (InvalidDataException) { nextpnrPythonAggregateOverflowRejected = true; }
+Check(nextpnrPythonAggregateOverflowRejected, "nextpnr Python tree identity rejects aggregate byte overflow");
+bool nextpnrPythonFileCountOverflowRejected = false;
+try
+{
+    Dictionary<string, (long Length, string Sha256)> overLimitPythonCount = Enumerable.Range(0,
+        NextpnrPythonRuntimeSnapshot.MaximumFileCount + 1).ToDictionary(i => $"f{i}.pyc",
+            _ => (1L, pythonFixtureHash), StringComparer.Ordinal);
+    _ = NextpnrPythonRuntimeSnapshot.ComputeIdentity(overLimitPythonCount);
+}
+catch (InvalidDataException) { nextpnrPythonFileCountOverflowRejected = true; }
+Check(nextpnrPythonFileCountOverflowRejected, "nextpnr Python tree identity rejects file-count overflow");
+string nextpnrPythonFixture = Path.Combine(nextpnrPython, "site.py");
+string nextpnrPythonOriginal = await File.ReadAllTextAsync(nextpnrPythonFixture);
+await File.WriteAllTextAsync(nextpnrPythonFixture, nextpnrPythonOriginal + "changed");
+NextpnrIce40RuntimeSnapshot changedNextpnrPython = await NextpnrIce40RuntimeSnapshot.CaptureAsync(nextpnrExecutable);
+Check(!changedNextpnrPython.Matches(nextpnrRuntimeProfile),
+    "nextpnr runtime profile becomes stale when an embedded Python file changes");
+await File.WriteAllTextAsync(nextpnrPythonFixture, nextpnrPythonOriginal);
+string nextpnrPythonLinkFixture = Path.Combine(nextpnrPython, "linked-module.pyc");
+bool nextpnrPythonLinkCreated = false;
+try
+{
+    File.CreateSymbolicLink(nextpnrPythonLinkFixture, nextpnrPythonFixture);
+    nextpnrPythonLinkCreated = true;
+    bool reparseRejected = false;
+    try { await NextpnrPythonRuntimeSnapshot.CaptureAsync(nextpnrExecutable); }
+    catch (IOException) { reparseRejected = true; }
+    Check(reparseRejected, "nextpnr Python tree snapshot rejects a symbolic-link file");
+}
+catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+{
+    Console.WriteLine("SKIP nextpnr Python symbolic-link negative (host privilege unavailable)");
+}
+finally
+{
+    if (nextpnrPythonLinkCreated) File.Delete(nextpnrPythonLinkFixture);
+}
+string nextpnrPluginRootFixture = Path.Combine(nextpnrLib, "qt6", "plugins");
+string unexpectedNextpnrPlugin = Path.Combine(nextpnrPluginRootFixture, "platforms", "unlocked.dll");
+await File.WriteAllTextAsync(unexpectedNextpnrPlugin, "unlocked plugin fixture");
+bool unexpectedNextpnrPluginRejected = false;
+try { await NextpnrIce40RuntimeSnapshot.CaptureAsync(nextpnrExecutable); }
+catch (InvalidDataException) { unexpectedNextpnrPluginRejected = true; }
+Check(unexpectedNextpnrPluginRejected,
+    "nextpnr runtime snapshot rejects additions to the dynamic Qt plugin tree");
+File.Delete(unexpectedNextpnrPlugin);
+string unexpectedNextpnrPluginDirectory = Path.Combine(nextpnrPluginRootFixture, "unlocked");
+Directory.CreateDirectory(unexpectedNextpnrPluginDirectory);
+bool unexpectedNextpnrPluginDirectoryRejected = false;
+try { await NextpnrIce40RuntimeSnapshot.CaptureAsync(nextpnrExecutable); }
+catch (InvalidDataException) { unexpectedNextpnrPluginDirectoryRejected = true; }
+Check(unexpectedNextpnrPluginDirectoryRejected,
+    "nextpnr runtime snapshot rejects unexpected empty plugin directories");
+Directory.Delete(unexpectedNextpnrPluginDirectory);
+using (CancellationTokenSource cancelledNextpnrRuntime = new())
+{
+    cancelledNextpnrRuntime.Cancel();
+    bool rejected = false;
+    try { await NextpnrIce40RuntimeSnapshot.CaptureAsync(nextpnrExecutable, cancelledNextpnrRuntime.Token); }
+    catch (OperationCanceledException) { rejected = true; }
+    Check(rejected, "nextpnr runtime snapshot honors cancellation before package hashing");
+}
+string chipdbFixture = Path.Combine(nextpnrIcebox, NextpnrIce40TargetDataSnapshot.ChipDatabaseFile);
+string timingFixture = Path.Combine(nextpnrIcebox, NextpnrIce40TargetDataSnapshot.TimingFile);
+await File.WriteAllTextAsync(chipdbFixture, "candidate HX8K database bytes");
+await File.WriteAllTextAsync(timingFixture, "candidate HX8K timing bytes");
+NextpnrIce40TargetDataSnapshot nextpnrDataSnapshot = await NextpnrIce40TargetDataSnapshot.CaptureAsync(nextpnrExecutable);
+NextpnrIce40TargetDataProfile nextpnrDataProfile = new(nextpnrDataSnapshot.IceboxDirectory,
+    nextpnrDataSnapshot.FileSha256, nextpnrDataSnapshot.IdentitySha256);
+Check(nextpnrDataSnapshot.FileSha256.Count == 2 && nextpnrDataSnapshot.Matches(nextpnrDataProfile),
+    "nextpnr-ice40 target snapshot pins only HX8K chip database and timing files");
+Dictionary<string, string> malformedNextpnrPins = nextpnrDataSnapshot.FileSha256
+    .ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
+malformedNextpnrPins[NextpnrIce40TargetDataSnapshot.TimingFile] = "not-a-sha256";
+NextpnrIce40TargetDataProfile malformedNextpnrDataProfile = new(nextpnrDataSnapshot.IceboxDirectory,
+    malformedNextpnrPins, nextpnrDataSnapshot.IdentitySha256);
+Check(!nextpnrDataSnapshot.Matches(malformedNextpnrDataProfile),
+    "nextpnr-ice40 target snapshot refuses malformed public profile pins without throwing");
+Dictionary<string, string> inconsistentNextpnrPins = nextpnrDataSnapshot.FileSha256
+    .ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
+inconsistentNextpnrPins[NextpnrIce40TargetDataSnapshot.TimingFile] = new string('0', 64);
+NextpnrIce40TargetDataProfile inconsistentNextpnrDataProfile = new(nextpnrDataSnapshot.IceboxDirectory,
+    inconsistentNextpnrPins, nextpnrDataSnapshot.IdentitySha256);
+Check(!nextpnrDataSnapshot.Matches(inconsistentNextpnrDataProfile),
+    "nextpnr-ice40 target snapshot refuses an aggregate identity inconsistent with its file pins");
+SortedDictionary<string, string> mutableNextpnrPins = new(StringComparer.Ordinal);
+foreach (KeyValuePair<string, string> pin in nextpnrDataSnapshot.FileSha256)
+    mutableNextpnrPins.Add(pin.Key, pin.Value);
+NextpnrIce40TargetDataProfile immutableNextpnrProfile = new(nextpnrDataSnapshot.IceboxDirectory,
+    mutableNextpnrPins, nextpnrDataSnapshot.IdentitySha256);
+mutableNextpnrPins[NextpnrIce40TargetDataSnapshot.TimingFile] = new string('0', 64);
+bool readOnlyNextpnrPins = false;
+try { ((IDictionary<string, string>)immutableNextpnrProfile.FileSha256).Add("unexpected", new string('1', 64)); }
+catch (NotSupportedException) { readOnlyNextpnrPins = true; }
+Check(immutableNextpnrProfile.FileSha256[NextpnrIce40TargetDataSnapshot.TimingFile] ==
+      nextpnrDataSnapshot.FileSha256[NextpnrIce40TargetDataSnapshot.TimingFile] &&
+      immutableNextpnrProfile.FileSha256.Count == 2 && readOnlyNextpnrPins,
+    "nextpnr-ice40 profile defensively copies and exposes a read-only candidate data map");
+await File.WriteAllTextAsync(timingFixture, "changed candidate HX8K timing bytes");
+NextpnrIce40TargetDataSnapshot changedNextpnrData = await NextpnrIce40TargetDataSnapshot.CaptureAsync(nextpnrExecutable);
+Check(!changedNextpnrData.Matches(nextpnrDataProfile),
+    "nextpnr-ice40 target snapshot detects changed timing data");
+await File.WriteAllTextAsync(timingFixture, "candidate HX8K timing bytes");
+using (CancellationTokenSource cancelledNextpnrData = new())
+{
+    cancelledNextpnrData.Cancel();
+    try
+    {
+        await NextpnrIce40TargetDataSnapshot.CaptureAsync(nextpnrExecutable, cancelledNextpnrData.Token);
+        Check(false, "nextpnr-ice40 target data snapshot honors cancellation");
+    }
+    catch (OperationCanceledException)
+    { Check(true, "nextpnr-ice40 target data snapshot honors cancellation"); }
+}
+File.Delete(timingFixture);
+try
+{
+    await NextpnrIce40TargetDataSnapshot.CaptureAsync(nextpnrExecutable);
+    Check(false, "nextpnr-ice40 target data snapshot rejects missing timing data");
+}
+catch (IOException)
+{ Check(true, "nextpnr-ice40 target data snapshot rejects missing timing data"); }
+using (FileStream oversizedTiming = File.Create(timingFixture))
+    oversizedTiming.SetLength(NextpnrIce40TargetDataSnapshot.MaximumFileBytes + 1);
+try
+{
+    await NextpnrIce40TargetDataSnapshot.CaptureAsync(nextpnrExecutable);
+    Check(false, "nextpnr-ice40 target data snapshot rejects a file over the size bound");
+}
+catch (InvalidDataException)
+{ Check(true, "nextpnr-ice40 target data snapshot rejects a file over the size bound"); }
+await File.WriteAllTextAsync(timingFixture, "candidate HX8K timing bytes");
+
 var pythonRoot = Directory.CreateDirectory(Path.Combine(fixture.Root, "python-inventory"));
 var venvRoot = Directory.CreateDirectory(Path.Combine(fixture.Root, "venv-inventory"));
 await File.WriteAllTextAsync(Path.Combine(pythonRoot.FullName, "python.exe"), "base");
@@ -1055,7 +1853,7 @@ var startupSettings = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp,
 Console.WriteLine($"First-run fixture diagnostics: setup={startupSettings.NeedsSetup}; problem={startupSettings.Problem}; limits={startupSettings.Profile?.ExecutionLimits?.Count}; declarations={startupSettings.Declarations.Count}; downloads={startupSettings.DownloadedArtifacts.Count}; state={startupSettings.DownloadReportState}");
 Check(startupSettings.CreatedProfile && startupSettings.Profile?.Tools.Count == 0 &&
       startupSettings.Declarations.Count == 1 && startupSettings.Problem is null && File.Exists(firstRunProfile) &&
-      startupSettings.Profile.ExecutionLimits?.Count == 10 &&
+      startupSettings.Profile.ExecutionLimits?.Count == 11 &&
       startupSettings.Profile.ExecutionLimits["slang-server"].MaximumInputBytes == 112 * 1024 * 1024 &&
       startupSettings.DownloadReportPath == expectedDownloadReport && startupSettings.DownloadedArtifacts.Count == 2 &&
       startupSettings.DownloadReportState == ExternalDownloadReportState.Loaded &&
@@ -1134,7 +1932,7 @@ Check(!filteredDownloadJson.Contains("example.invalid", StringComparison.Ordinal
 await File.WriteAllTextAsync(expectedDownloadReport, "{\"schema\":\"wrong\",\"tools\":[]}");
 var corruptDownloadStartup = await ExternalToolStartupSettingsLoader.LoadAsync(hintApp, firstRunProfile);
 Check(corruptDownloadStartup.Problem is null && corruptDownloadStartup.DownloadReportProblem is not null &&
-      corruptDownloadStartup.Profile?.ExecutionLimits?.Count == 10 &&
+      corruptDownloadStartup.Profile?.ExecutionLimits?.Count == 11 &&
       corruptDownloadStartup.DownloadReportState == ExternalDownloadReportState.Blocked,
     "malformed optional downloader metadata does not block primary startup settings");
 await File.WriteAllTextAsync(expectedDownloadReport, System.Text.Json.JsonSerializer.Serialize(new
@@ -1241,7 +2039,7 @@ Console.WriteLine($"CIRCT startup fixture diagnostics: setup={completeStartup.Ne
 Check(!completeStartup.NeedsSetup && completeStartup.Problem is null &&
       completeStartup.Profile?.Tools.All(t => !t.Id.Equals("verilator", StringComparison.OrdinalIgnoreCase)) == true &&
       completeStartup.Profile?.Tools.Single(t => t.Id == "verible-format").ExecutableSha256 == veribleFormatHash &&
-      completeStartup.Profile?.ExecutionLimits?.Count == 10 &&
+      completeStartup.Profile?.ExecutionLimits?.Count == 11 &&
       completeStartup.Profile.CirctRuntime?.FileSha256.Count == 2 &&
       completeStartup.Profile.ExecutionLimits["circt"].MaximumDurationMilliseconds == 10_000 &&
       completeStartup.Profile.ExecutionLimits["yosys"].MaximumDurationMilliseconds == 20_000,
@@ -1454,6 +2252,158 @@ Check(profile.Tools.Count == 1 && profile.Tools[0].Id == "slang-server" &&
       profile.ExecutionLimits?["slang-server"].MaximumInputBytes == 1024 * 1024,
     "local tool profile reads setup pins without executing a tool");
 var validProfileJson = await File.ReadAllTextAsync(profilePath);
+await File.WriteAllTextAsync(timingFixture, "candidate HX8K timing bytes");
+nextpnrDataSnapshot = await NextpnrIce40TargetDataSnapshot.CaptureAsync(nextpnrExecutable);
+nextpnrDataProfile = new(nextpnrDataSnapshot.IceboxDirectory,
+    nextpnrDataSnapshot.FileSha256, nextpnrDataSnapshot.IdentitySha256);
+string nextpnrProfileJson = System.Text.Json.JsonSerializer.Serialize(new
+{
+    schema = ExternalToolProfileReader.Schema,
+    installationReport = inventoryPath,
+    tools = new[] { new { id = "nextpnr-ice40", version = "bundle-2026-11-10", executable = nextpnrExecutable, sha256 = nextpnrRuntimeSnapshot.FileSha256["bin/nextpnr-ice40.exe"] } },
+    nextpnrIce40TargetData = new
+    {
+        iceboxDirectory = nextpnrDataProfile.IceboxDirectory,
+        identitySha256 = nextpnrDataProfile.IdentitySha256,
+        fileSha256 = nextpnrDataProfile.FileSha256
+    },
+    nextpnrIce40Runtime = new
+    {
+        suiteRoot = nextpnrRuntimeProfile.SuiteRoot,
+        identitySha256 = nextpnrRuntimeProfile.IdentitySha256,
+        fileSha256 = nextpnrRuntimeProfile.FileSha256,
+        pythonLibraryDirectory = nextpnrRuntimeProfile.PythonLibraryDirectory,
+        pythonTreeIdentitySha256 = nextpnrRuntimeProfile.PythonTreeIdentitySha256,
+        pythonFileCount = nextpnrRuntimeProfile.PythonFileCount,
+        pythonTotalBytes = nextpnrRuntimeProfile.PythonTotalBytes
+    }
+});
+await File.WriteAllTextAsync(profilePath, nextpnrProfileJson);
+ExternalToolProfile nextpnrProfile = await ExternalToolProfileReader.ReadAsync(profilePath);
+ExternalToolHostSession nextpnrProfileSession = ExternalToolHostSession.Create(nextpnrProfile, fixture.WorkRoot);
+Check(nextpnrProfile.Tools.Single().Id == "nextpnr-ice40" &&
+      nextpnrProfileSession.Registry.TryGet("nextpnr-ice40", out ApprovedToolProvider? nextpnrProvider) &&
+      nextpnrProvider.Actions.Count == 1 &&
+      nextpnrProvider.Actions["version"].ExactArguments.SequenceEqual(["--version"], StringComparer.Ordinal),
+    "nextpnr-ice40 profile registers only the explicit fixed --version action; no design-run action exists");
+Check(nextpnrProfile.NextpnrIce40TargetData is { } parsedNextpnrData &&
+      nextpnrDataSnapshot.Matches(parsedNextpnrData),
+    "nextpnr-ice40 profile binds the exact two candidate HX8K data-file pins");
+System.Text.Json.Nodes.JsonNode missingNextpnrPluginPin = System.Text.Json.Nodes.JsonNode.Parse(nextpnrProfileJson)!;
+missingNextpnrPluginPin["nextpnrIce40Runtime"]!["fileSha256"]!.AsObject()
+    .Remove("lib/qt6/plugins/platforms/qwindows.dll");
+await File.WriteAllTextAsync(profilePath, missingNextpnrPluginPin.ToJsonString());
+try { await ExternalToolProfileReader.ReadAsync(profilePath); Check(false, "nextpnr profile rejects a runtime map missing a Qt plugin pin"); }
+catch (InvalidDataException) { Check(true, "nextpnr profile rejects a runtime map missing a Qt plugin pin"); }
+System.Text.Json.Nodes.JsonNode unknownNextpnrRuntimePin = System.Text.Json.Nodes.JsonNode.Parse(nextpnrProfileJson)!;
+unknownNextpnrRuntimePin["nextpnrIce40Runtime"]!["fileSha256"]!.AsObject()
+    .Remove("lib/qt6/plugins/platforms/qwindows.dll");
+unknownNextpnrRuntimePin["nextpnrIce40Runtime"]!["fileSha256"]!["lib/qt6/plugins/platforms/unlocked.dll"] = new string('A', 64);
+await File.WriteAllTextAsync(profilePath, unknownNextpnrRuntimePin.ToJsonString());
+try { await ExternalToolProfileReader.ReadAsync(profilePath); Check(false, "nextpnr profile rejects an unlocked Qt plugin runtime pin"); }
+catch (InvalidDataException) { Check(true, "nextpnr profile rejects an unlocked Qt plugin runtime pin"); }
+string nextpnrStartupReport = Path.Combine(fixture.WorkRoot, "nextpnr-startup-installation-report.json");
+string nextpnrStartupProfile = Path.Combine(fixture.WorkRoot, "nextpnr-startup-profile.json");
+await File.WriteAllTextAsync(nextpnrStartupReport, System.Text.Json.JsonSerializer.Serialize(new
+{
+    entries = new Dictionary<string, object>
+    {
+        ["oss-cad-suite"] = new
+        {
+            kind = "binary-archive", status = "extracted", version = "2026-11-10",
+            path = nextpnrPackage, executable = nextpnrExecutable
+        }
+    }
+}));
+System.Text.Json.Nodes.JsonNode startupProfileNode = System.Text.Json.Nodes.JsonNode.Parse(nextpnrProfileJson)!;
+startupProfileNode["installationReport"] = nextpnrStartupReport;
+await File.WriteAllTextAsync(nextpnrStartupProfile, startupProfileNode.ToJsonString());
+ExternalToolStartupSettings currentNextpnrStartup = await ExternalToolStartupSettingsLoader.LoadForInspectionAsync(
+    profilePathOverride: nextpnrStartupProfile);
+Check(currentNextpnrStartup.Problem is null,
+    "startup accepts matching nextpnr HX8K and static runtime pins without launching the tool");
+string staleNextpnrPythonFixture = Path.Combine(nextpnrPython, "site.py");
+string staleNextpnrPythonOriginal = await File.ReadAllTextAsync(staleNextpnrPythonFixture);
+await File.WriteAllTextAsync(staleNextpnrPythonFixture, "stale embedded Python fixture bytes");
+ExternalToolStartupSettings deferredNextpnrStartup = await ExternalToolStartupSettingsLoader.LoadForToolCenterAsync(
+    profilePathOverride: nextpnrStartupProfile);
+ExternalToolStartupSettings staleNextpnrPythonStartup = await ExternalToolStartupSettingsLoader.LoadForInspectionAsync(
+    profilePathOverride: nextpnrStartupProfile);
+Check(!deferredNextpnrStartup.NeedsSetup && deferredNextpnrStartup.Problem is null &&
+      deferredNextpnrStartup.NextpnrRuntimeInventoryDeferred &&
+      staleNextpnrPythonStartup.NeedsSetup && staleNextpnrPythonStartup.Problem?.Contains(
+          "nextpnr-ice40 runtime inventory identity stale", StringComparison.Ordinal) == true,
+    "Tool Center defers stale embedded Python recapture for display while full inspection still blocks it");
+await File.WriteAllTextAsync(staleNextpnrPythonFixture, staleNextpnrPythonOriginal);
+string nextpnrRuntimeFixtureDll = Path.Combine(nextpnrLib, "Qt6Core.dll");
+await File.WriteAllTextAsync(nextpnrRuntimeFixtureDll, "stale runtime fixture bytes");
+ExternalToolStartupSettings staleNextpnrRuntime = await ExternalToolStartupSettingsLoader.LoadForInspectionAsync(
+    profilePathOverride: nextpnrStartupProfile);
+Check(staleNextpnrRuntime.NeedsSetup && staleNextpnrRuntime.Problem?.Contains(
+        "nextpnr-ice40 runtime inventory identity stale", StringComparison.Ordinal) == true,
+    "startup identifies a changed nextpnr runtime DLL as stale without launching the tool");
+await File.WriteAllTextAsync(nextpnrRuntimeFixtureDll, "passive runtime fixture; never executed");
+File.Delete(nextpnrRuntimeFixtureDll);
+ExternalToolStartupSettings missingNextpnrRuntime = await ExternalToolStartupSettingsLoader.LoadForInspectionAsync(
+    profilePathOverride: nextpnrStartupProfile);
+Check(missingNextpnrRuntime.NeedsSetup && missingNextpnrRuntime.Problem?.Contains(
+        "nextpnr-ice40 runtime inventory unavailable or stale", StringComparison.Ordinal) == true,
+    "startup identifies a missing nextpnr runtime DLL without launching the tool");
+await File.WriteAllTextAsync(nextpnrRuntimeFixtureDll, "passive runtime fixture; never executed");
+string nextpnrRuntimeFixturePlugin = Path.Combine(nextpnrPluginRootFixture, "platforms", "qwindows.dll");
+await File.WriteAllTextAsync(nextpnrRuntimeFixturePlugin, "stale Qt plugin fixture bytes");
+ExternalToolStartupSettings staleNextpnrPlugin = await ExternalToolStartupSettingsLoader.LoadForInspectionAsync(
+    profilePathOverride: nextpnrStartupProfile);
+Check(staleNextpnrPlugin.NeedsSetup && staleNextpnrPlugin.Problem?.Contains(
+        "nextpnr-ice40 runtime inventory identity stale", StringComparison.Ordinal) == true,
+    "startup identifies changed nextpnr Qt plugins as stale without launching the tool");
+await File.WriteAllTextAsync(nextpnrRuntimeFixturePlugin, "passive runtime fixture; never executed");
+File.Delete(nextpnrRuntimeFixturePlugin);
+ExternalToolStartupSettings missingNextpnrPlugin = await ExternalToolStartupSettingsLoader.LoadForInspectionAsync(
+    profilePathOverride: nextpnrStartupProfile);
+Check(missingNextpnrPlugin.NeedsSetup && missingNextpnrPlugin.Problem?.Contains(
+        "nextpnr-ice40 runtime inventory unavailable or stale", StringComparison.Ordinal) == true,
+    "startup identifies a missing nextpnr Qt plugin without launching the tool");
+await File.WriteAllTextAsync(nextpnrRuntimeFixturePlugin, "passive runtime fixture; never executed");
+await File.WriteAllTextAsync(timingFixture, "stale nextpnr HX8K timing bytes");
+ExternalToolStartupSettings staleNextpnrStartup = await ExternalToolStartupSettingsLoader.LoadForInspectionAsync(
+    profilePathOverride: nextpnrStartupProfile);
+Check(staleNextpnrStartup.NeedsSetup && staleNextpnrStartup.Problem?.Contains(
+        "nextpnr-ice40 HX8K candidate data identity stale", StringComparison.Ordinal) == true,
+    "startup identifies changed nextpnr HX8K candidate data as stale");
+await File.WriteAllTextAsync(timingFixture, "candidate HX8K timing bytes");
+File.Delete(timingFixture);
+ExternalToolStartupSettings missingNextpnrStartup = await ExternalToolStartupSettingsLoader.LoadForInspectionAsync(
+    profilePathOverride: nextpnrStartupProfile);
+Check(missingNextpnrStartup.NeedsSetup && missingNextpnrStartup.Problem?.Contains(
+        "nextpnr-ice40 HX8K candidate data unavailable or stale", StringComparison.Ordinal) == true,
+    "startup identifies missing nextpnr HX8K candidate data without launching the tool");
+await File.WriteAllTextAsync(timingFixture, "candidate HX8K timing bytes");
+System.Text.Json.Nodes.JsonNode unpairedNextpnrPin = System.Text.Json.Nodes.JsonNode.Parse(nextpnrProfileJson)!;
+unpairedNextpnrPin.AsObject().Remove("nextpnrIce40TargetData");
+await File.WriteAllTextAsync(profilePath, unpairedNextpnrPin.ToJsonString());
+try { await ExternalToolProfileReader.ReadAsync(profilePath); Check(false, "nextpnr-ice40 profile rejects an executable pin without HX8K data pins"); }
+catch (InvalidDataException) { Check(true, "nextpnr-ice40 profile rejects an executable pin without HX8K data pins"); }
+System.Text.Json.Nodes.JsonNode wrongNextpnrDirectory = System.Text.Json.Nodes.JsonNode.Parse(nextpnrProfileJson)!;
+wrongNextpnrDirectory["nextpnrIce40TargetData"]!["iceboxDirectory"] = Path.Combine(fixture.Root, "unrelated-icebox");
+await File.WriteAllTextAsync(profilePath, wrongNextpnrDirectory.ToJsonString());
+try { await ExternalToolProfileReader.ReadAsync(profilePath); Check(false, "nextpnr-ice40 profile rejects data outside the executable package"); }
+catch (InvalidDataException) { Check(true, "nextpnr-ice40 profile rejects data outside the executable package"); }
+System.Text.Json.Nodes.JsonNode unknownNextpnrField = System.Text.Json.Nodes.JsonNode.Parse(nextpnrProfileJson)!;
+unknownNextpnrField["nextpnrIce40TargetData"]!["unexpected"] = "value";
+await File.WriteAllTextAsync(profilePath, unknownNextpnrField.ToJsonString());
+try { await ExternalToolProfileReader.ReadAsync(profilePath); Check(false, "nextpnr-ice40 profile rejects unknown target-data fields"); }
+catch (InvalidDataException) { Check(true, "nextpnr-ice40 profile rejects unknown target-data fields"); }
+string wrongNextpnrProfileJson = nextpnrProfileJson.Replace("nextpnr-ice40.exe", "yosys.exe", StringComparison.Ordinal);
+await File.WriteAllTextAsync(profilePath, wrongNextpnrProfileJson);
+try { await ExternalToolProfileReader.ReadAsync(profilePath); Check(false, "nextpnr-ice40 profile ID rejects a different executable name"); }
+catch (InvalidDataException) { Check(true, "nextpnr-ice40 profile ID rejects a different executable name"); }
+string staleNextpnrIdentityJson = nextpnrProfileJson.Replace(nextpnrDataProfile.IdentitySha256,
+    new string('0', 64), StringComparison.Ordinal);
+await File.WriteAllTextAsync(profilePath, staleNextpnrIdentityJson);
+try { await ExternalToolProfileReader.ReadAsync(profilePath); Check(false, "nextpnr-ice40 profile rejects an inconsistent HX8K target-data identity"); }
+catch (InvalidDataException) { Check(true, "nextpnr-ice40 profile rejects an inconsistent HX8K target-data identity"); }
+await File.WriteAllTextAsync(profilePath, validProfileJson);
 await File.WriteAllTextAsync(profilePath, validProfileJson.Replace("\"schema\":", "\"schema\":\"wrong\",\"schema\":", StringComparison.Ordinal));
 try { await ExternalToolProfileReader.ReadAsync(profilePath); Check(false, "duplicate profile root field rejected"); }
 catch (InvalidDataException) { Check(true, "duplicate profile root field rejected"); }
@@ -1488,7 +2438,7 @@ var gtkProfileJson = System.Text.Json.JsonSerializer.Serialize(new
 await File.WriteAllTextAsync(profilePath, gtkProfileJson);
 var gtkProfile = await ExternalToolProfileReader.ReadAsync(profilePath);
 Check(gtkProfile.GtkWaveRuntime?.FileSha256.Count == 2 && gtkProfile.Tools.Single().Version == "4.0.0-prealpha" &&
-      gtkProfile.ExecutionLimits?.Count == 10 && gtkProfile.ExecutionLimits["gtkwave"].MaximumDurationMilliseconds == 60_000,
+      gtkProfile.ExecutionLimits?.Count == 11 && gtkProfile.ExecutionLimits["gtkwave"].MaximumDurationMilliseconds == 60_000,
     "typed GTKWave runtime pins and default execution limits load from a legacy profile");
 await File.WriteAllTextAsync(profilePath, gtkProfileJson.Replace("\"gtkWaveRuntime\":", "\"unrecognizedLaunchParameters\":{\"args\":[\"--unsafe\"]},\"gtkWaveRuntime\":", StringComparison.Ordinal));
 try { await ExternalToolProfileReader.ReadAsync(profilePath); Check(false, "unknown profile launch fields rejected"); }
@@ -2436,11 +3386,13 @@ sealed class FixedOutputToolRunner(string output) : IToolProcessRunner
     public byte[]? LastInput { get; private set; }
     public int LastOutputLimit { get; private set; }
     public int LastInputLimit { get; private set; }
+    public string? LastWorkingDirectory { get; private set; }
 
     public Task<ToolProcessResult> RunAsync(ToolLaunchSpec launch, CancellationToken cancellationToken)
     {
         Count++;
         LastArguments = launch.Arguments;
+        LastWorkingDirectory = launch.WorkingDirectory;
         LastInput = launch.StandardInput;
         LastOutputLimit = launch.MaximumOutputBytesPerStream;
         LastInputLimit = launch.MaximumInputBytes;

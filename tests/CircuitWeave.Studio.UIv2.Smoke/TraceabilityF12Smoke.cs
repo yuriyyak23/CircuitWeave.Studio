@@ -36,17 +36,54 @@ internal static class TraceabilityF12Smoke
             null, null, null, []);
 
         ExactSourceTarget? admitted = ExactSourceTargets.Resolve(session, "node-1", 7, false);
+        StudioWorkspaceSession absentEndpoint = session with
+        {
+            SourceMap = map with { Mappings = [mapping,
+                mapping with { GraphNodeId = "node-2", HwirNodeId = "node-2" }] }
+        };
         check(admitted is { Line: 12 } &&
             admitted.SourceMapSha256 == good && admitted.GraphSha256 == good &&
             ExactSourceTargets.Resolve(session with
             {
                 SourceMap = map with { Mappings = [mapping, mapping] }
             }, "node-1", 7, false) is null &&
-            ExactSourceTargets.Resolve(session with
-            {
-                SourceMap = map with { Mappings = [mapping, mapping with { GraphNodeId = "node-2" }] }
-            }, "node-1", 7, false) is null,
-            "UXV2-TRACE unique node AND location required for F12 (TEST ONLY)");
+            ExactSourceTargets.Resolve(absentEndpoint, "node-1", 7, false) is not null &&
+            ExactSourceTargets.Resolve(absentEndpoint, "node-2", 7, false) is null,
+            "UXV2-TRACE duplicate mapped node identity and absent graph endpoint fail independently (TEST ONLY)");
+
+        string graphNodeId = "hwir:module-1:node-1";
+        StudioImportedSourceMapping prefixedHint = mapping with
+        { GraphNodeId = graphNodeId, HwirNodeId = "module-1:node-1" };
+        StudioWorkspaceSession producerHintSession = session with
+        {
+            Graph = graph with { Nodes = [graph.Nodes[0],
+                new StudioGraphNode(graphNodeId, "producer-mapped node",
+                    StudioGraphNodeKind.Operation, Source: location)] },
+            SourceMap = map with { Mappings = [prefixedHint] }
+        };
+        StudioWorkspaceSession wrongHintSession = producerHintSession with
+        {
+            SourceMap = map with { Mappings =
+                [prefixedHint with { HwirNodeId = "module-1:other-node" }] }
+        };
+        StudioWorkspaceSession missingHintSession = producerHintSession with
+        {
+            SourceMap = map with { Mappings = [prefixedHint with { HwirNodeId = null }] }
+        };
+        check(ExactSourceTargets.Resolve(producerHintSession, graphNodeId, 7, false) is not null &&
+              ExactSourceTargets.Resolve(wrongHintSession, graphNodeId, 7, false) is null &&
+              TraceabilityProjector.Build(producerHintSession, 7, false).Rows.Single(row =>
+                  row.GraphNodeId == graphNodeId).Status ==
+                  TraceRelationStatus.ExactPublished &&
+              TraceabilityProjector.Build(missingHintSession, 7, false).Rows.Single(row =>
+                  row.GraphNodeId == graphNodeId).Status == TraceRelationStatus.ExactPublished &&
+              TraceabilityProjector.Build(wrongHintSession, 7, false) is { } conflictingHint &&
+              conflictingHint.Rows.Single(row => row.GraphNodeId == graphNodeId).Status ==
+                  TraceRelationStatus.Unmapped &&
+              conflictingHint.Exact(graphNodeId) is null &&
+              conflictingHint.Rows.Single(row => row.GraphNodeId == graphNodeId).Reason
+                  .Contains("HWIR endpoint conflicts", StringComparison.Ordinal),
+            "UXV2-TRACE source-to-HWIR projection requires a matching optional endpoint hint and leaves conflicts Unmapped");
 
         check(ExactSourceTargets.Resolve(session with
             {
@@ -63,20 +100,78 @@ internal static class TraceabilityF12Smoke
             admitted is not null && !admitted.IsCurrent(session, 8, false) &&
             !admitted.IsCurrent(session, 7, true),
             "UXV2-TRACE mismatched digest, duplicate manifest and stale revision block F12 (TEST ONLY)");
+
+        StudioArtifactReference collidingMapId = new("source-map",
+            StudioArtifactKind.VerificationReport, "other-report.json", wrong, 200);
+        StudioArtifactInspection inspectedCollision = new(collidingMapId,
+            "TEST-ONLY/collision", wrong, true, 200);
+        check(ExactSourceTargets.Resolve(session with
+            {
+                Artifacts = [inspectedMap, inspectedGraph, inspectedCollision]
+            }, "node-1", 7, false) is null &&
+            ExactSourceTargets.Resolve(session with
+            {
+                Project = manifest with { Artifacts = [mapReference, graphReference, collidingMapId] }
+            }, "node-1", 7, false) is null,
+            "UXV2-TRACE same SourceMap ID under another artifact kind blocks exact F12 navigation (TEST ONLY)");
+
+        StudioArtifactReference collidingGraphId = new("graph",
+            StudioArtifactKind.VerificationReport, "other-graph-report.json", wrong, 201);
+        StudioArtifactInspection inspectedGraphCollision = new(collidingGraphId,
+            "TEST-ONLY/graph-collision", wrong, true, 201);
+        check(ExactSourceTargets.Resolve(session with
+            {
+                Artifacts = [inspectedMap, inspectedGraph, inspectedGraphCollision]
+            }, "node-1", 7, false) is null &&
+            ExactSourceTargets.Resolve(session with
+            {
+                Project = manifest with { Artifacts = [mapReference, graphReference, collidingGraphId] }
+            }, "node-1", 7, false) is null,
+            "UXV2-TRACE same graph ID under another artifact kind blocks exact F12 navigation (TEST ONLY)");
         var original = TraceabilityProjector.Build(session, 7, false);
-        var duplicate = TraceabilityProjector.Build(session with
+        var fanoutSession = session with
         {
-            SourceMap = map with { Mappings = [mapping, mapping with { GraphNodeId = "node-2" }] }
-        }, 8, false);
+            Graph = graph with { Nodes = [..graph.Nodes,
+                new StudioGraphNode("node-2", "Unit.Method derived node",
+                    StudioGraphNodeKind.Operation, Source: location)] },
+            SourceMap = map with { Mappings = [mapping,
+                mapping with { GraphNodeId = "node-2", HwirNodeId = "node-2" }] }
+        };
+        var fanout = TraceabilityProjector.Build(fanoutSession, 8, false);
         var exactRows = TraceabilityProjector.Filter(original, "unit.cs", TraceRelationStatus.ExactPublished);
-        var ambiguousRows = TraceabilityProjector.Filter(duplicate, "unit.cs", TraceRelationStatus.Ambiguous);
-        check(exactRows.Count == 1 && ambiguousRows.Count == 2 &&
-            TraceabilityProjector.Filter(duplicate, "unit.cs", TraceRelationStatus.ExactPublished).Count == 0,
-            "UXV2-TRACE text and status filters expose duplicate locations as ambiguous");
+        var fanoutRows = TraceabilityProjector.Filter(fanout, "unit.cs", TraceRelationStatus.ExactPublished);
+        check(exactRows.Count == 1 && fanoutRows.Count == 2 &&
+            fanoutRows.Select(row => row.GraphNodeId).Distinct(StringComparer.Ordinal).Count() == 2 &&
+            ExactSourceTargets.Resolve(fanoutSession, "node-1", 8, false) is not null &&
+            ExactSourceTargets.Resolve(fanoutSession, "node-2", 8, false) is not null,
+            "UXV2-TRACE repeated source spans retain distinct explicit graph-node endpoints");
+        TraceRelationRow exactWithoutRtl = exactRows[0] with
+        { Mapping = exactRows[0].Mapping! with { RtlSignal = null } };
+        TraceRelationRow candidateRtlHint = exactRows[0] with
+        { Mapping = exactRows[0].Mapping! with { RtlSignal = "candidate.signal" } };
+        check(TraceabilityProjector.RtlRelation(exactRows[0]) == TraceRtlRelationStatus.Unmapped &&
+              TraceabilityProjector.RtlRelation(exactWithoutRtl) == TraceRtlRelationStatus.Unmapped &&
+              TraceabilityProjector.RtlRelation(candidateRtlHint) == TraceRtlRelationStatus.Unmapped &&
+              TraceabilityProjector.CandidateRtlSignalHint(candidateRtlHint) == "candidate.signal" &&
+              TraceabilityProjector.CandidateRtlSignalHint(
+                  candidateRtlHint with { Status = TraceRelationStatus.Ambiguous }) is null &&
+              fanoutRows.All(row => TraceabilityProjector.RtlRelation(row) == TraceRtlRelationStatus.Unmapped) &&
+              TraceabilityProjector.RtlRelation(exactRows[0] with
+                  { Status = TraceRelationStatus.Ambiguous }) == TraceRtlRelationStatus.Ambiguous &&
+              TraceabilityProjector.RtlRelation(exactRows[0] with
+                  { Status = TraceRelationStatus.NotAvailable }) == TraceRtlRelationStatus.NotAvailable &&
+              TraceabilityProjector.SourceArtifactRelation(exactRows[0]) ==
+                  TraceSourceArtifactStatus.Unmapped &&
+              TraceabilityProjector.SourceArtifactRelation(
+                  exactRows[0] with { Status = TraceRelationStatus.Ambiguous }) ==
+                  TraceSourceArtifactStatus.Ambiguous &&
+              TraceabilityProjector.SourceArtifactRelation(exactRows[0] with
+                  { Status = TraceRelationStatus.NotAvailable }) == TraceSourceArtifactStatus.NotAvailable,
+            "UXV2-TRACE requires exact source/RTL artifact bindings; opaque digests and signal names remain unmapped");
         var clicked = exactRows.Single();
         check(TraceabilityProjector.ResolveSelection(original, exactRows, clicked, null) == clicked &&
-            ambiguousRows[0].Key == clicked.Key &&
-            TraceabilityProjector.ResolveSelection(duplicate, ambiguousRows, clicked, null) is null &&
+            fanoutRows[0].Key == clicked.Key &&
+            TraceabilityProjector.ResolveSelection(fanout, fanoutRows, clicked, null) is null &&
             TraceabilityProjector.ResolveSelection(original, [], null, "node-1") is null,
             "UXV2-TRACE old row keys and filtered-out definitions cannot select a row");
 

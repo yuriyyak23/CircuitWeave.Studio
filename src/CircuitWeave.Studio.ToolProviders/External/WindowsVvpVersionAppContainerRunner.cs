@@ -66,6 +66,7 @@ public sealed class WindowsVvpVersionAppContainerRunner(string executablePath, V
                 profileName, "CircuitWeave temporary vvp version query", IntPtr.Zero, 0, out sid);
             if (hr != 0) Marshal.ThrowExceptionForHR(hr);
             SecurityIdentifier container = new(sid);
+            string privateTemp = journal.CreatePrivateTempDirectory(container, profileName);
             await using WindowsAppContainerReadOnlyTreeLease installLease =
                 await WindowsAppContainerReadOnlyTreeLease.AcquireAsync(installPath, installPins, [""],
                     container, cancellationToken, VvpRuntimeSnapshot.MaximumTotalBytes);
@@ -79,7 +80,7 @@ public sealed class WindowsVvpVersionAppContainerRunner(string executablePath, V
                 launch.MaximumOutputBytesPerStream, exePin, launch.MaximumInputBytes,
                 new AppContainerInputTreeManifest(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), [""]));
             return await WindowsSlangAppContainerRunner.RunOneShotAsync(stagedExe, "-V", stagedLaunch,
-                sid, cancellationToken, childCreated: journal.RecordChild);
+                sid, cancellationToken, privateTemp, childCreated: journal.RecordChild);
         }
         finally
         {

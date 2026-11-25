@@ -18,6 +18,7 @@ internal enum PhysicalImplementationKind { Asic, Fpga }
 internal sealed record PhysicalPinnedRun(
     StudioWorkspaceSession AcceptedSession, long Revision,
     string ReportArtifactId, string NetlistArtifactId, string NetlistSha256,
+    long NetlistBytes,
     string SnapshotSha256, string TargetId, PhysicalImplementationKind Implementation,
     string Corner, string Mode, string RunId, string ConstraintsSha256,
     string TimeUnit, string? TimeUnitConfigurationSha256,
@@ -99,6 +100,9 @@ internal static class PhysicalObservationProjection
             return new([], [], false);
         if (bindings.Count > MaxBindings)
             return new([], ["Blocked: host report selection exceeds 128 bindings."], true);
+        if (session.Artifacts.Count > PhysicalWorkspaceProjection.MaxInspectedArtifacts ||
+            session.Project.Artifacts.Count > PhysicalWorkspaceProjection.MaxInspectedArtifacts)
+            return new([], ["Blocked: manifest inventory exceeds the bounded physical inspection limit."], false);
 
         List<PhysicalObservedRun> accepted = new List<PhysicalObservedRun>();
         List<string> rejected = new List<string>();
@@ -203,7 +207,7 @@ internal static class PhysicalObservationProjection
             !IsId(p.RunId) || !IsId(p.Corner) || !IsId(p.Mode) ||
             !IsId(p.TargetId) || !Enum.IsDefined(p.Implementation))
             return "Blocked: absent or unsafe target, corner, mode, run or artifact identity.";
-        if (!IsSha(p.SnapshotSha256) || !IsSha(p.NetlistSha256) ||
+        if (!IsSha(p.SnapshotSha256) || !IsSha(p.NetlistSha256) || p.NetlistBytes is <= 0 ||
             !IsSha(p.ConstraintsSha256) || p.TargetId != id.TargetId ||
             !Same(p.SnapshotSha256, id.SnapshotSha256) ||
             !Same(p.ConstraintsSha256, id.ConstraintsSha256))
@@ -246,17 +250,26 @@ internal static class PhysicalObservationProjection
         if (reportMatches.Length != 1 || session.Artifacts.Count(x =>
                 x.Artifact.Id == p.ReportArtifactId ||
                 (x.Artifact.Kind == StudioArtifactKind.VerificationReport &&
-                 Same(x.ActualSha256, id.ReportSha256))) != 1)
+                 Same(x.ActualSha256, id.ReportSha256))) != 1 ||
+            session.Project.Artifacts.Count(x => x.Id == p.ReportArtifactId ||
+                (x.Kind == StudioArtifactKind.VerificationReport &&
+                 Same(x.Sha256, id.ReportSha256))) != 1 ||
+            session.Project.Artifacts.Count(x => x == reportMatches[0].Artifact) != 1)
             return "Blocked: missing, ambiguous or wrong-SHA/size physical report manifest entry.";
         StudioArtifactInspection[] netlistMatches = session.Artifacts.Where(x =>
             x.Artifact.Id == p.NetlistArtifactId &&
             x.Artifact.Kind == StudioArtifactKind.YosysNetlist &&
-            Integrity(x) && Same(x.ActualSha256, p.NetlistSha256))
+            Integrity(x) && x.ActualSize == p.NetlistBytes &&
+            Same(x.ActualSha256, p.NetlistSha256))
             .Take(2).ToArray();
         if (netlistMatches.Length != 1 || session.Artifacts.Count(x =>
                 x.Artifact.Id == p.NetlistArtifactId ||
                 (x.Artifact.Kind == StudioArtifactKind.YosysNetlist &&
-                 Same(x.ActualSha256, p.NetlistSha256))) != 1)
+                 Same(x.ActualSha256, p.NetlistSha256))) != 1 ||
+            session.Project.Artifacts.Count(x => x.Id == p.NetlistArtifactId ||
+                (x.Kind == StudioArtifactKind.YosysNetlist &&
+                 Same(x.Sha256, p.NetlistSha256))) != 1 ||
+            session.Project.Artifacts.Count(x => x == netlistMatches[0].Artifact) != 1)
             return "Blocked: no unique current netlist digest/binding.";
 
         List<PhysicalObservedMetric> metrics = new List<PhysicalObservedMetric>();

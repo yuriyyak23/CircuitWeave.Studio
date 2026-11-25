@@ -8,7 +8,7 @@ public sealed record IverilogVersionProbeReceipt(ToolRunStatus Status, string Ex
     bool MatchesExpected, string CapturedOutput, string Diagnostic, string? ExecutableSha256,
     string? InvocationSha256);
 
-/// <summary>Explicit fixed-argv Icarus -V package observation; it grants no compilation/simulation action.</summary>
+/// <summary>Explicit fixed-argv Icarus -V package observation; it grants no simulation action.</summary>
 public sealed class IverilogVersionProbe(ExternalToolHostSession? session)
 {
     /// <summary>Candidate recovered from the pinned executable's read-only bytes; not a CLI observation.</summary>

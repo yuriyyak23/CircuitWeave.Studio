@@ -7,7 +7,7 @@ using System.Text;
 namespace CircuitWeave.Studio.ToolProviders.External;
 
 /// <summary>
-/// Bounded identity for the pinned Icarus version-only package closure: iverilog.exe,
+/// Bounded identity for the pinned Icarus version and compile-only package closure: iverilog.exe,
 /// the complete lib/ivl support tree, and the statically observed GNU runtime DLLs.
 /// This is a package snapshot, not a dynamic loader trace or source execution approval.
 /// </summary>

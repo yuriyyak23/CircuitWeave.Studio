@@ -12,6 +12,8 @@ using CircuitWeave.Studio.UIv2.Views;
 using CircuitWeave.Studio.UIv2.Tooling;
 using CircuitWeave.Studio.UIv2.Settings;
 using CircuitWeave.Studio.UIv2.Localization;
+using CircuitWeave.Studio.ToolProviders.External;
+using CircuitWeave.Studio.UIv2.Rtl;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 
@@ -36,7 +38,12 @@ internal static class WorkspaceRouter
         Action<ImportTemplateUiState> saveImportTemplate,
         ToolProfileSnapshot toolProfile, bool toolsLoading, bool toolInspecting,
         Action browseToolProfile, Action refreshTools, Action<string> inspectTool,
-        Action cancelToolInspection, ExactSourceTarget? definitionTarget,
+        Action cancelToolInspection, Action<string> inspectNextpnrVersion,
+        Action<string, string, YosysWslAnalysisMode> runPhysicalYosys, bool physicalYosysRunning,
+        YosysWslStructuralResult? physicalYosysResult, Action cancelPhysicalYosys,
+        Action<string, string> runPhysicalNextpnr, bool physicalNextpnrRunning,
+        NextpnrWslPhysicalResult? physicalNextpnrResult, Action cancelPhysicalNextpnr,
+        ExactSourceTarget? definitionTarget,
         TraceabilitySnapshot? traceBaseline, Action<TraceabilitySnapshot?> pinTraceBaseline,
         Action<StudioArtifactInspection> openArtifact, ComparisonPageProps compareProps,
         string? repositorySamplePath, Action<string> openSample,
@@ -46,7 +53,10 @@ internal static class WorkspaceRouter
         Func<StudioGraphSnapshot, CancellationToken, Task<GraphvizLayoutResult>>? runGraphviz = null,
         Func<string, Task<string?>>? saveGraphvizSvg = null,
         Func<StudioWorkspaceSession, long, string, string, CancellationToken, Task<CircuitWeave.Studio.WaveformViewers.ViewerOpenResult>>? prepareGtkWave = null,
-        Func<StudioWorkspaceSession, long, CircuitWeave.Studio.WaveformViewers.ViewerLaunchPreview, CancellationToken, Task<CircuitWeave.Studio.WaveformViewers.ViewerOpenResult>>? openGtkWave = null) => view switch
+        Func<StudioWorkspaceSession, long, CircuitWeave.Studio.WaveformViewers.ViewerLaunchPreview, CancellationToken, Task<CircuitWeave.Studio.WaveformViewers.ViewerOpenResult>>? openGtkWave = null,
+        Func<StudioWorkspaceSession, long, RtlDocumentIdentity, CancellationToken, Task<VeribleLintResult>>? runVeribleLint = null,
+        Func<StudioWorkspaceSession, long, RtlDocumentIdentity, CancellationToken, Task<VeribleFormatResult>>? runVeribleFormat = null,
+        Func<StudioWorkspaceSession, long, RtlDocumentIdentity, CancellationToken, Task<IverilogSyntaxCheckResult>>? runIverilogCompileCheck = null) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision,
@@ -76,8 +86,13 @@ internal static class WorkspaceRouter
             OptimizationWorkspacePage, SessionPageProps>(new(session, stale, revision))
             .WithKey("s04:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Rtl => Microsoft.UI.Reactor.Factories.Component<
-            RtlWorkspacePage, RtlPageProps>(new(session, stale, revision))
-            .WithKey("s05:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
+            RtlWorkspacePage, RtlPageProps>(new(session, stale, revision,
+                toolProfile, toolsLoading || toolInspecting, runVeribleLint, runVeribleFormat,
+                runIverilogCompileCheck))
+            .WithKey("s05:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision +
+                ":verible:" + (VeribleActionPolicy.ProfileIdentity(toolProfile) ?? "unavailable") +
+                ":format:" + (VeribleActionPolicy.FormatProfileIdentity(toolProfile) ?? "unavailable") +
+                ":iverilog:" + (IverilogActionPolicy.ProfileIdentity(toolProfile) ?? "unavailable")),
         WorkbenchView.Simulation => Microsoft.UI.Reactor.Factories.Component<
             SimulationStagePage, SessionPageProps>(new(session, stale, revision, selectedNode,
                 toolProfile, toolsLoading, prepareGtkWave, openGtkWave))
@@ -87,12 +102,18 @@ internal static class WorkspaceRouter
                 selectedNode, selectNode, definitionTarget, traceBaseline, pinTraceBaseline)),
         WorkbenchView.Physical => Microsoft.UI.Reactor.Factories.Component<
             PhysicalWorkspacePage, PhysicalPageProps>(new(session, stale, navigate, revision, Browse: browse,
-                ToolProfile: toolProfile, ToolsLoading: toolsLoading, Language: language))
+                ToolProfile: toolProfile, ToolsLoading: toolsLoading,
+                Language: language, InspectNextpnrVersion: inspectNextpnrVersion,
+                ToolInspecting: toolInspecting, CancelToolInspection: cancelToolInspection,
+                RunYosys: runPhysicalYosys, YosysRunning: physicalYosysRunning,
+                YosysResult: physicalYosysResult, CancelYosys: cancelPhysicalYosys,
+                RunNextpnr: runPhysicalNextpnr, NextpnrRunning: physicalNextpnrRunning,
+                NextpnrResult: physicalNextpnrResult, CancelNextpnr: cancelPhysicalNextpnr))
             .WithKey("s08:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Tools => Microsoft.UI.Reactor.Factories.Component<
             ToolCenterWorkspacePage, ToolCenterPageProps>(new(toolProfile, toolsLoading,
                 toolInspecting, browseToolProfile, refreshTools,
-                inspectTool, cancelToolInspection, openSetup)),
+                inspectTool, cancelToolInspection, openSetup, inspectNextpnrVersion)),
         WorkbenchView.Settings => Microsoft.UI.Reactor.Factories.Component<
             SettingsSetupPage, SettingsSetupProps>(settings),
         WorkbenchView.Comparison => Microsoft.UI.Reactor.Factories.Component<

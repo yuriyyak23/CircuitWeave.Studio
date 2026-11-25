@@ -26,7 +26,8 @@ internal static class SlangUriProbe
             var provider = new ApprovedToolProvider("slang-server", "0.3.1+2ad996f", sha,
                 Path.GetDirectoryName(executable)!, executable, stage.Root, [action]);
             var bridge = new ApprovedToolBridge(new ApprovedToolRegistry([provider]), duplexRunner: new WindowsSlangAppContainerRunner());
-            var request = new StudioToolRequest("slang-server", [], stage.Root, TimeSpan.FromSeconds(20));
+            var request = stage.CreateAppContainerInputManifest().Bind(
+                new StudioToolRequest("slang-server", [], stage.Root, TimeSpan.FromSeconds(20)));
             var origin = new HdlExternalLocation("top.sv", 1, 8, null, stage.Workspace.Source.SnapshotDigest) { DocumentVersion = 1 };
             bridge.ApprovalGate.ApproveOnce(request, "definition", "studio.tools.language");
             var result = await new SlangDefinitionSession(bridge.Executor, stage, "0.3.1+2ad996f", sha,
@@ -50,7 +51,8 @@ internal static class SlangUriProbe
                 Path.GetDirectoryName(executable)!, executable, stage.Root, [action]);
             var tap = new TapRunner();
             var bridge = new ApprovedToolBridge(new ApprovedToolRegistry([provider]), duplexRunner: tap);
-            var request = new StudioToolRequest("slang-server", [], stage.Root, TimeSpan.FromSeconds(20));
+            var request = stage.CreateAppContainerInputManifest().Bind(
+                new StudioToolRequest("slang-server", [], stage.Root, TimeSpan.FromSeconds(20)));
             var origin = new HdlExternalLocation("top.sv", 2, 8, null, stage.Workspace.Source.SnapshotDigest) { DocumentVersion = 1 };
             bridge.ApprovalGate.ApproveOnce(request, "definition", "studio.tools.language");
             var result = await new SlangDefinitionSession(bridge.Executor, stage, "0.3.1+2ad996f", sha,

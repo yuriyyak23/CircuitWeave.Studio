@@ -16,6 +16,12 @@ public sealed record ExternalToolStartupSettings(string ProfilePath, string Repo
     string? Problem, bool CreatedProfile, string DownloadReportPath,
     IReadOnlyList<DownloadedExternalArtifact> DownloadedArtifacts, string? DownloadReportProblem)
 {
+    /// <summary>
+    /// True when Tool Center skipped the large embedded-Python tree recapture.
+    /// A nextpnr action must still revalidate the complete runtime immediately before launch.
+    /// </summary>
+    public bool NextpnrRuntimeInventoryDeferred { get; init; }
+
     public bool NeedsSetup => Problem is not null || CreatedProfile || Profile?.Tools.Count == 0;
     public ExternalDownloadReportState DownloadReportState =>
         string.IsNullOrWhiteSpace(DownloadReportPath) ? ExternalDownloadReportState.NotFound :
@@ -77,7 +83,8 @@ public static class ExternalToolStartupSettingsLoader
     public static Task<ExternalToolStartupSettings> LoadAsync(string? startingDirectory = null,
         string? profilePathOverride = null,
         CancellationToken token = default) =>
-        LoadCoreAsync(startingDirectory, profilePathOverride, token, createMissingProfile: true);
+        LoadCoreAsync(startingDirectory, profilePathOverride, token, createMissingProfile: true,
+            validateNextpnrRuntime: true);
 
     /// <summary>
     /// Reads startup inventory without recovering AppContainer runs or creating a profile scaffold.
@@ -86,10 +93,23 @@ public static class ExternalToolStartupSettingsLoader
     public static Task<ExternalToolStartupSettings> LoadForInspectionAsync(string? startingDirectory = null,
         string? profilePathOverride = null,
         CancellationToken token = default) =>
-        LoadCoreAsync(startingDirectory, profilePathOverride, token, createMissingProfile: false);
+        LoadCoreAsync(startingDirectory, profilePathOverride, token, createMissingProfile: false,
+            validateNextpnrRuntime: true);
+
+    /// <summary>
+    /// Loads Tool Center's passive display snapshot while deferring only nextpnr's large
+    /// embedded-Python rehash. The fixed action independently validates the complete runtime
+    /// immediately before launching; this mode does not mark the runtime inspected.
+    /// </summary>
+    public static Task<ExternalToolStartupSettings> LoadForToolCenterAsync(string? startingDirectory = null,
+        string? profilePathOverride = null,
+        CancellationToken token = default) =>
+        LoadCoreAsync(startingDirectory, profilePathOverride, token, createMissingProfile: false,
+            validateNextpnrRuntime: false);
 
     private static async Task<ExternalToolStartupSettings> LoadCoreAsync(string? startingDirectory,
-        string? profilePathOverride, CancellationToken token, bool createMissingProfile)
+        string? profilePathOverride, CancellationToken token, bool createMissingProfile,
+        bool validateNextpnrRuntime)
     {
         token.ThrowIfCancellationRequested();
         string profilePath;
@@ -193,7 +213,8 @@ public static class ExternalToolStartupSettingsLoader
             if (!PathHintProbe.ExistsOrInaccessible(reportPath)) problem = "Installation report JSON is missing.";
             else declarations = await InstallationReportReader.ReadAsync(reportPath, token);
             if (problem is null && profile is not null)
-                problem = await ValidateExecutableSettingsAsync(profile, declarations, token);
+                problem = await ValidateExecutableSettingsAsync(profile, declarations, token,
+                    validateNextpnrRuntime);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException or
             InvalidDataException or System.Text.Json.JsonException or NotSupportedException)
@@ -216,11 +237,17 @@ public static class ExternalToolStartupSettingsLoader
             }
         }
         return new(profilePath, reportPath, profile, declarations, problem, created,
-            downloadReportPath, downloadedArtifacts, downloadReportProblem);
+            downloadReportPath, downloadedArtifacts, downloadReportProblem)
+        {
+            NextpnrRuntimeInventoryDeferred = !validateNextpnrRuntime &&
+                profile?.NextpnrIce40Runtime is not null && profile.Tools.Any(tool =>
+                    string.Equals(tool.Id, "nextpnr-ice40", StringComparison.OrdinalIgnoreCase))
+        };
     }
 
     private static async Task<string?> ValidateExecutableSettingsAsync(ExternalToolProfile profile,
-        IReadOnlyList<InstalledToolDeclaration> declarations, CancellationToken token)
+        IReadOnlyList<InstalledToolDeclaration> declarations, CancellationToken token,
+        bool validateNextpnrRuntime)
     {
         static bool SamePath(string configured, string declared)
         {
@@ -423,6 +450,44 @@ public static class ExternalToolStartupSettingsLoader
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
                     System.Security.SecurityException or ArgumentException or InvalidDataException or NotSupportedException)
                 { missing.Add("Graphviz runtime unavailable or stale"); }
+            }
+        }
+        ExternalToolProfileEntry? nextpnrIce40Pin = profile.Tools.SingleOrDefault(t =>
+            string.Equals(t.Id, "nextpnr-ice40", StringComparison.OrdinalIgnoreCase));
+        if (nextpnrIce40Pin is not null)
+        {
+            NextpnrIce40TargetDataProfile? targetData = profile.NextpnrIce40TargetData;
+            if (targetData is null)
+                missing.Add("nextpnr-ice40 HX8K candidate data pins");
+            else
+            {
+                try
+                {
+                    NextpnrIce40TargetDataSnapshot captured = await NextpnrIce40TargetDataSnapshot.CaptureAsync(
+                        nextpnrIce40Pin.ExecutablePath, token);
+                    if (!captured.Matches(targetData))
+                        missing.Add("nextpnr-ice40 HX8K candidate data identity stale");
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                    System.Security.SecurityException or ArgumentException or InvalidDataException or NotSupportedException)
+                { missing.Add("nextpnr-ice40 HX8K candidate data unavailable or stale"); }
+            }
+
+            NextpnrIce40RuntimeProfile? runtime = profile.NextpnrIce40Runtime;
+            if (runtime is null)
+                missing.Add("nextpnr-ice40 bounded runtime inventory pins");
+            else if (validateNextpnrRuntime)
+            {
+                try
+                {
+                    NextpnrIce40RuntimeSnapshot captured = await NextpnrIce40RuntimeSnapshot.CaptureAsync(
+                        nextpnrIce40Pin.ExecutablePath, token);
+                    if (!captured.Matches(runtime))
+                        missing.Add("nextpnr-ice40 runtime inventory identity stale");
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                    System.Security.SecurityException or ArgumentException or InvalidDataException or NotSupportedException)
+                { missing.Add("nextpnr-ice40 runtime inventory unavailable or stale"); }
             }
         }
         foreach (InstalledToolDeclaration declaration in declarations.Where(d => d.Kind == "binary-archive"))

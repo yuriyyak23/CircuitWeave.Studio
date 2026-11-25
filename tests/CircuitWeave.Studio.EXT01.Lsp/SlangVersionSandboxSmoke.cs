@@ -31,11 +31,11 @@ internal static class SlangVersionSandboxSmoke
                 bridge.ApprovalGate.ApproveOnce(request, action.Id, action.Permission);
                 return await bridge.Executor.RunDetailedAsync(request);
             }
-            var versionRequest = new StudioToolRequest(provider.Id, version.ExactArguments, stage.Root,
-                TimeSpan.FromSeconds(5));
+            var inputTree = stage.CreateAppContainerInputManifest();
+            var versionRequest = inputTree.Bind(new StudioToolRequest(provider.Id, version.ExactArguments, stage.Root,
+                TimeSpan.FromSeconds(5)));
             bridge.ApprovalGate.ApproveOnce(versionRequest, version.Id, version.Permission);
-            var result = await bridge.Executor.RunDetailedWithInputTreeAsync(versionRequest,
-                stage.CreateAppContainerInputManifest());
+            var result = await bridge.Executor.RunDetailedWithInputTreeAsync(versionRequest, inputTree);
             if (result.Status != ToolRunStatus.CompletedUnqualified ||
                 !result.CapturedStdout.Trim().StartsWith(
                     "read=1 write=1 child=1 network=1 outside_open_error=5 outside_read_error=0",

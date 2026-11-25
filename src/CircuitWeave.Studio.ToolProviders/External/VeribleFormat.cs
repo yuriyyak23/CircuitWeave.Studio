@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.RtlSource.External.Lsp;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
 
@@ -48,9 +49,25 @@ public sealed class VeribleFormat
             throw new InvalidDataException("STALE: source changed after formatting.");
     }
 
-    public async Task<VeribleFormatResult> RunAsync(VeriblePin pin, string sourcePath,
+    public Task<VeribleFormatResult> RunAsync(VeriblePin pin, string sourcePath,
         bool userApproved, CancellationToken token = default,
         IReadOnlyDictionary<string, ApprovedToolExecutionLimits>? executionLimits = null)
+        => RunCoreAsync(pin, sourcePath, null, null, userApproved, token, executionLimits);
+
+    /// <summary>Creates a formatting preview from immutable admitted bytes without reopening their source path.</summary>
+    public Task<VeribleFormatResult> RunCapturedAsync(VeriblePin pin, ReadOnlyMemory<byte> capturedSource,
+        string expectedSourceSha256, bool userApproved, CancellationToken token = default,
+        IReadOnlyDictionary<string, ApprovedToolExecutionLimits>? executionLimits = null)
+    {
+        byte[] privateCopy = capturedSource.ToArray();
+        return RunCoreAsync(pin, null, privateCopy, expectedSourceSha256,
+            userApproved, token, executionLimits);
+    }
+
+    private async Task<VeribleFormatResult> RunCoreAsync(VeriblePin pin, string? sourcePath,
+        byte[]? capturedSource, string? expectedSourceSha256, bool userApproved,
+        CancellationToken token,
+        IReadOnlyDictionary<string, ApprovedToolExecutionLimits>? executionLimits)
     {
         if (!userApproved) return new(ToolRunStatus.Blocked, "No explicit consent for this run.");
         DirectoryInfo? stage = null;
@@ -58,10 +75,16 @@ public sealed class VeribleFormat
         try
         {
             await CheckPinAsync(pin, token);
-            string path = SafeToolPaths.RequireCanonicalAbsolute(sourcePath);
-            if (!Path.GetExtension(path).Equals(".sv", StringComparison.OrdinalIgnoreCase))
+            string? path = sourcePath is null ? null : SafeToolPaths.RequireCanonicalAbsolute(sourcePath);
+            if (path is not null && !Path.GetExtension(path).Equals(".sv", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Select a local .sv file.");
-            byte[] input = await ReadSourceAsync(path, token);
+            byte[] input = capturedSource?.ToArray() ?? await ReadSourceAsync(path!, token);
+            if (input.Length > 256 * 1024)
+                throw new InvalidDataException("Source exceeds the 256 KiB preview limit.");
+            if (expectedSourceSha256 is not null && (!PinnedHdlWorkspace.IsDigest(expectedSourceSha256) ||
+                !CryptographicOperations.FixedTimeEquals(SHA256.HashData(input),
+                    Convert.FromHexString(expectedSourceSha256))))
+                return new(ToolRunStatus.Blocked, "STALE: captured RTL differs from accepted artifact SHA-256.");
             string text = Utf8.GetString(input);
             if (string.IsNullOrWhiteSpace(text) || text.Contains('\0'))
                 throw new InvalidDataException("Select a nonempty UTF-8 source file.");
@@ -102,7 +125,7 @@ public sealed class VeribleFormat
                 return new(ToolRunStatus.Blocked, "The formatter requires Windows x64 AppContainer confinement.");
             async Task<ToolExecutionReceipt> Execute(ApprovedToolAction action)
             {
-                StudioToolRequest request = new StudioToolRequest(Id, action.ExactArguments, stage.FullName, Budget);
+                StudioToolRequest request = inputTree.Bind(new StudioToolRequest(Id, action.ExactArguments, stage.FullName, Budget));
                 bridge.ApprovalGate.ApproveOnce(request, action.Id, action.Permission);
                 return await bridge.Executor.RunDetailedWithInputTreeAsync(request, inputTree, token);
             }
@@ -113,9 +136,14 @@ public sealed class VeribleFormat
                 return new(ToolRunStatus.Blocked, "Unexpected formatter version.");
             ToolExecutionReceipt result = await Execute(FormatAction);
             if (result.Status != ToolRunStatus.CompletedUnqualified) return new(result.Status, result.Diagnostic);
-            byte[] current = await ReadSourceAsync(path, token);
+            bool sourceUnchanged = true;
+            if (path is not null)
+            {
+                byte[] current = await ReadSourceAsync(path, token);
+                sourceUnchanged = CryptographicOperations.FixedTimeEquals(inputHash, SHA256.HashData(current));
+            }
             byte[] stagedCurrent = await ReadSourceAsync(stagedFile, token);
-            if (!CryptographicOperations.FixedTimeEquals(inputHash, SHA256.HashData(current)) ||
+            if (!sourceUnchanged ||
                 !CryptographicOperations.FixedTimeEquals(inputHash, SHA256.HashData(stagedCurrent)))
                 return new(ToolRunStatus.Blocked, "STALE: source or staged bytes changed during formatting.");
             return new(ToolRunStatus.CompletedUnqualified, "Formatting preview only; original file unchanged.",

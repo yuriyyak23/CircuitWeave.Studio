@@ -1,0 +1,9 @@
+{
+  "schema": "circuitweave.studio.yosys-wsl-sandbox-lock/v1",
+  "distribution": "Ubuntu",
+  "bubblewrap": {
+    "path": "usr/bin/bwrap",
+    "version": "bubblewrap 0.11.1",
+    "sha256": "523DA3E7399044BE5163AEE6F57A77A6BEF7454376E28F0A0627920BAE1B76B6"
+  }
+}

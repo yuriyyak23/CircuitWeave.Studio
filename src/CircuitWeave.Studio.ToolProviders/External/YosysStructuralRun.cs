@@ -72,7 +72,7 @@ public sealed class YosysStructuralRun
 
             Task<ToolExecutionReceipt> ExecuteAsync(ApprovedToolAction action)
             {
-                StudioToolRequest request = new StudioToolRequest("yosys", action.ExactArguments, stage.FullName, Budget);
+                StudioToolRequest request = sourceTree.Bind(new StudioToolRequest("yosys", action.ExactArguments, stage.FullName, Budget));
                 bridge.ApprovalGate.ApproveOnce(request, action.Id, action.Permission);
                 return bridge.Executor.RunDetailedWithInputTreeAsync(request, sourceTree, cancellationToken);
             }

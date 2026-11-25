@@ -60,7 +60,9 @@ $verilatorRuntime = $null
 $circtRuntime = $null
 $circtFirtoolRuntime = $null
 $graphvizRuntime = $null
-function Assert-CirctNativePe([string]$path, [bool]$expectDll) {
+$nextpnrIce40TargetData = $null
+$nextpnrIce40Runtime = $null
+function Assert-NativeX64Pe([string]$path, [bool]$expectDll) {
     $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
     try {
         $pe = [System.Reflection.PortableExecutable.PEReader]::new($stream, [System.Reflection.PortableExecutable.PEStreamOptions]::LeaveOpen)
@@ -69,7 +71,7 @@ function Assert-CirctNativePe([string]$path, [bool]$expectDll) {
             if ($null -eq $h.PEHeader -or $h.PEHeader.Magic -ne [System.Reflection.PortableExecutable.PEMagic]::PE32Plus -or
                 $h.CoffHeader.Machine -ne [System.Reflection.PortableExecutable.Machine]::Amd64 -or
                 $h.IsDll -ne $expectDll -or $null -ne $h.CorHeader) {
-                throw "Blocked: CIRCT runtime must contain native AMD64 PE32+ files of the expected type: $path"
+                throw "Blocked: expected a native AMD64 PE32+ file of the expected type: $path"
             }
         } finally { $pe.Dispose() }
     } finally { $stream.Dispose() }
@@ -106,7 +108,7 @@ foreach ($id in @('slang-server', 'verible', 'oss-cad-suite', 'circt')) {
         if (($exeItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $exeItem.Length -le 0 -or $exeItem.Length -gt 256MB) {
             throw 'Blocked: CIRCT executable is linked or outside size policy.'
         }
-        Assert-CirctNativePe $exe $false
+        Assert-NativeX64Pe $exe $false
         $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToUpperInvariant()
         $circtFiles = [ordered]@{ 'circt-opt.exe' = $hash }
         $circtNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -125,7 +127,7 @@ foreach ($id in @('slang-server', 'verible', 'oss-cad-suite', 'circt')) {
             if ($circtFiles.Count -ge 33) { throw 'Blocked: CIRCT runtime DLL count exceeds 32.' }
             $circtBytes += $file.Length
             if ($circtBytes -gt 512MB) { throw 'Blocked: CIRCT runtime exceeds 512 MiB.' }
-            Assert-CirctNativePe $path $true
+            Assert-NativeX64Pe $path $true
             $circtFiles[$file.Name] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToUpperInvariant()
         }
         $circtKeys = [string[]]@($circtFiles.Keys)
@@ -160,7 +162,7 @@ foreach ($id in @('slang-server', 'verible', 'oss-cad-suite', 'circt')) {
                 if ($firtoolItem.PSIsContainer -or $firtoolItem.Length -le 0 -or $firtoolItem.Length -gt 256MB) {
                     throw 'Blocked: firtool executable is outside the supported size policy.'
                 }
-                Assert-CirctNativePe $firtoolCandidate $false
+                Assert-NativeX64Pe $firtoolCandidate $false
                 $firtoolHash = (Get-FileHash -LiteralPath $firtoolCandidate -Algorithm SHA256).Hash.ToUpperInvariant()
                 if ($null -ne $firtoolReport) {
                     $firtoolReportExecutable = [IO.Path]::GetFullPath([string]$firtoolReport.executable)
@@ -192,7 +194,7 @@ foreach ($id in @('slang-server', 'verible', 'oss-cad-suite', 'circt')) {
                     if ($firtoolFiles.Count -ge 33) { throw 'Blocked: firtool runtime DLL count exceeds 32.' }
                     $firtoolBytes += $file.Length
                     if ($firtoolBytes -gt 512MB) { throw 'Blocked: firtool runtime exceeds 512 MiB.' }
-                    Assert-CirctNativePe $path $true
+                    Assert-NativeX64Pe $path $true
                     # Hash again for this distinct runtime identity; do not copy circtRuntime pins.
                     $firtoolFiles[$file.Name] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToUpperInvariant()
                 }
@@ -251,6 +253,196 @@ foreach ($id in @('slang-server', 'verible', 'oss-cad-suite', 'circt')) {
         }
     }
     if ($id -eq 'oss-cad-suite') {
+        # Stage 08 inventory only. Pin the locked PE static-import closure and
+        # the two candidate HX8K files. Qt's dynamic plugin closure, target
+        # readiness and executable host authorization remain separate gates.
+        $lockedSuite = $toolchainLock.archives.'oss-cad-suite'
+        $nextpnrExe = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $exe) 'nextpnr-ice40.exe'))
+        $nextpnrItem = Get-Item -LiteralPath $nextpnrExe -ErrorAction Stop
+        $declaredPackageRoot = [IO.Path]::GetFullPath([string]$item.path)
+        if ($item.kind -ne 'binary-archive' -or $item.status -ne 'extracted' -or
+            [string]$item.version -cne [string]$lockedSuite.version -or
+            [string]$item.sha256 -ine [string]$lockedSuite.assets.'windows-x64'.sha256 -or
+            !$nextpnrExe.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase) -or
+            !$nextpnrExe.StartsWith($declaredPackageRoot.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -or
+            $nextpnrItem.PSIsContainer -or ($nextpnrItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $nextpnrItem.Length -le 0 -or $nextpnrItem.Length -gt 512MB) {
+            throw 'Blocked: nextpnr-ice40 is absent, linked, outside the locked extracted OSS CAD Suite, or outside size policy.'
+        }
+        $component = $root
+        foreach ($part in [IO.Path]::GetRelativePath($root, $nextpnrExe).Split([IO.Path]::DirectorySeparatorChar)) {
+            if ($part -eq '.') { continue }
+            $component = Join-Path $component $part
+            if ((Get-Item -LiteralPath $component -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw 'Blocked: nextpnr-ice40 path contains a reparse point.'
+            }
+        }
+        Assert-NativeX64Pe $nextpnrExe $false
+        $nextpnrHash = (Get-FileHash -LiteralPath $nextpnrExe -Algorithm SHA256).Hash.ToUpperInvariant()
+        $icebox = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent (Split-Path -Parent $nextpnrExe)) 'share\icebox'))
+        if (!$icebox.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Blocked: nextpnr-ice40 HX8K data directory is outside the selected package root.'
+        }
+        $iceboxItem = Get-Item -LiteralPath $icebox -Force -ErrorAction Stop
+        if (!$iceboxItem.PSIsContainer -or ($iceboxItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Blocked: nextpnr-ice40 HX8K data directory is missing or linked.'
+        }
+        $iceboxFiles = [ordered]@{}
+        $iceboxTotalBytes = 0L
+        foreach ($name in @('chipdb-8k.txt', 'timings_hx8k.txt')) {
+            $dataPath = Join-Path $icebox $name
+            $dataItem = Get-Item -LiteralPath $dataPath -Force -ErrorAction Stop
+            if ($dataItem.PSIsContainer -or ($dataItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                $dataItem.Length -le 0 -or $dataItem.Length -gt 64MB -or
+                ($iceboxTotalBytes += $dataItem.Length) -gt 64MB) {
+                throw "Blocked: nextpnr-ice40 HX8K data file is linked or outside size policy: $dataPath"
+            }
+            $component = $root
+            foreach ($part in [IO.Path]::GetRelativePath($root, $dataPath).Split([IO.Path]::DirectorySeparatorChar)) {
+                if ($part -eq '.') { continue }
+                $component = Join-Path $component $part
+                if ((Get-Item -LiteralPath $component -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    throw 'Blocked: nextpnr-ice40 HX8K data path contains a reparse point.'
+                }
+            }
+            $iceboxFiles[$name] = (Get-FileHash -LiteralPath $dataPath -Algorithm SHA256).Hash.ToUpperInvariant()
+        }
+        $iceboxKeys = [string[]]@($iceboxFiles.Keys)
+        [Array]::Sort($iceboxKeys, [StringComparer]::Ordinal)
+        $iceboxCanonical = [String]::Join("`n", @($iceboxKeys | ForEach-Object { $_ + ':' + $iceboxFiles[$_] })) + "`n"
+        $iceboxIdentity = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($iceboxCanonical)))
+        $nextpnrIce40TargetData = [ordered]@{ iceboxDirectory = $icebox; identitySha256 = $iceboxIdentity; fileSha256 = $iceboxFiles }
+
+        $nextpnrSuiteRoot = [IO.Path]::GetFullPath((Split-Path -Parent (Split-Path -Parent $nextpnrExe)))
+        $nextpnrLib = Join-Path $nextpnrSuiteRoot 'lib'
+        if ((Get-Item -LiteralPath $nextpnrLib -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'Blocked: nextpnr runtime library directory is a reparse point.'
+        }
+        $nextpnrRuntimeFiles = [ordered]@{ 'bin/nextpnr-ice40.exe' = $nextpnrHash }
+        $nextpnrRuntimeBytes = [long]$nextpnrItem.Length
+        $nextpnrRuntimeNames = @($lockedSuite.runtimeDependencies.'nextpnr-ice40-windows-x64')
+        if ($nextpnrRuntimeNames.Count -ne 33 -or @($nextpnrRuntimeNames | Sort-Object -Unique).Count -ne 33) {
+            throw 'Blocked: locked nextpnr-ice40 runtime DLL allowlist is missing or ambiguous.'
+        }
+        foreach ($name in $nextpnrRuntimeNames) {
+            if ([IO.Path]::GetFileName([string]$name) -cne [string]$name -or [IO.Path]::GetExtension([string]$name) -ine '.dll') {
+                throw 'Blocked: invalid locked nextpnr runtime DLL name.'
+            }
+            $dllPath = Join-Path $nextpnrLib $name
+            $dll = Get-Item -LiteralPath $dllPath -Force -ErrorAction Stop
+            if ($dll.PSIsContainer -or ($dll.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                $dll.Length -le 0 -or $dll.Length -gt 256MB -or
+                ($nextpnrRuntimeBytes += $dll.Length) -gt 512MB) {
+                throw "Blocked: nextpnr runtime DLL is linked or outside aggregate size policy: $dllPath"
+            }
+            $component = $root
+            foreach ($part in [IO.Path]::GetRelativePath($root, $dllPath).Split([IO.Path]::DirectorySeparatorChar)) {
+                if ($part -eq '.') { continue }
+                $component = Join-Path $component $part
+                if ((Get-Item -LiteralPath $component -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    throw 'Blocked: nextpnr runtime DLL path contains a reparse point.'
+                }
+            }
+            Assert-NativeX64Pe $dllPath $true
+            $nextpnrRuntimeFiles['lib/' + $name] = (Get-FileHash -LiteralPath $dllPath -Algorithm SHA256).Hash.ToUpperInvariant()
+        }
+
+        $nextpnrPluginRoot = Join-Path $nextpnrLib 'qt6\plugins'
+        if ((Get-Item -LiteralPath $nextpnrPluginRoot -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'Blocked: nextpnr Qt plugin root is a reparse point.'
+        }
+        $nextpnrPluginNames = @($lockedSuite.runtimeDependencies.'nextpnr-ice40-qt-plugin-windows-x64')
+        if ($nextpnrPluginNames.Count -ne 16 -or @($nextpnrPluginNames | Sort-Object -Unique).Count -ne 16) {
+            throw 'Blocked: locked nextpnr Qt plugin allowlist is missing or ambiguous.'
+        }
+        $pluginFiles = @(Get-ChildItem -LiteralPath $nextpnrPluginRoot -File -Recurse -Force -ErrorAction Stop)
+        $pluginDirectories = @(Get-ChildItem -LiteralPath $nextpnrPluginRoot -Directory -Recurse -Force -ErrorAction Stop)
+        if ($pluginFiles.Count -ne $nextpnrPluginNames.Count -or $pluginDirectories.Count -ne 7) {
+            throw 'Blocked: nextpnr Qt plugin tree contains missing or unexpected files/directories.'
+        }
+        $expectedPluginDirectories = @('generic', 'imageformats', 'networkinformation', 'platforms', 'sqldrivers', 'styles', 'tls')
+        $observedPluginDirectories = @($pluginDirectories | ForEach-Object {
+            [IO.Path]::GetRelativePath($nextpnrPluginRoot, $_.FullName).Replace('\', '/')
+        })
+        if (@(Compare-Object $expectedPluginDirectories $observedPluginDirectories -CaseSensitive).Count -ne 0) {
+            throw 'Blocked: nextpnr Qt plugin directory layout differs from the locked layout.'
+        }
+        $observedPluginNames = @($pluginFiles | ForEach-Object {
+            [IO.Path]::GetRelativePath($nextpnrPluginRoot, $_.FullName).Replace('\', '/')
+        })
+        if (@(Compare-Object $nextpnrPluginNames $observedPluginNames -CaseSensitive).Count -ne 0) {
+            throw 'Blocked: nextpnr Qt plugin files differ from the exact locked inventory.'
+        }
+        foreach ($name in $nextpnrPluginNames) {
+            $pluginPath = Join-Path $nextpnrPluginRoot ($name.Replace('/', '\'))
+            $plugin = Get-Item -LiteralPath $pluginPath -Force -ErrorAction Stop
+            if ($plugin.PSIsContainer -or ($plugin.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                $plugin.Length -le 0 -or $plugin.Length -gt 256MB -or
+                ($nextpnrRuntimeBytes += $plugin.Length) -gt 512MB) {
+                throw "Blocked: nextpnr Qt plugin is linked or outside aggregate size policy: $pluginPath"
+            }
+            $component = $root
+            foreach ($part in [IO.Path]::GetRelativePath($root, $pluginPath).Split([IO.Path]::DirectorySeparatorChar)) {
+                if ($part -eq '.') { continue }
+                $component = Join-Path $component $part
+                if ((Get-Item -LiteralPath $component -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    throw 'Blocked: nextpnr Qt plugin path contains a reparse point.'
+                }
+            }
+            Assert-NativeX64Pe $pluginPath $true
+            $nextpnrRuntimeFiles['lib/qt6/plugins/' + $name] = (Get-FileHash -LiteralPath $pluginPath -Algorithm SHA256).Hash.ToUpperInvariant()
+        }
+        $pythonLibrary = Join-Path $nextpnrLib 'python3.11'
+        $pythonRootItem = Get-Item -LiteralPath $pythonLibrary -Force -ErrorAction Stop
+        if (-not $pythonRootItem.PSIsContainer -or ($pythonRootItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Blocked: nextpnr embedded Python library root is missing or linked.'
+        }
+        $pythonFiles = @(Get-ChildItem -LiteralPath $pythonLibrary -File -Recurse -Force -ErrorAction Stop)
+        $pythonDirectories = @(Get-ChildItem -LiteralPath $pythonLibrary -Directory -Recurse -Force -ErrorAction Stop)
+        if ($pythonFiles.Count -lt 1 -or $pythonFiles.Count -gt 12000 -or ($pythonFiles.Count + $pythonDirectories.Count) -gt 20000) {
+            throw 'Blocked: nextpnr embedded Python tree is empty or exceeds inventory entry bounds.'
+        }
+        foreach ($pythonDirectory in $pythonDirectories) {
+            if ($pythonDirectory.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Blocked: nextpnr embedded Python tree contains a linked directory.' }
+        }
+        $pythonPins = [Collections.Generic.SortedDictionary[string,string]]::new([StringComparer]::Ordinal)
+        $pythonPathsIgnoreCase = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [long]$pythonTotalBytes = 0
+        foreach ($pythonFile in $pythonFiles) {
+            if ($pythonFile.Attributes -band [IO.FileAttributes]::ReparsePoint -or $pythonFile.Length -lt 0 -or
+                $pythonFile.Length -gt 64MB -or ($pythonTotalBytes += $pythonFile.Length) -gt 320MB) {
+                throw "Blocked: nextpnr embedded Python file is linked or outside bounded inventory policy: $($pythonFile.FullName)"
+            }
+            $relative = [IO.Path]::GetRelativePath($pythonLibrary, $pythonFile.FullName).Replace('\', '/')
+            if (!$pythonPathsIgnoreCase.Add($relative)) { throw 'Blocked: nextpnr embedded Python tree has a case-colliding path.' }
+            $component = $root
+            foreach ($part in [IO.Path]::GetRelativePath($root, $pythonFile.FullName).Split([IO.Path]::DirectorySeparatorChar)) {
+                if ($part -eq '.') { continue }
+                $component = Join-Path $component $part
+                if ((Get-Item -LiteralPath $component -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    throw 'Blocked: nextpnr embedded Python path contains a reparse point.'
+                }
+            }
+            $pythonPins.Add($relative, $pythonFile.Length.ToString([Globalization.CultureInfo]::InvariantCulture) + ':' +
+                (Get-FileHash -LiteralPath $pythonFile.FullName -Algorithm SHA256).Hash.ToUpperInvariant())
+        }
+        $pythonKeys = [string[]]@($pythonPins.Keys)
+        [Array]::Sort($pythonKeys, [StringComparer]::Ordinal)
+        $pythonCanonical = [String]::Join("`n", @($pythonKeys | ForEach-Object { $_ + ':' + $pythonPins[$_] })) + "`n"
+        $pythonIdentity = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($pythonCanonical)))
+        if (($nextpnrRuntimeBytes + $pythonTotalBytes) -gt 768MB) { throw 'Blocked: nextpnr static and Python runtime exceeds aggregate inventory limit.' }
+        $nextpnrRuntimeKeys = [string[]]@($nextpnrRuntimeFiles.Keys)
+        [Array]::Sort($nextpnrRuntimeKeys, [StringComparer]::Ordinal)
+        $nextpnrRuntimeCanonical = [String]::Join("`n", @($nextpnrRuntimeKeys | ForEach-Object { $_ + ':' + $nextpnrRuntimeFiles[$_] })) + "`n"
+        $nextpnrRuntimeIdentityBase = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($nextpnrRuntimeCanonical)))
+        $nextpnrRuntimeIdentityCanonical = $nextpnrRuntimeIdentityBase + "`npython3.11/tree:" + $pythonFiles.Count.ToString([Globalization.CultureInfo]::InvariantCulture) + ':' + $pythonTotalBytes.ToString([Globalization.CultureInfo]::InvariantCulture) + ':' + $pythonIdentity + "`n"
+        $nextpnrRuntimeIdentity = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($nextpnrRuntimeIdentityCanonical)))
+        $nextpnrIce40Runtime = [ordered]@{ suiteRoot = $nextpnrSuiteRoot; identitySha256 = $nextpnrRuntimeIdentity; fileSha256 = $nextpnrRuntimeFiles; pythonLibraryDirectory = $pythonLibrary; pythonTreeIdentitySha256 = $pythonIdentity; pythonFileCount = $pythonFiles.Count; pythonTotalBytes = $pythonTotalBytes }
+        $entries += [ordered]@{
+            id = 'nextpnr-ice40'; version = 'bundle-' + [string]$lockedSuite.version
+            executable = $nextpnrExe; sha256 = $nextpnrHash
+        }
+
         $yosysLibraries = @('libgcc_s_seh-1.dll', 'libwinpthread-1.dll', 'libstdc++-6.dll', 'libffi-8.dll',
             'libreadline8.dll', 'libtermcap-0.dll', 'tcl86.dll', 'zlib1.dll')
         $yosysLib = Join-Path (Split-Path -Parent (Split-Path -Parent $exe)) 'lib'
@@ -548,7 +740,7 @@ foreach ($id in @('slang-server', 'verible', 'oss-cad-suite', 'circt')) {
                 $verilatorExeItem.Length -le 0 -or $verilatorExeItem.Length -gt 256MB) {
                 throw 'Blocked: Verilator executable is linked or outside size policy.'
             }
-            Assert-CirctNativePe $verilatorExe $false
+            Assert-NativeX64Pe $verilatorExe $false
             $verilatorHash = (Get-FileHash -LiteralPath $verilatorExe -Algorithm SHA256).Hash.ToUpperInvariant()
             if ([string]$verilatorReport.executableSha256 -ine $verilatorHash) {
                 throw 'Blocked: stale Verilator executable hash in installation report.'
@@ -573,7 +765,7 @@ foreach ($id in @('slang-server', 'verible', 'oss-cad-suite', 'circt')) {
                     if ($verilatorFiles.Count -ge 512) { throw 'Blocked: Verilator runtime file-count bound exceeded.' }
                     $totalBytes += $file.Length
                     if ($totalBytes -gt 512MB) { throw 'Blocked: Verilator runtime exceeds 512 MiB.' }
-                    Assert-CirctNativePe $path $true
+                    Assert-NativeX64Pe $path $true
                     $prefix = if ($runtimeDirectory -ieq $bin) { 'bin/' } else { 'lib/' }
                     $verilatorFiles[$prefix + $name] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToUpperInvariant()
                 }
@@ -696,7 +888,7 @@ if ($null -ne $graphvizItem -and $graphvizItem.kind -eq 'binary-archive' -and
     if (($dotItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $dotItem.Length -le 0 -or $dotItem.Length -gt 256MB) {
         throw 'Blocked: Graphviz executable is linked or outside size policy.'
     }
-    Assert-CirctNativePe $dot $false
+    Assert-NativeX64Pe $dot $false
     $bin = Split-Path -Parent $dot
     $install = Split-Path -Parent $bin
     $pluginValue = if ($graphvizItem.PSObject.Properties['pluginDirectory']) { [string]$graphvizItem.pluginDirectory }
@@ -732,7 +924,7 @@ if ($null -ne $graphvizItem -and $graphvizItem.kind -eq 'binary-archive' -and
         $file = Get-Item -LiteralPath $path -Force
         if ($file.Name -notmatch '\A[A-Za-z0-9][A-Za-z0-9._+-]{0,123}\.dll\z' -or !$gvNames.Add($file.Name) -or
             $file.Length -le 0 -or $file.Length -gt 256MB) { throw "Blocked: unsupported Graphviz direct DLL: $path" }
-        Assert-CirctNativePe $path $true
+        Assert-NativeX64Pe $path $true
         $gvBytes += $file.Length
         if ($gvBytes -gt 1GB -or $gvFiles.Count -ge 2048) { throw 'Blocked: Graphviz direct runtime exceeds inventory bounds.' }
         $gvFiles['bin/' + $file.Name] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToUpperInvariant()
@@ -762,7 +954,7 @@ if ($null -ne $graphvizItem -and $graphvizItem.kind -eq 'binary-archive' -and
             if ($file.Length -le 0 -or $file.Length -gt 256MB) { throw "Blocked: Graphviz plugin file size outside policy: $path" }
             $gvBytes += $file.Length
             if ($gvBytes -gt 1GB -or $gvFiles.Count -ge 2048) { throw 'Blocked: Graphviz runtime exceeds inventory bounds.' }
-            if ([IO.Path]::GetExtension($path) -ieq '.dll') { Assert-CirctNativePe $path $true }
+            if ([IO.Path]::GetExtension($path) -ieq '.dll') { Assert-NativeX64Pe $path $true }
             $key = 'plugins/' + $relative
             if ($gvFiles.Contains($key)) { throw "Blocked: duplicate Graphviz runtime path: $key" }
             $gvFiles[$key] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToUpperInvariant()
@@ -794,6 +986,7 @@ $json = [ordered]@{
         'graphviz' = [ordered]@{ maximumDurationMilliseconds = 30000; maximumOutputBytesPerStream = 1048576; maximumInputBytes = 4194304; maximumArtifactBytes = 4194304 }
         'gtkwave' = [ordered]@{ maximumDurationMilliseconds = 60000; maximumOutputBytesPerStream = 65536; maximumInputBytes = 65536; maximumArtifactBytes = 4194304 }
         'iverilog' = [ordered]@{ maximumDurationMilliseconds = 20000; maximumOutputBytesPerStream = 131072; maximumInputBytes = 1024; maximumArtifactBytes = 1048576 }
+        'nextpnr-ice40' = [ordered]@{ maximumDurationMilliseconds = 15000; maximumOutputBytesPerStream = 16384; maximumInputBytes = 1024; maximumArtifactBytes = 1048576 }
         'slang-server' = [ordered]@{ maximumDurationMilliseconds = 120000; maximumOutputBytesPerStream = 8388608; maximumInputBytes = 117440512; maximumArtifactBytes = 67108864 }
         'verible' = [ordered]@{ maximumDurationMilliseconds = 10000; maximumOutputBytesPerStream = 262144; maximumInputBytes = 262144; maximumArtifactBytes = 4194304 }
         'verilator' = [ordered]@{ maximumDurationMilliseconds = 15000; maximumOutputBytesPerStream = 65536; maximumInputBytes = 1024; maximumArtifactBytes = 1048576 }
@@ -809,6 +1002,8 @@ if ($null -ne $graphvizRuntime) { $json['graphvizRuntime'] = $graphvizRuntime }
 if ($null -ne $iverilogRuntime) { $json['iverilogRuntime'] = $iverilogRuntime }
 if ($null -ne $vvpRuntime) { $json['vvpRuntime'] = $vvpRuntime }
 if ($null -ne $verilatorRuntime) { $json['verilatorRuntime'] = $verilatorRuntime }
+if ($null -ne $nextpnrIce40TargetData) { $json['nextpnrIce40TargetData'] = $nextpnrIce40TargetData }
+if ($null -ne $nextpnrIce40Runtime) { $json['nextpnrIce40Runtime'] = $nextpnrIce40Runtime }
 $json = $json | ConvertTo-Json -Depth 5
 $temporary = Join-Path $directory ('.' + [IO.Path]::GetFileName($target) + '.' + [Guid]::NewGuid().ToString('N') + '.tmp')
 try {
@@ -820,6 +1015,15 @@ finally {
 }
 Write-Host "Wrote local Studio tool profile: $target"
 Write-Host "Included $($entries.Count) native tools. Archive hashes in installation-report.json are not executable hashes."
+if (@($entries | Where-Object id -eq 'nextpnr-ice40').Count -eq 1) {
+    Write-Host 'Included the locked nextpnr-ice40 executable, PE import DLLs, and exact Qt plugin inventory as passive pins; OS/runtime qualification, target readiness and execution remain separate.'
+}
+if ($null -ne $nextpnrIce40Runtime) {
+    Write-Host "Included nextpnr-ice40 composite runtime identity $($nextpnrIce40Runtime.identitySha256) ($($nextpnrIce40Runtime.fileSha256.Count) static files + $($nextpnrIce40Runtime.pythonFileCount) Python files / $($nextpnrIce40Runtime.pythonTotalBytes) bytes); this is inventory, not a host action."
+}
+if ($null -ne $nextpnrIce40TargetData) {
+    Write-Host "Included two candidate HX8K data-file pins $($nextpnrIce40TargetData.identitySha256); target selection and physical readiness are not established."
+}
 if ($null -ne $gtkWaveRuntime) { Write-Host "Included GTKWave direct EXE/DLL runtime identity $($gtkWaveRuntime.identitySha256). Version pin: $GtkWaveVersion (override with -GtkWaveVersion)." }
 if ($null -ne $yosysRuntime) { Write-Host "Included Yosys and eight fixed runtime DLL pins: $($yosysRuntime.identitySha256)." }
 if ($null -ne $circtRuntime) { Write-Host "Included CIRCT direct runtime inventory identity $($circtRuntime.identitySha256)." }

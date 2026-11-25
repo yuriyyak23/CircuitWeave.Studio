@@ -88,6 +88,7 @@ public sealed class WindowsYosysAppContainerRunner(YosysWindowsInstallation inst
                 "CircuitWeave temporary Yosys process", IntPtr.Zero, 0, out sid);
             if (hr != 0) Marshal.ThrowExceptionForHR(hr);
             SecurityIdentifier container = new SecurityIdentifier(sid);
+            string privateTemp = journal.CreatePrivateTempDirectory(container, profile);
             string privateStagePath = Path.Combine(journal.RunDirectory, "stage");
             journal.PlanDirectory("private-stage", privateStagePath, sourceTree.FileSha256, sourceTree.Directories);
             privateStage = await WindowsPinnedToolAppContainer.CopyInputTreeAsync(launch.WorkingDirectory,
@@ -102,7 +103,7 @@ public sealed class WindowsYosysAppContainerRunner(YosysWindowsInstallation inst
                 await WindowsAppContainerReadOnlyTreeLease.AcquireAsync(privateStage.FullName,
                     sourceTree.FileSha256, sourceTree.Directories, container, cancellationToken);
             return await WindowsSlangAppContainerRunner.RunOneShotAsync(Path.Combine(bin.FullName, "yosys.exe"),
-                arguments, privateLaunch, sid, cancellationToken, childCreated: journal.RecordChild);
+                arguments, privateLaunch, sid, cancellationToken, privateTemp, childCreated: journal.RecordChild);
         }
         finally
         {

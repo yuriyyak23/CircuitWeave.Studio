@@ -15,6 +15,30 @@
         "windows-x64": {"url": "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-11-10/oss-cad-suite-windows-x64-20261110.tgz", "sha256": "d6fac6825bc6f3ed4295fe521804a21358c5e84fb08df5e701584aee885c5657"},
         "linux-x64": {"url": "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-11-10/oss-cad-suite-linux-x64-20261110.tgz", "sha256": "9571b5e82a20d7710d3452704644927b0df0068ae7258e944f9fc03b3940bb8f"},
         "linux-arm64": {"url": "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-11-10/oss-cad-suite-linux-arm64-20261110.tgz", "sha256": "fc4182968adccf1090eaf2aa280b7172e5cef77e9672a64cc9480b4dee9d7266"}
+      },
+      "runtimeDependencies": {
+        "nextpnr-ice40-windows-x64": [
+          "iconv.dll", "icudata76.dll", "icui18n76.dll", "icuuc76.dll",
+          "libboost_program_options-mt-x64.dll", "libboost_thread-mt-x64.dll",
+          "libcrypto-3-x64.dll",
+          "libbz2-1.dll", "libexpat-1.dll", "libfontconfig-1.dll", "libfreetype-6.dll",
+          "libgcc_s_seh-1.dll", "libglib-2.0-0.dll", "libharfbuzz-0.dll", "libintl-8.dll",
+          "libpcre2-16-0.dll", "libpcre2-8-0.dll", "libpng16-16.dll", "libpython3.11.dll",
+          "libjpeg-62.dll", "libpq.dll", "libsqlite3-0.dll", "libssl-3-x64.dll",
+          "libstdc++-6.dll", "libwinpthread-1.dll", "Qt6Core.dll", "Qt6Gui.dll",
+          "Qt6Network.dll", "Qt6OpenGL.dll", "Qt6OpenGLWidgets.dll", "Qt6Sql.dll",
+          "Qt6Widgets.dll", "zlib1.dll"
+        ],
+        "nextpnr-ice40-qt-plugin-windows-x64": [
+          "generic/qtuiotouchplugin.dll",
+          "imageformats/qgif.dll", "imageformats/qico.dll", "imageformats/qjpeg.dll",
+          "networkinformation/qnetworklistmanager.dll",
+          "platforms/qdirect2d.dll", "platforms/qminimal.dll", "platforms/qoffscreen.dll",
+          "platforms/qwindows.dll",
+          "sqldrivers/qsqlite.dll", "sqldrivers/qsqlodbc.dll", "sqldrivers/qsqlpsql.dll",
+          "styles/qmodernwindowsstyle.dll",
+          "tls/qcertonlybackend.dll", "tls/qopensslbackend.dll", "tls/qschannelbackend.dll"
+        ]
       }
     },
     "slang-server": {

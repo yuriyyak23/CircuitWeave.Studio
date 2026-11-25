@@ -34,6 +34,13 @@ internal static class ExternalToolExampleSmoke
         Check(limits.SequenceEqual(expectedLimits, StringComparer.Ordinal),
             "documents every compiled per-tool limit key");
 
+        JsonElement nextpnrLimits = root.GetProperty("executionLimits").GetProperty("nextpnr-ice40");
+        Check(nextpnrLimits.GetProperty("maximumDurationMilliseconds").GetInt32() == 15_000 &&
+              nextpnrLimits.GetProperty("maximumOutputBytesPerStream").GetInt32() == 16_384 &&
+              nextpnrLimits.GetProperty("maximumInputBytes").GetInt32() == 1_024 &&
+              nextpnrLimits.GetProperty("maximumArtifactBytes").GetInt32() == 1_048_576,
+            "declares explicit limits for the fixed nextpnr identity action");
+
         string[] requiredRuntimeSections =
         ["circtRuntime", "circtFirtoolRuntime", "graphvizRuntime", "gtkWaveRuntime",
             "iverilogRuntime", "verilatorRuntime", "vvpRuntime", "yosysRuntime"];

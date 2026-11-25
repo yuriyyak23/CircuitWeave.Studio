@@ -28,7 +28,8 @@ internal static class SlangLiveSmoke
             IConfinedDuplexToolRunner runner = confined && OperatingSystem.IsWindows()
                 ? new WindowsSlangAppContainerRunner() : new TestOnlyProcessRunner();
             var bridge = new ApprovedToolBridge(new ApprovedToolRegistry([provider]), duplexRunner: runner);
-            var request = new StudioToolRequest("slang-server", [], stage.Root, TimeSpan.FromSeconds(20));
+            var request = stage.CreateAppContainerInputManifest().Bind(
+                new StudioToolRequest("slang-server", [], stage.Root, TimeSpan.FromSeconds(20)));
             var origin = new HdlExternalLocation("top.sv", 1, 14, null,
                 stage.Workspace.Source.SnapshotDigest) { DocumentVersion = 1 };
             var session = new SlangDefinitionSession(bridge.Executor, stage,
@@ -49,7 +50,8 @@ internal static class SlangLiveSmoke
             var invalidProvider = new ApprovedToolProvider("slang-server", "0.3.1+2ad996f", expectedSha256,
                 Path.GetDirectoryName(executable)!, executable, invalidStage.Root, [action]);
             var invalidBridge = new ApprovedToolBridge(new ApprovedToolRegistry([invalidProvider]), duplexRunner: runner);
-            var invalidRequest = new StudioToolRequest("slang-server", [], invalidStage.Root, TimeSpan.FromSeconds(20));
+            var invalidRequest = invalidStage.CreateAppContainerInputManifest().Bind(
+                new StudioToolRequest("slang-server", [], invalidStage.Root, TimeSpan.FromSeconds(20)));
             var invalidOrigin = new HdlExternalLocation("top.sv", 1, 14, null,
                 invalidStage.Workspace.Source.SnapshotDigest) { DocumentVersion = 1 };
             var invalidSession = new SlangDefinitionSession(invalidBridge.Executor, invalidStage,

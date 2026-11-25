@@ -51,7 +51,8 @@ async Task RunCase(bool outside, bool malformed, bool wrongVersion = false)
             Path.GetDirectoryName(executable)!, executable, stage.Root, [action]);
         var runner = new ResearchRunner(digest, launcherPath, launcherHash);
         var bridge = new ApprovedToolBridge(new ApprovedToolRegistry([provider]), duplexRunner: runner);
-        var request = new StudioToolRequest("slang-server", [], stage.Root, TimeSpan.FromSeconds(20));
+        var request = stage.CreateAppContainerInputManifest().Bind(
+            new StudioToolRequest("slang-server", [], stage.Root, TimeSpan.FromSeconds(20)));
         var origin = new HdlExternalLocation("top.sv", 2, 14, null, stage.Workspace.Source.SnapshotDigest) { DocumentVersion = 1 };
         var session = new SlangDefinitionSession(bridge.Executor, stage, expectedVersion, digest, new string('a', 64));
         var denied = await session.NavigateAsync(request, origin, false);

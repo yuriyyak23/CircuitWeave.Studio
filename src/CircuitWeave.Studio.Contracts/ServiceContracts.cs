@@ -40,7 +40,7 @@ public interface IStudioToolExecutor
 }
 public sealed record StudioToolRequest(
     string ToolId, IReadOnlyList<string> Arguments, string Workspace,
-    TimeSpan Timeout, byte[]? StandardInput = null);
+    TimeSpan Timeout, byte[]? StandardInput = null, string? InputTreeSha256 = null);
 public sealed record StudioToolResult(
     string ToolId, int ExitCode, string ExecutableSha256, bool OutputTruncated,
     string DiagnosticSummary);

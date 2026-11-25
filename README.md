@@ -4,7 +4,7 @@
 
 CircuitWeave Studio is a **separate, Windows-native, read-only-first visualization application** for graph, HDL, waveform and verification artifacts created by [CircuitWeave](https://github.com/yuriyyak23/CircuitWeave), including intended HybridCPU-v2 composition.
 
-> **Current status: architecture skeleton / UX preview, not a production IDE, RTL simulator, hardware compiler, or verification proof.** The graph built into the UI is synthetic and explicitly unverified.
+> **Current status: active UIv2 publication workbench, not a hardware compiler, RTL simulator, or signoff authority.** It admits immutable Core publications through `StudioWorkspaceLoader`, exposes bounded read-only stage views, and has explicit pinned Graphviz, Verible, Icarus compile-only, and GTKWave actions behind their per-tool host gates. RTL/physical evidence remains unqualified unless a separate producer and verifier contract establishes it; Stage 8 physical execution is not connected.
 
 ## Architecture
 
@@ -16,10 +16,10 @@ flowchart LR
   I --> M[Studio.Model / Contracts]
   M --> P[Studio.Presentation]
   P --> W[WinUI 3 + Microsoft.UI.Reactor]
-  M --> E[Studio.Export: DOT]
+  M --> E[Studio.Export: DOT / optional pinned Graphviz layout]
   A --> T[Studio.Traces: VCD catalog]
   T --> P
-  E --> X[Future Graphviz / netlistsvg / external viewers]
+  E --> X[Explicit pinned Graphviz layout / future netlistsvg and external viewers]
 ```
 
 **Semantics owners:** Hardware Attributes communicate intent; Hardware Bindings establish precise matching; HwComponent builds hardware structure (CircuitWeave); Studio's Reactor Component.Render builds UI only. Studio is **not** an authority to promote proposed/blocked hardware to verified.
@@ -85,7 +85,11 @@ The tracked `CircuitWeave.Studio.slnLaunch` profile starts UIv2 with an empty wo
 - SVG, VCD or an exit code never proves Golden↔RTL equivalence.
 - `hwir/v0.1` inspector is structural and always returns `StructuralOnly`.
 - VCD reader now extracts a **bounded scalar/vector transition subset** (timestamps, 0/1/X/Z). FST, large-scale waveform indexing and RTL verification are not implemented.
-- Graphviz/Yosys/netlistsvg/Surfer/WebView2 providers are **planned**, not connected.
+- Graphviz has an explicit pinned layout action on the admitted HWIR snapshot; its SVG is visualization only, never evidence. The deterministic built-in layout remains available without Graphviz.
+- Verible lint/format on admitted RTL and Icarus compile-only are separate explicit pinned actions. Icarus does not invoke `vvp`; these actions do not establish RTL correctness or equivalence.
+- GTKWave is a separate one-use VCD viewer handoff; the embedded bounded VCD reader remains available.
+- Slang/Yosys source actions remain blocked pending the isolation gate. Yosys version inspection does not admit source execution.
+- OpenROAD/OpenSTA/nextpnr/Magic/Netgen remain published-report-only; Studio has no Stage 8 execution or physical signoff route. `netlistsvg`, Surfer and WebView2 providers remain planned.
 - No arbitrary uploaded .NET assembly or source code is executed by Studio.
 
 ## Design constraints

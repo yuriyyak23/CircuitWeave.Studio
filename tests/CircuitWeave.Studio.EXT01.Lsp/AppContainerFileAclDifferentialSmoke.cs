@@ -36,12 +36,12 @@ internal static class AppContainerFileAclDifferentialSmoke
                 fixtureDirectory, fixtureExecutable, stage.FullName, [version]);
             var bridge = new ApprovedToolBridge(new ApprovedToolRegistry([provider]),
                 new WindowsSlangVersionAppContainerRunner());
-            var request = new StudioToolRequest(provider.Id, version.ExactArguments, stage.FullName,
-                TimeSpan.FromSeconds(10));
-            bridge.ApprovalGate.ApproveOnce(request, version.Id, version.Permission);
             var manifest = new AppContainerInputTreeManifest(
                 new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 { ["probe.sv"] = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(source))) }, [""]);
+            var request = manifest.Bind(new StudioToolRequest(provider.Id, version.ExactArguments, stage.FullName,
+                TimeSpan.FromSeconds(10)));
+            bridge.ApprovalGate.ApproveOnce(request, version.Id, version.Permission);
             var result = await bridge.Executor.RunDetailedWithInputTreeAsync(request, manifest);
             if (result.Status != ToolRunStatus.CompletedUnqualified)
                 throw new InvalidDataException("AppContainer ACL differential fixture did not run: " +

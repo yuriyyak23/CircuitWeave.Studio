@@ -114,6 +114,28 @@ public sealed class VeribleLint
     public async Task<VeribleLintResult> RunAsync(VeriblePin pin, string sourcePath,
         bool userApproved, CancellationToken token = default,
         IReadOnlyDictionary<string, ApprovedToolExecutionLimits>? executionLimits = null)
+        => await RunCoreAsync(pin, new SourceProbe(sourcePath), expectedSourceSha256: null,
+            userApproved, token, executionLimits);
+
+    /// <summary>
+    /// Lints an immutable caller-captured RTL byte snapshot. The expected digest must
+    /// come from the accepted artifact identity; the method copies and rehashes the
+    /// bytes before staging so caller mutation or path replacement cannot change input.
+    /// </summary>
+    public Task<VeribleLintResult> RunCapturedAsync(VeriblePin pin,
+        ReadOnlyMemory<byte> capturedSource, string expectedSourceSha256,
+        bool userApproved, CancellationToken token = default,
+        IReadOnlyDictionary<string, ApprovedToolExecutionLimits>? executionLimits = null)
+    {
+        byte[] immutableBytes = capturedSource.ToArray();
+        return RunCoreAsync(pin, new CapturedSourceProbe(immutableBytes),
+            expectedSourceSha256, userApproved, token, executionLimits);
+    }
+
+    private async Task<VeribleLintResult> RunCoreAsync(VeriblePin pin,
+        IHdlCurrentSourceProbe probe, string? expectedSourceSha256, bool userApproved,
+        CancellationToken token,
+        IReadOnlyDictionary<string, ApprovedToolExecutionLimits>? executionLimits)
     {
         if (!userApproved)
             return new(ToolRunStatus.Blocked, "No explicit consent for this run.");
@@ -123,8 +145,13 @@ public sealed class VeribleLint
         {
             token.ThrowIfCancellationRequested();
             await CheckPinAsync(pin, token);
-            SourceProbe probe = new SourceProbe(sourcePath);
             HdlSourceObservation original = await probe.ReadCurrentAsync(StagedName, token);
+            if (expectedSourceSha256 is not null &&
+                (!PinnedHdlWorkspace.IsDigest(expectedSourceSha256) ||
+                 !CryptographicOperations.FixedTimeEquals(
+                     SHA256.HashData(original.Bytes), Convert.FromHexString(expectedSourceSha256))))
+                return new(ToolRunStatus.Blocked,
+                    "STALE: captured RTL bytes differ from the accepted artifact SHA-256.");
             string sourceHash = Convert.ToHexString(SHA256.HashData(original.Bytes));
             string sourceText = Utf8.GetString(original.Bytes);
             if (string.IsNullOrWhiteSpace(sourceText))
@@ -196,7 +223,7 @@ public sealed class VeribleLint
 
             Task<ToolExecutionReceipt> ExecuteAsync(ApprovedToolAction action)
             {
-                StudioToolRequest request = new StudioToolRequest(Id, action.ExactArguments, staging.FullName, RunBudget);
+                StudioToolRequest request = inputTree.Bind(new StudioToolRequest(Id, action.ExactArguments, staging.FullName, RunBudget));
                 bridge.ApprovalGate.ApproveOnce(request, action.Id, action.Permission);
                 return bridge.Executor.RunDetailedWithInputTreeAsync(request, inputTree, token);
             }
@@ -242,6 +269,19 @@ public sealed class VeribleLint
             if (stream.ReadByte() != -1)
                 throw new InvalidDataException("Source grew while being read.");
             return new(bytes, 1);
+        }
+    }
+
+    private sealed class CapturedSourceProbe(byte[] immutableBytes) : IHdlCurrentSourceProbe
+    {
+        public Task<HdlSourceObservation> ReadCurrentAsync(string relativePath, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (relativePath != StagedName)
+                throw new InvalidDataException("Unexpected captured SystemVerilog input path.");
+            if (immutableBytes.Length == 0 || immutableBytes.Length > PinnedHdlWorkspace.MaximumFileBytes)
+                throw new InvalidDataException("Captured SystemVerilog source is empty or exceeds 1 MiB.");
+            return Task.FromResult(new HdlSourceObservation(immutableBytes.ToArray(), 1));
         }
     }
 }

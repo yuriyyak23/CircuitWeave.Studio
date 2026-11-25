@@ -54,6 +54,7 @@ public sealed class SlangDefinitionSession(
             return Empty(new(request.ToolId, "", ToolRunStatus.Blocked, -1, null, null, null,
                 null, null, false, "Blocked: stage check failed (" + ex.Message + ")"));
         }
+        AppContainerInputTreeManifest inputTree = stage.CreateAppContainerInputManifest();
         ToolExecutionReceipt receipt = await executor.RunDuplexWithInputTreeAsync(request, async (output, input, token) =>
         {
             BoundedLspWire wire = new BoundedLspWire(output, input, TimeSpan.FromSeconds(10));
@@ -65,7 +66,7 @@ public sealed class SlangDefinitionSession(
                 : await client.FindDefinitionsAsync(workspace.Source, origin, token);
             diagnostics = await client.InspectAsync(workspace.Source, rulesetSha256, token);
             await stage.RequireCurrentAsync(token);
-        }, stage.CreateAppContainerInputManifest(), cancellationToken);
+        }, inputTree, cancellationToken);
 
         if (receipt.Status != ToolRunStatus.CompletedUnqualified)
             return Empty(receipt);

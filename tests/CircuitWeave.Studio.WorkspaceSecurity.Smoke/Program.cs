@@ -107,6 +107,19 @@ try
               content.ByteLength == safeBytes.LongLength &&
               content.Sha256 == snap.Sha256,
             "secure handle read and declared SHA-256 on read-only snapshot");
+        using (StudioSecureFileTree tree = StudioSecureFileTree.Open(root))
+        {
+            StudioSecureFileHash hash = tree.HashRegularFile(snapshotRelative, 1024 * 1024);
+            Check(hash.ByteLength == safeBytes.LongLength && hash.Sha256 == snap.Sha256,
+                "secure pinned-directory tree hash matches the exact relative file bytes");
+            using CancellationTokenSource cancelledTreeHash = new();
+            cancelledTreeHash.Cancel();
+            bool cancellationObserved = false;
+            try { _ = tree.HashRegularFile(snapshotRelative, 1024 * 1024, cancelledTreeHash.Token); }
+            catch (OperationCanceledException) when (cancelledTreeHash.IsCancellationRequested)
+            { cancellationObserved = true; }
+            Check(cancellationObserved, "secure tree hash honors pre-open cancellation");
+        }
         // ReadOnlyMemory<byte> over an ordinary byte[] is not immutable:
         // mutate a caller-extracted array and prove it cannot alter the
         // verified artifact's internal bytes or its subsequent Content.
@@ -314,6 +327,9 @@ try
                 await secure.ReadVerifiedAsync(root, snap with
                     { RelativePath = "junction-to-outside/external.bin" });
             }, "secure Windows handle open rejects junction escape");
+            using (StudioSecureFileTree junctionTree = StudioSecureFileTree.Open(root))
+                Reject(() => junctionTree.HashRegularFile("junction-to-outside/external.bin", 1024 * 1024),
+                    "secure tree hash rejects Windows junction escape");
             Directory.Delete(junction);
         }
         else Console.WriteLine("SKIP Windows junction fixture unavailable");
@@ -327,6 +343,9 @@ try
                 var hardLinkRef = await Reference(root, "windows-hardlink.bin");
                 await RejectAsync(async () => await secure.ReadVerifiedAsync(root, hardLinkRef),
                     "secure Windows handle open rejects hard link");
+                using StudioSecureFileTree hardLinkTree = StudioSecureFileTree.Open(root);
+                Reject(() => hardLinkTree.HashRegularFile("windows-hardlink.bin", 1024 * 1024),
+                    "secure tree hash rejects Windows hard link");
             }
             finally { File.Delete(hardLink); }
         }
@@ -370,6 +389,43 @@ try
             if (Directory.Exists(savedRaceFolder) && !Directory.Exists(raceFolder))
                 Directory.Move(savedRaceFolder, raceFolder);
             Directory.Delete(raceFolder, recursive: true);
+        }
+
+        var treeRaceFolder = Path.Combine(root, "tree-race-folder");
+        var savedTreeRaceFolder = Path.Combine(root, "tree-race-folder-held");
+        Directory.CreateDirectory(treeRaceFolder);
+        var originalTreeRaceBytes = Encoding.UTF8.GetBytes("original secure tree entry");
+        await File.WriteAllBytesAsync(Path.Combine(treeRaceFolder, "tree-race.bin"), originalTreeRaceBytes);
+        await File.WriteAllBytesAsync(Path.Combine(outside, "tree-race.bin"), Encoding.UTF8.GetBytes("attacker tree replacement"));
+        bool treeReplacementBlocked = false, treeReplacementInstalled = false, treeCallbackReached = false;
+        StudioSecureFileTree tree = StudioSecureFileTree.OpenForRaceTest(root, component =>
+        {
+            if (!component.Equals("tree-race-folder", StringComparison.OrdinalIgnoreCase)) return;
+            treeCallbackReached = true;
+            try { Directory.Move(treeRaceFolder, savedTreeRaceFolder); }
+            catch (IOException) { treeReplacementBlocked = true; return; }
+            catch (UnauthorizedAccessException) { treeReplacementBlocked = true; return; }
+
+            if (TryWindowsJunction(treeRaceFolder, outside)) treeReplacementInstalled = true;
+            else Directory.Move(savedTreeRaceFolder, treeRaceFolder);
+        });
+        {
+            try
+            {
+                StudioSecureFileHash racedTreeHash = tree.HashRegularFile("tree-race-folder/tree-race.bin", 1024 * 1024);
+                Check(treeCallbackReached && (treeReplacementBlocked || treeReplacementInstalled) &&
+                      racedTreeHash.Sha256 == Convert.ToHexString(SHA256.HashData(originalTreeRaceBytes)).ToLowerInvariant(),
+                    "secure tree hash stays bound to the pinned Windows directory handle");
+            }
+            finally
+            {
+                tree.Dispose();
+            if (Directory.Exists(treeRaceFolder) && (File.GetAttributes(treeRaceFolder) & FileAttributes.ReparsePoint) != 0)
+                Directory.Delete(treeRaceFolder);
+            if (Directory.Exists(savedTreeRaceFolder) && !Directory.Exists(treeRaceFolder))
+                Directory.Move(savedTreeRaceFolder, treeRaceFolder);
+            Directory.Delete(treeRaceFolder, recursive: true);
+            }
         }
     }
 

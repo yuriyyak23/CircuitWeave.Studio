@@ -290,6 +290,14 @@ exact-artifact focus on this revision is therefore **NotRun**. Header-versus-con
 focus, exact-tab revision restore, split traversal,
 drag/reorder, keyboard coverage, UIA/Narrator, High Contrast and DPI remain open.
 
+### Stage 8 explicit Yosys experiment · 2026-11-25
+
+Physical Overview now offers an explicit Run/Cancel workflow for the exact accepted RTL candidate when its top and pinned isolated WSL runtime are available. It reports generic cell count and byte/tool/runtime/output identity; the result stays `StructuralOnly`, with area/PPA, independent verification and producer lineage `NotRun`/`Unmapped`. UIv2 pure smoke passed 1,119 checks and the Debug x64 apphost opened the sample. Two native UI runs completed with stable output identities. A cancel click on this fast workload did not prove in-flight cancellation; accessibility, high contrast and DPI also remain `NotRun`. The product host adversarial boundary matrix is still required. See [Stage 8 evidence](../../../../../docs/implementation/STAGE8_HDL_BOUNDARY_RECHECK_2026-11-25.md#studio-host-integration-iteration--2026-11-25).
+
+### Stage 8 explicit Yosys experiment · 2026-11-25
+
+Physical Overview now contains a user-requested Run/Cancel workflow for the exact accepted RTL candidate when its top and pinned isolated WSL runtime are available. It reports generic cell count and byte/tool/runtime/output identity; the result stays `StructuralOnly`, with area/PPA, independent verification and producer lineage `NotRun`/`Unmapped`. The UI project compiles. Native sample open, run, repeat and cancel interaction, accessibility, high contrast, and DPI are `NotRun`; the product host adversarial boundary matrix is also still required. See [Stage 8 evidence](../../../../../docs/implementation/STAGE8_HDL_BOUNDARY_RECHECK_2026-11-25.md#studio-host-integration-iteration--2026-11-25).
+
 ### DOCS-02 · Current Overview focus verification (23.11.2026)
 
 The input-observation gate was corrected after source review found that its
@@ -305,3 +313,15 @@ specific to that summary and is not evidence that the button lacks keyboard
 focus. Native confirmation after opening a sample, Ctrl+Tab return, early-input
 cancellation, exact-artifact focus/revision restore, split traversal, reorder,
 Narrator, High Contrast and DPI remain NotRun. DOCS-02 and QA-01 stay open.
+
+### UXV2 DOCS · Stage 8 Yosys cancellation evidence
+
+Product-host CLI отменяет активный analysis invocation: probe получил `Cancelled` без JSON и оставил чистые процессы/temp staging. Native UI Cancel всё ещё `NotRun`; UI cancellation feedback остаётся открытой проверкой. Generic Yosys результат остаётся structural-only. См. [boundary recheck](../../../../../docs/implementation/STAGE8_HDL_BOUNDARY_RECHECK_2026-11-25.md#in-flight-host-cancellation-follow-up--2026-11-25).
+
+### Stage 8 follow-up plan · Yosys iCE40 mapping
+
+The sample has an isolated manual Yosys HX-family synthesis observation. Do not expose it as a UI action until the 269-file Yosys techlib tree, `yosys-abc`, `libbz2`, shell mapping and their transitive runtime are captured in the exact Studio profile snapshot and one-run staging; output must be shown as HX-family mapped cell counts with package/constraints absent. Then add an explicit Run/Cancel action and verify native repeat/cancel. Product-host outside include from the broad AppContainer-ACL Windows hosts file now refuses with Yosys' exact include-open error; remaining race/resource/cleanup probes stay open.
+
+### Stage 8 experimental HX output copy · 2026-11-25
+
+Physical Design includes an explicit HX-family mapping action; use “mapped cell count” and call out that no device/package utilization or physical area is available. Keep `StructuralOnly`, `Unmapped`, and `NotRun` labels visible. [Sample procedure and exact pins](../../../../../samples/HybridCPU/RTL-EXPERIMENT.md).

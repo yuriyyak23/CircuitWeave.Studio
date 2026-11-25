@@ -22,8 +22,8 @@ internal static class SlangPinnedVersionSmoke
                 new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), [""]);
             async Task<ToolExecutionReceipt> Run(ApprovedToolAction action)
             {
-                var request = new StudioToolRequest(provider.Id, action.ExactArguments, stage.FullName,
-                    TimeSpan.FromSeconds(10));
+                var request = manifest.Bind(new StudioToolRequest(provider.Id, action.ExactArguments, stage.FullName,
+                    TimeSpan.FromSeconds(10)));
                 bridge.ApprovalGate.ApproveOnce(request, action.Id, action.Permission);
                 return await bridge.Executor.RunDetailedWithInputTreeAsync(request, manifest);
             }

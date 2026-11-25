@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 using System.Text;
+using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.Presentation.External;
@@ -510,6 +511,7 @@ var veribleProfile = new ExternalToolProfile(Path.Combine(root, "installation-re
     [lintPin, formatPin], ExecutionLimits: ExternalToolExecutionLimitDefaults.Create());
 int veribleCalls = 0;
 bool wrongVeribleVersion = false;
+bool oversizedVeribleFormatOutput = false;
 var veribleRunner = new FakeRunner((launch, _) =>
 {
     veribleCalls++;
@@ -519,8 +521,9 @@ var veribleRunner = new FakeRunner((launch, _) =>
     if (launch.Arguments.Contains("--ruleset=default", StringComparer.Ordinal))
         return Task.FromResult(new ToolProcessResult(0, [], [], false));
     if (launch.Arguments.Contains("--inplace=false", StringComparer.Ordinal))
-        return Task.FromResult(new ToolProcessResult(0,
-            Encoding.UTF8.GetBytes("module fixture; endmodule\n"), [], false));
+        return Task.FromResult(new ToolProcessResult(0, oversizedVeribleFormatOutput
+            ? new byte[1024 * 1024 + 1]
+            : Encoding.UTF8.GetBytes("module fixture; endmodule\n"), [], false));
     throw new InvalidOperationException("Unexpected Verible arguments reached the fake runner.");
 });
 var veribleHost = ExternalToolHostSession.Create(veribleProfile, work, veribleRunner);
@@ -577,12 +580,106 @@ if (OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architec
     Check(sharedLintResult.Status == ToolRunStatus.CompletedUnqualified && veribleCalls == 5 &&
           sharedLintResult.SourceSha256 is not null,
         "Verible lint runs its immutable input-tree actions on the shared host bridge");
+    var capturedBytes = Encoding.UTF8.GetBytes("module captured_fixture; endmodule\n");
+    string capturedSha = Convert.ToHexString(SHA256.HashData(capturedBytes));
+    var capturedLintTask = VeribleLint.CreateForHostSession(veribleHost).RunCapturedAsync(
+        new VeriblePin(lintExe, veribleVersion, lintPin.ExecutableSha256), capturedBytes,
+        capturedSha, userApproved: true);
+    Array.Fill(capturedBytes, (byte)0xFF);
+    var capturedLint = await capturedLintTask;
+    Check(capturedLint.Status == ToolRunStatus.CompletedUnqualified && veribleCalls == 7 &&
+          capturedLint.SourceSha256 == capturedSha && capturedLint.Findings?.Count == 0,
+        "captured Verible lint uses a private immutable copy bound to the accepted source SHA");
+
+    int inputBindingCalls = 0;
+    var inputBindingAction = new ApprovedToolAction("run", "input-binding-test", ["fixed"],
+        TimeSpan.FromSeconds(5), 4096);
+    var inputBindingProvider = new ApprovedToolProvider("input-binding-test", "fixture",
+        firtoolPin.ExecutableSha256, firtoolBin, firtoolExe, work, [inputBindingAction]);
+    var inputBindingBridge = new ApprovedToolBridge(new ApprovedToolRegistry([inputBindingProvider]),
+        new FakeRunner((_, _) =>
+        {
+            inputBindingCalls++;
+            return Task.FromResult(new ToolProcessResult(0, Encoding.UTF8.GetBytes("ok\n"), [], false));
+        }));
+    var approvedTree = new AppContainerInputTreeManifest(
+        new Dictionary<string, string> { ["input.sv"] = new string('A', 64) }, [""]);
+    var alteredTree = new AppContainerInputTreeManifest(
+        new Dictionary<string, string> { ["input.sv"] = new string('B', 64) }, [""]);
+    Check(approvedTree.IdentitySha256 != alteredTree.IdentitySha256,
+        "AppContainer input-tree identity changes when any staged file digest changes");
+    var orderedTreeA = new AppContainerInputTreeManifest(
+        new Dictionary<string, string> { ["z.sv"] = new string('C', 64), ["a.sv"] = new string('D', 64) },
+        ["", "nested"]);
+    var orderedTreeB = new AppContainerInputTreeManifest(
+        new Dictionary<string, string> { ["a.sv"] = new string('D', 64), ["z.sv"] = new string('C', 64) },
+        ["nested", ""]);
+    Check(orderedTreeA.IdentitySha256 == orderedTreeB.IdentitySha256,
+        "input-tree identity is deterministic across file and directory enumeration order");
+    var mutablePins = new Dictionary<string, string> { ["input.sv"] = new string('E', 64) };
+    var copiedTree = new AppContainerInputTreeManifest(mutablePins, [""]);
+    string copiedTreeIdentity = copiedTree.IdentitySha256;
+    mutablePins["input.sv"] = new string('F', 64);
+    Check(copiedTree.IdentitySha256 == copiedTreeIdentity && copiedTree.FileSha256["input.sv"] == new string('E', 64),
+        "input-tree identity is insulated from caller mutation after manifest construction");
+    var inputBoundRequest = approvedTree.Bind(new StudioToolRequest("input-binding-test", ["fixed"], work,
+        TimeSpan.FromSeconds(5)));
+    inputBindingBridge.ApprovalGate.ApproveOnce(inputBoundRequest, inputBindingAction.Id, inputBindingAction.Permission);
+    var mismatchedTreeReceipt = await inputBindingBridge.Executor.RunDetailedWithInputTreeAsync(inputBoundRequest, alteredTree);
+    Check(mismatchedTreeReceipt.Status == ToolRunStatus.Blocked && inputBindingCalls == 0,
+        "one-use approval bound to an input-tree digest blocks a substituted tree before runner invocation");
+    inputBindingBridge.ApprovalGate.ApproveOnce(inputBoundRequest, inputBindingAction.Id, inputBindingAction.Permission);
+    var exactTreeReceipt = await inputBindingBridge.Executor.RunDetailedWithInputTreeAsync(inputBoundRequest, approvedTree);
+    Check(exactTreeReceipt.Status == ToolRunStatus.CompletedUnqualified && inputBindingCalls == 1,
+        "the same exact input tree is admitted only after a fresh one-use approval");
+    var capturedMismatch = await VeribleLint.CreateForHostSession(veribleHost).RunCapturedAsync(
+        new VeriblePin(lintExe, veribleVersion, lintPin.ExecutableSha256),
+        Encoding.UTF8.GetBytes("module changed; endmodule\n"), new string('0', 64), userApproved: true);
+    var capturedDenied = await VeribleLint.CreateForHostSession(veribleHost).RunCapturedAsync(
+        new VeriblePin(lintExe, veribleVersion, lintPin.ExecutableSha256),
+        Encoding.UTF8.GetBytes("module denied; endmodule\n"),
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("module denied; endmodule\n"))),
+        userApproved: false);
+    Check(capturedMismatch.Status == ToolRunStatus.Blocked &&
+          capturedDenied.Status == ToolRunStatus.Blocked && veribleCalls == 7,
+        "captured Verible lint refuses wrong artifact SHA and missing user consent before runner");
     var sharedFormatResult = await VeribleFormat.CreateForHostSession(veribleHost).RunAsync(
         new VeriblePin(formatExe, veribleVersion, formatPin.ExecutableSha256), veribleSource, userApproved: true);
-    Check(sharedFormatResult.Status == ToolRunStatus.CompletedUnqualified && veribleCalls == 7 &&
+    Check(sharedFormatResult.Status == ToolRunStatus.CompletedUnqualified && veribleCalls == 9 &&
           sharedFormatResult.Preview == "module fixture; endmodule\n" &&
           await File.ReadAllTextAsync(veribleSource) == "module fixture; endmodule\n",
         "Verible formatter uses the shared bridge and preserves the selected source");
+    var capturedFormatBytes = Encoding.UTF8.GetBytes("module fixture; endmodule\n");
+    string capturedFormatSha = Convert.ToHexString(SHA256.HashData(capturedFormatBytes));
+    var capturedFormatTask = VeribleFormat.CreateForHostSession(veribleHost).RunCapturedAsync(
+        new VeriblePin(formatExe, veribleVersion, formatPin.ExecutableSha256), capturedFormatBytes,
+        capturedFormatSha, userApproved: true);
+    Array.Fill(capturedFormatBytes, (byte)0xFF);
+    var capturedFormat = await capturedFormatTask;
+    Check(capturedFormat.Status == ToolRunStatus.CompletedUnqualified && veribleCalls == 11 &&
+          capturedFormat.SourceSha256 == capturedFormatSha &&
+          capturedFormat.Preview == "module fixture; endmodule\n" &&
+          await File.ReadAllTextAsync(veribleSource) == "module fixture; endmodule\n",
+        "captured Verible format preview uses private admitted bytes and preserves the original source");
+    oversizedVeribleFormatOutput = true;
+    var oversizedFormat = await VeribleFormat.CreateForHostSession(veribleHost).RunCapturedAsync(
+        new VeriblePin(formatExe, veribleVersion, formatPin.ExecutableSha256),
+        Encoding.UTF8.GetBytes("module fixture; endmodule\n"), capturedFormatSha, userApproved: true);
+    oversizedVeribleFormatOutput = false;
+    Check(oversizedFormat.Status == ToolRunStatus.OutputLimitExceeded && oversizedFormat.Preview is null &&
+          veribleCalls == 13 && await File.ReadAllTextAsync(veribleSource) == "module fixture; endmodule\n",
+        "Verible formatter refuses output over the host limit and returns no partial preview");
+    var capturedFormatMismatch = await VeribleFormat.CreateForHostSession(veribleHost).RunCapturedAsync(
+        new VeriblePin(formatExe, veribleVersion, formatPin.ExecutableSha256),
+        Encoding.UTF8.GetBytes("module altered; endmodule\n"), capturedFormatSha, userApproved: true);
+    var capturedFormatDenied = await VeribleFormat.CreateForHostSession(veribleHost).RunCapturedAsync(
+        new VeriblePin(formatExe, veribleVersion, formatPin.ExecutableSha256),
+        Encoding.UTF8.GetBytes("module denied; endmodule\n"),
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("module denied; endmodule\n"))),
+        userApproved: false);
+    Check(capturedFormatMismatch.Status == ToolRunStatus.Blocked &&
+          capturedFormatDenied.Status == ToolRunStatus.Blocked && veribleCalls == 13,
+        "captured Verible formatting refuses changed source SHA and missing explicit consent before runner");
 }
 var mismatchedFormatter = ExternalToolHostSession.Create(veribleProfile with
 {
@@ -596,6 +693,111 @@ var formatterOnly = ExternalToolHostSession.Create(veribleProfile with { Tools =
 Check(!formatterOnly.Registry.TryGet("verible-format", out _) &&
       formatterOnly.VeribleConfigurationProblem is not null,
     "shared host does not register an orphaned formatter without the pinned lint sibling");
+
+// Icarus compile-only checks consume the accepted artifact snapshot with a fixed
+// null target. The fake runner proves policy/approval wiring; no Icarus binary runs.
+if (OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.X64)
+{
+    string iverilogRoot = Path.Combine(root, "iverilog-install");
+    string iverilogBin = Path.Combine(iverilogRoot, "bin");
+    Directory.CreateDirectory(iverilogBin);
+    string iverilogExe = Path.Combine(iverilogBin, "iverilog.exe");
+    File.Copy(Environment.ProcessPath!, iverilogExe);
+    string iverilogSha = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(iverilogExe)));
+    const string iverilogVersion = "fixture-oss-cad-release";
+    var iverilogEntry = new ExternalToolProfileEntry("iverilog", iverilogVersion, iverilogExe, iverilogSha);
+    var runtimeFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        { ["bin/iverilog.exe"] = iverilogSha };
+    var runtime = new IverilogRuntimeProfile(iverilogRoot, runtimeFiles,
+        IverilogRuntimeSnapshot.ComputeIdentity(runtimeFiles), iverilogVersion);
+    var iverilogProfile = new ExternalToolProfile(Path.Combine(root, "iverilog-report.json"),
+        [iverilogEntry], IverilogRuntime: runtime,
+        ExecutionLimits: ExternalToolExecutionLimitDefaults.Create());
+    int iverilogCalls = 0;
+    bool rejectIverilog = false;
+    var iverilogRunner = new FakeRunner((launch, _) =>
+    {
+        iverilogCalls++;
+        bool exact = launch.Arguments.SequenceEqual(["-g2012", "-tnull", "input.sv"], StringComparer.Ordinal) &&
+            launch.AppContainerInputTree is { FileSha256.Count: 1 } tree &&
+            tree.FileSha256.ContainsKey("input.sv") &&
+            File.Exists(Path.Combine(launch.WorkingDirectory, "input.sv"));
+        if (!exact) throw new InvalidOperationException("Icarus action was not the fixed compile-only input-tree operation.");
+        return Task.FromResult(new ToolProcessResult(rejectIverilog ? 1 : 0,
+            rejectIverilog ? Encoding.UTF8.GetBytes("stdout: compile rejected\n") : Encoding.UTF8.GetBytes(""),
+            rejectIverilog ? Encoding.UTF8.GetBytes("input.sv:2: syntax error\n") : [], false));
+    });
+    var iverilogHost = ExternalToolHostSession.Create(iverilogProfile, root, iverilogRunner);
+    byte[] sourceBytes = Encoding.UTF8.GetBytes("module accepted; endmodule\n");
+    string sourceSha = Convert.ToHexString(SHA256.HashData(sourceBytes));
+    var syntaxCheck = new IverilogSyntaxCheck(iverilogHost);
+    var refusedWithoutConsent = await syntaxCheck.RunCapturedAsync(iverilogEntry, sourceBytes,
+        sourceSha, userApproved: false);
+    var refusedWrongDigest = await syntaxCheck.RunCapturedAsync(iverilogEntry, sourceBytes,
+        new string('0', 64), userApproved: true);
+    Check(refusedWithoutConsent.Status == ToolRunStatus.Blocked &&
+          refusedWrongDigest.Status == ToolRunStatus.Blocked && iverilogCalls == 0,
+        "Icarus compile-only refuses missing consent and changed artifact SHA before runner invocation");
+    byte[] outsideIncludeBytes = Encoding.UTF8.GetBytes(
+        "module accepted;\n`include \"C:/Windows/win.ini\"\nendmodule\n");
+    IverilogSyntaxCheckResult outsideIncludeRefusal = await syntaxCheck.RunCapturedAsync(iverilogEntry,
+        outsideIncludeBytes, Convert.ToHexString(SHA256.HashData(outsideIncludeBytes)), userApproved: true);
+    byte[] inertIncludeText = Encoding.UTF8.GetBytes(
+        "// `include \"C:/Windows/win.ini\"\n/* `include \"also-not-a-file.svh\" */\n" +
+        "module accepted; string s = \"`include not_a_file\"; endmodule\n");
+    IverilogSyntaxCheckResult inertIncludeResult = await syntaxCheck.RunCapturedAsync(iverilogEntry,
+        inertIncludeText, Convert.ToHexString(SHA256.HashData(inertIncludeText)), userApproved: true);
+    Check(outsideIncludeRefusal.Status == ToolRunStatus.Blocked &&
+          outsideIncludeRefusal.Message.Contains("include closure", StringComparison.Ordinal) &&
+          inertIncludeResult.Status == ToolRunStatus.CompletedUnqualified && iverilogCalls == 1,
+        "Icarus refuses active includes before launch while comments and string literals do not false-positive");
+    var compiled = await syntaxCheck.RunCapturedAsync(iverilogEntry, sourceBytes,
+        sourceSha, userApproved: true);
+    Check(compiled.Status == ToolRunStatus.CompletedUnqualified && compiled.SourceSha256 == sourceSha &&
+          iverilogCalls == 2 && iverilogRunner.Last!.Arguments.SequenceEqual(
+              ["-g2012", "-tnull", "input.sv"], StringComparer.Ordinal),
+        "Icarus runs only the fixed compile-only action against the exact captured RTL tree");
+    rejectIverilog = true;
+    var rejectedSyntax = await syntaxCheck.RunCapturedAsync(iverilogEntry, sourceBytes,
+        sourceSha, userApproved: true);
+    rejectIverilog = false;
+    Check(rejectedSyntax.Status == ToolRunStatus.ProcessFailed &&
+          rejectedSyntax.Message.Contains("exit code 1", StringComparison.Ordinal) &&
+          rejectedSyntax.Output?.Contains("stdout: compile rejected", StringComparison.Ordinal) == true &&
+          rejectedSyntax.Output.Contains("syntax error", StringComparison.Ordinal) && iverilogCalls == 3,
+        "Icarus nonzero compile status preserves both bounded output streams and remains diagnostic-only");
+    var overflowRunner = new FakeRunner((_, _) => Task.FromResult(new ToolProcessResult(0,
+        new byte[128 * 1024 + 1], [], false)));
+    var overflowHost = ExternalToolHostSession.Create(iverilogProfile, root, overflowRunner);
+    var overflow = await new IverilogSyntaxCheck(overflowHost).RunCapturedAsync(
+        iverilogEntry, sourceBytes, sourceSha, userApproved: true);
+    Check(overflow.Status == ToolRunStatus.OutputLimitExceeded && overflowRunner.Count == 1 &&
+          overflow.Output?.Length <= 64 * 1024,
+        "Icarus compile-only output overflow is bounded and never returned in full");
+
+    var compileEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var cancelRunner = new FakeRunner(async (_, token) =>
+    {
+        compileEntered.TrySetResult();
+        await Task.Delay(Timeout.InfiniteTimeSpan, token);
+        return new ToolProcessResult(0, [], [], false);
+    });
+    var cancelHost = ExternalToolHostSession.Create(iverilogProfile, root, cancelRunner);
+    var preexistingStages = Directory.GetDirectories(Path.GetTempPath(), "cw-iverilog-*")
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    using (var cancellation = new CancellationTokenSource())
+    {
+        Task<IverilogSyntaxCheckResult> pending = new IverilogSyntaxCheck(cancelHost)
+            .RunCapturedAsync(iverilogEntry, sourceBytes, sourceSha, userApproved: true, cancellation.Token);
+        await compileEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+        IverilogSyntaxCheckResult cancelled = await pending;
+        string[] leakedStages = Directory.GetDirectories(Path.GetTempPath(), "cw-iverilog-*")
+            .Where(path => !preexistingStages.Contains(path)).ToArray();
+        Check(cancelled.Status == ToolRunStatus.Cancelled && leakedStages.Length == 0,
+            "Icarus compile-only cancellation removes the staged source tree");
+    }
+}
 
 var declared = new[] {
     new ExternalToolPanelDescriptor("lint-panel", "lint-cap", "Trusted lint capability",

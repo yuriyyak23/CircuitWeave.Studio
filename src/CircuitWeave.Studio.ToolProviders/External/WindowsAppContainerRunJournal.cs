@@ -16,6 +16,8 @@ namespace CircuitWeave.Studio.ToolProviders.External;
 [SupportedOSPlatform("windows")]
 internal sealed class WindowsAppContainerRunJournal : IDisposable
 {
+    internal const long MaximumPrivateTempBytes = 64L * 1024 * 1024;
+    private const int MaximumPrivateTempEntries = 4096;
     private const int MaximumJournalBytes = 1024 * 1024;
     private const string RootName = "appcontainer-runs";
     private readonly string _root;
@@ -83,7 +85,7 @@ internal sealed class WindowsAppContainerRunJournal : IDisposable
         IReadOnlyCollection<string> directories)
     {
         ThrowIfDisposed();
-        if (kind is not ("install" or "private-stage")) throw new ArgumentOutOfRangeException(nameof(kind));
+        if (kind is not ("install" or "private-stage" or "private-temp")) throw new ArgumentOutOfRangeException(nameof(kind));
         string canonical = Path.GetFullPath(path);
         ValidateOwnedTempPath(canonical, kind, _record.RunId);
         Dictionary<string, string> pins = new(StringComparer.OrdinalIgnoreCase);
@@ -98,6 +100,46 @@ internal sealed class WindowsAppContainerRunJournal : IDisposable
         if (_record.Resources.Any(resource => resource.Kind == kind)) throw new InvalidOperationException("Resource kind already recorded.");
         _record.Resources.Add(new ResourceRecord(kind, canonical, pins, dirs));
         Persist();
+    }
+
+    public string CreatePrivateTempDirectory(SecurityIdentifier containerSid, string profileName)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(containerSid);
+        if (!RegexProfileName(profileName, _record.RunId))
+            throw new InvalidDataException("Private temp requires the exact journal-owned AppContainer profile.");
+        string path = Path.Combine(_runDirectory, "temp");
+        PlanDirectory("private-temp", path,
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), [""]);
+        Directory.CreateDirectory(path);
+        SafeToolPaths.CheckComponentsNoLinks(path, directory: true);
+
+        SecurityIdentifier userSid = WindowsIdentity.GetCurrent().User ??
+            throw new InvalidOperationException("Current Windows user SID is unavailable.");
+        DirectorySecurity parentAcl = new();
+        parentAcl.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        parentAcl.SetOwner(userSid);
+        parentAcl.AddAccessRule(new FileSystemAccessRule(userSid, FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.None, AccessControlType.Allow));
+        parentAcl.AddAccessRule(new FileSystemAccessRule(containerSid, FileSystemRights.Traverse,
+            AccessControlType.Allow));
+        new DirectoryInfo(_runDirectory).SetAccessControl(parentAcl);
+
+        DirectorySecurity acl = new();
+        acl.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        acl.SetOwner(userSid);
+        InheritanceFlags inheritance = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+        acl.AddAccessRule(new FileSystemAccessRule(userSid, FileSystemRights.FullControl,
+            inheritance, PropagationFlags.None, AccessControlType.Allow));
+        acl.AddAccessRule(new FileSystemAccessRule(containerSid, FileSystemRights.Modify,
+            inheritance, PropagationFlags.None, AccessControlType.Allow));
+        new DirectoryInfo(path).SetAccessControl(acl);
+        string packageTemp = Path.Combine(path, "Packages", profileName.ToLowerInvariant(), "AC", "Temp");
+        Directory.CreateDirectory(packageTemp);
+        SafeToolPaths.CheckComponentsNoLinks(path, directory: true);
+        SafeToolPaths.CheckComponentsNoLinks(packageTemp, directory: true);
+        return path;
     }
 
     public void PlanProfile(string profileName)
@@ -221,14 +263,19 @@ internal sealed class WindowsAppContainerRunJournal : IDisposable
         HashSet<string> actualDirectories = new(StringComparer.OrdinalIgnoreCase) { "" };
         List<string> actualFilePaths = [];
         Stack<string> pending = new();
+        int entries = 0;
         pending.Push(path);
         while (pending.TryPop(out string? directory))
         {
             foreach (string entry in Directory.EnumerateFileSystemEntries(directory))
             {
+                if (++entries > MaximumPrivateTempEntries)
+                    throw new InvalidDataException("Recovery refused an AppContainer tree with too many entries.");
                 FileAttributes attrs = File.GetAttributes(entry);
                 if ((attrs & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("Recovery refused a linked tree.");
                 string relative = Path.GetRelativePath(path, entry).Replace('\\', '/');
+                if (relative.Count(character => character == '/') >= 16)
+                    throw new InvalidDataException("Recovery refused an AppContainer tree with excessive depth.");
                 if ((attrs & FileAttributes.Directory) != 0)
                 {
                     if (!actualDirectories.Add(relative))
@@ -245,12 +292,14 @@ internal sealed class WindowsAppContainerRunJournal : IDisposable
         }
         HashSet<string> expectedFiles = new(resource.Files.Keys, StringComparer.OrdinalIgnoreCase);
         HashSet<string> expectedDirectories = new(resource.Directories, StringComparer.OrdinalIgnoreCase);
-        if (!actualFiles.IsSubsetOf(expectedFiles) || !actualDirectories.IsSubsetOf(expectedDirectories))
+        if (resource.Kind == "private-temp"
+                ? actualFiles.Count > MaximumPrivateTempEntries || actualDirectories.Count > MaximumPrivateTempEntries
+                : !actualFiles.IsSubsetOf(expectedFiles) || !actualDirectories.IsSubsetOf(expectedDirectories))
             throw new InvalidDataException("Recovery refused unexpected private tree contents.");
         long totalBytes = 0;
         long maximumBytes = resource.Kind == "install"
             ? WindowsAppContainerReadOnlyTreeLease.MaximumInstallationBytes
-            : WindowsAppContainerReadOnlyTreeLease.MaximumBytes;
+            : resource.Kind == "private-temp" ? MaximumPrivateTempBytes : WindowsAppContainerReadOnlyTreeLease.MaximumBytes;
         foreach (string full in actualFilePaths)
         {
             SafeToolPaths.CheckComponentsNoLinks(full, directory: false);
@@ -278,13 +327,14 @@ internal sealed class WindowsAppContainerRunJournal : IDisposable
     {
         if (record.Schema != 1 || record.RunId is not { Length: 32 } || !Guid.TryParseExact(record.RunId, "N", out _) ||
             record.UserSid != expectedSid || record.OwnerPid <= 0 || record.OwnerCreationFileTime <= 0 ||
-            record.Resources is null || record.Resources.Count > 2 || record.UserSid.Length > 184 ||
+            record.Resources is null || record.Resources.Count > 3 || record.UserSid.Length > 184 ||
             record.ChildPid is not null && (record.ChildPid == 0 || record.ChildCreationFileTime is null or <= 0))
             throw new InvalidDataException("Invalid or foreign AppContainer run journal.");
         foreach (ResourceRecord resource in record.Resources)
         {
             if (resource is null || resource.Path is null || resource.Files is null || resource.Directories is null ||
-                resource.Kind is not ("install" or "private-stage") || resource.Files.Count > 1024 || resource.Directories.Length > 1024)
+                resource.Kind is not ("install" or "private-stage" or "private-temp") ||
+                resource.Files.Count > 1024 || resource.Directories.Length > 1024)
                 throw new InvalidDataException("Invalid journal resource bounds.");
             if (record.Resources.Count(item => item.Kind == resource.Kind) != 1)
                 throw new InvalidDataException("Duplicate journal resource kind.");
@@ -346,7 +396,13 @@ internal sealed class WindowsAppContainerRunJournal : IDisposable
         string full = Path.GetFullPath(path);
         string expectedParent = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "CircuitWeaveStudio", RootName, id);
-        string expectedLeaf = kind == "install" ? "install" : "stage";
+        string expectedLeaf = kind switch
+        {
+            "install" => "install",
+            "private-stage" => "stage",
+            "private-temp" => "temp",
+            _ => throw new InvalidDataException("Unknown AppContainer run resource kind.")
+        };
         if (!SafeToolPaths.Equal(Path.GetDirectoryName(full)!, expectedParent) || Path.GetFileName(full) != expectedLeaf)
             throw new InvalidDataException("Journal resource path is not the exact run-owned private path.");
         SafeToolPaths.CheckComponentsNoLinks(expectedParent, directory: true);

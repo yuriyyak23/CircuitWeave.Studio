@@ -1,0 +1,3 @@
+ERROR: IO result[63] is unconstrained in PCF (override this error with --pcf-allow-unconstrained)
+ERROR: Loading PCF failed.
+exit code: 1; ASC/report not produced
