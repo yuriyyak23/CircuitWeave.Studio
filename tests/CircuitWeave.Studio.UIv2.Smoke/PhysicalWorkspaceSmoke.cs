@@ -81,6 +81,11 @@ internal static class PhysicalWorkspaceSmoke
               PhysicalUiStrings.Translate("Generic Yosys script", UiLanguage.Russian) ==
                   "Сценарий Yosys для общей структуры",
             "S08 explicit generic and iCE40 HX actions expose localized mode labels");
+        check(PhysicalUiStrings.Translate("Estimate SKY130 HD standard-cell area", UiLanguage.Russian) ==
+                  "Оценить площадь стандартных ячеек SKY130 HD" &&
+              PhysicalUiStrings.Translate("SKY130 HD Liberty area estimate", UiLanguage.Russian) ==
+                  "Оценка площади по SKY130 HD Liberty",
+            "S08 SKY130 HD Liberty area action and result mode are localized");
 
         check(PhysicalUiStrings.Translate("Check nextpnr --version once", UiLanguage.Russian) ==
                   "Проверить nextpnr --version один раз" &&
@@ -101,6 +106,19 @@ internal static class PhysicalWorkspaceSmoke
               hxDisplay.Contains("registers=1", StringComparison.Ordinal) &&
               hxDisplay.Contains("package/PCF/placement/routing/timing/power NotRun", StringComparison.Ordinal),
             "S08 rendered Yosys HX receipt keeps exact counts unqualified and does not claim physical metrics");
+
+        var completedSky130 = new YosysWslStructuralResult(ToolRunStatus.CompletedUnqualified,
+            "SKY130 HD LIBERTY MAPPING · pre-placement cell-area estimate · timing/power/P&R/signoff NotRun",
+            "scalar_addw.sample.sv", "scalar_addw_preview", DigestA, "Yosys 0.52", DigestB,
+            "{\"creator\":\"Yosys 0.52\",\"modules\":{\"\\\\scalar_addw_preview\":{\"area\":982.192,\"num_cells_by_type\":{\"sky130_fd_sc_hd__xor2_1\":4}}}}",
+            DigestA, DigestB, YosysWslAnalysisMode.Sky130HdAreaEstimation, 982.192, "µm²", DigestA);
+        string sky130Display = PhysicalExperimentSummary.Yosys(completedSky130);
+        check(sky130Display.Contains("982.192 µm²", StringComparison.Ordinal) &&
+              sky130Display.Contains("SKY130 HD TT 0.25 °C / 1.80 V", StringComparison.Ordinal) &&
+              sky130Display.Contains("constraints/timing/power/P&R/signoff NotRun", StringComparison.Ordinal) &&
+              sky130Display.Contains("lineage Unmapped", StringComparison.Ordinal) &&
+              sky130Display.Contains(DigestA, StringComparison.Ordinal),
+            "S08 SKY130 HD area receipt shows library-pinned pre-placement area and retains unqualified limits");
 
         var completedNextpnr = new NextpnrWslPhysicalResult(ToolRunStatus.CompletedUnqualified,
             "BOARDLESS EXPERIMENT · HX8K candidate / CT256 · all 128 IOs unconstrained",

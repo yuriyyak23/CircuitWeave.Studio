@@ -1077,6 +1077,7 @@ internal sealed class StudioRoot : Component
             catch (ObjectDisposedException) { return; }
             setPhysicalYosysRunning(true);
             setPhysicalYosysResult(null);
+            setPhysicalNextpnrResult(null);
             try
             {
                 string? projectDirectory = Path.GetDirectoryName(expectedWorkspace.ProjectPath);

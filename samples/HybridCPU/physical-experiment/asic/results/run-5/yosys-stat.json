@@ -1,0 +1,71 @@
+{
+   "creator": "Yosys 0.52 (git sha1 fee39a3284c90249e1d9684cf6944ffbbcbb8f90)",
+   "invocation": "stat -top scalar_addw_preview -liberty /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/HybridCPU/yosys-wsl-runtime/usr/share/yosys/sky130_fd_sc_hd__tt_025C_1v80.lib -json ",
+   "modules": {
+      "\\scalar_addw_preview": {
+         "num_wires":         122,
+         "num_wire_bits":     278,
+         "num_pub_wires":     4,
+         "num_pub_wire_bits": 160,
+         "num_ports":         3,
+         "num_port_bits":     128,
+         "num_memories":      0,
+         "num_memory_bits":   0,
+         "num_processes":     0,
+         "num_cells":         150,
+         "area":              982.192000,
+         "num_cells_by_type": {
+            "sky130_fd_sc_hd__a211oi_1": 1,
+            "sky130_fd_sc_hd__a21o_1": 1,
+            "sky130_fd_sc_hd__a21oi_1": 4,
+            "sky130_fd_sc_hd__a311oi_1": 5,
+            "sky130_fd_sc_hd__a31oi_1": 1,
+            "sky130_fd_sc_hd__and2_0": 16,
+            "sky130_fd_sc_hd__lpflow_inputiso1p_1": 13,
+            "sky130_fd_sc_hd__lpflow_isobufsrc_1": 4,
+            "sky130_fd_sc_hd__maj3_1": 6,
+            "sky130_fd_sc_hd__nand2_1": 19,
+            "sky130_fd_sc_hd__nand2b_1": 3,
+            "sky130_fd_sc_hd__nor2_1": 23,
+            "sky130_fd_sc_hd__o21ai_0": 4,
+            "sky130_fd_sc_hd__o311ai_0": 5,
+            "sky130_fd_sc_hd__o31ai_1": 3,
+            "sky130_fd_sc_hd__xnor2_1": 38,
+            "sky130_fd_sc_hd__xor2_1": 4
+         }
+      }
+   },
+      "design": {
+         "num_wires":         122,
+         "num_wire_bits":     278,
+         "num_pub_wires":     4,
+         "num_pub_wire_bits": 160,
+         "num_ports":         3,
+         "num_port_bits":     128,
+         "num_memories":      0,
+         "num_memory_bits":   0,
+         "num_processes":     0,
+         "num_cells":         150,
+         "area":              982.192000,
+         "num_cells_by_type": {
+            "sky130_fd_sc_hd__a211oi_1": 1,
+            "sky130_fd_sc_hd__a21o_1": 1,
+            "sky130_fd_sc_hd__a21oi_1": 4,
+            "sky130_fd_sc_hd__a311oi_1": 5,
+            "sky130_fd_sc_hd__a31oi_1": 1,
+            "sky130_fd_sc_hd__and2_0": 16,
+            "sky130_fd_sc_hd__lpflow_inputiso1p_1": 13,
+            "sky130_fd_sc_hd__lpflow_isobufsrc_1": 4,
+            "sky130_fd_sc_hd__maj3_1": 6,
+            "sky130_fd_sc_hd__nand2_1": 19,
+            "sky130_fd_sc_hd__nand2b_1": 3,
+            "sky130_fd_sc_hd__nor2_1": 23,
+            "sky130_fd_sc_hd__o21ai_0": 4,
+            "sky130_fd_sc_hd__o311ai_0": 5,
+            "sky130_fd_sc_hd__o31ai_1": 3,
+            "sky130_fd_sc_hd__xnor2_1": 38,
+            "sky130_fd_sc_hd__xor2_1": 4
+         }
+      }
+}
+

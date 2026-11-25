@@ -16,10 +16,15 @@ public sealed class YosysWslRuntimeSnapshot
 {
     public const long MaximumFileBytes = 64L * 1024 * 1024;
     public const long MaximumTotalBytes = 128L * 1024 * 1024;
+    public const string Sky130HdLibertyKey = "usr/share/yosys/sky130_fd_sc_hd__tt_025C_1v80.lib";
+    public static IReadOnlyList<string> OptionalFileKeys { get; } = Array.AsReadOnly(new[]
+    {
+        Sky130HdLibertyKey
+    });
 
     public static IReadOnlyList<string> RequiredFileKeys { get; } = Array.AsReadOnly(new[]
     {
-        "usr/bin/bwrap", "usr/bin/dash", "usr/bin/mkdir", "usr/bin/prlimit", "usr/bin/rmdir",
+        "usr/bin/bwrap", "usr/bin/cw-cgroup-dir", "usr/bin/dash", "usr/bin/prlimit",
         "usr/bin/setpriv", "usr/bin/yosys",
         "usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
         "usr/lib/x86_64-linux-gnu/libc.so.6", "usr/lib/x86_64-linux-gnu/libcap-ng.so.0",
@@ -27,7 +32,6 @@ public sealed class YosysWslRuntimeSnapshot
         "usr/lib/x86_64-linux-gnu/libffi.so.8", "usr/lib/x86_64-linux-gnu/libgcc_s.so.1",
         "usr/lib/x86_64-linux-gnu/libm.so.6", "usr/lib/x86_64-linux-gnu/libpcre2-8.so.0",
         "usr/lib/x86_64-linux-gnu/libreadline.so.8", "usr/lib/x86_64-linux-gnu/libselinux.so.1",
-        "usr/lib/x86_64-linux-gnu/libsystemd.so.0",
         "usr/lib/x86_64-linux-gnu/libsmartcols.so.1", "usr/lib/x86_64-linux-gnu/libstdc++.so.6",
         "usr/lib/x86_64-linux-gnu/libtcl8.6.so", "usr/lib/x86_64-linux-gnu/libtinfo.so.6",
         "usr/lib/x86_64-linux-gnu/libz.so.1",
@@ -42,14 +46,15 @@ public sealed class YosysWslRuntimeSnapshot
     public string IdentitySha256 { get; }
     public long TotalBytes { get; }
 
-    private YosysWslRuntimeSnapshot(YosysWslRuntimeProfile profile, long totalBytes)
+    private YosysWslRuntimeSnapshot(YosysWslRuntimeProfile profile, long totalBytes,
+        IReadOnlyCollection<string> selectedKeys)
     {
         Distribution = profile.Distribution;
         RuntimeDirectory = profile.RuntimeDirectory;
         ExpectedVersionOutput = profile.ExpectedVersionOutput;
-        FileSha256 = new ReadOnlyDictionary<string, string>(
-            profile.FileSha256.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal));
-        IdentitySha256 = profile.IdentitySha256;
+        FileSha256 = new ReadOnlyDictionary<string, string>(selectedKeys.ToDictionary(
+            key => key, key => profile.FileSha256[key], StringComparer.Ordinal));
+        IdentitySha256 = ComputeIdentity(FileSha256);
         TotalBytes = totalBytes;
     }
 
@@ -62,17 +67,23 @@ public sealed class YosysWslRuntimeSnapshot
     }
 
     public static async Task<YosysWslRuntimeSnapshot> CaptureAsync(
-        YosysWslRuntimeProfile profile, CancellationToken cancellationToken = default)
+        YosysWslRuntimeProfile profile, CancellationToken cancellationToken = default,
+        bool includeSky130HdLiberty = false)
     {
         ArgumentNullException.ThrowIfNull(profile);
         if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
             throw new PlatformNotSupportedException("The pinned WSL Yosys runner requires Windows x64.");
         ValidateProfile(profile);
+        string[] selectedKeys = includeSky130HdLiberty
+            ? RequiredFileKeys.Concat(OptionalFileKeys).ToArray()
+            : RequiredFileKeys.ToArray();
+        if (includeSky130HdLiberty && !profile.FileSha256.ContainsKey(Sky130HdLibertyKey))
+            throw new InvalidDataException("SKY130 HD Liberty data is not pinned in this WSL profile.");
 
         string root = SafeToolPaths.RequireCanonicalAbsolute(profile.RuntimeDirectory);
         SafeToolPaths.CheckComponentsNoLinks(root, directory: true);
         long total = 0;
-        foreach (string relative in RequiredFileKeys)
+        foreach (string relative in selectedKeys)
         {
             cancellationToken.ThrowIfCancellationRequested();
             string path = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
@@ -90,7 +101,7 @@ public sealed class YosysWslRuntimeSnapshot
                     Convert.FromHexString(profile.FileSha256[relative])))
                 throw new InvalidDataException("STALE: WSL runtime file differs from its profile pin: " + relative);
         }
-        return new YosysWslRuntimeSnapshot(profile, total);
+        return new YosysWslRuntimeSnapshot(profile, total, selectedKeys);
     }
 
     public static void ValidateProfile(YosysWslRuntimeProfile profile)
@@ -99,8 +110,10 @@ public sealed class YosysWslRuntimeSnapshot
             !Regex.IsMatch(profile.ExpectedVersionOutput ?? "",
                 @"\AYosys 0\.52 \(git sha1 [0-9a-f]{40}\)\z", RegexOptions.CultureInvariant) ||
             !Regex.IsMatch(profile.IdentitySha256 ?? "", @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant) ||
-            profile.FileSha256 is null || profile.FileSha256.Count != RequiredFileKeys.Count ||
-            !profile.FileSha256.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(RequiredFileKeys))
+            profile.FileSha256 is null ||
+            !(profile.FileSha256.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(RequiredFileKeys) ||
+              profile.FileSha256.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(
+                  RequiredFileKeys.Concat(OptionalFileKeys))))
             throw new InvalidDataException("Invalid pinned WSL Yosys runtime profile.");
 
         foreach ((string path, string digest) in profile.FileSha256)

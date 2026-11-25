@@ -1,0 +1,37 @@
+{
+  "schema": "circuitweave.sample-tech-collateral-lock/v1",
+  "purpose": "Sample-only SKY130 HD area experiment; not a producer publication",
+  "sourceRepository": "https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts",
+  "sourceCommit": "7aee0ab06c2d77b794ed8ae8f21883af676ce8d0",
+  "sky130LibraryLicense": "Apache-2.0",
+  "files": [
+    {
+      "path": "../../../yosys-wsl-runtime/usr/share/yosys/sky130_fd_sc_hd__tt_025C_1v80.lib",
+      "upstreamPath": "flow/platforms/sky130hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib",
+      "length": 12800135,
+      "gitBlobSha1": "5773657fe730d984ac06726d0addfdad80395b9b",
+      "sha256": "EC0E1067A35C8BF20B11E58D1E8AC53326067E4DAC84A125CC1B917A3518D0D9",
+      "profileKey": "usr/share/yosys/sky130_fd_sc_hd__tt_025C_1v80.lib"
+    },
+    {
+      "path": "lef/sky130_fd_sc_hd.tlef",
+      "upstreamPath": "flow/platforms/sky130hd/lef/sky130_fd_sc_hd.tlef",
+      "length": 18031,
+      "gitBlobSha1": "4e232ac725752c5dbadc407fab334c2344f2647a",
+      "sha256": "8E99B4E8B016DB0713029EBCAE6B2CC2AEDD9C2C49682E2F23521DD0B1A2085E"
+    },
+    {
+      "path": "lef/sky130_fd_sc_hd_merged.lef",
+      "upstreamPath": "flow/platforms/sky130hd/lef/sky130_fd_sc_hd_merged.lef",
+      "length": 2258431,
+      "gitBlobSha1": "3392420376d0dcab61b6eb7d5ae4519af8b3a98f",
+      "sha256": "44180AAA0068B1FCB0789F128B090304C01AD48F511D3F7AFA66C90B3E176EC5"
+    },
+    {
+      "path": "LICENSE.txt",
+      "sourceRepository": "https://github.com/google/skywater-pdk",
+      "length": 11358,
+      "sha256": "CFC7749B96F63BD31C3C42B5C471BF756814053E847C10F3EB003417BC523D30"
+    }
+  ]
+}

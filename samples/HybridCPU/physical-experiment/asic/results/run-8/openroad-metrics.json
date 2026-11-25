@@ -1,0 +1,15 @@
+{
+	"floorplan__design__io": 128,
+	"design__io__hpwl": 9057140,
+	"utilizatin__before__dpl": 12.5801,
+	"design__instance__displacement__total": 204.133,
+	"design__instance__displacement__mean": 1.36,
+	"design__instance__displacement__max": 3.644,
+	"route__wirelength__estimated": 6042.91,
+	"dpl__hpwl__delta": 127902,
+	"dpl__hpwl__delta__percent": 2,
+	"flow__warnings__count": 1,
+	"flow__errors__count": 0,
+	"flow__warnings__count:IFP-0028": 1,
+	"flow__warnings__type_count": 1
+}

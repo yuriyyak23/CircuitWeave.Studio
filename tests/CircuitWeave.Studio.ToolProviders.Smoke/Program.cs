@@ -2,11 +2,254 @@ using System.Security.Cryptography;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.WaveformViewers;
+
+if (args.Length == 2 && args[0] == "--refresh-yosys-wsl-runtime-pins")
+{
+    string runtimeProfileFullPath = Path.GetFullPath(args[1]);
+    JsonNode document = JsonNode.Parse(await File.ReadAllTextAsync(runtimeProfileFullPath)) ??
+        throw new InvalidDataException("WSL runtime profile is empty.");
+    JsonObject runtimeNode = document["yosysWslRuntime"]?.AsObject() ??
+        throw new InvalidDataException("WSL runtime profile is missing.");
+    string runtimeRoot = Path.GetFullPath(runtimeNode["runtimeDirectory"]?.GetValue<string>() ??
+        throw new InvalidDataException("WSL runtime directory is missing."));
+    JsonObject pins = new();
+    string[] pinKeys = YosysWslRuntimeSnapshot.RequiredFileKeys
+        .Concat(YosysWslRuntimeSnapshot.OptionalFileKeys.Where(relative => File.Exists(Path.Combine(
+            runtimeRoot, relative.Replace('/', Path.DirectorySeparatorChar)))))
+        .OrderBy(relative => relative, StringComparer.Ordinal).ToArray();
+    foreach (string relative in pinKeys)
+    {
+        string file = Path.Combine(runtimeRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+        SafeToolPaths.CheckComponentsNoLinks(file, directory: false);
+        await using FileStream stream = new(file, FileMode.Open, FileAccess.Read, FileShare.Read,
+            65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        if ((stream.Length < 1 && !relative.StartsWith("usr/share/yosys/", StringComparison.Ordinal)) ||
+            stream.Length > YosysWslRuntimeSnapshot.MaximumFileBytes)
+            throw new InvalidDataException("WSL runtime file is outside its bounded pin size: " + relative);
+        pins[relative] = Convert.ToHexString(await SHA256.HashDataAsync(stream));
+    }
+    string identity = YosysWslRuntimeSnapshot.ComputeIdentity(pins.ToDictionary(
+        x => x.Key, x => x.Value?.GetValue<string>() ?? "", StringComparer.Ordinal));
+    runtimeNode["fileSha256"] = pins;
+    runtimeNode["identitySha256"] = identity;
+    JsonSerializerOptions jsonOptions = new() { WriteIndented = true };
+    jsonOptions.Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
+    await File.WriteAllTextAsync(runtimeProfileFullPath, document.ToJsonString(jsonOptions) + "\n", new UTF8Encoding(false));
+
+    string lockPath = Path.Combine(Path.GetDirectoryName(runtimeProfileFullPath)!, "yosys-wsl-runtime.lock.json");
+    string[] runtimeLockInventory = Directory.GetFiles(runtimeRoot, "*", SearchOption.AllDirectories);
+    Array.Sort(runtimeLockInventory, StringComparer.Ordinal);
+    List<object> lockEntries = [];
+    foreach (string file in runtimeLockInventory)
+    {
+        FileInfo info = new(file);
+        if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("WSL runtime lock refuses reparse-point files.");
+        string relative = Path.GetRelativePath(runtimeRoot, file).Replace(Path.DirectorySeparatorChar, '/');
+        await using FileStream stream = new(file, FileMode.Open, FileAccess.Read, FileShare.Read,
+            65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        lockEntries.Add(new { path = relative, length = stream.Length,
+            sha256 = Convert.ToHexString(await SHA256.HashDataAsync(stream)) });
+    }
+    await File.WriteAllTextAsync(lockPath,
+        JsonSerializer.Serialize(lockEntries, jsonOptions) + "\n", new UTF8Encoding(false));
+    Console.WriteLine("PASS refreshed pinned WSL Yosys helper/runtime identity · " +
+        pins.Count + " product files · " + runtimeLockInventory.Length + " locked files · " + identity);
+    return;
+}
+
+if (args.Length == 2 && args[0] == "--wsl-cgroup-boundary-probe")
+{
+    ExternalToolProfile cgroupProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile runtime = cgroupProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no pinned WSL helper runtime.");
+    YosysWslRuntimeSnapshot snapshot = await YosysWslRuntimeSnapshot.CaptureAsync(runtime);
+    string full = Path.GetFullPath(snapshot.RuntimeDirectory);
+    string drive = Path.GetPathRoot(full) ?? throw new InvalidDataException("Runtime has no drive root.");
+    string runtimeWsl = "/mnt/" + char.ToLowerInvariant(drive[0]) + "/" + full[3..].Replace('\\', '/');
+    string libraryWsl = runtimeWsl + "/usr/lib/x86_64-linux-gnu";
+    string loaderWsl = libraryWsl + "/ld-linux-x86-64.so.2";
+    string dashWsl = runtimeWsl + "/usr/bin/dash";
+    string probe = "uid= gid= groups= caps=; while read -r key value rest; do case \"$key\" in " +
+        "Uid:) uid=$value ;; Gid:) gid=$value ;; Groups:) groups=$value ;; CapEff:) caps=$value ;; esac; done " +
+        "< /proc/self/status; IFS=: read -r hierarchy controllers path < /proc/self/cgroup; " +
+        "group=/sys/fs/cgroup$path; read -r memory < $group/memory.max; read -r swap < $group/memory.swap.max; " +
+        "read -r pids < $group/pids.max; read -r cpu < $group/cpu.max; read -r oom < $group/memory.oom.group; " +
+        "printf 'uid=%s gid=%s groups=%s caps=%s memory=%s swap=%s pids=%s cpu=%s oom=%s\\n' " +
+        "\"$uid\" \"$gid\" \"$groups\" \"$caps\" \"$memory\" \"$swap\" \"$pids\" \"$cpu\" \"$oom\"";
+    string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ??
+        throw new InvalidOperationException("Windows system root is unavailable.");
+    Dictionary<string, string> environment = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["SystemRoot"] = systemRoot, ["WINDIR"] = systemRoot,
+        ["PATH"] = Path.Combine(systemRoot, "System32")
+    };
+    ToolProcessResult boundary = await WslCgroupProcessRunner.RunAsync(new BoundedProcessRunner(),
+        Path.Combine(systemRoot, "System32", "wsl.exe"), runtime.Distribution,
+        runtimeWsl, loaderWsl, libraryWsl, dashWsl,
+        [loaderWsl, "--library-path", libraryWsl, dashWsl, "-c", probe],
+        Environment.CurrentDirectory, environment, 4096, TimeSpan.FromSeconds(10), CancellationToken.None);
+    const string expected = "uid=65534 gid=65534 groups= caps=0000000000000000 " +
+        "memory=4294967296 swap=0 pids=64 cpu=200000 100000 oom=1";
+    if (boundary.ExitCode != 0 || boundary.OutputTruncated || boundary.StderrText.Length != 0 ||
+        boundary.StdoutText.Trim() != expected)
+        throw new Exception("WSL guest cgroup boundary probe failed: exit=" + boundary.ExitCode +
+            " · stdout=" + boundary.StdoutText + " · stderr=" + boundary.StderrText);
+    Console.WriteLine("PASS pinned WSL root bootstrap/cgroup/setpriv boundary · " + expected +
+        " · root cleanup confirmed before return");
+    return;
+}
+if (args.Length == 2 && args[0] == "--wsl-runtime-junction-probe")
+{
+    ExternalToolProfile junctionProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile runtime = junctionProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no pinned WSL Yosys runtime.");
+    string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ??
+        throw new InvalidOperationException("Windows system root is unavailable.");
+    string tempRoot = Path.Combine(Path.GetTempPath(), "cw-yosys-junction-" + Guid.NewGuid().ToString("N"));
+    string junctionPath = Path.Combine(tempRoot, "runtime");
+    Directory.CreateDirectory(tempRoot);
+    try
+    {
+        ProcessStartInfo createJunction = new(Path.Combine(systemRoot, "System32", "cmd.exe"))
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true
+        };
+        createJunction.Arguments = "/d /c mklink /J \"" + junctionPath + "\" \"" +
+            runtime.RuntimeDirectory + "\"";
+        using (Process process = Process.Start(createJunction) ??
+            throw new InvalidOperationException("Could not create the local junction fixture."))
+        {
+            using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(5));
+            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            if (process.ExitCode != 0 ||
+                (File.GetAttributes(junctionPath) & FileAttributes.ReparsePoint) == 0)
+                throw new IOException("Could not create the unprivileged NTFS directory-junction fixture; exit=" +
+                    process.ExitCode + " · " +
+                    await process.StandardError.ReadToEndAsync().ConfigureAwait(false) +
+                    await process.StandardOutput.ReadToEndAsync().ConfigureAwait(false));
+        }
+
+        try
+        {
+            await YosysWslRuntimeSnapshot.CaptureAsync(runtime with { RuntimeDirectory = junctionPath });
+        }
+        catch (IOException ex) when (ex.Message.Contains("Reparse point or symbolic link rejected",
+            StringComparison.Ordinal))
+        {
+            Console.WriteLine("PASS pinned Yosys runtime snapshot rejected an unprivileged NTFS junction before WSL launch");
+            return;
+        }
+        throw new Exception("Pinned Yosys runtime snapshot accepted a directory junction.");
+    }
+    finally
+    {
+        if (Directory.Exists(junctionPath)) Directory.Delete(junctionPath, recursive: false);
+        if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: false);
+    }
+}
+if (args.Length >= 3 && args[0] == "--yosys-wsl-device-alias-probe")
+{
+    ExternalToolProfile aliasProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile runtime = aliasProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no pinned WSL Yosys runtime.");
+    byte[] source = Encoding.UTF8.GetBytes("module alias_probe(input a, output y); assign y=a; endmodule\n");
+    string sourceSha = Convert.ToHexString(SHA256.HashData(source));
+    HashSet<int> wslBefore = Process.GetProcessesByName("wsl").Select(process => process.Id).ToHashSet();
+    foreach (string aliasPath in args.Skip(2))
+    {
+        NoLaunchProbeRunner runner = new();
+        YosysWslStructuralResult result = await new YosysWslStructuralRun(runner).RunAsync(
+            runtime with { RuntimeDirectory = aliasPath }, "alias_probe.sv", source, sourceSha,
+            "alias_probe", userApproved: true);
+        if (result.Status != ToolRunStatus.Blocked || result.Json is not null || runner.InvocationCount != 0)
+            throw new Exception("Yosys did not refuse a filesystem/device alias before WSL launch: " + aliasPath);
+        Console.WriteLine("PASS Yosys rejected filesystem/device alias before process launch: " + aliasPath);
+    }
+    int[] newWsl = Process.GetProcessesByName("wsl").Select(process => process.Id)
+        .Where(pid => !wslBefore.Contains(pid)).ToArray();
+    if (newWsl.Length != 0)
+        throw new Exception("Device-path refusal unexpectedly started WSL: " + string.Join(",", newWsl));
+    return;
+}
+if (args.Length == 1 && args[0] == "--wsl-cgroup-cleanup-failure-probe")
+{
+    CgroupCleanupFailureRunner cleanupRunner = new();
+    try
+    {
+        await WslCgroupProcessRunner.RunAsync(cleanupRunner, "wsl.exe", "Ubuntu", "/runtime",
+            "/runtime/loader", "/runtime/lib", "/runtime/dash", ["/runtime/tool"], ".",
+            new Dictionary<string, string>(), 1024, TimeSpan.FromSeconds(5), CancellationToken.None);
+    }
+    catch (InvalidOperationException ex) when (ex.Message.Contains("cleanup could not be confirmed", StringComparison.Ordinal))
+    {
+        if (cleanupRunner.Calls != 2)
+            throw new Exception("Cleanup failure did not follow a guest invocation and cleanup attempt.");
+        Console.WriteLine("PASS cgroup cleanup failure returns Blocked/refuses result after success-shaped guest output");
+        return;
+    }
+    throw new Exception("Cgroup supervisor accepted a run when root cleanup failed.");
+}
+if (args.Length == 1 && args[0] == "--wsl-cgroup-unavailable-probe")
+{
+    CgroupUnavailableRunner unavailableRunner = new();
+    ToolProcessResult unavailable = await WslCgroupProcessRunner.RunAsync(unavailableRunner, "wsl.exe", "Ubuntu", "/runtime",
+        "/runtime/loader", "/runtime/lib", "/runtime/dash", ["/runtime/yosys", "-p", "test"], ".",
+        new Dictionary<string, string>(), 1024, TimeSpan.FromSeconds(5), CancellationToken.None);
+    string bootstrap = unavailableRunner.Launches.First().Arguments.Last();
+    if (unavailable.ExitCode != 125 || unavailableRunner.Launches.Count != 2 ||
+        !bootstrap.Contains("|| exit 125", StringComparison.Ordinal) ||
+        bootstrap.IndexOf("|| exit 125", StringComparison.Ordinal) > bootstrap.IndexOf("setpriv", StringComparison.Ordinal))
+        throw new Exception("Unavailable cgroup did not return before privilege drop/EDA launch.");
+    Console.WriteLine("PASS unavailable cgroup/controller returns nonzero before setpriv/EDA; absent-group cleanup confirmed");
+    return;
+}
+if (args.Length == 2 && args[0] == "--wsl-cgroup-physical-experiment")
+{
+    ExternalToolProfile experimentProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile experimentYosysRuntime = experimentProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The profile has no pinned WSL Yosys runtime.");
+    NextpnrWslRuntimeProfile experimentNextpnrRuntime = experimentProfile.NextpnrWslRuntime ??
+        throw new InvalidDataException("The profile has no pinned WSL nextpnr runtime.");
+    string rtlPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!, "scalar_addw.sample.sv");
+    byte[] rtl = await File.ReadAllBytesAsync(rtlPath);
+    string rtlSha = Convert.ToHexString(SHA256.HashData(rtl));
+    RecordingToolProcessRunner cgroupRun = new();
+    YosysWslStructuralResult synthesis = await new YosysWslStructuralRun(cgroupRun,
+        2 * 1024 * 1024, YosysWslTestProbe.None, enforceGuestCgroup: true).RunAsync(
+        experimentYosysRuntime, "scalar_addw.sample.sv", rtl, rtlSha, "scalar_addw_preview",
+        userApproved: true, analysisMode: YosysWslAnalysisMode.Ice40HxSynthesis);
+    if (synthesis.Status != ToolRunStatus.CompletedUnqualified || synthesis.Json is null ||
+        synthesis.SourceSha256 != rtlSha || synthesis.ToolSha256 != experimentYosysRuntime.FileSha256["usr/bin/yosys"] ||
+        !synthesis.Message.Contains(WslCgroupProcessRunner.BoundaryDescription, StringComparison.Ordinal))
+        throw new Exception("Yosys cgroup product run failed: " + synthesis.Status + " · " + synthesis.Message +
+            " · guest phases=" + string.Join(" || ", cgroupRun.Results.Select((x, i) => "phase" + i + " exit=" +
+                x.ExitCode + " stdout=" + x.StdoutText[..Math.Min(x.StdoutText.Length, 180)] +
+                " stderr=" + x.StderrText[..Math.Min(x.StderrText.Length, 260)])) +
+            " · launch args=" + string.Join(" ## ", cgroupRun.Launches.Select(x => string.Join(" | ", x.Arguments))));
+    byte[] netlist = Encoding.UTF8.GetBytes(synthesis.Json);
+    NextpnrWslPhysicalResult physical = await new NextpnrWslPhysicalRun().RunAsync(
+        experimentNextpnrRuntime, experimentYosysRuntime, "scalar_addw.sample.sv",
+        "scalar_addw_preview", rtlSha, netlist, synthesis.JsonSha256!, userApproved: true);
+    if (physical.Status != ToolRunStatus.CompletedUnqualified || physical.AscBytes is null ||
+        physical.ReportJson is null || physical.SourceSha256 != rtlSha || physical.NetlistSha256 != synthesis.JsonSha256 ||
+        !physical.Message.Contains(WslCgroupProcessRunner.BoundaryDescription, StringComparison.Ordinal))
+        throw new Exception("nextpnr cgroup product run failed: " + physical.Status + " · " + physical.Message);
+    Console.WriteLine("PASS product Yosys→nextpnr cgroup execution · source=" + rtlSha +
+        " · yosys=" + synthesis.ToolSha256 + " · netlist=" + synthesis.JsonSha256 +
+        " · ASC=" + physical.AscSha256 + " · report=" + physical.ReportSha256 +
+        " · CompletedUnqualified · each WSL cgroup cleanup confirmed");
+    return;
+}
 
 if (args.Length >= 3 && args[0] == "--pipe-fixture")
 {
@@ -157,6 +400,65 @@ if (args.Length == 4 && args[0] == "--yosys-wsl-ice40-experiment")
         " · StructuralOnly · package/PCF/P&R NotRun");
     return;
 }
+if (args.Length is 4 or 5 && args[0] == "--yosys-wsl-sky130-area-experiment")
+{
+    ExternalToolProfile experimentProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile runtime = experimentProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no WSL Yosys runtime pin.");
+    if (!runtime.FileSha256.ContainsKey(YosysWslRuntimeSnapshot.Sky130HdLibertyKey))
+        throw new InvalidDataException("The selected profile has no pinned SKY130 HD Liberty library.");
+    YosysWslRuntimeSnapshot snapshot = await YosysWslRuntimeSnapshot.CaptureAsync(runtime,
+        includeSky130HdLiberty: true);
+    byte[] source = await File.ReadAllBytesAsync(args[2]);
+    string sourceSha = Convert.ToHexString(SHA256.HashData(source));
+    RecordingToolProcessRunner processRunner = new();
+    YosysWslStructuralRun runner = new(processRunner);
+    YosysWslStructuralResult first = await runner.RunAsync(runtime, "scalar_addw.sample.sv",
+        source, sourceSha, args[3], userApproved: true,
+        analysisMode: YosysWslAnalysisMode.Sky130HdAreaEstimation);
+    YosysWslStructuralResult second = await runner.RunAsync(runtime, "scalar_addw.sample.sv",
+        source, sourceSha, args[3], userApproved: true,
+        analysisMode: YosysWslAnalysisMode.Sky130HdAreaEstimation);
+    if (first.Status != ToolRunStatus.CompletedUnqualified ||
+        first.AnalysisMode != YosysWslAnalysisMode.Sky130HdAreaEstimation || first.Json is null ||
+        first.JsonSha256 != second.JsonSha256 || first.CellArea is not > 0 || first.CellAreaUnit != "µm²" ||
+        first.SourceSha256 != sourceSha || first.RuntimeIdentitySha256 != snapshot.IdentitySha256 ||
+        first.TechnologyLibrarySha256 != snapshot.FileSha256[YosysWslRuntimeSnapshot.Sky130HdLibertyKey] ||
+        first.ToolSha256 != snapshot.FileSha256["usr/bin/yosys"])
+        throw new Exception("Pinned WSL Yosys SKY130 HD Liberty mapping failed or was not reproducible: " +
+            first.Status + " / " + first.Message + " · " + second.Status + " / " + second.Message +
+            " · raw=" + string.Join("\n", processRunner.Results.Select((x, i) => "phase" + i + " exit=" +
+                x.ExitCode + " stdout=" + x.StdoutText[..Math.Min(x.StdoutText.Length, 1800)] +
+                " stderr=" + x.StderrText[..Math.Min(x.StderrText.Length, 1800)])));
+    using JsonDocument report = JsonDocument.Parse(first.Json);
+    JsonElement modules = report.RootElement.GetProperty("modules");
+    JsonElement statModule = modules.TryGetProperty(args[3], out JsonElement module)
+        ? module : modules.GetProperty("\\" + args[3]);
+    JsonElement cells = statModule.GetProperty("num_cells_by_type");
+    if (args.Length == 5)
+    {
+        string reportRoot = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!,
+            "physical-experiment", "asic"));
+        string reportPath = SafeToolPaths.RequireCanonicalAbsolute(Path.GetFullPath(args[4]));
+        string reportDirectory = Path.GetDirectoryName(reportPath) ??
+            throw new InvalidDataException("SKY130 statistics report has no parent directory.");
+        SafeToolPaths.CheckComponentsNoLinks(reportDirectory, directory: true);
+        if (!SafeToolPaths.IsWithin(reportRoot, reportPath))
+            throw new InvalidDataException("SKY130 statistics report must stay under the sample ASIC experiment directory.");
+        await File.WriteAllTextAsync(reportPath, first.Json, new UTF8Encoding(false));
+        if (Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(reportPath))) != first.JsonSha256)
+            throw new InvalidDataException("Persisted SKY130 statistics report does not match the run SHA.");
+        Console.WriteLine("Persisted Yosys Liberty statistics: " + reportPath);
+    }
+    Console.WriteLine("PASS pinned WSL Yosys SKY130 HD area mapping · top=" + args[3] +
+        " · cellArea=" + first.CellArea.Value.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) +
+        " " + first.CellAreaUnit + " · cellTypes=" + cells.EnumerateObject().Count() +
+        " · source=" + sourceSha + " · liberty=" + first.TechnologyLibrarySha256 +
+        " · stats=" + first.JsonSha256 + " · Yosys=" + first.ToolSha256 +
+        " · runtime=" + first.RuntimeIdentitySha256 +
+        " · pre-placement; timing/power/P&R/signoff NotRun");
+    return;
+}
 if (args.Length == 7 && args[0] == "--nextpnr-wsl-experiment")
 {
     ExternalToolProfile nextpnrExperimentProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
@@ -208,6 +510,9 @@ if (args.Length == 7 && args[0] == "--nextpnr-wsl-experiment")
     bool nextpnrInputWriteRefused = false;
     bool nextpnrInputRenameRefused = false;
     bool nextpnrInputDirectorySwapRefused = false;
+    bool nextpnrRuntimeWriteRefused = false;
+    bool nextpnrRuntimeRenameRefused = false;
+    bool nextpnrRuntimeDirectorySwapRefused = false;
     BoundedProcessRunner cancellingRunner = new(launch =>
     {
         if (launch.Arguments.Any(x => x.Contains("--hx8k", StringComparison.Ordinal)))
@@ -226,6 +531,21 @@ if (args.Length == 7 && args[0] == "--nextpnr-wsl-experiment")
             try { Directory.Move(inputDirectory, inputDirectory + ".substitute"); }
             catch (IOException) { nextpnrInputDirectorySwapRefused = true; }
             catch (UnauthorizedAccessException) { nextpnrInputDirectorySwapRefused = true; }
+            string stagedRuntime = Path.Combine(launch.WorkingDirectory,
+                "nextpnr-runtime", "usr", "bin", "nextpnr-ice40");
+            try
+            {
+                using FileStream replacement = new(stagedRuntime, FileMode.Open, FileAccess.Write, FileShare.None);
+            }
+            catch (IOException) { nextpnrRuntimeWriteRefused = true; }
+            catch (UnauthorizedAccessException) { nextpnrRuntimeWriteRefused = true; }
+            try { File.Move(stagedRuntime, stagedRuntime + ".substitute"); }
+            catch (IOException) { nextpnrRuntimeRenameRefused = true; }
+            catch (UnauthorizedAccessException) { nextpnrRuntimeRenameRefused = true; }
+            string runtimeDirectory = Path.Combine(launch.WorkingDirectory, "nextpnr-runtime");
+            try { Directory.Move(runtimeDirectory, runtimeDirectory + ".substitute"); }
+            catch (IOException) { nextpnrRuntimeDirectorySwapRefused = true; }
+            catch (UnauthorizedAccessException) { nextpnrRuntimeDirectorySwapRefused = true; }
             inFlightCancellation.CancelAfter(TimeSpan.FromMilliseconds(75));
         }
     });
@@ -236,7 +556,8 @@ if (args.Length == 7 && args[0] == "--nextpnr-wsl-experiment")
         .Where(x => !stagesBeforeCancel.Contains(x)).ToArray();
     if (cancelledDuringProcess.Status != ToolRunStatus.Cancelled || cancelledDuringProcess.AscBytes is not null ||
         newStagesAfterCancel.Length != 0 || !nextpnrInputWriteRefused || !nextpnrInputRenameRefused ||
-        !nextpnrInputDirectorySwapRefused)
+        !nextpnrInputDirectorySwapRefused || !nextpnrRuntimeWriteRefused || !nextpnrRuntimeRenameRefused ||
+        !nextpnrRuntimeDirectorySwapRefused)
         throw new Exception("In-flight nextpnr cancellation did not clean the isolated stage: " +
             cancelledDuringProcess.Status + " · new stages=" + newStagesAfterCancel.Length +
             " · staged write refused=" + nextpnrInputWriteRefused + " · file rename refused=" +
@@ -265,7 +586,7 @@ if (args.Length == 7 && args[0] == "--nextpnr-wsl-experiment")
     await File.WriteAllBytesAsync(args[6], first.AscBytes);
     string savedReport = Path.ChangeExtension(args[6], ".report.json");
     await File.WriteAllTextAsync(savedReport, first.ReportJson);
-    Console.WriteLine("PASS product-host nextpnr in-flight Cancel · staged write/file rename/directory substitution refused · " +
+    Console.WriteLine("PASS product-host nextpnr in-flight Cancel · staged input and pinned runtime write/file rename/directory substitution refused · " +
         "process-tree stopped · no captured ASC · temp stage removed");
     Console.WriteLine("PASS isolated product-host nextpnr P&R · HX8K candidate / CT256 · " + top +
         " · ICESTORM_LC=34/7680 · SB_IO=128/256 · all IO unconstrained · no clock/fmax · repeat ASC " +
@@ -317,12 +638,14 @@ if (args.Length == 2 && args[0] == "--yosys-wsl-broad-acl-include-probe")
         "module broad_acl_probe(input a, output y); assign y = a; endmodule\n");
     string sourceSha = Convert.ToHexString(SHA256.HashData(source));
     RecordingToolProcessRunner processRunner = new();
-    YosysWslStructuralResult result = await new YosysWslStructuralRun(processRunner).RunAsync(
+    YosysWslStructuralResult result = await new YosysWslStructuralRun(processRunner,
+        2 * 1024 * 1024, YosysWslTestProbe.None, enforceGuestCgroup: true).RunAsync(
         runtime, "broad-acl-probe.sv", source, sourceSha, "broad_acl_probe", userApproved: true);
-    ToolProcessResult? analysisProcess = processRunner.Results.LastOrDefault();
+    ToolProcessResult? analysisProcess = processRunner.Results.Count >= 4 ? processRunner.Results[^2] : null;
     string rawToolOutput = (analysisProcess?.StdoutText ?? "") + "\n" + (analysisProcess?.StderrText ?? "");
     if (result.Status != ToolRunStatus.Blocked || result.Json is not null ||
-        !rawToolOutput.Contains("Can't open include file", StringComparison.OrdinalIgnoreCase))
+        !rawToolOutput.Contains("Can't open include file", StringComparison.OrdinalIgnoreCase) ||
+        processRunner.Results.Count != 5)
         throw new Exception("The product WSL host did not prove denial of the broad-ACL outside include: " +
             result.Status + " · " + result.Message + " · process results=" + processRunner.Results.Count +
             " · captured output=" + rawToolOutput[..Math.Min(rawToolOutput.Length, 280)]);
@@ -389,17 +712,17 @@ if (args.Length == 2 && args[0] == "--yosys-wsl-production-memory-cap-probe")
     string sourceSha = Convert.ToHexString(SHA256.HashData(source));
     RecordingToolProcessRunner processRunner = new();
     YosysWslStructuralResult result = await new YosysWslStructuralRun(processRunner,
-        2 * 1024 * 1024, YosysWslTestProbe.MemoryLimit).RunAsync(runtime,
+        2 * 1024 * 1024, YosysWslTestProbe.MemoryLimit, enforceGuestCgroup: true).RunAsync(runtime,
         "production-memory-cap-probe.sv", source, sourceSha, "production_memory_cap_probe",
         userApproved: true);
-    ToolProcessResult? analysis = processRunner.Results.LastOrDefault();
+    ToolProcessResult? analysis = processRunner.Results.Count >= 4 ? processRunner.Results[^2] : null;
     string diagnostic = (analysis?.StdoutText ?? "") + "\n" + (analysis?.StderrText ?? "");
     bool memoryRefusal = diagnostic.Contains("Cannot allocate memory", StringComparison.OrdinalIgnoreCase) ||
         diagnostic.Contains("std::bad_alloc", StringComparison.OrdinalIgnoreCase) ||
         diagnostic.Contains("virtual memory exhausted", StringComparison.OrdinalIgnoreCase);
-    bool stageRemoved = processRunner.Launches.Count == 3 &&
-        !Directory.Exists(processRunner.Launches[2].WorkingDirectory);
-    if (processRunner.Results.Count != 3 || result.Status != ToolRunStatus.Blocked || result.Json is not null ||
+    bool stageRemoved = processRunner.Launches.Count == 5 &&
+        !Directory.Exists(processRunner.Launches[3].WorkingDirectory);
+    if (processRunner.Results.Count != 5 || result.Status != ToolRunStatus.Blocked || result.Json is not null ||
         analysis?.ExitCode == 0 || !memoryRefusal || !stageRemoved)
         throw new Exception("The production 2 GiB Yosys address-space boundary was not directly observed: " +
             "calls=" + processRunner.Results.Count + " · status=" + result.Status + " · exit=" +
@@ -407,6 +730,95 @@ if (args.Length == 2 && args[0] == "--yosys-wsl-production-memory-cap-probe")
             diagnostic[..Math.Min(diagnostic.Length, 360)]);
     Console.WriteLine("PASS production product-host RLIMIT_AS stress · 2 GiB per-process ceiling refused generated " +
         width + "-bit XOR during elaboration/stat before JSON/output capture · stage removed · no JSON");
+    return;
+}
+if (args.Length == 2 && args[0] == "--yosys-wsl-aggregate-memory-cap-probe")
+{
+    ExternalToolProfile probeProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile runtime = probeProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no pinned WSL Yosys runtime pin.");
+    const int width = 12_000_000;
+    byte[] source = Encoding.UTF8.GetBytes("module aggregate_memory_cap_probe(input [" + (width - 1) +
+        ":0] a, b, output [" + (width - 1) + ":0] y); assign y = a ^ b; endmodule\n");
+    string sourceSha = Convert.ToHexString(SHA256.HashData(source));
+    RecordingToolProcessRunner processRunner = new();
+    YosysWslStructuralResult result = await new YosysWslStructuralRun(processRunner,
+        2 * 1024 * 1024, YosysWslTestProbe.MemoryLimit, enforceGuestCgroup: true,
+        guestMemoryLimitBytes: 64L * 1024 * 1024).RunAsync(runtime,
+        "aggregate-memory-cap-probe.sv", source, sourceSha, "aggregate_memory_cap_probe",
+        userApproved: true);
+    ToolProcessResult? analysis = processRunner.Results.Count >= 4 ? processRunner.Results[^2] : null;
+    string cleanup = processRunner.Results.LastOrDefault()?.StdoutText ?? "";
+    Match oomKilled = Regex.Match(cleanup, @"cgroup-oom-kill=(\d+)");
+    bool stageRemoved = processRunner.Launches.Count == 5 &&
+        !Directory.Exists(processRunner.Launches[3].WorkingDirectory);
+    if (processRunner.Results.Count != 5 || result.Status != ToolRunStatus.Blocked || result.Json is not null ||
+        analysis?.ExitCode == 0 || !oomKilled.Success || int.Parse(oomKilled.Groups[1].Value) < 1 || !stageRemoved)
+        throw new Exception("The 64 MiB WSL aggregate memory cgroup did not kill/refuse the generated Yosys workload: " +
+            "calls=" + processRunner.Results.Count + " · exit=" + analysis?.ExitCode +
+            " · cleanup=" + cleanup + " · stageRemoved=" + stageRemoved + " · " + result.Message);
+    Console.WriteLine("PASS product-host aggregate WSL memory boundary · generated 12M-bit XOR exceeded 64 MiB test cgroup · " +
+        "memory.events oom_kill=" + oomKilled.Groups[1].Value + " · Blocked/no JSON · stage and group cleanup confirmed");
+    return;
+}
+if (args.Length == 2 && args[0] == "--yosys-wsl-production-aggregate-memory-cap-probe")
+{
+    ExternalToolProfile probeProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile runtime = probeProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no WSL Yosys runtime pin.");
+    const int width = 12_000_000;
+    byte[] source = Encoding.UTF8.GetBytes("module production_aggregate_cap_probe(input [" + (width - 1) +
+        ":0] a, b, output [" + (width - 1) + ":0] y); assign y = a ^ b; endmodule\n");
+    string sourceSha = Convert.ToHexString(SHA256.HashData(source));
+    RecordingToolProcessRunner processRunner = new();
+    YosysWslStructuralResult result = await new YosysWslStructuralRun(processRunner,
+        2 * 1024 * 1024, YosysWslTestProbe.AggregateMemoryLimit, enforceGuestCgroup: true).RunAsync(runtime,
+        "production-aggregate-memory-cap-probe.sv", source, sourceSha, "production_aggregate_cap_probe",
+        userApproved: true);
+    ToolProcessResult? analysis = processRunner.Results.Count >= 4 ? processRunner.Results[^2] : null;
+    string cleanup = processRunner.Results.LastOrDefault()?.StdoutText ?? "";
+    Match oomKilled = Regex.Match(cleanup, @"cgroup-oom-kill=(\d+)");
+    string[] groupPaths = processRunner.Launches
+        .Select(x => x.Arguments.LastOrDefault() ?? "")
+        .Select(x => Regex.Match(x, @"group=(/sys/fs/cgroup/cw-studio-[0-9a-f]{32})"))
+        .Where(x => x.Success).Select(x => x.Groups[1].Value)
+        .Distinct(StringComparer.Ordinal).ToArray();
+    bool groupRemoved = false;
+    if (groupPaths.Length == 2)
+    {
+        string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ??
+            throw new InvalidOperationException("Windows system root is unavailable.");
+        Dictionary<string, string> cleanupEnvironment = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["SystemRoot"] = systemRoot, ["WINDIR"] = systemRoot,
+            ["PATH"] = Path.Combine(systemRoot, "System32")
+        };
+        ToolLaunchSpec verifyCleanup = new(Path.Combine(systemRoot, "System32", "wsl.exe"),
+            Environment.CurrentDirectory,
+            ["-d", "Ubuntu", "--user", "root", "--exec", "/usr/bin/dash", "-c",
+                string.Join(" && ", groupPaths.Select(x => "test ! -e '" + x + "'"))],
+            cleanupEnvironment, 1024, "", 0);
+        ToolProcessResult cleanupVerification = await new BoundedProcessRunner().RunAsync(
+            verifyCleanup, CancellationToken.None);
+        groupRemoved = cleanupVerification.ExitCode == 0;
+    }
+    bool stageRemoved = processRunner.Launches.Count == 5 &&
+        !Directory.Exists(processRunner.Launches[3].WorkingDirectory);
+    if (processRunner.Results.Count != 5 || result.Status != ToolRunStatus.Blocked || result.Json is not null ||
+        analysis?.ExitCode == 0 || !oomKilled.Success || int.Parse(oomKilled.Groups[1].Value) < 1 ||
+        !groupRemoved || !stageRemoved)
+        throw new Exception("The production 4 GiB aggregate cgroup did not kill/refuse four concurrent Yosys workloads: " +
+            "calls=" + processRunner.Results.Count + " · exit=" + analysis?.ExitCode +
+            " · analysis output=" + analysis?.StdoutText + " · analysis error=" + analysis?.StderrText +
+            " · cleanup=" + cleanup + " · groupRemoved=" + groupRemoved +
+            " · groupIds=" + groupPaths.Length +
+            " · exits=" + string.Join(",", processRunner.Results.Select(x => x.ExitCode)) +
+            " · cleanupScript=" + processRunner.Launches.ElementAtOrDefault(4)?.Arguments.LastOrDefault() +
+            " · stageRemoved=" + stageRemoved + " · " + result.Message +
+            " · command=" + string.Join(" | ", processRunner.Launches.ElementAtOrDefault(3)?.Arguments ?? []));
+    Console.WriteLine("PASS production product-host aggregate WSL memory boundary · four concurrent Yosys 12M-bit elaborations " +
+        "exceeded 4 GiB cgroup · memory.events oom_kill=" + oomKilled.Groups[1].Value +
+        " · Blocked/no JSON · stage and group cleanup confirmed");
     return;
 }
 if (args.Length == 2 && args[0] == "--yosys-wsl-process-cap-probe")
@@ -418,19 +830,20 @@ if (args.Length == 2 && args[0] == "--yosys-wsl-process-cap-probe")
     byte[] source = Encoding.UTF8.GetBytes("module process_cap_probe(input a, output y); assign y=a; endmodule\n");
     string sourceSha = Convert.ToHexString(SHA256.HashData(source));
     YosysWslStructuralResult result = await new YosysWslStructuralRun(processRunner,
-        2 * 1024 * 1024, YosysWslTestProbe.ProcessCountLimit).RunAsync(runtime,
+        2 * 1024 * 1024, YosysWslTestProbe.ProcessCountLimit, enforceGuestCgroup: true).RunAsync(runtime,
         "process-cap-probe.sv", source, sourceSha, "process_cap_probe", userApproved: true);
-    ToolProcessResult? analysis = processRunner.Results.LastOrDefault();
+    ToolProcessResult? analysis = processRunner.Results.Count >= 4 ? processRunner.Results[^2] : null;
     string output = analysis?.StdoutText ?? "";
     bool reportedLimit = Regex.IsMatch(output, @"(?m)^Max processes\s+64\s+64\s+processes\s*$");
     bool forkRefused = (analysis?.StderrText ?? "").Contains("Cannot fork", StringComparison.OrdinalIgnoreCase);
     string[] launches = processRunner.Launches.Select(x => string.Join(" ", x.Arguments)).ToArray();
-    if (processRunner.Results.Count != 3 || analysis?.ExitCode == 0 || !reportedLimit || !forkRefused ||
+    if (processRunner.Results.Count != 5 || analysis?.ExitCode == 0 || !reportedLimit || !forkRefused ||
         processRunner.Results[0].StdoutText.Trim() != "uid=65534 gid=65534 groups=65534 caps=0000000000000000" ||
         result.Status != ToolRunStatus.Blocked || result.Json is not null ||
-        launches.Length != 3 || !launches[2].Contains("--nproc=64", StringComparison.Ordinal) ||
-        !launches[2].Contains("process-count-probe.sh", StringComparison.Ordinal) ||
-        processRunner.Launches.Any(x => !x.Arguments.Contains("--user") || !x.Arguments.Contains("nobody")))
+        launches.Length != 5 || !launches[3].Contains("--nproc=64", StringComparison.Ordinal) ||
+        !launches[3].Contains("process-count-probe.sh", StringComparison.Ordinal) ||
+        !processRunner.Launches[0].Arguments.Contains("nobody") ||
+        processRunner.Launches.Skip(1).Any(x => !x.Arguments.Contains("root")))
         throw new Exception("The bounded product-host RLIMIT_NPROC probe did not produce a valid observation: " +
             result.Status + " · exit=" + analysis?.ExitCode + " · " +
             (analysis?.StderrText ?? "") + output[..Math.Min(output.Length, 320)]);
@@ -485,9 +898,12 @@ if (args.Length == 2 && args[0] == "--yosys-wsl-inflight-cancel-probe")
     bool stagedWriteRefused = false;
     bool stagedRenameRefused = false;
     bool stagedDirectorySubstitutionRefused = false;
+    bool runtimeWriteRefused = false;
+    bool runtimeRenameRefused = false;
+    bool runtimeDirectorySubstitutionRefused = false;
     BoundedProcessRunner processRunner = new(launch =>
     {
-        if (Interlocked.Increment(ref processStarts) == 3)
+        if (Interlocked.Increment(ref processStarts) == 4)
         {
             string stagedInput = Path.Combine(launch.WorkingDirectory, "stage", "input.sv");
             try
@@ -511,6 +927,20 @@ if (args.Length == 2 && args[0] == "--yosys-wsl-inflight-cancel-probe")
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             stagedDirectorySubstitutionRefused = !stageDirectoryMoveSucceeded;
+            string stagedRuntime = Path.Combine(launch.WorkingDirectory, "runtime", "usr", "bin", "yosys");
+            try
+            {
+                using FileStream replacement = new(stagedRuntime, FileMode.Open, FileAccess.Write, FileShare.None);
+            }
+            catch (IOException) { runtimeWriteRefused = true; }
+            catch (UnauthorizedAccessException) { runtimeWriteRefused = true; }
+            try { File.Move(stagedRuntime, stagedRuntime + ".substitute"); }
+            catch (IOException) { runtimeRenameRefused = true; }
+            catch (UnauthorizedAccessException) { runtimeRenameRefused = true; }
+            string runtimeDirectory = Path.Combine(launch.WorkingDirectory, "runtime");
+            try { Directory.Move(runtimeDirectory, runtimeDirectory + ".substitute"); }
+            catch (IOException) { runtimeDirectorySubstitutionRefused = true; }
+            catch (UnauthorizedAccessException) { runtimeDirectorySubstitutionRefused = true; }
             cancellation.CancelAfter(TimeSpan.FromMilliseconds(1500));
         }
     });
@@ -520,17 +950,22 @@ if (args.Length == 2 && args[0] == "--yosys-wsl-inflight-cancel-probe")
         ":0] y); genvar i; generate for(i=0; i<" + width +
         "; i=i+1) begin assign y[i] = a[i] ^ b[i]; end endgenerate endmodule\n");
     string sourceSha = Convert.ToHexString(SHA256.HashData(source));
-    YosysWslStructuralResult result = await new YosysWslStructuralRun(processRunner).RunAsync(
+    YosysWslStructuralResult result = await new YosysWslStructuralRun(processRunner,
+        2 * 1024 * 1024, YosysWslTestProbe.None, enforceGuestCgroup: true).RunAsync(
         runtime, "cancel-probe.sv", source, sourceSha, "cancel_probe", userApproved: true,
         cancellation.Token);
-    if (processStarts < 3 || result.Status != ToolRunStatus.Cancelled || result.Json is not null ||
-        !stagedWriteRefused || !stagedRenameRefused || !stagedDirectorySubstitutionRefused)
+    if (processStarts < 5 || result.Status != ToolRunStatus.Cancelled || result.Json is not null ||
+        !stagedWriteRefused || !stagedRenameRefused || !stagedDirectorySubstitutionRefused ||
+        !runtimeWriteRefused || !runtimeRenameRefused || !runtimeDirectorySubstitutionRefused)
         throw new Exception("In-flight cancellation did not stop the active WSL Yosys action: starts=" +
             processStarts + " · status=" + result.Status + " · write refused=" + stagedWriteRefused +
             " · rename refused=" + stagedRenameRefused + " · directory substitution refused=" +
-            stagedDirectorySubstitutionRefused + " · " + result.Message);
-    Console.WriteLine("PASS in-flight cancellation after WSL Yosys invocation start · " +
-        processStarts + " launcher processes observed · staged write/file rename/directory substitution refused · no JSON returned");
+            stagedDirectorySubstitutionRefused + " · runtime write/rename/directory refused=" +
+            runtimeWriteRefused + "/" + runtimeRenameRefused + "/" + runtimeDirectorySubstitutionRefused +
+            " · " + result.Message);
+    Console.WriteLine("PASS in-flight cancellation after cgroup-supervised WSL Yosys invocation start · " +
+        processStarts + " launcher/cleanup processes observed · staged input and pinned runtime write/file rename/directory substitution refused · " +
+        "root cgroup cleanup confirmed · no JSON returned");
     return;
 }
 
@@ -926,6 +1361,7 @@ if (args.Length == 1 && args[0] == "--validate-startup")
 await PipeLifecycleSmoke.RunAsync();
 assertions += await IverilogRuntimeSmoke.RunAsync();
 assertions += ExternalToolExampleSmoke.Run();
+assertions += await PinnedRuntimeLeaseSmoke.RunAsync();
 using var fixture = new ToolFixture();
 string nextpnrPackage = Path.Combine(fixture.Root, "nextpnr-fixture");
 string nextpnrBin = Directory.CreateDirectory(Path.Combine(nextpnrPackage, "bin")).FullName;

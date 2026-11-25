@@ -1,0 +1,33 @@
+{
+  "experimentOnly": true,
+  "notPartOfStudioExternalToolsProfile": true,
+  "distribution": {
+    "name": "Ubuntu-24.04",
+    "version": "24.04.5 LTS",
+    "architecture": "amd64",
+    "installationCommand": "wsl.exe --install --distribution Ubuntu-24.04 --no-launch"
+  },
+  "openroad": {
+    "version": "26Q2-1164-g08f67ee5ec",
+    "sourceCommit": "08f67ee5ec",
+    "releaseCreatedAtUtc": "2026-05-14T17:45:48.608Z",
+    "package": "openroad_26Q2-1164-g08f67ee5ec_amd64-ubuntu-24.04.deb",
+    "downloadUrl": "https://vaultlink.precisioninno.com/api/releases/26Q2-1164-g08f67ee5ec/openroad_26Q2-1164-g08f67ee5ec_amd64-ubuntu-24.04.deb/download",
+    "bytes": 63800256,
+    "md5Base64FromVaultLink": "+1hKUJeH+uFmJ24UjnUk3g==",
+    "sha256": "F3F1EEAA18F327503F72CC45DCEF5B1514EC2E89726EC53B4553BF4F951168A3",
+    "installedBinarySha256": "FCD7DCFC37D329BD43A7EDE75805319A2E70E6879DA11D42B4FD1C2E50E645C3",
+    "installCommand": "sudo apt-get install ./openroad_26Q2-1164-g08f67ee5ec_amd64-ubuntu-24.04.deb"
+  },
+  "aptRuntimeManifest": {
+    "path": "openroad-ubuntu-24.04-packages.json",
+    "sha256": "3F5B55D77733E60E7166678032CC08E6ECE7FFC3CD70ADE4D93DDCB79803AC17",
+    "installedPackageCount": 569,
+    "note": "Full observed dpkg package/version/architecture inventory after installation; Ubuntu archive package contents are not vendored here."
+  },
+  "limits": {
+    "compatibility": "Built for Ubuntu 24.04; not runnable from the existing Ubuntu 26.04 profile because libpython3.12t64 is unavailable there.",
+    "integration": "The current Studio UI and external-tools.local.json do not invoke this OpenROAD installation. The sample shell probe invokes it explicitly in Ubuntu-24.04.",
+    "execution": "The sample probe snapshots the 297-file pinned Yosys runtime and all input collateral into a read-only temporary WSL staging directory, then runs each process with timeout/prlimit."
+  }
+}

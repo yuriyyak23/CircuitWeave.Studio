@@ -5,24 +5,28 @@ internal static class WslCgroupProcessRunner
 {
     private const long MemoryLimitBytes = 4L * 1024 * 1024 * 1024;
     private const int MaximumCapturedCleanupBytes = 4096;
+    public const string BoundaryDescription = "WSL cgroup v2 · RAM≤4096 MiB · swap=0 · PIDs≤64 · CPU≤2 cores";
 
     public static async Task<ToolProcessResult> RunAsync(IToolProcessRunner runner, string wslExe,
         string distribution, string runtimeRootWsl, string loaderWsl, string libraryWsl, string dashWsl,
         IReadOnlyList<string> guestArguments, string workingDirectory,
         IReadOnlyDictionary<string, string> environment, int maximumOutputBytes,
-        TimeSpan wallBudget, CancellationToken token)
+        TimeSpan wallBudget, CancellationToken token, long? memoryLimitBytes = null)
     {
         ArgumentNullException.ThrowIfNull(runner);
+        long memoryLimit = memoryLimitBytes ?? MemoryLimitBytes;
+        if (memoryLimit is < 64L * 1024 * 1024 or > 16L * 1024 * 1024 * 1024)
+            throw new ArgumentOutOfRangeException(nameof(memoryLimitBytes));
         string groupName = "cw-studio-" + Guid.NewGuid().ToString("N");
         string groupPath = "/sys/fs/cgroup/" + groupName;
         string guestCommand = string.Join(" ", guestArguments.Select(Quote));
         string setup = "set -eu\n" +
             "group=" + groupPath + "\n" +
-            LoaderCommand(loaderWsl, libraryWsl, runtimeRootWsl + "/usr/bin/mkdir", "\"$group\"") + "\n" +
+            LoaderCommand(loaderWsl, libraryWsl, runtimeRootWsl + "/usr/bin/cw-cgroup-dir", "mkdir \"$group\"") + "\n" +
             "[ -w \"$group/cgroup.procs\" ] && [ -w \"$group/memory.max\" ] && " +
                 "[ -w \"$group/memory.swap.max\" ] && [ -w \"$group/pids.max\" ] && " +
                 "[ -w \"$group/cpu.max\" ] || exit 125\n" +
-            "echo " + MemoryLimitBytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + " > \"$group/memory.max\"\n" +
+            "echo " + memoryLimit.ToString(System.Globalization.CultureInfo.InvariantCulture) + " > \"$group/memory.max\"\n" +
             "echo 0 > \"$group/memory.swap.max\"\n" +
             "echo 64 > \"$group/pids.max\"\n" +
             "echo '200000 100000' > \"$group/cpu.max\"\n" +
@@ -73,11 +77,12 @@ internal static class WslCgroupProcessRunner
         string command = "set -eu\n" +
             "group=" + groupPath + "\n" +
             "if [ -d \"$group\" ]; then\n" +
+            "  while IFS=' ' read -r key value; do [ \"$key\" = oom_kill ] && printf 'cgroup-oom-kill=%s\\n' \"$value\"; done < \"$group/memory.events\"\n" +
             "  echo 1 > \"$group/cgroup.kill\"\n" +
             "  attempts=0\n" +
             "  while [ -s \"$group/cgroup.procs\" ] && [ \"$attempts\" -lt 100000 ]; do attempts=$((attempts + 1)); done\n" +
             "  [ ! -s \"$group/cgroup.procs\" ] || exit 125\n" +
-            "  " + LoaderCommand(loaderWsl, libraryWsl, runtimeRootWsl + "/usr/bin/rmdir", "\"$group\"") + "\n" +
+            "  " + LoaderCommand(loaderWsl, libraryWsl, runtimeRootWsl + "/usr/bin/cw-cgroup-dir", "rmdir \"$group\"") + "\n" +
             "fi\n" +
             "[ ! -e \"$group\" ] || exit 125";
         ToolLaunchSpec launch = new(wslExe, workingDirectory,

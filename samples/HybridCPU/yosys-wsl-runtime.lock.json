@@ -5,6 +5,11 @@
     "sha256": "523DA3E7399044BE5163AEE6F57A77A6BEF7454376E28F0A0627920BAE1B76B6"
   },
   {
+    "path": "usr/bin/cw-cgroup-dir",
+    "length": 16448,
+    "sha256": "7B50400E13E3B18DFA534DCB440CFF3B7AF29FF671646E3AD8A906F50B6DE2EB"
+  },
+  {
     "path": "usr/bin/dash",
     "length": 129856,
     "sha256": "C626229526BB58EC2D0F585F3C3AE1412E6F973B4353385042D11C38D8426917"
@@ -33,6 +38,11 @@
     "path": "usr/bin/yosys",
     "length": 18031176,
     "sha256": "30AA795BEC7533DAC08BAD56309EDB6AC70DD33F017C28082D3C1DAE1012112F"
+  },
+  {
+    "path": "usr/bin/yosys-abc",
+    "length": 13279944,
+    "sha256": "21869D0F63B6A2962AD7E54044E7A694F6CC392DB6443AD7BF70CDB8AD6CA16A"
   },
   {
     "path": "usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
@@ -170,14 +180,14 @@
     "sha256": "B984BB3D6EC4266E9EDC4132DAA57738A8DA115E25C373C43D8845992455BAFF"
   },
   {
-    "path": "usr/share/yosys/anlogic/brams_map.v",
-    "length": 12152,
-    "sha256": "86C834FF3D737F5C9B5836E258D3B389A486D0D278FA077077598CA8245E8B18"
-  },
-  {
     "path": "usr/share/yosys/anlogic/brams.txt",
     "length": 1137,
     "sha256": "5560988D9B4D3F9FAA3F620AF0E94E5B59DD1E800227BAB0E839292350F8AFF7"
+  },
+  {
+    "path": "usr/share/yosys/anlogic/brams_map.v",
+    "length": 12152,
+    "sha256": "86C834FF3D737F5C9B5836E258D3B389A486D0D278FA077077598CA8245E8B18"
   },
   {
     "path": "usr/share/yosys/anlogic/cells_map.v",
@@ -195,14 +205,14 @@
     "sha256": "6508569DE2922FE01E6DB6998F7854BF6B233E9CEBB51E025C2C1F836E5F88C1"
   },
   {
-    "path": "usr/share/yosys/anlogic/lutrams_map.v",
-    "length": 661,
-    "sha256": "584BEA29742F7744DD84FC92D43B8FC0E03795BC5C76A059D911D3D0B1D6D7A6"
-  },
-  {
     "path": "usr/share/yosys/anlogic/lutrams.txt",
     "length": 151,
     "sha256": "F7AA5D713FCDA56593717D6FE471219E22C7D814E00FC7582642BA059A7370DD"
+  },
+  {
+    "path": "usr/share/yosys/anlogic/lutrams_map.v",
+    "length": 661,
+    "sha256": "584BEA29742F7744DD84FC92D43B8FC0E03795BC5C76A059D911D3D0B1D6D7A6"
   },
   {
     "path": "usr/share/yosys/cells.lib",
@@ -275,14 +285,14 @@
     "sha256": "49D75E6A2DF8F85368B55EDD7E2B1CE849F96862D69F301BCD5FF6D128CCB225"
   },
   {
-    "path": "usr/share/yosys/ecp5/brams_map.v",
-    "length": 11917,
-    "sha256": "C6F43DE8CF238DE2DD5AEDB74EB07813F58C247BF0E55DED126D0F41AD05E2CA"
-  },
-  {
     "path": "usr/share/yosys/ecp5/brams.txt",
     "length": 822,
     "sha256": "3067F4E562F465DA1AC1C5A3E7FAB12913BFDFFF1C3BC91BD441D41B1AE0E668"
+  },
+  {
+    "path": "usr/share/yosys/ecp5/brams_map.v",
+    "length": 11917,
+    "sha256": "C6F43DE8CF238DE2DD5AEDB74EB07813F58C247BF0E55DED126D0F41AD05E2CA"
   },
   {
     "path": "usr/share/yosys/ecp5/cells_bb.v",
@@ -320,14 +330,14 @@
     "sha256": "57937005A20C2FAF1E3A5843694254B3C5BE82045E3E33EC0ED527DE69D2A5AA"
   },
   {
-    "path": "usr/share/yosys/ecp5/lutrams_map.v",
-    "length": 519,
-    "sha256": "0E36E11B61BBCA96D424C83D991745BEE2422453645431C3F72A370517984B3C"
-  },
-  {
     "path": "usr/share/yosys/ecp5/lutrams.txt",
     "length": 145,
     "sha256": "60BC6B886D5323B7BA3E54508287B129D55AFBD34A5B84FF15A65222B927730B"
+  },
+  {
+    "path": "usr/share/yosys/ecp5/lutrams_map.v",
+    "length": 519,
+    "sha256": "0E36E11B61BBCA96D424C83D991745BEE2422453645431C3F72A370517984B3C"
   },
   {
     "path": "usr/share/yosys/efinix/arith_map.v",
@@ -335,14 +345,14 @@
     "sha256": "D2889F5EAD413009DA6DBE7C049289B4448AC35C970356C3A6339798CC46762A"
   },
   {
-    "path": "usr/share/yosys/efinix/brams_map.v",
-    "length": 3603,
-    "sha256": "5D4226EC33309EB7E67F9D6AA9ED10CE3B57A4557E0A210A43C9BEEB2A8F38E0"
-  },
-  {
     "path": "usr/share/yosys/efinix/brams.txt",
     "length": 296,
     "sha256": "0254219CB7244006FF3A665E5ABAF97443C58B474A740D258688DDB53BBC6983"
+  },
+  {
+    "path": "usr/share/yosys/efinix/brams_map.v",
+    "length": 3603,
+    "sha256": "5D4226EC33309EB7E67F9D6AA9ED10CE3B57A4557E0A210A43C9BEEB2A8F38E0"
   },
   {
     "path": "usr/share/yosys/efinix/cells_map.v",
@@ -410,6 +420,11 @@
     "sha256": "53C2F3F308F45A9521F583FCF4C5507E4818730E31604D175849ADFA8C1CFC3E"
   },
   {
+    "path": "usr/share/yosys/gatemate/brams.txt",
+    "length": 1230,
+    "sha256": "945C31AF3A1340E2A70AA3BD05640D6BECA6CCC05949FECBC7229B8AB8F160E4"
+  },
+  {
     "path": "usr/share/yosys/gatemate/brams_init_20.vh",
     "length": 4480,
     "sha256": "3CA61245938BFE2E859A3CB5741FA5174792955F0114B8C6BC3AABC3ACE12E9C"
@@ -423,11 +438,6 @@
     "path": "usr/share/yosys/gatemate/brams_map.v",
     "length": 29326,
     "sha256": "754B499AC52AC5ECF325FB85789ABCC71082FCC7959440986A0C6C5E11842470"
-  },
-  {
-    "path": "usr/share/yosys/gatemate/brams.txt",
-    "length": 1230,
-    "sha256": "945C31AF3A1340E2A70AA3BD05640D6BECA6CCC05949FECBC7229B8AB8F160E4"
   },
   {
     "path": "usr/share/yosys/gatemate/cells_bb.v",
@@ -480,14 +490,14 @@
     "sha256": "CD9170F9FD88CA98C5D11507571B98F9BB01D0113FD1A00362150007CE358E7D"
   },
   {
-    "path": "usr/share/yosys/gowin/brams_map.v",
-    "length": 8602,
-    "sha256": "75EB690FCA80209623C8F458822594C38A1854858696DEF48AD3B9C6981E10EB"
-  },
-  {
     "path": "usr/share/yosys/gowin/brams.txt",
     "length": 1147,
     "sha256": "52542FEDA1FFA239F3C02E1AF9D3ED1BEC5B17A7709B31EF6A20060E6D45340E"
+  },
+  {
+    "path": "usr/share/yosys/gowin/brams_map.v",
+    "length": 8602,
+    "sha256": "75EB690FCA80209623C8F458822594C38A1854858696DEF48AD3B9C6981E10EB"
   },
   {
     "path": "usr/share/yosys/gowin/cells_map.v",
@@ -515,14 +525,14 @@
     "sha256": "399F1FFA429EDA64970BC7F4172E7B876306E4EE141FEED432D2C417D960046B"
   },
   {
-    "path": "usr/share/yosys/gowin/lutrams_map.v",
-    "length": 1122,
-    "sha256": "51F6CBB7EBB5EEB4E7A565BEFCB3DA74F37BD3678BE9B4400E3694289816F5E6"
-  },
-  {
     "path": "usr/share/yosys/gowin/lutrams.txt",
     "length": 160,
     "sha256": "89BED0FE92E829E0F73C374AB6A677563552AC7A58A527051EC64F13D942A622"
+  },
+  {
+    "path": "usr/share/yosys/gowin/lutrams_map.v",
+    "length": 1122,
+    "sha256": "51F6CBB7EBB5EEB4E7A565BEFCB3DA74F37BD3678BE9B4400E3694289816F5E6"
   },
   {
     "path": "usr/share/yosys/greenpak4/cells_blackbox.v",
@@ -540,6 +550,11 @@
     "sha256": "9F3F393C44AF5AB67282FCAA2124DD6EC76B60CE1697B4D3CDDD36AC7DDC5BD9"
   },
   {
+    "path": "usr/share/yosys/greenpak4/cells_sim.v",
+    "length": 105,
+    "sha256": "4B39E5D58856F84DA366AE9BBD786D4614D0B443EC0C576E3E8ADECA22BC370A"
+  },
+  {
     "path": "usr/share/yosys/greenpak4/cells_sim_ams.v",
     "length": 2072,
     "sha256": "EA76C3E1DC8670987696BA0AEC11327A4CA54D3441E36B793A01268A22185353"
@@ -553,11 +568,6 @@
     "path": "usr/share/yosys/greenpak4/cells_sim_wip.v",
     "length": 2926,
     "sha256": "17350D7CCA55CE474F4EA9064D2F9E21F9A40910708794AB0A64B41206BF3C7E"
-  },
-  {
-    "path": "usr/share/yosys/greenpak4/cells_sim.v",
-    "length": 105,
-    "sha256": "4B39E5D58856F84DA366AE9BBD786D4614D0B443EC0C576E3E8ADECA22BC370A"
   },
   {
     "path": "usr/share/yosys/greenpak4/gp_dff.lib",
@@ -575,14 +585,14 @@
     "sha256": "5793343D6950E5B961CB2C0CCBD0241C0977F84AEF8BFACAEAC39381B94D18A8"
   },
   {
-    "path": "usr/share/yosys/ice40/brams_map.v",
-    "length": 3958,
-    "sha256": "B9F606A53B9FE24B1810601E4D74B057DF287B8924989C0F1516DDC77B570D50"
-  },
-  {
     "path": "usr/share/yosys/ice40/brams.txt",
     "length": 300,
     "sha256": "5B909E796EE26E7D18ACA1637A4E396675D93B39300936DD31860490A6D3C13D"
+  },
+  {
+    "path": "usr/share/yosys/ice40/brams_map.v",
+    "length": 3958,
+    "sha256": "B9F606A53B9FE24B1810601E4D74B057DF287B8924989C0F1516DDC77B570D50"
   },
   {
     "path": "usr/share/yosys/ice40/cells_map.v",
@@ -610,99 +620,14 @@
     "sha256": "57937005A20C2FAF1E3A5843694254B3C5BE82045E3E33EC0ED527DE69D2A5AA"
   },
   {
-    "path": "usr/share/yosys/ice40/spram_map.v",
-    "length": 475,
-    "sha256": "3BC7D1915B87D5D8005C402D609821F304C79D910AEF97CF00C048F8F81856AB"
-  },
-  {
     "path": "usr/share/yosys/ice40/spram.txt",
     "length": 153,
     "sha256": "742455D1F95F26E9EF9EF295D10E4AAB9341AE187F3E46465EF52DEBBE5A8889"
   },
   {
-    "path": "usr/share/yosys/intel_alm/common/abc9_map.v",
-    "length": 632,
-    "sha256": "FE9442025D78D51A104CA0F17A8214D4D333D76230D13A7646DA102E0D441313"
-  },
-  {
-    "path": "usr/share/yosys/intel_alm/common/abc9_model.v",
-    "length": 342,
-    "sha256": "96479F981E035A1F985615DBB9E4E96ECE6A55CAA927ECBF02E82000F1CCCF08"
-  },
-  {
-    "path": "usr/share/yosys/intel_alm/common/abc9_unmap.v",
-    "length": 352,
-    "sha256": "07C96EF54A061BD4B34E07E080145E80A0FD56141BAAA730B7D55DD7FBC73481"
-  },
-  {
-    "path": "usr/share/yosys/intel_alm/common/alm_map.v",
-    "length": 1504,
-    "sha256": "C3F6CB34359CF7E687780A1D8D853BE16DA291B482B9A467164243EB310F9F33"
-  },
-  {
-    "path": "usr/share/yosys/intel_alm/common/alm_sim.v",
-    "length": 6106,
-    "sha256": "C812FF26762B308FB4CFD51305E21467E02971F6E189FF57FBC758D5F58B0BF4"
-  },
-  {
-    "path": "usr/share/yosys/intel_alm/common/arith_alm_map.v",
-    "length": 2096,
-    "sha256": "B2B3DCDCE789AD09BE53DD9066E0EECDE7CDC3EBC9BDF58ED00E649A5BDE21D9"
-  },
-  {
-    "path": "usr/share/yosys/intel_alm/common/bram_m10k_map.v",
-    "length": 746,
-    "sha256": "B715C7E24F0FDCB363F681025C24D9D11AA2DA8471E93CC854894FAD0932A2D2"
-  },
-  {
-    "path": "usr/share/yosys/intel_alm/common/bram_m10k.txt",
-    "length": 578,
-    "sha256": "AA9846E636BCC43F04640840626847E7663FCB455A659AA0541607744897C4B8"
-  },
-  {
-    "path": "usr/share/yosys/intel_alm/common/dff_map.v",
-    "length": 579,
-    "sha256": "8281B81BA0F0699BCE381083EA5D03C4884FF755858DE4FE12111EE5AA678661"
-  },
-  {
-    "path": "usr/share/yosys/intel_alm/common/dff_sim.v",
-    "length": 3656,
-    "sha256": "9939CD1C1EDFBDDE75FE6D4C2AE018FDC3BA59762CAEC3CBA06C0853F064DAA4"
-  },
-  {
-    "path": "usr/share/yosys/intel_alm/common/dsp_map.v",
-    "length": 891,
-    "sha256": "BF4AADD88EF82CD617D49AAA2881DE80E09A46FD9AAE6BB35D6F6039E02E5671"
-  },
-  {
-    "path": "usr/share/yosys/intel_alm/common/dsp_sim.v",
-    "length": 2238,
-    "sha256": "0E39B87AEEBD14582AAE668DC8A2D2CAC35E4670A47FC3E9B1D1D53353C2FF77"
-  },
-  {
-    "path": "usr/share/yosys/intel_alm/common/lutram_mlab.txt",
-    "length": 316,
-    "sha256": "0E5C39C3C268E3AEC35C7487103D959B05270404700C046375C1AE5F1051393E"
-  },
-  {
-    "path": "usr/share/yosys/intel_alm/common/megafunction_bb.v",
-    "length": 23589,
-    "sha256": "D725513DB697FE76A66325BF410421EFF54760A6C189317F0FF82F7E1B55F855"
-  },
-  {
-    "path": "usr/share/yosys/intel_alm/common/mem_sim.v",
-    "length": 3709,
-    "sha256": "EF5C6CAD81427C7B94D6AA5351D32ECF2E25DA94629977EE8502112EFE1F88E1"
-  },
-  {
-    "path": "usr/share/yosys/intel_alm/common/misc_sim.v",
-    "length": 562,
-    "sha256": "77D263A7C6AE02716EBA386B1F153961872623FCAD02F32A61319B59DA751982"
-  },
-  {
-    "path": "usr/share/yosys/intel_alm/cyclonev/cells_sim.v",
-    "length": 5522,
-    "sha256": "880C9D6D6FC24E1722BFF7C70FBB34F65CD07AC023C8CA08703DA3A833DFB8E6"
+    "path": "usr/share/yosys/ice40/spram_map.v",
+    "length": 475,
+    "sha256": "3BC7D1915B87D5D8005C402D609821F304C79D910AEF97CF00C048F8F81856AB"
   },
   {
     "path": "usr/share/yosys/intel/common/altpll_bb.v",
@@ -768,6 +693,91 @@
     "path": "usr/share/yosys/intel/max10/cells_sim.v",
     "length": 10812,
     "sha256": "4697649342A6CE74F98BA0B3DA4C1FCC78E9BDFB79337F578D50BA03C00FF2CC"
+  },
+  {
+    "path": "usr/share/yosys/intel_alm/common/abc9_map.v",
+    "length": 632,
+    "sha256": "FE9442025D78D51A104CA0F17A8214D4D333D76230D13A7646DA102E0D441313"
+  },
+  {
+    "path": "usr/share/yosys/intel_alm/common/abc9_model.v",
+    "length": 342,
+    "sha256": "96479F981E035A1F985615DBB9E4E96ECE6A55CAA927ECBF02E82000F1CCCF08"
+  },
+  {
+    "path": "usr/share/yosys/intel_alm/common/abc9_unmap.v",
+    "length": 352,
+    "sha256": "07C96EF54A061BD4B34E07E080145E80A0FD56141BAAA730B7D55DD7FBC73481"
+  },
+  {
+    "path": "usr/share/yosys/intel_alm/common/alm_map.v",
+    "length": 1504,
+    "sha256": "C3F6CB34359CF7E687780A1D8D853BE16DA291B482B9A467164243EB310F9F33"
+  },
+  {
+    "path": "usr/share/yosys/intel_alm/common/alm_sim.v",
+    "length": 6106,
+    "sha256": "C812FF26762B308FB4CFD51305E21467E02971F6E189FF57FBC758D5F58B0BF4"
+  },
+  {
+    "path": "usr/share/yosys/intel_alm/common/arith_alm_map.v",
+    "length": 2096,
+    "sha256": "B2B3DCDCE789AD09BE53DD9066E0EECDE7CDC3EBC9BDF58ED00E649A5BDE21D9"
+  },
+  {
+    "path": "usr/share/yosys/intel_alm/common/bram_m10k.txt",
+    "length": 578,
+    "sha256": "AA9846E636BCC43F04640840626847E7663FCB455A659AA0541607744897C4B8"
+  },
+  {
+    "path": "usr/share/yosys/intel_alm/common/bram_m10k_map.v",
+    "length": 746,
+    "sha256": "B715C7E24F0FDCB363F681025C24D9D11AA2DA8471E93CC854894FAD0932A2D2"
+  },
+  {
+    "path": "usr/share/yosys/intel_alm/common/dff_map.v",
+    "length": 579,
+    "sha256": "8281B81BA0F0699BCE381083EA5D03C4884FF755858DE4FE12111EE5AA678661"
+  },
+  {
+    "path": "usr/share/yosys/intel_alm/common/dff_sim.v",
+    "length": 3656,
+    "sha256": "9939CD1C1EDFBDDE75FE6D4C2AE018FDC3BA59762CAEC3CBA06C0853F064DAA4"
+  },
+  {
+    "path": "usr/share/yosys/intel_alm/common/dsp_map.v",
+    "length": 891,
+    "sha256": "BF4AADD88EF82CD617D49AAA2881DE80E09A46FD9AAE6BB35D6F6039E02E5671"
+  },
+  {
+    "path": "usr/share/yosys/intel_alm/common/dsp_sim.v",
+    "length": 2238,
+    "sha256": "0E39B87AEEBD14582AAE668DC8A2D2CAC35E4670A47FC3E9B1D1D53353C2FF77"
+  },
+  {
+    "path": "usr/share/yosys/intel_alm/common/lutram_mlab.txt",
+    "length": 316,
+    "sha256": "0E5C39C3C268E3AEC35C7487103D959B05270404700C046375C1AE5F1051393E"
+  },
+  {
+    "path": "usr/share/yosys/intel_alm/common/megafunction_bb.v",
+    "length": 23589,
+    "sha256": "D725513DB697FE76A66325BF410421EFF54760A6C189317F0FF82F7E1B55F855"
+  },
+  {
+    "path": "usr/share/yosys/intel_alm/common/mem_sim.v",
+    "length": 3709,
+    "sha256": "EF5C6CAD81427C7B94D6AA5351D32ECF2E25DA94629977EE8502112EFE1F88E1"
+  },
+  {
+    "path": "usr/share/yosys/intel_alm/common/misc_sim.v",
+    "length": 562,
+    "sha256": "77D263A7C6AE02716EBA386B1F153961872623FCAD02F32A61319B59DA751982"
+  },
+  {
+    "path": "usr/share/yosys/intel_alm/cyclonev/cells_sim.v",
+    "length": 5522,
+    "sha256": "880C9D6D6FC24E1722BFF7C70FBB34F65CD07AC023C8CA08703DA3A833DFB8E6"
   },
   {
     "path": "usr/share/yosys/lattice/arith_map_ccu2c.v",
@@ -880,14 +890,24 @@
     "sha256": "57937005A20C2FAF1E3A5843694254B3C5BE82045E3E33EC0ED527DE69D2A5AA"
   },
   {
+    "path": "usr/share/yosys/lattice/lutrams.txt",
+    "length": 145,
+    "sha256": "60BC6B886D5323B7BA3E54508287B129D55AFBD34A5B84FF15A65222B927730B"
+  },
+  {
     "path": "usr/share/yosys/lattice/lutrams_map.v",
     "length": 519,
     "sha256": "0E36E11B61BBCA96D424C83D991745BEE2422453645431C3F72A370517984B3C"
   },
   {
-    "path": "usr/share/yosys/lattice/lutrams.txt",
-    "length": 145,
-    "sha256": "60BC6B886D5323B7BA3E54508287B129D55AFBD34A5B84FF15A65222B927730B"
+    "path": "usr/share/yosys/microchip/LSRAM.txt",
+    "length": 4789,
+    "sha256": "2AF9B19F037DEDD5A8E4E63D49EA2025FA25615E4EA5E50A90B84EEB6B07A3D4"
+  },
+  {
+    "path": "usr/share/yosys/microchip/LSRAM_map.v",
+    "length": 9357,
+    "sha256": "0D9BDE0CFD6AC2154CBCCC38DA3FE62A683C8B64DEFCA967F8352BE4CCA09AD6"
   },
   {
     "path": "usr/share/yosys/microchip/arith_map.v",
@@ -910,29 +930,19 @@
     "sha256": "93BBD1C0D6BA9B8FF082DEA9BA49BDC2AD0F6D153DC4A41B54E8CCD1CA5A9246"
   },
   {
-    "path": "usr/share/yosys/microchip/LSRAM_map.v",
-    "length": 9357,
-    "sha256": "0D9BDE0CFD6AC2154CBCCC38DA3FE62A683C8B64DEFCA967F8352BE4CCA09AD6"
-  },
-  {
-    "path": "usr/share/yosys/microchip/LSRAM.txt",
-    "length": 4789,
-    "sha256": "2AF9B19F037DEDD5A8E4E63D49EA2025FA25615E4EA5E50A90B84EEB6B07A3D4"
-  },
-  {
     "path": "usr/share/yosys/microchip/polarfire_dsp_map.v",
     "length": 2214,
     "sha256": "29744F696B5195BCC54442914BD53BE46AA8CD7436B6B52AA5577234535F7F7A"
   },
   {
-    "path": "usr/share/yosys/microchip/uSRAM_map.v",
-    "length": 2889,
-    "sha256": "2F1A6848951A00813CBD912CD4267212FFB45E006C3C127073E7277D56C1F1C3"
-  },
-  {
     "path": "usr/share/yosys/microchip/uSRAM.txt",
     "length": 1604,
     "sha256": "D9CF5549A31CC6407EB533B2DA5CAF1A46F5B2F63471038871EC79ED93D39AF0"
+  },
+  {
+    "path": "usr/share/yosys/microchip/uSRAM_map.v",
+    "length": 2889,
+    "sha256": "2F1A6848951A00813CBD912CD4267212FFB45E006C3C127073E7277D56C1F1C3"
   },
   {
     "path": "usr/share/yosys/mul2dsp.v",
@@ -945,6 +955,11 @@
     "sha256": "B69E9FB3ED030393D0059045B068864E739869BD83534796B82E103E371E1DA0"
   },
   {
+    "path": "usr/share/yosys/nanoxplore/brams.txt",
+    "length": 831,
+    "sha256": "DF86349FC806A8EE891D5EEBBB95D600007BE1EE1E846866A4F85FFB404C3117"
+  },
+  {
     "path": "usr/share/yosys/nanoxplore/brams_init.vh",
     "length": 648,
     "sha256": "ACD9637FD61A66E2B8D11DEA5CFE1F4A75D964F1986D67604BE1507C359DD7E2"
@@ -955,9 +970,9 @@
     "sha256": "4851B02E44D97259F0A357029ED845D709FF894229173797984FEF9B1A24FF47"
   },
   {
-    "path": "usr/share/yosys/nanoxplore/brams.txt",
-    "length": 831,
-    "sha256": "DF86349FC806A8EE891D5EEBBB95D600007BE1EE1E846866A4F85FFB404C3117"
+    "path": "usr/share/yosys/nanoxplore/cells_bb.v",
+    "length": 2925,
+    "sha256": "7DDA14E44252B4B12E77A73F1AD3DD1CBECDF97C9ED2B3618AD920F41992B764"
   },
   {
     "path": "usr/share/yosys/nanoxplore/cells_bb_l.v",
@@ -975,14 +990,14 @@
     "sha256": "ECC6DD3FF64C880BF6BFE2A6FA9337C29E6B1DB7338736CFC9E56AA304EBA553"
   },
   {
-    "path": "usr/share/yosys/nanoxplore/cells_bb.v",
-    "length": 2925,
-    "sha256": "7DDA14E44252B4B12E77A73F1AD3DD1CBECDF97C9ED2B3618AD920F41992B764"
-  },
-  {
     "path": "usr/share/yosys/nanoxplore/cells_map.v",
     "length": 4402,
     "sha256": "30FD692098D56B7982CDFEEE41F2CFDF610A7F7CD94400970B5F748100D4B994"
+  },
+  {
+    "path": "usr/share/yosys/nanoxplore/cells_sim.v",
+    "length": 10656,
+    "sha256": "97098116EACF39B72C36C843E79DC5A0B65502B90A96D69D9A2E6C2986C636CD"
   },
   {
     "path": "usr/share/yosys/nanoxplore/cells_sim_l.v",
@@ -1000,9 +1015,9 @@
     "sha256": "7D4E10C3CD46A566AB3210D5ABDABE39E91EB46EAACF992B79E1FAF6DC545264"
   },
   {
-    "path": "usr/share/yosys/nanoxplore/cells_sim.v",
-    "length": 10656,
-    "sha256": "97098116EACF39B72C36C843E79DC5A0B65502B90A96D69D9A2E6C2986C636CD"
+    "path": "usr/share/yosys/nanoxplore/cells_wrap.v",
+    "length": 3854,
+    "sha256": "254B4CDC2C502303F9E78BF788B805120956EEBC5EDFD62614A30BB6B476CFE6"
   },
   {
     "path": "usr/share/yosys/nanoxplore/cells_wrap_l.v",
@@ -1018,11 +1033,6 @@
     "path": "usr/share/yosys/nanoxplore/cells_wrap_u.v",
     "length": 87726,
     "sha256": "CF337D51221A5CA2784F83C615A23DD1C300DE88A6E74000904A27CCE7913657"
-  },
-  {
-    "path": "usr/share/yosys/nanoxplore/cells_wrap.v",
-    "length": 3854,
-    "sha256": "254B4CDC2C502303F9E78BF788B805120956EEBC5EDFD62614A30BB6B476CFE6"
   },
   {
     "path": "usr/share/yosys/nanoxplore/io_map.v",
@@ -1075,14 +1085,14 @@
     "sha256": "E66415AE11BB05782DD64FBEF0049191D9667DC09CFE4FC470438812824CB1F7"
   },
   {
-    "path": "usr/share/yosys/nexus/brams_map.v",
-    "length": 15615,
-    "sha256": "69F622B0C4D916E97BE0935AF8165B242AE190ACDEC3CA3A0ABF71BFD4829EE7"
-  },
-  {
     "path": "usr/share/yosys/nexus/brams.txt",
     "length": 882,
     "sha256": "8987103EB718169BDCD8889850773634AEF00CAC4128599C6A03A8DC184D036A"
+  },
+  {
+    "path": "usr/share/yosys/nexus/brams_map.v",
+    "length": 15615,
+    "sha256": "69F622B0C4D916E97BE0935AF8165B242AE190ACDEC3CA3A0ABF71BFD4829EE7"
   },
   {
     "path": "usr/share/yosys/nexus/cells_map.v",
@@ -1110,24 +1120,24 @@
     "sha256": "57937005A20C2FAF1E3A5843694254B3C5BE82045E3E33EC0ED527DE69D2A5AA"
   },
   {
-    "path": "usr/share/yosys/nexus/lrams_map.v",
-    "length": 8557,
-    "sha256": "E33ACB1964F8E92B74D2247EEDED1FD00EF15A9088A7023972B0B5E47D2058E4"
-  },
-  {
     "path": "usr/share/yosys/nexus/lrams.txt",
     "length": 324,
     "sha256": "7A48AD31266FCAD1A1D640EE64A48151E7B033A76F396C2E532B5DE675532C2E"
   },
   {
-    "path": "usr/share/yosys/nexus/lutrams_map.v",
-    "length": 428,
-    "sha256": "CD3162C0AE587A88623B7923574E12DE1D9D25DA522A93882CAA5F8491963463"
+    "path": "usr/share/yosys/nexus/lrams_map.v",
+    "length": 8557,
+    "sha256": "E33ACB1964F8E92B74D2247EEDED1FD00EF15A9088A7023972B0B5E47D2058E4"
   },
   {
     "path": "usr/share/yosys/nexus/lutrams.txt",
     "length": 148,
     "sha256": "D67678115D2B08B3353475A276D6E92AF0E6D94D7C509EABA6303D8A32BA2790"
+  },
+  {
+    "path": "usr/share/yosys/nexus/lutrams_map.v",
+    "length": 428,
+    "sha256": "CD3162C0AE587A88623B7923574E12DE1D9D25DA522A93882CAA5F8491963463"
   },
   {
     "path": "usr/share/yosys/nexus/parse_init.vh",
@@ -1185,6 +1195,11 @@
     "sha256": "0668A3312E04A9540F3F604FA36CE0292B4A3CF8512D37F991B700B46299115B"
   },
   {
+    "path": "usr/share/yosys/quicklogic/qlf_k6n10f/TDP18K_FIFO.v",
+    "length": 10404,
+    "sha256": "935015AF0A4E437BE9C685806DC851A6635B9DC60262D55F0C4C73E95726B418"
+  },
+  {
     "path": "usr/share/yosys/quicklogic/qlf_k6n10f/arith_map.v",
     "length": 2560,
     "sha256": "11AEDA5F797BD671713F5033E4D1ED71AF993E742652652F95623EB559780649"
@@ -1230,24 +1245,19 @@
     "sha256": "AFAE882CE8F7DBDE0639731A141CFE3405EBA214076C46AFB04E6BFB9EFBAA06"
   },
   {
-    "path": "usr/share/yosys/quicklogic/qlf_k6n10f/libmap_brams_map.v",
-    "length": 14121,
-    "sha256": "1A00E2EB6BC595EB2E097BA1B392BA118F5B1FB146182A39F6E31E70D61BC0A2"
-  },
-  {
     "path": "usr/share/yosys/quicklogic/qlf_k6n10f/libmap_brams.txt",
     "length": 352,
     "sha256": "18A3881F56566FB8C52D8D1403B592E3757EF90597603EF0E4B7CDFA928A2132"
   },
   {
+    "path": "usr/share/yosys/quicklogic/qlf_k6n10f/libmap_brams_map.v",
+    "length": 14121,
+    "sha256": "1A00E2EB6BC595EB2E097BA1B392BA118F5B1FB146182A39F6E31E70D61BC0A2"
+  },
+  {
     "path": "usr/share/yosys/quicklogic/qlf_k6n10f/sram1024x18_mem.v",
     "length": 1128,
     "sha256": "B553BBF5369F4070BF579BD28A2D2CA1E68B4CCA14AD10B00CFDCE08D1504E12"
-  },
-  {
-    "path": "usr/share/yosys/quicklogic/qlf_k6n10f/TDP18K_FIFO.v",
-    "length": 10404,
-    "sha256": "935015AF0A4E437BE9C685806DC851A6635B9DC60262D55F0C4C73E95726B418"
   },
   {
     "path": "usr/share/yosys/quicklogic/qlf_k6n10f/ufifo_ctl.v",
@@ -1280,6 +1290,11 @@
     "sha256": "10A598F1562AE48A429834D0022E13B449A7FFAA14DA8AF1DFE8E7E5607CD794"
   },
   {
+    "path": "usr/share/yosys/sky130_fd_sc_hd__tt_025C_1v80.lib",
+    "length": 12800135,
+    "sha256": "EC0E1067A35C8BF20B11E58D1E8AC53326067E4DAC84A125CC1B917A3518D0D9"
+  },
+  {
     "path": "usr/share/yosys/smtio.py",
     "length": 48785,
     "sha256": "89A29115CCCF1369A5E4CA44A6F24F70A63D285FDBC32503B98B4E87CBF4546A"
@@ -1310,19 +1325,14 @@
     "sha256": "6060E135EE7CC4A391D06547F0C6F37BF6DA55878CC58BE89165078526B04A55"
   },
   {
-    "path": "usr/share/yosys/xilinx/brams_xc2v_map.v",
-    "length": 11752,
-    "sha256": "21B9DF7EF7E879D803EF5AA15A63DCA8D2C6C9A4FC6A0120940050BA54D709F1"
-  },
-  {
     "path": "usr/share/yosys/xilinx/brams_xc2v.txt",
     "length": 665,
     "sha256": "ABF9E8AEA3C3C5935E16114574E77C3D2D0B63A9D709B2D400F031BB5EB1B67D"
   },
   {
-    "path": "usr/share/yosys/xilinx/brams_xc3sda_map.v",
-    "length": 5591,
-    "sha256": "C9780D27AAC8D2B749B6D06DE8583B2B0BD276F109C1A3DFAD0B87349445399A"
+    "path": "usr/share/yosys/xilinx/brams_xc2v_map.v",
+    "length": 11752,
+    "sha256": "21B9DF7EF7E879D803EF5AA15A63DCA8D2C6C9A4FC6A0120940050BA54D709F1"
   },
   {
     "path": "usr/share/yosys/xilinx/brams_xc3sda.txt",
@@ -1330,14 +1340,19 @@
     "sha256": "28B303DADE5811F5394EBD320E18650F1D5DA6D77DC97C0895F8D3B36D8BD426"
   },
   {
-    "path": "usr/share/yosys/xilinx/brams_xc4v_map.v",
-    "length": 3501,
-    "sha256": "CA785C3DE3C76B7B1F4E8B9CC8A28AD27E001836CA2D67DD0479E8E8C2EB34A0"
+    "path": "usr/share/yosys/xilinx/brams_xc3sda_map.v",
+    "length": 5591,
+    "sha256": "C9780D27AAC8D2B749B6D06DE8583B2B0BD276F109C1A3DFAD0B87349445399A"
   },
   {
     "path": "usr/share/yosys/xilinx/brams_xc4v.txt",
     "length": 3268,
     "sha256": "13E895E452AF7E34161AA7572F4E11AB81D787FC1B9B85D10C713F03554B85F2"
+  },
+  {
+    "path": "usr/share/yosys/xilinx/brams_xc4v_map.v",
+    "length": 3501,
+    "sha256": "CA785C3DE3C76B7B1F4E8B9CC8A28AD27E001836CA2D67DD0479E8E8C2EB34A0"
   },
   {
     "path": "usr/share/yosys/xilinx/brams_xc5v_map.v",
@@ -1355,14 +1370,14 @@
     "sha256": "8B8D9987D057E1128402F492D66D7F1A1E3A858667029A6B3720894514DD1D24"
   },
   {
-    "path": "usr/share/yosys/xilinx/brams_xcv_map.v",
-    "length": 5210,
-    "sha256": "F7A79F9452FE34079DBE7B79228E905E0E71ABA81699E06B09442AE28A2E5363"
-  },
-  {
     "path": "usr/share/yosys/xilinx/brams_xcv.txt",
     "length": 302,
     "sha256": "3B9EF4D87CD29044D0F6DE58A3F2F820FA8472A0618F49CBA1D1531644E4AF3A"
+  },
+  {
+    "path": "usr/share/yosys/xilinx/brams_xcv_map.v",
+    "length": 5210,
+    "sha256": "F7A79F9452FE34079DBE7B79228E905E0E71ABA81699E06B09442AE28A2E5363"
   },
   {
     "path": "usr/share/yosys/xilinx/cells_map.v",
@@ -1390,14 +1405,14 @@
     "sha256": "7B99FF5C1B9C1705C64A7CEFBF29105655DD268192CCF4CF982B2BB18380F0AC"
   },
   {
-    "path": "usr/share/yosys/xilinx/lutrams_xc5v_map.v",
-    "length": 19522,
-    "sha256": "A88EF19A3318A4B45655D826BFCB80F17BD241FA4F573FCA8DCD6B12C5640CFF"
-  },
-  {
     "path": "usr/share/yosys/xilinx/lutrams_xc5v.txt",
     "length": 1364,
     "sha256": "88B460C2A164059C4FB7CF89F71F7A657A993905C275E6ACD8685A316D3A8CE9"
+  },
+  {
+    "path": "usr/share/yosys/xilinx/lutrams_xc5v_map.v",
+    "length": 19522,
+    "sha256": "A88EF19A3318A4B45655D826BFCB80F17BD241FA4F573FCA8DCD6B12C5640CFF"
   },
   {
     "path": "usr/share/yosys/xilinx/lutrams_xcu.txt",
@@ -1405,14 +1420,14 @@
     "sha256": "80AA75E6797D1F167CCDE4F43322B09F528AC766133BB8A856114EFC15BB6D94"
   },
   {
-    "path": "usr/share/yosys/xilinx/lutrams_xcv_map.v",
-    "length": 3209,
-    "sha256": "D25D077D95AE9563B44B07A15FF3653A1F16539CE4962DB243CC9C47CB9DFAA8"
-  },
-  {
     "path": "usr/share/yosys/xilinx/lutrams_xcv.txt",
     "length": 797,
     "sha256": "B1F1B6AB0AD11E215430003725E0121343BF3BC490A71C4FEF906E405117B387"
+  },
+  {
+    "path": "usr/share/yosys/xilinx/lutrams_xcv_map.v",
+    "length": 3209,
+    "sha256": "D25D077D95AE9563B44B07A15FF3653A1F16539CE4962DB243CC9C47CB9DFAA8"
   },
   {
     "path": "usr/share/yosys/xilinx/mux_map.v",
@@ -1420,14 +1435,14 @@
     "sha256": "1F19D8E13E7CA893151339322090E6995C6E077C0EF6AA4C9BEBD081F681FDA6"
   },
   {
-    "path": "usr/share/yosys/xilinx/urams_map.v",
-    "length": 3552,
-    "sha256": "DF7FBA6F6FFBEB2B617FCCAD04D500DB93ED191EEB66D68515BE242C768880B3"
-  },
-  {
     "path": "usr/share/yosys/xilinx/urams.txt",
     "length": 617,
     "sha256": "47AD642D8260CEF7BBAC082ED16597BE0F38437A468D213544D70319A2878314"
+  },
+  {
+    "path": "usr/share/yosys/xilinx/urams_map.v",
+    "length": 3552,
+    "sha256": "DF7FBA6F6FFBEB2B617FCCAD04D500DB93ED191EEB66D68515BE242C768880B3"
   },
   {
     "path": "usr/share/yosys/xilinx/xc3s_mult_map.v",

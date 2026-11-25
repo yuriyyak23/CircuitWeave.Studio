@@ -241,3 +241,216 @@ dotnet run --project tests\CircuitWeave.Studio.ToolProviders.Smoke --no-restore 
 ```
 
 Pass: cancellation arrived after WSL analysis had started; the host observed all three expected launcher phases, refused staged write/file rename/parent-directory substitution, and returned no JSON. This verifies host-side stage integrity and cancellation response, not termination of arbitrary WSL descendants after a hostile guest escape. Combined with the UIA nextpnr cancellation replay above, explicit UI cancellation is exercised for both routes; aggregate cgroup cleanup remains unimplemented.
+
+### Итог product WSL cgroup v2 и Stage 8 experiment · 2026-11-25
+
+Актуальная рабочая ревизия Studio: 6aaff761421b8c66e432d8618f5cfd5685e9fa1f (проверки поверх незакоммиченного дерева). Product host требует уникальную WSL cgroup v2 для каждого Yosys/nextpnr запуска: memory.max=4294967296, memory.swap.max=0, pids.max=64, cpu.max=200000 100000, memory.oom.group=1. Root bootstrap переходит в cgroup до закреплённого setpriv; EDA запускается UID/GID 65534, без supplementary groups и effective capabilities. Отдельный WSL root cleanup обязателен после success/cancel/timeout; неподтверждённый cleanup блокирует результат. При недоступном cgroup/helper/controller запуск EDA прекращается до старта.
+
+Проверки из корня Studio с профилем samples/HybridCPU/external-tools.local.json:
+
+- --wsl-cgroup-boundary-probe <profile> — PASS: nobody увидел 4 GiB/0 swap/64 PIDs/2 CPU, capabilities равны нулю.
+- --wsl-cgroup-physical-experiment <profile> — PASS: полный Yosys→nextpnr повторён в product cgroup; candidate utilization 34/7680 ICESTORM_LC и 128/256 SB_IO, CompletedUnqualified. SHA входа DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4, Yosys 30AA795BEC7533DAC08BAD56309EDB6AC70DD33F017C28082D3C1DAE1012112F, netlist 9A6EF59E476E80A7BFA074A978A69125CADE4F7B4DC08C8777461AB6138C2289, ASC 60784FEC96BF04EE1042F94BF13239CB1DCF8B6E6EE871E06578F8459724676F, report C23CD3C134AFAAB4EE30AA73463C7102B4691B77A7C13D6A82D32AB68BEEF291.
+- --yosys-wsl-aggregate-memory-cap-probe <profile> — PASS: test cgroup at 64 MiB killed synthetic 12M-bit XOR (oom_kill=5), Blocked without JSON; stage and cgroup cleaned.
+- --yosys-wsl-production-memory-cap-probe <profile> — PASS: production RLIMIT_AS=2 GiB refused allocation before JSON; Blocked and stage removed.
+- --yosys-wsl-process-cap-probe <profile> and --yosys-wsl-inflight-cancel-probe <profile> — PASS: fork capped; cancellation returned without JSON and stage write/rename/parent substitution were refused.
+- --yosys-wsl-broad-acl-include-probe <profile> and --yosys-wsl-path-alias-probe <profile> alias_probe — PASS: outside include with broad Windows ACL and /mnt/c, /mnt/C, //mnt/c, C:/ aliases refused without JSON.
+- --wsl-cgroup-cleanup-failure-probe — PASS: injected cleanup failure blocks even success-shaped guest output.
+
+samples/HybridCPU/Open-HybridCPU-UIv2.cmd -> Run-CircuitWeave-Studio.cmd was rerun; UIv2 loaded HybridCPU Studio examples — NOT VERIFIED, and accessibility tree exposed Stage 08 Physical Design. Automated UIA E2E on isolated apphost verifies passive startup, explicit top, repeated Yosys HX, nextpnr cancel without artifact, two repeatable boardless results, visible input/tool/runtime/output SHA. Yosys reports mapped logical structure (SB_LUT4=32, SB_CARRY=31), not ASIC area. nextpnr reports HX8K/CT256 candidate resource use without board/PCF/clocks/timing constraints. Core lineage remains Unmapped.
+
+Network namespace check: both fixed product argv use bubblewrap --unshare-all. Compared active Ubuntu WSL addresses/routes with a one-off bubblewrap shell using the distro filesystem read-only: host had eth0 IPv4 172.19.184.78/20 and a default route; the isolated shell exposed only loopback 127.0.0.1/8 and no IPv4 routes. This is a direct namespace sanity check, not an adversarial egress test against all possible kernel/WSL channels. The first ad-hoc attempt lacked the runtime loader mounts and did not start; it is not counted as a pass.
+
+Not covered: privileged Windows raw-volume/reparse replacement; real root cgroup cleanup failure (only injected); production 4 GiB sustained OOM (the aggregate OOM test uses 64 MiB and the separate process test exercises 2 GiB RLIMIT_AS). An injected unavailable-controller probe verifies failure before the guest command and cleanup of the absent group; it does not emulate every WSL controller failure. Native UIA/Narrator/keyboard-focus/High Contrast/DPI matrix remains incomplete. OpenROAD/OpenSTA/ASIC library/power/timing flow are not configured. Qualified physical design remains gated on Core-owned artifact IDs/SHA/endpoints/lineage and independent verifier.
+
+Runtime and namespace details: the active pinned Yosys WSL runtime identity shown in UI is E3FC71E404BC3CE5C67B6B5E0A45381096D691B9F1B5EF72FFF25D78D82B7180; executable SHA 30AA795BEC7533DAC08BAD56309EDB6AC70DD33F017C28082D3C1DAE1012112F. The cgroup helper source SHA is 1F201B3CB0E1581A779133F7C61318E48CC3FBA322CA6B03ED904B2B382E3BDF; pinned binary SHA 7B50400E13E3B18DFA534DCB440CFF3B7AF29FF671646E3AD8A906F50B6DE2EB. Source compiler/provenance and pin refresh instructions are maintained in samples/HybridCPU/README.md. The --wsl-cgroup-unavailable-probe simulates controller failure and confirms exit 125 before setpriv/EDA plus absent-group cleanup; it does not emulate every WSL failure mode.
+
+### Exact replay commands · 2026-11-25
+
+From the Studio checkout root (PowerShell):
+
+    $profilePath = (Resolve-Path 'samples\HybridCPU\external-tools.local.json').Path
+    dotnet run --project tests\CircuitWeave.Studio.ToolProviders.Smoke --no-restore -- --wsl-cgroup-boundary-probe $profilePath
+    dotnet run --project tests\CircuitWeave.Studio.ToolProviders.Smoke --no-restore -- --wsl-cgroup-physical-experiment $profilePath
+    dotnet run --project tests\CircuitWeave.Studio.ToolProviders.Smoke --no-restore -- --wsl-cgroup-unavailable-probe
+    dotnet run --project tests\CircuitWeave.Studio.ToolProviders.Smoke --no-restore -- --wsl-cgroup-cleanup-failure-probe
+    dotnet run --project tests\CircuitWeave.Studio.ToolProviders.Smoke --no-restore
+    dotnet run --project tests\CircuitWeave.Studio.UIv2.Smoke --no-restore -p:Platform=x64
+    cmd /d /c samples\HybridCPU\Open-HybridCPU-UIv2.cmd
+
+The network namespace comparison used:
+
+    wsl.exe -d Ubuntu --exec /usr/sbin/ip -brief -4 addr
+    wsl.exe -d Ubuntu --exec /usr/sbin/ip -4 route
+    wsl.exe -d Ubuntu --exec /usr/bin/bwrap --unshare-all --ro-bind / / --proc /proc --dev /dev /usr/sbin/ip -brief -4 addr
+    wsl.exe -d Ubuntu --exec /usr/bin/bwrap --unshare-all --ro-bind / / --proc /proc --dev /dev /usr/sbin/ip -4 route
+
+The first two commands showed host eth0 and a default route; the last two showed loopback only and no IPv4 route. The read-only root bind was used solely for this one-off observation; product EDA invocations retain their narrower runtime/stage mounts.
+
+### Production 4 GiB aggregate quota stress · 2026-11-25
+
+The previously untested production-sized cgroup ceiling was exercised through the actual pinned Yosys host path. The test starts four concurrent Yosys processes, each with the normal per-process RLIMIT_AS of 2 GiB, inside one production cgroup configured at 4 GiB RAM, zero swap, 64 PIDs, two CPU cores and memory.oom.group=1. The synthetic input is a 12M-bit XOR fixture and is not sample RTL.
+
+Exact command:
+
+    $profilePath = (Resolve-Path 'samples\HybridCPU\external-tools.local.json').Path
+    dotnet run --project tests\CircuitWeave.Studio.ToolProviders.Smoke --no-restore -- --yosys-wsl-production-aggregate-memory-cap-probe $profilePath
+
+Pass: Yosys analysis was killed/refused by the aggregate cgroup (memory.events oom_kill=5 on the latest run); host returned Blocked with no JSON. The harness independently confirmed both one-shot cgroups were absent after cleanup and the private stage had been deleted. A root WSL inventory immediately after completion found no cw-studio-* cgroups. WSL reported MemAvailable about 15.3 GiB before the test; the 4 GiB group bounded the workload.
+
+This proves the configured 4 GiB aggregate cap can terminate a real pinned Yosys workload under concurrent pressure. It does not prove behavior under every machine load, kernel/WSL failure, or repeated OOM sequence. The production cap and injected 64 MiB boundary are both covered; production per-process RLIMIT_AS remains 2 GiB.
+
+### Current producer and ASIC tool inventory · 2026-11-25
+
+Rechecked Core at HEAD 66ffa4af96c3a8dbb1fb65f8cb8b31b1c3acae2c; its worktree was clean. src/CircuitWeave.Orchestration/External/README.md describes declarations only; Ice40Hx8kTargetImplementationProvider returns NotRun after preflight, and the Sky130 descriptor provider also refuses native execution. The Core source therefore does not publish an executed synthesis/physical chain or exact design endpoints for the sample. HardwareBridge was not changed.
+
+Local package/path inventory found no OpenROAD, OpenSTA or standalone STA executable, no Liberty/LEF/DEF PDK collateral. The OSS CAD Suite contains a Sky130 behavioral Verilog model and an SDC stub, neither suitable for ASIC area/timing. OpenROAD/OpenSTA installation would not produce a defensible result without a Core-owned netlist/lineage, constraints, process/library and units. The existing pinned nextpnr HX8K candidate remains the executable Stage 8 experiment; no ASIC area or power result is claimed.
+
+### NTFS junction alias at the pinned Yosys runtime root · 2026-11-25
+
+A directory junction can be created by this Windows user without symlink privilege. The generic --validate-profile mode accepts the declaration because it does not capture the WSL runtime. The product cgroup-boundary probe does capture the runtime; with RuntimeDirectory redirected through the junction, YosysWslRuntimeSnapshot rejected the reparse path before WSL launch.
+
+Reproduction from the Studio checkout root (the probe is expected to fail its runtime capture; the wrapper below asserts the exact failure):
+
+    $ErrorActionPreference = 'Stop'
+    $sourceProfile = (Resolve-Path 'samples\HybridCPU\external-tools.local.json').Path
+    $profile = Get-Content -LiteralPath $sourceProfile -Raw | ConvertFrom-Json
+    $tempRoot = Join-Path $env:TEMP ('cw-yosys-junction-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tempRoot | Out-Null
+    $junction = Join-Path $tempRoot 'runtime'
+    $probeProfile = Join-Path $tempRoot 'external-tools.local.json'
+    try {
+        New-Item -ItemType Junction -Path $junction -Target (Resolve-Path 'samples\HybridCPU\yosys-wsl-runtime').Path | Out-Null
+        $profile.yosysWslRuntime.runtimeDirectory = $junction
+        [IO.File]::WriteAllText($probeProfile, ($profile | ConvertTo-Json -Depth 64), [Text.UTF8Encoding]::new($false))
+        $output = (& dotnet run --project tests\CircuitWeave.Studio.ToolProviders.Smoke --no-restore -- --wsl-cgroup-boundary-probe $probeProfile 2>&1 | Out-String)
+        $probeExit = $LASTEXITCODE
+        if ($probeExit -eq 0 -or $output -notmatch 'Reparse point or symbolic link rejected') { throw "Unexpected probe result: $output" }
+        'PASS: product runtime capture rejected junction before WSL launch'
+    } finally {
+        if (Test-Path -LiteralPath $junction) { Remove-Item -LiteralPath $junction }
+        if (Test-Path -LiteralPath $probeProfile) { Remove-Item -LiteralPath $probeProfile }
+        if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot }
+    }
+
+Observed: IOException at SafeToolPaths.CheckComponentsNoLinks → YosysWslRuntimeSnapshot.CaptureAsync, before any WSL phase. This covers a pre-existing unprivileged directory junction at the pinned runtime root. Privileged raw-volume and in-flight reparse replacement remain untested.
+
+Automated regression command for the same unprivileged junction case:
+
+    $profilePath = (Resolve-Path 'samples\HybridCPU\external-tools.local.json').Path
+    dotnet run --project tests\CircuitWeave.Studio.ToolProviders.Smoke --no-restore -- --wsl-runtime-junction-probe $profilePath
+
+Pass: the harness creates an NTFS junction to the current pinned runtime, confirms the reparse attribute, calls the actual YosysWslRuntimeSnapshot capture and requires the exact reparse refusal. No WSL process is started; the fixture is removed in finally.
+
+## Runtime lease during execution · 2026-11-25
+
+A staged runtime could previously be hash-verified during copy and then remain replaceable while WSL was using its path. Yosys now opens every copied runtime file with a read-only Windows share lease and rehashes the opened handle against the pinned digest before its first WSL command. nextpnr does the same for both its tool runtime and sandbox runtime. Leases remain held through guest completion/cancellation and are disposed before stage cleanup. This narrows the remaining local race to path resolution before a lease handle is acquired; privileged raw-volume changes and an adversarial reparse swap in that check/open window are still NotRun.
+
+Reproduction uses the product routes:
+
+    $profilePath = (Resolve-Path 'samples\HybridCPU\external-tools.local.json').Path
+    dotnet run --project tests\CircuitWeave.Studio.ToolProviders.Smoke --no-restore -- --yosys-wsl-inflight-cancel-probe $profilePath
+
+The Yosys probe cancels during an active cgroup-supervised invocation after attempting staged source and pinned Yosys runtime write, file rename and runtime-directory move. Every operation was refused; cancellation returned no JSON and cgroup/stage cleanup completed. For nextpnr, use the boardless command documented in samples\HybridCPU\physical-experiment\README.md; the in-flight probe similarly attempted mutation of the netlist, pinned nextpnr executable and runtime directory. All were refused, no ASC was accepted on cancellation, and two completed runs reproduced ASC SHA 60784FEC96BF04EE1042F94BF13239CB1DCF8B6E6EE871E06578F8459724676F and report SHA C23CD3C134AFAAB4EE30AA73463C7102B4691B77A7C13D6A82D32AB68BEEF291.
+
+The ToolProviders smoke includes a synthetic lease test proving write/rename denial while open and successful cleanup after release. Full smoke: 308 assertions. This does not prove race-free Windows path resolution; keep raw-volume, privileged, and pre-open reparse replacement tests open.
+
+## Forced reparse substitution at staged runtime open · 2026-11-25
+
+The previous post-lease record left the CheckComponentsNoLinks→open race untested. PinnedRuntimeLease now opens staged directories and files with Windows CreateFile using FILE_FLAG_OPEN_REPARSE_POINT, validates FileAttributeTagInfo on the opened handle, pins directory ancestry without write/delete sharing, and hashes each opened file handle before guest launch. The smoke harness deterministically moves a valid runtime directory aside and installs an NTFS junction to a different external tree after the path check but before CreateFile. The no-follow native open rejects the reparse handle; the fixture is restored and removed. Full ToolProviders smoke now passes 309 assertions.
+
+Product Yosys HX and nextpnr boardless runs were repeated with native handles held through WSL; both passed with the existing pinned outputs and identities. Product cancellation probes still refused staged input/runtime write, rename and directory substitution. The tested runtime-root swap window is closed for this NTFS junction case. A race in an ancestor above the private stage root, volume/device alias manipulation and privileged raw-volume replacement remain NotRun and must not be inferred from this probe.
+
+    dotnet run --project tests\CircuitWeave.Studio.ToolProviders.Smoke --no-restore
+
+The reported test is: “staged runtime leases reject writes and path renames; forced junction substitution between check/open is rejected”.
+
+## Native UI replay with no-follow runtime leases · 2026-11-25
+
+Rebuilt the current dirty UIv2 x64 apphost into %TEMP%\cw-stage8-native-nofollow-e2e and ran the existing Windows UIA acceptance against samples\HybridCPU\studio.project.json plus external-tools.local.json. Build: 0 errors, 63 warnings. Native E2E passed passive startup (no implicit EDA), opened Physical Design, selected scalar_addw_preview, completed and repeated Yosys HX, cancelled nextpnr without utilization output, then completed and repeated nextpnr with pinned candidate metrics and Unmapped lineage. This confirms the Windows native no-follow runtime handles remain compatible with actual UI-driven Yosys/nextpnr execution, not only the command-line product probes.
+
+The no-follow regression specifically forces a junction swap between path check and native open and rejects it. The path above the stage root and privileged raw-volume/device aliases remain outside this evidence.
+
+## Stage-ancestor junction substitution · 2026-11-25
+
+Added resolved-path verification for every native runtime/stage handle using GetFinalPathNameByHandleW. The opened directory's normalized final path must equal its canonical expected path; a handle opened through a parent junction is rejected even though the final stage directory itself has no reparse attribute.
+
+The deterministic smoke moves the checked stage parent aside and inserts an NTFS junction to a different parent immediately before opening the stage root. Native open reaches the alternate ordinary stage directory, but the resolved handle path differs and the lease refuses before any EDA process. Together with the forced runtime-root swap test, ToolProviders smoke now passes 310 assertions.
+
+After this change, actual pinned Yosys HX again completed (32 SB_LUT4, 31 SB_CARRY, 0 registers) and boardless nextpnr again completed/repeated (34/7680 ICESTORM_LC, 128/256 SB_IO, same report/ASC hashes). The UI-driven native acceptance is being replayed against this exact build. A swap in ancestors above the stage root's test base, DOS device/volume aliases, and privileged raw-volume mutation remain NotRun; path resolution uses a DOS volume path and fails closed on a differing resolved path.
+
+**Current resolved-path build native acceptance · 2026-11-25:** Rebuilt current UIv2 x64 apphost and reran NativeE2E after adding GetFinalPathNameByHandleW equality checks. PASS: passive sample/profile open, explicit top, two Yosys HX results, nextpnr Cancel without utilization, then completed and repeated nextpnr with pinned candidate metrics/Unmapped lineage. Incremental apphost build: 0 errors; NativeE2E build: 0 errors; UIv2 smoke: 1,123 checks. The full ToolProviders smoke immediately before this UI replay passed 310 assertions. Thus the current no-follow plus resolved-path implementation works through the native UI. Only aliases above the test base, device/volume aliases, and privileged raw-volume changes remain NotRun.
+
+## DOS drive alias inventory and refusal · 2026-11-26
+
+The host inventory showed C: as the only mounted filesystem drive, two additional fixed volumes with no mount points, and no pre-existing SUBST mappings. System32\subst.exe is available, and an unused Z: mapping was created without elevation for the smoke. The test pointed Z: at a temporary stage containing a pinned runtime; PinnedRuntimeLease refused specifically because QueryDosDeviceW reported a DOS drive substitution. The test removed Z: in finally. A subsequent drive/alias and temp-fixture inventory showed only C: and the ordinary Temp PSDrive; no Z: mapping or test fixture remained.
+
+SafeToolPaths now permits local HarddiskVolume<N> targets and Volume{GUID} drive mappings and rejects SUBST/nonlocal DOS-device mappings. Combined with no-follow handles, opened-handle final-path equality, forced runtime junction, forced stage-ancestor junction and SUBST drive tests, ToolProviders smoke passes 311 assertions. UIv2 smoke passes 1,123; current native UIA E2E passes passive open, Yosys repeat, nextpnr cancel and nextpnr result/repeat.
+
+Raw volume access was not exercised: two fixed volumes reported by mountvol have no mount points. Privileged raw-volume mutation and device/volume alias cases remain NotRun. The active route does not require mounting those volumes.
+
+## Native UIA through the sample CMD · 2026-11-26
+
+NativeE2E now accepts --sample-cmd <Open-HybridCPU-UIv2.cmd> <studio.project.json> <external-tools.local.json>. It invokes the actual sample CMD and attaches to the new UIv2 window. Current exact command:
+
+    dotnet build tests\CircuitWeave.Studio.UIv2.NativeE2E\CircuitWeave.Studio.UIv2.NativeE2E.csproj -c Debug
+    dotnet run --project tests\CircuitWeave.Studio.UIv2.NativeE2E\CircuitWeave.Studio.UIv2.NativeE2E.csproj -c Debug --no-build -- --sample-cmd (Resolve-Path 'samples\HybridCPU\Open-HybridCPU-UIv2.cmd').Path (Resolve-Path 'samples\HybridCPU\studio.project.json').Path (Resolve-Path 'samples\HybridCPU\external-tools.local.json').Path
+
+Pass: sample CMD loaded its configured publication/profile without implicit WSL/EDA, UIA selected scalar_addw_preview, two explicit Yosys HX results appeared, nextpnr Cancel produced no utilization, then completed/repeated nextpnr displayed pinned unqualified metrics and Unmapped lineage. The wrapper and UI process both exited cleanly. This closes native launch/action validation for the documented sample command, not qualification of the design.
+
+## Volume GUID and physical-device path refusal · 2026-11-26
+
+The current C: Volume GUID path and the Windows raw-device namespace were passed to the real Yosys product action with a no-launch runner. Both were rejected as Blocked during runtime-profile path validation; the runner invocation count remained zero and the WSL PID set did not change. No raw device or volume was opened.
+
+Reproduction:
+
+    $profilePath = (Resolve-Path 'samples\HybridCPU\external-tools.local.json').Path
+    $volumeAlias = (Get-Volume -DriveLetter C).Path + 'cw-device-alias-probe'
+    dotnet run --project tests\CircuitWeave.Studio.ToolProviders.Smoke --no-restore -- --yosys-wsl-device-alias-probe $profilePath $volumeAlias '\\.\PhysicalDrive0'
+
+Pass observed:
+- Volume GUID: \\?\Volume{d921b015-4213-42e2-8513-2c022d039ef3}\cw-device-alias-probe
+- Physical device: \\.\PhysicalDrive0
+
+This is a path-alias refusal test, not raw-volume I/O. The two additional fixed volumes reported by mountvol still have no mount points; direct privileged/raw-volume mutation remains NotRun.
+
+Follow-up read-only enumeration (2026-11-26): `Get-Volume` exposed one filesystem volume without a drive letter, `\\?\Volume{f7cc034e-5c86-47a4-97da-b4c4f1e50d2d}\` (NTFS, 947,908,608 bytes). `Get-ChildItem -Force` succeeded on its Volume GUID path. A bounded recursive filename-only search visited three entries and found no OpenROAD/OpenSTA, Liberty/LEF, Sky130 or ASAP7 names. This establishes ordinary filesystem enumeration access for that volume; it does not test raw-device access, write access, or the second fixed volume reported by `mountvol` (which `Get-Volume` did not expose in this query). No files were opened for content and no volume was modified. ASIC collateral remains unavailable through the checked profile/package search and this one volume's visible namespace.
+
+## 8.3 short-name alias refusal · 2026-11-26
+
+`GetShortPathNameW` returned a distinct path for the pinned runtime directory: `C:\Users\Yuriy\Desktop\CIRCUI~1\samples\HYBRID~1\YOSYS-~1`. Passing this alias to the actual Yosys WSL product action with the no-launch runner returned `Blocked`; invocation count stayed zero. The final opened-handle path check detects that the alias resolves to a different canonical name. No WSL process was started and no files were changed.
+
+Reproduction:
+
+    $profilePath = (Resolve-Path 'samples\HybridCPU\external-tools.local.json').Path
+    # GetShortPathNameW(runtimeDirectory) => C:\Users\Yuriy\Desktop\CIRCUI~1\samples\HYBRID~1\YOSYS-~1
+    dotnet run --project tests\CircuitWeave.Studio.ToolProviders.Smoke --no-restore -- --yosys-wsl-device-alias-probe $profilePath 'C:\Users\Yuriy\Desktop\CIRCUI~1\samples\HYBRID~1\YOSYS-~1'
+
+The shared probe also checks Volume GUID and raw-device aliases. This covers this host's available 8.3 spelling only; it does not exhaust filesystem aliases or privileged namespace mutation.
+
+## Ancestor-above-test-base reparse race · 2026-11-26
+
+Extended `PinnedRuntimeLeaseSmoke` with a deterministic swap one directory above the stage test base. At the callback boundary after component checks and before `CreateFileW`, the test renames that ancestor and replaces it with an NTFS junction to a parallel tree containing different bytes. The no-follow handle's resolved-path comparison rejects the redirected staging-root open. The fixture restores the original ancestor and removes its temporary tree. Full ToolProviders smoke passes **312 assertions** with this additional case; Windows symlink creation itself remains skipped where the separate Icarus symlink fixture lacks privilege. This covers ordinary unprivileged junction substitution at the tested depth, not kernel/admin namespace changes.
+
+## Pinned SKY130 HD Liberty area action · 2026-11-26
+
+Added the upstream SKY130 HD typical-corner Liberty asset to the optional Yosys runtime map: 12,800,135 bytes, SHA-256 `EC0E1067A35C8BF20B11E58D1E8AC53326067E4DAC84A125CC1B917A3518D0D9`, source OpenROAD Flow Scripts commit `7aee0ab06c2d77b794ed8ae8f21883af676ce8d0`, Git blob `5773657fe730d984ac06726d0addfdad80395b9b`. The full profile identity with this extra pin is `BEA40DBD6918942D0FFD669F0FEF1F5E0DF6439D9232B93FF2B7086DA76A7966`. Generic and iCE40 runs capture/copy only their original required keys; the new explicit area mode includes and leases the Liberty file.
+
+Actual product-host command (the mode is repeated twice, and each run checks the exact input/runtime/library pins and Yosys stat JSON):
+
+    dotnet run --project tests\CircuitWeave.Studio.ToolProviders.Smoke --no-restore -- --yosys-wsl-sky130-area-experiment (Resolve-Path 'samples\HybridCPU\external-tools.local.json').Path (Resolve-Path 'samples\HybridCPU\scalar_addw.sample.sv').Path scalar_addw_preview (Join-Path (Resolve-Path 'samples\HybridCPU\physical-experiment\asic').Path 'sky130hd-area-stat.json')
+
+Pass: `scalar_addw_preview` mapped to 150 cells / 17 SKY130 HD cell types, Liberty area `982.192 µm²`; repeated stats SHA-256 `13DE98C9BCA2135D1C1D459F45170067B1A5EAF64A3C8D422FAA8D22695856C0`. The Yosys ELF SHA is `30AA795BEC7533DAC08BAD56309EDB6AC70DD33F017C28082D3C1DAE1012112F`; source SHA is `DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4`. The sample-only report is kept outside `studio.project.json` at `samples/HybridCPU/physical-experiment/asic/sky130hd-area-stat.json`.
+
+The Liberty scale was cross-checked read-only against the matching merged LEF from the same upstream commit: `sky130_fd_sc_hd__a2111o_1` Liberty area `11.2608` matches LEF dimensions `4.14 µm × 2.72 µm = 11.2608 µm²`. UIv2 summary labels this as pre-placement mapped standard-cell area at typical 25 °C / 1.80 V. No SDC, load/drive assumptions or placement was supplied; timing, power, P&R, DRC/LVS, signoff and producer lineage remain NotRun/Unmapped. The upstream PDK marks its release an experimental preview; see [the sample ASIC experiment record](../../samples/HybridCPU/physical-experiment/asic/README.md).
+
+Follow-up compared all 17 distinct cell types in the saved Yosys statistics report against the same-commit merged LEF: **17/17 Liberty cell area values exactly matched `SIZE width × height` in µm²** within 1e-6. The sample now keeps exact `sky130hd/lock.json` provenance plus the matching `.tlef` and merged `.lef` collateral for future work; the runtime profile stages only the Liberty file for this Yosys area action. The LEF files do not imply that OpenROAD was installed or run.
+
+## Physical tool/runtime inventory refresh · 2026-11-26
+
+PATH and the active local profile contain no OpenROAD, OpenSTA or STA action/pin. A targeted package search for OpenROAD/OpenSTA/STA, Sky130, Liberty and LEF found only the existing behavioral sky130_fd_sc_hd.v example; no Liberty/LEF technology collateral is available. Thus installing another ASIC executable would still not enable a defensible area/STA route. The current practical route remains pinned Yosys iCE40 HX plus pinned nextpnr-ice40 boardless experiment, with all metrics unqualified and no ASIC area/power claim.
+
+## OpenROAD package and floorplan/place probe · 2026-11-26
+
+The earlier PATH/profile inventory above remains an accurate snapshot of the original Ubuntu 26.04 distribution. Follow-up found an official OpenROAD prebuilt for Ubuntu 24.04 and registered a separate `Ubuntu-24.04` WSL distribution, leaving `Ubuntu` untouched. OpenROAD package version `26Q2-1164-g08f67ee5ec` has SHA-256 `F3F1EEAA18F327503F72CC45DCEF5B1514EC2E89726EC53B4553BF4F951168A3`; installed `/usr/bin/openroad` SHA-256 is `FCD7DCFC37D329BD43A7EDE75805319A2E70E6879DA11D42B4FD1C2E50E645C3`. The separate distro's 569-package manifest and explicit runtime lock are under `samples/HybridCPU/physical-experiment/asic/`.
+
+The pinned sample command stages and verifies all 297 Yosys runtime files plus the RTL, Liberty, technology LEF, and merged cell LEF into a read-only temporary WSL directory; each tool process has a 180 s timeout, 4 GiB address-space limit, 180 s CPU limit, 100 MiB per-file output limit, 32-process limit, and one OpenROAD worker. Two successful fresh runs yielded byte-identical mapped netlist, metrics, DEF, and ODB. All 150 cells were legally placed with no placement failures; mapped-cell area was 982.192 µm² and arbitrary test-core area/utilization were 7,807.488 µm² / 12.5801%. The design still has no SDC; the nominal 100 × 100 µm die and 5 µm margin are test settings. Routing, timing acceptance, power, GDS, DRC/LVS, signoff, producer lineage, and UIv2 OpenROAD invocation remain NotRun/Unmapped. See [the sample report](../../samples/HybridCPU/physical-experiment/asic/openroad-place-probe-report.json) and [the roadmap follow-up](../roadmap/External_Tools_Integration_Queue.md).

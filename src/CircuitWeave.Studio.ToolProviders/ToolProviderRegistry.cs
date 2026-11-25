@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace CircuitWeave.Studio.ToolProviders;
@@ -224,6 +226,7 @@ internal static class SafeToolPaths
     internal static void CheckComponentsNoLinks(string path, bool directory)
     {
         string full = RequireCanonicalAbsolute(path);
+        CheckNoDriveSubstitution(full);
         string root = Path.GetPathRoot(full) ?? throw new IOException("Missing volume root");
         string current = root;
         foreach (string component in full[root.Length..].Split(Path.DirectorySeparatorChar,
@@ -238,6 +241,38 @@ internal static class SafeToolPaths
         if (((finalAttributes & FileAttributes.Directory) != 0) != directory)
             throw new IOException("Unexpected filesystem object type");
     }
+
+    private static void CheckNoDriveSubstitution(string path)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        string root = Path.GetPathRoot(path) ?? throw new IOException("Missing Windows path root.");
+        if (root.Length < 2 || root[1] != ':')
+            throw new IOException("Only local volume drive paths are permitted.");
+        StringBuilder targetBuffer = new(32768);
+        uint length = QueryDosDeviceW(root[..2], targetBuffer, (uint)targetBuffer.Capacity);
+        if (length == 0 || length >= targetBuffer.Capacity)
+        {
+            int error = Marshal.GetLastWin32Error();
+            throw new IOException("Could not verify the Windows drive mapping.", new System.ComponentModel.Win32Exception(error));
+        }
+        string target = targetBuffer.ToString();
+        if (target.StartsWith("\\??\\", StringComparison.OrdinalIgnoreCase))
+        {
+            if (target.StartsWith("\\??\\Volume{", StringComparison.OrdinalIgnoreCase)) return;
+            throw new IOException("DOS drive substitution or path alias rejected.");
+        }
+        const string diskPrefix = "\\Device\\HarddiskVolume";
+        if (!target.StartsWith(diskPrefix, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Nonlocal or aliased Windows drive rejected.");
+        int suffix = diskPrefix.Length;
+        while (suffix < target.Length && char.IsAsciiDigit(target[suffix])) suffix++;
+        if (suffix == diskPrefix.Length || (suffix < target.Length && target[suffix] != '\\'))
+            throw new IOException("Nonlocal or aliased Windows drive rejected.");
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true,
+        EntryPoint = "QueryDosDeviceW")]
+    private static extern uint QueryDosDeviceW(string deviceName, StringBuilder targetPath, uint maxChars);
 
     internal static bool IsForbiddenExecutable(string path)
     {

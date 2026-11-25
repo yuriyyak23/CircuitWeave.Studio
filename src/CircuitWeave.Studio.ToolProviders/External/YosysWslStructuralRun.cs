@@ -11,21 +11,24 @@ namespace CircuitWeave.Studio.ToolProviders.External;
 public enum YosysWslAnalysisMode
 {
     GenericStructure,
-    Ice40HxSynthesis
+    Ice40HxSynthesis,
+    Sky130HdAreaEstimation
 }
 
 internal enum YosysWslTestProbe
 {
     None,
     ProcessCountLimit,
-    MemoryLimit
+    MemoryLimit,
+    AggregateMemoryLimit
 }
 
 public sealed record YosysWslStructuralResult(ToolRunStatus Status, string Message,
     string? ArtifactId = null, string? Top = null, string? SourceSha256 = null,
     string? ToolVersion = null, string? RuntimeIdentitySha256 = null,
     string? Json = null, string? JsonSha256 = null, string? ToolSha256 = null,
-    YosysWslAnalysisMode AnalysisMode = YosysWslAnalysisMode.GenericStructure);
+    YosysWslAnalysisMode AnalysisMode = YosysWslAnalysisMode.GenericStructure,
+    double? CellArea = null, string? CellAreaUnit = null, string? TechnologyLibrarySha256 = null);
 
 /// <summary>One explicit Yosys synthesis run in a pinned WSL/bubblewrap namespace.</summary>
 public sealed class YosysWslStructuralRun
@@ -34,6 +37,7 @@ public sealed class YosysWslStructuralRun
     private readonly int _addressSpaceLimitKiB;
     private readonly YosysWslTestProbe _testProbe;
     private readonly bool _enforceGuestCgroup;
+    private readonly long _guestMemoryLimitBytes;
     private static readonly TimeSpan WallBudget = TimeSpan.FromSeconds(20);
     private const int MaximumCapturedBytes = 1024 * 1024;
     private const int MaximumJsonBytes = 1024 * 1024;
@@ -49,7 +53,8 @@ public sealed class YosysWslStructuralRun
         : this(processRunner, 2 * 1024 * 1024) { }
 
     internal YosysWslStructuralRun(IToolProcessRunner processRunner, int addressSpaceLimitKiB,
-        YosysWslTestProbe testProbe = YosysWslTestProbe.None, bool enforceGuestCgroup = false)
+        YosysWslTestProbe testProbe = YosysWslTestProbe.None, bool enforceGuestCgroup = false,
+        long guestMemoryLimitBytes = 4L * 1024 * 1024 * 1024)
     {
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         if (addressSpaceLimitKiB is < 1024 or > 2 * 1024 * 1024)
@@ -58,6 +63,7 @@ public sealed class YosysWslStructuralRun
         _addressSpaceLimitKiB = addressSpaceLimitKiB;
         _testProbe = testProbe;
         _enforceGuestCgroup = enforceGuestCgroup;
+        _guestMemoryLimitBytes = guestMemoryLimitBytes;
     }
 
     public async Task<YosysWslStructuralResult> RunAsync(YosysWslRuntimeProfile profile,
@@ -70,6 +76,7 @@ public sealed class YosysWslStructuralRun
         if (cancellationToken.IsCancellationRequested)
             return new(ToolRunStatus.Cancelled, "Yosys run cancelled.", AnalysisMode: analysisMode);
         string? stageRoot = null;
+        PinnedRuntimeLease? runtimeLease = null;
         try
         {
             if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
@@ -89,8 +96,9 @@ public sealed class YosysWslStructuralRun
             if (!CryptographicOperations.FixedTimeEquals(inputHash, Convert.FromHexString(expectedDigest)))
                 throw new InvalidDataException("STALE: input bytes do not match the accepted source SHA-256.");
 
-            YosysWslRuntimeSnapshot snapshot = await YosysWslRuntimeSnapshot.CaptureAsync(profile, cancellationToken)
-                .ConfigureAwait(false);
+            bool includeSky130Liberty = analysisMode == YosysWslAnalysisMode.Sky130HdAreaEstimation;
+            YosysWslRuntimeSnapshot snapshot = await YosysWslRuntimeSnapshot.CaptureAsync(profile,
+                cancellationToken, includeSky130HdLiberty: includeSky130Liberty).ConfigureAwait(false);
             string tempRoot = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
             SafeToolPaths.CheckComponentsNoLinks(tempRoot, directory: true);
             DirectoryInfo stage = Directory.CreateTempSubdirectory("cw-yosys-wsl-");
@@ -100,6 +108,8 @@ public sealed class YosysWslStructuralRun
             Directory.CreateDirectory(runtimeRoot);
             Directory.CreateDirectory(inputRoot);
             await CopyRuntimeAsync(snapshot, runtimeRoot, cancellationToken).ConfigureAwait(false);
+            runtimeLease = await PinnedRuntimeLease.OpenAsync(stageRoot, runtimeRoot, snapshot.FileSha256,
+                cancellationToken).ConfigureAwait(false);
 
             string inputPath = Path.Combine(inputRoot, "input.sv");
             await File.WriteAllBytesAsync(inputPath, inputBytes, cancellationToken).ConfigureAwait(false);
@@ -107,7 +117,8 @@ public sealed class YosysWslStructuralRun
             string processChildProbePath = Path.Combine(inputRoot, "process-count-child.sh");
             if (_testProbe == YosysWslTestProbe.ProcessCountLimit)
             {
-                await File.WriteAllTextAsync(processProbePath, ProcessCountProbeScript, new UTF8Encoding(false),
+                await File.WriteAllTextAsync(processProbePath,
+                    ProcessCountProbeScript.Replace("\r\n", "\n", StringComparison.Ordinal), new UTF8Encoding(false),
                     cancellationToken).ConfigureAwait(false);
                 await File.WriteAllTextAsync(processChildProbePath, "while :; do :; done\n",
                     new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
@@ -163,7 +174,7 @@ public sealed class YosysWslStructuralRun
                 return new(ToolRunStatus.Blocked, "Pinned WSL Yosys version check failed.", artifactId, top,
                     Convert.ToHexString(inputHash), null, snapshot.IdentitySha256, AnalysisMode: analysisMode);
 
-            string script = _testProbe == YosysWslTestProbe.MemoryLimit
+            string script = _testProbe is YosysWslTestProbe.MemoryLimit or YosysWslTestProbe.AggregateMemoryLimit
                 ? "read_verilog -sv input.sv; hierarchy -check -top " + topName + "; proc; opt; stat"
                 : analysisMode switch
                 {
@@ -172,16 +183,44 @@ public sealed class YosysWslStructuralRun
                         "; proc; opt; write_json -",
                     YosysWslAnalysisMode.Ice40HxSynthesis =>
                         "read_verilog -sv input.sv; synth_ice40 -device hx -top " + topName + "; write_json -",
+                    YosysWslAnalysisMode.Sky130HdAreaEstimation =>
+                        "read_verilog -sv input.sv; hierarchy -check -top " + topName +
+                        "; synth -top " + topName + " -noabc; dfflibmap -liberty /runtime/" +
+                        YosysWslRuntimeSnapshot.Sky130HdLibertyKey + "; abc -liberty /runtime/" +
+                        YosysWslRuntimeSnapshot.Sky130HdLibertyKey + "; clean; tee -q -o /output/statistics.json stat -top " + topName +
+                        " -liberty /runtime/" + YosysWslRuntimeSnapshot.Sky130HdLibertyKey +
+                        " -json",
                     _ => throw new InvalidDataException("Unsupported Yosys WSL analysis mode.")
                 };
-            string command = _testProbe == YosysWslTestProbe.ProcessCountLimit
-                ? LimitsPrefix + "LD_LIBRARY_PATH=" + LibraryPath + " " + Loader + " --library-path " +
+            string command;
+            if (_testProbe == YosysWslTestProbe.ProcessCountLimit)
+            {
+                command = LimitsPrefix + "LD_LIBRARY_PATH=" + LibraryPath + " " + Loader + " --library-path " +
                     LibraryPath + " /runtime/usr/bin/prlimit --nproc=64 -- /runtime/usr/bin/dash " +
-                    "/stage/process-count-probe.sh"
-                : LimitsPrefix + "LD_LIBRARY_PATH=" + LibraryPath + " " +
+                    "/stage/process-count-probe.sh";
+            }
+            else if (_testProbe == YosysWslTestProbe.AggregateMemoryLimit)
+            {
+                string oneRun = "LD_LIBRARY_PATH=" + LibraryPath + " " + Loader + " --library-path " +
+                    LibraryPath + " /runtime/usr/bin/yosys -Q -T -q -p '" + script + "'";
+                command = string.Join(" ", Enumerable.Range(0, 4).Select(_ =>
+                    "(" + LimitsPrefix + oneRun + ") >/dev/null 2>&1 &")) + " wait";
+            }
+            else if (analysisMode == YosysWslAnalysisMode.Sky130HdAreaEstimation)
+            {
+                command = LimitsPrefix + "LD_LIBRARY_PATH=" + LibraryPath + " " +
+                    Loader + " --library-path " + LibraryPath +
+                    " /runtime/usr/bin/prlimit --nproc=64 -- " + Loader + " --library-path " + LibraryPath +
+                    " /runtime/usr/bin/yosys -Q -T -q -p '" + script +
+                    "' && while IFS= read -r line; do printf '%s\\n' \"$line\"; done < /output/statistics.json";
+            }
+            else
+            {
+                command = LimitsPrefix + "LD_LIBRARY_PATH=" + LibraryPath + " " +
                     Loader + " --library-path " + LibraryPath +
                     " /runtime/usr/bin/prlimit --nproc=64 -- " + Loader + " --library-path " + LibraryPath +
                     " /runtime/usr/bin/yosys -Q -T -q -p '" + script + "'";
+            }
             ToolProcessResult result = await InvokeAsync(profile.Distribution, runtimeLoaderWsl,
                 runtimeHostLibraryWsl, runtimeWsl, bwrapWsl, sandbox, command, stageRoot, cancellationToken)
                 .ConfigureAwait(false);
@@ -199,15 +238,27 @@ public sealed class YosysWslStructuralRun
             byte[] jsonBytes = result.StandardOutput;
             if (jsonBytes.Length is < 1 or > MaximumJsonBytes)
                 throw new InvalidDataException("Yosys JSON is missing or exceeds the 1 MiB output limit.");
-            ValidateTopJson(jsonBytes, topName);
+            double? cellArea = analysisMode == YosysWslAnalysisMode.Sky130HdAreaEstimation
+                ? ValidateLibertyStatisticsJson(jsonBytes, topName)
+                : null;
+            if (cellArea is null) ValidateTopJson(jsonBytes, topName);
             string jsonSha = Convert.ToHexString(SHA256.HashData(jsonBytes));
-            string message = analysisMode == YosysWslAnalysisMode.Ice40HxSynthesis
-                ? "ICE40 HX-FAMILY MAPPING · package/constraints/P&R NotRun · verification NotRun"
-                : "STRUCTURAL ONLY · verification NotRun";
+            string message = analysisMode switch
+            {
+                YosysWslAnalysisMode.Ice40HxSynthesis =>
+                    "ICE40 HX-FAMILY MAPPING · package/constraints/P&R NotRun · verification NotRun · " +
+                    WslCgroupProcessRunner.BoundaryDescription,
+                YosysWslAnalysisMode.Sky130HdAreaEstimation =>
+                    "SKY130 HD LIBERTY MAPPING · pre-placement cell-area estimate · timing/power/P&R/signoff NotRun · " +
+                    WslCgroupProcessRunner.BoundaryDescription,
+                _ => "STRUCTURAL ONLY · verification NotRun · " + WslCgroupProcessRunner.BoundaryDescription
+            };
             return new(ToolRunStatus.CompletedUnqualified, message,
                 artifactId, topName, Convert.ToHexString(inputHash), profile.ExpectedVersionOutput,
                 snapshot.IdentitySha256, Encoding.UTF8.GetString(jsonBytes), jsonSha,
-                snapshot.FileSha256["usr/bin/yosys"], analysisMode);
+                snapshot.FileSha256["usr/bin/yosys"], analysisMode, cellArea,
+                cellArea is null ? null : "µm²",
+                includeSky130Liberty ? snapshot.FileSha256[YosysWslRuntimeSnapshot.Sky130HdLibertyKey] : null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         { return new(ToolRunStatus.Cancelled, "Yosys run cancelled.", AnalysisMode: analysisMode); }
@@ -220,19 +271,26 @@ public sealed class YosysWslStructuralRun
             AnalysisMode: analysisMode); }
         finally
         {
-            if (stageRoot is not null)
+            try
             {
-                try
+                if (runtimeLease is not null) await runtimeLease.DisposeAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                if (stageRoot is not null)
                 {
-                    SafeToolPaths.CheckComponentsNoLinks(stageRoot, directory: true);
-                    Directory.Delete(stageRoot, recursive: true);
+                    try
+                    {
+                        SafeToolPaths.CheckComponentsNoLinks(stageRoot, directory: true);
+                        Directory.Delete(stageRoot, recursive: true);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
             }
         }
     }
 
-    // RLIMIT_AS is a per-process address-space limit; WSL guest aggregate memory has no cgroup cap here.
+    // RLIMIT_AS is per-process; the production WSL wrapper adds the aggregate cgroup quota.
     private string LimitsPrefix => "ulimit -v " +
         _addressSpaceLimitKiB.ToString(System.Globalization.CultureInfo.InvariantCulture) +
         "; ulimit -t 120; ulimit -f 2048; ";
@@ -246,7 +304,8 @@ public sealed class YosysWslStructuralRun
         string wslExe = Path.Combine(systemRoot, "System32", "wsl.exe");
         SafeToolPaths.CheckComponentsNoLinks(wslExe, directory: false);
         List<string> args = ["-d", distribution, "--user", WslExecutionUser, "--exec",
-            hostLoaderWsl, "--library-path", hostLibraryWsl, runtimeDashWsl, "-c", WslIdentityScript];
+            hostLoaderWsl, "--library-path", hostLibraryWsl, runtimeDashWsl, "-c",
+            WslIdentityScript.Replace("\r\n", "\n", StringComparison.Ordinal)];
         Dictionary<string, string> environment = new(StringComparer.OrdinalIgnoreCase)
         {
             ["SystemRoot"] = systemRoot,
@@ -318,7 +377,7 @@ public sealed class YosysWslStructuralRun
         string destinationRoot, CancellationToken token)
     {
         long copiedTotal = 0;
-        foreach (string relative in YosysWslRuntimeSnapshot.RequiredFileKeys)
+        foreach (string relative in snapshot.FileSha256.Keys.OrderBy(key => key, StringComparer.Ordinal))
         {
             token.ThrowIfCancellationRequested();
             string sourcePath = Path.Combine(snapshot.RuntimeDirectory,
@@ -379,7 +438,7 @@ public sealed class YosysWslStructuralRun
             return await WslCgroupProcessRunner.RunAsync(_processRunner, wslExe, distribution,
                 runtimeRootWsl, hostLoaderWsl, hostLibraryWsl,
                 runtimeRootWsl + "/usr/bin/dash", guestArguments, workingDirectory,
-                environment, MaximumCapturedBytes, WallBudget, token).ConfigureAwait(false);
+                environment, MaximumCapturedBytes, WallBudget, token, _guestMemoryLimitBytes).ConfigureAwait(false);
         }
         List<string> args = ["-d", distribution, "--user", "nobody", "--exec",
             hostLoaderWsl, "--library-path", hostLibraryWsl,
@@ -430,5 +489,40 @@ public sealed class YosysWslStructuralRun
             throw new InvalidDataException("Yosys JSON parse failed; bytes=" + json.Length + "; prefix=" +
                 Encoding.UTF8.GetString(json.Span[..Math.Min(160, json.Length)]).Replace("\n", "\\n"), ex);
         }
+    }
+
+    private static double ValidateLibertyStatisticsJson(ReadOnlyMemory<byte> json, string top)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(json,
+                new JsonDocumentOptions { MaxDepth = 32 });
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("modules", out JsonElement modules) || modules.ValueKind != JsonValueKind.Object ||
+                !(modules.TryGetProperty(top, out JsonElement module) ||
+                  modules.TryGetProperty("\\" + top, out module)) || module.ValueKind != JsonValueKind.Object ||
+                !module.TryGetProperty("num_cells_by_type", out JsonElement cellTypes) ||
+                cellTypes.ValueKind != JsonValueKind.Object || !cellTypes.EnumerateObject().Any() ||
+                !module.TryGetProperty("area", out JsonElement area))
+                throw new InvalidDataException("Yosys Liberty statistics are missing the selected module, cells or area.");
+            foreach (JsonProperty cell in cellTypes.EnumerateObject())
+                if (!cell.Name.StartsWith("sky130_fd_sc_hd__", StringComparison.Ordinal) ||
+                    cell.Value.ValueKind != JsonValueKind.Number || !cell.Value.TryGetInt32(out int count) || count <= 0)
+                    throw new InvalidDataException("Yosys Liberty mapping contains an unrecognized or invalid cell type.");
+            double value = area.ValueKind switch
+            {
+                JsonValueKind.Number when area.TryGetDouble(out double number) => number,
+                JsonValueKind.String when double.TryParse(area.GetString(),
+                    System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture,
+                    out double number) => number,
+                _ => double.NaN
+            };
+            if (!double.IsFinite(value) || value <= 0)
+                throw new InvalidDataException("Yosys Liberty area is not a finite positive value.");
+            return value;
+        }
+        catch (JsonException ex)
+        { throw new InvalidDataException("Yosys Liberty statistics JSON could not be parsed.", ex); }
     }
 }

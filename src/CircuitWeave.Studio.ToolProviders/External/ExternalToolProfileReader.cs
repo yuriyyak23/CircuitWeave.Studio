@@ -316,8 +316,12 @@ public static class ExternalToolProfileReader
             string expectedVersion = RequiredText("expectedVersionOutput", 128);
             string identity = RequiredText("identitySha256", 64);
             if (!yosysWsl.TryGetProperty("fileSha256", out JsonElement filesElement) ||
-                filesElement.ValueKind != JsonValueKind.Object ||
-                filesElement.EnumerateObject().Count() != YosysWslRuntimeSnapshot.RequiredFileKeys.Count)
+                filesElement.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Invalid WSL Yosys runtime file inventory.");
+            int fileCount = filesElement.EnumerateObject().Count();
+            if (fileCount != YosysWslRuntimeSnapshot.RequiredFileKeys.Count &&
+                fileCount != YosysWslRuntimeSnapshot.RequiredFileKeys.Count +
+                    YosysWslRuntimeSnapshot.OptionalFileKeys.Count)
                 throw new InvalidDataException("Invalid WSL Yosys runtime file inventory.");
             RejectDuplicateProperties(filesElement);
             SortedDictionary<string, string> files = new(StringComparer.Ordinal);

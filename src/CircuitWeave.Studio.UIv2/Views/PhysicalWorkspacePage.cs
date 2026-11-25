@@ -243,6 +243,8 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             ? null : Props.ToolProfile.Pins.FirstOrDefault(p => p.Id == "oss-cad-suite");
         PhysicalToolIdentityDisplay yosysIdentity = PhysicalToolIdentityDisplay.From(yosysPin);
         bool hasWslRuntime = Props.ToolProfile?.CurrentSettings?.Profile?.YosysWslRuntime is not null;
+        bool hasSky130HdLiberty = Props.ToolProfile?.CurrentSettings?.Profile?.YosysWslRuntime?.FileSha256
+            .ContainsKey(YosysWslRuntimeSnapshot.Sky130HdLibertyKey) == true;
         bool hasNextpnrWslRuntime = Props.ToolProfile?.CurrentSettings?.Profile?.NextpnrWslRuntime is not null;
         Element experimentResult = Empty();
         if (Props.YosysResult is { } runResult)
@@ -251,13 +253,21 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 TextBlock(L(PhysicalExperimentSummary.Yosys(runResult)))
                     .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                 InspectorLine(L("Run artifact ID"), runResult.ArtifactId),
-                InspectorLine(L("Analysis mode"), runResult.AnalysisMode == YosysWslAnalysisMode.Ice40HxSynthesis
-                    ? L("iCE40 HX-family synthesis") : L("Generic logic structure")),
+                InspectorLine(L("Analysis mode"), runResult.AnalysisMode switch
+                {
+                    YosysWslAnalysisMode.Ice40HxSynthesis => L("iCE40 HX-family synthesis"),
+                    YosysWslAnalysisMode.Sky130HdAreaEstimation => L("SKY130 HD Liberty area estimate"),
+                    _ => L("Generic logic structure")
+                }),
                 InspectorLine(L("Run top"), runResult.Top),
                 InspectorLine(L("Run input SHA"), runResult.SourceSha256),
                 InspectorLine(L("Yosys version"), runResult.ToolVersion),
                 InspectorLine(L("Yosys executable SHA-256"), runResult.ToolSha256),
                 InspectorLine(L("Runtime identity SHA"), runResult.RuntimeIdentitySha256),
+                InspectorLine(L("SKY130 HD Liberty SHA"), runResult.TechnologyLibrarySha256),
+                InspectorLine(L("Mapped cell area"), runResult.CellArea?.ToString("0.####",
+                    System.Globalization.CultureInfo.InvariantCulture) +
+                    (runResult.CellAreaUnit is null ? "" : " " + runResult.CellAreaUnit)),
                 InspectorLine(L("Result JSON SHA"), runResult.JsonSha256));
         }
         Element nextpnrResult = Empty();
@@ -297,9 +307,17 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 ? InspectorLine(L("iCE40 HX-family script"),
                     "read_verilog -sv input.sv; synth_ice40 -device hx -top " + experimentTop + "; write_json -")
                 : Empty(),
+            PhysicalWorkspaceProjection.IsExperimentTop(experimentTop) && hasSky130HdLiberty
+                ? InspectorLine(L("SKY130 HD Liberty script"),
+                    "read_verilog -sv input.sv; synth -top " + experimentTop + " -noabc; dfflibmap; abc -liberty SKY130_HD_TT; stat -liberty SKY130_HD_TT -json")
+                : Empty(),
             InspectorLine(L("Windows Yosys package SHA-256 (declared; not used here)"), yosysIdentity.ExecutableSha256),
             InspectorLine(L("WSL runtime identity SHA-256 (declared)"),
                 Props.ToolProfile?.CurrentSettings?.Profile?.YosysWslRuntime?.IdentitySha256),
+            InspectorLine(L("SKY130 HD Liberty SHA-256 (declared)"), hasSky130HdLiberty
+                ? Props.ToolProfile?.CurrentSettings?.Profile?.YosysWslRuntime?.FileSha256
+                    .GetValueOrDefault(YosysWslRuntimeSnapshot.Sky130HdLibertyKey)
+                : null),
             Props.YosysRunning
                 ? Button(L("Cancel Yosys experiment"), () => Props.CancelYosys?.Invoke())
                     .IsEnabled(Props.CancelYosys is not null)
@@ -316,7 +334,14 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                                 YosysWslAnalysisMode.Ice40HxSynthesis))
                         .IsEnabled(!Props.Stale && !Props.ToolsLoading && !Props.NextpnrRunning && hasWslRuntime &&
                             PhysicalWorkspaceProjection.IsExperimentTop(experimentTop) && Props.RunYosys is not null)
-                        .AutomationName(L("Explicitly synthesize the accepted RTL for the pinned iCE40 HX-family Yosys flow"))),
+                        .AutomationName(L("Explicitly synthesize the accepted RTL for the pinned iCE40 HX-family Yosys flow")),
+                    Button(L("Estimate SKY130 HD standard-cell area"), () =>
+                            Props.RunYosys?.Invoke(experimentInput.ArtifactId, experimentTop,
+                                YosysWslAnalysisMode.Sky130HdAreaEstimation))
+                        .IsEnabled(!Props.Stale && !Props.ToolsLoading && !Props.NextpnrRunning && hasWslRuntime &&
+                            hasSky130HdLiberty && PhysicalWorkspaceProjection.IsExperimentTop(experimentTop) &&
+                            Props.RunYosys is not null)
+                        .AutomationName(L("Explicitly map the accepted RTL to the pinned SKY130 HD Liberty library for a pre-placement area estimate"))),
             currentHxNetlist && hasNextpnrWslRuntime && Props.NextpnrRunning
                 ? Button(L("Cancel nextpnr placement/routing"), () => Props.CancelNextpnr?.Invoke())
                     .IsEnabled(Props.CancelNextpnr is not null)
@@ -330,8 +355,12 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                     : Empty(),
             TextBlock(L(hasWslRuntime
                 ? hasNextpnrWslRuntime
-                    ? "Pinned WSL Yosys and nextpnr boardless experiment available; board pinout/timing/verification NotRun; lineage Unmapped"
-                    : "Pinned WSL Yosys generic and iCE40 HX-family synthesis are available; nextpnr runtime unavailable; lineage Unmapped"
+                    ? hasSky130HdLiberty
+                        ? "Pinned WSL Yosys, SKY130 HD Liberty area estimate, and nextpnr boardless experiment available; timing/power/signoff NotRun; lineage Unmapped"
+                        : "Pinned WSL Yosys and nextpnr boardless experiment available; board pinout/timing/verification NotRun; lineage Unmapped"
+                    : hasSky130HdLiberty
+                        ? "Pinned WSL Yosys generic, iCE40 HX-family synthesis and SKY130 HD Liberty area estimate available; nextpnr runtime unavailable; lineage Unmapped"
+                        : "Pinned WSL Yosys generic and iCE40 HX-family synthesis are available; nextpnr runtime unavailable; lineage Unmapped"
                 : "Unmapped · pinned isolated WSL Yosys runtime unavailable"))
                 .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
             experimentResult, nextpnrResult);

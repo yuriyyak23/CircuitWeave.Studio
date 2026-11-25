@@ -10,8 +10,18 @@ internal static class PhysicalExperimentSummary
 {
     internal static string Yosys(YosysWslStructuralResult result)
     {
-        string details = result.Status + " · " + result.Message;
+        string details = result.Status + " · " + result.Message +
+            Pin("source SHA-256", result.SourceSha256) + Pin("Yosys SHA-256", result.ToolSha256) +
+            Pin("WSL runtime SHA-256", result.RuntimeIdentitySha256) +
+            Pin("SKY130 HD Liberty SHA-256", result.TechnologyLibrarySha256) + Pin("JSON SHA-256", result.JsonSha256);
         if (result.Json is null) return details;
+
+        if (result.AnalysisMode == YosysWslAnalysisMode.Sky130HdAreaEstimation)
+            return result.CellArea is { } area && result.CellAreaUnit is { Length: > 0 } unit
+                ? details + " · SKY130 HD TT 0.25 °C / 1.80 V mapped standard-cell area=" +
+                    area.ToString("0.####", CultureInfo.InvariantCulture) + " " + unit +
+                    " · pre-placement estimate · constraints/timing/power/P&R/signoff NotRun · lineage Unmapped"
+                : details + " · Liberty area unavailable";
 
         try
         {
@@ -43,7 +53,11 @@ internal static class PhysicalExperimentSummary
 
     internal static string Nextpnr(NextpnrWslPhysicalResult result)
     {
-        string detail = result.Status + " · " + result.Message;
+        string detail = result.Status + " · " + result.Message +
+            Pin("source SHA-256", result.SourceSha256) + Pin("netlist SHA-256", result.NetlistSha256) +
+            Pin("nextpnr SHA-256", result.ToolSha256) + Pin("runtime SHA-256", result.RuntimeIdentitySha256) +
+            Pin("PCF SHA-256", result.PcfSha256) + Pin("ASC SHA-256", result.AscSha256) +
+            Pin("report SHA-256", result.ReportSha256);
         if (result.ReportJson is null) return detail;
 
         try
@@ -62,4 +76,7 @@ internal static class PhysicalExperimentSummary
         catch (InvalidOperationException) { return detail + " · utilization unavailable"; }
         catch (KeyNotFoundException) { return detail + " · utilization unavailable"; }
     }
+
+    private static string Pin(string label, string? digest) =>
+        string.IsNullOrWhiteSpace(digest) ? "" : " · " + label + "=" + digest;
 }

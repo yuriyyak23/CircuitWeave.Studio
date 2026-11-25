@@ -1,0 +1,10 @@
+dda2da1cf022c84a18c56ba05dbb85dfbcb8372acb9110c3537878133d3f4ed4  /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/HybridCPU/scalar_addw.sample.sv
+30aa795bec7533dac08bad56309edb6ac70dd33f017c28082d3c1dae1012112f  /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/HybridCPU/yosys-wsl-runtime/usr/bin/yosys
+ec0e1067a35c8bf20b11e58d1e8ac53326067e4dac84a125cc1b917a3518d0d9  /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/HybridCPU/yosys-wsl-runtime/usr/share/yosys/sky130_fd_sc_hd__tt_025C_1v80.lib
+8e99b4e8b016db0713029ebcae6b2cc2aedd9c2c49682e2f23521dd0b1a2085e  /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/HybridCPU/physical-experiment/asic/sky130hd/lef/sky130_fd_sc_hd.tlef
+44180aaa0068b1fcb0789f128b090304c01ad48f511d3f7afa66c90b3e176ec5  /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/HybridCPU/physical-experiment/asic/sky130hd/lef/sky130_fd_sc_hd_merged.lef
+2fed2acc16409746ae071b98611647775a81cdf190869ab11d02c6319a838a34  /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/HybridCPU/physical-experiment/asic/results/run-11/scalar_addw_mapped.v
+1bf96b8a48298efebe140f561a35631a26a004c8678e89b8b3092f349a0a5791  /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/HybridCPU/physical-experiment/asic/results/run-11/yosys-stat.json
+eb2e0a30dfaaf977c6ac7832353fcdd2f6b5f79f1edf7121d71f4c7ace4a4979  /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/HybridCPU/physical-experiment/asic/results/run-11/openroad-metrics.json
+9e2edf4d62f9f6b1afb4adc614fdb62ed00a4b7f9742bb0447af361aa463ed20  /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/HybridCPU/physical-experiment/asic/results/run-11/scalar_addw_placed.def
+77977f56280da6c5f3d2b7d5cb91bb1ab053f1da4dc65e7ccd5de3038493e2a1  /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/HybridCPU/physical-experiment/asic/results/run-11/scalar_addw_placed.odb

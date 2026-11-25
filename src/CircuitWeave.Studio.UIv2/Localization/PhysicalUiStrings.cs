@@ -11,14 +11,23 @@ internal static class PhysicalUiStrings
             ["Proposed script"] = "Предлагаемый сценарий",
             ["Generic Yosys script"] = "Сценарий Yosys для общей структуры",
             ["iCE40 HX-family script"] = "Сценарий семейства iCE40 HX",
+            ["SKY130 HD Liberty script"] = "Сценарий библиотеки SKY130 HD Liberty",
             ["Analysis mode"] = "Режим анализа",
             ["Generic logic structure"] = "Общая логическая структура",
             ["iCE40 HX-family synthesis"] = "Синтез для семейства iCE40 HX",
+            ["SKY130 HD Liberty area estimate"] = "Оценка площади по SKY130 HD Liberty",
             ["Run iCE40 HX-family synthesis"] = "Синтезировать для семейства iCE40 HX",
+            ["Estimate SKY130 HD standard-cell area"] = "Оценить площадь стандартных ячеек SKY130 HD",
+            ["Explicitly map the accepted RTL to the pinned SKY130 HD Liberty library for a pre-placement area estimate"] =
+                "Явно отобразить принятый RTL на закреплённую библиотеку SKY130 HD Liberty для оценки площади до размещения",
             ["Explicitly synthesize the accepted RTL for the pinned iCE40 HX-family Yosys flow"] =
                 "Явно синтезировать принятый RTL закреплённым сценарием Yosys для семейства iCE40 HX",
             ["Pinned WSL Yosys generic and iCE40 HX-family synthesis are available; package/PCF/P&R remain NotRun; lineage Unmapped"] =
                 "Закреплённый WSL Yosys поддерживает общую структуру и синтез для iCE40 HX; package/PCF/P&R — NotRun; lineage Unmapped",
+            ["Pinned WSL Yosys, SKY130 HD Liberty area estimate, and nextpnr boardless experiment available; timing/power/signoff NotRun; lineage Unmapped"] =
+                "Закреплённый WSL Yosys поддерживает оценку площади по SKY130 HD Liberty и boardless эксперимент nextpnr; timing/power/signoff — NotRun; lineage Unmapped",
+            ["Pinned WSL Yosys generic, iCE40 HX-family synthesis and SKY130 HD Liberty area estimate available; nextpnr runtime unavailable; lineage Unmapped"] =
+                "Закреплённый WSL Yosys поддерживает generic анализ, iCE40 HX и оценку площади по SKY130 HD Liberty; runtime nextpnr недоступен; lineage Unmapped",
             ["Enter a simple top module name."] = "Введите простое имя верхнего модуля.",
             ["Unmapped · execution requires a qualified filesystem boundary for HDL."] = "Unmapped · для запуска HDL нужна проверенная изоляция файловой системы.",
             ["Loading"] = "Загрузка",

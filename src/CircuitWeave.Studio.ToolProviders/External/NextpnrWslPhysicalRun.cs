@@ -46,6 +46,7 @@ public sealed class NextpnrWslPhysicalRun
         if (cancellationToken.IsCancellationRequested)
             return new(ToolRunStatus.Cancelled, "nextpnr experiment cancelled.");
         string? stageRoot = null;
+        List<PinnedRuntimeLease> runtimeLeases = new(2);
         try
         {
             if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
@@ -83,6 +84,10 @@ public sealed class NextpnrWslPhysicalRun
                 nextpnrRoot, NextpnrWslRuntimeSnapshot.MaximumTotalBytes, cancellationToken).ConfigureAwait(false);
             await CopyRuntimeAsync(sandboxSnapshot.FileSha256, sandboxSnapshot.RuntimeDirectory,
                 sandboxRoot, YosysWslRuntimeSnapshot.MaximumTotalBytes, cancellationToken).ConfigureAwait(false);
+            runtimeLeases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, nextpnrRoot, nextpnrSnapshot.FileSha256,
+                cancellationToken).ConfigureAwait(false));
+            runtimeLeases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, sandboxRoot, sandboxSnapshot.FileSha256,
+                cancellationToken).ConfigureAwait(false));
 
             string netlistPath = Path.Combine(inputRoot, "netlist.json");
             string pcfPath = Path.Combine(inputRoot, "boardless-unconstrained.pcf");
@@ -169,7 +174,8 @@ public sealed class NextpnrWslPhysicalRun
             string ascSha = Convert.ToHexString(SHA256.HashData(asc));
             string reportSha = Convert.ToHexString(SHA256.HashData(report));
             return new(ToolRunStatus.CompletedUnqualified,
-                "BOARDLESS EXPERIMENT · HX8K candidate / CT256 · all 128 IOs unconstrained and automatically placed · no clock/SDC · timing, board fit, verification NotRun · lineage Unmapped",
+                "BOARDLESS EXPERIMENT · HX8K candidate / CT256 · all 128 IOs unconstrained and automatically placed · no clock/SDC · timing, board fit, verification NotRun · lineage Unmapped · " +
+                WslCgroupProcessRunner.BoundaryDescription,
                 artifactId!, topName, sourceDigest.ToUpperInvariant(), Convert.ToHexString(netlistDigest),
                 nextpnrProfile.ExpectedVersion, nextpnrSnapshot.FileSha256["usr/bin/nextpnr-ice40"],
                 nextpnrSnapshot.IdentitySha256, Convert.ToHexString(pcfDigest), ascSha, reportSha,
@@ -186,14 +192,22 @@ public sealed class NextpnrWslPhysicalRun
         { return new(ToolRunStatus.Blocked, "Pinned WSL nextpnr action refused (" + ex.GetType().Name + ")."); }
         finally
         {
-            if (stageRoot is not null)
+            try
             {
-                try
+                foreach (PinnedRuntimeLease runtimeLease in runtimeLeases)
+                    await runtimeLease.DisposeAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                if (stageRoot is not null)
                 {
-                    SafeToolPaths.CheckComponentsNoLinks(stageRoot, directory: true);
-                    Directory.Delete(stageRoot, recursive: true);
+                    try
+                    {
+                        SafeToolPaths.CheckComponentsNoLinks(stageRoot, directory: true);
+                        Directory.Delete(stageRoot, recursive: true);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
             }
         }
     }
