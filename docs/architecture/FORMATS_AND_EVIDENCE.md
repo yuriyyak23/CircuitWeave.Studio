@@ -1,23 +1,44 @@
-# Artifact formats and evidence
+# Publication compatibility and evidence
 
-| Format | Studio support | Qualification |
-|---|---|---|
-| `cwstudio.project/v1` | Bounded manifest parsing and artifact admission | Declared identity and digest checks |
-| `cwstudio.graph/v1` | Graph validation and deterministic DOT export | Structural inspection |
-| `hwir/v0.1` | Read-only structural projection | `StructuralOnly` |
-| `hwbindings/v0.2` | Bounded read-only bindings inspection | Producer declarations |
-| SystemVerilog / Verilog | Bounded source inspection | Candidate RTL |
-| Yosys JSON | Bounded netlist inspection and connectivity view | Candidate connectivity |
-| SVG | Sanitized display for supported paths | Visualization |
-| VCD | Bounded declaration and value readers, indexed time range reads | Recorded waveform data, with X/Z values preserved |
-| `cwstudio.retire-trace/v1` | Bounded candidate trace reading and comparison | Candidate trace observations |
-| `cwstudio.sourcemap/v1` | Read-only source location and graph associations | Producer mapping |
-| Supported formal and simulation receipts | Bounded inspection and comparison with manifest-bound artifact identities | Producer claims |
+The matrix applies to the exact Core, Studio, HB and Golden revisions in [current status](../current/STATUS.md#revision-baseline). Core publishes the artifacts. Studio owns its consumer DTOs and loader behavior. Changes to shared wire semantics require coordination. The [tracked HybridCPU publication](../../samples/HybridCPU/studio.project.json) is a fixture. Its artifact filenames and digests identify sample bytes. Core's publishing and interop test entry points are linked in [the milestone](PUBLISHER_CONSUMER_MILESTONE.md).
 
-FST and other waveform adapter candidates are tracked in the [adoption roadmap](../roadmap/External_Tools_Adoption_2026-11-10.md). Separate [provider gates](external-tools/SECURITY_GATES.md) govern tool execution.
+## Compatibility matrix
 
-## Evidence and schema changes
+| Format / role | Producer → consumer | Required / optional and limits | Authority and fixture or gap |
+|---|---|---|---|
+| `cwstudio.project/v1` | Core `StudioSnapshotPublisher` → Model `JsonStudioProjectReader` and Integration `StudioWorkspaceLoader` | Schema, project ID, title, artifacts with ID/kind/relative path. DTO permits optional media type, length, digest and default graph ID. Active loader requires the default to identify a declared `HardwareIr`. Pointer 4 MiB, 32 MiB per artifact and 128 MiB aggregate. | Raw content integrity where pinned. The manifest itself is not signed by admission. Tracked sample and ConsumerE2E are the reference consumer paths. |
+| `cwstudio.graph/v1` | Core `HwirStudioGraphProjector`/`StudioArtifactWriter` → Model `JsonStudioGraphReader`, validator and Export | Snapshot/top IDs, nodes and edges with stable identities and valid references, up to 16 MiB of JSON. Source locations, properties, provenance and notice are supplemental. | Standalone graph JSON / deterministic DOT import-export surface. It cannot substitute for default HWIR in publication admission. The concept sample is explanatory. |
+| `hwir/v0.1` | Core HWIR exporter → Integration `HwirGraphImport` | Supported schema, modules/top with bounded structure, valid node/edge references. In publication, raw SHA/length apply to the captured file. | Read-only structural projection, `StructuralOnly`. Canonical HWIR digest and raw file digest have separate domains. See sample `hwir-preview`. |
+| `cwstudio.sourcemap/v1` | Core `StudioArtifactBundleExporter` → Integration loader and UIv2 `TraceabilityProjector` | Optional publication sidecar with `snapshotId` tied to project ID, `partial`/`complete`, mapping rows and source identity. Optional HWIR/RTL hints. Unique node identity and positive coordinates when supplied. 16 MiB and 100,000 rows. | Exact SourceMap→graph association can coexist with missing source-artifact and RTL endpoints. Exact origin requires additional published membership and source joins. |
+| `hwbindings/v0.2`, `hwbindings.lock/v0.1` | Core `HardwareManifestCodec` / binding lock → `BindingsManifestInspector` | Versioned manifest or lock, up to 4 MiB and 4,096 entries. UI uses explicit artifact selection or an identifiable current publication. | Read-only declarations, candidate inspections and lock comparison. Core also tracks `bindings.v0.3.schema.json`; the v0.2 inspector is no claim of v0.3 support. Sample `sample-bindings.json`. |
+| Source inventory, captured source and dependencies | Core `InventoryEvidenceValidator` and HB source-snapshot input → Studio loader and source projections | Optional singleton roles with digest and length. Captured file inventory and sidecar identities must agree. Compact and sharded replay are mutually exclusive. Source dependencies require an admitted inventory. | Captured bytes describe the publication. An opaque source identity, file name or base commit cannot certify freshness, production Csc command consumption or full source coverage. Sample inventory/capture is a demonstration. |
+| `circuitweave.bridge-hwir-provenance/v1` | Core `CandidateCliWorkflow` with HB `hybridcpu.hardwarebridge.source-snapshot/v1` → loader and `BridgeHwirDigestProjection` | Optional singleton manifest-bound sidecar, `candidateUnqualified`, scope, original/metadata/HWIR hashes, snapshot digest and one source document. `capturedWorkingTree` requires base commit and capture digest joined to inventory and SourceMap. | Reported bridge digest can be canonical HWIR digest. Current UI comparison can show a raw-file match or mismatch for a unique admitted HWIR. Neither result establishes transform lineage. |
+| SystemVerilog and MLIR | Core candidate backend / publisher → loader and UIv2 RTL and optimization projections | Optional roles, bounded UTF-8 preview. Exact source actions require a suitable pinned current HDL artifact and stricter per-action limits. | Actual candidate RTL bytes exist only when exported. The sample's SV and MLIR are illustrative. An absent RTL role leaves RTL absent even when HWIR is available. |
+| Yosys JSON / SVG | Core external artifact projection for `yosys-json` → loader `YosysNetlistPreviewReader`; Export/Graphviz for generated SVG | Yosys JSON preview requires exact pin and `application/json`; 2 MiB per preview, 4 previews and 8 MiB total. Graphviz display uses sanitized output. | Candidate structure/visualization. Imported JSON, a generated SVG or DTO enum membership does not establish synthesis lineage or a general-purpose embedded viewer. |
+| VCD / FST | Core `StudioTraceExportCodec` or external artifact projection → Traces and UIv2 simulation | VCD catalog and bounded scalar/vector transitions, timestamps, 0/1/X/Z. FST role is inventory/interchange. | Recorded observation. Indexed VCD capability has narrower UI and loader limits than standalone readers. FST decoding is outside the current UI path. See [waveform limits](../whitebook/09_Waveforms_and_Time.md). |
+| `cwstudio.retire-trace/v1` JSONL | Core `StudioTraceExportCodec` → Studio candidate trace readers / aligner | Optional header and events, including source/artifact identity where available. 16 MiB, 100,000 events and 32,768 characters per line. Comparison consumes admitted or explicitly pinned data. | Candidate, static event observations. No live debugger, runtime replay or independent equivalence result. |
+| Verification/candidate receipts | Core candidate evidence gate and formal publication projection → `FormalRunCandidateReader` and format-specific Integration readers | Optional typed reports and exact joins for the chosen adapter. The formal candidate reader accepts `cwstudio.formal-run-candidate/v1` up to 128 KiB. Formal witness/report IDs and hashes must match where required. Other files can be inventory or diagnostic only. | Reported pass, candidate completion and synthetic fixtures cannot mint `VerifiedEvidence`. Raw/non-publication receipts refuse through the normal loader. |
+| `cwstudio.build-state/v1` | Core `StudioSnapshotPublisher` → `StudioBuildStateReader` | Optional unindexed sidecar beside the content-addressed HWIR. Matching project ID, `candidateOnly`, 256 KiB and up to 40 stage rows, each with supported reported status. | Producer diagnostics outside the manifest artifact hash list. No signature, proof or execution permission. |
+| HB v2 provenance / Csc captures | HB `BridgeProvenanceCodecV2`, `CscObservationV2Assembler` and Core CLI capture/import → producer workflows | `hybridcpu.hardwarebridge.provenance-index/v2` and `hybridcpu.hardwarebridge.csc-observation/v2` have their own pins and membership. | Producer-side inputs. Current Studio publication admission targets the v1 project envelope and its explicitly supported sidecars. These HB schemas do not become a workspace. |
+| Physical previews / ordered physical stages | Core has target-flow preflight, internal `cw.int16.sky130hd.stage-chain.v1` and generic `VerificationReport`; Studio projects bounded report text and local experiment results | Preview allowlist `opensta/wns-tns-text/v1`, `openroad/placement-text/v1`, `nextpnr/fpga-text/v1` plus raw SHA and length. 8 previews, 256 KiB each and 512 KiB total. | The sample report is demonstrative. Checked publisher roles lack an end-to-end versioned netlist, constraints, PDK/target and ordered physical-stage chain. Core owns this gap. |
 
-Format validation establishes that a reader can admit an artifact. A matching digest binds bytes to a declaration. Independent verification requires a separate verifier and evidence joining the source, HWIR, RTL, target and toolchain. Studio imports HWIR as `StructuralOnly`.
+## Checked-in schema drift
 
-Consumers refuse unsupported schema versions. Validate DTO and schema changes together. Node and edge identities must stay stable within each snapshot and account for overloads and specializations.
+Studio's [project schema](../../schemas/project.v1.schema.json) omits `capturedSources`, `sourceDependencies` and `candidateRunProvenance`. The current DTO and readers recognize those kinds. Static validation of the tracked sample reports a `capturedSources` enum violation. This is an open contract discrepancy. The existing runtime loader remains the admission path. See [the Studio schema task](../current/BLOCKERS.md).
+
+## Digest and status boundaries
+
+1. Manifest `sha256` is SHA-256 of the exact file bytes captured under the declared artifact ID/path/length.
+2. Canonical HWIR digest belongs to Core's canonical serialization of a design. Emitted HDL, projected graph and publication files have their own byte identities.
+3. A bridge sidecar reports its own `hwirSha256` and source/metadata/snapshot digests. Compare or join different domains only through an explicit artifact ID and typed transform binding. A textual hash or equal display name does not supply this binding.
+4. An exact navigation claim needs current workspace membership, explicit endpoint IDs, source identity and captured original document/positive span where applicable. Graph association is one axis. Captured document, HWIR and RTL endpoint relations are distinct axes. Missing lineage leaves the relevant relation `Unmapped`; ambiguous inputs can surface separately as `Ambiguous`.
+
+| Label | Domain |
+|---|---|
+| `Candidate`, `candidateOnly`, `candidateUnqualified` | Producer disposition varies by schema. These carry bounded scope and no independent verification. |
+| `Accepted` | Workspace loader success in prose or UI readiness. Admission validates that the workspace can be inspected. |
+| `StructuralOnly`, `VerifiedEvidence` | `StudioDocumentTrust` values. HWIR import stays structural. Verified evidence requires an independent authority. |
+| `NotRun`, `Blocked`, `Failed`, `Passed`, `Unknown` | `StudioEvidenceStatus` values. Reported stage status and evidence trust are separate. |
+| `NotAssessed` | UIv2 Physical Overview artifact state when the physical stage lacks an assessed artifact. |
+| Report-only | Capability description for report inspection without execution. An unqualified WSL experiment is a distinct local action. |
+| `CompletedUnqualified` | `ToolRunStatus` for bounded output from an explicit action. This does not change publication evidence. |

@@ -1,10 +1,8 @@
-# CircuitWeave Studio — Whitebook v0.1
+# CircuitWeave Studio — Whitebook
 
-Цель: независимо от компилятора показать C# hardware structure, typed HWIR, RTL-schematics, waveform/retire traces и evidence в WinUI 3 / Microsoft.UI.Reactor на .NET 11. Whitebook фиксирует принципы и границы архитектуры. Текущее состояние работ описано в [roadmap](../roadmap/README.md).
+Начните с [текущего состояния и проверок](../current/STATUS.md). Whitebook описывает архитектуру и выделяет целевые расширения. [Матрица совместимости](../architecture/FORMATS_AND_EVIDENCE.md) фиксирует границы публикации, [матрица инструментов](../architecture/PROVIDERS.md) — активные действия, а [реестр](../current/documents.json) отмечает исторические и проектные материалы.
 
-## Принцип принадлежности семантики
-
-**Golden ISE** владеет ожидаемой аппаратной функцией → **CircuitWeave** владеет admission, HWIR, CIRCT и proof → **Studio** только читает неизменяемые snapshots и представляет их. Reactor Component.Render — UI-перерисовка, не hardware tick. Schematic/trace — не самостоятельное доказательство эквивалентности.
+Golden ISE задаёт внешний эталон, HardwareBridge владеет программным происхождением, Core — аппаратной публикацией, Studio — допуском и представлением данных. Независимая проверка подтверждается отдельными связанными свидетельствами.
 
 ## Разделы
 

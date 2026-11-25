@@ -1,5 +1,7 @@
 # Отдельная задача: proof/evidence изоляции pinned EDA
 
+> Целевая квалификация disposable guest остаётся отдельной задачей. В текущем UIv2 существуют ограниченные явные WSL эксперименты Yosys и boardless nextpnr. Native Slang/Yosys source policy закрыта. Исторические прогоны ниже действуют только для своих pins, inputs и host. [Матрица providers](../../architecture/PROVIDERS.md#stage-8-wsl-experiments) · [Acceptance](../../current/BLOCKERS.md).
+
 Это самостоятельный security/evidence трек, отделённый от повседневной интеграции
 external tools. Не смешивай его с добавлением viewer, reader, registry или UI
 возможностей. Ты — инженер безопасности Windows и EDA. Работай по [roadmap](README.md),

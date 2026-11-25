@@ -1,5 +1,7 @@
 # Данные, зависимости, границы доверия и capability model
 
+> Актуальная реализация и native acceptance ведутся в [STATUS](../../../../docs/current/STATUS.md). Эти материалы описывают дизайн и историю фаз. Stage 8 включает report previews и отдельные pinned WSL experiments с unqualified результатами. Полная физическая публикация и signoff требуют [отдельной приёмки](../../../../docs/current/BLOCKERS.md).
+
 ## Источники истины
 
 CircuitWeave владеет exact source identity, Roslyn admission, Bindings resolver,

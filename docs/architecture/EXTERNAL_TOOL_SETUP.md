@@ -1,5 +1,7 @@
 # External-tools setup
 
+Use [the provider matrix](PROVIDERS.md) for the currently connected operations. UIv2 startup performs passive profile loading. Generate the profile separately or select an existing local profile. Setup and inventory provide no execution approval.
+
 Studio does not infer launch permission from a project or from an installation
 report.  The scripts below only make local setup less repetitive.
 
@@ -7,10 +9,10 @@ From the Studio checkout on Windows:
 
 ```powershell
 # Plan only (no network or writes to the tool destination).
-.\eng\external-tools\Install-ExternalTools.ps1 -Profile core
+.\CircuitWeave_External_Tools_Install\scripts\Install-Windows.ps1 -Profile core
 
 # Explicit download and extraction into the sibling Desktop\CircuitWeave ExTool.
-.\eng\external-tools\Install-ExternalTools.ps1 -Profile core -Install
+.\CircuitWeave_External_Tools_Install\scripts\Install-Windows.ps1 -Profile core -Install
 
 # Verify receipts and discovered files; -Probe explicitly runs tool probes.
 .\CircuitWeave_External_Tools_Install\scripts\Verify-Windows.ps1
@@ -22,11 +24,11 @@ From the Studio checkout on Windows:
 .\eng\external-tools\Test-ExternalToolProfile.ps1
 ```
 
-For the first-run AppData profile created by Studio, direct profile generation
+For the default AppData profile location, direct profile generation
 there explicitly (the script hashes executable bytes but does not launch them):
 
 ```powershell
-.\eng\external-tools\New-ExternalToolProfile.ps1 -OutputPath "$env:LOCALAPPDATA\CircuitWeaveStudio\external-tools.local.json"
+.\eng\external-tools\New-ExternalToolProfile.ps1 -OutputPath "<LOCALAPPDATA>\CircuitWeaveStudio\external-tools.local.json"
 ```
 
 `config/external-tools.local.json` is intentionally ignored by Git because it
@@ -47,7 +49,7 @@ without first loading the installation report; the observed ID, path and hash
 must match the profile. GTKWave is a separate suite candidate and still requires
 its own explicit inspection.
 
-The inventory panel prefers `%LOCALAPPDATA%\CircuitWeaveStudio\external-tools.local.json`;
+The inventory panel prefers `<LOCALAPPDATA>\CircuitWeaveStudio\external-tools.local.json`;
 if absent, it searches for a checkout-local profile and sibling ExTool report
 from the application directory, not the process working directory. These are
 convenience hints: an installation elsewhere must be selected explicitly, and
@@ -58,7 +60,7 @@ disabled and a waveform can still be selected explicitly.
 
 At Studio startup, the bounded profile JSON and its referenced installation
 report JSON are loaded before the workbench opens. When the profile does not
-exist, Studio creates `%LOCALAPPDATA%\CircuitWeaveStudio\external-tools.local.json`
+exist, Studio creates `<LOCALAPPDATA>\CircuitWeaveStudio\external-tools.local.json`
 with the schema, a conventional report path, and an empty `tools` array. It
 never guesses executable paths or hashes. If either JSON is missing or invalid,
 a Windows message offers to open Tool inventory and shows the explicit install

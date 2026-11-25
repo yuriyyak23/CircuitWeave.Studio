@@ -1,5 +1,7 @@
 # WebView2, SVG/HTML и границы доверия
 
+> Ниже сохранён проект WebView2. Актуальный UIv2 использует нативное представление. Включение адаптера требует [отдельных ограничений](../architecture/SECURITY_AND_UI.md#required-before-webview2-enablement).
+
 **Статус:** Whitebook v0.1 / design contract, не подтверждение готовой реализации.
 
 ## Назначение

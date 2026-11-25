@@ -1,5 +1,7 @@
 # S08 · Physical Design / Timing / PPA — стратегия
 
+> Актуальная реализация и native acceptance ведутся в [STATUS](../../../../docs/current/STATUS.md). Эти материалы описывают дизайн и историю фаз. Stage 8 включает report previews и отдельные pinned WSL experiments с unqualified результатами. Полная физическая публикация и signoff требуют [отдельной приёмки](../../../../docs/current/BLOCKERS.md).
+
 UIv2 presents bounded prerequisites and manifest candidates. Separately
 host-pinned EXT13 reports can supply unqualified aggregate timing and area
 observations. Path histograms and qualified signoff still depend on the

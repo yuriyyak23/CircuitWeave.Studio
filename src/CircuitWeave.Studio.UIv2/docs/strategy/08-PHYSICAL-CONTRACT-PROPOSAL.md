@@ -1,5 +1,7 @@
 # S08-A — proposed versioned physical-report producer/consumer contract
 
+> Актуальная реализация и native acceptance ведутся в [STATUS](../../../../docs/current/STATUS.md). Эти материалы описывают дизайн и историю фаз. Stage 8 включает report previews и отдельные pinned WSL experiments с unqualified результатами. Полная физическая публикация и signoff требуют [отдельной приёмки](../../../../docs/current/BLOCKERS.md).
+
 **Status: PROPOSAL / NOT IMPLEMENTED.** Owner for producing and qualifying the
 data: CircuitWeave producer and reviewed Studio Contracts/Integration.
 This document is a dependency specification recorded **in Studio only**.

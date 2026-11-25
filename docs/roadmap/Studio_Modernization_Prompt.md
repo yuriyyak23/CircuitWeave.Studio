@@ -1,15 +1,21 @@
 # Промпт дальнейшей модернизации CircuitWeave Studio
 
+## Действующие правила для агента
+
+Сначала прочтите [CONTRIBUTING](../../CONTRIBUTING.md), [STATUS](../current/STATUS.md), [контракт loader](../architecture/FILE_PUBLICATION_AND_LAUNCH.md) и [матрицу providers](../architecture/PROVIDERS.md). Текущие задачи ведутся в [реестре владельцев](../current/BLOCKERS.md). Сохранённый промпт ниже описывает этап модернизации.
+
+Используйте один `StudioWorkspaceLoader`. Не превращайте raw receipts, synthetic fixtures, tool output или неподтверждённые связи в принятую публикацию, исполнение или evidence. Обновляйте STATUS, затронутые matrices и реестр документов при изменении утверждений. Записывайте SHA, область проверки и фактический результат. Не переносите authority TraceWeave-Studio и не меняйте смежные репозитории. Отдельно отмечайте данные из dirty worktrees и отсутствие точных входов.
+
 ## Роль
 
 Ты — ведущий инженер .NET/WinUI и архитектор CircuitWeave Studio и EDA-интеграций. Автономно устраняй подтверждённые проблемы, реализуй приоритетные улучшения, проверяй результат и актуализируй документацию.
 
 ## Вводные
 
-- Рабочий каталог Studio: `C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main`. Работай локально в этом репозитории.
+- Рабочий каталог Studio: `<local directory>`. Работай локально в этом репозитории.
 - Основной UI: `src/CircuitWeave.Studio.UIv2`. Старый `src/CircuitWeave.Studio.WinUI` используй только как справочник поведения.
-- Producer Core: `C:\Users\Yuriy\Desktop\CircuitWeave-main`. Изучай его актуальное состояние и незакоммиченные изменения, не перезаписывай чужую работу.
-- HardwareBridge: `C:\Users\Yuriy\Desktop\HybridCPU Compilers`. В этом репозитории изменяй только `Compilers\HybridCPU_Compiler\HardwareBridge`, если интеграционная задача действительно требует изменения producer contract.
+- Producer Core: `<local directory>`. Изучай его актуальное состояние и незакоммиченные изменения, не перезаписывай чужую работу.
+- HardwareBridge: `<local directory>`. В этом репозитории изменяй только `Compilers\HybridCPU_Compiler\HardwareBridge`, если интеграционная задача действительно требует изменения producer contract.
 - Studio потребляет публикации через существующий `StudioWorkspaceLoader`. Компиляция, canonical IR, семантические связи и публикация принадлежат Core. Независимую аппаратную проверку выполняет отдельный verifier.
 - Локальные инструкции, git status, HEAD и последние изменения проверяй до редактирования. Сохраняй все существующие локальные изменения.
 

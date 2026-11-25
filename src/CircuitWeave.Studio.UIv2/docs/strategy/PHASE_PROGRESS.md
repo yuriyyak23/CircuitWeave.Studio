@@ -1,5 +1,7 @@
 # UIv2 · состояние реализации и приёмки
 
+> Актуальная реализация и native acceptance ведутся в [STATUS](../../../../docs/current/STATUS.md). Эти материалы описывают дизайн и историю фаз. Stage 8 включает report previews и отдельные pinned WSL experiments с unqualified результатами. Полная физическая публикация и signoff требуют [отдельной приёмки](../../../../docs/current/BLOCKERS.md).
+
 Матрица ниже описывает базовую поставку UIv2. Последующие изменения и открытые критерии ведутся в [плане модернизации Studio](../../../../docs/roadmap/Studio_Refactoring_Plan.md).
 
 | Область | Реализация на master | Открытые границы |

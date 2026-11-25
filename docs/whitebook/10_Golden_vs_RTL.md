@@ -1,5 +1,7 @@
 # Golden ISE и RTL: архитектурное сравнение
 
+> В UIv2 доступно сравнение принятых снимков и отдельных candidate observations. Целевая независимая Golden↔RTL проверка ниже требует общего контракта и oracle. [Статус UIv2](../current/STATUS.md#uiv2).
+
 **Статус:** Whitebook v0.1 / design contract, не подтверждение готовой реализации.
 
 ## Назначение

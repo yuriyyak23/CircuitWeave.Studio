@@ -1,5 +1,7 @@
 # Масштабирование визуализации CPU
 
+> Текущие численные границы [admission](../architecture/FILE_PUBLICATION_AND_LAUNCH.md#admission-and-session-lifetime) и [VCD](09_Waveforms_and_Time.md) описаны отдельно от целевых benchmark tiers ниже.
+
 **Статус:** Whitebook v0.1 / design contract, не подтверждение готовой реализации.
 
 ## Назначение

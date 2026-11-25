@@ -1,5 +1,7 @@
 # Границы интеграции внешних инструментов
 
+> Текущие регистрации и операции перечислены в [матрице providers](../PROVIDERS.md). Ниже приведены требования к расширениям, форматы или порядок внедрения. Результаты version probes и лабораторных границ имеют ограниченную область.
+
 Актуальные статусы — в [roadmap](../../roadmap/External_Tools_Adoption_2026-11-10.md), последовательность — в [плане рефакторинга](../../roadmap/External_Tools_Refactor_Plan.md). Наличие описания не означает установленный инструмент.
 
 CircuitWeave Studio is a Windows application; native Linux launch, UI porting, and standalone Linux packaging are not currently planned. Linux-specific functionality is in scope only where required for Windows-hosted external tools through WSL and an approved host workflow. WSL is not, by itself, a production isolation boundary; tool execution remains subject to pinned identity, approval, bounded resources, cancellation, and the separate evidence gates.

@@ -1,5 +1,7 @@
 # Приоритеты реализации и границы последовательных PR
 
+> Актуальная реализация и native acceptance ведутся в [STATUS](../../../../docs/current/STATUS.md). Эти материалы описывают дизайн и историю фаз. Stage 8 включает report previews и отдельные pinned WSL experiments с unqualified результатами. Полная физическая публикация и signoff требуют [отдельной приёмки](../../../../docs/current/BLOCKERS.md).
+
 [Состояние исходников](PHASE_PROGRESS.md) · [Открытые задачи](migration/OPEN_ITERATION_REGISTER_2026-11-18.md) · [Правила исполнения](migration/EXECUTION_RULES.md).
 
 ## P0 — общий shell и первый сценарий

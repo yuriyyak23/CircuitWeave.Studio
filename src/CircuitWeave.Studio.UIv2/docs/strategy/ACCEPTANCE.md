@@ -1,5 +1,7 @@
 # UIv2 strategy acceptance — cross-stage gates and negative QA
 
+> Актуальная реализация и native acceptance ведутся в [STATUS](../../../../docs/current/STATUS.md). Эти материалы описывают дизайн и историю фаз. Stage 8 включает report previews и отдельные pinned WSL experiments с unqualified результатами. Полная физическая публикация и signoff требуют [отдельной приёмки](../../../../docs/current/BLOCKERS.md).
+
 This is the acceptance **plan**, not a completion certificate. See [PHASE_PROGRESS](PHASE_PROGRESS.md) for the current merged code vs pending UXV2-DOCS source, upstream blockers and native-QA gaps. Added smoke assertions are **NotRun** until actually executed; user's successful prior app launch is not a pass for the new branch.
 
 ## General gates for every implementation PR

@@ -1,5 +1,7 @@
 # Версионирование и интеграция с CircuitWeave
 
+> Действующая интеграция — [версионированные файлы](../architecture/FORMATS_AND_EVIDENCE.md) через один [loader](../architecture/FILE_PUBLICATION_AND_LAUNCH.md). IPC и streaming ниже — проектные расширения.
+
 **Статус:** Whitebook v0.1 / design contract, не подтверждение готовой реализации.
 
 ## Назначение

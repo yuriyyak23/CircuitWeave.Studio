@@ -1,28 +1,41 @@
 # Interface catalog and dependency rules
 
-| Interface / type | Owner | Data direction | Status |
-|---|---|---|---|
-| `StudioGraphSnapshot`, `StudioProjectManifest` | Contracts | immutable serialization | Implemented DTO |
-| `IStudioProjectReader` | Contracts→Model | .json → project | Implemented bounded reader |
-| `IStudioGraphReader` | Contracts→Model, Integration | JSON/HWIR → graph | Implemented structural reading |
-| `IStudioArtifactLocator` | Contracts→Model | workspace + relative artifact | Implemented lexical containment; symlinks remain risk |
-| `IStudioGraphExporter` | Contracts→Export | graph → DOT | Implemented deterministic |
-| `IStudioVisualizationPipeline` | Export | tool-backed diagrams | NotImplemented until tool qualification |
-| `ICircuitWeaveArtifactBridge` | Integration | hwir/v0.1 → snapshot | Implemented data-only |
-| `ICircuitWeaveCompilerSession` | Integration | approved build candidate | Interface only |
-| `IVcdSignalCatalogReader` | Traces | VCD headers → catalog | Implemented, declarations only |
-| `IRetireTraceReader` | Traces | retire jsonl → events | Interface only |
-| `ITraceComparisonPresenter` | Traces | events → display state | Fails closed NotRun |
-| `IStudioPanelPresenter` | Presentation | immutable state → view description | Basic hierarchy / verification |
-| `StudioRoot : Reactor.Component` | WinUI | UI state → native WinUI elements | Minimal preview shell |
+## Current entry points
 
-## Forbidden dependencies
+| Surface | Code owner and behavior |
+|---|---|
+| Publication admission | Integration `StudioWorkspaceLoader` uses Model `JsonStudioProjectReader`, artifact location/verified reads, `HwirGraphImport` and Traces. `StudioWorkspaceReloadCoordinator` and the watcher handle refresh. |
+| Standalone graph | Contracts `IStudioGraphReader` and Model `JsonStudioGraphReader` validate graph JSON. Integration `CircuitWeaveArtifactBridge` imports HWIR. Export writes deterministic DOT and supplies built-in layout. |
+| Source and provenance | Integration's source-map/inventory/capture readers supply data to UIv2 Source and Traceability projections. Exact external mappings require a separately supported typed relation. |
+| Waveforms and traces | Traces `VcdCatalogReader`, `VcdTimelineReader`, `VcdIndexedReader` and the retire JSONL readers supply bounded observations. |
+| Rendering | UIv2 `Program` → Reactor `StudioRoot` → `WorkspaceRouter`. Presentation and domain inspection libraries supply bounded state and view models. |
+| Tool actions | ToolProviders owns profile/approval/runtime logic, Export provides graph output, RtlSource and WaveformViewers provide bounded typed inputs. See [provider capabilities](PROVIDERS.md). |
 
-- Studio.Contracts/Model/Export/Integration/Traces/Presentation must not reference WinUI, Reactor, CircuitWeave compiler concrete assemblies or Golden ISE.
-- WinUI may reference other Studio projects; no reverse edges.
-- Integration may read versioned hwir.json and evidence, but must never run arbitrary C# scripts or Golden ISE while parsing/painting.
-- Project files must not contain executable shell commands; future tool invocation is initiated by a typed action and an approved tool profile.
+## Project references
 
-## ABI/version policy
+The following arrows run from the referencing project to its dependencies. Names omit the `CircuitWeave.Studio.` prefix.
 
-The Studio graph schema and project schema advance independently of CircuitWeave's `hwir/v0.1` and `hwbindings/v0.2`. Changing public DTO field semantics requires schema version migration tests. Unknown version → explicit refusal. Compiler artifact's schema acceptance means only that data is structurally displayable; proof status remains external.
+```mermaid
+flowchart TD
+  UIv2 --> Integration & Presentation & ToolProviders
+  Integration --> Model & Traces
+  Presentation --> Model & Traces
+  ToolProviders --> Export & Model
+  Export --> Model
+  Model & Traces --> Contracts
+```
+
+[Core solution](../../CircuitWeave.Studio.Core.slnx) owns portable builds. GraphNavigation, HybridCpuInspector and RtlSource also depend on Contracts. WaveformViewers has no project references. SourceNavigation depends on Contracts and Integration, and SnapshotIndex on Contracts, Model and Integration. UIv2 also directly references Contracts, Traces, BindingsExplorer, EvidenceExplorer and Schematic. The last three depend on Contracts. Integration, Presentation, ToolProviders and Export also reference Contracts directly. ToolProviders additionally references RtlSource and WaveformViewers. No portable Studio project reference targets WinUI/Reactor, Core implementation or Golden ISE. Core, HB and Golden are external producers or authorities connected through versioned files or explicit operator workflows. See [the compatibility matrix](FORMATS_AND_EVIDENCE.md) for DTO/schema boundaries.
+
+## Target extensions
+
+```mermaid
+flowchart TD
+  Capture["HB compiler-input provenance"] --> Producer["Core versioned lineage and physical publication"]
+  Producer --> Adapter["Studio compatibility and exact mapping"]
+  Guest["Qualified disposable EDA guest"] --> Adapter
+  Verifier["Independent verifier"] --> Receipt["Bound verifier receipt"]
+  Receipt --> Adapter
+```
+
+These extensions require the [open owner tasks](../current/BLOCKERS.md). Interface names and proposed stage views are design evidence only.

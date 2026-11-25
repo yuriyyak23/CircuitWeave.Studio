@@ -1,5 +1,7 @@
 # External tool security gates
 
+> Текущие регистрации и операции перечислены в [матрице providers](../PROVIDERS.md). Ниже приведены требования к расширениям, форматы или порядок внедрения. Результаты version probes и лабораторных границ имеют ограниченную область.
+
 - A native action requires an explicit user gesture, a trusted local profile with pinned executable and applicable runtime identity, fixed arguments, bounded input/output and time, and cancellation. Project files, download metadata and installation reports do not authorize execution.
 - Slang and Yosys source execution remain **Blocked**. AppContainer, LPAC, WSL, MXC, hashes and version probes alone are not a production isolation boundary. The independent [isolation evidence roadmap](../../roadmap/external-tools-isolation-evidence/README.md) defines the snapshot, aliases, configuration, network, descendants, race, cancellation and cleanup controls required on the actual pinned tools.
 - Web content requires an independently reviewed offline origin and CSP, navigation and message restrictions, and sanitized SVG. Do not relax the global WebView2 policy or add networking for an integration.
