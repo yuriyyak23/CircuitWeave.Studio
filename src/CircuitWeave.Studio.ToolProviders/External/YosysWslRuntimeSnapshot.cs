@@ -19,12 +19,15 @@ public sealed class YosysWslRuntimeSnapshot
 
     public static IReadOnlyList<string> RequiredFileKeys { get; } = Array.AsReadOnly(new[]
     {
-        "usr/bin/bwrap", "usr/bin/dash", "usr/bin/prlimit", "usr/bin/yosys",
+        "usr/bin/bwrap", "usr/bin/dash", "usr/bin/mkdir", "usr/bin/prlimit", "usr/bin/rmdir",
+        "usr/bin/setpriv", "usr/bin/yosys",
         "usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
-        "usr/lib/x86_64-linux-gnu/libc.so.6", "usr/lib/x86_64-linux-gnu/libcap.so.2",
+        "usr/lib/x86_64-linux-gnu/libc.so.6", "usr/lib/x86_64-linux-gnu/libcap-ng.so.0",
+        "usr/lib/x86_64-linux-gnu/libcap.so.2",
         "usr/lib/x86_64-linux-gnu/libffi.so.8", "usr/lib/x86_64-linux-gnu/libgcc_s.so.1",
         "usr/lib/x86_64-linux-gnu/libm.so.6", "usr/lib/x86_64-linux-gnu/libpcre2-8.so.0",
         "usr/lib/x86_64-linux-gnu/libreadline.so.8", "usr/lib/x86_64-linux-gnu/libselinux.so.1",
+        "usr/lib/x86_64-linux-gnu/libsystemd.so.0",
         "usr/lib/x86_64-linux-gnu/libsmartcols.so.1", "usr/lib/x86_64-linux-gnu/libstdc++.so.6",
         "usr/lib/x86_64-linux-gnu/libtcl8.6.so", "usr/lib/x86_64-linux-gnu/libtinfo.so.6",
         "usr/lib/x86_64-linux-gnu/libz.so.1",

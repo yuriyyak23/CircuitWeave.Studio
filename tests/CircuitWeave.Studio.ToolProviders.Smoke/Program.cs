@@ -378,6 +378,37 @@ if (args.Length == 2 && args[0] == "--yosys-wsl-memory-cap-probe")
         width + "-bit XOR design · no JSON · no output-limit substitution");
     return;
 }
+if (args.Length == 2 && args[0] == "--yosys-wsl-production-memory-cap-probe")
+{
+    ExternalToolProfile probeProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile runtime = probeProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no WSL Yosys runtime pin.");
+    const int width = 12_000_000;
+    byte[] source = Encoding.UTF8.GetBytes("module production_memory_cap_probe(input [" + (width - 1) +
+        ":0] a, b, output [" + (width - 1) + ":0] y); assign y = a ^ b; endmodule\n");
+    string sourceSha = Convert.ToHexString(SHA256.HashData(source));
+    RecordingToolProcessRunner processRunner = new();
+    YosysWslStructuralResult result = await new YosysWslStructuralRun(processRunner,
+        2 * 1024 * 1024, YosysWslTestProbe.MemoryLimit).RunAsync(runtime,
+        "production-memory-cap-probe.sv", source, sourceSha, "production_memory_cap_probe",
+        userApproved: true);
+    ToolProcessResult? analysis = processRunner.Results.LastOrDefault();
+    string diagnostic = (analysis?.StdoutText ?? "") + "\n" + (analysis?.StderrText ?? "");
+    bool memoryRefusal = diagnostic.Contains("Cannot allocate memory", StringComparison.OrdinalIgnoreCase) ||
+        diagnostic.Contains("std::bad_alloc", StringComparison.OrdinalIgnoreCase) ||
+        diagnostic.Contains("virtual memory exhausted", StringComparison.OrdinalIgnoreCase);
+    bool stageRemoved = processRunner.Launches.Count == 3 &&
+        !Directory.Exists(processRunner.Launches[2].WorkingDirectory);
+    if (processRunner.Results.Count != 3 || result.Status != ToolRunStatus.Blocked || result.Json is not null ||
+        analysis?.ExitCode == 0 || !memoryRefusal || !stageRemoved)
+        throw new Exception("The production 2 GiB Yosys address-space boundary was not directly observed: " +
+            "calls=" + processRunner.Results.Count + " · status=" + result.Status + " · exit=" +
+            analysis?.ExitCode + " · stageRemoved=" + stageRemoved + " · " +
+            diagnostic[..Math.Min(diagnostic.Length, 360)]);
+    Console.WriteLine("PASS production product-host RLIMIT_AS stress · 2 GiB per-process ceiling refused generated " +
+        width + "-bit XOR during elaboration/stat before JSON/output capture · stage removed · no JSON");
+    return;
+}
 if (args.Length == 2 && args[0] == "--yosys-wsl-process-cap-probe")
 {
     ExternalToolProfile probeProfile = await ExternalToolProfileReader.ReadAsync(args[1]);

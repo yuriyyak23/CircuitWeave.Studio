@@ -17,7 +17,8 @@ public enum YosysWslAnalysisMode
 internal enum YosysWslTestProbe
 {
     None,
-    ProcessCountLimit
+    ProcessCountLimit,
+    MemoryLimit
 }
 
 public sealed record YosysWslStructuralResult(ToolRunStatus Status, string Message,
@@ -32,6 +33,7 @@ public sealed class YosysWslStructuralRun
     private readonly IToolProcessRunner _processRunner;
     private readonly int _addressSpaceLimitKiB;
     private readonly YosysWslTestProbe _testProbe;
+    private readonly bool _enforceGuestCgroup;
     private static readonly TimeSpan WallBudget = TimeSpan.FromSeconds(20);
     private const int MaximumCapturedBytes = 1024 * 1024;
     private const int MaximumJsonBytes = 1024 * 1024;
@@ -40,13 +42,14 @@ public sealed class YosysWslStructuralRun
     private const string Loader = "/lib64/ld-linux-x86-64.so.2";
     private const string LibraryPath = "/runtime/usr/lib/x86_64-linux-gnu";
 
-    public YosysWslStructuralRun() : this(new BoundedProcessRunner(), 2 * 1024 * 1024) { }
+    public YosysWslStructuralRun() : this(new BoundedProcessRunner(), 2 * 1024 * 1024,
+        YosysWslTestProbe.None, enforceGuestCgroup: true) { }
 
     internal YosysWslStructuralRun(IToolProcessRunner processRunner)
         : this(processRunner, 2 * 1024 * 1024) { }
 
     internal YosysWslStructuralRun(IToolProcessRunner processRunner, int addressSpaceLimitKiB,
-        YosysWslTestProbe testProbe = YosysWslTestProbe.None)
+        YosysWslTestProbe testProbe = YosysWslTestProbe.None, bool enforceGuestCgroup = false)
     {
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         if (addressSpaceLimitKiB is < 1024 or > 2 * 1024 * 1024)
@@ -54,6 +57,7 @@ public sealed class YosysWslStructuralRun
         if (!Enum.IsDefined(testProbe)) throw new ArgumentOutOfRangeException(nameof(testProbe));
         _addressSpaceLimitKiB = addressSpaceLimitKiB;
         _testProbe = testProbe;
+        _enforceGuestCgroup = enforceGuestCgroup;
     }
 
     public async Task<YosysWslStructuralResult> RunAsync(YosysWslRuntimeProfile profile,
@@ -151,7 +155,7 @@ public sealed class YosysWslStructuralRun
             string versionCommand = LimitsPrefix + "exec " + Loader + " --library-path " + LibraryPath +
                 " /runtime/usr/bin/yosys -V";
             ToolProcessResult versionResult = await InvokeAsync(profile.Distribution, runtimeLoaderWsl,
-                runtimeHostLibraryWsl, bwrapWsl, sandbox, versionCommand, stageRoot, cancellationToken)
+                runtimeHostLibraryWsl, runtimeWsl, bwrapWsl, sandbox, versionCommand, stageRoot, cancellationToken)
                 .ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             if (versionResult.OutputTruncated || versionResult.ExitCode != 0 ||
@@ -159,15 +163,17 @@ public sealed class YosysWslStructuralRun
                 return new(ToolRunStatus.Blocked, "Pinned WSL Yosys version check failed.", artifactId, top,
                     Convert.ToHexString(inputHash), null, snapshot.IdentitySha256, AnalysisMode: analysisMode);
 
-            string script = analysisMode switch
-            {
-                YosysWslAnalysisMode.GenericStructure =>
-                    "read_verilog -sv input.sv; hierarchy -check -top " + topName +
-                    "; proc; opt; write_json -",
-                YosysWslAnalysisMode.Ice40HxSynthesis =>
-                    "read_verilog -sv input.sv; synth_ice40 -device hx -top " + topName + "; write_json -",
-                _ => throw new InvalidDataException("Unsupported Yosys WSL analysis mode.")
-            };
+            string script = _testProbe == YosysWslTestProbe.MemoryLimit
+                ? "read_verilog -sv input.sv; hierarchy -check -top " + topName + "; proc; opt; stat"
+                : analysisMode switch
+                {
+                    YosysWslAnalysisMode.GenericStructure =>
+                        "read_verilog -sv input.sv; hierarchy -check -top " + topName +
+                        "; proc; opt; write_json -",
+                    YosysWslAnalysisMode.Ice40HxSynthesis =>
+                        "read_verilog -sv input.sv; synth_ice40 -device hx -top " + topName + "; write_json -",
+                    _ => throw new InvalidDataException("Unsupported Yosys WSL analysis mode.")
+                };
             string command = _testProbe == YosysWslTestProbe.ProcessCountLimit
                 ? LimitsPrefix + "LD_LIBRARY_PATH=" + LibraryPath + " " + Loader + " --library-path " +
                     LibraryPath + " /runtime/usr/bin/prlimit --nproc=64 -- /runtime/usr/bin/dash " +
@@ -177,7 +183,7 @@ public sealed class YosysWslStructuralRun
                     " /runtime/usr/bin/prlimit --nproc=64 -- " + Loader + " --library-path " + LibraryPath +
                     " /runtime/usr/bin/yosys -Q -T -q -p '" + script + "'";
             ToolProcessResult result = await InvokeAsync(profile.Distribution, runtimeLoaderWsl,
-                runtimeHostLibraryWsl, bwrapWsl, sandbox, command, stageRoot, cancellationToken)
+                runtimeHostLibraryWsl, runtimeWsl, bwrapWsl, sandbox, command, stageRoot, cancellationToken)
                 .ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             if (result.OutputTruncated)
@@ -350,7 +356,7 @@ public sealed class YosysWslStructuralRun
     }
 
     private async Task<ToolProcessResult> InvokeAsync(string distribution,
-        string hostLoaderWsl, string hostLibraryWsl, string bwrapWsl,
+        string hostLoaderWsl, string hostLibraryWsl, string runtimeRootWsl, string bwrapWsl,
         IReadOnlyList<string> sandboxArguments, string command, string workingDirectory,
         CancellationToken token)
     {
@@ -359,18 +365,27 @@ public sealed class YosysWslStructuralRun
             throw new InvalidOperationException("Windows system root is unavailable.");
         string wslExe = Path.Combine(systemRoot, "System32", "wsl.exe");
         SafeToolPaths.CheckComponentsNoLinks(wslExe, directory: false);
-        List<string> args = ["-d", distribution, "--user", "nobody", "--exec",
-            hostLoaderWsl, "--library-path", hostLibraryWsl,
-            bwrapWsl, .. sandboxArguments, Loader, "--library-path", LibraryPath,
-            "/runtime/usr/bin/dash", "-c", command];
         Dictionary<string, string> environment = new(StringComparer.OrdinalIgnoreCase)
         {
             ["SystemRoot"] = systemRoot,
             ["WINDIR"] = systemRoot,
             ["PATH"] = Path.Combine(systemRoot, "System32")
         };
-        ToolLaunchSpec launch = new(wslExe, workingDirectory, args, environment,
-            MaximumCapturedBytes, "", 0);
+        if (_enforceGuestCgroup)
+        {
+            string[] guestArguments = [hostLoaderWsl, "--library-path", hostLibraryWsl,
+                bwrapWsl, .. sandboxArguments, Loader, "--library-path", LibraryPath,
+                "/runtime/usr/bin/dash", "-c", command];
+            return await WslCgroupProcessRunner.RunAsync(_processRunner, wslExe, distribution,
+                runtimeRootWsl, hostLoaderWsl, hostLibraryWsl,
+                runtimeRootWsl + "/usr/bin/dash", guestArguments, workingDirectory,
+                environment, MaximumCapturedBytes, WallBudget, token).ConfigureAwait(false);
+        }
+        List<string> args = ["-d", distribution, "--user", "nobody", "--exec",
+            hostLoaderWsl, "--library-path", hostLibraryWsl,
+            bwrapWsl, .. sandboxArguments, Loader, "--library-path", LibraryPath,
+            "/runtime/usr/bin/dash", "-c", command];
+        ToolLaunchSpec launch = new(wslExe, workingDirectory, args, environment, MaximumCapturedBytes, "", 0);
         using CancellationTokenSource timeout = new(WallBudget);
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, timeout.Token);
         try

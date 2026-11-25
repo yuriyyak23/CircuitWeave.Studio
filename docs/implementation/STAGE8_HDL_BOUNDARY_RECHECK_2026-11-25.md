@@ -187,3 +187,57 @@ Rebuilt UIv2 apphost from the current dirty Studio checkout into `C:\Users\Yuriy
 ### Follow-up: host memory-cap and fail-closed probes · 2026-11-25
 
 Re-ran the product-host `--yosys-wsl-memory-cap-probe` with the pinned sample profile. A generated 512,000-bit XOR design under a test-injected **96 MiB per-process address-space** cap returned `Blocked`, emitted `std::bad_alloc`, and returned no JSON; this is a real analysis-process refusal, not an output-cap result. The first attempt exposed a stale smoke expectation for two runner phases; the host now does three phases (execution identity, pinned version, analysis) and the probe assertion was corrected to expect three. Re-run passed. `--yosys-wsl-missing-isolation-probe` also passed: absent pinned WSL/bubblewrap files returned `Blocked` before any process invocation. These checks do not stress the production 2 GiB per-process ceiling and do not provide an aggregate WSL memory cap.
+### Automated native UIv2 E2E · 2026-11-25
+
+Added the Windows-only, no-third-party-package UIA runner at `tests/CircuitWeave.Studio.UIv2.NativeE2E`. It launches the actual UIv2 apphost with the sample publication and local profile, opens Physical Design from the sample Overview, sets the explicit top and invokes only the visible HX/nextpnr actions. It waits for controls to become enabled, reads full result text through UIA TextPattern, and checks exact run pins. The test also snapshots `wsl.exe` PIDs before app launch and asserts that project/profile loading and Physical navigation start no new WSL process.
+
+Reproducible build/run from the Studio checkout:
+
+```powershell
+$nativeOut = Join-Path $env:TEMP 'cw-stage8-native-e2e-apphost'
+dotnet build src\CircuitWeave.Studio.UIv2\CircuitWeave.Studio.UIv2.csproj -c Debug -p:Platform=x64 -p:OutDir="$nativeOut\" --no-restore
+dotnet build tests\CircuitWeave.Studio.UIv2.NativeE2E\CircuitWeave.Studio.UIv2.NativeE2E.csproj -c Debug
+dotnet run --project tests\CircuitWeave.Studio.UIv2.NativeE2E\CircuitWeave.Studio.UIv2.NativeE2E.csproj -c Debug --no-build -- "$nativeOut\CircuitWeave.Studio.UIv2.exe" (Resolve-Path 'samples\HybridCPU\studio.project.json').Path (Resolve-Path 'samples\HybridCPU\external-tools.local.json').Path
+```
+
+Run at Studio HEAD `b92923b64adb9e1fcbefff15732ea8da68865853`; isolated Debug x64 UIv2 apphost built successfully (0 errors / 63 existing warnings), SHA-256 `183DB40387727FAEB6371BCE1C73AA7E4A64D0A8E56149F7E04AD5D9B1DBE5DA`. NativeE2E built with 0 warnings/errors. Passes: passive project/profile open (no new WSL PID), Physical navigation and top `scalar_addw_preview`; two explicit Yosys HX launches displayed `CompletedUnqualified`, `SB_LUT4=32`, `SB_CARRY=31`, 0 registers, source SHA `DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4`, Yosys SHA `30AA795BEC7533DAC08BAD56309EDB6AC70DD33F017C28082D3C1DAE1012112F`, runtime identity `7CDEB6DCB971D9EE8DF36DAFB9A05CF41083BF827BA75604220D6650DF69A11C`, JSON SHA `9A6EF59E476E80A7BFA074A978A69125CADE4F7B4DC08C8777461AB6138C2289`. UIA then caught an in-flight explicit nextpnr Cancel: visible state `Cancelled`, P&R source/ASC/report SHA values `Unavailable`, no utilization output. The subsequent explicit route and repeat both displayed `CompletedUnqualified`, HX8K candidate utilization 34/7680 `ICESTORM_LC`, 128/256 `SB_IO`, 0 RAM/PLL, with source/netlist/nextpnr/runtime/empty-PCF pins and ASC SHA `60784FEC96BF04EE1042F94BF13239CB1DCF8B6E6EE871E06578F8459724676F`, report SHA `C23CD3C134AFAAB4EE30AA73463C7102B4691B77A7C13D6A82D32AB68BEEF291`.
+
+This automated pass launches the built apphost directly; the documented sample CMD launch was verified separately in earlier manual native runs. Generic Yosys mode, native keyboard/focus parity, Narrator, High Contrast and DPI are not covered by this harness. Results remain unqualified; no physical area, power, timing, board fit, signoff or producer lineage is established. Remaining host gaps (full 2 GiB stress, aggregate WSL memory, cleanup-failure injection and privileged/reparse replacement) are unchanged.
+### Production 2 GiB per-process Yosys memory boundary · 2026-11-25
+
+Added `--yosys-wsl-production-memory-cap-probe` to the existing ToolProviders smoke harness. This invokes the real product `YosysWslStructuralRun` with its default production **2 GiB per-process** `RLIMIT_AS`; a test-only script elaborates and optimizes a synthetic 12,000,000-bit XOR design and runs `stat`, so memory pressure is exercised before JSON generation/output capture. The probe requires an allocation refusal diagnostic (`ENOMEM`, `std::bad_alloc` or virtual-memory exhaustion), nonzero analysis exit, `Blocked`, no JSON, all three host phases (identity/version/analysis), and deletion of the temporary stage.
+
+Exact command:
+
+```powershell
+$profilePath = (Resolve-Path 'samples\HybridCPU\external-tools.local.json').Path
+dotnet run --project tests\CircuitWeave.Studio.ToolProviders.Smoke --no-restore -- --yosys-wsl-production-memory-cap-probe $profilePath
+```
+
+Pass: `RLIMIT_AS` refused the design during elaboration/stat before JSON/output capture; host accepted no JSON and removed the one-run stage. During this run WSL reported `MemAvailable=14626496 kB`; Windows reported about 14.4 GiB free. WSL cgroup reported `memory.max=max`, so this establishes the configured per-process boundary only, not an aggregate guest cap. The subsequent full ToolProviders smoke passed **307 assertions**; Icarus and nextpnr symbolic-link negatives remain skipped because this token cannot create the required symlink fixtures. The probe RTL is a resource stress fixture, not producer output or sample RTL.
+
+### WSL aggregate cgroup feasibility probe · 2026-11-25
+
+Read-only inventory of the active Ubuntu WSL instance found a writable cgroup v2 hierarchy at `/sys/fs/cgroup`, with `memory`, `cpu` and `pids` controllers delegated in `cgroup.subtree_control`; the root currently has `memory.max=max` and `memory.swap.max=max`. The hierarchy exposes `cgroup.kill` and `cgroup.freeze`. A disposable `cw-stage8-*` child cgroup created as WSL root accepted `memory.max=3221225472`, `memory.swap.max=0` and `pids.max=64`; the root shell successfully moved itself to `cgroup.procs`, and the probe removed the group after leaving it. A search after the probes found no leftover `cw-stage8-*` group.
+
+
+A follow-up two-phase probe confirmed the privilege-drop mechanics: root created a unique group, applied 3 GiB memory / zero swap / 64 PID limits, joined it, then launched `setpriv` with UID/GID 65534, empty supplementary groups and zero effective capabilities. The nobody child saw the configured values in its own cgroup and `/proc/self/cgroup`. A separate WSL root invocation successfully killed/removed the group. Attempting to have the bootstrap shell move itself back to the parent produced `EIO`; the host-side separate cleanup call is therefore a required design element, not optional housekeeping. The probe used distro `/usr/bin/mkdir`, `/usr/bin/setpriv` and `/usr/bin/rmdir` directly, so it is feasibility evidence only: these helpers are not yet part of the product's pinned staged runtime, and no cgroup limits are enforced by product runs.
+
+### Product-host process cap and in-flight cancel replay · 2026-11-25
+
+Re-ran the existing product runner's process-count probe against the active sample profile:
+
+```powershell
+$profilePath = (Resolve-Path 'samples\HybridCPU\external-tools.local.json').Path
+dotnet run --project tests\CircuitWeave.Studio.ToolProviders.Smoke --no-restore -- --yosys-wsl-process-cap-probe $profilePath
+```
+
+Pass: the pinned `prlimit` applied soft/hard `RLIMIT_NPROC=64`, fork was refused at the ceiling, Yosys reported the 64-process maximum, the PID namespace had no surviving child, and no JSON was returned. This is separate from a cgroup-wide process count cap.
+
+Then replayed the current product-host cancellation/substitution probe:
+
+```powershell
+dotnet run --project tests\CircuitWeave.Studio.ToolProviders.Smoke --no-restore -- --yosys-wsl-inflight-cancel-probe $profilePath
+```
+
+Pass: cancellation arrived after WSL analysis had started; the host observed all three expected launcher phases, refused staged write/file rename/parent-directory substitution, and returned no JSON. This verifies host-side stage integrity and cancellation response, not termination of arbitrary WSL descendants after a hostile guest escape. Combined with the UIA nextpnr cancellation replay above, explicit UI cancellation is exercised for both routes; aggregate cgroup cleanup remains unimplemented.

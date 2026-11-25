@@ -10,9 +10,24 @@
     "sha256": "C626229526BB58EC2D0F585F3C3AE1412E6F973B4353385042D11C38D8426917"
   },
   {
+    "path": "usr/bin/mkdir",
+    "length": 11807104,
+    "sha256": "F84E76EA4DA1E0C4E92254BD0D7DCCDABE2C8B3098E734F27997DAE3EE5D8E02"
+  },
+  {
     "path": "usr/bin/prlimit",
     "length": 27616,
     "sha256": "CB28811CB3902773C1A0F3AC0EA554C7A1E232724E9D4CAE055EDE54B65A7BC4"
+  },
+  {
+    "path": "usr/bin/rmdir",
+    "length": 11807104,
+    "sha256": "F84E76EA4DA1E0C4E92254BD0D7DCCDABE2C8B3098E734F27997DAE3EE5D8E02"
+  },
+  {
+    "path": "usr/bin/setpriv",
+    "length": 47576,
+    "sha256": "86965A019D37DC11D176CE8CBE9F5F5F8F37027C95E03CB4A8CAD4C73D940993"
   },
   {
     "path": "usr/bin/yosys",
@@ -33,6 +48,11 @@
     "path": "usr/lib/x86_64-linux-gnu/libc.so.6",
     "length": 2190608,
     "sha256": "9941DC28E68BC5FD788D9CD024C69E68C791D63799E7538A97B6040DD9F50FB6"
+  },
+  {
+    "path": "usr/lib/x86_64-linux-gnu/libcap-ng.so.0",
+    "length": 26928,
+    "sha256": "60C767DF6642A42EE28BF9A5B8975FE7ED59D4D87372B2737CCDF1A0EF1B268F"
   },
   {
     "path": "usr/lib/x86_64-linux-gnu/libcap.so.2",
@@ -78,6 +98,11 @@
     "path": "usr/lib/x86_64-linux-gnu/libstdc++.so.6",
     "length": 2735712,
     "sha256": "5BB0D21308F123B6AD46C6F35B42CEDFCB8D6D439A53AA3DAE04D880AAFFDDE3"
+  },
+  {
+    "path": "usr/lib/x86_64-linux-gnu/libsystemd.so.0",
+    "length": 1127960,
+    "sha256": "9405C27411B652140806AB7576F7D76610F67BDE662BA730EFC7AA7171785011"
   },
   {
     "path": "usr/lib/x86_64-linux-gnu/libtcl8.6.so",

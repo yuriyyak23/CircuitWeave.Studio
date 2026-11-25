@@ -42,3 +42,32 @@ Product-host include probe для внешнего Windows файла с ACL ч�
 В Physical Design доступны отдельные явные действия для generic Yosys analysis и для Yosys `synth_ice40 -device hx`. Второе действие использует закреплённую 289-файловую WSL runtime closure из [локального профиля](external-tools.local.json), требует явно заданный top и показывает mapped cell counts с SHA результата. Для примера подтверждены 32 `SB_LUT4`, 31 `SB_CARRY`, 0 регистров. Это HX-family mapping observation, а не utilization выбранного HX8K/package и не физическая площадь; P&R, timing, power, независимая проверка остаются `NotRun`, lineage `Unmapped`. Выполнение, точные pins, лимиты и ограничения описаны в [RTL-EXPERIMENT.md](RTL-EXPERIMENT.md).
 
 Для nextpnr доступно отдельное явное действие в Physical Design после завершённого Yosys iCE40 HX run с тем же SHA и top. Оно запускает закреплённый Linux `nextpnr-ice40 0.9-3` через Studio product host и bubblewrap, с отменой, watchdog и ограничениями. Результат для HX8K/CT256 использует пустую PCF и разрешает незакреплённые I/O: это экспериментальный placement/routing output, не board fit и не подтверждение pinout. Наблюдались 34/7680 `ICESTORM_LC`, 128/256 `SB_IO`, без clock/fmax; физическая площадь, timing, power и producer lineage не установлены. Native UI run, repeat и in-flight cancellation проверены. Подробности и артефакты: [physical-experiment](physical-experiment/README.md). OpenROAD/OpenSTA отсутствуют в active profile.
+
+### Автоматизированный native UI E2E · 2026-11-25
+
+Windows-only UIA smoke находится в `tests/CircuitWeave.Studio.UIv2.NativeE2E`. Он запускает собранный UIv2 apphost с этой публикацией и локальным профилем, из Overview открывает Physical, явно задаёт top `scalar_addw_preview`, запускает HX, повторяет его, пытается отменить nextpnr в полёте, затем выполняет и повторяет маршрут. Проверяются полные SHA источника, инструмента, runtime и выходов. До явного действия тест убеждается, что при открытии проекта/profile не появился новый `wsl.exe`.
+
+Команды из корня Studio checkout:
+
+```powershell
+$nativeOut = Join-Path $env:TEMP 'cw-stage8-native-e2e-apphost'
+dotnet build src\CircuitWeave.Studio.UIv2\CircuitWeave.Studio.UIv2.csproj -c Debug -p:Platform=x64 -p:OutDir="$nativeOut\" --no-restore
+dotnet build tests\CircuitWeave.Studio.UIv2.NativeE2E\CircuitWeave.Studio.UIv2.NativeE2E.csproj -c Debug
+dotnet run --project tests\CircuitWeave.Studio.UIv2.NativeE2E\CircuitWeave.Studio.UIv2.NativeE2E.csproj -c Debug --no-build -- "$nativeOut\CircuitWeave.Studio.UIv2.exe" (Resolve-Path 'samples\HybridCPU\studio.project.json').Path (Resolve-Path 'samples\HybridCPU\external-tools.local.json').Path
+```
+
+Последний проход: два Yosys HX результата `CompletedUnqualified` с 32 `SB_LUT4`, 31 `SB_CARRY`, 0 registers; nextpnr UI Cancel дал `Cancelled` без P&R артефактов, затем два `CompletedUnqualified` маршрута с 34/7680 `ICESTORM_LC`, 128/256 `SB_IO`, RAM/PLL 0 и совпадающими pins/output SHA из [записи эксперимента](physical-experiment/README.md). Тест проверяет UI-контракт и не повышает статус результата. Generic Yosys, keyboard/focus/Narrator/High Contrast/DPI и стресс 2 GiB не покрыты.
+### Проверка штатного 2 GiB memory limit · 2026-11-25
+
+Из корня Studio checkout проверьте per-process границу штатного product host:
+
+```powershell
+$profilePath = (Resolve-Path 'samples\HybridCPU\external-tools.local.json').Path
+dotnet run --project tests\CircuitWeave.Studio.ToolProviders.Smoke --no-restore -- --yosys-wsl-production-memory-cap-probe $profilePath
+```
+
+Это одноразовый синтетический 12M-bit XOR stress, не RTL-пример публикации. Host запускает закреплённый Yosys под production `RLIMIT_AS=2 GiB/process` и требует allocation refusal до JSON, `Blocked` без принятого отчёта и удаление temp stage. Проверка прошла. Текущий WSL cgroup не ограничивает совокупную память (`memory.max=max`); этот тест не доказывает aggregate quota.
+
+Исследование WSL cgroup v2 подтвердило, что root Ubuntu может создать ограниченную группу, но текущий `nobody` не может в неё вступить (`Permission denied`). Поэтому совокупный лимит пока не включён в продукт. Для него нужны root bootstrap/cleanup в host и отдельный закреплённый runtime для сброса привилегий; подробности и точная граница — в [записи проверки изоляции](../../docs/implementation/STAGE8_HDL_BOUNDARY_RECHECK_2026-11-25.md).
+
+Отдельный двухфазный probe подтвердил root → `setpriv` → `nobody` запуск с UID/GID 65534, пустыми supplementary groups, нулевыми effective capabilities и реально читаемыми лимитами cgroup (3 GiB, swap 0, PID 64). Группу удалил отдельный root вызов host: сам bootstrap shell не смог мигрировать себя в родительский cgroup. Пока helper binaries не включены в закреплённый runtime и lifecycle не встроен в host, это только feasibility probe, не защита продуктового запуска.

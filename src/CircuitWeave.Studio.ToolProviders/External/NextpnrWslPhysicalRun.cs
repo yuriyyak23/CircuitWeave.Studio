@@ -26,11 +26,15 @@ public sealed class NextpnrWslPhysicalRun
     private const int MaximumCapturedBytes = 1024 * 1024;
     private static readonly TimeSpan WallBudget = TimeSpan.FromSeconds(60);
     private readonly IToolProcessRunner _processRunner;
+    private readonly bool _enforceGuestCgroup;
 
-    public NextpnrWslPhysicalRun() : this(new BoundedProcessRunner()) { }
+    public NextpnrWslPhysicalRun() : this(new BoundedProcessRunner(), enforceGuestCgroup: true) { }
 
-    internal NextpnrWslPhysicalRun(IToolProcessRunner processRunner) =>
+    internal NextpnrWslPhysicalRun(IToolProcessRunner processRunner, bool enforceGuestCgroup = false)
+    {
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
+        _enforceGuestCgroup = enforceGuestCgroup;
+    }
 
     public async Task<NextpnrWslPhysicalResult> RunAsync(NextpnrWslRuntimeProfile nextpnrProfile,
         YosysWslRuntimeProfile sandboxProfile, string artifactId, string top,
@@ -140,7 +144,7 @@ public sealed class NextpnrWslPhysicalRun
                 " /runtime/usr/bin/nextpnr-ice40 --quiet --hx8k --package ct256 --json /stage/netlist.json" +
                 " --pcf /stage/boardless-unconstrained.pcf --pcf-allow-unconstrained --seed 1 --threads 1" +
                 " --asc " + outputAsc + " --report " + outputReport;
-            ToolProcessResult result = await InvokeAsync(runtimeLoaderWsl, runtimeLibraryWsl,
+            ToolProcessResult result = await InvokeAsync(sandboxRootWsl, runtimeLoaderWsl, runtimeLibraryWsl,
                 bwrapWsl, sandbox, command, stageRoot, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             if (result.OutputTruncated)
@@ -220,17 +224,27 @@ public sealed class NextpnrWslPhysicalRun
             throw new InvalidDataException("WSL nextpnr identity is not the pinned unprivileged nobody identity.");
     }
 
-    private async Task<ToolProcessResult> InvokeAsync(string loaderWsl, string libraryWsl, string bwrapWsl,
+    private async Task<ToolProcessResult> InvokeAsync(string runtimeRootWsl, string loaderWsl, string libraryWsl, string bwrapWsl,
         IReadOnlyList<string> sandbox, string command, string workingDirectory, CancellationToken token)
     {
         string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ??
             throw new InvalidOperationException("Windows system root is unavailable.");
         string wslExe = Path.Combine(systemRoot, "System32", "wsl.exe");
         SafeToolPaths.CheckComponentsNoLinks(wslExe, directory: false);
+        if (_enforceGuestCgroup)
+        {
+            string[] guestArguments = [loaderWsl, "--library-path", libraryWsl,
+                bwrapWsl, .. sandbox, Loader, "--library-path", SandboxLibraryPath,
+                "/sandbox/usr/bin/dash", "-c", command];
+            return await WslCgroupProcessRunner.RunAsync(_processRunner, wslExe, Distribution,
+                runtimeRootWsl, loaderWsl, libraryWsl, runtimeRootWsl + "/usr/bin/dash",
+                guestArguments, workingDirectory, MinimalEnvironment(systemRoot),
+                MaximumCapturedBytes, WallBudget, token).ConfigureAwait(false);
+        }
         List<string> args = ["-d", Distribution, "--user", "nobody", "--exec", loaderWsl,
             "--library-path", libraryWsl, bwrapWsl, .. sandbox, Loader, "--library-path", SandboxLibraryPath,
             "/sandbox/usr/bin/dash", "-c", command];
-        ToolLaunchSpec launch = new(wslExe, workingDirectory, args, MinimalEnvironment(systemRoot),
+        ToolLaunchSpec launch = new ToolLaunchSpec(wslExe, workingDirectory, args, MinimalEnvironment(systemRoot),
             MaximumCapturedBytes, "", 0);
         using CancellationTokenSource timeout = new(WallBudget);
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, timeout.Token);
