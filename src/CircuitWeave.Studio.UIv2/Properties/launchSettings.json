@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json.schemastore.org/launchsettings.json",
+  "profiles": {
+    "CircuitWeave.Studio.UIv2": {
+      "commandName": "Project",
+      "commandLineArgs": ""
+    },
+    "HybridCPU Studio examples": {
+      "commandName": "Project",
+      "commandLineArgs": "--project \"$(ProjectDir)..\\..\\samples\\HybridCPU\\studio.project.json\""
+    }
+  }
+}

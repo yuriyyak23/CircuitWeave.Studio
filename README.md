@@ -65,6 +65,8 @@ Run-CircuitWeave-Studio.cmd --project "C:\path with spaces\studio.project.json"
 
 The launcher starts UIv2 and forwards arguments unchanged. `--project` accepts an absolute publication path; quote paths containing spaces. The project is unpackaged and configured as `WindowsAppSDKSelfContained=true` for `win-x64`; installer validation remains pending. A clean-source snapshot launch is recorded in the [UIv2 launch checkpoint](docs/implementation/UIV2_LAUNCH_CHECKPOINT_2026-11-23.md). CI compile remains distinct from real UI launch testing.
 
+The tracked `CircuitWeave.Studio.slnLaunch` profile starts UIv2 with an empty workspace. Project launch profiles in `src/CircuitWeave.Studio.UIv2/Properties/launchSettings.json` provide the same default and a `HybridCPU Studio examples` profile that opens the tracked sample through an absolute `$(ProjectDir)` path. Use the root CMD `--project` form for a Core publication.
+
 ## Documentation
 
 - [Whitebook — 20 chapters](docs/whitebook/README.md)

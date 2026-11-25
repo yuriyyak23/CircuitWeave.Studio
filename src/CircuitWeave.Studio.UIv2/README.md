@@ -4,4 +4,6 @@ WinUI 3 / Microsoft.UI.Reactor workbench for inspecting immutable CircuitWeave p
 
 The workbench includes Project Overview, read-only stage views, exact artifact tabs and passive tool inspection. Execution and independent evidence remain separate from artifact inspection.
 
+Visual Studio uses the tracked `CircuitWeave.Studio.UIv2` launch profile for a blank workspace. Select `HybridCPU Studio examples` to open the tracked sample; its absolute path is expanded from `$(ProjectDir)`, including checkout paths with spaces. For producer publications, use the root `Run-CircuitWeave-Studio.cmd --project "<absolute path>"` launcher.
+
 See the [documentation index](docs/README.md) for architecture, roadmap, current status and Windows acceptance.
