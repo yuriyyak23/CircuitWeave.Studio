@@ -367,7 +367,7 @@ if (args.Length == 2 && args[0] == "--yosys-wsl-memory-cap-probe")
             userApproved: true);
     ToolProcessResult? analysis = processRunner.Results.LastOrDefault();
     string diagnostic = (analysis?.StdoutText ?? "") + "\n" + (analysis?.StderrText ?? "");
-    if (processRunner.Results.Count != 2 || result.Status != ToolRunStatus.Blocked || result.Json is not null ||
+    if (processRunner.Results.Count != 3 || result.Status != ToolRunStatus.Blocked || result.Json is not null ||
         !(diagnostic.Contains("Cannot allocate memory", StringComparison.OrdinalIgnoreCase) ||
           diagnostic.Contains("std::bad_alloc", StringComparison.OrdinalIgnoreCase) ||
           diagnostic.Contains("virtual memory exhausted", StringComparison.OrdinalIgnoreCase)))
