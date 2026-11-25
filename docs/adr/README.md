@@ -1,5 +1,7 @@
 # ADR index — CircuitWeave Studio
 
+> [Текущая архитектура](../architecture/INTERFACES.md) и [STATUS](../current/STATUS.md) фиксируют реализацию. ADR сохраняют исходные решения и контекст, включая ранние версии SDK и UI.
+
 - [ADR-0001 — Studio is a separate consumer](ADR-0001.md)
 - [ADR-0002 — Use Reactor only for UI](ADR-0002.md)
 - [ADR-0003 — Portable graph and project schemas](ADR-0003.md)

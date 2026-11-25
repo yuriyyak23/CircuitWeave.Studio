@@ -5,10 +5,16 @@ On Windows, use the repository's pinned .NET SDK, Git, and trusted local Circuit
 ## Pinned Golden AddWord
 
 ```cmd
-Run-HybridCpu-AddWord.cmd "D:\source\CircuitWeave" "D:\source\HybridCPU-v2" "D:\out\cwstudio-addword"
+Run-HybridCpu-AddWord.cmd "<Core checkout>" "<Golden ISE checkout>" "<publication output directory>"
 ```
 
-The launcher reads the Golden source blob at commit `6946ccab9d888f7dae0a4d8e18480f436138acd9` from the local Git checkout. The producer command `studio publish-addword` publishes candidate HWIR for `AddWord` and `SignExtendWord`. The launcher opens Studio after successful publication.
+The launcher uses the local Golden blob `HybridCPU_ISE/CloseToHSL/Core/Execution/Scalar/ALU/ScalarAluOps.cs` at `6946ccab9d888f7dae0a4d8e18480f436138acd9`. The checked Golden blob has SHA-256 `f1726c298722496f1218aeee41de7c8f75c79c26a36c0e606cae7e8b5123c5fe`. The producer independently checks the Git blob and source hash. Core owns the operation and selects its SDK from its working directory. The launcher invokes the equivalent of:
+
+```cmd
+dotnet run --project "src\CircuitWeave.Cli\CircuitWeave.Cli.csproj" --configuration Release -- studio publish-addword --golden-source "<absolute captured Golden file>" --manifest "<Core checkout>\samples\HybridCPU\bindings.v0.2.json" --output "<absolute workspace>"
+```
+
+The [pinned CLI entry point](https://github.com/yuriyyak23/CircuitWeave/blob/66ffa4af96c3a8dbb1fb65f8cb8b31b1c3acae2c/src/CircuitWeave.Cli/Program.cs) publishes bounded candidate HWIR for the AddWord path. The launcher opens UIv2 only after producer success and the presence of `studio.project.json`. Missing checkout, Git object, SDK, CLI or producer refusal stops the launch. The pinned operation's documented scope is source-derived candidate HWIR. RTL and independent verification are `NotRun`.
 
 ## Captured working source
 
@@ -18,11 +24,11 @@ The working launchers use the producer and the HybridCPU ISE working checkout. T
 |---|---|
 | `Run-HybridCpu-Working-AddWord.cmd` | AddWord |
 | `Run-HybridCpu-Working-MultiplyWord.cmd` | MultiplyWord and SignExtendWord |
-| `Run-HybridCpu-Working-WordDispatch.cmd` | ADDW, SUBW and MULW branches of Compute. Other opcodes have `supported=false`. |
+| `Run-HybridCpu-Working-WordDispatch.cmd` | Default ADDW, SUBW and MULW branches of Compute. The optional bounded dispatcher profiles extend that subset explicitly. Outside the selected scope the producer reports `supported=false`. |
 
 ```cmd
-Run-HybridCpu-Working-AddWord.cmd "D:\source\CircuitWeave" "D:\source\HybridCPU ISE" "D:\out\cwstudio-working-addword" --publish-only
-Run-CircuitWeave-Studio.cmd "D:\out\cwstudio-working-addword\studio.project.json"
+Run-HybridCpu-Working-AddWord.cmd "<Core checkout>" "<working ISE checkout>" "<publication output directory>" --publish-only
+Run-CircuitWeave-Studio.cmd "<publication output directory>\studio.project.json"
 ```
 
 Pass `--publish-only` to produce files without opening Studio. If publication fails, the launcher leaves Studio closed. A HardwareBridge diagnostic sidecar is source metadata and cannot serve as the Studio manifest. The graph represents the published HWIR subset. Source inventory, dependency observations, and separately published RTL, waveforms, or run receipts retain their producer qualification. See [publication and launch](FILE_PUBLICATION_AND_LAUNCH.md) and [artifact formats](FORMATS_AND_EVIDENCE.md).

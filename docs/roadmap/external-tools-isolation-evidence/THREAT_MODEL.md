@@ -1,5 +1,7 @@
 # Модель угроз и план квалификации disposable boundary
 
+> Целевая квалификация disposable guest остаётся отдельной задачей. В текущем UIv2 существуют ограниченные явные WSL эксперименты Yosys и boardless nextpnr. Native Slang/Yosys source policy закрыта. Исторические прогоны ниже действуют только для своих pins, inputs и host. [Матрица providers](../../architecture/PROVIDERS.md#stage-8-wsl-experiments) · [Acceptance](../../current/BLOCKERS.md).
+
 Статус: **проект / не квалифицировано**, 2026-11-14. Source execution slang и Yosys остаётся **Blocked**. Этот документ задаёт проверяемый контракт, а не утверждает, что boundary уже создана.
 
 ## Активы и противник

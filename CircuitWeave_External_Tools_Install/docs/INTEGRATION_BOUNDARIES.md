@@ -1,5 +1,7 @@
 # Дальнейшая интеграция с CircuitWeave и CircuitWeave-Studio
 
+> Эти правила относятся к installer package. Применяемая UIv2 политика описана в [матрице providers](../../docs/architecture/PROVIDERS.md), а границы квалификации — в [текущем статусе](../../docs/current/STATUS.md).
+
 Эти скрипты являются **локальным dev bootstrap**, не runtime updater, не package manager внутри приложения, не расширением доверия к tool output.
 
 - `CircuitWeave.ToolBridge` разрешает и ограничивает внешние процессы. `CircuitWeave.Verification` остаётся единственным владельцем принятия проверяемых доказательств. `CircuitWeave.IP` проводит functional/temporal/licence/target compatibility.

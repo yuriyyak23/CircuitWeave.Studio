@@ -1,5 +1,11 @@
 # Changelog
 
+## Documentation baseline · 2026-11-25
+
+- Documented the current UIv2 startup and workspace admission paths, covering captured bytes, reported provenance and independent evidence.
+- Updated provider capabilities for Graphviz, Verible, Icarus, GTKWave and the explicit unqualified Stage 8 WSL experiments.
+- Added an exact-revision [status and verification record](docs/current/STATUS.md), owner tasks and documentation inventory.
+
 ## v0.1 architecture scaffold (2026-11-10)
 
 - Added pinned .NET 11 and Microsoft.UI.Reactor WinUI 3 preview app.

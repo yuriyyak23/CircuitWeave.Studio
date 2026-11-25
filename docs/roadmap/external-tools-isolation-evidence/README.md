@@ -1,5 +1,7 @@
 # Proof/evidence: изоляция выполнения external tools
 
+> Целевая квалификация disposable guest остаётся отдельной задачей. В текущем UIv2 существуют ограниченные явные WSL эксперименты Yosys и boardless nextpnr. Native Slang/Yosys source policy закрыта. Исторические прогоны ниже действуют только для своих pins, inputs и host. [Матрица providers](../../architecture/PROVIDERS.md#stage-8-wsl-experiments) · [Acceptance](../../current/BLOCKERS.md).
+
 Статус: **Blocked / исследование**, 14 ноября 2026. Этот план отделяет
 доказательство безопасной границы выполнения от повседневной интеграции
 инструментов. Рабочее задание: [PROMPT.md](PROMPT.md). Общий статус продукта:
@@ -63,7 +65,7 @@ fixture и ожидаемые входы; позитивный контроль 
 
 ## Текущий запуск: readiness и admission, 2026-11-14
 
-[Threat model и матрица](THREAT_MODEL.md) зафиксированы как проект, без утверждения о готовой реализации. Свежий read-only `Get-CimInstance Win32_OptionalFeature` показал `Containers-DisposableClientVM=2`, `Microsoft-Hyper-V-All=2`, `HypervisorPlatform=2`, `VirtualMachinePlatform=1`; `Win32_ComputerSystem.HypervisorPresent=False`, `Test-Path $env:WINDIR\System32\WindowsSandbox.exe` = `False`. Компоненты не включались. Подходящая disposable boundary в этом запуске не подготовлена; все строки новой матрицы остаются непроверенными. Следующий конкретный шаг — предоставить заранее подготовленный и идентифицированный disposable guest с отдельным ядром, отключённой сетью и без writable host shares, затем реализовать ограниченный broker и начать матрицу с multifile positive/outside-read negative на обоих pins. До этого source execution **Blocked**.
+[Threat model и матрица](THREAT_MODEL.md) зафиксированы как проект, без утверждения о готовой реализации. Свежий read-only `Get-CimInstance Win32_OptionalFeature` показал `Containers-DisposableClientVM=2`, `Microsoft-Hyper-V-All=2`, `HypervisorPlatform=2`, `VirtualMachinePlatform=1`; `Win32_ComputerSystem.HypervisorPresent=False`, `Test-Path <WINDIR>\System32\WindowsSandbox.exe` = `False`. Компоненты не включались. Подходящая disposable boundary в этом запуске не подготовлена; все строки новой матрицы остаются непроверенными. Следующий конкретный шаг — предоставить заранее подготовленный и идентифицированный disposable guest с отдельным ядром, отключённой сетью и без writable host shares, затем реализовать ограниченный broker и начать матрицу с multifile positive/outside-read negative на обоих pins. До этого source execution **Blocked**.
 
 Свежие Release сборки и admission checks, их команды и ограничения записаны в [implementation note](../../implementation/ST_EXT_Boundary_Evidence_2026-11-14.md). Они не закрывают пункты boundary.
 

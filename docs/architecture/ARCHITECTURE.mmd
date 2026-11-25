@@ -1,28 +1,9 @@
-flowchart LR
-  subgraph Reference["Golden and compiler (separate repositories)"]
-    Golden["HybridCPU-v2 Golden C#"]
-    Compiler["CircuitWeave Roslyn → HWIR → CIRCT"]
-    Verify["Independent verification ladder"]
-    Golden --> Compiler
-    Golden --> Verify
-    Compiler --> Verify
-  end
-  subgraph StudioCore["CircuitWeave Studio .NET 11, cross-platform"]
-    Artifacts["Immutable HWIR/RTL/maps/VCD/evidence"]
-    Integration["Versioned artifact import"]
-    Model["Graph DTO + schema validator"]
-    Export["DOT exporter / external provider SPI"]
-    Traces["VCD catalog / retire contracts"]
-    Presentation["Presentation state / panel presenters"]
-    Artifacts --> Integration --> Model --> Presentation
-    Model --> Export
-    Artifacts --> Traces --> Presentation
-  end
-  subgraph Windows["Windows-only WinUI 3 + Microsoft.UI.Reactor"]
-    UI["Reactor Component.Render"]
-    View["Native WinUI controls"]
-    UI --> View
-  end
-  Compiler --> Artifacts
-  Verify --> Artifacts
-  Presentation --> UI
+flowchart TD
+  Core["Core publication files"] --> Loader["Integration workspace loader"]
+  Loader --> Model["Model readers and Contracts"]
+  Loader --> Traces["Traces readers"]
+  Loader --> Session["Admitted workspace"]
+  Session --> Presentation["Portable projections"]
+  Presentation --> UIv2["Reactor WinUI 3"]
+  UIv2 --> Action["Explicit provider action"]
+  Action --> Host["Per-tool policy and local pins"]

@@ -1,5 +1,7 @@
 # Evidence-first verification explorer
 
+> Текущие Verification и Traceability показывают опубликованные candidate receipts и точные связи, когда они доступны. [Матрица](../architecture/FORMATS_AND_EVIDENCE.md) определяет границы приёма. Ниже сохранены требования к независимому evidence.
+
 **Статус:** Whitebook v0.1 / design contract, не подтверждение готовой реализации.
 
 ## Назначение

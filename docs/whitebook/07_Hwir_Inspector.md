@@ -1,5 +1,7 @@
 # Импорт HWIR и диагностик
 
+> Действующий reader и границы описаны в [матрице совместимости](../architecture/FORMATS_AND_EVIDENCE.md). EXT08 ниже относится к зафиксированному историческому прогону.
+
 **Статус:** архитектурный контракт v0.1 для Studio; не утверждает готовность FPGA/RTL.
 
 **Связь:** [Whitebook index](README.md) · [Roadmap](../roadmap/README.md) · [ADRs](../adr/README.md)

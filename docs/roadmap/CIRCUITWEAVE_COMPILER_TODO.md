@@ -1,5 +1,7 @@
 # CircuitWeave compiler-side TODO for Studio integration
 
+> Этот документ сохраняет план и историю прогонов. Актуальная реализация, ограничения и критерии межпроектной приёмки ведутся в [STATUS](../current/STATUS.md), [матрицах](../architecture/FORMATS_AND_EVIDENCE.md) и [задачах владельцев](../current/BLOCKERS.md). Упоминания старого WinUI, локальных pins и результатов отдельных прогонов относятся к их исходному контексту.
+
 **Scope:** documented dependencies only. This repository MUST NOT implement compiler semantics, CIRCT transformations or independent equivalence verdicts. Implement these items in [CircuitWeave](https://github.com/yuriyyak23/CircuitWeave) as separate PRs. Related producer bridge: [Studio Interchange](https://github.com/yuriyyak23/CircuitWeave/blob/main/docs/architecture/Studio_Interchange.md).
 
 ## Producer status, 2026-11-23

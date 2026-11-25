@@ -1,5 +1,7 @@
 # Import Wizard UX implementation notes
 
+> История и дизайн wizard. Действующие границы открытия описаны в [контракте допуска](../architecture/FILE_PUBLICATION_AND_LAUNCH.md), а статус нативной приёмки — в [STATUS](../current/STATUS.md#verification).
+
 ## Picker and operation reentrancy (2026-11-14)
 
 `ImportWizardWindow` now prevents repeated owner-bound folder/file picker
@@ -12,7 +14,7 @@ before the next render disables the buttons. The footer Cancel action is
 available only during those cancellable operations, not while a native picker
 is open.
 
-Verification: `dotnet build src\CircuitWeave.Studio.WinUI\CircuitWeave.Studio.WinUI.csproj -c Release -r win-x64 --artifacts-path "$env:TEMP\cw-importwizard-ux-20261114" --nologo -v minimal` passed with **0 warnings and 0 errors**. No dedicated ImportWizard event-handler test project exists. GUI and native picker click-through were **not run**.
+Verification: `dotnet build src\CircuitWeave.Studio.WinUI\CircuitWeave.Studio.WinUI.csproj -c Release -r win-x64 --artifacts-path "<TEMP>\cw-importwizard-ux-20261114" --nologo -v minimal` passed with **0 warnings and 0 errors**. No dedicated ImportWizard event-handler test project exists. GUI and native picker click-through were **not run**.
 
 ## Remaining UI debt
 
