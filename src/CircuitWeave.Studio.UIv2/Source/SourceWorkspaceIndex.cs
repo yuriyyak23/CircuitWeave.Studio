@@ -20,6 +20,21 @@ public static class SourceTreeDisplayNames
 
     public static string Namespace(string value) => WithoutGlobalPrefix(value);
 
+    /// <summary>Extract the display grouping without treating dots inside generic
+    /// arguments as namespace separators. This is not a symbol identity parser.</summary>
+    public static string NamespaceForType(string typeSymbol)
+    {
+        int depth = 0, lastSeparator = -1;
+        for (int index = 0; index < typeSymbol.Length; index++)
+        {
+            char ch = typeSymbol[index];
+            if (ch is '<' or '[' or '(' or '{') depth++;
+            else if (ch is '>' or ']' or ')' or '}') depth = Math.Max(0, depth - 1);
+            else if (ch == '.' && depth == 0) lastSeparator = index;
+        }
+        return lastSeparator < 0 ? "(global)" : typeSymbol[..lastSeparator];
+    }
+
     public static string Type(string value, string namespaceLabel)
     {
         string name = WithoutGlobalPrefix(value);
@@ -165,9 +180,7 @@ public sealed class SourceWorkspaceIndex
             string? evidence, int? dependencies, bool typeDeclaration = false)
         {
             if (entries.Count >= MaximumEntries) { truncated = true; return; }
-            string label = type;
-            int dot = label.LastIndexOf('.');
-            string ns = dot < 0 ? "(global)" : label[..dot]; // grouping label only
+            string ns = SourceTreeDisplayNames.NamespaceForType(type); // grouping label only
             files.TryGetValue(path ?? "", out StudioCapturedSourceFile? capturedFile);
             SourceTextState state = SourceTextState.InventoryOnly;
             if (ambiguousFiles.Contains(path ?? "")) state = SourceTextState.Unsupported;
