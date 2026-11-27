@@ -112,3 +112,8 @@ Acceptance: при настоящем accepted capture доступны файл
 **S01 viewer implementation остаётся Partial** до закрытия нативной QA
 и producer-dependent функций. Срабатывание search/статус producer не
 являются доказательством синтеза, lowering или verification.
+
+
+## S01-UX-NEXT — модернизация IDE-интерфейса (предложение)
+
+[План и промпт модернизации](migration/PLAN_S01-SOURCES-UX-MODERNIZATION.md): плоское дерево, display labels отдельно от exact identity, компактный read-only editor с gutter, нативные document tabs, структурированный Inspector и local draft integration. Статус: Proposed, реализация и native acceptance не подтверждены. Существующие границы доверия сохраняются.
