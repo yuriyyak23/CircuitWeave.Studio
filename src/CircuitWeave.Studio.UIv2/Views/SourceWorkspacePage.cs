@@ -446,11 +446,18 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 Button(T("Symbols"), () => setShowProjects(false)).IsEnabled(showProjects),
                 Button(T("Projects"), () => setShowProjects(true)).IsEnabled(!showProjects))
                 .Padding(4).Grid(row: 0, column: 0),
-            showProjects ? projects : TextBox(symbolSearch, value =>
-                setSymbolSearch(value.Length > 256 ? value[..256] : value),
-                placeholderText: T("Find symbol or file")).Ref(outlineRef)
-                .AutomationName(T("Search exact C# symbol IDs, assemblies and files"))
-                .Grid(row: 1, column: 0),
+            showProjects ? projects : Grid(
+                columns: [GridSize.Star(), GridSize.Auto], rows: [GridSize.Auto],
+                TextBox(symbolSearch, value =>
+                    setSymbolSearch(value.Length > 256 ? value[..256] : value),
+                    placeholderText: T("Find symbol or file")).Ref(outlineRef)
+                    .AutomationName(T("Search exact C# symbol IDs, assemblies and files"))
+                    .Grid(row: 0, column: 0),
+                Button("×", () => setSymbolSearch(""))
+                    .IsEnabled(symbolSearch.Length > 0)
+                    .AutomationName(T("Clear symbol search"))
+                    .ToolTip(T("Clear search"))
+                    .Grid(row: 0, column: 1)).Grid(row: 1, column: 0),
             showProjects ? Empty() : VStack(4,
                 HStack(7,
                     Button(T(groupFiles ? "By type" : "Group by file"),
@@ -459,6 +466,19 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                     Button(T(blockingOnly ? "Show all" : "Blocking only"),
                         () => setBlockingOnly(!blockingOnly))
                         .AutomationName(T("Filter source entries by published blocking reasons"))),
+                HStack(7,
+                    Button(T("Expand all"), () => Save(editor with
+                    {
+                        Collapsed = new HashSet<string>(StringComparer.Ordinal)
+                    })).IsEnabled(collapsed.Count > 0 && symbolSearch.Length == 0)
+                        .AutomationName(T("Expand all source groups")),
+                    Button(T("Collapse roots"), () => Save(editor with
+                    {
+                        Collapsed = tree.Where(row => row.Level == SourceTreeLevel.Assembly && row.HasChildren)
+                            .Select(row => row.Key).ToHashSet(StringComparer.Ordinal)
+                    })).IsEnabled(tree.Any(row => row.Level == SourceTreeLevel.Assembly && row.HasChildren)
+                        && symbolSearch.Length == 0)
+                        .AutomationName(T("Collapse source assembly groups"))),
                 TextBlock(SourceUiStrings.EntrySummary(matches.Count, tree.Count,
                     index.AmbiguousEntryCount, index.Truncated, Props.Language))
                     .FontSize(11).Opacity(0.75)
@@ -487,6 +507,18 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                     if (entry is not null && index.IsAmbiguous(entry)) state = " · Ambiguous";
                     string label = node.Level is SourceTreeLevel.File
                         ? System.IO.Path.GetFileName(node.Label) : node.Label;
+                    // Group headers combine disclosure and label in one focus stop.
+                    // A selectable type with children keeps a separate disclosure action.
+                    if (entry is null && node.HasChildren)
+                        return HStack(2,
+                            TextBlock("").Width(depth * 7),
+                            Button((collapsed.Contains(node.Key) && symbolSearch.Length == 0
+                                ? "▸ " : "▾ ") + UiSafetyPolicy.Preview(label, 220),
+                                () => Toggle(node.Key))
+                                .ToolTip(UiSafetyPolicy.Preview(node.Label, 220))
+                                .AutomationName(T("Expand or collapse ") +
+                                    T(node.Level.ToString()) + " " + UiSafetyPolicy.Preview(node.Label, 130))
+                        ).WithKey(node.Key);
                     return HStack(2,
                         TextBlock("").Width(depth * 7),
                         node.HasChildren
@@ -507,7 +539,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                     ).WithKey(node.Key);
                 },
                 getItemKey: i => tree[i].Key,
-                itemHeight: 38).AutomationName(T("Virtualized accepted C# outline"))
+                itemHeight: 34).AutomationName(T("Virtualized accepted C# outline"))
                 .Grid(row: 3, column: 0)
         ).Padding(6);
 
@@ -870,4 +902,5 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             });
     }
 }
+
 

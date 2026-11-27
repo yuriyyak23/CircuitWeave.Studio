@@ -106,6 +106,13 @@ internal static class SourceEditorS01Checks
             text.Navigate("Sum", 1, 0, backward: false)?.Line == 2 &&
             text.Navigate("Sum", 3, 3, backward: true)?.Line == 2,
             "search all hits, next and previous exact decoded lines");
+        var overlapping = SourceDocumentModel.Create(file, Hash("aaaa"), "aaaa");
+        Check(overlapping.Search("aa").Count == 3 &&
+            overlapping.Navigate("aa", 1, 3, backward: true)?.Column == 2 &&
+            overlapping.Navigate("aa", 1, 2, backward: false)?.Column == 3 &&
+            overlapping.Navigate("aa", 1, 1, backward: true)?.Column == 3 &&
+            overlapping.Navigate("aa", 1, 3, backward: false)?.Column == 1,
+            "search navigation visits overlapping matches symmetrically and wraps");
         Check(text.TryLine("3", out var line) && line == 3 &&
             !text.TryLine("1000000", out _), "goto within bounded captured lines");
         Check(SourceDocumentModel.Create(file, Hash(raw), "Привет 😀\n").Lines[0].Text
@@ -158,6 +165,37 @@ internal static class SourceEditorS01Checks
             try { _ = SourceComparisonResult.Compare(pinA, pinB, cts.Token); }
             catch (OperationCanceledException) { cancelled = true; }
             Check(cancelled, "comparison cancellation before output");
+        }
+
+        // Exactly filling the display budget is complete; only a further change is omitted.
+        SourceComparisonResult CompareRepeatedChanges(int count)
+        {
+            var left = SourceDocumentModel.Create(file, Hash(raw),
+                string.Concat(Enumerable.Repeat("left\n", count)));
+            var right = SourceDocumentModel.Create(file, Hash(changed),
+                string.Concat(Enumerable.Repeat("right\n", count)));
+            return SourceComparisonResult.Compare(pinA! with { Document = left },
+                pinB! with { Document = right });
+        }
+        var atLimit = CompareRepeatedChanges(SourceComparisonResult.MaxDisplayedChanges);
+        var overLimit = CompareRepeatedChanges(SourceComparisonResult.MaxDisplayedChanges + 1);
+        Check(!atLimit.Partial && atLimit.Changed == SourceComparisonResult.MaxDisplayedChanges &&
+            atLimit.Rows.Count == SourceComparisonResult.MaxDisplayedChanges,
+            "exactly full change list is not reported as truncated");
+        Check(overLimit.Partial && overLimit.Changed == SourceComparisonResult.MaxDisplayedChanges + 1 &&
+            overLimit.Rows.Count == SourceComparisonResult.MaxDisplayedChanges,
+            "change list reports omitted rows only when budget exceeded");
+        using (var cts = new CancellationTokenSource())
+        {
+            cts.Cancel();
+            bool cancelled = false;
+            try
+            {
+                _ = SourceComparisonResult.Compare(pinA,
+                    pinA! with { Identity = identity! with { Revision = 5 } }, cts.Token);
+            }
+            catch (OperationCanceledException) { cancelled = true; }
+            Check(cancelled, "cancelled comparison cannot return through identical digest shortcut");
         }
 
         var duplicate = first.SourceInventory! with
@@ -228,4 +266,5 @@ internal static class SourceEditorS01Checks
         return checks;
     }
 }
+
 

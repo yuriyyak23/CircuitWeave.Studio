@@ -144,7 +144,8 @@ public sealed class SourceDocumentModel
                 result.Add(new(line.Number, position + 1,
                     line.Text.Substring(offset, Math.Min(84, line.Text.Length - offset))));
                 if (result.Count == MaxSearchHits) return result;
-                from = position + Math.Max(1, text.Length);
+                // Match navigation includes overlapping occurrences as well.
+                from = position + 1;
             }
         }
         return result;
@@ -164,9 +165,18 @@ public sealed class SourceDocumentModel
             int position = -1;
             if (backward)
             {
+                // Columns identify the start of a match (one-based). LastIndexOf's
+                // startIndex limits the *end* of the match, so it would skip an
+                // overlapping previous hit. Compare start positions explicitly.
                 int exclusive = step == 0 ? Math.Clamp(currentColumn - 1, 0, value.Length) : value.Length;
-                if (exclusive > 0) position = value.LastIndexOf(text, exclusive - 1,
-                    StringComparison.OrdinalIgnoreCase);
+                int from = 0;
+                while (from < exclusive)
+                {
+                    int candidate = value.IndexOf(text, from, StringComparison.OrdinalIgnoreCase);
+                    if (candidate < 0 || candidate >= exclusive) break;
+                    position = candidate;
+                    from = candidate + 1;
+                }
             }
             else
             {
@@ -201,3 +211,4 @@ public sealed class SourceDocumentModel
         return true;
     }
 }
+
