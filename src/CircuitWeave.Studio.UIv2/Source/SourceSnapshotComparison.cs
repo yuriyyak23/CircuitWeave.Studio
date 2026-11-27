@@ -35,6 +35,7 @@ public sealed record SourceComparisonResult(
     public static SourceComparisonResult Compare(SourceComparisonPin? before,
         SourceComparisonPin? after, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (before is null || after is null)
             return Refuse("Pin a captured source in one accepted revision and select a second accepted revision.");
         SourceDocumentIdentity a = before.Identity; SourceDocumentIdentity b = after.Identity;
@@ -56,6 +57,7 @@ public sealed record SourceComparisonResult(
         IReadOnlyList<SourceCodeLine> right = after.Document.Lines;
         int i = 0, j = 0, added = 0, removed = 0, changed = 0;
         List<SourceDiffRow> rows = new List<SourceDiffRow>();
+        bool changesOmitted = false;
         static bool Same(SourceCodeLine x, SourceCodeLine y) =>
             x.Text == y.Text && x.Eol == y.Eol && x.Partial == y.Partial;
         void Add(SourceDiffKind kind, int? l, int? r, string oldText, string newText)
@@ -70,6 +72,7 @@ public sealed record SourceComparisonResult(
                 rows.Add(new(kind, l, r,
                     oldText.Length > 150 ? oldText[..150] + "…" : oldText,
                     newText.Length > 150 ? newText[..150] + "…" : newText));
+            else changesOmitted = true;
         }
 
         while ((i < left.Count || j < right.Count) &&
@@ -91,10 +94,10 @@ public sealed record SourceComparisonResult(
             { Add(SourceDiffKind.Added, null, right[j].Number, "", right[j].Text); j++; }
         }
         bool partial = before.Document.Truncated || after.Document.Truncated ||
-            i < left.Count || j < right.Count || rows.Count == MaxDisplayedChanges ||
+            i < left.Count || j < right.Count || changesOmitted ||
             left.Take(i).Any(x => x.Partial) || right.Take(j).Any(x => x.Partial);
         return new(true,
-            partial ? "Partial bounded decoded-text comparison; hidden suffixes and remaining changes are NOT compared."
+            partial ? "Partial bounded decoded-text comparison; source content or change rows are omitted."
                 : "UI-only line comparison of two separately accepted captures; no semantic or byte equivalence claim.",
             added, removed, changed, i, j, partial, rows.AsReadOnly());
     }
