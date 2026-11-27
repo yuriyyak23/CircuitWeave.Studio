@@ -19,3 +19,7 @@ Remaining work includes a verified semantic hierarchy and diagnostic navigation 
 ## Validation and gates
 
 Pure projection tests and any local syntax checks do not replace a full Windows .NET 11 build and smoke run. Windows UI interaction, pointer and keyboard navigation, UI Automation/Narrator, light/dark/High Contrast themes, DPI, large RTL responsiveness and no-unsolicited-process checks remain **NotRun** until recorded independently. This increment does not declare S05 or viewer acceptance complete.
+
+## Subsequent increment
+
+The follow-up separates mode and search controls into horizontally scrollable rows, exposes an optional compact comment-path view, and excludes markers within continued comments, strings and directives. Compact mode disables text selection; the explicit Copy page action and search use the admitted original. The original display remains the default. These are lexical display improvements, not semantic HDL analysis. Windows validation and the remaining gates above are still required.

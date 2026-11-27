@@ -39,6 +39,18 @@ internal static class RtlS05Smoke
               RtlOutlineFilter.Apply(markerFixture, new string('a', 129)).Count == 0,
             "empty marker filter shows bounded list and oversized query is rejected");
 
+        string longPath = @"C:\verylongdirectoryname\otherdirectoryname\anotherdirectoryname\source.mlir:63:5";
+        string pathSource = "module m;\n  string x = \"" + longPath.Replace("\\", "\\\\") +
+            "\";\n/* begin\n " + longPath + "\n*/\n// " + longPath + "\nendmodule";
+        RtlTextProjection pathText = RtlTextProjection.Create(pathSource);
+        var pathLines = pathText.Page(0);
+        Check(string.Concat(RtlCommentPathDisplay.CompactRuns(RtlSyntaxColoring.Runs(pathLines[1])).Select(x => x.Text)) == pathLines[1].Text &&
+            string.Concat(RtlCommentPathDisplay.CompactRuns(RtlSyntaxColoring.Runs(pathLines[3])).Select(x => x.Text)) == " [path omitted]/source.mlir:63:5" &&
+            string.Concat(RtlCommentPathDisplay.CompactRuns(RtlSyntaxColoring.Runs(pathLines[5])).Select(x => x.Text)) == "// [path omitted]/source.mlir:63:5" &&
+            pathText.CopyDisplayedPage(0) == pathSource &&
+            RtlCommentPathDisplay.CompactComment("// /a/b/c") == "// /a/b/c",
+            "compact comment paths preserve strings, multiline comments and original copy");
+
         StudioWorkspaceSession Fixture(
             string? text = "module demo;\n  logic a;\r\nendmodule\n",
             string projectId = "test-only",
@@ -484,6 +496,18 @@ internal static class RtlS05Smoke
         Check(markerModel.TextMarkers().Count == 2 &&
               markerModel.TextMarkers()[1].Line == 3,
               "bounded text markers only (no HDL parser)");
+        const string markerContexts = "module real_a;\n/* comment\nmodule fake_comment;\n*/\n" +
+            "`define MACRO \\\nmodule fake_directive;\n" +
+            "initial $display(\"continuation \\\nmodule fake_string;\");\n" +
+            "module real_b;\n";
+        var contextDocument = items[0] with { Text = markerContexts };
+        int[] prefixMarkerLines = RtlTextProjection.Create(markerContexts).TextMarkers()
+            .Select(m => m.Line).ToArray();
+        int[] fullMarkerLines = RtlIndexedTextProjection.Build(contextDocument).Markers
+            .Select(m => m.Line).ToArray();
+        Check(prefixMarkerLines.SequenceEqual([1, 9]) &&
+              fullMarkerLines.SequenceEqual(prefixMarkerLines),
+              "lexical markers skip continued comments, directives and strings in both projections");
         Check(RtlTextProjection.Create(
             string.Join("\n", Enumerable.Repeat("module many;", 300)))
             .TextMarkers().Count == 64, "text marker cap");
