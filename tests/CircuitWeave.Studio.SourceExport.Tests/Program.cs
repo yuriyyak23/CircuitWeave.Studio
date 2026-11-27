@@ -62,6 +62,7 @@ try
     SourceEncodingRegression.Run(root);
     WorkspaceScopeTests.Run();
     WorkspaceInventoryTests.Run();
+    DestinationValidationTests.Run();
     Console.WriteLine("Source export draft smoke passed.");
 }
 finally { Directory.Delete(root, recursive: true); }

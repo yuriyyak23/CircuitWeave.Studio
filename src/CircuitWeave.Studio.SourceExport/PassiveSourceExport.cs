@@ -377,21 +377,32 @@ public static class PassiveSourceExport
     public static string DestinationPath(ExportPlan plan, string destination) =>
         Path.Combine(Path.GetFullPath(destination), "HardwareExport-" + Hash(Manifest(plan))[..24]);
 
+    /// <summary>Checks a draft destination without writing. The same checks run again during export.</summary>
+    public static void ValidateDestination(WorkspaceScope scope, string destination, string? acceptedProjectPath)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        string parent = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
+        if (!Directory.Exists(parent))
+            throw new InvalidDataException("Export folder does not exist. Choose an existing folder outside all approved read roots.");
+        CheckPath(parent);
+        if (new DriveInfo(Path.GetPathRoot(parent)!).DriveType != DriveType.Fixed)
+            throw new InvalidDataException("Export folder must be on a fixed local drive.");
+        foreach (string root in scope.ApprovedRoots)
+            if (Overlap(parent, root))
+                throw new InvalidDataException("Export folder overlaps approved read root '" + root +
+                    "'. Choose an existing folder outside all approved read roots.");
+        if (acceptedProjectPath is not null && Overlap(parent, Path.GetDirectoryName(Path.GetFullPath(acceptedProjectPath))!))
+            throw new InvalidDataException("Export folder overlaps the active publication. Choose a separate folder.");
+        for (DirectoryInfo? d = new(parent); d is not null; d = d.Parent)
+            if (File.Exists(Path.Combine(d.FullName, "studio.project.json")))
+                throw new InvalidDataException("Export folder is inside a publication. Choose a separate folder.");
+    }
+
     public static string WriteDraft(ExportPlan plan, string destination, string? acceptedProjectPath,
         CancellationToken token = default)
     {
         string parent = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
-        void CheckDestination()
-        {
-            CheckPath(parent);
-            if (!Directory.Exists(parent) || new DriveInfo(Path.GetPathRoot(parent)!).DriveType != DriveType.Fixed ||
-                plan.Snapshot.Scope.ApprovedRoots.Any(root => Overlap(parent, root)) ||
-                (acceptedProjectPath is not null && Overlap(parent, Path.GetDirectoryName(Path.GetFullPath(acceptedProjectPath))!)))
-                throw new InvalidDataException("Destination overlaps source/publication or is not a fixed local directory.");
-            for (DirectoryInfo? d = new(parent); d is not null; d = d.Parent)
-                if (File.Exists(Path.Combine(d.FullName, "studio.project.json")))
-                    throw new InvalidDataException("Publication destination refused.");
-        }
+        void CheckDestination() => ValidateDestination(plan.Snapshot.Scope, parent, acceptedProjectPath);
         CheckDestination();
         foreach (var input in plan.Snapshot.Inputs)
             if (Read(input.Path, token).Digest != input.Digest)
