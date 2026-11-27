@@ -32,7 +32,7 @@ internal sealed record RtlUiState(
     int NetlistPage = 0, int ProblemsPage = 0,
     int? SelectedNetBit = null, string BitInput = "", int BitPage = 0,
     bool InspectorOpen = false, bool ProblemsOpen = false, string ProblemsQuery = "",
-    int PortPage = 0, string MarkerFilter = "", double ExplorerWidth = 240);
+    int PortPage = 0, string MarkerFilter = "", double ExplorerWidth = 240, int PhysicalMarkerLine = 0);
 
 /// <summary>
 /// Native read-only consumer of the admitted StudioWorkspaceLoader session.
@@ -416,6 +416,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         IReadOnlyList<RtlTextMarker> prefixMarkers = UseMemo(
             () => code?.TextMarkers() ?? [], code);
         IReadOnlyList<RtlTextMarker> markers = full?.Index.Markers ?? prefixMarkers;
+        RtlTextMarker? chosenMarker = markers.FirstOrDefault(m => m.Line == state.PhysicalMarkerLine);
+        RtlPhysicalHandoff? physicalHint = RtlPhysicalHandoff.Capture(session, revision, selected?.Identity, chosenMarker, stale);
         RtlArtifactDocument? comparison = documents.FirstOrDefault(
             d => d.Identity == state.CompareDocument && d.CanDisplay && d.Identity != selected?.Identity);
         comparison ??= documents.FirstOrDefault(
@@ -442,14 +444,14 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         int netlistPage = Math.Clamp(state.NetlistPage, 0,
             Math.Max(0, ((module?.Cells.Count ?? 0) - 1) / 30));
 
-        void Jump(int line)
+        void Jump(int line, bool fromMarker = false)
         {
             if (code is null || line < 1 || line > lineCount) return;
             setState(state with
             {
                 Page = (line - 1) / RtlTextProjection.LinesPerPage,
                 SelectedLine = line, SelectedColumn = 1,
-                Mode = "Code", Notice = "Decoded preview line " + line
+                Mode = "Code", PhysicalMarkerLine = fromMarker ? line : 0, Notice = "Decoded preview line " + line
             });
         }
 
@@ -1064,6 +1066,15 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                         state.Mode == "Code"
                             ? VStack(4,
                                 TextBlock("TEXT MARKERS · lexical only").Bold().FontSize(10),
+                                Button("Prepare selected module for Physical Design", () =>
+                                {
+                                    if (physicalHint is not null) Props.PreparePhysical?.Invoke(physicalHint);
+                                }).IsEnabled(physicalHint is not null && Props.PreparePhysical is not null)
+                                    .ToolTip("Select a simple module marker from the unique admitted RTL artifact; name is an unverified editable hint. No tool starts.")
+                                    .AutomationName("Prepare selected RTL module hint for Physical Design"),
+                                physicalHint is null
+                                    ? TextBlock("Select a simple module marker in the unique admitted RTL artifact to prepare a Physical Design hint.").FontSize(10).TextWrapping(TextWrapping.Wrap)
+                                    : TextBlock("Module name is a lexical hint; review it before running tools.").FontSize(10).TextWrapping(TextWrapping.Wrap),
                                 TextBox(state.MarkerFilter, value => setState(state with
                                 {
                                     MarkerFilter = value.Length > 128 ? value[..128] : value
@@ -1078,14 +1089,14 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                         candidate.Line <= state.SelectedLine)?.Line;
                                     var row = Button(HStack(5,
                                         TextBlock("\uE943").FontFamily("Segoe Fluent Icons").FontSize(12),
-                                        TextBlock(mark.Line + " · " + UiSafetyPolicy.Preview(mark.Preview, 100))
-                                    ), () => Jump(mark.Line))
+                                        TextBlock(mark.Line + " · " + UiSafetyPolicy.Preview(RtlOutlineFilter.Label(mark), 100))
+                                    ), () => Jump(mark.Line, fromMarker: true))
                                         .Padding(4, 0).Height(28).HAlign(HorizontalAlignment.Stretch)
                                         .BorderThickness(0)
                                         .Set(button => button.HorizontalContentAlignment = HorizontalAlignment.Left)
                                         .ToolTip(UiSafetyPolicy.Preview(mark.Preview, 200))
                                         .AutomationName("Go to lexical RTL marker at line " + mark.Line +
-                                            ": " + UiSafetyPolicy.Preview(mark.Preview, 100) +
+                                            ": " + UiSafetyPolicy.Preview(RtlOutlineFilter.Label(mark), 100) +
                                             (active ? " selected" : ""));
                                     return (active ? row.Background(Theme.SubtleFill) : row.Background("Transparent"))
                                         .WithKey("marker-" + mark.Line);

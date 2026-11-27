@@ -47,6 +47,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlArtifactSelection.cs" Link="RtlArtifactSelection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlDiffProjection.cs" Link="RtlDiffProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlCommentPathDisplay.cs" Link="RtlCommentPathDisplay.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlPhysicalHandoff.cs" Link="RtlPhysicalHandoff.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlOutlineFilter.cs" Link="RtlOutlineFilter.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlIndexedTextProjection.cs" Link="RtlIndexedTextProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlNetlistConnectivityIndex.cs" Link="RtlNetlistConnectivityIndex.cs" />

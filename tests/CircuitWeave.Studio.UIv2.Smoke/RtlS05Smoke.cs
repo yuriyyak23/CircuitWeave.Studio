@@ -39,6 +39,17 @@ internal static class RtlS05Smoke
               RtlOutlineFilter.Apply(markerFixture, new string('a', 129)).Count == 0,
             "empty marker filter shows bounded list and oversized query is rejected");
 
+        var labelMarker = new RtlTextMarker(7, "module demo( // C:/source.mlir:5");
+        Check(RtlOutlineFilter.Label(labelMarker) == "module demo(" &&
+              labelMarker.Preview.Contains("source.mlir", StringComparison.Ordinal) &&
+              RtlOutlineFilter.Apply([labelMarker], "source.mlir").Count == 0 &&
+              RtlOutlineFilter.Apply([labelMarker], "demo").Count == 1,
+              "marker label and filter omit comment while retaining original preview");
+        Check(RtlOutlineFilter.Label(new(1, "module \\a//b ; // location")) == "module \\a//b ;" &&
+              RtlOutlineFilter.Label(new(2, "module m #(parameter S = \"a//b\") /* info */")) ==
+                  "module m #(parameter S = \"a//b\")",
+              "marker comment stripping respects escaped identifiers and strings");
+
         string longPath = @"C:\verylongdirectoryname\otherdirectoryname\anotherdirectoryname\source.mlir:63:5";
         string pathSource = "module m;\n  string x = \"" + longPath.Replace("\\", "\\\\") +
             "\";\n/* begin\n " + longPath + "\n*/\n// " + longPath + "\nendmodule";
