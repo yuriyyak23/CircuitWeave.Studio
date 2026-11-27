@@ -329,6 +329,15 @@ internal static class HardwareSourceExportDialog
                 diagnosticLines.Add("Advisory analysis only: project package references are not resolved. CS diagnostics can reflect missing references and do not block draft export.");
                 foreach (var diagnostic in prepared.Diagnostics)
                     diagnosticLines.Add("Advisory analysis: " + diagnostic);
+                Intel8080DraftPreflight bridgePreflight = PassiveSourceExport.InspectIntel8080Add(plan);
+                diagnosticLines.Add("Intel 8080 ADD Bridge preflight: " + bridgePreflight.Reason);
+                if (bridgePreflight.Eligible)
+                {
+                    diagnosticLines.Add("Draft manifest SHA-256: " + bridgePreflight.DraftManifestSha256);
+                    foreach (var inputPin in bridgePreflight.Inputs)
+                        diagnosticLines.Add("Bridge draft input: " + inputPin.Project + " · " + inputPin.Source +
+                            " · " + inputPin.Bytes + " bytes · SHA-256 " + inputPin.ExportSha256);
+                }
                 foreach (var required in plan.Preview.Required)
                     diagnosticLines.Add("Required dependency: " + required);
                 foreach (var file in plan.Preview.Files)

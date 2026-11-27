@@ -9,6 +9,33 @@ using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.WaveformViewers;
 
+if (args.Length == 1 && args[0] == "--intel8080-runtime-lock-smoke")
+{
+    await Intel8080RuntimeLockSmoke.RunAsync();
+    return;
+}
+if (args.Length == 4 && args[0] == "--validate-intel8080-runtime")
+{
+    var verified = await Intel8080BridgeRuntimeLock.VerifyAsync(args[1], args[2], args[3]);
+    Console.WriteLine($"PASS Intel8080 Bridge runtime: {verified.Files.Count} pinned files · lock {verified.LockSha256} · no executable launched.");
+    return;
+}
+if (args.Length == 4 && args[0] == "--intel8080-receipt-smoke")
+{
+    await Intel8080ReceiptSmoke.RunAsync(args[1], args[2], args[3]);
+    return;
+}
+if (args.Length == 6 && args[0] == "--intel8080-stage-smoke")
+{
+    await Intel8080StageSmoke.RunAsync(args[1], args[2], args[3], args[4], args[5]);
+    return;
+}
+if (args.Length == 4 && args[0] == "--intel8080-envelope-smoke")
+{
+    await Intel8080EnvelopeSmoke.RunAsync(args[1], args[2], args[3]);
+    return;
+}
+
 if (args.Length == 4 && args[0] == "--opensta-wsl-experiment")
 {
     ExternalToolProfile staProfile = await ExternalToolProfileReader.ReadAsync(args[1]);

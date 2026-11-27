@@ -18,6 +18,9 @@ public sealed record ExportFile(string Project, string Source, string Target, st
     string ExportSha256, int Bytes, bool Extracted, string Encoding);
 public sealed record ExportPreview(ImmutableArray<string> Roots, ImmutableArray<string> Required,
     ImmutableArray<Dependency> Edges, ImmutableArray<ExportFile> Files);
+public sealed record Intel8080DraftInput(string Name, string Project, string Source, string ExportSha256, int Bytes);
+public sealed record Intel8080DraftPreflight(bool Eligible, string Reason, string? DraftManifestSha256,
+    ImmutableArray<Intel8080DraftInput> Inputs);
 public sealed class SourceSnapshot
 {
     internal SourceSnapshot(WorkspaceScope scope, ImmutableArray<Input> inputs,
@@ -372,6 +375,62 @@ public static class PassiveSourceExport
         }, new JsonSerializerOptions { WriteIndented = true });
         if (manifest.Length > MaxFile) throw new InvalidDataException("Manifest exceeds size budget.");
         return manifest;
+    }
+
+    /// <summary>Data-only candidate preflight; does not approve a process, assert lineage, or produce hardware.</summary>
+    public static Intel8080DraftPreflight InspectIntel8080Add(ExportPlan plan)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        static Intel8080DraftPreflight Refuse(string reason) => new(false, reason, null, []);
+        string[] names = ["Bus.cs", "Cpu.cs", "Flags.cs", "Memory.cs", "Ops.cs", "Registers.cs", "Utils.cs"];
+        var expected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Ops.cs"] = "B8EC21F18890DF180B9C9CBDDB54F6BFF48CBF0F47759156EF04463C1414B44A",
+            ["Flags.cs"] = "1074EB1636B4ED44BD55689516AD3CC1B00C7B18F106EF7ACFFF55D33F7239FD",
+            ["Utils.cs"] = "1F8E84A067973E2629BF33D8AE128984A25ADE69BAB9C21FEC1E0B114CAF77B6"
+        };
+        if (plan.Preview.Files.Length != names.Length || plan.Contents.Length != names.Length)
+            return Refuse("Select the seven complete Intel 8080 source files; no files may be omitted or added.");
+        var inputs = new List<Intel8080DraftInput>();
+        foreach (var (file, index) in plan.Preview.Files.Select((file, index) => (file, index)))
+        {
+            string name = Path.GetFileName(file.Source.Replace('/', Path.DirectorySeparatorChar));
+            if (!names.Contains(name, StringComparer.OrdinalIgnoreCase) ||
+                inputs.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)) || file.Extracted ||
+                !string.Equals(file.SourceSha256, file.ExportSha256, StringComparison.OrdinalIgnoreCase) ||
+                file.Bytes != plan.Contents[index].Length ||
+                !string.Equals(Hash(plan.Contents[index].AsSpan()), file.ExportSha256, StringComparison.OrdinalIgnoreCase))
+                return Refuse("The selected source set is ambiguous, extracted, or differs from captured bytes.");
+            if (expected.TryGetValue(name, out string? pin) && !string.Equals(pin, file.ExportSha256, StringComparison.OrdinalIgnoreCase))
+                return Refuse(name + " differs from the reviewed Intel 8080 ADD source pin.");
+            inputs.Add(new(name, file.Project, file.Source, file.ExportSha256.ToUpperInvariant(), file.Bytes));
+        }
+        if (inputs.Select(x => x.Project).Distinct(Paths).Count() != 1 ||
+            !string.Equals(Path.GetFileName(inputs[0].Project), "emu8080.Core.csproj", StringComparison.OrdinalIgnoreCase))
+            return Refuse("The source set must belong to one emu8080.Core.csproj.");
+        return new(true, "ADD sum inputs match the reviewed pins; isolated host and producer lineage are still required.",
+            Hash(Manifest(plan)), inputs.OrderBy(x => x.Name, StringComparer.Ordinal).ToImmutableArray());
+    }
+
+    /// <summary>Creates detached bytes for the fixed ADD candidate; does not run or approve a tool.</summary>
+    public static IReadOnlyDictionary<string, byte[]> CreateIntel8080AddInputTree(ExportPlan plan, ReadOnlyMemory<byte> projection)
+    {
+        Intel8080DraftPreflight check = InspectIntel8080Add(plan);
+        if (!check.Eligible) throw new InvalidDataException(check.Reason);
+        if (projection.Length is < 1 or > 1024 * 1024) throw new InvalidDataException("Bridge projection exceeds its input bound.");
+        var result = new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            ["draft/export-manifest.json"] = Manifest(plan), ["add-behavior-projection.json"] = projection.ToArray()
+        };
+        for (int index = 0; index < plan.Preview.Files.Length; index++)
+        {
+            ExportFile file = plan.Preview.Files[index]; byte[] bytes = plan.Contents[index].ToArray();
+            result.Add("draft/" + file.Target, bytes);
+            string name = Path.GetFileName(file.Source.Replace('/', Path.DirectorySeparatorChar));
+            if (name is "Ops.cs" or "Flags.cs" or "Utils.cs") result.Add("sources/" + name, bytes.ToArray());
+        }
+        if (result.Count != 12) throw new InvalidDataException("Bridge input set is incomplete.");
+        return new System.Collections.ObjectModel.ReadOnlyDictionary<string, byte[]>(result);
     }
 
     public static string DestinationPath(ExportPlan plan, string destination) =>

@@ -320,6 +320,7 @@ node_modules/
 /eng/external-tools/*
 !/eng/external-tools/New-ExternalToolProfile.ps1
 !/eng/external-tools/Test-ExternalToolProfile.ps1
+!/eng/external-tools/New-Intel8080BridgeRuntimeLock.ps1
 
 # Generated simulation output can become very large.
 *.vcd

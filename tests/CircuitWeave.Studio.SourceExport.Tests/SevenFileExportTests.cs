@@ -9,7 +9,7 @@ internal static class SevenFileExportTests
         string output = Directory.CreateDirectory(Path.Combine(root, "out")).FullName;
         try
         {
-            string project = Path.Combine(source, "Emulator.Core.csproj");
+            string project = Path.Combine(source, "emu8080.Core.csproj");
             File.WriteAllText(project, "<Project Sdk=\"Microsoft.NET.Sdk\" />");
             string[] files = ["Bus", "Cpu", "Flags", "Memory", "Ops", "Registers"];
             foreach (string name in files)
@@ -25,6 +25,9 @@ internal static class SevenFileExportTests
             var selection = SourceSelection.GetTypeIdsForFiles(snapshot,
                 files.Select(name => (project, Path.Combine(source, name + ".cs"))));
             var plan = PassiveSourceExport.Plan(snapshot, selection);
+            var preflight = PassiveSourceExport.InspectIntel8080Add(plan);
+            if (preflight.Eligible || !preflight.Reason.Contains("reviewed", StringComparison.Ordinal))
+                throw new Exception("Unreviewed seven-file project cannot become an Intel 8080 ADD candidate.");
             if (plan.Preview.Roots.Length != 6 || plan.Preview.Required.Length != 1 || plan.Preview.Files.Length != 7)
                 throw new Exception("Expected six selected roots and their seventh helper source.");
             if (!plan.Preview.Required.Any(id => id.EndsWith(".Utils", StringComparison.Ordinal)))
