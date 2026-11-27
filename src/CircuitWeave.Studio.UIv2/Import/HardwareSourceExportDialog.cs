@@ -221,8 +221,15 @@ internal static class HardwareSourceExportDialog
             try
             {
                 string expected = PassiveSourceExport.DestinationPath(plan, destination);
-                resultText.Text = "Output will be saved in a new subfolder:\n" + expected +
-                    "\nSelect Export draft to write these files.";
+                if (Directory.Exists(expected) || File.Exists(expected))
+                {
+                    resultText.Text = "An export already exists at:\n" + expected +
+                        "\nIt will not be overwritten. Choose another export folder to save this plan again.";
+                    export.IsEnabled = false;
+                }
+                else
+                    resultText.Text = "Output will be saved in a new subfolder:\n" + expected +
+                        "\nSelect Export draft to write these files.";
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or NotSupportedException)
             {
@@ -319,8 +326,9 @@ internal static class HardwareSourceExportDialog
                 plan = prepared.Plan; results.Items.Clear(); diagnosticLines.Clear();
                 foreach (var warning in inventory.Issues)
                     diagnosticLines.Add($"Advisory {warning.Code}: {warning.Message} {warning.ReferringProject} → {warning.OriginalReference} ({warning.ResolvedPath})");
+                diagnosticLines.Add("Advisory analysis only: project package references are not resolved. CS diagnostics can reflect missing references and do not block draft export.");
                 foreach (var diagnostic in prepared.Diagnostics)
-                    diagnosticLines.Add("Analysis: " + diagnostic);
+                    diagnosticLines.Add("Advisory analysis: " + diagnostic);
                 foreach (var required in plan.Preview.Required)
                     diagnosticLines.Add("Required dependency: " + required);
                 foreach (var file in plan.Preview.Files)
@@ -328,13 +336,13 @@ internal static class HardwareSourceExportDialog
                 foreach (var line in diagnosticLines.Take(200))
                     results.Items.Add(new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap });
                 if (diagnosticLines.Count > 200) results.Items.Add("Further entries omitted from view; Copy diagnostics includes all entries.");
-                status.Text = $"Draft plan: {plan.Preview.Roots.Length} selected types, {plan.Preview.Required.Length} required dependency types, {plan.Preview.Files.Length} output files. Dependencies can add unselected files. Compiler not run.";
+                status.Text = $"Draft plan: {plan.Preview.Roots.Length} selected types, {plan.Preview.Required.Length} required dependency types, {plan.Preview.Files.Length} output files. Analysis diagnostics are advisory; dependencies may be incomplete. Compiler not run.";
                 exportOutcome = "Export has not been attempted for the current plan.";
                 RefreshPlannedOutput();
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) { if (!closed) ShowError(ex); }
-            finally { if (!closed) SetBusy(false); }
+            finally { if (!closed) { SetBusy(false); RefreshPlannedOutput(); } }
         };
         export.Click += async (_, _) =>
         {
