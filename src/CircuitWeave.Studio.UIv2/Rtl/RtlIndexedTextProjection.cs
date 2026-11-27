@@ -48,6 +48,15 @@ public sealed class RtlIndexedTextProjection
     public int Pages => Math.Max(1, (LineCount + LinesPerPage - 1) / LinesPerPage);
     public IReadOnlyList<RtlTextMarker> Markers => Array.AsReadOnly(_markers);
 
+    /// <summary>Whether the next page is available in the displayed capture.</summary>
+    public static bool CanAdvance(int currentPage, RtlTextProjection? prefix,
+        RtlIndexedTextProjection? indexed)
+    {
+        if (prefix is null || currentPage < 0) return false;
+        int pages = indexed?.Pages ?? prefix.Pages;
+        return currentPage < pages - 1;
+    }
+
     public static RtlIndexedTextProjection Build(RtlArtifactDocument artifact,
         CancellationToken cancellationToken = default)
     {

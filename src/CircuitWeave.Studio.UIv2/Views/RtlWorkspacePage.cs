@@ -32,7 +32,7 @@ internal sealed record RtlUiState(
     int NetlistPage = 0, int ProblemsPage = 0,
     int? SelectedNetBit = null, string BitInput = "", int BitPage = 0,
     bool InspectorOpen = false, bool ProblemsOpen = false, string ProblemsQuery = "",
-    int PortPage = 0);
+    int PortPage = 0, string MarkerFilter = "", double ExplorerWidth = 240);
 
 /// <summary>
 /// Native read-only consumer of the admitted StudioWorkspaceLoader session.
@@ -63,6 +63,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
     private CancellationTokenSource? _iverilogCompileRequest;
 
     private readonly SyntaxThemeObserver _syntaxTheme = new();
+    private sealed record ExplorerDrag(UIElement Handle, uint PointerId, double Origin, double Width);
+    private ExplorerDrag? _explorerDrag;
 
     private enum CodePalette { Plain, Light, Dark }
 
@@ -90,6 +92,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             UseState<RtlIverilogCompileCapture?>(null);
         (string indexStatus, Action<string>? setIndexStatus) = UseState("NotRun");
         (CodePalette palette, Action<CodePalette> setPalette) = UseState(CodePalette.Plain);
+        (double viewportWidth, Action<double> setViewportWidth) = UseState(1000d);
         ElementRef<TextBox> lineRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         StudioWorkspaceSession? session = Props.Session;
@@ -397,7 +400,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
         RtlIndexedTextCapture? full = indexed is not null &&
             indexed.IsCurrent(session, revision, selected?.Identity, Props.Stale)
                 ? indexed : null;
-        int page = Math.Clamp(state.Page, 0, (full?.Index.Pages ?? code?.Pages ?? 1) - 1);
+        int pageCount = full?.Index.Pages ?? code?.Pages ?? 1;
+        int page = Math.Clamp(state.Page, 0, pageCount - 1);
         int lineCount = full?.Index.LineCount ?? code?.Lines.Count ?? 0;
         bool textPartial = full?.Index.Partial ?? code?.Partial ?? false;
         RtlIndexedTextPage? window = full?.Index.Page(page, state.SelectedLine, state.SelectedColumn);
@@ -446,6 +450,16 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 SelectedLine = line, SelectedColumn = 1,
                 Mode = "Code", Notice = "Decoded preview line " + line
             });
+        }
+
+        void GoToLine()
+        {
+            if (code is not null &&
+                int.TryParse(state.GoTo, System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out int line) &&
+                line >= 1 && line <= lineCount)
+                Jump(line);
+            else setState(state with { Notice = "Line outside decoded capture." });
         }
 
         void Find(bool backward)
@@ -928,6 +942,66 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             }
         }
 
+        // Keep enough space for the editor and inspector while retaining the user's
+        // desired width through temporary window changes.
+        double explorerMaximum = Math.Clamp(viewportWidth - (state.InspectorOpen ? 205 : 0) - 328, 120, 600);
+        double explorerWidth = Math.Clamp(double.IsFinite(state.ExplorerWidth) ? state.ExplorerWidth : 240,
+            120, explorerMaximum);
+        void SetExplorerWidth(double width) => setState(state with
+        {
+            ExplorerWidth = Math.Clamp(width, 120, explorerMaximum)
+        });
+        bool OwnsExplorerPointer(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) =>
+            _explorerDrag is { } drag && ReferenceEquals(drag.Handle, sender) &&
+            drag.PointerId == e.Pointer.PointerId;
+        void MoveExplorer(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+        {
+            if (!OwnsExplorerPointer(sender, e) || _explorerDrag is not { } drag ||
+                drag.Handle.PointerCaptures?.Any(p => p.PointerId == drag.PointerId) != true) return;
+            SetExplorerWidth(drag.Width + e.GetCurrentPoint(null).Position.X - drag.Origin);
+            e.Handled = true;
+        }
+        void EndExplorer(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+        {
+            if (!OwnsExplorerPointer(sender, e)) return;
+            _explorerDrag = null;
+            ((UIElement)sender).ReleasePointerCapture(e.Pointer);
+            e.Handled = true;
+        }
+        Element ExplorerHandle() => Border(TextBlock("⋮").FontSize(14)
+                .HAlign(HorizontalAlignment.Center).VAlign(VerticalAlignment.Center))
+            .Background(Theme.SubtleFill).IsTabStop(true)
+            .ToolTip("Drag to resize RTL explorer")
+            .AutomationName("Resize RTL explorer")
+            .Semantics(role: "slider", value: $"{explorerWidth:0} DIP", rangeValue: explorerWidth,
+                rangeMin: 120, rangeMax: explorerMaximum)
+            .HelpText("Use Left or Right; Ctrl changes by 32 DIP; Home and End select limits.")
+            .OnKeyDown((_, e) =>
+            {
+                bool ctrl = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
+                    VirtualKey.Control) & CoreVirtualKeyStates.Down) != 0;
+                double step = ctrl ? 32 : 8;
+                double? next = e.Key switch
+                {
+                    VirtualKey.Left => explorerWidth - step, VirtualKey.Right => explorerWidth + step,
+                    VirtualKey.Home => 120, VirtualKey.End => explorerMaximum, _ => null
+                };
+                if (next is null) return;
+                SetExplorerWidth(next.Value);
+                e.Handled = true;
+            })
+            .OnPointerPressed((sender, e) =>
+            {
+                if (sender is not UIElement handle || !e.GetCurrentPoint(null).Properties.IsLeftButtonPressed ||
+                    _explorerDrag is not null || !handle.CapturePointer(e.Pointer)) return;
+                _explorerDrag = new(handle, e.Pointer.PointerId, e.GetCurrentPoint(null).Position.X, explorerWidth);
+                e.Handled = true;
+            })
+            .OnPointerMoved(MoveExplorer)
+            .OnPointerReleased((sender, e) => { MoveExplorer(sender, e); EndExplorer(sender, e); })
+            .OnPointerCanceled(EndExplorer)
+            .OnPointerCaptureLost((sender, e) => { if (OwnsExplorerPointer(sender, e)) _explorerDrag = null; });
+
         return Grid(columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto, GridSize.Auto],
             HStack(12,
@@ -943,17 +1017,21 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                     "Open a verified studio.project.json through the project loader.")
                     .Grid(row: 1, column: 0)
                 : Grid(
-                    columns: [GridSize.Px(168), GridSize.Star(),
+                    columns: [GridSize.Px(explorerWidth), GridSize.Px(8), GridSize.Star(),
                         GridSize.Px(state.InspectorOpen ? 205 : 0)],
                     rows: [GridSize.Star()],
                     Border(ScrollView(VStack(6,
-                        TextBlock("RTL DOCUMENTS").Bold().FontSize(11),
+                        HStack(4,
+                            TextBlock("RTL DOCUMENTS").Bold().FontSize(11).VAlign(VerticalAlignment.Center),
+                            Button("−", () => SetExplorerWidth(explorerWidth - 32))
+                                .IsEnabled(explorerWidth > 120).AutomationName("Decrease RTL explorer width"),
+                            Button("+", () => SetExplorerWidth(explorerWidth + 32))
+                                .IsEnabled(explorerWidth < explorerMaximum).AutomationName("Increase RTL explorer width")),
                         ForEach(documents, d =>
-                            Button((selected?.Identity == d.Identity ? "● " : "") +
-                                UiSafetyPolicy.Preview(d.Identity.ArtifactId, 27) +
-                                " · " + (d.Identity.Sha256.Length >= 12
-                                    ? d.Identity.Sha256[..12] : "SHA unavailable") +
-                                (d.CanDisplay ? "" : " · Blocked"),
+                            Button(HStack(5,
+                                TextBlock("\uE8A5").FontFamily("Segoe Fluent Icons").FontSize(12),
+                                TextBlock(UiSafetyPolicy.Preview(d.Identity.ArtifactId, 100) +
+                                    (d.CanDisplay ? "" : " · Blocked"))),
                                 () =>
                                 {
                                     _netlistRequest?.Cancel();
@@ -965,19 +1043,47 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                     setBitInspection(null);
                                     setState(new RtlUiState(d.Identity,
                                         InspectorOpen: state.InspectorOpen,
-                                        ProblemsOpen: state.ProblemsOpen));
+                                        ProblemsOpen: state.ProblemsOpen, ExplorerWidth: state.ExplorerWidth));
                                 })
                                 .IsEnabled(!Props.Stale)
-                                .AutomationName("Select RTL artifact within current project and revision")
+                                .Padding(4, 0).Height(28).HAlign(HorizontalAlignment.Stretch)
+                                .BorderThickness(0)
+                                .Set(button => button.HorizontalContentAlignment = HorizontalAlignment.Left)
+                                .Background(selected?.Identity == d.Identity ? Theme.SubtleFill : Theme.CardBackground)
+                                .ToolTip(UiSafetyPolicy.Preview(d.Identity.ArtifactId, 512) +
+                                    " · SHA-256 " + d.Identity.Sha256)
+                                .AutomationName("Select RTL artifact " + UiSafetyPolicy.Preview(d.Identity.ArtifactId, 200) +
+                                    (selected?.Identity == d.Identity ? " selected" : ""))
                                 .WithKey(d.Identity.ArtifactId + d.Identity.Sha256)),
                         state.Mode == "Code"
                             ? VStack(4,
                                 TextBlock("TEXT MARKERS · lexical only").Bold().FontSize(10),
-                                ForEach(markers, mark =>
-                                    Button(mark.Line + " · " +
-                                        UiSafetyPolicy.Preview(mark.Preview, 33),
-                                        () => Jump(mark.Line))
-                                        .WithKey("marker-" + mark.Line)))
+                                TextBox(state.MarkerFilter, value => setState(state with
+                                {
+                                    MarkerFilter = value.Length > 128 ? value[..128] : value
+                                }), placeholderText: "Filter markers")
+                                    .AutomationName("Filter lexical RTL markers"),
+                                TextBlock(markers.Count + (full is null ? " prefix" : " indexed") +
+                                    " lexical markers · maximum 64")
+                                    .FontSize(10).Opacity(0.7),
+                                ForEach(RtlOutlineFilter.Apply(markers, state.MarkerFilter), mark =>
+                                {
+                                    bool active = mark.Line == markers.LastOrDefault(candidate =>
+                                        candidate.Line <= state.SelectedLine)?.Line;
+                                    var row = Button(HStack(5,
+                                        TextBlock("\uE943").FontFamily("Segoe Fluent Icons").FontSize(12),
+                                        TextBlock(mark.Line + " · " + UiSafetyPolicy.Preview(mark.Preview, 100))
+                                    ), () => Jump(mark.Line))
+                                        .Padding(4, 0).Height(28).HAlign(HorizontalAlignment.Stretch)
+                                        .BorderThickness(0)
+                                        .Set(button => button.HorizontalContentAlignment = HorizontalAlignment.Left)
+                                        .ToolTip(UiSafetyPolicy.Preview(mark.Preview, 200))
+                                        .AutomationName("Go to lexical RTL marker at line " + mark.Line +
+                                            ": " + UiSafetyPolicy.Preview(mark.Preview, 100) +
+                                            (active ? " selected" : ""));
+                                    return (active ? row.Background(Theme.SubtleFill) : row.Background("Transparent"))
+                                        .WithKey("marker-" + mark.Line);
+                                }))
                             : Empty(),
                         state.Mode == "Diff"
                             ? VStack(5,
@@ -1029,6 +1135,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                         })).WithKey("hit-" + i)))
                             : Empty()
                     ).Padding(6))).Background(Theme.CardBackground).Grid(row: 0, column: 0),
+                    ExplorerHandle().Grid(row: 0, column: 1),
                     Grid(columns: [GridSize.Star()],
                         rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
                         HStack(6,
@@ -1058,6 +1165,14 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                         });
                                     }, placeholderText: "Find").Ref(searchRef).Width(125)
                                         .AutomationName("Find RTL literal text; Ctrl+F target"),
+                                    Button("×", () =>
+                                    {
+                                        _textSearchRequest?.Cancel();
+                                        setSearched(null);
+                                        setState(state with { Query = "", SearchIndex = -1, Notice = "" });
+                                    }).IsEnabled(state.Query.Length > 0)
+                                        .AutomationName("Clear RTL text search")
+                                        .ToolTip("Clear search"),
                                     Button(searchBusy ? "Searching…" : "Search all",
                                         () => { _ = SearchAllAsync(); })
                                         .IsEnabled(full is not null && !searchBusy &&
@@ -1071,18 +1186,15 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                     {
                                         GoTo = value.Length > 8 ? value[..8] : value
                                     }), placeholderText: "Line").Ref(lineRef).Width(55)
+                                        .OnKeyDown((_, args) =>
+                                        {
+                                            if (args.Key != VirtualKey.Enter) return;
+                                            GoToLine();
+                                            args.Handled = true;
+                                        })
                                         .AutomationName("Go to accepted RTL preview line; Ctrl+G target"),
-                                    Button("Go", () =>
-                                    {
-                                        if (code is not null &&
-                                            int.TryParse(state.GoTo,
-                                                System.Globalization.NumberStyles.None,
-                                                System.Globalization.CultureInfo.InvariantCulture,
-                                                out int line) && line >= 1 && line <= lineCount)
-                                            Jump(line);
-                                        else setState(state with
-                                            { Notice = "Line outside decoded capture." });
-                                    }),
+                                    Button("Go", GoToLine)
+                                        .AutomationName("Go to selected RTL line"),
                                     Button("Copy page", CopyVisible)
                                         .IsEnabled(code is not null))
                                 : Empty(),
@@ -1122,8 +1234,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                             " · horizontal window").FontSize(11)
                                         : Empty(),
                                     Button("Next page", () => setState(state with
-                                        { Page = page + 1 })).IsEnabled(code is not null &&
-                                            page + 1 < code.Pages))
+                                        { Page = page + 1 })).IsEnabled(
+                                            RtlIndexedTextProjection.CanAdvance(page, code, full?.Index)))
                                 : state.Mode == "Diff"
                                     ? HStack(8,
                                         Button("◀ Diff", () => setState(state with
@@ -1141,7 +1253,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                             TextBlock(UiSafetyPolicy.Preview(state.Notice, 100))
                                 .Opacity(0.7).FontSize(11)
                         ).Padding(4).Grid(row: 2, column: 0)
-                    ).Grid(row: 0, column: 1),
+                    ).Grid(row: 0, column: 2),
                     state.InspectorOpen
                         ? Border(ScrollView(VStack(8,
                             TextBlock("EXACT IDENTITY").Bold().FontSize(11),
@@ -1262,8 +1374,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                             .FontSize(10).FontFamily("Consolas")
                                         : Empty())
                                 : Empty()
-                        ).Padding(8))).Background(Theme.CardBackground).Grid(row: 0, column: 2)
-                        : Empty().Grid(row: 0, column: 2)
+                        ).Padding(8))).Background(Theme.CardBackground).Grid(row: 0, column: 3)
+                        : Empty().Grid(row: 0, column: 3)
                 ).Grid(row: 1, column: 0),
             session is null ? Empty().Grid(row: 2, column: 0) :
                 VStack(4,
@@ -1303,7 +1415,12 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 ).Padding(4).Grid(row: 2, column: 0),
             TextBlock("Read-only immutable publication · displayed text is bounded · no synthesis, no verification proof.")
                 .FontSize(10).Opacity(0.65).Padding(4).Grid(row: 3, column: 0)
-        ).OnMount(root => _syntaxTheme.Attach(root, theme => setPalette(theme is null ? CodePalette.Plain : theme == ElementTheme.Dark ? CodePalette.Dark : CodePalette.Light))).OnUnmount(_ => _syntaxTheme.Detach()).OnPreviewKeyDown(OnKey);
+        ).OnSizeChanged((_, e) =>
+        {
+            double width = e.NewSize.Width;
+            if (double.IsFinite(width) && Math.Abs(width - viewportWidth) >= 1) setViewportWidth(width);
+        }).OnMount(root => _syntaxTheme.Attach(root, theme => setPalette(theme is null ? CodePalette.Plain : theme == ElementTheme.Dark ? CodePalette.Dark : CodePalette.Light)))
+            .OnUnmount(_ => { _explorerDrag = null; _syntaxTheme.Detach(); }).OnPreviewKeyDown(OnKey);
     }
 
     private static Element CodeText(RichTextParagraph[] paragraphs, bool selectable, string name) =>
