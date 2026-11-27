@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.IO.Compression;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Physical;
+using CircuitWeave.Studio.UIv2.Rtl;
 using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.UIv2.Integrations;
 using CircuitWeave.Studio.UIv2.Tooling;
@@ -330,6 +331,20 @@ internal static class PhysicalWorkspaceSmoke
               PhysicalWorkspaceProjection.FindRtlExperimentInput(Session(rtlCandidate with { ActualSha256 = DigestB }),
                   false) is null,
             "S08 experiment requires a unique, current, digest-bound RTL candidate");
+        var handoffId = new RtlDocumentIdentity(experimentSession.Project.ProjectId, 7, rtlCandidate.Artifact.Id, rtlCandidate.ActualSha256);
+        var handoff = RtlPhysicalHandoff.Capture(experimentSession, 7, handoffId, new RtlTextMarker(2, "module scalar_addw( // origin"), false);
+        check(handoff is not null && handoff.TopHint == "scalar_addw" && handoff.IsCurrent(experimentSession, 7, false) &&
+              !handoff.IsCurrent(experimentSession, 8, false) && !handoff.IsCurrent(experimentSession, 7, true) &&
+              !handoff.IsCurrent(Session(rtlCandidate), 7, false) &&
+              RtlPhysicalHandoff.Capture(experimentSession, 7, handoffId with { Sha256 = DigestB }, new RtlTextMarker(2, "module scalar_addw("), false) is null,
+            "S08 lexical top hint is bound to the exact session, revision, artifact and digest");
+        check(RtlPhysicalHandoff.SimpleModuleHint("module abc") is null &&
+              RtlPhysicalHandoff.SimpleModuleHint("module automatic foo(") is null &&
+              RtlPhysicalHandoff.SimpleModuleHint("module static foo(") is null &&
+              RtlPhysicalHandoff.SimpleModuleHint("module x$bad(") is null &&
+              RtlPhysicalHandoff.SimpleModuleHint("interface foo(") is null &&
+              RtlPhysicalHandoff.SimpleModuleHint("module foo #(parameter N=1)") == "foo",
+            "S08 lexical hint requires a terminated simple module name and rejects modifiers");
         check(PhysicalWorkspaceProjection.IsExperimentTop("scalar_addw_preview") &&
               !PhysicalWorkspaceProjection.IsExperimentTop("") &&
               !PhysicalWorkspaceProjection.IsExperimentTop("top; proc") &&

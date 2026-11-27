@@ -104,6 +104,8 @@ internal sealed class StudioRoot : Component
         (SourceComparisonPin? pinnedSource, Action<SourceComparisonPin?>? pinSource) = UseState<SourceComparisonPin?>(null);
         (SourceEditorUiState? sourceEditor, Action<SourceEditorUiState>? setSourceEditor) =
             UseState(SourceEditorUiState.Initial(null, 0));
+        (RtlPhysicalHandoff? physicalHint, Action<RtlPhysicalHandoff?> setPhysicalHint) =
+            UseState<RtlPhysicalHandoff?>(null);
         (ImportTemplateUiState import, Action<ImportTemplateUiState>? setImport) =
             UseState(ImportTemplateUiState.Initial);
         (UiLayoutState layout, Action<UiLayoutState>? setLayout) = UseState(new UiLayoutState());
@@ -2151,7 +2153,14 @@ internal sealed class StudioRoot : Component
             openGtkWave: OpenGtkWaveAsync,
             runVeribleLint: RunVeribleLintAsync,
             runVeribleFormat: RunVeribleFormatAsync,
-            runIverilogCompileCheck: RunIverilogCompileCheckAsync);
+            runIverilogCompileCheck: RunIverilogCompileCheckAsync,
+            physicalHint: physicalHint,
+            preparePhysical: hint =>
+            {
+                if (!DocumentsCurrent() || !hint.IsCurrent(workspace, docs.Revision, stale)) return;
+                setPhysicalHint(hint);
+                Open(WorkbenchView.Physical);
+            });
         Element stage = RenderStage(docs.Active, isSelected: true);
         Element active = docs.ActiveArtifact is { } activeKey
             ? WorkspaceRouter.RenderArtifact(activeKey, workspace, stale, docs.Revision,

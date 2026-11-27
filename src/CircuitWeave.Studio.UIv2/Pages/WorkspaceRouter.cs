@@ -62,7 +62,8 @@ internal static class WorkspaceRouter
         Func<StudioWorkspaceSession, long, CircuitWeave.Studio.WaveformViewers.ViewerLaunchPreview, CancellationToken, Task<CircuitWeave.Studio.WaveformViewers.ViewerOpenResult>>? openGtkWave = null,
         Func<StudioWorkspaceSession, long, RtlDocumentIdentity, CancellationToken, Task<VeribleLintResult>>? runVeribleLint = null,
         Func<StudioWorkspaceSession, long, RtlDocumentIdentity, CancellationToken, Task<VeribleFormatResult>>? runVeribleFormat = null,
-        Func<StudioWorkspaceSession, long, RtlDocumentIdentity, CancellationToken, Task<IverilogSyntaxCheckResult>>? runIverilogCompileCheck = null) => view switch
+        Func<StudioWorkspaceSession, long, RtlDocumentIdentity, CancellationToken, Task<IverilogSyntaxCheckResult>>? runIverilogCompileCheck = null,
+        RtlPhysicalHandoff? physicalHint = null, Action<RtlPhysicalHandoff>? preparePhysical = null) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision,
@@ -94,7 +95,7 @@ internal static class WorkspaceRouter
         WorkbenchView.Rtl => Microsoft.UI.Reactor.Factories.Component<
             RtlWorkspacePage, RtlPageProps>(new(session, stale, revision,
                 toolProfile, toolsLoading || toolInspecting, runVeribleLint, runVeribleFormat,
-                runIverilogCompileCheck))
+                runIverilogCompileCheck, preparePhysical))
             .WithKey("s05:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision +
                 ":verible:" + (VeribleActionPolicy.ProfileIdentity(toolProfile) ?? "unavailable") +
                 ":format:" + (VeribleActionPolicy.FormatProfileIdentity(toolProfile) ?? "unavailable") +
@@ -120,7 +121,7 @@ internal static class WorkspaceRouter
                 RunPower: runPhysicalPower, PowerRunning: physicalPowerRunning,
                 PowerResult: physicalPowerResult, CancelPower: cancelPhysicalPower,
                 RunOpenSta: runPhysicalOpenSta, OpenStaRunning: physicalOpenStaRunning,
-                OpenStaResult: physicalOpenStaResult, CancelOpenSta: cancelPhysicalOpenSta))
+                OpenStaResult: physicalOpenStaResult, CancelOpenSta: cancelPhysicalOpenSta, Handoff: physicalHint))
             .WithKey("s08:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Tools => Microsoft.UI.Reactor.Factories.Component<
             ToolCenterWorkspacePage, ToolCenterPageProps>(new(toolProfile, toolsLoading,

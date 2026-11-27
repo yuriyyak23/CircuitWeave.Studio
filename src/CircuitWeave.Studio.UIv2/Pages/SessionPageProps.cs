@@ -41,7 +41,8 @@ internal sealed record RtlPageProps(StudioWorkspaceSession? Session, bool Stale,
     Func<StudioWorkspaceSession, long, RtlDocumentIdentity, CancellationToken,
         Task<VeribleFormatResult>>? RunVeribleFormat = null,
     Func<StudioWorkspaceSession, long, RtlDocumentIdentity, CancellationToken,
-        Task<IverilogSyntaxCheckResult>>? RunIverilogCompileCheck = null);
+        Task<IverilogSyntaxCheckResult>>? RunIverilogCompileCheck = null,
+    Action<RtlPhysicalHandoff>? PreparePhysical = null);
 
 internal sealed record ToolCenterPageProps(ToolProfileSnapshot Profile,
     bool Loading, bool Inspecting, Action BrowseProfile, Action Refresh,

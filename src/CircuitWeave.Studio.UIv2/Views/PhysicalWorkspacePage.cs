@@ -9,12 +9,14 @@ using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Physical;
+using CircuitWeave.Studio.UIv2.Rtl;
 using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.Tooling;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hooks;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Views;
@@ -35,7 +37,8 @@ internal sealed record PhysicalPageProps(StudioWorkspaceSession? Session, bool S
     Action<string, string>? RunPower = null, bool PowerRunning = false,
     OpenRoadWslPhysicalResult? PowerResult = null, Action? CancelPower = null,
     Action<string, string>? RunOpenSta = null, bool OpenStaRunning = false,
-    OpenStaWslTimingResult? OpenStaResult = null, Action? CancelOpenSta = null);
+    OpenStaWslTimingResult? OpenStaResult = null, Action? CancelOpenSta = null,
+    RtlPhysicalHandoff? Handoff = null);
 
 internal enum PhysicalPane { Overview, Timing, Area, Power, Placement, Routing, DrcLvs, Reports }
 
@@ -356,8 +359,15 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
 
         PhysicalRtlExperimentInput? experimentInput =
             PhysicalWorkspaceProjection.FindRtlExperimentInput(Props.Session, Props.Stale);
+        UseEffect(() =>
+        {
+            if (Props.Handoff?.IsCurrent(Props.Session, Props.Revision, Props.Stale) == true)
+                setExperiment?.Invoke((Props.Session, Props.Revision, Props.Handoff.TopHint));
+            return static () => { };
+        }, Props.Handoff, Props.Session, Props.Revision, Props.Stale);
         string experimentTop = ReferenceEquals(experiment.Session, Props.Session) &&
-            experiment.Revision == Props.Revision ? experiment.Top : "";
+            experiment.Revision == Props.Revision ? experiment.Top :
+            Props.Handoff?.IsCurrent(Props.Session, Props.Revision, Props.Stale) == true ? Props.Handoff.TopHint : "";
         ToolProfileRow? yosysPin = Props.ToolsLoading || Props.ToolProfile?.CurrentSettings is null
             ? null : Props.ToolProfile.Pins.FirstOrDefault(p => p.Id == "oss-cad-suite");
         PhysicalToolIdentityDisplay yosysIdentity = PhysicalToolIdentityDisplay.From(yosysPin);
@@ -514,6 +524,9 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         Element experimentPanel = experimentInput is null ? Empty() : Section("⚙", L("Experiment setup"),
             InspectorLine(L("Artifact ID"), experimentInput.ArtifactId),
             Evidence(InspectorLine(L("Observed SHA"), experimentInput.Sha256)),
+            Props.Handoff?.IsCurrent(Props.Session, Props.Revision, Props.Stale) == true
+                ? TextBlock(L("RTL lexical top hint · review before running; not a validated module identity."))
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap) : Empty(),
             TextBox(experimentTop, value => setExperiment?.Invoke(
                     (Props.Session, Props.Revision, value[..Math.Min(value.Length, 129)])),
                 placeholderText: L("Top module"))
