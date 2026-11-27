@@ -20,11 +20,12 @@ public sealed record ExportPreview(ImmutableArray<string> Roots, ImmutableArray<
     ImmutableArray<Dependency> Edges, ImmutableArray<ExportFile> Files);
 public sealed class SourceSnapshot
 {
-    internal SourceSnapshot(string root, ImmutableArray<Input> inputs,
+    internal SourceSnapshot(WorkspaceScope scope, ImmutableArray<Input> inputs,
         ImmutableArray<Unit> units, ImmutableArray<SourceType> types,
         ImmutableArray<Dependency> edges, ImmutableArray<string> diagnostics)
-    { Root = root; Inputs = inputs; Units = units; Types = types; Edges = edges; Diagnostics = diagnostics; }
+    { Scope = scope; Root = scope.WorkspaceRoot; Inputs = inputs; Units = units; Types = types; Edges = edges; Diagnostics = diagnostics; }
     public string Root { get; }
+    public WorkspaceScope Scope { get; }
     public ImmutableArray<SourceType> Types { get; }
     public ImmutableArray<Dependency> Edges { get; }
     public ImmutableArray<string> Diagnostics { get; }
@@ -49,13 +50,13 @@ public sealed class ExportPlan
 public static class PassiveSourceExport
 {
     private const int MaxFile = 1024 * 1024, MaxInputs = 1024, MaxTotal = 32 * 1024 * 1024;
-    private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
+    private static readonly StringComparer Paths = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static string Hash(ReadOnlySpan<byte> bytes) => Convert.ToHexString(SHA256.HashData(bytes));
     private static string Relative(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
     private static bool Within(string root, string path) =>
         Paths.Equals(root, path) || path.StartsWith(Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar,
-            StringComparison.OrdinalIgnoreCase);
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
     private static bool Overlap(string a, string b) => Within(a, b) || Within(b, a);
     private static void CheckPath(string path)
     {
@@ -65,12 +66,12 @@ public static class PassiveSourceExport
                 throw new InvalidDataException("Linked path refused: " + p);
         }
     }
-    private static string Resolve(string root, string parent, string relative)
+    private static string Resolve(WorkspaceScope scope, string referringProject, string parent, string relative)
     {
         if (Path.IsPathRooted(relative) || relative.IndexOfAny(['*', '?', '$', '@', '%', ':']) >= 0)
             throw new InvalidDataException("Nonliteral or rooted reference.");
         string path = Path.GetFullPath(relative.Replace('\\', Path.DirectorySeparatorChar), parent);
-        if (!Within(root, path)) throw new InvalidDataException("Reference escapes input root.");
+        if (!scope.Contains(path)) throw new WorkspaceScopeException(referringProject, relative, path, scope.ApprovedRoots);
         return path;
     }
     private static Input Read(string path, CancellationToken token)
@@ -115,7 +116,10 @@ public static class PassiveSourceExport
                 if ((attr & FileAttributes.Directory) != 0)
                 {
                     string name = Path.GetFileName(entry);
-                    if (!new[] { "bin", "obj", ".git", ".vs" }.Contains(name, Paths)) pending.Push(entry);
+                    if (new[] { "bin", "obj", ".git", ".vs" }.Contains(name, Paths)) continue;
+                    // Nested projects own their default items; never silently absorb their sources.
+                    if (Directory.EnumerateFiles(entry, "*.csproj", SearchOption.TopDirectoryOnly).Any()) continue;
+                    pending.Push(entry);
                 }
                 else if (Paths.Equals(Path.GetExtension(entry), ".cs")) yield return entry;
             }
@@ -134,17 +138,22 @@ public static class PassiveSourceExport
                 !n.Ancestors().Any(a => a is BaseTypeDeclarationSyntax));
 
     public static SourceSnapshot Scan(string inputPath, CancellationToken token = default)
+        => Scan(inputPath, new WorkspaceScope(Path.GetDirectoryName(Path.GetFullPath(inputPath))!), token);
+
+    public static SourceSnapshot Scan(string inputPath, WorkspaceScope scope, CancellationToken token = default)
     {
+        ArgumentNullException.ThrowIfNull(scope);
         string full = Path.GetFullPath(inputPath);
-        string root = Path.GetDirectoryName(full)!;
-        if (new DriveInfo(Path.GetPathRoot(root)!).DriveType != DriveType.Fixed)
-            throw new InvalidDataException("Select a fixed local drive.");
+        string root = scope.WorkspaceRoot;
+        string entryDirectory = Path.GetDirectoryName(full)!;
+        if (!scope.Contains(full)) throw new WorkspaceScopeException(full, inputPath, full, scope.ApprovedRoots);
         var inputs = new Dictionary<string, Input>(Paths);
         int total = 0;
         Input Capture(string path)
         {
             if (inputs.TryGetValue(path, out var existing)) return existing;
-            if (!Within(root, path) || inputs.Count >= MaxInputs) throw new InvalidDataException("Input scope/budget exceeded.");
+            if (!scope.Contains(path)) throw new WorkspaceScopeException(full, path, path, scope.ApprovedRoots);
+            if (inputs.Count >= MaxInputs) throw new InvalidDataException("Input budget exceeded.");
             var input = Read(path, token);
             total = checked(total + input.Bytes.Length);
             if (total > MaxTotal) throw new InvalidDataException("Input byte budget exceeded.");
@@ -164,7 +173,7 @@ public static class PassiveSourceExport
             {
                 string? path = (string?)node.Attribute("Path");
                 if (path is not null && path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
-                    queue.Enqueue(Resolve(root, root, path));
+                    queue.Enqueue(Resolve(scope, full, entryDirectory, path));
             }
         }
         else if (ext == ".sln")
@@ -173,12 +182,11 @@ public static class PassiveSourceExport
             {
                 var m = Regex.Match(line, "^Project\\(\"[^\"]+\"\\)\\s*=\\s*\"[^\"]+\"\\s*,\\s*\"([^\"]+\\.csproj)\"",
                     RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-                if (m.Success) queue.Enqueue(Resolve(root, root, m.Groups[1].Value));
+                if (m.Success) queue.Enqueue(Resolve(scope, full, entryDirectory, m.Groups[1].Value));
             }
         }
         else throw new InvalidDataException("Select .sln, .slnx or .csproj.");
         var projects = new Dictionary<string, Project>(Paths);
-        var owners = new HashSet<string>(Paths);
         var names = new HashSet<string>(Paths);
         var syntaxInputs = new Dictionary<SyntaxTree, Input>();
         while (queue.TryDequeue(out string? path))
@@ -195,13 +203,12 @@ public static class PassiveSourceExport
                 diagnostics.Add(Relative(root, path) + ": explicit AssemblyName not evaluated; using provisional project name.");
             if (!names.Add(name)) throw new InvalidDataException("Ambiguous provisional assembly names.");
             var references = xml.Descendants().Where(e => e.Name.LocalName == "ProjectReference")
-                .Select(e => Resolve(root, directory, (string?)e.Attribute("Include") ??
+                .Select(e => Resolve(scope, path, directory, (string?)e.Attribute("Include") ??
                     throw new InvalidDataException("Missing ProjectReference Include."))).Distinct(Paths).ToArray();
             foreach (string reference in references) queue.Enqueue(reference);
             var trees = new List<SyntaxTree>();
             foreach (string source in SourceFiles(directory, token).Order(StringComparer.Ordinal))
             {
-                if (!owners.Add(source)) throw new InvalidDataException("Overlapping passive project source roots.");
                 Input bytes = Capture(source);
                 var tree = CSharpSyntaxTree.ParseText(Decode(bytes), new CSharpParseOptions(LanguageVersion.Latest),
                     path: Relative(root, source), cancellationToken: token);
@@ -290,7 +297,7 @@ public static class PassiveSourceExport
                 }
             }
         }
-        return new(root, inputs.Values.OrderBy(i => i.Path, StringComparer.Ordinal).ToImmutableArray(),
+        return new(scope, inputs.Values.OrderBy(i => i.Path, StringComparer.Ordinal).ToImmutableArray(),
             units.ToImmutableArray(), types.Values.OrderBy(t => t.Id, StringComparer.Ordinal).ToImmutableArray(),
             edges.OrderBy(e => e.From, StringComparer.Ordinal).ThenBy(e => e.To, StringComparer.Ordinal).ToImmutableArray(),
             diagnostics.Distinct().ToImmutableArray());
@@ -336,10 +343,10 @@ public static class PassiveSourceExport
                 string text = pruned.ToFullString();
                 if (CSharpSyntaxTree.ParseText(text).GetDiagnostics(token).Any(d => d.Severity == DiagnosticSeverity.Error))
                     throw new InvalidDataException("Extracted source has syntax errors.");
-                bytes = ImmutableArray.CreateRange(Utf8.GetBytes(text));
+                bytes = SourceTextEncoding.EncodeRewrittenUtf8(text, unit.Input.Bytes);
             }
             // Fixed safe names avoid Windows reserved names, path aliases and linked output subdirectories.
-            string target = "source-" + Hash(Utf8.GetBytes(unit.Tree.FilePath)) + ".cs";
+            string target = "source-" + Hash(Utf8.GetBytes(Relative(snapshot.Root, unit.Project) + "\n" + unit.Tree.FilePath)) + ".cs";
             files.Add(new(Relative(snapshot.Root, unit.Project), unit.Tree.FilePath, target, unit.Input.Digest,
                 Hash(bytes.AsSpan()), bytes.Length, remove.Length > 0,
                 bytes.AsSpan().StartsWith(new byte[] { 0xef, 0xbb, 0xbf }) ? "UTF-8 BOM" : "UTF-8"));
@@ -378,7 +385,7 @@ public static class PassiveSourceExport
         {
             CheckPath(parent);
             if (!Directory.Exists(parent) || new DriveInfo(Path.GetPathRoot(parent)!).DriveType != DriveType.Fixed ||
-                Overlap(parent, plan.Snapshot.Root) ||
+                plan.Snapshot.Scope.ApprovedRoots.Any(root => Overlap(parent, root)) ||
                 (acceptedProjectPath is not null && Overlap(parent, Path.GetDirectoryName(Path.GetFullPath(acceptedProjectPath))!)))
                 throw new InvalidDataException("Destination overlaps source/publication or is not a fixed local directory.");
             for (DirectoryInfo? d = new(parent); d is not null; d = d.Parent)

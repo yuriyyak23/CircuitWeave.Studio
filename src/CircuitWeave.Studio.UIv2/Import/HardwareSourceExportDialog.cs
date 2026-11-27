@@ -17,11 +17,10 @@ internal static class HardwareSourceExportDialog
         try
         {
             if (owner.Content is not FrameworkElement root || root.XamlRoot is null) return;
-            var picker = new FileOpenPicker(owner.AppWindow.Id);
-            foreach (string extension in new[] { ".sln", ".slnx", ".csproj" }) picker.FileTypeFilter.Add(extension);
-            string? path = (await picker.PickSingleFileAsync())?.Path;
+            string? path = await PickInputAsync(owner);
             if (path is null) return;
-            SourceSnapshot scan = await Task.Run(() => PassiveSourceExport.Scan(path));
+            SourceSnapshot? scan = await ScanWithScopeAsync(owner, root, path);
+            if (scan is null) return;
             var choices = new ListView { SelectionMode = ListViewSelectionMode.Multiple, MaxHeight = 350 };
             AutomationProperties.SetName(choices, "Hardware source type selection");
             var search = new TextBox { PlaceholderText = "Filter by type or project" };
@@ -78,6 +77,75 @@ internal static class HardwareSourceExportDialog
                 await Message(root, "Source export blocked", ex.Message);
         }
         finally { Interlocked.Exchange(ref _active, 0); }
+    }
+
+    private static async Task<string?> PickInputAsync(Window owner)
+    {
+        var picker = new FileOpenPicker(owner.AppWindow.Id);
+        foreach (string extension in new[] { ".sln", ".slnx", ".csproj" }) picker.FileTypeFilter.Add(extension);
+        return (await picker.PickSingleFileAsync())?.Path;
+    }
+
+    // A broader scope is only used after the user explicitly confirms the displayed roots.
+    // Neither selecting a project nor seeing a denied reference grants additional read access.
+    private static async Task<SourceSnapshot?> ScanWithScopeAsync(Window owner, FrameworkElement root, string input)
+    {
+        string workspaceRoot = Path.GetDirectoryName(Path.GetFullPath(input))!;
+        var additionalRoots = new List<string>();
+        WorkspaceScopeException? denied = null;
+        while (true)
+        {
+            var action = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+            action.Items.Add("Analyze with these approved roots");
+            action.Items.Add("Choose another workspace root");
+            action.Items.Add("Approve an additional directory");
+            action.Items.Add("Choose another solution or project");
+            action.SelectedIndex = 0;
+            AutomationProperties.SetName(action, "Workspace scope action");
+            var details = new StackPanel { Spacing = 8 };
+            details.Children.Add(new TextBlock { Text = "Input: " + input, TextWrapping = TextWrapping.Wrap });
+            details.Children.Add(new TextBlock { Text = "Proposed workspace root: " + workspaceRoot, TextWrapping = TextWrapping.Wrap });
+            if (additionalRoots.Count > 0)
+                details.Children.Add(new TextBlock { Text = "Additional approved roots:\n" + string.Join("\n", additionalRoots), TextWrapping = TextWrapping.Wrap });
+            details.Children.Add(new TextBlock { Text = "Only confirm folders whose contents you trust Studio to read. Discovery does not run MSBuild or the compiler.", TextWrapping = TextWrapping.Wrap });
+            if (denied is not null)
+                details.Children.Add(new TextBlock { Text = $"{denied.Code}: {denied.Reason}\nReferring project: {denied.ReferringProject}\nReference: {denied.OriginalReference}\nResolved path: {denied.ResolvedPath}\nApproved roots: {string.Join(", ", denied.ApprovedRoots)}\n{denied.SuggestedAction}", TextWrapping = TextWrapping.Wrap });
+            details.Children.Add(action);
+            var scopeDialog = new ContentDialog { XamlRoot = root.XamlRoot, Title = "Workspace read scope",
+                Content = new ScrollViewer { MaxHeight = 420, Content = details },
+                PrimaryButtonText = "Continue", CloseButtonText = "Cancel" };
+            if (await scopeDialog.ShowAsync() != ContentDialogResult.Primary) return null;
+            switch (action.SelectedIndex)
+            {
+                case 1:
+                    string? replacement = await ImportTemplatePicker.PickDestinationAsync(owner);
+                    if (replacement is not null) { workspaceRoot = replacement; denied = null; }
+                    continue;
+                case 2:
+                    string? extra = await ImportTemplatePicker.PickDestinationAsync(owner);
+                    if (extra is not null) { additionalRoots.Add(extra); denied = null; }
+                    continue;
+                case 3:
+                    string? replacementInput = await PickInputAsync(owner);
+                    if (replacementInput is not null)
+                    {
+                        input = replacementInput;
+                        workspaceRoot = Path.GetDirectoryName(Path.GetFullPath(input))!;
+                        additionalRoots.Clear();
+                        denied = null;
+                    }
+                    continue;
+            }
+            try
+            {
+                var scope = new WorkspaceScope(workspaceRoot, additionalRoots);
+                return await Task.Run(() => PassiveSourceExport.Scan(input, scope));
+            }
+            catch (WorkspaceScopeException ex)
+            {
+                denied = ex;
+            }
+        }
     }
 
     private static async Task Message(FrameworkElement root, string title, string text)

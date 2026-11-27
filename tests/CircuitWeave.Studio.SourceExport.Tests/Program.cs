@@ -59,6 +59,8 @@ try
     var multiPlan = PassiveSourceExport.Plan(multiScan, [multiScan.Types.Single(x => x.Project.StartsWith("Hardware/")).Id]);
     Check(multiPlan.Preview.Required.Any(x => x.StartsWith("Contracts::", StringComparison.Ordinal)), "Cross-project dependency");
     Check(multiPlan.Preview.Files.Select(x => x.Project).Distinct().Count() == 2, "Distinct project origin");
+    SourceEncodingRegression.Run(root);
+    WorkspaceScopeTests.Run();
     Console.WriteLine("Source export draft smoke passed.");
 }
 finally { Directory.Delete(root, recursive: true); }
@@ -73,3 +75,4 @@ static void Refuse(Action action)
     catch (Exception ex) when (ex is IOException or System.Xml.XmlException or InvalidDataException) { return; }
     throw new Exception("Expected refusal");
 }
+
