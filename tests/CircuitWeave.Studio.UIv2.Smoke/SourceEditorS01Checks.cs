@@ -263,6 +263,10 @@ internal static class SourceEditorS01Checks
             SourceTreeDisplayNames.Member("M:global::Chip.Unit.Tick(global::System.Int32)", qualifiedType)
                 == "Tick(System.Int32)",
             "shortening respects parent boundaries and removes display-only global qualifiers");
+        Check(SourceTreeDisplayNames.NamespaceForType("global::Chip.Bus<global::System.Int32>") == "global::Chip" &&
+            SourceTreeDisplayNames.Type("global::Chip.Bus<global::System.Int32>", "global::Chip") == "Bus<System.Int32>" &&
+            SourceTreeDisplayNames.NamespaceForType("global::Box<global::System.String>") == "(global)",
+            "generic argument dots do not become namespace separators");
         return checks;
     }
 }

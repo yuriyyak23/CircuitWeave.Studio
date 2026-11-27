@@ -507,39 +507,50 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                     if (entry is not null && index.IsAmbiguous(entry)) state = " · Ambiguous";
                     string label = node.Level is SourceTreeLevel.File
                         ? System.IO.Path.GetFileName(node.Label) : node.Label;
-                    // Group headers combine disclosure and label in one focus stop.
-                    // A selectable type with children keeps a separate disclosure action.
-                    if (entry is null && node.HasChildren)
-                        return HStack(2,
-                            TextBlock("").Width(depth * 7),
-                            Button((collapsed.Contains(node.Key) && symbolSearch.Length == 0
-                                ? "▸ " : "▾ ") + UiSafetyPolicy.Preview(label, 220),
-                                () => Toggle(node.Key))
-                                .ToolTip(UiSafetyPolicy.Preview(node.Label, 220))
-                                .AutomationName(T("Expand or collapse ") +
-                                    T(node.Level.ToString()) + " " + UiSafetyPolicy.Preview(node.Label, 130))
-                        ).WithKey(node.Key);
-                    return HStack(2,
-                        TextBlock("").Width(depth * 7),
-                        node.HasChildren
-                            ? Button(collapsed.Contains(node.Key) && symbolSearch.Length == 0
-                                ? "▸" : "▾", () => Toggle(node.Key))
-                                .Width(26).AutomationName(T("Expand or collapse ") +
-                                    UiSafetyPolicy.Preview(node.Label, 90))
-                            : TextBlock("").Width(26),
-                        Button(UiSafetyPolicy.Preview(label, 220) + state +
-                            (entry?.BlockingReason is null ? "" : " · blocked"),
-                            () =>
-                            {
-                                if (entry is not null) Select(entry);
-                                else Toggle(node.Key);
-                            }).ToolTip(UiSafetyPolicy.Preview(node.Label, 220))
-                                .AutomationName(T("Select ") + T(node.Level.ToString()) + " " +
-                                UiSafetyPolicy.Preview(node.Label, 130))
-                    ).WithKey(node.Key);
+                    bool expanded = !collapsed.Contains(node.Key) || symbolSearch.Length > 0;
+                    bool active = entry is not null && entry.Key == selected?.Key;
+                    // Glyphs are presentation only; identity and source navigation remain
+                    // anchored to the published entry key, never the display label.
+                    string glyph = node.Level switch
+                    {
+                        SourceTreeLevel.Assembly => "\uE8A7", // application/project
+                        SourceTreeLevel.Namespace => "\uE8B7", // folder
+                        SourceTreeLevel.File => "\uE8A5", // document
+                        SourceTreeLevel.Type => "\uE943", // code
+                        SourceTreeLevel.Member => "\uE8EF", // member
+                        _ => "\uE8A5"
+                    };
+                    Element disclosure = node.HasChildren
+                        ? Button(expanded ? "\uE70D" : "\uE76C", () => Toggle(node.Key))
+                            .FontFamily("Segoe Fluent Icons").FontSize(10)
+                            .Width(24).Height(28).Padding(0).BorderThickness(0)
+                            .Background("Transparent")
+                            .AutomationName(T("Expand or collapse ") + UiSafetyPolicy.Preview(node.Label, 90))
+                        : TextBlock("").Width(24);
+                    var item = Button(
+                        HStack(7,
+                            TextBlock(glyph).FontFamily("Segoe Fluent Icons").FontSize(13),
+                            TextBlock(UiSafetyPolicy.Preview(label, 220) + state +
+                                (entry?.BlockingReason is null ? "" : " · blocked"))),
+                        () =>
+                        {
+                            if (entry is not null) Select(entry);
+                            else if (node.HasChildren) Toggle(node.Key);
+                        }).Padding(4, 0).Height(28).HAlign(HorizontalAlignment.Stretch)
+                            .BorderThickness(0)
+                            .Set(b => b.HorizontalContentAlignment = HorizontalAlignment.Left)
+                            .ToolTip(UiSafetyPolicy.Preview(node.Label, 220))
+                            .AutomationName(T("Select ") + T(node.Level.ToString()) + " " +
+                                UiSafetyPolicy.Preview(node.Label, 130) + (active ? T(" selected") : ""));
+                    item = active ? item.Background(Theme.SubtleFill) : item.Background("Transparent");
+                    return Grid(columns: [GridSize.Auto, GridSize.Auto, GridSize.Star()],
+                        rows: [GridSize.Auto],
+                        TextBlock("").Width(depth * 12).Grid(row: 0, column: 0),
+                        disclosure.Grid(row: 0, column: 1),
+                        item.Grid(row: 0, column: 2)).WithKey(node.Key);
                 },
                 getItemKey: i => tree[i].Key,
-                itemHeight: 34).AutomationName(T("Virtualized accepted C# outline"))
+                itemHeight: 30).AutomationName(T("Virtualized accepted C# outline"))
                 .Grid(row: 3, column: 0)
         ).Padding(6);
 
