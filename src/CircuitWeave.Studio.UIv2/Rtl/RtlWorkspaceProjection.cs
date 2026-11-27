@@ -308,6 +308,9 @@ public sealed class RtlTextProjection
         List<RtlTextMarker> marks = new List<RtlTextMarker>(64);
         foreach (RtlDisplayLine line in _lines)
         {
+            // A declaration-looking prefix in a continued comment, string, or
+            // directive is not even a lexical declaration marker.
+            if (line.LexicalContext != RtlLexicalContext.Code) continue;
             string t = line.Text.TrimStart();
             if (t.StartsWith("module ", StringComparison.Ordinal) ||
                 t.StartsWith("interface ", StringComparison.Ordinal) ||

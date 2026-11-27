@@ -92,6 +92,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
             UseState<RtlIverilogCompileCapture?>(null);
         (string indexStatus, Action<string>? setIndexStatus) = UseState("NotRun");
         (CodePalette palette, Action<CodePalette> setPalette) = UseState(CodePalette.Plain);
+        (bool compactPaths, Action<bool> setCompactPaths) = UseState(false);
         (double viewportWidth, Action<double> setViewportWidth) = UseState(1000d);
         ElementRef<TextBox> lineRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
         ElementRef<TextBox> searchRef = this.UseElementRef<Microsoft.UI.Xaml.Controls.TextBox>();
@@ -678,24 +679,29 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 x.Number == state.SelectedLine ? ">" + x.Number.ToString().PadLeft(4) :
                     " " + x.Number.ToString().PadLeft(4)));
             string text = window?.VisibleText ?? code.CopyDisplayedPage(page);
-            if (palette != CodePalette.Plain)
+            if (palette != CodePalette.Plain || compactPaths)
             {
                 RichTextParagraph[] numbers = lines.Select(line => Paragraph(Run(
                     (line.Number == state.SelectedLine ? ">" : " ") + line.Number.ToString().PadLeft(6)))
                     .Margin(0)).ToArray();
                 RichTextParagraph[] syntax = lines.Select(line => Paragraph(
-                    RtlSyntaxColoring.Runs(line).Select(run => Paint(run, palette)).ToArray())
+                    (compactPaths ? RtlCommentPathDisplay.CompactRuns(RtlSyntaxColoring.Runs(line)) :
+                        RtlSyntaxColoring.Runs(line))
+                    .Select(run => palette == CodePalette.Plain ? Run(run.Text) : Paint(run, palette)).ToArray())
                     .Margin(0)).ToArray();
 
                 return ScrollView(Grid(
                     columns: [GridSize.Px(68), GridSize.Auto],
                     rows: [GridSize.Auto],
                     CodeText(numbers, false, "RTL line-number gutter").Grid(row: 0, column: 0),
-                    CodeText(syntax, true, "Read-only selectable RTL text").Grid(row: 0, column: 1)
+                    CodeText(syntax, !compactPaths, compactPaths
+                        ? "Compact comment paths; text selection disabled; Copy page uses original text"
+                        : "Read-only selectable RTL text").Grid(row: 0, column: 1)
                 )).ContentOrientation(ScrollingContentOrientation.Both)
                     .HorizontalScrollMode(ScrollingScrollMode.Enabled)
                     .VerticalScrollMode(ScrollingScrollMode.Enabled)
-                    .AutomationName("RTL syntax-color page with native text selection");
+                    .AutomationName(compactPaths ? "RTL compact comment path view; selection disabled" :
+                        "RTL syntax-color page with native text selection");
             }
 
             // Both native controls have identical font/line layout and are scrolled
@@ -1138,22 +1144,27 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                     ExplorerHandle().Grid(row: 0, column: 1),
                     Grid(columns: [GridSize.Star()],
                         rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
-                        HStack(6,
+                        VStack(2,
+                            ScrollView(HStack(6,
                             Button("Code", () =>
                             {
                                 _netlistRequest?.Cancel();
                                 _bitRequest?.Cancel();
                                 setState(state with { Mode = "Code" });
-                            }),
-                            Button("Netlist", () => setState(state with { Mode = "Netlist" })),
+                            }).IsEnabled(state.Mode != "Code").AutomationName("Code view"),
+                            Button("Netlist", () => setState(state with { Mode = "Netlist" }))
+                                .IsEnabled(state.Mode != "Netlist").AutomationName("Netlist view"),
                             Button("Diff", () =>
                             {
                                 _netlistRequest?.Cancel();
                                 _bitRequest?.Cancel();
                                 setState(state with { Mode = "Diff" });
-                            }),
+                            }).IsEnabled(state.Mode != "Diff").AutomationName("Diff view")))
+                                .ContentOrientation(ScrollingContentOrientation.Horizontal)
+                                .HorizontalScrollMode(ScrollingScrollMode.Enabled)
+                                .AutomationName("RTL view modes"),
                             state.Mode == "Code"
-                                ? HStack(4,
+                                ? ScrollView(HStack(4,
                                     TextBox(state.Query, value =>
                                     {
                                         _textSearchRequest?.Cancel();
@@ -1196,7 +1207,16 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                     Button("Go", GoToLine)
                                         .AutomationName("Go to selected RTL line"),
                                     Button("Copy page", CopyVisible)
-                                        .IsEnabled(code is not null))
+                                        .IsEnabled(code is not null),
+                                    Button(compactPaths ? "Original text" : "Compact comment paths",
+                                        () => setCompactPaths(!compactPaths))
+                                        .IsEnabled(code is not null)
+                                        .ToolTip("Compact view shortens long paths in comments. Selection is disabled; Copy page and search use original text.")
+                                        .AutomationName(compactPaths ? "Show original selectable RTL text" :
+                                            "Compact comment paths; disables text selection")))
+                                    .ContentOrientation(ScrollingContentOrientation.Horizontal)
+                                    .HorizontalScrollMode(ScrollingScrollMode.Enabled)
+                                    .AutomationName("RTL search and navigation commands")
                                 : Empty(),
                             state.Mode == "Netlist"
                                 ? Button(netlistBusy ? "Inspecting…" : "Inspect netlist",
@@ -1209,7 +1229,8 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                         state.Mode == "Code" ? CodeSurface().Grid(row: 1, column: 0) :
                             state.Mode == "Netlist" ? NetlistSurface().Grid(row: 1, column: 0) :
                             DiffSurface().Grid(row: 1, column: 0),
-                        HStack(8,
+                        VStack(2,
+                            ScrollView(HStack(8,
                             state.Mode == "Code"
                                 ? HStack(8,
                                     Button("Previous page", () => setState(state with
@@ -1222,17 +1243,6 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                         (textPartial ? " · PARTIAL" : "") +
                                         (full is null ? " · prefix (" + indexStatus + ")"
                                             : " · indexed preview")),
-                                    TextBlock(fullSearch is not null
-                                        ? "Full search " + hits.Count +
-                                            (fullSearch.Result.HitLimitReached ? " (cap 80; further hits unknown)" : "") +
-                                            (fullSearch.Result.CoveragePartial ? " · PARTIAL" : "")
-                                        : "Find navigates preview prefix until Search all.")
-                                        .FontSize(11),
-                                    window?.SelectedWindowStartColumn is > 1
-                                        ? TextBlock("Line " + state.SelectedLine +
-                                            " · visible from col " + window.SelectedWindowStartColumn +
-                                            " · horizontal window").FontSize(11)
-                                        : Empty(),
                                     Button("Next page", () => setState(state with
                                         { Page = page + 1 })).IsEnabled(
                                             RtlIndexedTextProjection.CanAdvance(page, code, full?.Index)))
@@ -1250,8 +1260,25 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                                     : TextBlock(netlistError ??
                                         (schematic is null ? "NotRun / Blocked · no tool execution" :
                                             "Inspected topology · StructuralOnly · equivalence NotRun")),
+                            compactPaths && state.Mode == "Code"
+                                ? TextBlock("Compact comment paths · selection off · Copy page uses original text").FontSize(11)
+                                : Empty(),
                             TextBlock(UiSafetyPolicy.Preview(state.Notice, 100))
-                                .Opacity(0.7).FontSize(11)
+                                .Opacity(0.7).FontSize(11)))
+                                .ContentOrientation(ScrollingContentOrientation.Horizontal)
+                                .HorizontalScrollMode(ScrollingScrollMode.Enabled)
+                                .AutomationName("RTL page navigation and status"),
+                            state.Mode == "Code" ? TextBlock(fullSearch is not null
+                                ? "Full search " + hits.Count +
+                                    (fullSearch.Result.HitLimitReached ? " (cap 80; further hits unknown)" : "") +
+                                    (fullSearch.Result.CoveragePartial ? " · PARTIAL" : "")
+                                : "Find navigates preview prefix until Search all.")
+                                .FontSize(11).TextWrapping(TextWrapping.Wrap) : Empty(),
+                            state.Mode == "Code" && window?.SelectedWindowStartColumn is > 1
+                                ? TextBlock("Line " + state.SelectedLine +
+                                    " · visible from col " + window.SelectedWindowStartColumn +
+                                    " · horizontal window").FontSize(11).TextWrapping(TextWrapping.Wrap)
+                                : Empty()
                         ).Padding(4).Grid(row: 2, column: 0)
                     ).Grid(row: 0, column: 2),
                     state.InspectorOpen

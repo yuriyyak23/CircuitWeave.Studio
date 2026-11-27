@@ -99,7 +99,8 @@ public sealed class RtlIndexedTextProjection
             int lineLength = cursor - start;
             lines.Add(new(start, lineLength, context));
             context = RtlSyntaxColoring.Advance(text.AsSpan(start, lineLength), context);
-            if (markers.Count < MaxTextMarkers)
+            if (lines[^1].LexicalContext == RtlLexicalContext.Code &&
+                markers.Count < MaxTextMarkers)
             {
                 int prefixLength = Math.Min(128, lineLength);
                 string prefix = text.Substring(start, prefixLength).TrimStart();
