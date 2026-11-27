@@ -1,3 +1,5 @@
+using CircuitWeave.Studio.Integration;
+
 namespace CircuitWeave.Studio.UIv2.Source;
 
 /// <summary>
@@ -27,6 +29,14 @@ public sealed record SourceEditorUiState(
     IReadOnlyList<SourceOpenDocument>? OpenDocuments = null,
     string? ActiveDocumentKey = null)
 {
+    // In-memory navigation hints, scoped to this accepted revision, never trust identities.
+    public IReadOnlyList<string> RecentDocumentKeys { get; init; } = [];
+    public IReadOnlyList<SourceOpenDocument> ClosedDocuments { get; init; } = [];
+
+    private static IReadOnlyList<string> TouchRecent(IReadOnlyList<string> recent, string key) =>
+        new[] { key }.Concat(recent.Where(x => x != key))
+            .Take(SourceOpenDocument.MaximumOpenDocuments).ToArray();
+
     // Operator-selected paths are UI hints scoped to this accepted revision.
     public IReadOnlyList<string> LocalCSharpInputs { get; init; } = [];
 
@@ -115,6 +125,8 @@ public sealed record SourceEditorUiState(
         return saved with
         {
             OpenDocuments = list.ToArray(),
+            RecentDocumentKeys = TouchRecent(saved.RecentDocumentKeys, key),
+            ClosedDocuments = saved.ClosedDocuments.Where(d => d.Key != key).ToArray(),
             ActiveDocumentKey = key, SelectedKey = entry.Key,
             FirstLine = next.FirstLine, ActiveLine = next.ActiveLine,
             ActiveColumn = next.ActiveColumn, CodeQuery = next.CodeQuery,
@@ -134,6 +146,7 @@ public sealed record SourceEditorUiState(
             return this with { Notice = "Source tab unavailable for this accepted revision." };
         return saved with
         {
+            RecentDocumentKeys = TouchRecent(saved.RecentDocumentKeys, next.Key),
             ActiveDocumentKey = next.Key, SelectedKey = next.SelectedEntryKey,
             FirstLine = next.FirstLine, ActiveLine = next.ActiveLine,
             ActiveColumn = next.ActiveColumn, CodeQuery = next.CodeQuery,
@@ -156,8 +169,15 @@ public sealed record SourceEditorUiState(
     public SourceEditorUiState CloseDocument(string key)
     {
         SourceEditorUiState saved = RememberActiveDocument();
+        SourceOpenDocument? closed = saved.Documents.FirstOrDefault(d => d.Key == key);
+        if (closed is null) return this;
         SourceOpenDocument[] remaining = saved.Documents.Where(d => d.Key != key).ToArray();
-        if (remaining.Length == saved.Documents.Count) return this;
+        saved = saved with
+        {
+            RecentDocumentKeys = saved.RecentDocumentKeys.Where(k => k != key).ToArray(),
+            ClosedDocuments = new[] { closed }.Concat(saved.ClosedDocuments.Where(d => d.Key != key))
+                .Take(SourceOpenDocument.MaximumOpenDocuments).ToArray()
+        };
         if (key != ActiveDocumentKey)
             return saved with { OpenDocuments = remaining, Notice = "Closed inactive source file tab." };
         if (remaining.Length == 0)
@@ -170,10 +190,49 @@ public sealed record SourceEditorUiState(
                 Notice = "All source file tabs closed · source inventory preview only."
             };
         return (saved with { OpenDocuments = remaining, ActiveDocumentKey = null })
-            .ActivateDocument(remaining[^1].Key);
+            .ActivateDocument(saved.RecentDocumentKeys.FirstOrDefault(k => remaining.Any(d => d.Key == k))
+                ?? remaining[^1].Key);
+    }
+
+    /// <summary>Switch to the last active open document. Use repeated gestures to toggle.</summary>
+    public SourceEditorUiState ActivateMostRecentDocument()
+    {
+        string? key = RecentDocumentKeys.FirstOrDefault(k => k != ActiveDocumentKey &&
+            Documents.Any(d => d.Key == k));
+        return key is null ? this : ActivateDocument(key);
+    }
+
+    /// <summary>
+    /// Reopen the most recently closed document only after validating its complete
+    /// accepted identity against the current session and index. No filesystem IO.
+    /// </summary>
+    public SourceEditorUiState ReopenClosedDocument(StudioWorkspaceSession? session,
+        long revision, SourceWorkspaceIndex index)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        if (Documents.Count >= SourceOpenDocument.MaximumOpenDocuments)
+            return this with { Notice = "Four source files are open. Close a file tab before reopening another." };
+        SourceOpenDocument? candidate = ClosedDocuments.FirstOrDefault();
+        if (candidate is null) return this;
+        if (!IsCurrent(session?.Project.ProjectId, revision) || !candidate.IsCurrent(session, revision, index))
+            return this with
+            {
+                ClosedDocuments = ClosedDocuments.Skip(1).ToArray(),
+                Notice = "Closed source tab is stale or unavailable for this accepted revision."
+            };
+        SourceEditorUiState saved = RememberActiveDocument();
+        if (saved.Documents.Any(d => d.Key == candidate.Key))
+            return (saved with { ClosedDocuments = saved.ClosedDocuments.Skip(1).ToArray() })
+                .ActivateDocument(candidate.Key);
+        return (saved with
+        {
+            OpenDocuments = saved.Documents.Append(candidate).ToArray(),
+            ClosedDocuments = saved.ClosedDocuments.Skip(1).ToArray()
+        }).ActivateDocument(candidate.Key);
     }
 
     /// <summary>Do not carry text cursor/selection from one accepted revision to another.</summary>
     public SourceEditorUiState NewAcceptedRevision(string projectId, long revision) =>
         Initial(projectId, revision);
 }
+
