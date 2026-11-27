@@ -6,6 +6,8 @@ internal static class PhysicalUiStrings
     private static readonly IReadOnlyDictionary<string, string> Russian =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
+            ["Synthetic activity total"] = "Суммарная мощность по синтетической активности",
+            ["No admitted board pinout, PCF, clock or board acceptance. Boardless routing does not establish board readiness."] = "Нет допущенной распиновки платы, PCF, clock или приёмки платы. Трассировка без платы не подтверждает готовность платы.",
             ["SCOPE"] = "ОБЛАСТЬ",
             ["Experiment only · Unmapped · not signoff"] = "Только эксперимент · Unmapped · не signoff",
             ["Experiment / Unqualified"] = "Эксперимент / без квалификации",

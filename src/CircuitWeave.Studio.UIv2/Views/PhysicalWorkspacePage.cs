@@ -50,6 +50,10 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         ["Overview", "Timing", "Area", "Power", "Placement", "Routing", "DRC/LVS", "Reports"];
     private static readonly string[] RussianPanes =
         ["Обзор", "Тайминг", "Площадь", "Энергопотребление", "Размещение", "Трассировка", "DRC/LVS", "Отчёты"];
+    private static readonly string[] EnglishFpgaPanes =
+        ["Overview", "Timing", "Resources", "Power", "Placement", "Routing", "Board constraints", "Reports"];
+    private static readonly string[] RussianFpgaPanes =
+        ["Обзор", "Тайминг", "Ресурсы", "Энергопотребление", "Размещение", "Трассировка", "Ограничения платы", "Отчёты"];
 
     public override Element Render()
     {
@@ -103,7 +107,9 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
             TextBlock(L("Experiment only · Unmapped · not signoff")).FontSize(12),
             evidence ? TextBlock(full()).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap) : Empty());
-        string[] panes = Props.Language == UiLanguage.Russian ? RussianPanes : EnglishPanes;
+        string[] panes = Props.Language == UiLanguage.Russian
+            ? (fpga ? RussianFpgaPanes : RussianPanes)
+            : (fpga ? EnglishFpgaPanes : EnglishPanes);
         (int paneIndex, Action<int>? setPane) = UseState(0);
         (string search, Action<string>? setSearch) = UseState("");
         (string? routeDefCopyStatus, Action<string?>? setRouteDefCopyStatus) = UseState<string?>(null);
@@ -381,18 +387,21 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         string experimentScope = L("Experiment / Unqualified");
         string placementScope = L("Test geometry / Unqualified");
         string timingScope = L("Virtual clock / Unqualified");
-        Element AsicArea(OpenRoadWslPhysicalResult r) => Table(
+        Element AsicArea(OpenRoadWslPhysicalResult r) => r.Status != ToolRunStatus.CompletedUnqualified
+            ? TextBlock(r.Status.ToString()) : Table(
             (L("SKY130 mapped cell area"), Number(r.CellAreaUm2, " µm²"), placementScope),
             (L("Arbitrary test core area"), Number(r.CoreAreaUm2, " µm²"), placementScope),
             (L("Placement utilization"), Number(r.UtilizationPercent, "%"), placementScope),
             (L("Mapped cell count"), Count(r.CellCount), placementScope),
             (L("Placed cell count"), Count(r.PlacedCellCount), placementScope),
             (L("Placement failures"), Count(r.PlacementFailures), placementScope));
-        Element AsicTiming(OpenRoadWslPhysicalResult r) => Table(
+        Element AsicTiming(OpenRoadWslPhysicalResult r) => r.Status != ToolRunStatus.CompletedUnqualified
+            ? TextBlock(r.Status.ToString()) : Table(
             (L("Experimental STA worst path"), r.ExperimentalStartpoint is null || r.ExperimentalEndpoint is null
                 ? null : r.ExperimentalStartpoint + " → " + r.ExperimentalEndpoint, timingScope),
             (L("Experimental STA slack"), Number(r.ExperimentalWorstPathSlackNs, " ns"), timingScope));
-        Element AsicRouting(OpenRoadWslPhysicalResult r) => Table(
+        Element AsicRouting(OpenRoadWslPhysicalResult r) => r.Status != ToolRunStatus.CompletedUnqualified
+            ? TextBlock(r.Status.ToString()) : Table(
             (L("Experimental routing metrics"), r.RoutingWireLengthReport, experimentScope),
             (L("Router DRC (self-reported)"), r.RoutingDrcMetricSummary, L("Independent DRC NotRun")),
             (L("Tapcells"), Count(r.TapCellCount), placementScope),
@@ -409,6 +418,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         }
         Element YosysMetrics(YosysWslStructuralResult r)
         {
+            if (r.Status != ToolRunStatus.CompletedUnqualified) return TextBlock(r.Status.ToString());
             if (r.AnalysisMode == YosysWslAnalysisMode.Sky130HdAreaEstimation)
                 return Table((L("Mapped cell area"), r.CellAreaUnit is { Length: > 0 }
                     ? Number(r.CellArea, " " + r.CellAreaUnit) : null, L("Pre-placement estimate")));
@@ -440,9 +450,6 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 InspectorLine(L("Yosys executable SHA-256"), runResult.ToolSha256),
                 InspectorLine(L("Runtime identity SHA"), runResult.RuntimeIdentitySha256),
                 InspectorLine(L("SKY130 HD Liberty SHA"), runResult.TechnologyLibrarySha256),
-                InspectorLine(L("Mapped cell area"), runResult.CellArea?.ToString("0.####",
-                    System.Globalization.CultureInfo.InvariantCulture) +
-                    (runResult.CellAreaUnit is null ? "" : " " + runResult.CellAreaUnit)),
                 InspectorLine(L("Result JSON SHA"), runResult.JsonSha256))));
         }
         Element nextpnrResult = Empty();
@@ -481,27 +488,9 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 InspectorLine(L("OpenROAD runtime identity"), openRoadRun.OpenRoadRuntimeIdentitySha256),
                 InspectorLine(L("OpenROAD script SHA"), openRoadRun.PhysicalRecipeSha256),
                 InspectorLine(L("Routed DEF SHA"), openRoadRun.RoutingDefSha256),
-                InspectorLine(L("SKY130 mapped cell area"), openRoadRun.CellAreaUm2?.ToString("0.####",
-                    System.Globalization.CultureInfo.InvariantCulture) + " µm²"),
-                InspectorLine(L("Arbitrary test core area"), openRoadRun.CoreAreaUm2?.ToString("0.####",
-                    System.Globalization.CultureInfo.InvariantCulture) + " µm²"),
-                InspectorLine(L("Placement utilization"), openRoadRun.UtilizationPercent?.ToString("0.####",
-                    System.Globalization.CultureInfo.InvariantCulture) + "%"),
-                InspectorLine(L("Mapped cell count"), openRoadRun.CellCount?.ToString(
-                    System.Globalization.CultureInfo.InvariantCulture)),
-                InspectorLine(L("Placed cell count"), openRoadRun.PlacedCellCount?.ToString(
-                    System.Globalization.CultureInfo.InvariantCulture)),
-                InspectorLine(L("Placement failures"), openRoadRun.PlacementFailures?.ToString(
-                    System.Globalization.CultureInfo.InvariantCulture)),
                 InspectorLine(L("OpenROAD metrics SHA"), openRoadRun.MetricsSha256),
-                InspectorLine(L("Experimental STA worst path"),
-                    openRoadRun.ExperimentalStartpoint is null || openRoadRun.ExperimentalEndpoint is null
-                        ? null : openRoadRun.ExperimentalStartpoint + " → " + openRoadRun.ExperimentalEndpoint),
-                InspectorLine(L("Experimental STA slack"), openRoadRun.ExperimentalWorstPathSlackNs is { } timingSlack
-                    ? timingSlack.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture) + " ns" : null),
                 InspectorLine(L("Experimental SDC SHA"), openRoadRun.TimingConstraintsSha256),
                 InspectorLine(L("Experimental timing report SHA"), openRoadRun.TimingReportSha256),
-                InspectorLine(L("Experimental routing metrics"), openRoadRun.RoutingWireLengthReport),
                 InspectorLine(L("Experimental route coverage SHA"), openRoadRun.RoutingGuideCoverageSha256),
                 InspectorLine(L("OpenROAD router DRC metric SHA (not independent DRC)"), openRoadRun.RoutingDrcMetricSummarySha256))),
                 Button(L("Copy exact routed DEF"), () => CopyOpenRoadRouteDef(openRoadRun))
@@ -562,8 +551,6 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                         ? null : staResult.Startpoint + " → " + staResult.Endpoint, timingScope),
                         (L("OpenSTA worst slack"), Number(staResult.WorstSlackNs, " ns"), timingScope)),
                     Evidence(VStack(4,
-                    InspectorLine(L("OpenSTA worst path"), staResult.Startpoint is null || staResult.Endpoint is null ? null : staResult.Startpoint + " → " + staResult.Endpoint),
-                    InspectorLine(L("OpenSTA worst slack"), staResult.WorstSlackNs?.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture) + " ns"),
                     InspectorLine(L("OpenSTA report SHA"), staResult.TimingReportSha256),
                     InspectorLine(L("OpenSTA bounded report"), staResult.TimingReport))))
                 : Empty(),
@@ -645,7 +632,8 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                     Props.PowerResult is { } powerResult
                         ? Section("ϟ", L("Power"),
                             Receipt(powerResult.Status, powerResult.Message, () => PhysicalExperimentSummary.Power(powerResult)),
-                            Table((L("Direct VCD annotated pins"), Count(powerResult.DirectVcdAnnotatedPinCount), experimentScope),
+                            Table((L("Synthetic activity total"), PhysicalExperimentSummary.SyntheticPowerTotal(powerResult), experimentScope),
+                                (L("Direct VCD annotated pins"), Count(powerResult.DirectVcdAnnotatedPinCount), experimentScope),
                                 (L("Unannotated cell pins"), Count(powerResult.UnannotatedCellPinCount), experimentScope)),
                             InspectorLine(L("Power report"), powerResult.PowerReport),
                             Evidence(VStack(4,
@@ -668,7 +656,8 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 Table((L("Bound reports"), observed.Reports.Count.ToString(CultureInfo.InvariantCulture), L("Observed / Unqualified")),
                     (L("Report candidates"), data.TotalReportCandidates.ToString(CultureInfo.InvariantCulture), L("Shared inventory")))),
             experimentPanel, experimentResult, nextpnrResult, openRoadResult,
-            Evidence(Section("≡", L("Publication prerequisites"), prerequisiteTable, netlistSummary)),
+            evidence || experimentInput is null
+                ? Section("≡", L("Publication prerequisites"), prerequisiteTable, netlistSummary) : Empty(),
             observed.HasObservations
                 ? VStack(5,
                     TextBlock(L("Observed reports · ") + observed.Reports.Count +
@@ -794,6 +783,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 PhysicalPane.Power => "No admitted activity, power methodology, voltage, coverage or power units. Unknown is not 0 W.",
                 PhysicalPane.Placement => "EXT13 OpenROAD can expose area, not bounded placement coordinates. Inspect Area or Reports.",
                 PhysicalPane.Routing => "No admitted routing/SPEF geometry or parasitic coverage. No native PnR viewer is launched.",
+                PhysicalPane.DrcLvs when fpga => "No admitted board pinout, PCF, clock or board acceptance. Boardless routing does not establish board readiness.",
                 PhysicalPane.DrcLvs => "No independently admitted DRC/LVS, waiver scope or signoff evidence.",
                 _ => "No producer-owned, validated physical report and matching scope."
             }));
@@ -823,14 +813,15 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             PhysicalPane.Routing or PhysicalPane.DrcLvs => VStack(8,
                 !fpga && Props.OpenRoadResult is { } routeRun
                     ? Section("▣", L("Routing / DRC / power grid"), AsicRouting(routeRun)) : Empty(),
-                fpga && Props.NextpnrResult is { } pnrRun
+                fpga && pane == PhysicalPane.Routing && Props.NextpnrResult is { } pnrRun
                     ? Section("▥", L("FPGA resource utilization"), FpgaResources(pnrRun)) : Empty(),
                 unavailable),
             PhysicalPane.Power => VStack(8,
                 !fpga && Props.PowerResult is { } powerRun
                     ? Section("ϟ", L("Power"), Receipt(powerRun.Status, powerRun.Message,
                         () => PhysicalExperimentSummary.Power(powerRun)),
-                        Table((L("Direct VCD annotated pins"), Count(powerRun.DirectVcdAnnotatedPinCount), experimentScope),
+                        Table((L("Synthetic activity total"), PhysicalExperimentSummary.SyntheticPowerTotal(powerRun), experimentScope),
+                            (L("Direct VCD annotated pins"), Count(powerRun.DirectVcdAnnotatedPinCount), experimentScope),
                             (L("Unannotated cell pins"), Count(powerRun.UnannotatedCellPinCount), experimentScope)),
                         InspectorLine(L("Power report"), powerRun.PowerReport)) : Empty(),
                 unavailable),
@@ -922,7 +913,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             HStack(12,
                 ComboBox(panes, Math.Clamp(paneIndex, 0, panes.Length - 1),
                     i => { setPane?.Invoke(i); setMetricPage?.Invoke(0); })
-                    .Width(175).AutomationName(L("Select Physical Design subview")),
+                    .IsEnabled(!busy).Width(175).AutomationName(L("Select Physical Design subview")),
                 observed.HasObservations
                     ? ComboBox(runChoices, currentRunIndex, i => {
                         SelectRun(i > 0 && i <= observed.Reports.Count
@@ -937,6 +928,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 L(" · Reports: ") + observed.Reports.Count + L(" bound / ") +
                 data.TotalReportCandidates + L(" candidate(s)"))
                 .FontSize(11).Opacity(0.75).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap));
+        bool showInspector = pane == PhysicalPane.Reports || selectedRun is not null || selectedCandidate is not null;
         Element body = Props.Stale
                 ? VStack(8,
                     WorkspaceChrome.Empty(L("STALE · retained accepted publication"),
@@ -952,12 +944,12 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                             .IsEnabled(Props.Browse is not null)
                             .AutomationName(L("Open a publication through the existing StudioWorkspaceLoader")))
                     : Grid(
-                        columns: [GridSize.Star(), GridSize.Px(290)],
+                        columns: [GridSize.Star(), GridSize.Px(showInspector ? 290 : 0)],
                         rows: [GridSize.Star()],
                         ScrollView(VStack(8, center, WorkspaceChrome.Disclaimer(L(
                             "Published observations are UNQUALIFIED. No C# ↔ RTL equivalence or hardware proof is inferred."))).Padding(6))
                             .Grid(row: 0, column: 0),
-                        inspector.Grid(row: 0, column: 1)
+                        (showInspector ? inspector : Empty()).Grid(row: 0, column: 1)
                     );
         return Grid(columns: [GridSize.Star()], rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
             header.Grid(row: 0, column: 0),

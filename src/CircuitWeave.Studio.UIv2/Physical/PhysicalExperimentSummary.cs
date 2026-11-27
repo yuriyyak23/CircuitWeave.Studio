@@ -26,7 +26,7 @@ internal static class PhysicalExperimentSummary
                 if (!row.TryGetProperty("used", out JsonElement u) || u.ValueKind != JsonValueKind.Number ||
                     !u.TryGetInt32(out int used) || !row.TryGetProperty("available", out JsonElement a) ||
                     a.ValueKind != JsonValueKind.Number || !a.TryGetInt32(out int available) ||
-                    used < 0 || available <= 0 || used > available) return [];
+                    used < 0 || available < 0 || used > available) return [];
                 rows.Add(new(name, used, available));
             }
             return rows.AsReadOnly();
@@ -185,8 +185,9 @@ internal static class PhysicalExperimentSummary
             : detail;
     }
 
-    internal static string Power(OpenRoadWslPhysicalResult result)
+    internal static string? SyntheticPowerTotal(OpenRoadWslPhysicalResult result)
     {
+        if (result.Status != ToolRunStatus.CompletedUnqualified) return null;
         string? total = null;
         if (result.PowerReport is { } report)
         {
@@ -197,6 +198,12 @@ internal static class PhysicalExperimentSummary
                 CultureInfo.InvariantCulture, out double watts) && double.IsFinite(watts) && watts >= 0)
                 total = (watts * 1000).ToString("0.#######", CultureInfo.InvariantCulture) + " mW";
         }
+        return total;
+    }
+
+    internal static string Power(OpenRoadWslPhysicalResult result)
+    {
+        string? total = SyntheticPowerTotal(result);
         return result.Status + " · " + result.Message + (total is null ? "" : " · synthetic vector activity estimate total=" + total) +
         Pin("source SHA-256", result.SourceSha256) +
         Pin("activity VCD SHA-256", result.ActivityVcdSha256) + Pin("activity receipt SHA-256", result.ActivityReceiptSha256) +
