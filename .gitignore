@@ -88,6 +88,7 @@ project.lock.json
 project.fragment.lock.json
 artifacts/
 .artifacts/
+/samples/
 
 # ASP.NET Scaffolding
 ScaffoldingReadMe.txt
@@ -323,6 +324,7 @@ node_modules/
 # Generated simulation output can become very large.
 *.vcd
 !samples/HybridCPU/scalar_addw.sample.vcd
+!samples/HybridCPU/physical-experiment/icarus-wsl/results/core-rtl-activity.vcd
 *.fst
 *.ghw
 *.lxt

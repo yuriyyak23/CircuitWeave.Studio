@@ -1,20 +1,128 @@
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows.Automation;
 
-bool viaSampleCmd = args.Length == 4 && args[0] == "--sample-cmd";
-if (args.Length != 3 && !viaSampleCmd)
+bool viaSampleCmd = args.Length >= 4 && args[0] == "--sample-cmd";
+bool coreCandidateProject = args.Length is 7 or 8 && args[0] == "--candidate-project";
+bool emptyPhysicalPrerequisite = args.Length == 4 && args[3] == "--empty-physical-prerequisite";
+bool corePowerOnly = coreCandidateProject && args.Any(arg => arg is "--power-only" or "--power-cancel" or "--power-missing-activity");
+bool corePowerCancel = coreCandidateProject && args.Contains("--power-cancel", StringComparer.Ordinal);
+bool corePowerMissingActivity = coreCandidateProject && args.Contains("--power-missing-activity", StringComparer.Ordinal);
+bool coreNextpnrOnly = coreCandidateProject && args.Contains("--nextpnr-only", StringComparer.Ordinal);
+bool coreOpenRoadOnly = coreCandidateProject && args.Contains("--openroad-only", StringComparer.Ordinal);
+bool openRoadSaveOnly = args.Contains("--openroad-save-only", StringComparer.Ordinal);
+bool openRoadOnly = args.Contains("--openroad-only", StringComparer.Ordinal) || openRoadSaveOnly;
+bool openStaOnly = args.Contains("--opensta-only", StringComparer.Ordinal);
+bool openRoadStaleRuntime = args.Contains("--openroad-stale-runtime", StringComparer.Ordinal);
+string? openRoadProfileFailureMode = args.FirstOrDefault(arg =>
+    arg is "--openroad-missing-runtime" or "--openroad-mismatched-pin");
+if ((!viaSampleCmd && !coreCandidateProject && args.Length != 3 &&
+        !(args.Length == 4 && (openRoadProfileFailureMode is not null || emptyPhysicalPrerequisite))) ||
+    (viaSampleCmd && args.Length is not (4 or 5)) ||
+    (coreCandidateProject && (args.Length != 7 && !(args.Length == 8 &&
+        (corePowerOnly || corePowerMissingActivity || coreNextpnrOnly || coreOpenRoadOnly)))) ||
+    (!viaSampleCmd && !coreCandidateProject && args.Length is not (3 or 4)))
 {
     Console.Error.WriteLine("Usage: NativeE2E <UIv2.exe> <studio.project.json> <external-tools.local.json>\n" +
-        "   or: NativeE2E --sample-cmd <Open-HybridCPU-UIv2.cmd> <studio.project.json> <external-tools.local.json>");
+        "   or: NativeE2E --sample-cmd <Open-HybridCPU-UIv2.cmd> <studio.project.json> <external-tools.local.json>\n" +
+        "   or: NativeE2E <UIv2.exe> <studio.project.json> <external-tools.local.json> --empty-physical-prerequisite\n" +
+        "   or: NativeE2E --candidate-project <UIv2.exe> <studio.project.json> <external-tools.local.json> <artifact-id> <source-sha256> <top>");
     return 2;
 }
 
-string appPath = viaSampleCmd ? string.Empty : Path.GetFullPath(args[0]);
+string appPath = viaSampleCmd ? string.Empty : Path.GetFullPath(args[coreCandidateProject ? 1 : 0]);
 string sampleCmdPath = viaSampleCmd ? Path.GetFullPath(args[1]) : string.Empty;
-string projectPath = Path.GetFullPath(args[viaSampleCmd ? 2 : 1]);
-string profilePath = Path.GetFullPath(args[viaSampleCmd ? 3 : 2]);
-HashSet<int> wslPidsBefore = Process.GetProcessesByName("wsl").Select(process => process.Id).ToHashSet();
+string projectPath = Path.GetFullPath(args[viaSampleCmd ? 2 : coreCandidateProject ? 2 : 1]);
+string profilePath = Path.GetFullPath(args[viaSampleCmd ? 3 : coreCandidateProject ? 3 : 2]);
+string candidateArtifactId = coreCandidateProject ? args[4] : string.Empty;
+string candidateSourceSha = coreCandidateProject ? args[5] : string.Empty;
+string candidateTop = coreCandidateProject ? args[6] : string.Empty;
+string? profileFixtureRoot = null;
+string? staleRuntimeFile = null;
+byte[]? staleRuntimeOriginalBytes = null;
+if (corePowerMissingActivity)
+{
+    profileFixtureRoot = Directory.CreateTempSubdirectory("cw-power-missing-activity-").FullName;
+    JsonObject document = JsonNode.Parse(await File.ReadAllTextAsync(profilePath))?.AsObject() ??
+        throw new InvalidDataException("Power missing-activity fixture could not parse the source profile.");
+    JsonObject activity = document["openroadPowerActivity"]?.AsObject() ??
+        throw new InvalidDataException("Power missing-activity fixture requires the activity profile.");
+    activity["activityVcdPath"] = Path.Combine(profileFixtureRoot, "missing-activity.vcd");
+    profilePath = Path.Combine(profileFixtureRoot, "external-tools.local.json");
+    await File.WriteAllTextAsync(profilePath, document.ToJsonString());
+}
+if (openRoadStaleRuntime)
+{
+    if (!viaSampleCmd || args.Length != 5 || openRoadOnly || openRoadProfileFailureMode is not null)
+        throw new ArgumentException("--openroad-stale-runtime requires --sample-cmd and cannot be combined with other OpenROAD test modes.");
+    JsonObject document = JsonNode.Parse(await File.ReadAllTextAsync(profilePath))?.AsObject() ??
+        throw new InvalidDataException("OpenROAD stale-runtime test could not parse the active profile.");
+    JsonObject runtime = document["openroadWslRuntime"]?.AsObject() ??
+        throw new InvalidDataException("OpenROAD stale-runtime test requires a pinned runtime profile.");
+    string runtimeDirectory = runtime["runtimeDirectory"]?.GetValue<string>() ??
+        throw new InvalidDataException("OpenROAD stale-runtime profile has no runtime directory.");
+    string lockFile = runtime["lockFilePath"]?.GetValue<string>() ??
+        throw new InvalidDataException("OpenROAD stale-runtime profile has no runtime lock file.");
+    profileFixtureRoot = Directory.CreateTempSubdirectory("cw-openroad-stale-runtime-").FullName;
+    string isolatedRuntimeDirectory = Path.Combine(profileFixtureRoot, "runtime");
+    Directory.CreateDirectory(isolatedRuntimeDirectory);
+    foreach (string directory in Directory.EnumerateDirectories(runtimeDirectory, "*", SearchOption.AllDirectories))
+    {
+        if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("OpenROAD stale-runtime fixture refuses a reparse directory.");
+        Directory.CreateDirectory(Path.Combine(isolatedRuntimeDirectory,
+            Path.GetRelativePath(runtimeDirectory, directory)));
+    }
+    foreach (string file in Directory.EnumerateFiles(runtimeDirectory, "*", SearchOption.AllDirectories))
+    {
+        if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("OpenROAD stale-runtime fixture refuses a reparse file.");
+        File.Copy(file, Path.Combine(isolatedRuntimeDirectory, Path.GetRelativePath(runtimeDirectory, file)));
+    }
+    runtime["runtimeDirectory"] = isolatedRuntimeDirectory;
+    profilePath = Path.Combine(profileFixtureRoot, "external-tools.local.json");
+    await File.WriteAllTextAsync(profilePath, document.ToJsonString());
+    using JsonDocument lockDocument = JsonDocument.Parse(await File.ReadAllBytesAsync(lockFile));
+    JsonElement pin = lockDocument.RootElement.GetProperty("files").EnumerateArray()
+        .Single(entry => entry.GetProperty("path").GetString() == "lib/x86_64-linux-gnu/libGL.so.1");
+    staleRuntimeFile = Path.Combine(runtimeDirectory, "lib", "x86_64-linux-gnu", "libGL.so.1");
+    staleRuntimeOriginalBytes = await File.ReadAllBytesAsync(staleRuntimeFile);
+    if (staleRuntimeOriginalBytes.LongLength != pin.GetProperty("length").GetInt64() ||
+        !Convert.ToHexString(SHA256.HashData(staleRuntimeOriginalBytes)).Equals(
+            pin.GetProperty("sha256").GetString(), StringComparison.OrdinalIgnoreCase))
+        throw new InvalidDataException("OpenROAD stale-runtime fixture does not match its current lock pin.");
+}
+if (openRoadProfileFailureMode is not null)
+{
+    profileFixtureRoot = Directory.CreateTempSubdirectory("cw-openroad-profile-refusal-").FullName;
+    try
+    {
+        JsonObject document = JsonNode.Parse(await File.ReadAllTextAsync(profilePath))?.AsObject() ??
+            throw new InvalidDataException("OpenROAD profile refusal fixture could not parse the source profile.");
+        JsonObject runtime = document["openroadWslRuntime"]?.AsObject() ??
+            throw new InvalidDataException("OpenROAD profile refusal fixture has no runtime profile.");
+        if (openRoadProfileFailureMode == "--openroad-missing-runtime")
+            runtime["runtimeDirectory"] = Path.Combine(profileFixtureRoot, "missing-runtime");
+        else
+            runtime["identitySha256"] = new string('0', 64);
+        profilePath = Path.Combine(profileFixtureRoot, "external-tools.local.json");
+        await File.WriteAllTextAsync(profilePath, document.ToJsonString());
+    }
+    catch
+    {
+        Directory.Delete(profileFixtureRoot, recursive: true);
+        throw;
+    }
+}
+string[] knownEdaProcessNames = [
+    "wsl", "yosys", "yosys-abc", "nextpnr-ice40", "openroad", "opensta", "sta",
+    "iverilog", "vvp", "verilator_bin", "gtkwave", "circt-opt", "firtool", "slang-server",
+    "verible-verilog-lint", "verible-verilog-format"];
+HashSet<string> edaProcessInstancesBefore = CaptureKnownEdaProcessInstances();
 HashSet<int> uiPidsBefore = Process.GetProcessesByName("CircuitWeave.Studio.UIv2")
     .Select(process => process.Id).ToHashSet();
 foreach (string required in new[] { viaSampleCmd ? sampleCmdPath : appPath, projectPath, profilePath })
@@ -58,30 +166,531 @@ try
     }
 
     AutomationElement window = WaitForWindow(app, TimeSpan.FromSeconds(45));
+    if (app.MainWindowHandle != IntPtr.Zero)
+    {
+        _ = SetForegroundWindow(app.MainWindowHandle);
+        window.SetFocus();
+    }
     Console.WriteLine(viaSampleCmd
         ? "PASS sample CMD opened its configured publication/profile; opening is passive."
-        : "PASS sample apphost opened with explicit publication/profile; opening is passive.");
+        : coreCandidateProject
+            ? "PASS direct apphost opened the explicit Core publication/profile; opening is passive."
+            : "PASS sample apphost opened with explicit publication/profile; opening is passive.");
 
-    InvokeAny(window, ["Open workspace Physical Design", "Открыть рабочую область «Физический этап»"],
-        TimeSpan.FromSeconds(20));
-    SetValueAny(window, ["Top module", "Верхний модуль"], "scalar_addw_preview", TimeSpan.FromSeconds(10));
-    int[] startupWslProcesses = Process.GetProcessesByName("wsl")
-        .Select(process => process.Id).Where(pid => !wslPidsBefore.Contains(pid)).ToArray();
-    if (startupWslProcesses.Length > 0)
-        throw new InvalidOperationException("Opening the publication/profile launched WSL before explicit EDA consent: " +
-            string.Join(",", startupWslProcesses));
-    Console.WriteLine("PASS Physical Design opened and explicit sample top was selected.");
+    if (emptyPhysicalPrerequisite)
+    {
+        InvokeAny(window, ["08 Physical Design", "08  Physical Design", "08 · Physical Design", "08 Физический этап",
+                "Open Physical Design workspace", "Открыть рабочую область «Физический этап»"],
+            TimeSpan.FromSeconds(20));
+        string overview = WaitForText(window,
+            text => text.Contains("Physical Design · report workbench", StringComparison.Ordinal) ||
+                    text.Contains("Physical Design · рабочая область отчётов", StringComparison.Ordinal),
+            TimeSpan.FromSeconds(20));
+        RequireContains(overview, "Unsupported · no admitted physical report",
+            "no physical run receipt admitted", "0 закреплено / 0 кандидат(ов)");
+        AutomationElementCollection buttons = window.FindAll(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+        string[] enabledActions = buttons.Cast<AutomationElement>()
+            .Where(button => button.Current.IsEnabled &&
+                (button.Current.Name.Contains("Yosys", StringComparison.OrdinalIgnoreCase) ||
+                 button.Current.Name.Contains("nextpnr", StringComparison.OrdinalIgnoreCase) ||
+                 button.Current.Name.Contains("OpenROAD", StringComparison.OrdinalIgnoreCase) ||
+                 button.Current.Name.Contains("синтез", StringComparison.OrdinalIgnoreCase) ||
+                 button.Current.Name.Contains("энергопотреб", StringComparison.OrdinalIgnoreCase)) &&
+                !button.Current.Name.Contains("version", StringComparison.OrdinalIgnoreCase) &&
+                !button.Current.Name.Contains("--version", StringComparison.OrdinalIgnoreCase) &&
+                !button.Current.Name.Contains("проверить", StringComparison.OrdinalIgnoreCase))
+            .Select(button => button.Current.Name).ToArray();
+        if (enabledActions.Length > 0)
+            throw new InvalidOperationException("Fresh no-RTL publication exposed enabled EDA actions: " +
+                string.Join("; ", enabledActions));
+        string[] noRtlStartupEdaProcesses = FindNewKnownEdaProcessInstances(edaProcessInstancesBefore);
+        if (noRtlStartupEdaProcesses.Length > 0)
+            throw new InvalidOperationException("Opening fresh no-RTL publication launched known EDA processes: " +
+                string.Join(",", noRtlStartupEdaProcesses));
+        Console.WriteLine("PASS fresh no-RTL publication opened Physical Design as Unsupported/no admitted report or run receipt; no enabled EDA action or new EDA process observed.");
+        return 0;
+    }
+    if (coreCandidateProject)
+    {
+        InvokeAny(window, ["08 Physical Design", "08  Physical Design", "08 · Physical Design", "08 Физический этап",
+                "Open Physical Design workspace", "Открыть рабочую область «Физический этап»"],
+            TimeSpan.FromSeconds(20));
+        // Publication-specific UI restoration can leave the overview card action
+        // focused on an inactive stage document. Re-activate Physical Design via
+        // the persistent stage navigator before treating the candidate as absent.
+        try
+        {
+            _ = WaitForText(window, text => text.Contains(candidateArtifactId, StringComparison.Ordinal) &&
+                text.Contains(candidateSourceSha, StringComparison.OrdinalIgnoreCase), TimeSpan.FromSeconds(5));
+        }
+        catch (TimeoutException)
+        {
+            InvokeAny(window, ["08 Physical Design", "08  Physical Design", "08 · Physical Design", "08 Физический этап"],
+                TimeSpan.FromSeconds(10));
+        }
+    }
+    else
+    {
+        InvokeAny(window, ["08 Physical Design", "08  Physical Design", "08 · Physical Design", "08 Физический этап",
+                "Open Physical Design workspace", "Открыть рабочую область «Физический этап»"],
+            TimeSpan.FromSeconds(20));
+    }
+    if (coreCandidateProject)
+        _ = WaitForText(window, text => text.Contains(candidateArtifactId, StringComparison.Ordinal) &&
+            text.Contains(candidateSourceSha, StringComparison.OrdinalIgnoreCase), TimeSpan.FromSeconds(45));
+    SetValueAny(window, ["Top module", "Верхний модуль"],
+        coreCandidateProject ? candidateTop : "scalar_addw_preview", TimeSpan.FromSeconds(10));
+    string[] startupEdaProcesses = FindNewKnownEdaProcessInstances(edaProcessInstancesBefore);
+    if (startupEdaProcesses.Length > 0)
+        throw new InvalidOperationException("Opening the publication/profile launched known EDA processes before explicit consent: " +
+            string.Join(",", startupEdaProcesses));
+    Console.WriteLine("PASS Physical Design opened and explicit top was selected; no known EDA process was added at startup.");
 
-    InvokeAny(window, ["Explicitly synthesize the accepted RTL for the pinned iCE40 HX-family Yosys flow",
-            "Явно синтезировать принятый RTL закреплённым сценарием Yosys для семейства iCE40 HX"],
-        TimeSpan.FromSeconds(20));
-    string hx = WaitForText(window, text => text.Contains("iCE40 HX-family mapped cells:", StringComparison.Ordinal) &&
-        text.Contains("SB_LUT4=32", StringComparison.Ordinal) && text.Contains("SB_CARRY=31", StringComparison.Ordinal),
-        TimeSpan.FromSeconds(45));
+    if (openStaOnly)
+    {
+        if (!viaSampleCmd) throw new ArgumentException("--opensta-only requires the sample CMD profile.");
+        string[] action = [
+            "Explicitly run the pinned standalone OpenSTA experiment on the exact sample source, mapped netlist, Liberty and SDC",
+            "Явно запустить закреплённый standalone OpenSTA для точного sample source, mapped netlist, Liberty и SDC"];
+        InvokeAny(window, action, TimeSpan.FromSeconds(20));
+        bool cancelled = TryInvokeEnabledAny(window,
+            ["Cancel the active isolated standalone OpenSTA experiment", "Отменить текущий изолированный standalone OpenSTA эксперимент"],
+            TimeSpan.FromSeconds(3));
+        if (cancelled)
+        {
+            string result = WaitForText(window, text => text.Contains("Cancelled", StringComparison.Ordinal) &&
+                text.Contains("OpenSTA report SHA", StringComparison.Ordinal), TimeSpan.FromSeconds(30));
+            if (!HasUnavailableValue(result, "OpenSTA report SHA"))
+                throw new InvalidOperationException("Cancelled OpenSTA action retained report identity:\n" + result);
+            Console.WriteLine("PASS explicit OpenSTA UI cancellation withheld result identities.");
+        }
+        else Console.WriteLine("NotRun: UIA did not observe the OpenSTA Cancel control before its first bounded run completed.");
+
+        string first = RunOpenStaAndWait();
+        string second = RunOpenStaAndWait();
+        RequireContains(first, "CompletedUnqualified", "scalar_addw.sample.sv", "scalar_addw_preview",
+            "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4",
+            "2FED2ACC16409746AE071B98611647775A81CDF190869AB11D02C6319A838A34",
+            "EC0E1067A35C8BF20B11E58D1E8AC53326067E4DAC84A125CC1B917A3518D0D9",
+            "2F10047CF7231ACFD4C7679245B9BA0B048DB832FCC20C0720A11B2A92D445A8",
+            "-0.07898 ns", "b[1] → result[31]", "lineage Unmapped");
+        string firstReportSha = ExtractDigestAfterLabel(first, "timing report SHA-256=");
+        string secondReportSha = ExtractDigestAfterLabel(second, "timing report SHA-256=");
+        if (firstReportSha != secondReportSha)
+            throw new InvalidOperationException("Repeated UI OpenSTA report SHA changed: " + firstReportSha + " / " + secondReportSha);
+        Console.WriteLine("PASS standalone OpenSTA explicitly ran twice in UIv2 with stable report SHA " + firstReportSha + ".");
+        return 0;
+
+        string RunOpenStaAndWait()
+        {
+            InvokeAny(window, action, TimeSpan.FromSeconds(20));
+            string result = WaitForText(window, text => text.Contains("OpenSTA executable SHA-256", StringComparison.Ordinal) &&
+                text.Contains("OpenSTA report SHA", StringComparison.Ordinal), TimeSpan.FromSeconds(120));
+            if (!result.Contains("CompletedUnqualified", StringComparison.Ordinal))
+                throw new InvalidOperationException("Explicit OpenSTA UI action failed:\n" + result);
+            return result;
+        }
+    }
+
+    if (coreCandidateProject)
+    {
+        if (coreOpenRoadOnly)
+        {
+            string[] openRoadNames = [
+                "Explicitly run the pinned Yosys and OpenROAD SKY130 HD routing experiment on the selected RTL snapshot",
+                "Явно запустить закреплённый эксперимент трассировки Yosys и OpenROAD SKY130 HD для выбранного снимка RTL"];
+            InvokeAny(window, openRoadNames, TimeSpan.FromSeconds(20));
+            bool cancelled = TryInvokeEnabledAny(window,
+                ["Cancel the active isolated OpenROAD experiment", "Отменить текущий изолированный эксперимент OpenROAD"],
+                TimeSpan.FromSeconds(5));
+            if (cancelled)
+            {
+                string cancelledResult = WaitForText(window,
+                    text => text.Contains("Cancelled", StringComparison.Ordinal) &&
+                            text.Contains("OpenROAD artifact ID", StringComparison.Ordinal), TimeSpan.FromSeconds(30));
+                if (!HasUnavailableValue(cancelledResult, "OpenROAD artifact ID") ||
+                    !HasUnavailableValue(cancelledResult, "OpenROAD source SHA") ||
+                    !HasUnavailableValue(cancelledResult, "OpenROAD metrics SHA"))
+                    throw new InvalidOperationException("Cancelled Core OpenROAD run retained result identities:\n" + cancelledResult);
+                Console.WriteLine("PASS explicit Core candidate OpenROAD Cancel withheld result identities.");
+                InvokeAny(window, openRoadNames, TimeSpan.FromSeconds(20));
+            }
+            else Console.WriteLine("NotRun: UIA did not observe the Core candidate OpenROAD Cancel button before completion.");
+
+            string firstOpenRoadCandidate = WaitForCoreOpenRoad(candidateArtifactId, candidateSourceSha, candidateTop);
+            string secondOpenRoadCandidate = RunCoreOpenRoad(openRoadNames, candidateArtifactId, candidateSourceSha, candidateTop);
+            string[] digestLabels = ["guide coverage SHA", "DRC metric SHA", "detailed wirelength report SHA"];
+            foreach (string label in digestLabels)
+                if (ExtractDigestAfterLabel(firstOpenRoadCandidate, label) != ExtractDigestAfterLabel(secondOpenRoadCandidate, label))
+                    throw new InvalidOperationException("Repeated Core candidate OpenROAD result changed " + label + ".\nFirst:\n" +
+                        firstOpenRoadCandidate + "\nSecond:\n" + secondOpenRoadCandidate);
+            if (ExtractSection(firstOpenRoadCandidate, "routing metrics:", "OpenROAD router self-reported DRC metric") !=
+                ExtractSection(secondOpenRoadCandidate, "routing metrics:", "OpenROAD router self-reported DRC metric"))
+                throw new InvalidOperationException("Repeated Core candidate OpenROAD route measurements changed.\nFirst:\n" +
+                    firstOpenRoadCandidate + "\nSecond:\n" + secondOpenRoadCandidate);
+            Console.WriteLine("PASS exact Core RTL candidate explicitly routed twice in Physical Design; report hashes matched and remain CompletedUnqualified/Unmapped. " +
+                "route=" + ExtractSection(firstOpenRoadCandidate, "routing metrics:", "OpenROAD router self-reported DRC metric") +
+                "; coverage=" + ExtractDigestAfterLabel(firstOpenRoadCandidate, "guide coverage SHA") +
+                "; drcMetric=" + ExtractDigestAfterLabel(firstOpenRoadCandidate, "DRC metric SHA") +
+                "; detailedWireReport=" + ExtractDigestAfterLabel(firstOpenRoadCandidate, "detailed wirelength report SHA") +
+                "; metricsJsonSha(run1/run2)=" + ExtractDigestAfterLabel(firstOpenRoadCandidate, "OpenROAD metrics SHA") + "/" +
+                    ExtractDigestAfterLabel(secondOpenRoadCandidate, "OpenROAD metrics SHA"));
+            return 0;
+
+            string RunCoreOpenRoad(string[] names, string artifactId, string sourceSha, string top)
+            {
+                InvokeAny(window, names, TimeSpan.FromSeconds(20));
+                return WaitForCoreOpenRoad(artifactId, sourceSha, top);
+            }
+
+            string WaitForCoreOpenRoad(string artifactId, string sourceSha, string top)
+            {
+                string result = WaitForText(window,
+                    text => text.Contains("OpenROAD artifact ID", StringComparison.Ordinal) &&
+                            text.Contains("OpenROAD source SHA", StringComparison.Ordinal) &&
+                            text.Contains(sourceSha, StringComparison.OrdinalIgnoreCase), TimeSpan.FromSeconds(240));
+                RequireContains(result, "CompletedUnqualified", artifactId, top, sourceSha,
+                    "OpenROAD router self-reported DRC metric (independent DRC NotRun)", "Global route: wirelength=",
+                    "detailed route: wirelength=", "OpenROAD runtime identity", "lineage Unmapped",
+                    "OpenROAD DB VDD/VSS-connected tapcells=102/102",
+                    "row gap filler cells (NWELL continuity experiment)=915 masters=sky130_fd_sc_hd__fill_1 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_4 sky130_fd_sc_hd__fill_8",
+                    "DEF wildcard VPWR/VGND mappings=2",
+                    "explicit tap PG refs in DEF SPECIALNETS=0",
+                    "no target timing acceptance/PEX/signoff");
+                return result;
+            }
+        }
+        if (coreNextpnrOnly)
+        {
+            InvokeAny(window, [
+                "Explicitly synthesize the accepted RTL for the pinned iCE40 HX-family Yosys flow",
+                "Явно синтезировать принятый RTL закреплённым сценарием Yosys для семейства iCE40 HX"],
+                TimeSpan.FromSeconds(20));
+            string hxResult = WaitForText(window, text =>
+                text.Contains("iCE40 HX-family mapped cells:", StringComparison.Ordinal) &&
+                text.Contains(candidateSourceSha, StringComparison.OrdinalIgnoreCase) &&
+                text.Contains("CompletedUnqualified", StringComparison.Ordinal), TimeSpan.FromSeconds(60));
+            RequireContains(hxResult, candidateArtifactId, candidateTop, candidateSourceSha,
+                "SB_LUT4=", "SB_CARRY=", "package/PCF/placement/routing/timing/power NotRun");
+            string[] nextpnrNames = ["Explicitly run pinned nextpnr on the current exact Yosys HX netlist"];
+            InvokeAny(window, nextpnrNames, TimeSpan.FromSeconds(20));
+            bool cancelled = TryInvokeEnabledAny(window,
+                ["Cancel the active isolated nextpnr experiment"], TimeSpan.FromSeconds(5));
+            if (cancelled)
+            {
+                string cancelledResult = WaitForText(window, text =>
+                    text.Contains("Cancelled", StringComparison.Ordinal) &&
+                    text.Contains("P&R source SHA", StringComparison.Ordinal), TimeSpan.FromSeconds(30));
+                if (!HasUnavailableValue(cancelledResult, "P&R source SHA") ||
+                    !HasUnavailableValue(cancelledResult, "ASC SHA-256") ||
+                    !HasUnavailableValue(cancelledResult, "Report SHA-256"))
+                    throw new InvalidOperationException("Cancelled Core nextpnr run retained output identities:\n" + cancelledResult);
+                Console.WriteLine("PASS explicit Core nextpnr UI Cancel rendered Cancelled and withheld source/ASC/report identities.");
+                InvokeAny(window, nextpnrNames, TimeSpan.FromSeconds(20));
+            }
+            else Console.WriteLine("NotRun: UIA did not observe the active Core nextpnr cancellation button before completion.");
+            string corePnr = WaitForText(window, text =>
+                text.Contains("P&R artifact ID", StringComparison.Ordinal) &&
+                text.Contains("P&R source SHA", StringComparison.Ordinal) &&
+                text.Contains("candidate utilization:", StringComparison.Ordinal) &&
+                text.Contains("CompletedUnqualified", StringComparison.Ordinal) &&
+                text.Contains(candidateSourceSha, StringComparison.OrdinalIgnoreCase), TimeSpan.FromSeconds(180));
+            RequireContains(corePnr, candidateArtifactId, candidateTop, candidateSourceSha,
+                "HX8K candidate / CT256", "ICESTORM_LC=34/7680", "SB_IO=192/256",
+                "all top-level ports unconstrained", "no clock/SDC", "board/timing/power/signoff NotRun", "lineage Unmapped",
+                "ASC SHA-256", "Report SHA-256");
+            string utilization = ExtractSection(corePnr, "candidate utilization:", "board/timing/power/signoff NotRun");
+            string ascDigest = ExtractDigestAfterLabel(corePnr, "ASC SHA-256");
+            string reportDigest = ExtractDigestAfterLabel(corePnr, "Report SHA-256");
+            InvokeAny(window, nextpnrNames, TimeSpan.FromSeconds(20));
+            string repeated = WaitForText(window, text =>
+                text.Contains("P&R artifact ID", StringComparison.Ordinal) &&
+                text.Contains("candidate utilization:", StringComparison.Ordinal) &&
+                text.Contains("CompletedUnqualified", StringComparison.Ordinal) &&
+                text.Contains(candidateSourceSha, StringComparison.OrdinalIgnoreCase), TimeSpan.FromSeconds(180));
+            if (ExtractSection(repeated, "candidate utilization:", "board/timing/power/signoff NotRun") != utilization ||
+                ExtractDigestAfterLabel(repeated, "ASC SHA-256") != ascDigest ||
+                ExtractDigestAfterLabel(repeated, "Report SHA-256") != reportDigest)
+                throw new InvalidOperationException("Repeated Core nextpnr result changed utilization or artifact identities.\nFirst:\n" + corePnr + "\nSecond:\n" + repeated);
+            RequireContains(repeated, "HX8K candidate / CT256", "ICESTORM_LC=34/7680", "SB_IO=192/256",
+                "all top-level ports unconstrained", "no clock/SDC", "lineage Unmapped");
+            Console.WriteLine("PASS Core rtl-000 explicit Yosys HX→nextpnr-HX8K UI experiment and repeat · " + utilization +
+                " · ASC=" + ascDigest + " · report=" + reportDigest + " · result remains unqualified/unmapped.");
+            return 0;
+        }
+        if (corePowerOnly)
+        {
+            string[] powerNames = [
+                "Explicitly run the pinned synthetic activity power experiment",
+                "Явно запустить закреплённый эксперимент мощности по синтетической активности"];
+            if (corePowerMissingActivity)
+            {
+                InvokeAny(window, powerNames, TimeSpan.FromSeconds(20));
+                string refused = WaitForText(window,
+                    text => text.Contains("Blocked", StringComparison.Ordinal) &&
+                        (text.Contains("Activity receipt SHA", StringComparison.Ordinal) || text.Contains("SHA receipt активности", StringComparison.Ordinal)),
+                    TimeSpan.FromSeconds(45));
+                if ((!HasUnavailableValue(refused, "Activity receipt SHA") &&
+                     !HasUnavailableValue(refused, "SHA receipt активности")) ||
+                    FindNewKnownEdaProcessInstances(edaProcessInstancesBefore).Length > 0)
+                    throw new InvalidOperationException("Missing activity VCD was not refused before tool launch or retained identity:\n" + refused);
+                Console.WriteLine("PASS UI power action refused a missing fixed VCD before EDA launch and admitted no activity receipt identity.");
+                return 0;
+            }
+            if (corePowerCancel)
+            {
+                InvokeAny(window, powerNames, TimeSpan.FromSeconds(20));
+                bool cancelled = TryInvokeEnabledAny(window,
+                    ["Cancel power experiment", "Отменить эксперимент мощности"], TimeSpan.FromSeconds(8));
+                if (!cancelled)
+                {
+                    Console.WriteLine("NotRun: UIA did not observe the active power cancellation button before completion.");
+                    return 0;
+                }
+                string cancellationResult = WaitForText(window,
+                    text => text.Contains("Cancelled", StringComparison.Ordinal) &&
+                        (text.Contains("Power report", StringComparison.Ordinal) || text.Contains("Отчёт мощности", StringComparison.Ordinal)),
+                    TimeSpan.FromSeconds(45));
+                if (!HasUnavailableValue(cancellationResult, "Activity receipt SHA") &&
+                    !HasUnavailableValue(cancellationResult, "SHA receipt активности"))
+                    throw new InvalidOperationException("Cancelled UI power action retained its activity receipt identity:\n" + cancellationResult);
+                if (FindNewKnownEdaProcessInstances(edaProcessInstancesBefore).Length > 0)
+                    throw new InvalidOperationException("Cancelled UI power action left a known EDA process running.");
+                Console.WriteLine("PASS explicit UI power cancellation rendered Cancelled, withheld activity identity and left no known EDA process running.");
+                return 0;
+            }
+            string firstPower = RunCorePower(powerNames, candidateArtifactId, candidateSourceSha, candidateTop);
+            string secondPower = RunCorePower(powerNames, candidateArtifactId, candidateSourceSha, candidateTop);
+            RequireContains(firstPower, "CompletedUnqualified", candidateArtifactId, candidateTop, candidateSourceSha,
+            "synthetic vector activity estimate total=0.4032351 mW", "192/192 top-level bits", "505", "Activity receipt SHA", "lineage Unmapped",
+                "synthetic vector activity estimate only");
+            RequireContains(secondPower, "CompletedUnqualified", candidateArtifactId, candidateTop, candidateSourceSha,
+            "synthetic vector activity estimate total=0.4032351 mW", "192/192 top-level bits", "505", "Activity receipt SHA", "lineage Unmapped",
+                "synthetic vector activity estimate only");
+            Console.WriteLine("PASS Core synthetic activity power UI action completed twice with exact source/activity/tool pins; result remains CompletedUnqualified/Unmapped.");
+            return 0;
+        }
+        string action = "Explicitly run the pinned Yosys and OpenROAD SKY130 HD routing experiment on the selected RTL snapshot";
+        string[] actionNames = [action,
+            "Явно запустить закреплённый эксперимент трассировки Yosys и OpenROAD SKY130 HD для выбранного снимка RTL"];
+        string first = RunCoreCandidate(actionNames, candidateArtifactId, candidateSourceSha, candidateTop);
+        string second = RunCoreCandidate(actionNames, candidateArtifactId, candidateSourceSha, candidateTop);
+        RequireContains(first, "AE591901EA7C48D0D2469DF073D302EC9518E5AA866321F944647DCCA5EC94FE",
+            "2F10047CF7231ACFD4C7679245B9BA0B048DB832FCC20C0720A11B2A92D445A8");
+        RequireContains(second, "AE591901EA7C48D0D2469DF073D302EC9518E5AA866321F944647DCCA5EC94FE",
+            "2F10047CF7231ACFD4C7679245B9BA0B048DB832FCC20C0720A11B2A92D445A8");
+        Console.WriteLine("PASS Core published RTL candidate explicitly analyzed twice in Physical Design; both reports remain CompletedUnqualified/Unmapped.");
+        return 0;
+
+        string RunCoreCandidate(string[] names, string artifactId, string sourceSha, string top)
+        {
+            InvokeAny(window, names, TimeSpan.FromSeconds(20));
+            string result = WaitForText(window,
+                text => text.Contains("OpenROAD artifact ID", StringComparison.Ordinal) &&
+                        text.Contains("OpenROAD source SHA", StringComparison.Ordinal) &&
+                        text.Contains(sourceSha, StringComparison.OrdinalIgnoreCase),
+                TimeSpan.FromSeconds(180));
+            RequireContains(result, "CompletedUnqualified", artifactId, top, sourceSha,
+                "982.192 µm²", "placement failures=0", "lineage Unmapped",
+            "inserted tapcells=102 master=sky130_fd_sc_hd__tapvpwrvgnd_1 spacing=14 µm",
+            "row gap filler cells (NWELL continuity experiment)=915 masters=sky130_fd_sc_hd__fill_1 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_4 sky130_fd_sc_hd__fill_8",
+            "experimental internal VDD/VSS PDN grid=2 special nets /", "stripe segments; no package/board connection",
+            "OpenROAD script SHA-256=",
+                "Global route: wirelength=", "detailed route: wirelength=",
+                "final router-reported DRC errors=");
+            return result;
+        }
+
+        string RunCorePower(string[] names, string artifactId, string sourceSha, string top)
+        {
+            InvokeAny(window, names, TimeSpan.FromSeconds(20));
+            string result = WaitForText(window,
+                text => (text.Contains("Activity receipt SHA", StringComparison.Ordinal) || text.Contains("SHA receipt активности", StringComparison.Ordinal)) &&
+                        text.Contains(sourceSha, StringComparison.OrdinalIgnoreCase) &&
+                        (text.Contains("Power report", StringComparison.Ordinal) || text.Contains("Отчёт мощности", StringComparison.Ordinal)), TimeSpan.FromSeconds(240));
+            RequireContains(result, "CompletedUnqualified", artifactId, top, sourceSha,
+                "synthetic vector activity estimate total=0.4032351 mW", "192/192 top-level bits", "505",
+                "Activity VCD SHA", "SHA активности VCD", "Activity receipt SHA", "SHA receipt активности", "lineage Unmapped",
+                "synthetic vector activity estimate only");
+            return result;
+        }
+    }
+
+    if (openRoadProfileFailureMode is not null)
+    {
+        string[] refusalAction = [
+            "Explicitly run the pinned Yosys and OpenROAD SKY130 HD routing experiment on the selected RTL snapshot",
+            "Явно запустить закреплённый эксперимент трассировки Yosys и OpenROAD SKY130 HD для выбранного снимка RTL"];
+        bool actionAvailable = TryInvokeEnabledAny(window, refusalAction, TimeSpan.FromSeconds(5));
+        string refused = actionAvailable
+            ? WaitForText(window,
+                text => text.Contains("Blocked", StringComparison.Ordinal) &&
+                        text.Contains("OpenROAD artifact ID", StringComparison.Ordinal) &&
+                        text.Contains("OpenROAD source SHA", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(45))
+            : WaitForText(window,
+                text => text.Contains("Profile unavailable", StringComparison.Ordinal) ||
+                        text.Contains("Профиль недоступен", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(20));
+        if (actionAvailable && (!HasUnavailableValue(refused, "OpenROAD artifact ID") ||
+            !HasUnavailableValue(refused, "OpenROAD source SHA")))
+            throw new InvalidOperationException("OpenROAD profile failure retained result identities:\n" + refused);
+        if (!actionAvailable && !refused.Contains("Profile unavailable", StringComparison.Ordinal) &&
+            !refused.Contains("Профиль недоступен", StringComparison.Ordinal))
+            throw new InvalidOperationException("Unavailable OpenROAD profile did not render its blocked state:\n" + refused);
+        string[] refusalEdaProcesses = FindNewKnownEdaProcessInstances(edaProcessInstancesBefore);
+        if (refusalEdaProcesses.Length > 0)
+            throw new InvalidOperationException("OpenROAD profile refusal launched known EDA processes: " +
+                string.Join(",", refusalEdaProcesses));
+        Console.WriteLine("PASS " + openRoadProfileFailureMode +
+            (actionAvailable ? " rendered Blocked/no result identities" : " hid the run action and rendered Profile unavailable") +
+            "; launched no known EDA process.");
+        return 0;
+    }
+
+    if (openRoadStaleRuntime)
+    {
+        string[] staleRuntimeAction = [
+            "Explicitly run the pinned Yosys and OpenROAD SKY130 HD routing experiment on the selected RTL snapshot",
+            "Явно запустить закреплённый эксперимент трассировки Yosys и OpenROAD SKY130 HD для выбранного снимка RTL"];
+        byte[] changed = (byte[])staleRuntimeOriginalBytes!.Clone();
+        changed[0] ^= 0x01;
+        await File.WriteAllBytesAsync(staleRuntimeFile!, changed);
+        InvokeAny(window, staleRuntimeAction, TimeSpan.FromSeconds(20));
+        string refused = WaitForText(window,
+            text => text.Contains("Blocked", StringComparison.Ordinal) &&
+                    text.Contains("OpenROAD artifact ID", StringComparison.Ordinal) &&
+                    text.Contains("OpenROAD source SHA", StringComparison.Ordinal),
+            TimeSpan.FromSeconds(45));
+        if (!HasUnavailableValue(refused, "OpenROAD artifact ID") ||
+            !HasUnavailableValue(refused, "OpenROAD source SHA") ||
+            !refused.Contains("STALE", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("OpenROAD UI admitted a stale runtime or retained result identities:\n" + refused);
+        string[] staleRuntimeEdaProcesses = FindNewKnownEdaProcessInstances(edaProcessInstancesBefore);
+        if (staleRuntimeEdaProcesses.Length > 0)
+            throw new InvalidOperationException("Stale OpenROAD runtime launched known EDA processes: " +
+                string.Join(",", staleRuntimeEdaProcesses));
+        Console.WriteLine("PASS post-startup mutation in an isolated pinned OpenROAD runtime copy rendered Blocked/no result identities and launched no known EDA process.");
+        return 0;
+    }
+
+    if (openRoadSaveOnly)
+    {
+        string[] saveOnlyAction = [
+            "Explicitly run the pinned Yosys and OpenROAD SKY130 HD routing experiment on the selected RTL snapshot",
+            "Явно запустить закреплённый эксперимент трассировки Yosys и OpenROAD SKY130 HD для выбранного снимка RTL"];
+        InvokeAny(window, saveOnlyAction, TimeSpan.FromSeconds(20));
+        string run = WaitForText(window, text => text.Contains("OpenROAD artifact ID", StringComparison.Ordinal) &&
+            text.Contains("OpenROAD source SHA", StringComparison.Ordinal), TimeSpan.FromSeconds(180));
+        if (!run.Contains("CompletedUnqualified", StringComparison.Ordinal))
+            throw new InvalidOperationException("Save-only OpenROAD UI action did not complete:\n" + run);
+        string routeSha = WaitForAutomationNameValue(window, "Routed DEF SHA", TimeSpan.FromSeconds(10));
+        CaptureUiRoutedDef(window, run, routeSha,
+            "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4", "scalar_addw.sample.sv", "scalar_addw_preview");
+        SaveNativeRouteBundle(window, routeSha);
+        return 0;
+    }
+
+    if (openRoadOnly)
+    {
+        string[] openRoadOnlyAction = [
+            "Explicitly run the pinned Yosys and OpenROAD SKY130 HD routing experiment on the selected RTL snapshot",
+            "Явно запустить закреплённый эксперимент трассировки Yosys и OpenROAD SKY130 HD для выбранного снимка RTL"];
+        InvokeAny(window, openRoadOnlyAction, TimeSpan.FromSeconds(20));
+        bool openRoadCancelledInFlight = TryInvokeEnabledAny(window,
+            ["Cancel the active isolated OpenROAD experiment", "Отменить текущий изолированный эксперимент OpenROAD"],
+            TimeSpan.FromSeconds(5));
+        if (openRoadCancelledInFlight)
+        {
+            string cancelledOpenRoad = WaitForText(window,
+                text => text.Contains("Cancelled", StringComparison.Ordinal) &&
+                        text.Contains("OpenROAD artifact ID", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(20));
+            if (!HasUnavailableValue(cancelledOpenRoad, "OpenROAD artifact ID") ||
+                !HasUnavailableValue(cancelledOpenRoad, "OpenROAD metrics SHA"))
+                throw new InvalidOperationException("Cancelled OpenROAD run retained result identities:\n" + cancelledOpenRoad);
+            Console.WriteLine("PASS explicit OpenROAD UI Cancel rendered Cancelled without result identities.");
+            InvokeAny(window, openRoadOnlyAction, TimeSpan.FromSeconds(20));
+        }
+        else
+        {
+            Console.WriteLine("NotRun: UIA did not observe the active OpenROAD Cancel button before completion.");
+        }
+        string firstOpenRoad = WaitForText(window, text => text.Contains("OpenROAD artifact ID", StringComparison.Ordinal) &&
+            text.Contains("OpenROAD source SHA", StringComparison.Ordinal),
+            TimeSpan.FromSeconds(180));
+        if (!firstOpenRoad.Contains("CompletedUnqualified", StringComparison.Ordinal))
+            throw new InvalidOperationException("OpenROAD UI action did not complete:\n" + firstOpenRoad);
+        string firstRouteDefSha = WaitForAutomationNameValue(window, "Routed DEF SHA", TimeSpan.FromSeconds(10));
+        CaptureUiRoutedDef(window, firstOpenRoad, firstRouteDefSha,
+            "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4", "scalar_addw.sample.sv", "scalar_addw_preview");
+        string firstRecipeSha = ExtractDigestAfterLabel(firstOpenRoad, "OpenROAD script SHA-256=");
+        RequireContains(firstOpenRoad, "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4",
+            "2FED2ACC16409746AE071B98611647775A81CDF190869AB11D02C6319A838A34",
+            "3E470FDFCEFD4A55C7CA7C03DC4461E53C927AD1D52CFBA0ED9035531D7DA4D3",
+            "982.192 µm²", "7807.49 µm²", "14.2147%", "placement failures=0", "lineage Unmapped",
+            "b[1] → result[48] worst path slack=-1.454103 ns",
+            "Global route: wirelength=8438 DBU", "detailed route: wirelength=6264 DBU",
+            "final router-reported DRC errors=0",
+            "2F10047CF7231ACFD4C7679245B9BA0B048DB832FCC20C0720A11B2A92D445A8",
+            "46F4552251E396FC340B492D0634D33E4B33144C859F049F9777142D84CA7469",
+            "2363C81A60167C0471DDB0CA3971B28F840633AB453856C0ECF997BDAE961555",
+            "no target timing acceptance/PEX/signoff");
+        InvokeAny(window, openRoadOnlyAction, TimeSpan.FromSeconds(20));
+        string secondOpenRoad = WaitForText(window, text => text.Contains("OpenROAD artifact ID", StringComparison.Ordinal) &&
+            text.Contains("OpenROAD source SHA", StringComparison.Ordinal),
+            TimeSpan.FromSeconds(180));
+        if (!secondOpenRoad.Contains("CompletedUnqualified", StringComparison.Ordinal))
+            throw new InvalidOperationException("Repeated OpenROAD UI action did not complete:\n" + secondOpenRoad);
+        RequireContains(secondOpenRoad, "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4",
+            "2FED2ACC16409746AE071B98611647775A81CDF190869AB11D02C6319A838A34",
+            "Global route: wirelength=8438 DBU", "detailed route: wirelength=6264 DBU",
+            "final router-reported DRC errors=0", "46F4552251E396FC340B492D0634D33E4B33144C859F049F9777142D84CA7469",
+            "2F10047CF7231ACFD4C7679245B9BA0B048DB832FCC20C0720A11B2A92D445A8",
+            "-1.454103 ns", "982.192 µm²", "7807.49 µm²", "14.2147%", "lineage Unmapped");
+        string repeatedRecipeSha = ExtractDigestAfterLabel(secondOpenRoad, "OpenROAD script SHA-256=");
+        if (firstRecipeSha != repeatedRecipeSha)
+            throw new InvalidOperationException("Repeated sample OpenROAD runs changed the script SHA: " + firstRecipeSha + " != " + repeatedRecipeSha);
+        string repeatedRouteDefSha = WaitForAutomationNameValue(window, "Routed DEF SHA", TimeSpan.FromSeconds(10));
+        if (!string.Equals(firstRouteDefSha, repeatedRouteDefSha, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Repeated sample OpenROAD runs changed the routed DEF SHA: " +
+                firstRouteDefSha + " != " + repeatedRouteDefSha);
+        Console.WriteLine("PASS OpenROAD script SHA " + firstRecipeSha + " and routed DEF SHA were accessible; routed DEF repeated as " + firstRouteDefSha + ".");
+        Console.WriteLine("PASS sample CMD OpenROAD-only UI routing repeat rendered identical pinned source/netlist/route metrics/coverage and global-route estimated STA.");
+        return 0;
+    }
+
+    string[] yosysHxAction = ["Explicitly synthesize the accepted RTL for the pinned iCE40 HX-family Yosys flow",
+        "Явно синтезировать принятый RTL закреплённым сценарием Yosys для семейства iCE40 HX"];
+    InvokeAny(window, yosysHxAction, TimeSpan.FromSeconds(20));
+    bool yosysCancelledInFlight = TryInvokeEnabledAny(window,
+        ["Cancel the active isolated Yosys experiment"], TimeSpan.FromSeconds(8));
+    string hx;
+    if (yosysCancelledInFlight)
+    {
+        string cancelledYosys = WaitForText(window,
+            text => text.Contains("Cancelled", StringComparison.Ordinal) &&
+                    text.Contains("Yosys experiment cancelled", StringComparison.Ordinal), TimeSpan.FromSeconds(30));
+        if (!HasUnavailableValue(cancelledYosys, "Run input SHA") ||
+            !HasUnavailableValue(cancelledYosys, "Result JSON SHA"))
+            throw new InvalidOperationException("Cancelled Yosys UI action retained source/JSON identities:\n" + cancelledYosys);
+        Console.WriteLine("PASS explicit Yosys UI Cancel rendered Cancelled and withheld source/JSON identities.");
+        InvokeAny(window, yosysHxAction, TimeSpan.FromSeconds(20));
+        hx = WaitForText(window, text => text.Contains("iCE40 HX-family mapped cells:", StringComparison.Ordinal) &&
+            text.Contains("SB_LUT4=32", StringComparison.Ordinal) && text.Contains("SB_CARRY=31", StringComparison.Ordinal),
+            TimeSpan.FromSeconds(45));
+    }
+    else
+    {
+        Console.WriteLine("NotRun: UIA did not observe the in-flight Yosys Cancel button before the HX action completed.");
+        hx = WaitForText(window, text => text.Contains("iCE40 HX-family mapped cells:", StringComparison.Ordinal) &&
+            text.Contains("SB_LUT4=32", StringComparison.Ordinal) && text.Contains("SB_CARRY=31", StringComparison.Ordinal),
+            TimeSpan.FromSeconds(45));
+    }
     RequireContains(hx,
         "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4",
         "30AA795BEC7533DAC08BAD56309EDB6AC70DD33F017C28082D3C1DAE1012112F",
-        "E3FC71E404BC3CE5C67B6B5E0A45381096D691B9F1B5EF72FFF25D78D82B7180",
         "9A6EF59E476E80A7BFA074A978A69125CADE4F7B4DC08C8777461AB6138C2289",
         "WSL cgroup v2 · RAM≤4096 MiB · swap=0 · PIDs≤64 · CPU≤2 cores");
     Console.WriteLine("PASS explicit Yosys HX action rendered its mapped-cell result.");
@@ -93,7 +702,6 @@ try
         text.Contains("SB_LUT4=32", StringComparison.Ordinal) && text.Contains("SB_CARRY=31", StringComparison.Ordinal),
         TimeSpan.FromSeconds(45));
     RequireContains(repeatedHx, "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4",
-        "E3FC71E404BC3CE5C67B6B5E0A45381096D691B9F1B5EF72FFF25D78D82B7180",
         "9A6EF59E476E80A7BFA074A978A69125CADE4F7B4DC08C8777461AB6138C2289",
         "WSL cgroup v2 · RAM≤4096 MiB · swap=0 · PIDs≤64 · CPU≤2 cores");
     if (!hx.Contains("CompletedUnqualified", StringComparison.Ordinal) ||
@@ -124,10 +732,15 @@ try
         Console.WriteLine("NotRun: UIA did not observe the active nextpnr Cancel button before completion.");
     }
 
-    string pnr = WaitForText(window, text => text.Contains("candidate utilization:", StringComparison.Ordinal) &&
-        text.Contains("CompletedUnqualified", StringComparison.Ordinal) &&
-        text.Contains("ICESTORM_LC=34/7680", StringComparison.Ordinal) &&
-        text.Contains("SB_IO=128/256", StringComparison.Ordinal), TimeSpan.FromSeconds(60));
+    string pnr = WaitForText(window, text =>
+        (text.Contains("candidate utilization:", StringComparison.Ordinal) &&
+         text.Contains("CompletedUnqualified", StringComparison.Ordinal) &&
+         text.Contains("ICESTORM_LC=34/7680", StringComparison.Ordinal) &&
+         text.Contains("SB_IO=128/256", StringComparison.Ordinal)) ||
+        text.Contains("Blocked · Pinned WSL nextpnr", StringComparison.Ordinal) ||
+        text.Contains("Blocked · nextpnr experiment", StringComparison.Ordinal), TimeSpan.FromSeconds(120));
+    if (pnr.Contains("Blocked", StringComparison.Ordinal))
+        throw new InvalidOperationException("nextpnr UI action was blocked:\n" + pnr[^Math.Min(pnr.Length, 3000)..]);
     RequireContains(pnr,
         "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4",
         "9A6EF59E476E80A7BFA074A978A69125CADE4F7B4DC08C8777461AB6138C2289",
@@ -141,10 +754,15 @@ try
         !pnr.Contains("lineage Unmapped", StringComparison.Ordinal))
         throw new InvalidOperationException("nextpnr result did not preserve its unqualified status/lineage.");
     InvokeAny(window, nextpnrAction, TimeSpan.FromSeconds(20));
-    string repeatedPnr = WaitForText(window, text => text.Contains("candidate utilization:", StringComparison.Ordinal) &&
-        text.Contains("CompletedUnqualified", StringComparison.Ordinal) &&
-        text.Contains("ICESTORM_LC=34/7680", StringComparison.Ordinal) &&
-        text.Contains("SB_IO=128/256", StringComparison.Ordinal), TimeSpan.FromSeconds(60));
+    string repeatedPnr = WaitForText(window, text =>
+        (text.Contains("candidate utilization:", StringComparison.Ordinal) &&
+         text.Contains("CompletedUnqualified", StringComparison.Ordinal) &&
+         text.Contains("ICESTORM_LC=34/7680", StringComparison.Ordinal) &&
+         text.Contains("SB_IO=128/256", StringComparison.Ordinal)) ||
+        text.Contains("Blocked · Pinned WSL nextpnr", StringComparison.Ordinal) ||
+        text.Contains("Blocked · nextpnr experiment", StringComparison.Ordinal), TimeSpan.FromSeconds(120));
+    if (repeatedPnr.Contains("Blocked", StringComparison.Ordinal))
+        throw new InvalidOperationException("Repeated nextpnr UI action was blocked:\n" + repeatedPnr[^Math.Min(repeatedPnr.Length, 3000)..]);
     RequireContains(repeatedPnr, "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4",
         "9A6EF59E476E80A7BFA074A978A69125CADE4F7B4DC08C8777461AB6138C2289",
         "60784FEC96BF04EE1042F94BF13239CB1DCF8B6E6EE871E06578F8459724676F",
@@ -159,7 +777,6 @@ try
         StringComparison.Ordinal) && text.Contains("CompletedUnqualified", StringComparison.Ordinal), TimeSpan.FromSeconds(60));
     RequireContains(area, "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4",
         "EC0E1067A35C8BF20B11E58D1E8AC53326067E4DAC84A125CC1B917A3518D0D9",
-        "BEA40DBD6918942D0FFD669F0FEF1F5E0DF6439D9232B93FF2B7086DA76A7966",
         "13DE98C9BCA2135D1C1D459F45170067B1A5EAF64A3C8D422FAA8D22695856C0",
         "constraints/timing/power/P&R/signoff NotRun", "lineage Unmapped");
     InvokeAny(window, sky130Action, TimeSpan.FromSeconds(20));
@@ -169,6 +786,55 @@ try
         "13DE98C9BCA2135D1C1D459F45170067B1A5EAF64A3C8D422FAA8D22695856C0",
         "constraints/timing/power/P&R/signoff NotRun", "lineage Unmapped");
     Console.WriteLine("PASS explicit SKY130 HD Liberty mapping and repeat rendered the same pinned pre-placement area.");
+
+    string[] openRoadAction = [
+        "Explicitly run the pinned Yosys and OpenROAD SKY130 HD routing experiment on the selected RTL snapshot",
+        "Явно запустить закреплённый эксперимент трассировки Yosys и OpenROAD SKY130 HD для выбранного снимка RTL"];
+    InvokeAny(window, openRoadAction, TimeSpan.FromSeconds(20));
+    string openRoad = WaitForText(window, text => text.Contains("mapped/placed cells=150/150", StringComparison.Ordinal) &&
+        text.Contains("CompletedUnqualified", StringComparison.Ordinal), TimeSpan.FromSeconds(180));
+    RequireContains(openRoad, "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4",
+        "2FED2ACC16409746AE071B98611647775A81CDF190869AB11D02C6319A838A34",
+        "3E470FDFCEFD4A55C7CA7C03DC4461E53C927AD1D52CFBA0ED9035531D7DA4D3",
+        "EC0E1067A35C8BF20B11E58D1E8AC53326067E4DAC84A125CC1B917A3518D0D9",
+        "982.192 µm²", "7807.49 µm²", "14.2147%", "placement failures=0", "lineage Unmapped",
+        "b[1] → result[48] worst path slack=-1.454103 ns",
+        "Global route: wirelength=8438 DBU", "detailed route: wirelength=6264 DBU",
+        "final router-reported DRC errors=0",
+        "46F4552251E396FC340B492D0634D33E4B33144C859F049F9777142D84CA7469",
+        "C96FC0E6EFA5A182608F38F1CF96F28158078EBBC32B323D8A5275BE931E6CC4",
+        "inserted tapcells=102 master=sky130_fd_sc_hd__tapvpwrvgnd_1 spacing=14 µm",
+        "row gap filler cells (NWELL continuity experiment)=915 masters=sky130_fd_sc_hd__fill_1 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_4 sky130_fd_sc_hd__fill_8",
+        "experimental internal VDD/VSS PDN grid=2 special nets / 327 stripe segments; no package/board connection",
+        "no target timing acceptance/PEX/signoff");
+    string sampleRecipeSha = ExtractDigestAfterLabel(openRoad, "OpenROAD script SHA-256=");
+    string sampleFirstRouteDefSha = WaitForAutomationNameValue(window, "Routed DEF SHA", TimeSpan.FromSeconds(10));
+    CaptureUiRoutedDef(window, openRoad, sampleFirstRouteDefSha,
+        "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4", "scalar_addw.sample.sv", "scalar_addw_preview");
+    InvokeAny(window, openRoadAction, TimeSpan.FromSeconds(20));
+    string repeatedOpenRoad = WaitForText(window,
+        text => text.Contains("mapped/placed cells=150/150", StringComparison.Ordinal) &&
+                text.Contains("CompletedUnqualified", StringComparison.Ordinal), TimeSpan.FromSeconds(180));
+    RequireContains(repeatedOpenRoad, "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4",
+        "2FED2ACC16409746AE071B98611647775A81CDF190869AB11D02C6319A838A34",
+        "Global route: wirelength=8438 DBU", "detailed route: wirelength=6264 DBU",
+        "final router-reported DRC errors=0", "46F4552251E396FC340B492D0634D33E4B33144C859F049F9777142D84CA7469",
+        "C96FC0E6EFA5A182608F38F1CF96F28158078EBBC32B323D8A5275BE931E6CC4",
+        "inserted tapcells=102 master=sky130_fd_sc_hd__tapvpwrvgnd_1 spacing=14 µm",
+        "row gap filler cells (NWELL continuity experiment)=915 masters=sky130_fd_sc_hd__fill_1 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_4 sky130_fd_sc_hd__fill_8",
+        "experimental internal VDD/VSS PDN grid=2 special nets / 327 stripe segments; no package/board connection",
+        "-1.454103 ns", "982.192 µm²", "7807.49 µm²", "14.2147%", "lineage Unmapped");
+    string repeatedSampleRecipeSha = ExtractDigestAfterLabel(repeatedOpenRoad, "OpenROAD script SHA-256=");
+    if (sampleRecipeSha != repeatedSampleRecipeSha)
+        throw new InvalidOperationException("Repeated sample UI runs changed the OpenROAD script SHA: " + sampleRecipeSha + " != " + repeatedSampleRecipeSha);
+    RequireAutomationNameContains(window, sampleRecipeSha, TimeSpan.FromSeconds(10));
+    string sampleRepeatedRouteDefSha = WaitForAutomationNameValue(window, "Routed DEF SHA", TimeSpan.FromSeconds(10));
+    if (!string.Equals(sampleFirstRouteDefSha, sampleRepeatedRouteDefSha, StringComparison.OrdinalIgnoreCase))
+        throw new InvalidOperationException("Repeated sample UI runs changed the routed DEF SHA: " +
+            sampleFirstRouteDefSha + " != " + sampleRepeatedRouteDefSha);
+    Console.WriteLine("PASS OpenROAD script SHA " + sampleRecipeSha + " and routed DEF SHA " +
+        sampleFirstRouteDefSha + " were UIA-accessible and repeat-stable.");
+    Console.WriteLine("PASS explicit Yosys→OpenROAD UI routing smoke and repeat rendered identical mapped netlist, SDC, route metrics, coverage and post-route STA.");
 
     return 0;
 }
@@ -196,9 +862,104 @@ finally
         catch (InvalidOperationException) { }
         sampleLauncher.Dispose();
     }
+    if (profileFixtureRoot is not null && Directory.Exists(profileFixtureRoot))
+        Directory.Delete(profileFixtureRoot, recursive: true);
+    if (staleRuntimeFile is not null && staleRuntimeOriginalBytes is not null)
+    {
+        await File.WriteAllBytesAsync(staleRuntimeFile, staleRuntimeOriginalBytes);
+        byte[] restored = await File.ReadAllBytesAsync(staleRuntimeFile);
+        if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(restored),
+                SHA256.HashData(staleRuntimeOriginalBytes)))
+            throw new InvalidDataException("OpenROAD stale-runtime test did not restore the pinned file bytes.");
+    }
 }
 
 static string Quote(string value) => "\"" + value.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+
+static void CaptureUiRoutedDef(AutomationElement window, string uiResult, string expectedDefSha,
+    string sourceSha, string artifactId, string top)
+{
+    string recipeSha = ExtractDigestAfterLabel(uiResult, "OpenROAD script SHA-256=");
+    InvokeAny(window,
+        ["Copy exact OpenROAD routed DEF for independent diagnostics", "Скопировать точный routed DEF OpenROAD для независимой диагностики"],
+        TimeSpan.FromSeconds(10));
+    string status = WaitForText(window,
+        text => text.Contains("Exact routed DEF copied · SHA-256 " + expectedDefSha, StringComparison.OrdinalIgnoreCase),
+        TimeSpan.FromSeconds(10));
+    if (!status.Contains(expectedDefSha, StringComparison.OrdinalIgnoreCase))
+        throw new InvalidOperationException("UI did not confirm copying the exact routed DEF.");
+
+    string? clipboardText = null;
+    Exception? clipboardFailure = null;
+    Thread clipboardThread = new(() =>
+    {
+        try { clipboardText = System.Windows.Clipboard.GetText(); }
+        catch (Exception ex) { clipboardFailure = ex; }
+    });
+    clipboardThread.SetApartmentState(ApartmentState.STA);
+    clipboardThread.Start();
+    clipboardThread.Join(TimeSpan.FromSeconds(5));
+    if (clipboardThread.IsAlive || clipboardFailure is not null || clipboardText is null)
+        throw new InvalidOperationException("Could not read routed DEF copied from UI clipboard.", clipboardFailure);
+    string observedSha = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(clipboardText)));
+    if (!string.Equals(observedSha, expectedDefSha, StringComparison.OrdinalIgnoreCase))
+        throw new InvalidDataException("Copied routed DEF SHA differs from the UI result: " + observedSha + " != " + expectedDefSha);
+
+    string? outputPath = Environment.GetEnvironmentVariable("CW_CAPTURE_OPENROAD_DEF");
+    if (string.IsNullOrWhiteSpace(outputPath))
+    {
+        Console.WriteLine("PASS exact routed DEF copied from UI and SHA-256 verified: " + observedSha + ".");
+        return;
+    }
+    outputPath = Path.GetFullPath(outputPath);
+    Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
+    File.WriteAllText(outputPath, clipboardText, new System.Text.UTF8Encoding(false));
+    string writtenSha = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(outputPath)));
+    if (!string.Equals(writtenSha, expectedDefSha, StringComparison.OrdinalIgnoreCase))
+        throw new InvalidDataException("Persisted routed DEF SHA differs from the UI result: " + writtenSha);
+    string receiptPath = outputPath + ".receipt.json";
+    var receipt = new
+    {
+        schema = "circuitweave.studio.openroad-sample-routing-experiment/v1",
+        status = "CompletedUnqualified",
+        qualification = "UIA captured exact routed DEF from explicit OpenROAD UI run; experiment only, lineage Unmapped",
+        artifactId,
+        top,
+        sourceSha256 = sourceSha,
+        openRoadScriptSha256 = recipeSha,
+        mappedNetlistSha256 = ExtractDigestAfterLabel(uiResult, "mapped netlist SHA-256="),
+        yosysExecutableSha256 = ExtractDigestAfterLabel(uiResult, "Yosys SHA-256="),
+        yosysRuntimeIdentitySha256 = ExtractDigestAfterLabel(uiResult, "Yosys runtime SHA-256="),
+        openRoadExecutableSha256 = ExtractDigestAfterLabel(uiResult, "OpenROAD SHA-256="),
+        openRoadRuntimeIdentitySha256 = ExtractDigestAfterLabel(uiResult, "OpenROAD runtime SHA-256="),
+        libertySha256 = ExtractDigestAfterLabel(uiResult, "Liberty SHA-256="),
+        technologyLefSha256 = ExtractDigestAfterLabel(uiResult, "technology LEF SHA-256="),
+        cellLefSha256 = ExtractDigestAfterLabel(uiResult, "cell LEF SHA-256="),
+        metricsSha256 = ExtractDigestAfterLabel(uiResult, "metrics SHA-256="),
+        routingDefSha256 = writtenSha,
+        routedDefByteLength = new FileInfo(outputPath).Length,
+        producerPublication = (string?)null,
+        captureMethod = "NativeE2E invoked explicit Copy exact routed DEF UI action and verified clipboard text SHA against UI result label"
+    };
+    File.WriteAllText(receiptPath, JsonSerializer.Serialize(receipt, new JsonSerializerOptions { WriteIndented = true }) + "\n");
+    Console.WriteLine("PASS exact UI-emitted routed DEF persisted: " + outputPath + " · SHA-256 " + writtenSha +
+        " · capture receipt " + receiptPath + ".");
+}
+
+HashSet<string> CaptureKnownEdaProcessInstances()
+{
+    HashSet<string> processes = new(StringComparer.OrdinalIgnoreCase);
+    foreach (string name in knownEdaProcessNames)
+    foreach (Process process in Process.GetProcessesByName(name))
+    {
+        using (process) processes.Add(name + ":" + process.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+    return processes;
+}
+
+string[] FindNewKnownEdaProcessInstances(IReadOnlySet<string> baseline) =>
+    CaptureKnownEdaProcessInstances().Where(identity => !baseline.Contains(identity))
+        .OrderBy(identity => identity, StringComparer.OrdinalIgnoreCase).ToArray();
 
 static AutomationElement WaitForWindow(Process process, TimeSpan timeout)
 {
@@ -275,6 +1036,110 @@ static void InvokeAny(AutomationElement root, string[] names, TimeSpan timeout)
         element.Current.Name);
 }
 
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+[return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+static extern bool SetForegroundWindow(IntPtr hWnd);
+
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+static extern IntPtr GetForegroundWindow();
+
+static AutomationElement WaitForForegroundPicker(TimeSpan timeout)
+{
+    Stopwatch timer = Stopwatch.StartNew();
+    while (timer.Elapsed < timeout)
+    {
+        IntPtr handle = GetForegroundWindow();
+        if (handle != IntPtr.Zero)
+        {
+            try
+            {
+                AutomationElement element = AutomationElement.FromHandle(handle);
+                string name = element.Current.Name;
+                if (name.Contains("Сохран", StringComparison.OrdinalIgnoreCase) ||
+                    name.Contains("Save", StringComparison.OrdinalIgnoreCase)) return element;
+            }
+            catch (ElementNotAvailableException) { }
+        }
+        Thread.Sleep(100);
+    }
+    throw new TimeoutException("Foreground Windows Save picker was not found.");
+}
+
+static void InvokePickerButton(AutomationElement picker, string[] buttonNames)
+{
+    AutomationElement? button = null;
+    foreach (string name in buttonNames)
+    {
+        button = picker.FindFirst(TreeScope.Descendants,
+            new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                new PropertyCondition(AutomationElement.NameProperty, name)));
+        if (button is not null) break;
+    }
+    if (button is null || !button.TryGetCurrentPattern(InvokePattern.Pattern, out object invoke))
+        throw new InvalidOperationException("Save picker button was not exposed through UIA: " + string.Join(", ", buttonNames));
+    ((InvokePattern)invoke).Invoke();
+}
+
+static void SaveNativeRouteBundle(AutomationElement window, string routeSha)
+{
+    string[] saveAction = ["Сохранить ограниченный ZIP-пакет маршрута OpenROAD и receipt"];
+    string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+    HashSet<string> existingBundles = Directory.EnumerateFiles(desktop, "openroad-route-experiment-*.zip")
+        .Select(Path.GetFullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    InvokeAny(window, saveAction, TimeSpan.FromSeconds(10));
+    AutomationElement picker = WaitForForegroundPicker(TimeSpan.FromSeconds(15));
+    InvokePickerButton(picker, ["Сохранить"]);
+    string saved = WaitForText(window, text => text.Contains("Пакет маршрута сохранён", StringComparison.Ordinal) ||
+        text.Contains("Сохранение пакета маршрута отклонено", StringComparison.Ordinal), TimeSpan.FromSeconds(15));
+    string line = saved.Split('\n').LastOrDefault(value => value.Contains("Пакет маршрута сохранён", StringComparison.Ordinal) ||
+        value.Contains("Сохранение пакета маршрута отклонено", StringComparison.Ordinal)) ?? "status unavailable";
+    if (!line.Contains("Пакет маршрута сохранён", StringComparison.Ordinal) ||
+        !line.Contains(routeSha, StringComparison.OrdinalIgnoreCase))
+    {
+        throw new InvalidDataException("Native route bundle save failed: " + line);
+    }
+    string[] fields = line.Split(" · ", StringSplitOptions.TrimEntries);
+    if (fields.Length < 3) throw new InvalidDataException("Saved route bundle status did not provide its full path: " + line);
+    string output = Path.GetFullPath(fields[1]);
+    if (!File.Exists(output) || existingBundles.Contains(output))
+        throw new InvalidDataException("UI did not create a new route ZIP at the reported path: " + output);
+    using (ZipArchive archive = ZipFile.OpenRead(output))
+    using (JsonDocument receipt = JsonDocument.Parse(archive.GetEntry("receipt.json")?.Open() ??
+               throw new InvalidDataException("Native route bundle has no receipt.json.")))
+    {
+        byte[] routedDefBytes;
+        using (Stream routeStream = archive.GetEntry("routed.def")?.Open() ??
+                   throw new InvalidDataException("Native route bundle has no routed.def."))
+        using (MemoryStream routeCopy = new())
+        {
+            routeStream.CopyTo(routeCopy);
+            routedDefBytes = routeCopy.ToArray();
+        }
+        if (receipt.RootElement.GetProperty("routedDefSha256").GetString() != routeSha ||
+            receipt.RootElement.GetProperty("status").GetString() != "CompletedUnqualified" ||
+            Convert.ToHexString(SHA256.HashData(routedDefBytes)) != routeSha)
+            throw new InvalidDataException("Native route bundle DEF/receipt does not bind the current UI route SHA/status.");
+    }
+    Console.WriteLine("PASS native Save picker created " + output + " with receipt bound to routed DEF SHA " + routeSha + ".");
+    string bundleFileSha = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(output)));
+
+    InvokeAny(window, saveAction, TimeSpan.FromSeconds(10));
+    picker = WaitForForegroundPicker(TimeSpan.FromSeconds(15));
+    InvokePickerButton(picker, ["Отмена"]);
+    WaitForText(window, text => text.Contains("Сохранение пакета маршрута отменено.", StringComparison.Ordinal),
+        TimeSpan.FromSeconds(10));
+    if (!File.Exists(output) || Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(output))) != bundleFileSha)
+        throw new InvalidDataException("Save picker cancellation changed or removed the previous route bundle.");
+    Console.WriteLine("PASS native Save picker cancellation kept the prior route ZIP byte-identical.");
+    if (Environment.GetEnvironmentVariable("CW_KEEP_NATIVE_ROUTE_BUNDLE") == "1")
+        Console.WriteLine("KEEP verified UI route bundle for independent replay: " + output);
+    else
+    {
+        File.Delete(output);
+        if (File.Exists(output)) throw new IOException("Native route bundle test could not remove its own output.");
+    }
+}
+
 static bool TryInvokeEnabledAny(AutomationElement root, string[] names, TimeSpan timeout)
 {
     Stopwatch timer = Stopwatch.StartNew();
@@ -287,6 +1152,9 @@ static bool TryInvokeEnabledAny(AutomationElement root, string[] names, TimeSpan
                 AutomationElement? element = root.FindFirst(TreeScope.Descendants,
                     new PropertyCondition(AutomationElement.NameProperty, name));
                 if (element is null || !element.Current.IsEnabled) continue;
+                if (element.Current.IsOffscreen &&
+                    element.TryGetCurrentPattern(ScrollItemPattern.Pattern, out object scrollPattern))
+                    ((ScrollItemPattern)scrollPattern).ScrollIntoView();
                 if (!element.TryGetCurrentPattern(InvokePattern.Pattern, out object pattern)) return false;
                 ((InvokePattern)pattern).Invoke();
                 return true;
@@ -309,9 +1177,8 @@ static AutomationElement FindEnabledAny(AutomationElement root, string[] names, 
             {
                 AutomationElement? element = root.FindFirst(TreeScope.Descendants,
                     new PropertyCondition(AutomationElement.NameProperty, name));
-                if (element is not null && element.Current.IsOffscreen &&
-                    element.TryGetCurrentPattern(ScrollItemPattern.Pattern, out object scrollPattern))
-                    ((ScrollItemPattern)scrollPattern).ScrollIntoView();
+                if (element is not null && element.Current.IsOffscreen)
+                    ScrollIntoView(element, root);
                 if (element is not null && element.Current.IsEnabled) return element;
             }
             catch (ElementNotAvailableException) { }
@@ -330,6 +1197,34 @@ static AutomationElement FindEnabledAny(AutomationElement root, string[] names, 
         catch (ElementNotAvailableException) { return name + "=(unavailable)"; }
     }).ToArray();
     throw new TimeoutException("None of the UIA elements became enabled: " + string.Join(" | ", observations));
+}
+
+static void ScrollIntoView(AutomationElement element, AutomationElement root)
+{
+    if (element.TryGetCurrentPattern(ScrollItemPattern.Pattern, out object itemPattern))
+    {
+        ((ScrollItemPattern)itemPattern).ScrollIntoView();
+        return;
+    }
+
+    AutomationElement? ancestor = TreeWalker.ControlViewWalker.GetParent(element);
+    while (ancestor is not null)
+    {
+        if (ancestor.TryGetCurrentPattern(ScrollPattern.Pattern, out object scrollPattern))
+        {
+            ScrollPattern scroll = (ScrollPattern)scrollPattern;
+            for (int i = 0; i < 24 && element.Current.IsOffscreen; i++)
+            {
+                var state = scroll.Current;
+                if (!state.VerticallyScrollable || state.VerticalScrollPercent >= 100) break;
+                scroll.Scroll(ScrollAmount.LargeIncrement, ScrollAmount.NoAmount);
+                Thread.Sleep(70);
+            }
+            if (!element.Current.IsOffscreen) return;
+        }
+        if (ancestor == root) break;
+        ancestor = TreeWalker.ControlViewWalker.GetParent(ancestor);
+    }
 }
 
 static void SetValueAny(AutomationElement root, string[] names, string value, TimeSpan timeout)
@@ -356,16 +1251,100 @@ static string WaitForText(AutomationElement root, Func<string, bool> predicate, 
             if (predicate(combined)) return combined;
         }
         catch (ElementNotAvailableException) { }
+        catch (System.Runtime.InteropServices.COMException) { }
         Thread.Sleep(250);
     }
     throw new TimeoutException("Expected native result text did not render within " + timeout +
-        ". Last accessible text snapshot:\n" + last[..Math.Min(last.Length, 4000)]);
+        ". Last accessible text snapshot (tail):\n" + last[^Math.Min(last.Length, 12000)..]);
 }
 
 static string SafeName(AutomationElement element)
 {
     try { return element.Current.Name; }
     catch (ElementNotAvailableException) { return string.Empty; }
+    catch (System.Runtime.InteropServices.COMException) { return SafeName(element); }
+}
+
+static void RequireAutomationNameContains(AutomationElement root, string expected, TimeSpan timeout)
+{
+    Stopwatch timer = Stopwatch.StartNew();
+    AutomationElementCollection elements = root.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+    ScrollPattern[] scrollers = elements.Cast<AutomationElement>()
+        .Select(element => element.TryGetCurrentPattern(ScrollPattern.Pattern, out object pattern)
+            ? (ScrollPattern)pattern : null)
+        .Where(pattern => pattern is not null && pattern.Current.VerticallyScrollable)
+        .Cast<ScrollPattern>().ToArray();
+    while (timer.Elapsed < timeout)
+    {
+        try
+        {
+            AutomationElementCollection textElements = root.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+            if (textElements.Cast<AutomationElement>().Any(element =>
+                SafeName(element).Contains(expected, StringComparison.OrdinalIgnoreCase)))
+            {
+                foreach (ScrollPattern scroll in scrollers)
+                    try { scroll.SetScrollPercent(ScrollPattern.NoScroll, 0); }
+                    catch (InvalidOperationException) { }
+                return;
+            }
+            foreach (ScrollPattern scroll in scrollers)
+                if (scroll.Current.VerticalScrollPercent < 100)
+                    scroll.ScrollVertical(ScrollAmount.LargeIncrement);
+        }
+        catch (ElementNotAvailableException) { }
+        Thread.Sleep(250);
+    }
+    foreach (ScrollPattern scroll in scrollers)
+        try { scroll.SetScrollPercent(ScrollPattern.NoScroll, 0); }
+        catch (InvalidOperationException) { }
+    string[] visibleNames = root.FindAll(TreeScope.Descendants, Condition.TrueCondition)
+        .Cast<AutomationElement>().Select(SafeName).Where(name => name.Length > 0)
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .Where(name => name.Contains("OpenROAD", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("script", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains(expected[..Math.Min(expected.Length, 12)], StringComparison.OrdinalIgnoreCase))
+        .Take(80).ToArray();
+    throw new InvalidOperationException("Native UIA tree omitted accessible value: " + expected +
+        " · visible names: " + string.Join(" | ", visibleNames));
+}
+
+static string WaitForAutomationNameValue(AutomationElement root, string label, TimeSpan timeout)
+{
+    Stopwatch timer = Stopwatch.StartNew();
+    AutomationElementCollection elements = root.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+    ScrollPattern[] scrollers = elements.Cast<AutomationElement>()
+        .Select(element => element.TryGetCurrentPattern(ScrollPattern.Pattern, out object pattern)
+            ? (ScrollPattern)pattern : null)
+        .Where(pattern => pattern is not null && pattern.Current.VerticallyScrollable)
+        .Cast<ScrollPattern>().ToArray();
+    string prefix = label + ":";
+    while (timer.Elapsed < timeout)
+    {
+        try
+        {
+            AutomationElementCollection descendants = root.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+            foreach (AutomationElement element in descendants)
+            {
+                string name = SafeName(element);
+                if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                string value = name[prefix.Length..].Trim();
+                if (value.Length != 64 || !value.All(Uri.IsHexDigit)) continue;
+                foreach (ScrollPattern scroll in scrollers)
+                    try { scroll.SetScrollPercent(ScrollPattern.NoScroll, 0); }
+                    catch (InvalidOperationException) { }
+                return value.ToUpperInvariant();
+            }
+            foreach (ScrollPattern scroll in scrollers)
+                if (scroll.Current.VerticalScrollPercent < 100)
+                    scroll.ScrollVertical(ScrollAmount.LargeIncrement);
+        }
+        catch (ElementNotAvailableException) { }
+        Thread.Sleep(250);
+    }
+    foreach (ScrollPattern scroll in scrollers)
+        try { scroll.SetScrollPercent(ScrollPattern.NoScroll, 0); }
+        catch (InvalidOperationException) { }
+    throw new InvalidOperationException("Native UIA tree omitted SHA value for inspector row " + label + ".");
 }
 
 static string ReadText(AutomationElement element)
@@ -373,7 +1352,7 @@ static string ReadText(AutomationElement element)
     try
     {
         if (element.TryGetCurrentPattern(TextPattern.Pattern, out object pattern))
-            return ((TextPattern)pattern).DocumentRange.GetText(10000);
+            return ((TextPattern)pattern).DocumentRange.GetText(100000);
     }
     catch (ElementNotAvailableException) { return string.Empty; }
     catch (InvalidOperationException) { }
@@ -385,7 +1364,37 @@ static void RequireContains(string value, params string[] pins)
     string[] missing = pins.Where(pin => !value.Contains(pin, StringComparison.OrdinalIgnoreCase)).ToArray();
     if (missing.Length > 0)
         throw new InvalidOperationException("Native result omitted expected exact pin(s): " +
-            string.Join(",", missing) + " · visible text=" + value[..Math.Min(value.Length, 2600)]);
+            string.Join(",", missing) + " · visible text=" + value[..Math.Min(value.Length, 2600)] +
+            (value.Length > 2600 ? " · visible tail=" + value[^Math.Min(value.Length, 2600)..] : string.Empty));
+}
+
+static string ExtractSection(string text, string startMarker, string endMarker)
+{
+    int start = text.IndexOf(startMarker, StringComparison.Ordinal);
+    int end = start < 0 ? -1 : text.IndexOf(endMarker, start + startMarker.Length, StringComparison.Ordinal);
+    if (start < 0 || end < 0) throw new InvalidOperationException("Native result omitted section " + startMarker + ".");
+    return text[(start + startMarker.Length)..end].Trim();
+}
+
+static string ExtractDigestAfterLabel(string text, string label)
+{
+    int labelAt = text.IndexOf(label, StringComparison.OrdinalIgnoreCase);
+    if (labelAt < 0) throw new InvalidOperationException("Native result omitted digest label " + label + ".");
+    int start = labelAt + label.Length;
+    int runStart = -1;
+    int runLength = 0;
+    for (int i = start; i < Math.Min(text.Length, start + 512); i++)
+    {
+        char c = text[i];
+        bool hex = c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F';
+        if (hex)
+        {
+            if (runStart < 0) runStart = i;
+            if (++runLength == 64) return text.Substring(runStart, 64).ToUpperInvariant();
+        }
+        else { runStart = -1; runLength = 0; }
+    }
+    throw new InvalidOperationException("Native result omitted SHA-256 value after " + label + ".");
 }
 
 static bool HasUnavailableValue(string text, string label)

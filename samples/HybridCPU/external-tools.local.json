@@ -472,10 +472,11 @@
     "distribution": "Ubuntu",
     "runtimeDirectory": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\yosys-wsl-runtime",
     "expectedVersionOutput": "Yosys 0.52 (git sha1 fee39a3284c90249e1d9684cf6944ffbbcbb8f90)",
-    "identitySha256": "BEA40DBD6918942D0FFD669F0FEF1F5E0DF6439D9232B93FF2B7086DA76A7966",
+    "identitySha256": "26451E6460A071287B63B9B99FBC52C6321DD968D87AAA11834F45ECBCF397AB",
     "fileSha256": {
       "usr/bin/bwrap": "523DA3E7399044BE5163AEE6F57A77A6BEF7454376E28F0A0627920BAE1B76B6",
-      "usr/bin/cw-cgroup-dir": "7B50400E13E3B18DFA534DCB440CFF3B7AF29FF671646E3AD8A906F50B6DE2EB",
+      "usr/bin/cw-cgroup-dir": "3951E8DDA3A65D97661D93F6CE8BB1FC4B59AD63464525E7E203EA87A9182ECE",
+      "usr/bin/cw-run-nobody": "9E2D4CD50A7A5C4FD104748964E52D4C0720F7C60BFB4C1541D5DAFB4A9F2179",
       "usr/bin/dash": "C626229526BB58EC2D0F585F3C3AE1412E6F973B4353385042D11C38D8426917",
       "usr/bin/prlimit": "CB28811CB3902773C1A0F3AC0EA554C7A1E232724E9D4CAE055EDE54B65A7BC4",
       "usr/bin/setpriv": "86965A019D37DC11D176CE8CBE9F5F5F8F37027C95E03CB4A8CAD4C73D940993",
@@ -1205,11 +1206,54 @@
     "pythonFileCount": 10535,
     "pythonTotalBytes": 250381978
   },
+  "openroadWslRuntime": {
+    "distribution": "Ubuntu-24.04",
+    "runtimeDirectory": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\asic\\openroad-wsl-runtime",
+    "lockFilePath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\asic\\openroad-wsl-runtime.lock.json",
+    "lockFileSha256": "7D2FACE7158F70C352D9C69B4828A072D806EDBA6AE92E6C0938809D794D938B",
+    "identitySha256": "3E470FDFCEFD4A55C7CA7C03DC4461E53C927AD1D52CFBA0ED9035531D7DA4D3",
+    "expectedVersion": "26Q2-1164-g08f67ee5ec",
+    "libertyPath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\yosys-wsl-runtime\\usr\\share\\yosys\\sky130_fd_sc_hd__tt_025C_1v80.lib",
+    "libertySha256": "EC0E1067A35C8BF20B11E58D1E8AC53326067E4DAC84A125CC1B917A3518D0D9",
+    "technologyLefPath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\asic\\sky130hd\\lef\\sky130_fd_sc_hd.tlef",
+    "technologyLefSha256": "8E99B4E8B016DB0713029EBCAE6B2CC2AEDD9C2C49682E2F23521DD0B1A2085E",
+    "cellLefPath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\asic\\sky130hd\\lef\\sky130_fd_sc_hd_merged.lef",
+    "cellLefSha256": "44180AAA0068B1FCB0789F128B090304C01AD48F511D3F7AFA66C90B3E176EC5"
+  },
   "nextpnrWslRuntime": {
     "runtimeDirectory": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\nextpnr-runtime",
     "lockFilePath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\nextpnr-experiment.lock.json",
     "lockFileSha256": "981D7BAA63B93E8DD7540ECA4F23AD47B52D43C5EF1F7EE0F618C34091662739",
     "identitySha256": "665162EF831BEB63FEC57CC1FABF026D4F584BEF9914E9F35F6D481AB29813CB",
     "expectedVersion": "nextpnr-ice40 0.9-3"
+  },
+  "openStaWslRuntime": {
+    "distribution": "Ubuntu-24.04",
+    "runtimeDirectory": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\asic\\opensta-independent\\runtime",
+    "lockFilePath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\asic\\opensta-independent\\runtime-lock.json",
+    "lockFileSha256": "13CE34B3FEDD468BE86B0E8384772C4B515A41DF785E30A522B74334429E5128",
+    "identitySha256": "9150F1C499BDD9DD97FD7FD6A6544EFB6D340174965562DD9D0E5A88830CA674",
+    "expectedVersion": "3.1.0"
+  },
+  "openStaSampleExperiment": {
+    "artifactId": "scalar_addw.sample.sv",
+    "top": "scalar_addw_preview",
+    "sourceSha256": "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4",
+    "netlistPath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\asic\\results\\run-18\\scalar_addw_mapped.v",
+    "netlistSha256": "2FED2ACC16409746AE071B98611647775A81CDF190869AB11D02C6319A838A34",
+    "libertyPath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\yosys-wsl-runtime\\usr\\share\\yosys\\sky130_fd_sc_hd__tt_025C_1v80.lib",
+    "libertySha256": "EC0E1067A35C8BF20B11E58D1E8AC53326067E4DAC84A125CC1B917A3518D0D9",
+    "sdcPath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\asic\\experimental-virtual-clock.sdc",
+    "sdcSha256": "2F10047CF7231ACFD4C7679245B9BA0B048DB832FCC20C0720A11B2A92D445A8"
+  },
+  "openroadPowerActivity": {
+    "artifactId": "rtl-000",
+    "top": "scalar_addw",
+    "sourceSha256": "7441544CBC2585A63DFCDE4EB17F8EB420E3B6708D1D6321FEB0304716F9D07C",
+    "activityVcdPath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\icarus-wsl\\results\\core-rtl-activity.vcd",
+    "activityVcdSha256": "2F7C090851D791677B66C948F9850F1682ACF66C2B72E0F15F64AC9D341CDD5E",
+    "activityReceiptPath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\physical-experiment\\icarus-wsl\\results\\core-rtl-activity-report.json",
+    "activityReceiptSha256": "01D76A28E38A3EE6E0863F04E044293985FE93B0D79E953D2EFE6BBDED9969E8",
+    "icarusTestbenchSha256": "F4CE3C181846E0A20C3E9D86ECB3E041B8742BCBE7F7C9D896CA2DE7F0C65C3C"
   }
 }

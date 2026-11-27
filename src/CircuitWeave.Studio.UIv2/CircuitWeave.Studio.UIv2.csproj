@@ -19,7 +19,7 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="../../samples/HybridCPU/**"
-             Exclude="../../samples/HybridCPU/yosys-wsl-runtime/**;../../samples/HybridCPU/physical-experiment/nextpnr-runtime/**"
+             Exclude="../../samples/HybridCPU/yosys-wsl-runtime/**;../../samples/HybridCPU/physical-experiment/nextpnr-runtime/**;../../samples/HybridCPU/physical-experiment/asic/openroad-wsl-runtime/**;../../samples/HybridCPU/physical-experiment/**/results/**"
              Link="samples/HybridCPU/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest"
              CopyToPublishDirectory="PreserveNewest" />

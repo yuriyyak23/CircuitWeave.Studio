@@ -6,8 +6,13 @@
   },
   {
     "path": "usr/bin/cw-cgroup-dir",
-    "length": 16448,
-    "sha256": "7B50400E13E3B18DFA534DCB440CFF3B7AF29FF671646E3AD8A906F50B6DE2EB"
+    "length": 822800,
+    "sha256": "3951E8DDA3A65D97661D93F6CE8BB1FC4B59AD63464525E7E203EA87A9182ECE"
+  },
+  {
+    "path": "usr/bin/cw-run-nobody",
+    "length": 831512,
+    "sha256": "9E2D4CD50A7A5C4FD104748964E52D4C0720F7C60BFB4C1541D5DAFB4A9F2179"
   },
   {
     "path": "usr/bin/dash",

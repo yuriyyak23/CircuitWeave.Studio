@@ -25,7 +25,7 @@ public sealed class YosysWslRuntimeSnapshot
     public static IReadOnlyList<string> RequiredFileKeys { get; } = Array.AsReadOnly(new[]
     {
         "usr/bin/bwrap", "usr/bin/cw-cgroup-dir", "usr/bin/dash", "usr/bin/prlimit",
-        "usr/bin/setpriv", "usr/bin/yosys",
+        "usr/bin/setpriv", "usr/bin/cw-run-nobody", "usr/bin/yosys",
         "usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
         "usr/lib/x86_64-linux-gnu/libc.so.6", "usr/lib/x86_64-linux-gnu/libcap-ng.so.0",
         "usr/lib/x86_64-linux-gnu/libcap.so.2",
@@ -106,7 +106,7 @@ public sealed class YosysWslRuntimeSnapshot
 
     public static void ValidateProfile(YosysWslRuntimeProfile profile)
     {
-        if (!string.Equals(profile.Distribution, "Ubuntu", StringComparison.Ordinal) ||
+        if (profile.Distribution is not ("Ubuntu" or "Ubuntu-24.04") ||
             !Regex.IsMatch(profile.ExpectedVersionOutput ?? "",
                 @"\AYosys 0\.52 \(git sha1 [0-9a-f]{40}\)\z", RegexOptions.CultureInvariant) ||
             !Regex.IsMatch(profile.IdentitySha256 ?? "", @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant) ||

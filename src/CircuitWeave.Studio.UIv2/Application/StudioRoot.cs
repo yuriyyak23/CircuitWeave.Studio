@@ -53,6 +53,9 @@ internal sealed class StudioRoot : Component
     private readonly ProjectLoadGate _toolInspectionGate = new();
     private readonly ProjectLoadGate _physicalYosysGate = new();
     private readonly ProjectLoadGate _physicalNextpnrGate = new();
+    private readonly ProjectLoadGate _physicalOpenRoadGate = new();
+    private readonly ProjectLoadGate _physicalPowerGate = new();
+    private readonly ProjectLoadGate _physicalOpenStaGate = new();
     private readonly ProjectLoadGate _graphvizGate = new();
     private readonly ProjectLoadGate _gtkWaveGate = new();
     private readonly ProjectLoadGate _veribleGate = new();
@@ -81,6 +84,15 @@ internal sealed class StudioRoot : Component
         (bool physicalNextpnrRunning, Action<bool>? setPhysicalNextpnrRunning) = UseState(false);
         (NextpnrWslPhysicalResult? physicalNextpnrResult, Action<NextpnrWslPhysicalResult?>? setPhysicalNextpnrResult) =
             UseState<NextpnrWslPhysicalResult?>(null);
+        (bool physicalOpenRoadRunning, Action<bool>? setPhysicalOpenRoadRunning) = UseState(false);
+        (OpenRoadWslPhysicalResult? physicalOpenRoadResult, Action<OpenRoadWslPhysicalResult?>? setPhysicalOpenRoadResult) =
+            UseState<OpenRoadWslPhysicalResult?>(null);
+        (bool physicalPowerRunning, Action<bool>? setPhysicalPowerRunning) = UseState(false);
+        (OpenRoadWslPhysicalResult? physicalPowerResult, Action<OpenRoadWslPhysicalResult?>? setPhysicalPowerResult) =
+            UseState<OpenRoadWslPhysicalResult?>(null);
+        (bool physicalOpenStaRunning, Action<bool>? setPhysicalOpenStaRunning) = UseState(false);
+        (OpenStaWslTimingResult? physicalOpenStaResult, Action<OpenStaWslTimingResult?>? setPhysicalOpenStaResult) =
+            UseState<OpenStaWslTimingResult?>(null);
         (BindingRowSelection? selectedBinding, Action<BindingRowSelection?>? setSelectedBinding) = UseState<BindingRowSelection?>(null);
         (DocumentWorkspace? docs, Action<DocumentWorkspace>? setDocs) = UseState(DocumentWorkspace.Initial);
         (string? selectedNode, Action<string?>? setSelectedNode) = UseState<string?>(null);
@@ -166,7 +178,18 @@ internal sealed class StudioRoot : Component
                 {
                     _physicalYosysGate.Cancel();
                     _physicalNextpnrGate.Cancel();
+                    _physicalOpenRoadGate.Cancel();
+                    _physicalOpenStaGate.Cancel();
+                    _physicalPowerGate.Cancel();
                     setPhysicalYosysRunning(false);
+                    setPhysicalNextpnrRunning(false);
+                    setPhysicalOpenRoadRunning(false);
+                    setPhysicalOpenStaRunning(false);
+                    setPhysicalPowerRunning(false);
+                    setPhysicalYosysResult(null);
+                    setPhysicalNextpnrResult(null);
+                    setPhysicalOpenRoadResult(null);
+                    setPhysicalPowerResult(null);
                     _graphvizGate.Cancel();
                     _gtkWaveGate.Cancel();
                     _veribleGate.Cancel();
@@ -899,8 +922,18 @@ internal sealed class StudioRoot : Component
         {
             _physicalYosysGate.Cancel();
             _physicalNextpnrGate.Cancel();
+            _physicalOpenRoadGate.Cancel();
+                    _physicalOpenStaGate.Cancel();
+            _physicalPowerGate.Cancel();
             setPhysicalYosysRunning(false);
+            setPhysicalNextpnrRunning(false);
+            setPhysicalOpenRoadRunning(false);
+                    setPhysicalOpenStaRunning(false);
+            setPhysicalPowerRunning(false);
             setPhysicalYosysResult(null);
+            setPhysicalNextpnrResult(null);
+            setPhysicalOpenRoadResult(null);
+            setPhysicalPowerResult(null);
             _graphvizGate.Cancel();
             _gtkWaveGate.Cancel();
             _veribleGate.Cancel();
@@ -1003,8 +1036,18 @@ internal sealed class StudioRoot : Component
         {
             _physicalYosysGate.Cancel();
             _physicalNextpnrGate.Cancel();
+            _physicalOpenRoadGate.Cancel();
+                    _physicalOpenStaGate.Cancel();
+            _physicalPowerGate.Cancel();
             setPhysicalYosysRunning(false);
+            setPhysicalNextpnrRunning(false);
+            setPhysicalOpenRoadRunning(false);
+                    setPhysicalOpenStaRunning(false);
+            setPhysicalPowerRunning(false);
             setPhysicalYosysResult(null);
+            setPhysicalNextpnrResult(null);
+            setPhysicalOpenRoadResult(null);
+            setPhysicalPowerResult(null);
             _graphvizGate.Cancel();
             _gtkWaveGate.Cancel();
             _veribleGate.Cancel();
@@ -1062,7 +1105,7 @@ internal sealed class StudioRoot : Component
             ExternalToolProfile? profile = expectedTools.CurrentSettings?.Profile;
             StudioArtifactInspection? inspection = expectedWorkspace?.Artifacts.SingleOrDefault(x =>
                 string.Equals(x.Artifact.Id, artifactId, StringComparison.Ordinal));
-            if (expectedWorkspace is null || stale || busy || toolsLoading || physicalYosysRunning || physicalNextpnrRunning ||
+            if (expectedWorkspace is null || stale || busy || toolsLoading || physicalYosysRunning || physicalNextpnrRunning || physicalOpenRoadRunning || physicalPowerRunning ||
                 input is null || input.ArtifactId != artifactId || inspection is null ||
                 !string.Equals(input.Sha256, inspection.ActualSha256, StringComparison.OrdinalIgnoreCase) ||
                 !PhysicalWorkspaceProjection.IsExperimentTop(top) || profile?.YosysWslRuntime is null)
@@ -1078,6 +1121,7 @@ internal sealed class StudioRoot : Component
             setPhysicalYosysRunning(true);
             setPhysicalYosysResult(null);
             setPhysicalNextpnrResult(null);
+            setPhysicalOpenRoadResult(null);
             try
             {
                 string? projectDirectory = Path.GetDirectoryName(expectedWorkspace.ProjectPath);
@@ -1115,7 +1159,13 @@ internal sealed class StudioRoot : Component
         {
             _physicalYosysGate.Cancel();
             _physicalNextpnrGate.Cancel();
+            _physicalOpenRoadGate.Cancel();
+                    _physicalOpenStaGate.Cancel();
+            _physicalPowerGate.Cancel();
             setPhysicalYosysRunning(false);
+            setPhysicalOpenRoadRunning(false);
+                    setPhysicalOpenStaRunning(false);
+            setPhysicalPowerRunning(false);
             setPhysicalNextpnrRunning(false);
             setPhysicalNextpnrResult(null);
             setPhysicalYosysResult(new(ToolRunStatus.Cancelled, "Yosys experiment cancelled by user."));
@@ -1133,6 +1183,265 @@ internal sealed class StudioRoot : Component
             return completion.Task;
         }
 
+        async Task RunPhysicalOpenRoadAsync(string artifactId, string top)
+        {
+            StudioWorkspaceSession? expectedWorkspace = workspace;
+            ToolProfileSnapshot expectedTools = tools;
+            long expectedRevision = docs.Revision;
+            PhysicalRtlExperimentInput? input = PhysicalWorkspaceProjection.FindRtlExperimentInput(
+                expectedWorkspace, stale);
+            ExternalToolProfile? profile = expectedTools.CurrentSettings?.Profile;
+            StudioArtifactInspection? inspection = expectedWorkspace?.Artifacts.SingleOrDefault(x =>
+                string.Equals(x.Artifact.Id, artifactId, StringComparison.Ordinal));
+            if (expectedWorkspace is null || stale || busy || toolsLoading || physicalYosysRunning ||
+                physicalNextpnrRunning || physicalOpenRoadRunning || physicalPowerRunning || input is null || input.ArtifactId != artifactId ||
+                inspection is null || !string.Equals(input.Sha256, inspection.ActualSha256, StringComparison.OrdinalIgnoreCase) ||
+                !PhysicalWorkspaceProjection.IsExperimentTop(top) || profile?.YosysWslRuntime is null ||
+                profile.OpenRoadWslRuntime is null)
+            {
+                setPhysicalOpenRoadResult(new(ToolRunStatus.Blocked,
+                    "Blocked: current exact RTL candidate, selected top, and matching pinned Yosys/OpenROAD runtimes and SKY130 collateral are required."));
+                return;
+            }
+
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _physicalOpenRoadGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setPhysicalOpenRoadRunning(true);
+            setPhysicalOpenRoadResult(null);
+            bool resultPublished = false;
+            try
+            {
+                string? projectDirectory = Path.GetDirectoryName(expectedWorkspace.ProjectPath);
+                if (projectDirectory is null) throw new InvalidDataException("Accepted workspace directory is unavailable.");
+                StudioVerifiedArtifact verified = await new StudioSecureArtifactReader().ReadVerifiedAsync(
+                    projectDirectory, inspection.Artifact, 1024 * 1024, ticket.Token);
+                if (!string.Equals(verified.Sha256, input.Sha256, StringComparison.OrdinalIgnoreCase) ||
+                    verified.ByteLength != input.Size)
+                    throw new InvalidDataException("Secure RTL snapshot no longer matches the accepted candidate.");
+                OpenRoadWslPhysicalResult result = await Task.Run(() =>
+                    new OpenRoadWslPhysicalRun().RunAsync(profile.YosysWslRuntime,
+                        profile.OpenRoadWslRuntime, artifactId, top, verified.Content,
+                        input.Sha256, userApproved: true, cancellationToken: ticket.Token),
+                    ticket.Token).ConfigureAwait(false);
+                await DispatchPhysicalUiAsync(() =>
+                {
+                    if (ticket.Token.IsCancellationRequested)
+                        setPhysicalOpenRoadResult(new(ToolRunStatus.Cancelled,
+                            "OpenROAD experiment was cancelled before its captured result could be admitted."));
+                    else
+                    {
+                        bool current = _physicalOpenRoadGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                            ReferenceEquals(workspace, expectedWorkspace) && ReferenceEquals(tools, expectedTools) &&
+                            docs.Revision == expectedRevision && !stale;
+                        setPhysicalOpenRoadResult(current ? result : result with
+                        {
+                            Status = ToolRunStatus.Blocked,
+                            Message = result.Message + " · captured run completed, but workspace or tool profile changed before completion; captured SHA is retained and result is not current."
+                        });
+                    }
+                    resultPublished = true;
+                });
+            }
+            catch (OperationCanceledException)
+            {
+                await DispatchPhysicalUiAsync(() =>
+                {
+                    setPhysicalOpenRoadResult(new(ToolRunStatus.Cancelled,
+                        "OpenROAD experiment cancelled or superseded; no result was admitted."));
+                    resultPublished = true;
+                });
+            }
+            catch (Exception ex)
+            {
+                await DispatchPhysicalUiAsync(() =>
+                {
+                    setPhysicalOpenRoadResult(new(ToolRunStatus.Blocked,
+                        "Secure WSL OpenROAD action refused or became obsolete (" + ex.GetType().Name + ")."));
+                    resultPublished = true;
+                });
+            }
+            finally
+            {
+                await DispatchPhysicalUiAsync(() =>
+                {
+                    if (!resultPublished)
+                        setPhysicalOpenRoadResult(new(ToolRunStatus.Blocked,
+                            "OpenROAD action ended without an admitted result; inspect the captured input identity and retry explicitly."));
+                    setPhysicalOpenRoadRunning(false);
+                    setPhysicalOpenStaRunning(false);
+                });
+            }
+        }
+
+        void CancelPhysicalOpenRoad()
+        {
+            _physicalOpenRoadGate.Cancel();
+                    _physicalOpenStaGate.Cancel();
+            setPhysicalOpenRoadRunning(false);
+                    setPhysicalOpenStaRunning(false);
+            setPhysicalOpenRoadResult(new(ToolRunStatus.Cancelled, "OpenROAD experiment cancelled by user."));
+        }
+
+        async Task RunPhysicalOpenStaAsync(string artifactId, string top)
+        {
+            StudioWorkspaceSession? expectedWorkspace = workspace;
+            ToolProfileSnapshot expectedTools = tools;
+            long expectedRevision = docs.Revision;
+            PhysicalRtlExperimentInput? input = PhysicalWorkspaceProjection.FindRtlExperimentInput(expectedWorkspace, stale);
+            ExternalToolProfile? profile = expectedTools.CurrentSettings?.Profile;
+            OpenStaSampleExperimentProfile? experiment = profile?.OpenStaSampleExperiment;
+            StudioArtifactInspection? inspection = expectedWorkspace?.Artifacts.SingleOrDefault(x =>
+                string.Equals(x.Artifact.Id, artifactId, StringComparison.Ordinal));
+            if (expectedWorkspace is null || stale || busy || toolsLoading || physicalYosysRunning ||
+                physicalNextpnrRunning || physicalOpenRoadRunning || physicalPowerRunning || physicalOpenStaRunning ||
+                input is null || inspection is null || experiment is null || profile?.OpenStaWslRuntime is null ||
+                profile.YosysWslRuntime is null ||
+                profile.OpenRoadWslRuntime is null || artifactId != experiment.ArtifactId || top != experiment.Top ||
+                input.ArtifactId != experiment.ArtifactId ||
+                !string.Equals(input.Sha256, experiment.SourceSha256, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(inspection.ActualSha256, experiment.SourceSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                setPhysicalOpenStaResult(new(ToolRunStatus.Blocked,
+                    "Blocked: standalone OpenSTA is enabled only for the exact pinned sample artifact ID, top, RTL SHA, mapped netlist, Liberty, SDC and isolated runtimes."));
+                return;
+            }
+
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _physicalOpenStaGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setPhysicalOpenStaRunning(true);
+            setPhysicalOpenStaResult(null);
+            bool published = false;
+            try
+            {
+                string? projectDirectory = Path.GetDirectoryName(expectedWorkspace.ProjectPath);
+                if (projectDirectory is null) throw new InvalidDataException("Accepted workspace directory is unavailable.");
+                StudioVerifiedArtifact verified = await new StudioSecureArtifactReader().ReadVerifiedAsync(
+                    projectDirectory, inspection.Artifact, 1024 * 1024, ticket.Token);
+                if (!string.Equals(verified.Sha256, experiment.SourceSha256, StringComparison.OrdinalIgnoreCase) ||
+                    verified.ByteLength != input.Size)
+                    throw new InvalidDataException("Secure RTL snapshot no longer matches the pinned sample experiment.");
+                OpenStaWslTimingResult result = await Task.Run(() => new OpenStaWslTimingRun().RunAsync(
+                    profile.OpenStaWslRuntime, profile.YosysWslRuntime, profile.OpenRoadWslRuntime, experiment, artifactId, top,
+                    verified.Content, input.Sha256, userApproved: true, cancellationToken: ticket.Token), ticket.Token)
+                    .ConfigureAwait(false);
+                await DispatchPhysicalUiAsync(() =>
+                {
+                    bool current = _physicalOpenStaGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                        ReferenceEquals(workspace, expectedWorkspace) && ReferenceEquals(tools, expectedTools) &&
+                        docs.Revision == expectedRevision && !stale;
+                    setPhysicalOpenStaResult(ticket.Token.IsCancellationRequested
+                        ? new(ToolRunStatus.Cancelled, "OpenSTA experiment was cancelled before its captured result could be admitted.")
+                        : current ? result : result with { Status = ToolRunStatus.Blocked,
+                            Message = result.Message + " · workspace or tool profile changed; captured result is not current." });
+                    published = true;
+                });
+            }
+            catch (OperationCanceledException)
+            {
+                await DispatchPhysicalUiAsync(() => { setPhysicalOpenStaResult(new(ToolRunStatus.Cancelled, "OpenSTA experiment cancelled or superseded; no result admitted.")); published = true; });
+            }
+            catch (Exception ex)
+            {
+                await DispatchPhysicalUiAsync(() => { setPhysicalOpenStaResult(new(ToolRunStatus.Blocked,
+                    "Secure WSL OpenSTA action refused or became obsolete (" + ex.GetType().Name + ").")); published = true; });
+            }
+            finally
+            {
+                await DispatchPhysicalUiAsync(() =>
+                {
+                    if (!published) setPhysicalOpenStaResult(new(ToolRunStatus.Blocked, "OpenSTA action ended without an admitted result."));
+                    setPhysicalOpenStaRunning(false);
+                });
+            }
+        }
+
+        void CancelPhysicalOpenSta()
+        {
+            _physicalOpenStaGate.Cancel();
+            setPhysicalOpenStaRunning(false);
+            setPhysicalOpenStaResult(new(ToolRunStatus.Cancelled, "Standalone OpenSTA experiment cancelled by user."));
+        }
+
+        async Task RunPhysicalPowerAsync(string artifactId, string top)
+        {
+            StudioWorkspaceSession? expectedWorkspace = workspace;
+            ToolProfileSnapshot expectedTools = tools;
+            long expectedRevision = docs.Revision;
+            ExternalToolProfile? profile = expectedTools.CurrentSettings?.Profile;
+            OpenRoadPowerActivityProfile? activity = profile?.OpenRoadPowerActivity;
+            PhysicalRtlExperimentInput? input = PhysicalWorkspaceProjection.FindRtlExperimentInput(expectedWorkspace, stale);
+            StudioArtifactInspection? inspection = expectedWorkspace?.Artifacts.SingleOrDefault(x => x.Artifact.Id == artifactId);
+            if (expectedWorkspace is null || stale || busy || toolsLoading || physicalYosysRunning || physicalNextpnrRunning ||
+                physicalOpenRoadRunning || physicalPowerRunning || input is null || inspection is null || activity is null ||
+                activity.ArtifactId != artifactId || input.ArtifactId != artifactId || activity.Top != top ||
+                !string.Equals(input.Sha256, activity.SourceSha256, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(input.Sha256, inspection.ActualSha256, StringComparison.OrdinalIgnoreCase) ||
+                profile?.YosysWslRuntime is null || profile.OpenRoadWslRuntime is null)
+            {
+                setPhysicalPowerResult(new(ToolRunStatus.Blocked,
+                    "Blocked: this activity experiment is pinned to the exact Core rtl-000/scalar_addw source and matching tools."));
+                return;
+            }
+            (int Epoch, CancellationToken Token) ticket;
+            try { ticket = _physicalPowerGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setPhysicalPowerRunning(true);
+            setPhysicalPowerResult(null);
+            bool resultPublished = false;
+            try
+            {
+                string projectDirectory = Path.GetDirectoryName(expectedWorkspace.ProjectPath) ??
+                    throw new InvalidDataException("Accepted workspace directory is unavailable.");
+                StudioVerifiedArtifact verified = await new StudioSecureArtifactReader().ReadVerifiedAsync(
+                    projectDirectory, inspection.Artifact, 1024 * 1024, ticket.Token);
+                if (!string.Equals(verified.Sha256, activity.SourceSha256, StringComparison.OrdinalIgnoreCase) ||
+                    verified.ByteLength != input.Size)
+                    throw new InvalidDataException("Secure RTL snapshot differs from the pinned Core activity source.");
+                OpenRoadPowerActivitySnapshot snapshot = await OpenRoadPowerActivityReader.ReadVerifiedAsync(activity, ticket.Token);
+                OpenRoadWslPhysicalResult result = await Task.Run(() => new OpenRoadWslPhysicalRun()
+                    .RunCoreCandidatePowerExperimentAsync(profile.YosysWslRuntime, profile.OpenRoadWslRuntime,
+                        verified.Content, activity.SourceSha256, snapshot.ActivityVcd, snapshot.ActivityVcdSha256,
+                        snapshot.ActivityReceiptSha256, userApproved: true, cancellationToken: ticket.Token), ticket.Token);
+                await DispatchPhysicalUiAsync(() =>
+                {
+                    bool current = _physicalPowerGate.IsCurrent(ticket.Epoch, ticket.Token) &&
+                        ReferenceEquals(workspace, expectedWorkspace) && ReferenceEquals(tools, expectedTools) &&
+                        docs.Revision == expectedRevision && !stale;
+                    setPhysicalPowerResult(ticket.Token.IsCancellationRequested
+                        ? new(ToolRunStatus.Cancelled, "Power experiment cancelled before result admission.")
+                        : current ? result : result with { Status = ToolRunStatus.Blocked,
+                            Message = result.Message + " · workspace or tool profile changed before completion; result is not current." });
+                    resultPublished = true;
+                });
+            }
+            catch (OperationCanceledException)
+            {
+                await DispatchPhysicalUiAsync(() => { setPhysicalPowerResult(new(ToolRunStatus.Cancelled, "Power experiment cancelled or superseded.")); resultPublished = true; });
+            }
+            catch (Exception ex)
+            {
+                await DispatchPhysicalUiAsync(() => { setPhysicalPowerResult(new(ToolRunStatus.Blocked,
+                    "Pinned synthetic activity power experiment refused (" + ex.GetType().Name + ").")); resultPublished = true; });
+            }
+            finally
+            {
+                await DispatchPhysicalUiAsync(() =>
+                {
+                    if (!resultPublished) setPhysicalPowerResult(new(ToolRunStatus.Blocked, "Power action ended without an admitted result."));
+                    setPhysicalPowerRunning(false);
+                });
+            }
+        }
+
+        void CancelPhysicalPower()
+        {
+            _physicalPowerGate.Cancel();
+            setPhysicalPowerRunning(false);
+            setPhysicalPowerResult(new(ToolRunStatus.Cancelled, "Synthetic activity power experiment cancelled by user."));
+        }
+
         async Task RunPhysicalNextpnrAsync(string artifactId, string top)
         {
             StudioWorkspaceSession? expectedWorkspace = workspace;
@@ -1143,7 +1452,7 @@ internal sealed class StudioRoot : Component
                 expectedWorkspace, stale);
             NextpnrWslRuntimeProfile? nextpnrProfile = expectedTools.CurrentSettings?.Profile?.NextpnrWslRuntime;
             YosysWslRuntimeProfile? sandboxProfile = expectedTools.CurrentSettings?.Profile?.YosysWslRuntime;
-            if (expectedWorkspace is null || stale || busy || toolsLoading || physicalYosysRunning ||
+            if (expectedWorkspace is null || stale || busy || toolsLoading || physicalYosysRunning || physicalOpenRoadRunning || physicalPowerRunning ||
                 physicalNextpnrRunning || yosysResult is not { Status: ToolRunStatus.CompletedUnqualified,
                     AnalysisMode: YosysWslAnalysisMode.Ice40HxSynthesis, Json: not null, JsonSha256: not null,
                     SourceSha256: not null, Top: not null } ||
@@ -1679,7 +1988,14 @@ internal sealed class StudioRoot : Component
             _loadGate.Cancel();
             _physicalYosysGate.Cancel();
             _physicalNextpnrGate.Cancel();
+            _physicalOpenRoadGate.Cancel();
+                    _physicalOpenStaGate.Cancel();
+            _physicalPowerGate.Cancel();
             setPhysicalYosysRunning(false);
+            setPhysicalNextpnrRunning(false);
+            setPhysicalOpenRoadRunning(false);
+                    setPhysicalOpenStaRunning(false);
+            setPhysicalPowerRunning(false);
             _bindingChoiceGate.Cancel();
             setBindingChoiceBusy(false);
             _suspendSelection = stale;
@@ -1761,6 +2077,9 @@ internal sealed class StudioRoot : Component
                 _toolInspectionGate.Dispose();
                 _physicalYosysGate.Dispose();
                 _physicalNextpnrGate.Dispose();
+                _physicalOpenRoadGate.Dispose();
+                _physicalOpenStaGate.Dispose();
+                _physicalPowerGate.Dispose();
                 _toolSettingsGate.Dispose();
                 _setupInspectionGate.Dispose();
                 _setupPathGate.Dispose();
@@ -1800,6 +2119,12 @@ internal sealed class StudioRoot : Component
             physicalYosysRunning, physicalYosysResult, CancelPhysicalYosys,
             (artifactId, top) => _ = RunPhysicalNextpnrAsync(artifactId, top),
             physicalNextpnrRunning, physicalNextpnrResult, CancelPhysicalNextpnr,
+            (artifactId, top) => _ = RunPhysicalOpenRoadAsync(artifactId, top),
+            physicalOpenRoadRunning, physicalOpenRoadResult, CancelPhysicalOpenRoad,
+            (artifactId, top) => _ = RunPhysicalPowerAsync(artifactId, top),
+            physicalPowerRunning, physicalPowerResult, CancelPhysicalPower,
+            (artifactId, top) => _ = RunPhysicalOpenStaAsync(artifactId, top),
+            physicalOpenStaRunning, physicalOpenStaResult, CancelPhysicalOpenSta,
             definitionTarget, traceBaseline, pinTraceBaseline, OpenArtifact, compareProps,
             RepositorySamplePath, sample => _ = OpenAsync(sample,
                 expectedProjectId: RepositorySampleLocator.ExpectedProjectId),

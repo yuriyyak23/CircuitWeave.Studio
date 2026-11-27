@@ -24,11 +24,38 @@ public sealed record ExternalToolProfile(string InstallationReportPath,
     NextpnrIce40TargetDataProfile? NextpnrIce40TargetData = null,
     NextpnrIce40RuntimeProfile? NextpnrIce40Runtime = null,
     YosysWslRuntimeProfile? YosysWslRuntime = null,
-    NextpnrWslRuntimeProfile? NextpnrWslRuntime = null);
+    NextpnrWslRuntimeProfile? NextpnrWslRuntime = null,
+    OpenRoadWslRuntimeProfile? OpenRoadWslRuntime = null,
+    OpenRoadPowerActivityProfile? OpenRoadPowerActivity = null,
+    OpenStaWslRuntimeProfile? OpenStaWslRuntime = null,
+    OpenStaSampleExperimentProfile? OpenStaSampleExperiment = null);
 
 /// <summary>Locked Linux nextpnr runtime and its complete file inventory manifest; grants no launch permission.</summary>
 public sealed record NextpnrWslRuntimeProfile(string RuntimeDirectory, string LockFilePath,
     string LockFileSha256, string IdentitySha256, string ExpectedVersion = "nextpnr-ice40 0.9-3");
+
+/// <summary>Locked OpenROAD runtime and fixed SKY130 HD experiment collateral; configuration never approves execution.</summary>
+public sealed record OpenRoadWslRuntimeProfile(string Distribution, string RuntimeDirectory,
+    string LockFilePath, string LockFileSha256, string IdentitySha256, string ExpectedVersion,
+    string LibertyPath, string LibertySha256, string TechnologyLefPath, string TechnologyLefSha256,
+    string CellLefPath, string CellLefSha256);
+
+/// <summary>Independent standalone OpenSTA package closure; profile pins do not grant launch approval.</summary>
+public sealed record OpenStaWslRuntimeProfile(string Distribution, string RuntimeDirectory,
+    string LockFilePath, string LockFileSha256, string IdentitySha256, string ExpectedVersion);
+
+/// <summary>Exact hand-authored sample STA experiment inputs; never producer lineage.</summary>
+public sealed record OpenStaSampleExperimentProfile(string ArtifactId, string Top, string SourceSha256,
+    string NetlistPath, string NetlistSha256, string LibertyPath, string LibertySha256,
+    string SdcPath, string SdcSha256);
+
+/// <summary>Exact local sample activity-trace pins; describes an experiment input and never approves a run.</summary>
+public sealed record OpenRoadPowerActivityProfile(string ArtifactId, string Top, string SourceSha256,
+    string ActivityVcdPath, string ActivityVcdSha256, string ActivityReceiptPath,
+    string ActivityReceiptSha256, string IcarusTestbenchSha256);
+
+public sealed record OpenRoadPowerActivitySnapshot(byte[] ActivityVcd, string ActivityVcdSha256,
+    string ActivityReceiptSha256, string IcarusTestbenchSha256);
 
 public sealed record ExternalToolProfileEntry(string Id, string Version,
     string ExecutablePath, string ExecutableSha256);
@@ -169,7 +196,7 @@ public static class ExternalToolProfileReader
             !root.TryGetProperty("tools", out JsonElement tools) || tools.ValueKind != JsonValueKind.Array ||
             tools.GetArrayLength() > 32)
             throw new InvalidDataException("Invalid external tool profile.");
-        RejectUnknownProperties(root, "schema", "installationReport", "tools", "generatedUtc", "gtkWaveRuntime", "yosysRuntime", "yosysWslRuntime", "nextpnrWslRuntime", "circtRuntime", "circtFirtoolRuntime", "graphvizRuntime", "vvpRuntime", "verilatorRuntime", "iverilogRuntime", "nextpnrIce40TargetData", "nextpnrIce40Runtime", "executionLimits");
+        RejectUnknownProperties(root, "schema", "installationReport", "tools", "generatedUtc", "gtkWaveRuntime", "yosysRuntime", "yosysWslRuntime", "nextpnrWslRuntime", "openroadWslRuntime", "openroadPowerActivity", "openStaWslRuntime", "openStaSampleExperiment", "circtRuntime", "circtFirtoolRuntime", "graphvizRuntime", "vvpRuntime", "verilatorRuntime", "iverilogRuntime", "nextpnrIce40TargetData", "nextpnrIce40Runtime", "executionLimits");
 
         List<ExternalToolProfileEntry> result = new List<ExternalToolProfileEntry>();
         HashSet<string> ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -362,6 +389,129 @@ public static class ExternalToolProfileReader
                 throw new InvalidDataException("Invalid WSL nextpnr identity or version pin.");
             nextpnrWslRuntime = new(runtimeDirectory, lockPath, lockSha.ToUpperInvariant(),
                 identity.ToUpperInvariant(), expectedVersion);
+        }
+        OpenRoadWslRuntimeProfile? openRoadWslRuntime = null;
+        if (root.TryGetProperty("openroadWslRuntime", out JsonElement openRoadWsl))
+        {
+            if (openRoadWsl.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Invalid WSL OpenROAD runtime profile.");
+            RejectDuplicateProperties(openRoadWsl);
+            RejectUnknownProperties(openRoadWsl, "distribution", "runtimeDirectory", "lockFilePath",
+                "lockFileSha256", "identitySha256", "expectedVersion", "libertyPath", "libertySha256",
+                "technologyLefPath", "technologyLefSha256", "cellLefPath", "cellLefSha256");
+            string RequiredOpenRoadText(string name, int maximum)
+            {
+                if (!openRoadWsl.TryGetProperty(name, out JsonElement value) ||
+                    value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: > 0 } text ||
+                    text.Length > maximum)
+                    throw new InvalidDataException("Invalid WSL OpenROAD profile field: " + name);
+                return text;
+            }
+            string distribution = RequiredOpenRoadText("distribution", 64);
+            string runtimeDirectory = SafeToolPaths.RequireCanonicalAbsolute(RequiredOpenRoadText("runtimeDirectory", 4096));
+            string lockPath = SafeToolPaths.RequireCanonicalAbsolute(RequiredOpenRoadText("lockFilePath", 4096));
+            string lockSha = RequiredOpenRoadText("lockFileSha256", 64);
+            string identity = RequiredOpenRoadText("identitySha256", 64);
+            string version = RequiredOpenRoadText("expectedVersion", 64);
+            string libertyPath = SafeToolPaths.RequireCanonicalAbsolute(RequiredOpenRoadText("libertyPath", 4096));
+            string libertySha = RequiredOpenRoadText("libertySha256", 64);
+            string techLefPath = SafeToolPaths.RequireCanonicalAbsolute(RequiredOpenRoadText("technologyLefPath", 4096));
+            string techLefSha = RequiredOpenRoadText("technologyLefSha256", 64);
+            string cellLefPath = SafeToolPaths.RequireCanonicalAbsolute(RequiredOpenRoadText("cellLefPath", 4096));
+            string cellLefSha = RequiredOpenRoadText("cellLefSha256", 64);
+            string[] hashes = [lockSha, identity, libertySha, techLefSha, cellLefSha];
+            if (distribution != "Ubuntu-24.04" || version != "26Q2-1164-g08f67ee5ec" ||
+                hashes.Any(hash => !Regex.IsMatch(hash, @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant)))
+                throw new InvalidDataException("OpenROAD WSL runtime must match the pinned Ubuntu 24.04 experiment identity.");
+            openRoadWslRuntime = new(distribution, runtimeDirectory, lockPath, lockSha.ToUpperInvariant(),
+                identity.ToUpperInvariant(), version, libertyPath, libertySha.ToUpperInvariant(),
+                techLefPath, techLefSha.ToUpperInvariant(), cellLefPath, cellLefSha.ToUpperInvariant());
+        }
+        OpenStaWslRuntimeProfile? openStaWslRuntime = null;
+        if (root.TryGetProperty("openStaWslRuntime", out JsonElement openStaRuntime))
+        {
+            if (openStaRuntime.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid WSL OpenSTA runtime profile.");
+            RejectDuplicateProperties(openStaRuntime);
+            RejectUnknownProperties(openStaRuntime, "distribution", "runtimeDirectory", "lockFilePath", "lockFileSha256", "identitySha256", "expectedVersion");
+            string ReadStaRuntime(string name, int maximum)
+            {
+                if (!openStaRuntime.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.String ||
+                    value.GetString() is not { Length: > 0 } text || text.Length > maximum)
+                    throw new InvalidDataException("Invalid WSL OpenSTA profile field: " + name);
+                return text;
+            }
+            string distribution = ReadStaRuntime("distribution", 64);
+            string runtimeDirectory = SafeToolPaths.RequireCanonicalAbsolute(ReadStaRuntime("runtimeDirectory", 4096));
+            string lockPath = SafeToolPaths.RequireCanonicalAbsolute(ReadStaRuntime("lockFilePath", 4096));
+            string lockSha = ReadStaRuntime("lockFileSha256", 64).ToUpperInvariant();
+            string identity = ReadStaRuntime("identitySha256", 64).ToUpperInvariant();
+            string version = ReadStaRuntime("expectedVersion", 32);
+            if (distribution != "Ubuntu-24.04" || version != "3.1.0" ||
+                lockSha != OpenStaWslRuntimeSnapshot.ExpectedLockSha256 ||
+                identity != OpenStaWslRuntimeSnapshot.ExpectedRuntimeIdentitySha256)
+                throw new InvalidDataException("OpenSTA runtime profile differs from the fixed standalone runtime lock.");
+            openStaWslRuntime = new(distribution, runtimeDirectory, lockPath, lockSha, identity, version);
+        }
+        OpenStaSampleExperimentProfile? openStaSampleExperiment = null;
+        if (root.TryGetProperty("openStaSampleExperiment", out JsonElement staExperiment))
+        {
+            if (staExperiment.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid OpenSTA sample experiment profile.");
+            RejectDuplicateProperties(staExperiment);
+            RejectUnknownProperties(staExperiment, "artifactId", "top", "sourceSha256", "netlistPath", "netlistSha256", "libertyPath", "libertySha256", "sdcPath", "sdcSha256");
+            string ReadStaExperiment(string name, int maximum)
+            {
+                if (!staExperiment.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.String ||
+                    value.GetString() is not { Length: > 0 } text || text.Length > maximum)
+                    throw new InvalidDataException("Invalid OpenSTA experiment field: " + name);
+                return text;
+            }
+            string artifactId = ReadStaExperiment("artifactId", 64);
+            string top = ReadStaExperiment("top", 128);
+            string sourceSha = ReadStaExperiment("sourceSha256", 64).ToUpperInvariant();
+            string netlistPath = SafeToolPaths.RequireCanonicalAbsolute(ReadStaExperiment("netlistPath", 4096));
+            string netlistSha = ReadStaExperiment("netlistSha256", 64).ToUpperInvariant();
+            string libertyPath = SafeToolPaths.RequireCanonicalAbsolute(ReadStaExperiment("libertyPath", 4096));
+            string libertySha = ReadStaExperiment("libertySha256", 64).ToUpperInvariant();
+            string sdcPath = SafeToolPaths.RequireCanonicalAbsolute(ReadStaExperiment("sdcPath", 4096));
+            string sdcSha = ReadStaExperiment("sdcSha256", 64).ToUpperInvariant();
+            if (artifactId != "scalar_addw.sample.sv" || top != "scalar_addw_preview" ||
+                sourceSha != "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4" ||
+                netlistSha != "2FED2ACC16409746AE071B98611647775A81CDF190869AB11D02C6319A838A34" ||
+                libertySha != "EC0E1067A35C8BF20B11E58D1E8AC53326067E4DAC84A125CC1B917A3518D0D9" ||
+                sdcSha != "2F10047CF7231ACFD4C7679245B9BA0B048DB832FCC20C0720A11B2A92D445A8")
+                throw new InvalidDataException("OpenSTA sample experiment differs from its pinned artifact/top/source/netlist/Liberty/SDC identity.");
+            openStaSampleExperiment = new(artifactId, top, sourceSha, netlistPath, netlistSha, libertyPath, libertySha, sdcPath, sdcSha);
+        }
+        OpenRoadPowerActivityProfile? openRoadPowerActivity = null;
+        if (root.TryGetProperty("openroadPowerActivity", out JsonElement powerActivity))
+        {
+            if (powerActivity.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Invalid OpenROAD power activity profile.");
+            RejectDuplicateProperties(powerActivity);
+            RejectUnknownProperties(powerActivity, "artifactId", "top", "sourceSha256", "activityVcdPath",
+                "activityVcdSha256", "activityReceiptPath", "activityReceiptSha256", "icarusTestbenchSha256");
+            string RequiredPowerText(string name, int maximum)
+            {
+                if (!powerActivity.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.String ||
+                    value.GetString() is not { Length: > 0 } text || text.Length > maximum)
+                    throw new InvalidDataException("Invalid OpenROAD power activity profile field: " + name);
+                return text;
+            }
+            string artifactId = RequiredPowerText("artifactId", 64);
+            string top = RequiredPowerText("top", 128);
+            string sourceSha = RequiredPowerText("sourceSha256", 64).ToUpperInvariant();
+            string vcdPath = SafeToolPaths.RequireCanonicalAbsolute(RequiredPowerText("activityVcdPath", 4096));
+            string vcdSha = RequiredPowerText("activityVcdSha256", 64).ToUpperInvariant();
+            string receiptPath = SafeToolPaths.RequireCanonicalAbsolute(RequiredPowerText("activityReceiptPath", 4096));
+            string receiptSha = RequiredPowerText("activityReceiptSha256", 64).ToUpperInvariant();
+            string testbenchSha = RequiredPowerText("icarusTestbenchSha256", 64).ToUpperInvariant();
+            if (artifactId != CorePowerActivityExperimentPins.ArtifactId || top != CorePowerActivityExperimentPins.Top ||
+                sourceSha != CorePowerActivityExperimentPins.SourceSha256 ||
+                vcdSha != CorePowerActivityExperimentPins.ActivityVcdSha256 ||
+                receiptSha != CorePowerActivityExperimentPins.ActivityReceiptSha256 ||
+                testbenchSha != CorePowerActivityExperimentPins.IcarusTestbenchSha256)
+                throw new InvalidDataException("OpenROAD power activity profile differs from the fixed Core candidate experiment pins.");
+            openRoadPowerActivity = new(artifactId, top, sourceSha, vcdPath, vcdSha, receiptPath, receiptSha, testbenchSha);
         }
         CirctRuntimeProfile? circtRuntime = null;
         if (root.TryGetProperty("circtRuntime", out JsonElement circt))
@@ -783,7 +933,8 @@ public static class ExternalToolProfileReader
         return new(SafeToolPaths.RequireCanonicalAbsolute(report.GetString()!), result.AsReadOnly(),
             gtkWaveRuntime, yosysRuntime, executionLimits, circtRuntime, graphvizRuntime, circtFirtoolRuntime,
             vvpRuntime, verilatorRuntime, iverilogRuntime, nextpnrIce40TargetData, nextpnrIce40Runtime,
-            yosysWslRuntime, nextpnrWslRuntime);
+            yosysWslRuntime, nextpnrWslRuntime, openRoadWslRuntime, openRoadPowerActivity,
+            openStaWslRuntime, openStaSampleExperiment);
     }
 
     private static bool SamePath(string left, string right)

@@ -3,6 +3,48 @@ using System.Security.Cryptography;
 using System.Text;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Presentation.External.Physical;
+using CircuitWeave.Studio.ToolProviders;
+using CircuitWeave.Studio.ToolProviders.External;
+
+if (args.Length == 5 && args[0] == "--icarus-sample-simulation")
+{
+    string profilePath = Path.GetFullPath(args[1]);
+    string experimentDirectory = Path.GetFullPath(args[2]);
+    string rtlPath = Path.GetFullPath(args[3]);
+    string top = args[4];
+    ExternalToolProfile profile = await ExternalToolProfileReader.ReadAsync(profilePath);
+    YosysWslRuntimeProfile cgroupRuntime = profile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no pinned Yosys WSL cgroup-controller runtime.");
+    OpenRoadWslRuntimeProfile dependencyRuntime = profile.OpenRoadWslRuntime ??
+        throw new InvalidDataException("The selected profile has no pinned OpenROAD WSL dependency runtime.");
+    byte[] rtl = await File.ReadAllBytesAsync(rtlPath);
+    string rtlSha256 = Convert.ToHexString(SHA256.HashData(rtl));
+    using CancellationTokenSource cancellation = new();
+    ConsoleCancelEventHandler cancel = (_, eventArgs) =>
+    {
+        eventArgs.Cancel = true;
+        cancellation.Cancel();
+    };
+    Console.CancelKeyPress += cancel;
+    try
+    {
+        IcarusWslSimulationResult result = await new IcarusWslSimulationRun().RunSampleAsync(
+            cgroupRuntime, dependencyRuntime, experimentDirectory, "sample-rtl-candidate", top, rtl, rtlSha256,
+            userApproved: true, cancellation.Token);
+        Console.WriteLine($"Icarus sample simulation: {result.Status} · {result.Message}");
+        Console.WriteLine($"RTL SHA-256: {result.SourceSha256 ?? rtlSha256}");
+        Console.WriteLine($"Testbench SHA-256: {result.TestbenchSha256 ?? "unavailable"}");
+        Console.WriteLine($"Icarus package SHA-256: {result.IcarusPackageSha256 ?? "unavailable"}");
+        Console.WriteLine($"Icarus runtime identity: {result.IcarusRuntimeIdentitySha256 ?? "unavailable"}");
+        Console.WriteLine($"Dependency runtime identity: {result.DependencyRuntimeIdentitySha256 ?? "unavailable"}");
+        Console.WriteLine($"Cgroup runtime identity: {result.CgroupRuntimeIdentitySha256 ?? "unavailable"}");
+        Console.WriteLine($"Simulation checks: {result.Checks?.ToString() ?? "unavailable"}");
+        Environment.ExitCode = result.Status == ToolRunStatus.CompletedUnqualified && result.Checks == 263
+            ? 0 : result.Status == ToolRunStatus.Cancelled ? 130 : 2;
+    }
+    finally { Console.CancelKeyPress -= cancel; }
+    return;
+}
 
 var checks = 0;
 void Check(bool predicate, string name)

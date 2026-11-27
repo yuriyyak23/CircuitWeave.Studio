@@ -20,7 +20,8 @@ internal enum YosysWslTestProbe
     None,
     ProcessCountLimit,
     MemoryLimit,
-    AggregateMemoryLimit
+    AggregateMemoryLimit,
+    WallTimeout
 }
 
 public sealed record YosysWslStructuralResult(ToolRunStatus Status, string Message,
@@ -38,7 +39,8 @@ public sealed class YosysWslStructuralRun
     private readonly YosysWslTestProbe _testProbe;
     private readonly bool _enforceGuestCgroup;
     private readonly long _guestMemoryLimitBytes;
-    private static readonly TimeSpan WallBudget = TimeSpan.FromSeconds(20);
+    private readonly TimeSpan _wallBudget;
+    private static readonly TimeSpan DefaultWallBudget = TimeSpan.FromSeconds(20);
     private const int MaximumCapturedBytes = 1024 * 1024;
     private const int MaximumJsonBytes = 1024 * 1024;
     private const string WslExecutionUser = "nobody";
@@ -47,14 +49,14 @@ public sealed class YosysWslStructuralRun
     private const string LibraryPath = "/runtime/usr/lib/x86_64-linux-gnu";
 
     public YosysWslStructuralRun() : this(new BoundedProcessRunner(), 2 * 1024 * 1024,
-        YosysWslTestProbe.None, enforceGuestCgroup: true) { }
+        YosysWslTestProbe.None, enforceGuestCgroup: true, wallBudget: DefaultWallBudget) { }
 
     internal YosysWslStructuralRun(IToolProcessRunner processRunner)
         : this(processRunner, 2 * 1024 * 1024) { }
 
     internal YosysWslStructuralRun(IToolProcessRunner processRunner, int addressSpaceLimitKiB,
         YosysWslTestProbe testProbe = YosysWslTestProbe.None, bool enforceGuestCgroup = false,
-        long guestMemoryLimitBytes = 4L * 1024 * 1024 * 1024)
+        long guestMemoryLimitBytes = 4L * 1024 * 1024 * 1024, TimeSpan? wallBudget = null)
     {
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         if (addressSpaceLimitKiB is < 1024 or > 2 * 1024 * 1024)
@@ -64,6 +66,9 @@ public sealed class YosysWslStructuralRun
         _testProbe = testProbe;
         _enforceGuestCgroup = enforceGuestCgroup;
         _guestMemoryLimitBytes = guestMemoryLimitBytes;
+        _wallBudget = wallBudget ?? DefaultWallBudget;
+        if (_wallBudget <= TimeSpan.Zero || _wallBudget > TimeSpan.FromMinutes(2))
+            throw new ArgumentOutOfRangeException(nameof(wallBudget));
     }
 
     public async Task<YosysWslStructuralResult> RunAsync(YosysWslRuntimeProfile profile,
@@ -101,7 +106,7 @@ public sealed class YosysWslStructuralRun
                 cancellationToken, includeSky130HdLiberty: includeSky130Liberty).ConfigureAwait(false);
             string tempRoot = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
             SafeToolPaths.CheckComponentsNoLinks(tempRoot, directory: true);
-            DirectoryInfo stage = Directory.CreateTempSubdirectory("cw-yosys-wsl-");
+            DirectoryInfo stage = PrivateWindowsToolStage.Create("cw-yosys-wsl-");
             stageRoot = stage.FullName;
             string runtimeRoot = Path.Combine(stageRoot, "runtime");
             string inputRoot = Path.Combine(stageRoot, "stage");
@@ -176,6 +181,8 @@ public sealed class YosysWslStructuralRun
 
             string script = _testProbe is YosysWslTestProbe.MemoryLimit or YosysWslTestProbe.AggregateMemoryLimit
                 ? "read_verilog -sv input.sv; hierarchy -check -top " + topName + "; proc; opt; stat"
+                : _testProbe == YosysWslTestProbe.WallTimeout
+                    ? "read_verilog -sv input.sv; hierarchy -check -top " + topName + "; proc; opt; stat"
                 : analysisMode switch
                 {
                     YosysWslAnalysisMode.GenericStructure =>
@@ -205,6 +212,14 @@ public sealed class YosysWslStructuralRun
                     LibraryPath + " /runtime/usr/bin/yosys -Q -T -q -p '" + script + "'";
                 command = string.Join(" ", Enumerable.Range(0, 4).Select(_ =>
                     "(" + LimitsPrefix + oneRun + ") >/dev/null 2>&1 &")) + " wait";
+            }
+            else if (_testProbe == YosysWslTestProbe.WallTimeout)
+            {
+                // Internal smoke-only stress design: exercise timeout and cleanup with the pinned Yosys binary.
+                command = LimitsPrefix + "LD_LIBRARY_PATH=" + LibraryPath + " " + Loader +
+                    " --library-path " + LibraryPath + " /runtime/usr/bin/prlimit --nproc=64 -- " +
+                    Loader + " --library-path " + LibraryPath + " /runtime/usr/bin/yosys -Q -T -q -p '" +
+                    script + "'";
             }
             else if (analysisMode == YosysWslAnalysisMode.Sky130HdAreaEstimation)
             {
@@ -263,7 +278,9 @@ public sealed class YosysWslStructuralRun
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         { return new(ToolRunStatus.Cancelled, "Yosys run cancelled.", AnalysisMode: analysisMode); }
         catch (TimeoutException)
-        { return new(ToolRunStatus.Blocked, "Yosys run exceeded its 20-second wall limit.", AnalysisMode: analysisMode); }
+        { return new(ToolRunStatus.Blocked, "Yosys run exceeded its " +
+            _wallBudget.TotalSeconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) +
+            "-second wall limit.", AnalysisMode: analysisMode); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
             ArgumentException or BadImageFormatException or NotSupportedException or InvalidOperationException or
             System.Security.SecurityException or CryptographicException or System.ComponentModel.Win32Exception)
@@ -438,14 +455,14 @@ public sealed class YosysWslStructuralRun
             return await WslCgroupProcessRunner.RunAsync(_processRunner, wslExe, distribution,
                 runtimeRootWsl, hostLoaderWsl, hostLibraryWsl,
                 runtimeRootWsl + "/usr/bin/dash", guestArguments, workingDirectory,
-                environment, MaximumCapturedBytes, WallBudget, token, _guestMemoryLimitBytes).ConfigureAwait(false);
+                environment, MaximumCapturedBytes, _wallBudget, token, _guestMemoryLimitBytes).ConfigureAwait(false);
         }
         List<string> args = ["-d", distribution, "--user", "nobody", "--exec",
             hostLoaderWsl, "--library-path", hostLibraryWsl,
             bwrapWsl, .. sandboxArguments, Loader, "--library-path", LibraryPath,
             "/runtime/usr/bin/dash", "-c", command];
         ToolLaunchSpec launch = new(wslExe, workingDirectory, args, environment, MaximumCapturedBytes, "", 0);
-        using CancellationTokenSource timeout = new(WallBudget);
+        using CancellationTokenSource timeout = new(_wallBudget);
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, timeout.Token);
         try
         {

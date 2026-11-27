@@ -72,7 +72,11 @@ try
     var sampleProject = await projectReader.ReadAsync(Path.Combine(sampleDir, "studio.project.json"));
     var sampleGraph = await graphReader.ReadAsync(
         Path.Combine(sampleDir, "hybridcpu.concept.graph.json"));
-    Check(sampleProject.Success && sampleProject.Value!.Artifacts.Count == 3, "publisher-style project sample");
+    Check(sampleProject.Success &&
+        sampleProject.Value!.Artifacts.Any(a => a.Kind == StudioArtifactKind.SystemVerilog) &&
+        sampleProject.Value.Artifacts.Any(a => a.Kind == StudioArtifactKind.CapturedSources) &&
+        sampleProject.Value.Artifacts.Any(a => a.Kind == StudioArtifactKind.SourceInventory),
+        "current publisher-style project includes the typed RTL and captured-source artifact kinds");
     Check(sampleGraph.Success && sampleGraph.Value!.Nodes.Count == 13, "conceptual graph sample");
     Check((await Project(JsonSerializer.Serialize(sampleProject.Value, StudioJson.Options))).Success,
         "sample project roundtrip");
@@ -175,6 +179,12 @@ try
             ["id", "kind", "relativePath"], "artifact");
         SchemaEnum(artifact.GetProperty("properties").GetProperty("kind"),
             typeof(StudioArtifactKind), "artifact kind");
+        var projectKinds = artifact.GetProperty("properties").GetProperty("kind")
+            .GetProperty("enum").EnumerateArray().Select(x => x.GetString()!)
+            .ToHashSet(StringComparer.Ordinal);
+        Check(sampleProject.Value!.Artifacts.All(item => projectKinds.Contains(
+            JsonNamingPolicy.CamelCase.ConvertName(item.Kind.ToString()))),
+            "current publisher-style sample artifact kinds are all admitted by project schema");
         Check(artifact.GetProperty("properties").GetProperty("byteLength")
             .GetProperty("maximum").GetInt64() == long.MaxValue,
             "JSON Schema byteLength is bounded by .NET Int64.MaxValue");

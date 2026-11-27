@@ -3,6 +3,8 @@ using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.Presentation.External.Physical;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.IO.Compression;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Physical;
 using CircuitWeave.Studio.UIv2.Localization;
@@ -81,11 +83,48 @@ internal static class PhysicalWorkspaceSmoke
               PhysicalUiStrings.Translate("Generic Yosys script", UiLanguage.Russian) ==
                   "Сценарий Yosys для общей структуры",
             "S08 explicit generic and iCE40 HX actions expose localized mode labels");
+        check(PhysicalUiStrings.Translate("Run SKY130 HD OpenROAD placement experiment", UiLanguage.Russian) ==
+                  "Запустить эксперимент размещения OpenROAD для SKY130 HD" &&
+              PhysicalUiStrings.Translate("Run SKY130 HD OpenROAD routing experiment", UiLanguage.Russian) ==
+                  "Запустить эксперимент трассировки OpenROAD для SKY130 HD" &&
+              PhysicalUiStrings.Translate("Explicitly run the pinned Yosys and OpenROAD SKY130 HD routing experiment on the selected RTL snapshot", UiLanguage.Russian) ==
+                  "Явно запустить закреплённый эксперимент трассировки Yosys и OpenROAD SKY130 HD для выбранного снимка RTL" &&
+              PhysicalUiStrings.Translate("OpenROAD router DRC metric SHA (not independent DRC)", UiLanguage.Russian) ==
+                  "SHA метрики DRC самого маршрутизатора OpenROAD (не независимый DRC)" &&
+              PhysicalUiStrings.Translate("Cancel OpenROAD routing experiment", UiLanguage.Russian) ==
+                  "Отменить эксперимент трассировки OpenROAD" &&
+              PhysicalUiStrings.Translate("OpenROAD WSL experiment runtime: ", UiLanguage.Russian) ==
+                  "WSL runtime эксперимента OpenROAD: " &&
+              PhysicalUiStrings.Translate("Declared WSL runtime identity; host rechecks it on run", UiLanguage.Russian)
+                  .Contains("host перепроверит при запуске", StringComparison.Ordinal) &&
+              PhysicalUiStrings.Translate("Cancel OpenROAD placement experiment", UiLanguage.Russian) ==
+                  "Отменить эксперимент размещения OpenROAD" &&
+              PhysicalUiStrings.Translate("OpenROAD experiment geometry", UiLanguage.Russian) ==
+                  "Геометрия эксперимента OpenROAD" &&
+              PhysicalUiStrings.Translate("Experimental STA worst path", UiLanguage.Russian) ==
+                  "Худший путь экспериментального STA" &&
+              PhysicalUiStrings.Translate("Experimental STA slack", UiLanguage.Russian) ==
+                  "Slack экспериментального STA" &&
+              PhysicalUiStrings.Translate("Experimental SDC SHA", UiLanguage.Russian) ==
+                  "SHA экспериментального SDC",
+            "S08 OpenROAD action, cancellation and test geometry labels are localized");
+        check(PhysicalUiStrings.Translate("Save routed DEF and receipt bundle", UiLanguage.Russian) ==
+                  "Сохранить routed DEF и receipt" &&
+              PhysicalUiStrings.Translate("Save bounded OpenROAD route and receipt ZIP bundle", UiLanguage.Russian) ==
+                  "Сохранить ограниченный ZIP-пакет маршрута OpenROAD и receipt",
+            "S08 explicit bounded route-bundle export is localized");
         check(PhysicalUiStrings.Translate("Estimate SKY130 HD standard-cell area", UiLanguage.Russian) ==
                   "Оценить площадь стандартных ячеек SKY130 HD" &&
               PhysicalUiStrings.Translate("SKY130 HD Liberty area estimate", UiLanguage.Russian) ==
                   "Оценка площади по SKY130 HD Liberty",
             "S08 SKY130 HD Liberty area action and result mode are localized");
+
+        check(PhysicalUiStrings.Translate("Run synthetic activity power experiment", UiLanguage.Russian) ==
+                  "Запустить эксперимент мощности по синтетической активности" &&
+              PhysicalUiStrings.Translate("Cancel power experiment", UiLanguage.Russian) ==
+                  "Отменить эксперимент мощности" &&
+              PhysicalUiStrings.Translate("Activity receipt SHA", UiLanguage.Russian) == "SHA receipt активности",
+            "S08 fixed Core synthetic activity power action, cancellation and evidence labels are localized");
 
         check(PhysicalUiStrings.Translate("Check nextpnr --version once", UiLanguage.Russian) ==
                   "Проверить nextpnr --version один раз" &&
@@ -119,6 +158,88 @@ internal static class PhysicalWorkspaceSmoke
               sky130Display.Contains("lineage Unmapped", StringComparison.Ordinal) &&
               sky130Display.Contains(DigestA, StringComparison.Ordinal),
             "S08 SKY130 HD area receipt shows library-pinned pre-placement area and retains unqualified limits");
+
+        var completedOpenRoad = new OpenRoadWslPhysicalResult(ToolRunStatus.CompletedUnqualified,
+            "SKY130 HD ROUTING EXPERIMENT · arbitrary 100×100 µm test die · no target timing acceptance/PEX/signoff · lineage Unmapped",
+            "scalar_addw.sample.sv", "scalar_addw_preview", DigestA, DigestB, DigestA, DigestB,
+            "26Q2-1164-g08f67ee5ec", DigestA, DigestB, DigestA, DigestA, DigestB, DigestA,
+            "{\"flow__errors__count\":0}", 982.192, 7807.49, 12.5801, 150, 150, 0,
+            DigestA, DigestB,
+            "Startpoint: a[0]\nEndpoint: result[0]\nPath Group: CW_EXPERIMENTAL_VIRTUAL\nslack (MET) 8.25", 8.25,
+            "a[0]", "result[0]")
+        {
+            TapCellCount = 102,
+            TapCellMaster = "sky130_fd_sc_hd__tapvpwrvgnd_1",
+            TapCellDistanceMicrons = 14,
+            TapCellPowerGroundConnectionCount = 102,
+            TapCellSpecialNetDefReferenceCount = 0,
+            TapCellSpecialNetDefWildcardMappingCount = 2,
+            PhysicalRecipeSha256 = DigestB,
+            WellContinuityFillerCellCount = 915,
+            WellContinuityFillerCellMasters = "sky130_fd_sc_hd__fill_1 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_4 sky130_fd_sc_hd__fill_8",
+            PdnSpecialNetCount = 2,
+            PdnStripeSegmentCount = 327
+        };
+        string openRoadDisplay = PhysicalExperimentSummary.OpenRoad(completedOpenRoad);
+        check(openRoadDisplay.Contains("mapped cell area=982.192 µm²", StringComparison.Ordinal) &&
+              openRoadDisplay.Contains("test core=7807.49 µm²", StringComparison.Ordinal) &&
+              openRoadDisplay.Contains("placement utilization=12.5801%", StringComparison.Ordinal) &&
+              openRoadDisplay.Contains("mapped/placed cells=150/150", StringComparison.Ordinal) &&
+              openRoadDisplay.Contains("placement failures=0", StringComparison.Ordinal) &&
+              openRoadDisplay.Contains("inserted tapcells=102 master=sky130_fd_sc_hd__tapvpwrvgnd_1 spacing=14 µm", StringComparison.Ordinal) &&
+              openRoadDisplay.Contains("row gap filler cells (NWELL continuity experiment)=915 masters=sky130_fd_sc_hd__fill_1 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_4 sky130_fd_sc_hd__fill_8", StringComparison.Ordinal) &&
+              openRoadDisplay.Contains("OpenROAD DB VDD/VSS-connected tapcells=102/102", StringComparison.Ordinal) &&
+              openRoadDisplay.Contains("DEF wildcard VPWR/VGND mappings=2; explicit tap PG refs in DEF SPECIALNETS=0", StringComparison.Ordinal) &&
+              openRoadDisplay.Contains("experimental internal VDD/VSS PDN grid=2 special nets / 327 stripe segments; no package/board connection", StringComparison.Ordinal) &&
+              openRoadDisplay.Contains("OpenROAD script SHA-256=" + DigestB, StringComparison.Ordinal) &&
+              openRoadDisplay.Contains("CompletedUnqualified", StringComparison.Ordinal) &&
+              openRoadDisplay.Contains("lineage Unmapped", StringComparison.Ordinal) &&
+              openRoadDisplay.Contains("sample-only virtual-clock STA smoke: a[0] → result[0] worst path slack=8.25 ns", StringComparison.Ordinal) &&
+              openRoadDisplay.Contains("SDC assumptions SHA-256=" + DigestA, StringComparison.Ordinal) &&
+              openRoadDisplay.Contains("timing report SHA-256=" + DigestB, StringComparison.Ordinal) &&
+              openRoadDisplay.Contains("no target timing acceptance/PEX/signoff", StringComparison.Ordinal) &&
+              openRoadDisplay.Contains(DigestA, StringComparison.Ordinal) &&
+              PhysicalExperimentSummary.OpenRoad(completedOpenRoad with { CellAreaUm2 = null })
+                  .Contains("mapped cell area=", StringComparison.Ordinal) == false,
+            "S08 OpenROAD receipt renders measured cell/test geometry, all pinned identities and unqualified limits");
+
+        OpenRoadWslPhysicalResult routedOpenRoad = completedOpenRoad with
+        {
+            RoutingWireLengthReport = "Global route: wirelength=8321 DBU, vias=953; detailed route: wirelength=6161 DBU, vias=995; final router-reported DRC errors=0",
+            RoutingGuideCoverageSha256 = DigestB,
+            RoutingDrcMetricSummary = "OpenROAD pinned metrics route__drc_errors=0",
+            RoutingDrcMetricSummarySha256 = DigestA
+        };
+        string routedOpenRoadDisplay = PhysicalExperimentSummary.OpenRoad(routedOpenRoad);
+        check(routedOpenRoadDisplay.Contains("Global route: wirelength=8321 DBU", StringComparison.Ordinal) &&
+              routedOpenRoadDisplay.Contains("final router-reported DRC errors=0", StringComparison.Ordinal) &&
+              routedOpenRoadDisplay.Contains("OpenROAD router self-reported DRC metric (independent DRC NotRun)", StringComparison.Ordinal) &&
+              routedOpenRoadDisplay.Contains("guide coverage SHA=" + DigestB, StringComparison.Ordinal) &&
+              routedOpenRoadDisplay.Contains("DRC metric SHA=" + DigestA, StringComparison.Ordinal),
+            "S08 OpenROAD route receipt renders router metrics and retains unqualified limits");
+
+        var completedPower = completedOpenRoad with
+        {
+            ActivityVcdSha256 = DigestA,
+            ActivityReceiptSha256 = DigestB,
+            ActivityAnnotationReport = "Annotated 192 primary port bits; propagated activity through combinational logic.",
+            PowerReport = "Group Internal Switching Leakage Total\nTotal 1.487902e-04 1.888079e-04 3.245356e-10 3.375984e-04 100.0%",
+            DirectVcdAnnotatedPinCount = 192,
+            UnannotatedCellPinCount = 505
+        };
+        string powerDisplay = PhysicalExperimentSummary.Power(completedPower);
+        check(powerDisplay.Contains("synthetic vector activity estimate only", StringComparison.Ordinal) &&
+              powerDisplay.Contains("synthetic vector activity estimate total=0.3375984 mW", StringComparison.Ordinal) &&
+              powerDisplay.Contains("direct annotation=192/192 top-level bits", StringComparison.Ordinal) &&
+              powerDisplay.Contains("unannotated standard-cell pins=505", StringComparison.Ordinal) &&
+              powerDisplay.Contains("inserted tapcells=102 master=sky130_fd_sc_hd__tapvpwrvgnd_1 spacing=14 µm", StringComparison.Ordinal) &&
+              powerDisplay.Contains("row gap filler cells (NWELL continuity experiment)=915 masters=sky130_fd_sc_hd__fill_1 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_4 sky130_fd_sc_hd__fill_8", StringComparison.Ordinal) &&
+              powerDisplay.Contains("OpenROAD DB VDD/VSS-connected tapcells=102/102", StringComparison.Ordinal) &&
+              powerDisplay.Contains("DEF wildcard VPWR/VGND mappings=2; explicit tap PG refs in DEF SPECIALNETS=0", StringComparison.Ordinal) &&
+              powerDisplay.Contains("experimental internal VDD/VSS PDN grid=2 special nets / 327 stripe segments; no package/board connection", StringComparison.Ordinal) &&
+              powerDisplay.Contains("OpenROAD script SHA-256=" + DigestB, StringComparison.Ordinal) &&
+              powerDisplay.Contains("lineage Unmapped", StringComparison.Ordinal),
+            "S08 power receipt shows activity limits and remains an unmapped synthetic estimate");
 
         var completedNextpnr = new NextpnrWslPhysicalResult(ToolRunStatus.CompletedUnqualified,
             "BOARDLESS EXPERIMENT · HX8K candidate / CT256 · all 128 IOs unconstrained",
@@ -477,7 +598,121 @@ internal static class PhysicalWorkspaceSmoke
               !selected.IsCurrent(withNetlist, 8, false, null) &&
               !selected.IsCurrent(withNetlist, 7, true, null),
             "S08 candidate selection cannot escape epoch or stale snapshot");
+        VerifyOpenRoadRouteBundleExport(check);
         PinnedReportsSmoke(check);
+    }
+
+    private static void VerifyOpenRoadRouteBundleExport(Action<bool, string> check)
+    {
+        var scratch = Directory.CreateTempSubdirectory("cw-route-bundle-smoke-");
+        string projectDirectory = Path.Combine(scratch.FullName, "project");
+        string outputDirectory = Path.Combine(scratch.FullName, "exports");
+        Directory.CreateDirectory(projectDirectory);
+        Directory.CreateDirectory(outputDirectory);
+        string projectPath = Path.Combine(projectDirectory, "studio.project.json");
+        File.WriteAllText(projectPath, "{}");
+
+        static string Sha(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+        const string routeText = "VERSION 5.8 ;\nDESIGN scalar_addw_preview ;\nEND DESIGN\n";
+        const string metrics = "{\"design\":\"scalar_addw_preview\"}";
+        const string timing = "Startpoint: in\nEndpoint: out\nslack -1.25\n";
+        const string routing = "Global route: wirelength=10 DBU\n";
+        const string drc = "route__drc_errors=0\n";
+        const string coverage = "guide coverage: complete\n";
+        const string wirelength = "detailed route: wirelength=10 DBU\n";
+        var result = new OpenRoadWslPhysicalResult(ToolRunStatus.CompletedUnqualified,
+            "Sample-only; qualification remains unqualified.",
+            ArtifactId: "sample-rtl", Top: "scalar_addw_preview", SourceSha256: DigestA,
+            NetlistSha256: DigestB, YosysSha256: DigestA, YosysRuntimeIdentitySha256: DigestB,
+            OpenRoadVersion: "OpenROAD test", OpenRoadSha256: DigestA,
+            OpenRoadRuntimeIdentitySha256: DigestB, LibertySha256: DigestA,
+            TechnologyLefSha256: DigestB, CellLefSha256: DigestA,
+            MetricsSha256: Sha(metrics), MetricsJson: metrics, CellAreaUm2: 12.5,
+            CoreAreaUm2: 100, UtilizationPercent: 12.5, CellCount: 2, PlacedCellCount: 2,
+            PlacementFailures: 0, TimingConstraintsSha256: DigestB,
+            TimingReportSha256: Sha(timing), TimingReport: timing,
+            ExperimentalWorstPathSlackNs: -1.25, ExperimentalStartpoint: "in", ExperimentalEndpoint: "out",
+            RoutingReport: routing, RoutingReportSha256: Sha(routing),
+            RoutingDrcMetricSummary: drc, RoutingDrcMetricSummarySha256: Sha(drc),
+            RoutingGuideCoverage: coverage, RoutingGuideCoverageSha256: Sha(coverage),
+            RoutingWireLengthReport: wirelength, RoutingWireLengthReportSha256: Sha(wirelength),
+            RoutingDefText: routeText, RoutingDefSha256: Sha(routeText), PhysicalRecipeSha256: DigestA,
+            TapCellCount: 1, WellContinuityFillerCellCount: 1, PdnSpecialNetCount: 2,
+            PdnStripeSegmentCount: 1, TapCellPowerGroundConnectionCount: 1,
+            TapCellSpecialNetDefWildcardMappingCount: 2);
+
+        string archivePath = Path.Combine(outputDirectory, "route.zip");
+        OpenRoadRouteBundleExporter.WriteNew(archivePath, projectPath, result);
+        using ZipArchive archive = ZipFile.OpenRead(archivePath);
+        string[] expectedEntries = ["routed.def", "receipt.json", "reports/yosys-metrics.json",
+            "reports/opensta-timing.rpt", "reports/openroad-routing.rpt",
+            "reports/openroad-router-drc-metric.txt", "reports/openroad-guide-coverage.txt",
+            "reports/openroad-wirelength.rpt"];
+        byte[] exportedDef = ReadZipEntry(archive, "routed.def");
+        using JsonDocument receipt = JsonDocument.Parse(ReadZipEntry(archive, "receipt.json"));
+        JsonElement root = receipt.RootElement;
+        check(archive.Entries.Select(entry => entry.FullName).Order(StringComparer.Ordinal)
+                  .SequenceEqual(expectedEntries.Order(StringComparer.Ordinal)) &&
+              Encoding.UTF8.GetString(exportedDef) == routeText &&
+              root.GetProperty("schema").GetString() == "circuitweave.studio.ui-physical-route-bundle/v1" &&
+              root.GetProperty("status").GetString() == "CompletedUnqualified" &&
+              root.GetProperty("lineage").GetString() == "Unmapped" &&
+              root.GetProperty("producerPublication").ValueKind == JsonValueKind.Null &&
+              root.GetProperty("routedDefSha256").GetString() == Sha(routeText) &&
+              root.GetProperty("experimentalMetrics").GetProperty("independentDrc").GetString() == "NotRun by this UI action",
+            "S08 route bundle contains the exact DEF, bounded reports, tool/source identities and unqualified receipt");
+
+        string emptyReportPath = Path.Combine(outputDirectory, "empty-routing-report.zip");
+        OpenRoadRouteBundleExporter.WriteNew(emptyReportPath, projectPath, result with
+        {
+            RoutingReport = string.Empty,
+            RoutingReportSha256 = Sha(string.Empty)
+        });
+        using (ZipArchive emptyReportArchive = ZipFile.OpenRead(emptyReportPath))
+        {
+            ZipArchiveEntry emptyReport = emptyReportArchive.GetEntry("reports/openroad-routing.rpt")!;
+            check(emptyReport.Length == 0,
+                "S08 route bundle preserves an explicitly SHA-bound empty optional report");
+        }
+
+        string tamperedPath = Path.Combine(outputDirectory, "tampered.zip");
+        bool tamperRejected = false;
+        try { OpenRoadRouteBundleExporter.WriteNew(tamperedPath, projectPath, result with { RoutingDefSha256 = DigestA }); }
+        catch (InvalidDataException) { tamperRejected = true; }
+        check(tamperRejected && !File.Exists(tamperedPath),
+            "S08 route bundle refuses DEF bytes whose SHA differs from the OpenROAD result");
+
+        string insideProject = Path.Combine(projectDirectory, "route.zip");
+        bool projectPathRejected = false;
+        try { OpenRoadRouteBundleExporter.WriteNew(insideProject, projectPath, result); }
+        catch (InvalidDataException) { projectPathRejected = true; }
+        check(projectPathRejected && !File.Exists(insideProject),
+            "S08 route bundle refuses destinations inside the accepted publication");
+
+        string existingPath = Path.Combine(outputDirectory, "existing.zip");
+        byte[] sentinel = [0x43, 0x57, 0x21];
+        File.WriteAllBytes(existingPath, sentinel);
+        bool overwriteRejected = false;
+        try { OpenRoadRouteBundleExporter.WriteNew(existingPath, projectPath, result); }
+        catch (IOException) { overwriteRejected = true; }
+        check(overwriteRejected && File.ReadAllBytes(existingPath).SequenceEqual(sentinel),
+            "S08 route bundle will not replace an existing file");
+
+        bool blockedRejected = false;
+        try { OpenRoadRouteBundleExporter.WriteNew(Path.Combine(outputDirectory, "blocked.zip"), projectPath,
+            result with { Status = ToolRunStatus.Blocked }); }
+        catch (InvalidDataException) { blockedRejected = true; }
+        check(blockedRejected && !File.Exists(Path.Combine(outputDirectory, "blocked.zip")),
+            "S08 route bundle refuses blocked or cancelled runs");
+    }
+
+    private static byte[] ReadZipEntry(ZipArchive archive, string path)
+    {
+        ZipArchiveEntry entry = archive.GetEntry(path) ?? throw new InvalidDataException("Missing ZIP entry " + path);
+        using Stream stream = entry.Open();
+        using MemoryStream buffer = new();
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
     }
 
     private static void PinnedReportsSmoke(Action<bool, string> check)

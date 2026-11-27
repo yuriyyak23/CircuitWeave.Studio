@@ -22,9 +22,9 @@ The matrix applies to the exact Core, Studio, HB and Golden revisions in [curren
 | HB v2 provenance / Csc captures | HB `BridgeProvenanceCodecV2`, `CscObservationV2Assembler` and Core CLI capture/import → producer workflows | `hybridcpu.hardwarebridge.provenance-index/v2` and `hybridcpu.hardwarebridge.csc-observation/v2` have their own pins and membership. | Producer-side inputs. Current Studio publication admission targets the v1 project envelope and its explicitly supported sidecars. These HB schemas do not become a workspace. |
 | Physical previews / ordered physical stages | Core has target-flow preflight, internal `cw.int16.sky130hd.stage-chain.v1` and generic `VerificationReport`; Studio projects bounded report text and local experiment results | Preview allowlist `opensta/wns-tns-text/v1`, `openroad/placement-text/v1`, `nextpnr/fpga-text/v1` plus raw SHA and length. 8 previews, 256 KiB each and 512 KiB total. | The sample report is demonstrative. Checked publisher roles lack an end-to-end versioned netlist, constraints, PDK/target and ordered physical-stage chain. Core owns this gap. |
 
-## Checked-in schema drift
+## Checked-in project schema follow-up · 2026-11-26
 
-Studio's [project schema](../../schemas/project.v1.schema.json) omits `capturedSources`, `sourceDependencies` and `candidateRunProvenance`. The current DTO and readers recognize those kinds. Static validation of the tracked sample reports a `capturedSources` enum violation. This is an open contract discrepancy. The existing runtime loader remains the admission path. See [the Studio schema task](../current/BLOCKERS.md).
+The prior enum drift is corrected: `project.v1.schema.json` now matches every `StudioArtifactKind`, including `capturedSources`, `sourceDependencies` and `candidateRunProvenance`. `SchemaContract.Smoke` passes 115 assertions, including strict DTO/schema enum parity and current publisher-sample kind coverage. `jsonschema` 4.19.2 validated both the tracked 10-artifact HybridCPU project and stored Core manifest SHA-256 `5F79AC7E09355CCC3FA921B2CC384551F9C1C22207D1F240FE7AA3B97C22278C` (7 artifacts); an in-memory unknown-kind mutation was rejected at `artifacts[0].kind`. Runtime loading remains the admission path; schema validity does not authenticate producer lineage or physical claims.
 
 ## Digest and status boundaries
 

@@ -17,13 +17,15 @@
     "md5Base64FromVaultLink": "+1hKUJeH+uFmJ24UjnUk3g==",
     "sha256": "F3F1EEAA18F327503F72CC45DCEF5B1514EC2E89726EC53B4553BF4F951168A3",
     "installedBinarySha256": "FCD7DCFC37D329BD43A7EDE75805319A2E70E6879DA11D42B4FD1C2E50E645C3",
+    "licenseFile": "OPENROAD-LICENSE.txt",
+    "licenseFileSha256": "E4C62605DEDC27267BA0B1B987F6F86355B4E20362EBDEB07A59A792A260D29B",
     "installCommand": "sudo apt-get install ./openroad_26Q2-1164-g08f67ee5ec_amd64-ubuntu-24.04.deb"
   },
   "aptRuntimeManifest": {
     "path": "openroad-ubuntu-24.04-packages.json",
-    "sha256": "3F5B55D77733E60E7166678032CC08E6ECE7FFC3CD70ADE4D93DDCB79803AC17",
-    "installedPackageCount": 569,
-    "note": "Full observed dpkg package/version/architecture inventory after installation; Ubuntu archive package contents are not vendored here."
+    "sha256": "2C302B879968FE4114583C0E6ECB15DDE259705CDF5741BA9696C5C48C58B844",
+    "installedPackageCount": 570,
+    "note": "Full observed dpkg package/version/architecture inventory after OpenROAD and bubblewrap installation; Ubuntu archive package contents are not vendored here."
   },
   "limits": {
     "compatibility": "Built for Ubuntu 24.04; not runnable from the existing Ubuntu 26.04 profile because libpython3.12t64 is unavailable there.",

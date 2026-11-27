@@ -71,21 +71,38 @@ if (publication)
         Check(sourceInventory.ProducerAdmissionDisposition == "incomplete-unqualified" &&
             sourceInventory.CapturedSourceFiles?.Count > 0,
             "source inventory admits captured C# identities only as incomplete/unqualified");
-        Check(sourceInventory.SourceReachability is null &&
-            sourceInventory.ProducerAdmissionDisposition == "incomplete-unqualified" &&
-            new int?[]
-            {
-                sourceInventory.ProducerCheckedFiles,
-                sourceInventory.ProducerCheckedImports,
-                sourceInventory.ProducerCheckedImportProjects,
-                sourceInventory.ProducerImportFileOccurrences
-            }.All(count => count is null or >= 0),
-            "producer capture/import claims remain unqualified, bounded when present, and separate from source reachability");
+        int? checkedFiles = sourceInventory.ProducerCheckedFiles;
+        int? checkedImports = sourceInventory.ProducerCheckedImports;
+        int? checkedProjects = sourceInventory.ProducerCheckedImportProjects;
+        int? importOccurrences = sourceInventory.ProducerImportFileOccurrences;
+        bool producerCountsBounded =
+            (checkedFiles is null or >= 0 and <= 20_000) &&
+            (checkedImports is null or >= 1 and <= 4_096) &&
+            (checkedProjects is null or >= 1 and <= 101) &&
+            (importOccurrences is null or >= 1 and <= 413_696) &&
+            (checkedProjects is null) == (importOccurrences is null) &&
+            (checkedImports is null || importOccurrences is null || importOccurrences >= checkedImports);
+        StudioSourceReachabilitySummary? producerReachability = sourceInventory.SourceReachability;
+        bool producerReachabilityBounded = producerReachability is null ||
+            (producerReachability.TypeCount is > 0 and <= 20_000 &&
+             producerReachability.ReportSha256.Length == 64 &&
+             producerReachability.ReportSha256.All(char.IsAsciiHexDigit));
+        Check(sourceInventory.ProducerAdmissionDisposition == "incomplete-unqualified" &&
+            producerCountsBounded && producerReachabilityBounded,
+            "producer capture/import/reachability claims remain incomplete and satisfy the bounded consumer schema");
         IReadOnlyList<SourceAdmissionRow> admission = SourceAdmissionProjection.Build(sourceInventory, stale: false);
+        string reachabilityValue = admission.Single(row => row.Label == "Source reachability").Value;
+        string generatedValue = admission.Single(row => row.Label == "Generated source provenance").Value;
+        bool generatedSourceClaimsUnqualified = (sourceInventory.GeneratedSourceFiles?.Count ?? 0) == 0
+            ? generatedValue == "Not published"
+            : sourceInventory.GeneratedSourceProvenance?.Status == "opt-in-unqualified"
+                ? generatedValue.EndsWith("opt-in-unqualified", StringComparison.Ordinal)
+                : generatedValue.EndsWith("provenance unavailable", StringComparison.Ordinal);
         Check(admission.Any(row => row.Label == "Roslyn/Csc admission" && row.Value == "Not established") &&
-            admission.Any(row => row.Label == "Source reachability" && row.Value == "Not established") &&
-            admission.Any(row => row.Label == "Generated source provenance" && row.Value == "Not published"),
-            "source admission projection preserves missing Roslyn, reachability and generator provenance");
+            reachabilityValue == (producerReachability is { ProducerCheckedEdges: true }
+                ? "Producer-supplied, unverified" : "Not established") &&
+            generatedSourceClaimsUnqualified,
+            "source admission projection preserves missing Roslyn admission and keeps producer reachability/generator claims unverified");
     }
 }
 else if (faultWinner)

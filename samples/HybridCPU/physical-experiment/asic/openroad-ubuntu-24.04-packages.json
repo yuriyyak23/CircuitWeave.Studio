@@ -107,6 +107,11 @@
       "architecture": "amd64"
     },
     {
+      "package": "bubblewrap",
+      "version": "0.9.0-1ubuntu0.3",
+      "architecture": "amd64"
+    },
+    {
       "package": "byobu",
       "version": "6.11-0ubuntu1.1",
       "architecture": "all"

@@ -9,6 +9,922 @@ using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.WaveformViewers;
 
+if (args.Length == 4 && args[0] == "--opensta-wsl-experiment")
+{
+    ExternalToolProfile staProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    OpenStaWslRuntimeProfile runtime = staProfile.OpenStaWslRuntime ?? throw new InvalidDataException("Missing pinned OpenSTA runtime.");
+    YosysWslRuntimeProfile cgroup = staProfile.YosysWslRuntime ?? throw new InvalidDataException("Missing pinned cgroup helper runtime.");
+    OpenRoadWslRuntimeProfile sandbox = staProfile.OpenRoadWslRuntime ?? throw new InvalidDataException("Missing pinned bubblewrap runtime.");
+    OpenStaSampleExperimentProfile experiment = staProfile.OpenStaSampleExperiment ?? throw new InvalidDataException("Missing pinned OpenSTA sample inputs.");
+    OpenStaWslRuntimeSnapshot snapshot = await OpenStaWslRuntimeSnapshot.CaptureAsync(runtime);
+    Console.WriteLine("PASS OpenSTA runtime lock and files · " + snapshot.Files.Count + " files · " + snapshot.TotalBytes + " bytes · identity " + snapshot.Profile.IdentitySha256);
+    byte[] source = await File.ReadAllBytesAsync(args[2]);
+    string sourceSha = Convert.ToHexString(SHA256.HashData(source));
+    RecordingToolProcessRunner deniedRunner = new();
+    OpenStaWslTimingResult denied = await new OpenStaWslTimingRun(deniedRunner).RunAsync(runtime, cgroup, sandbox, experiment,
+        experiment.ArtifactId, experiment.Top, source, sourceSha, userApproved: false);
+    if (denied.Status != ToolRunStatus.Blocked || deniedRunner.Results.Count != 0) throw new Exception("OpenSTA launched without explicit consent.");
+    RecordingToolProcessRunner mismatchRunner = new();
+    byte[] changedSource = [.. source]; changedSource[0] ^= 1;
+    OpenStaWslTimingResult mismatch = await new OpenStaWslTimingRun(mismatchRunner).RunAsync(runtime, cgroup, sandbox, experiment,
+        experiment.ArtifactId, experiment.Top, changedSource, sourceSha, userApproved: true);
+    if (mismatch.Status != ToolRunStatus.Blocked || mismatchRunner.Results.Count != 0) throw new Exception("Mismatched OpenSTA source launched a process.");
+    RecordingToolProcessRunner missingRunner = new();
+    OpenStaWslTimingResult missing = await new OpenStaWslTimingRun(missingRunner).RunAsync(runtime with
+        { RuntimeDirectory = Path.Combine(Path.GetTempPath(), "cw-opensta-missing-" + Guid.NewGuid().ToString("N")) },
+        cgroup, sandbox, experiment, experiment.ArtifactId, experiment.Top, source, sourceSha, userApproved: true);
+    if (missing.Status != ToolRunStatus.Blocked || missingRunner.Results.Count != 0) throw new Exception("Missing OpenSTA runtime did not fail closed before process launch.");
+    Console.WriteLine("PASS approval refusal, altered-source refusal and unavailable-runtime refusal without process launch.");
+    string substExe = Path.Combine(Environment.SystemDirectory, "subst.exe");
+    string? unusedDrive = new[] { "Z:", "Y:", "X:", "W:" }.FirstOrDefault(drive => !Directory.Exists(drive + "\\"));
+    if (unusedDrive is null) throw new Exception("No unused drive letter is available for the OpenSTA alias probe.");
+    async Task CheckOpenStaDriveAliasAsync(string target, OpenStaWslRuntimeProfile staProfile,
+        YosysWslRuntimeProfile cgroupProfile, OpenRoadWslRuntimeProfile sandboxProfile,
+        OpenStaSampleExperimentProfile sampleExperiment, string probeName)
+    {
+        ProcessStartInfo mapInfo = new(substExe); mapInfo.ArgumentList.Add(unusedDrive); mapInfo.ArgumentList.Add(target);
+        using (Process map = Process.Start(mapInfo) ?? throw new InvalidOperationException("Could not start SUBST."))
+        { await map.WaitForExitAsync(); if (map.ExitCode != 0) throw new Exception("SUBST mapping failed for " + probeName + "."); }
+        try
+        {
+            RecordingToolProcessRunner aliasRunner = new();
+            string aliasRoot = unusedDrive + "\\";
+            if (probeName == "OpenSTA runtime") staProfile = staProfile with { RuntimeDirectory = aliasRoot };
+            else if (probeName == "OpenSTA lock") staProfile = staProfile with { LockFilePath = aliasRoot + Path.GetFileName(staProfile.LockFilePath) };
+            else if (probeName == "cgroup helper runtime") cgroupProfile = cgroupProfile with { RuntimeDirectory = aliasRoot };
+            else if (probeName == "bubblewrap runtime") sandboxProfile = sandboxProfile with { RuntimeDirectory = aliasRoot };
+            else if (probeName == "bubblewrap lock") sandboxProfile = sandboxProfile with { LockFilePath = aliasRoot + Path.GetFileName(sandboxProfile.LockFilePath) };
+            else if (probeName == "bubblewrap Liberty") sandboxProfile = sandboxProfile with { LibertyPath = aliasRoot + Path.GetFileName(sandboxProfile.LibertyPath) };
+            else if (probeName == "bubblewrap technology LEF") sandboxProfile = sandboxProfile with { TechnologyLefPath = aliasRoot + Path.GetFileName(sandboxProfile.TechnologyLefPath) };
+            else if (probeName == "bubblewrap cell LEF") sandboxProfile = sandboxProfile with { CellLefPath = aliasRoot + Path.GetFileName(sandboxProfile.CellLefPath) };
+            else if (probeName == "sample netlist") sampleExperiment = sampleExperiment with { NetlistPath = aliasRoot + Path.GetFileName(sampleExperiment.NetlistPath) };
+            else if (probeName == "sample Liberty") sampleExperiment = sampleExperiment with { LibertyPath = aliasRoot + Path.GetFileName(sampleExperiment.LibertyPath) };
+            else if (probeName == "sample SDC") sampleExperiment = sampleExperiment with { SdcPath = aliasRoot + Path.GetFileName(sampleExperiment.SdcPath) };
+            OpenStaWslTimingResult aliasResult = await new OpenStaWslTimingRun(aliasRunner).RunAsync(
+                staProfile, cgroupProfile, sandboxProfile, sampleExperiment, sampleExperiment.ArtifactId,
+                sampleExperiment.Top, source, sourceSha, userApproved: true);
+            if (aliasResult.Status != ToolRunStatus.Blocked || aliasRunner.Launches.Count != 0)
+                throw new Exception("OpenSTA accepted an aliased " + probeName + " path: " + aliasResult.Status + " " + aliasResult.Message);
+            Console.WriteLine("PASS OpenSTA SUBST alias refused before process launch · " + probeName + ".");
+        }
+        finally
+        {
+            ProcessStartInfo unmapInfo = new(substExe); unmapInfo.ArgumentList.Add("/D"); unmapInfo.ArgumentList.Add(unusedDrive);
+            using Process unmap = Process.Start(unmapInfo) ?? throw new InvalidOperationException("Could not remove SUBST fixture.");
+            await unmap.WaitForExitAsync(); if (unmap.ExitCode != 0) throw new Exception("SUBST cleanup failed for " + probeName + ".");
+        }
+    }
+    await CheckOpenStaDriveAliasAsync(runtime.RuntimeDirectory, runtime, cgroup, sandbox, experiment, "OpenSTA runtime");
+    await CheckOpenStaDriveAliasAsync(Path.GetDirectoryName(runtime.LockFilePath)!, runtime, cgroup, sandbox, experiment, "OpenSTA lock");
+    await CheckOpenStaDriveAliasAsync(cgroup.RuntimeDirectory, runtime, cgroup, sandbox, experiment, "cgroup helper runtime");
+    await CheckOpenStaDriveAliasAsync(sandbox.RuntimeDirectory, runtime, cgroup, sandbox, experiment, "bubblewrap runtime");
+    await CheckOpenStaDriveAliasAsync(Path.GetDirectoryName(sandbox.LockFilePath)!, runtime, cgroup, sandbox, experiment, "bubblewrap lock");
+    await CheckOpenStaDriveAliasAsync(Path.GetDirectoryName(sandbox.LibertyPath)!, runtime, cgroup, sandbox, experiment, "bubblewrap Liberty");
+    await CheckOpenStaDriveAliasAsync(Path.GetDirectoryName(sandbox.TechnologyLefPath)!, runtime, cgroup, sandbox, experiment, "bubblewrap technology LEF");
+    await CheckOpenStaDriveAliasAsync(Path.GetDirectoryName(sandbox.CellLefPath)!, runtime, cgroup, sandbox, experiment, "bubblewrap cell LEF");
+    await CheckOpenStaDriveAliasAsync(Path.GetDirectoryName(experiment.NetlistPath)!, runtime, cgroup, sandbox, experiment, "sample netlist");
+    await CheckOpenStaDriveAliasAsync(Path.GetDirectoryName(experiment.LibertyPath)!, runtime, cgroup, sandbox, experiment, "sample Liberty");
+    await CheckOpenStaDriveAliasAsync(Path.GetDirectoryName(experiment.SdcPath)!, runtime, cgroup, sandbox, experiment, "sample SDC");
+    string junctionPath = Path.Combine(Path.GetTempPath(), "cw-opensta-junction-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        string escapedJunction = junctionPath.Replace("'", "''", StringComparison.Ordinal);
+        string escapedTarget = runtime.RuntimeDirectory.Replace("'", "''", StringComparison.Ordinal);
+        string junctionCommand = "$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path '" + escapedJunction +
+            "' -Target '" + escapedTarget + "' | Out-Null";
+        ProcessStartInfo junctionInfo = new(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell\\v1.0\\powershell.exe"))
+        { UseShellExecute = false, RedirectStandardError = true, CreateNoWindow = true };
+        junctionInfo.ArgumentList.Add("-NoProfile"); junctionInfo.ArgumentList.Add("-NonInteractive");
+        junctionInfo.ArgumentList.Add("-Command"); junctionInfo.ArgumentList.Add(junctionCommand);
+        using (Process createJunction = Process.Start(junctionInfo) ?? throw new InvalidOperationException("Could not start junction fixture helper."))
+        {
+            if (!createJunction.WaitForExit(15000)) { createJunction.Kill(entireProcessTree: true); throw new TimeoutException("OpenSTA junction fixture helper timed out."); }
+            string junctionError = createJunction.StandardError.ReadToEnd();
+            if (createJunction.ExitCode != 0) throw new Exception("Could not create OpenSTA junction fixture: " + junctionError);
+        }
+        RecordingToolProcessRunner junctionRunner = new();
+        OpenStaWslTimingResult junctionResult = await new OpenStaWslTimingRun(junctionRunner).RunAsync(
+            runtime with { RuntimeDirectory = junctionPath }, cgroup, sandbox, experiment,
+            experiment.ArtifactId, experiment.Top, source, sourceSha, userApproved: true);
+        if (junctionResult.Status != ToolRunStatus.Blocked || junctionRunner.Launches.Count != 0)
+            throw new Exception("OpenSTA accepted a junction-backed runtime root: " + junctionResult.Status + " " + junctionResult.Message);
+        Console.WriteLine("PASS OpenSTA directory-junction runtime path refused before process launch.");
+    }
+    finally
+    {
+        if (Directory.Exists(junctionPath)) Directory.Delete(junctionPath);
+    }
+    string symlinkPath = Path.Combine(Path.GetTempPath(), "cw-opensta-symlink-" + Guid.NewGuid().ToString("N"));
+    bool symlinkCreated = false;
+    try
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(symlinkPath, runtime.RuntimeDirectory);
+            symlinkCreated = true;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            Console.WriteLine("NOTRUN OpenSTA symbolic-link fixture: host denied unprivileged link creation (" + ex.GetType().Name + ": " + ex.Message + ").");
+        }
+        catch (IOException ex) when (ex.HResult == unchecked((int)0x80070005) || ex.HResult == unchecked((int)0x80070522))
+        {
+            Console.WriteLine("NOTRUN OpenSTA symbolic-link fixture: host denied unprivileged link creation (" + ex.GetType().Name + ": " + ex.Message + ").");
+        }
+        if (symlinkCreated)
+        {
+            if ((File.GetAttributes(symlinkPath) & FileAttributes.ReparsePoint) == 0)
+                throw new IOException("The OpenSTA symbolic-link fixture lacks its reparse-point attribute.");
+            RecordingToolProcessRunner symlinkRunner = new();
+            OpenStaWslTimingResult symlinkResult = await new OpenStaWslTimingRun(symlinkRunner).RunAsync(
+                runtime with { RuntimeDirectory = symlinkPath }, cgroup, sandbox, experiment,
+                experiment.ArtifactId, experiment.Top, source, sourceSha, userApproved: true);
+            if (symlinkResult.Status != ToolRunStatus.Blocked || symlinkRunner.Launches.Count != 0)
+                throw new Exception("OpenSTA accepted a symbolic-link-backed runtime root: " + symlinkResult.Status + " " + symlinkResult.Message);
+            Console.WriteLine("PASS OpenSTA symbolic-link runtime path refused before process launch.");
+        }
+    }
+    finally
+    {
+        if (symlinkCreated && Directory.Exists(symlinkPath)) Directory.Delete(symlinkPath);
+    }
+    string ancestorFixture = Path.Combine(Path.GetTempPath(), "cw-opensta-ancestor-race-" + Guid.NewGuid().ToString("N"));
+    string displacedFixture = ancestorFixture + ".original";
+    string outsideFixture = Path.Combine(Path.GetTempPath(), "cw-opensta-ancestor-target-" + Guid.NewGuid().ToString("N"));
+    string stageBase = Path.Combine(ancestorFixture, "parent", "workspace");
+    string outsideStageBase = Path.Combine(outsideFixture, "parent", "workspace");
+    string stageDirectoryName = "stage-" + Guid.NewGuid().ToString("N");
+    string raceStagePath = Path.Combine(stageBase, stageDirectoryName);
+    string outsideStagePath = Path.Combine(outsideStageBase, stageDirectoryName);
+    string parentJunction = Path.Combine(ancestorFixture, "parent-alias");
+    Directory.CreateDirectory(stageBase);
+    Directory.CreateDirectory(outsideStagePath);
+    bool ancestorSwapped = false;
+    try
+    {
+        RecordingToolProcessRunner ancestorRunner = new();
+        DirectoryInfo CreateRaceStage()
+        {
+            Directory.CreateDirectory(raceStagePath);
+            return new DirectoryInfo(raceStagePath);
+        }
+        void SwapStageAncestorAfterCheck(string checkedPath)
+        {
+            if (!ancestorSwapped && string.Equals(checkedPath, raceStagePath, StringComparison.OrdinalIgnoreCase))
+            {
+                Directory.Move(ancestorFixture, displacedFixture);
+                ProcessStartInfo createAlias = new(Path.Combine(Environment.SystemDirectory, "cmd.exe"))
+                {
+                    UseShellExecute = false, CreateNoWindow = true,
+                    RedirectStandardError = true, RedirectStandardOutput = true,
+                    Arguments = "/d /c mklink /J \"" + ancestorFixture + "\" \"" + outsideFixture + "\""
+                };
+                using Process create = Process.Start(createAlias) ?? throw new InvalidOperationException("Could not start OpenSTA ancestor-junction fixture.");
+                if (!create.WaitForExit(5000)) { create.Kill(entireProcessTree: true); throw new TimeoutException("OpenSTA ancestor-junction fixture timed out."); }
+                if (create.ExitCode != 0 || (File.GetAttributes(ancestorFixture) & FileAttributes.ReparsePoint) == 0)
+                    throw new IOException("Could not create OpenSTA ancestor-junction fixture: " + create.StandardError.ReadToEnd() + create.StandardOutput.ReadToEnd());
+                ancestorSwapped = true;
+            }
+        }
+        OpenStaWslTimingResult ancestorResult = await new OpenStaWslTimingRun(ancestorRunner,
+            enforceGuestCgroup: true, testOnlyStageFactory: CreateRaceStage,
+            testOnlyAfterPathCheck: SwapStageAncestorAfterCheck).RunAsync(
+                runtime, cgroup, sandbox, experiment, experiment.ArtifactId, experiment.Top,
+                source, sourceSha, userApproved: true);
+        if (!ancestorSwapped || ancestorResult.Status != ToolRunStatus.Blocked || ancestorRunner.Launches.Count != 0)
+            throw new Exception("OpenSTA accepted a stage-ancestor junction swap or launched WSL: " +
+                ancestorResult.Status + " " + ancestorResult.Message + " swapped=" + ancestorSwapped +
+                " launches=" + ancestorRunner.Launches.Count);
+        Console.WriteLine("PASS OpenSTA ancestor above private stage base swapped after path-check; no-follow open refused before WSL launch.");
+    }
+    finally
+    {
+        if (Directory.Exists(ancestorFixture) && (File.GetAttributes(ancestorFixture) & FileAttributes.ReparsePoint) != 0)
+            Directory.Delete(ancestorFixture, recursive: false);
+        if (Directory.Exists(displacedFixture) && !Directory.Exists(ancestorFixture))
+            Directory.Move(displacedFixture, ancestorFixture);
+        if (Directory.Exists(raceStagePath)) Directory.Delete(raceStagePath, recursive: true);
+        if (Directory.Exists(ancestorFixture)) Directory.Delete(ancestorFixture, recursive: true);
+        if (Directory.Exists(outsideFixture)) Directory.Delete(outsideFixture, recursive: true);
+    }
+    async Task CheckConfiguredPathJunctionAsync(string targetDirectory, string? childName, bool directory, string label)
+    {
+        string fixtureRoot = Path.Combine(Path.GetTempPath(), "cw-opensta-path-junction-" + Guid.NewGuid().ToString("N"));
+        string link = Path.Combine(fixtureRoot, "target");
+        Directory.CreateDirectory(fixtureRoot);
+        try
+        {
+            ProcessStartInfo mklink = new(Path.Combine(Environment.SystemDirectory, "cmd.exe"))
+            {
+                UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardError = true, RedirectStandardOutput = true,
+                Arguments = "/d /c mklink /J \"" + link + "\" \"" + targetDirectory + "\""
+            };
+            using (Process create = Process.Start(mklink) ?? throw new InvalidOperationException("Could not start path-junction helper."))
+            {
+                if (!create.WaitForExit(5000)) { create.Kill(entireProcessTree: true); throw new TimeoutException("Path-junction helper timed out."); }
+                if (create.ExitCode != 0 || (File.GetAttributes(link) & FileAttributes.ReparsePoint) == 0)
+                    throw new IOException("Could not create path-junction fixture " + label + ": " + create.StandardError.ReadToEnd() + create.StandardOutput.ReadToEnd());
+            }
+            string candidate = childName is null ? link : Path.Combine(link, childName);
+            bool denied = false;
+            try { SafeToolPaths.CheckComponentsNoLinks(candidate, directory); }
+            catch (IOException ex) when (ex.Message.Contains("Reparse point or symbolic link rejected", StringComparison.Ordinal))
+            { denied = true; }
+            if (!denied) throw new Exception("Configured path validator accepted a junction for " + label + ".");
+            Console.WriteLine("PASS configured path validator refused directory-junction component · " + label + ".");
+        }
+        finally
+        {
+            if (Directory.Exists(link)) Directory.Delete(link, recursive: false);
+            if (Directory.Exists(fixtureRoot)) Directory.Delete(fixtureRoot, recursive: false);
+        }
+    }
+    await CheckConfiguredPathJunctionAsync(runtime.RuntimeDirectory, null, true, "OpenSTA runtime root");
+    await CheckConfiguredPathJunctionAsync(Path.GetDirectoryName(runtime.LockFilePath)!, Path.GetFileName(runtime.LockFilePath), false, "OpenSTA lock file");
+    await CheckConfiguredPathJunctionAsync(cgroup.RuntimeDirectory, null, true, "cgroup helper runtime root");
+    await CheckConfiguredPathJunctionAsync(sandbox.RuntimeDirectory, null, true, "bubblewrap runtime root");
+    await CheckConfiguredPathJunctionAsync(Path.GetDirectoryName(sandbox.LockFilePath)!, Path.GetFileName(sandbox.LockFilePath), false, "bubblewrap lock file");
+    await CheckConfiguredPathJunctionAsync(Path.GetDirectoryName(sandbox.LibertyPath)!, Path.GetFileName(sandbox.LibertyPath), false, "bubblewrap Liberty");
+    await CheckConfiguredPathJunctionAsync(Path.GetDirectoryName(sandbox.TechnologyLefPath)!, Path.GetFileName(sandbox.TechnologyLefPath), false, "bubblewrap technology LEF");
+    await CheckConfiguredPathJunctionAsync(Path.GetDirectoryName(sandbox.CellLefPath)!, Path.GetFileName(sandbox.CellLefPath), false, "bubblewrap cell LEF");
+    await CheckConfiguredPathJunctionAsync(Path.GetDirectoryName(experiment.NetlistPath)!, Path.GetFileName(experiment.NetlistPath), false, "sample netlist");
+    await CheckConfiguredPathJunctionAsync(Path.GetDirectoryName(experiment.LibertyPath)!, Path.GetFileName(experiment.LibertyPath), false, "sample Liberty");
+    await CheckConfiguredPathJunctionAsync(Path.GetDirectoryName(experiment.SdcPath)!, Path.GetFileName(experiment.SdcPath), false, "sample SDC");
+    async Task<(OpenStaWslTimingResult Result, bool StageRemoved, string CleanupOutput)> RunOpenStaFaultProbeAsync(
+        string label, string script, TimeSpan? wall = null, long? memory = null)
+    {
+        RecordingToolProcessRunner probeRunner = new();
+        List<string> cleanupOutput = [];
+        OpenStaWslTimingRun probe = new(probeRunner, enforceGuestCgroup: true,
+            testOnlyScript: script, testOnlyWallBudget: wall, testOnlyMemoryLimitBytes: memory,
+            testOnlyCleanupOutputObserver: cleanupOutput.Add);
+        OpenStaWslTimingResult result = await probe.RunAsync(runtime, cgroup, sandbox, experiment,
+            experiment.ArtifactId, experiment.Top, source, sourceSha, userApproved: true);
+        string? stage = probeRunner.Launches.FirstOrDefault()?.WorkingDirectory;
+        bool removed = stage is not null && !Directory.Exists(stage);
+        if (!removed) throw new Exception("OpenSTA " + label + " probe did not remove its staging directory.");
+        if (cleanupOutput.Count != 1 || !cleanupOutput[0].Contains("cgroup-oom-kill=", StringComparison.Ordinal))
+            throw new Exception("OpenSTA " + label + " probe did not report a confirmed cgroup cleanup counter.");
+        return (result, removed, cleanupOutput[0]);
+    }
+    (OpenStaWslTimingResult outputProbe, _, _) = await RunOpenStaFaultProbeAsync(
+        "output cap", "puts [string repeat X 300000]\nexit\n");
+    if (outputProbe.Status != ToolRunStatus.OutputLimitExceeded)
+        throw new Exception("OpenSTA oversized-output probe was not capped: " + outputProbe.Status + " " + outputProbe.Message);
+    Console.WriteLine("PASS live OpenSTA output cap · oversized guest output withheld · staging removed.");
+    (OpenStaWslTimingResult wallProbe, _, _) = await RunOpenStaFaultProbeAsync(
+        "wall timeout", "while {1} {}\n", TimeSpan.FromSeconds(3));
+    if (wallProbe.Status != ToolRunStatus.Blocked || !wallProbe.Message.Contains("3-second host wall limit", StringComparison.Ordinal))
+        throw new Exception("OpenSTA CPU-bound probe did not fail closed at wall cap: " + wallProbe.Status + " " + wallProbe.Message);
+    Console.WriteLine("PASS live OpenSTA CPU-bound wall limit · cgroup cleanup returned successfully · staging removed.");
+    (OpenStaWslTimingResult memoryProbe, _, string memoryCleanup) = await RunOpenStaFaultProbeAsync(
+        "memory cap", "set pressure [string repeat X 268435456]\nputs [string length $pressure]\nexit\n",
+        TimeSpan.FromSeconds(15), 128L * 1024 * 1024);
+    Match oomMatch = Regex.Match(memoryCleanup, @"(?m)^cgroup-oom-kill=(?<count>\d+)$");
+    if (memoryProbe.Status != ToolRunStatus.Blocked || !oomMatch.Success ||
+        !int.TryParse(oomMatch.Groups["count"].Value, out int oomKills) || oomKills < 1)
+        throw new Exception("OpenSTA memory-pressure probe returned a result: " + memoryProbe.Status + " " + memoryProbe.Message);
+    Console.WriteLine("PASS live OpenSTA 128 MiB cgroup memory cap · oom_kill=" + oomKills + " · no result admitted · cgroup cleanup returned successfully · staging removed.");
+    List<string> refusedStagedMutation = [];
+    OpenStaWslTimingRun runner = new(new BoundedProcessRunner(), enforceGuestCgroup: true,
+        testOnlyBeforeLaunch: stagedFiles =>
+        {
+            foreach (string path in stagedFiles)
+            {
+                bool deniedWrite = false;
+                try
+                {
+                    using FileStream mutation = new(path, FileMode.Open, FileAccess.Write, FileShare.None);
+                    mutation.WriteByte(0x43);
+                }
+                catch (IOException) { deniedWrite = true; }
+                catch (UnauthorizedAccessException) { deniedWrite = true; }
+                if (!deniedWrite) throw new InvalidDataException("OpenSTA staged-input write lease did not deny mutation: " + Path.GetFileName(path));
+                refusedStagedMutation.Add(Path.GetFileName(path));
+            }
+        });
+    OpenStaWslTimingResult first = await runner.RunAsync(runtime, cgroup, sandbox, experiment,
+        experiment.ArtifactId, experiment.Top, source, sourceSha, userApproved: true);
+    if (first.Status != ToolRunStatus.CompletedUnqualified || refusedStagedMutation.Count != 4 ||
+        !refusedStagedMutation.Contains("mapped.v") || !refusedStagedMutation.Contains("sky130hd_tt.lib") ||
+        !refusedStagedMutation.Contains("experiment.sdc") || !refusedStagedMutation.Contains("run.tcl"))
+        throw new Exception("OpenSTA staged collateral mutation was not refused before launch for every pinned input.");
+    Console.WriteLine("PASS OpenSTA staged-input mutation refused under live read leases · netlist, Liberty, SDC and Tcl.");
+    OpenStaWslTimingRun repeatRunner = new();
+    OpenStaWslTimingResult second = await repeatRunner.RunAsync(runtime, cgroup, sandbox, experiment,
+        experiment.ArtifactId, experiment.Top, source, sourceSha, userApproved: true);
+    if (first.Status != ToolRunStatus.CompletedUnqualified || second.Status != ToolRunStatus.CompletedUnqualified ||
+        first.TimingReportSha256 != second.TimingReportSha256 || first.WorstSlackNs != second.WorstSlackNs ||
+        first.WorstSlackNs != -0.07898 || first.Startpoint != "b[1]" || first.Endpoint != "result[31]")
+        throw new Exception("Repeated isolated OpenSTA UI-provider experiment was not byte/metric stable: status=" + first.Status + "/" + second.Status + " slack=" + first.WorstSlackNs + "/" + second.WorstSlackNs + " path=" + first.Startpoint + "->" + first.Endpoint + "/" + second.Startpoint + "->" + second.Endpoint + " report=" + first.TimingReportSha256 + "/" + second.TimingReportSha256 + " messages=" + first.Message + " / " + second.Message);
+    await File.WriteAllTextAsync(args[3], first.TimingReport ?? "", new UTF8Encoding(false));
+    Console.WriteLine("PASS explicit isolated OpenSTA repeat · slack=" + first.WorstSlackNs + " ns · path=" + first.Startpoint + " -> " + first.Endpoint +
+        " · report SHA-256=" + first.TimingReportSha256 + " · " + args[3]);
+    return;
+}
+
+if (args.Length == 5 && args[0] == "--icarus-wsl-experiment")
+{
+    await IcarusExperimentReplay.RunAsync(args);
+    return;
+}
+
+if ((args.Length is 5 or 6) && args[0] == "--icarus-wsl-wall-timeout-probe")
+{
+    await IcarusExperimentReplay.RunWallTimeoutProbeAsync(args);
+    return;
+}
+
+if (args.Length == 5 && args[0] == "--icarus-wsl-production-cpu-limit-probe")
+{
+    await IcarusExperimentReplay.RunProductionCpuLimitProbeAsync(args);
+    return;
+}
+
+if (args.Length == 5 && args[0] == "--icarus-wsl-production-memory-cap-probe")
+{
+    await IcarusExperimentReplay.RunProductionMemoryCapProbeAsync(args);
+    return;
+}
+
+if (args.Length == 5 && args[0] == "--icarus-wsl-cpu-quota-probe")
+{
+    await IcarusExperimentReplay.RunCpuQuotaProbeAsync(args);
+    return;
+}
+
+if (args.Length == 5 && args[0] == "--icarus-core-activity")
+{
+    await IcarusExperimentReplay.RunCoreActivityAsync(args);
+    return;
+}
+
+if (args.Length == 2 && args[0] == "--yosys-wsl-wall-timeout-probe")
+{
+    ExternalToolProfile timeoutProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile runtime = timeoutProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no pinned WSL Yosys runtime.");
+    const int xorStages = 400_000;
+    const string top = "yosys_wall_timeout_probe";
+    string sourceText = "module " + top + "(input [63:0] a, input seed, output y);\n" +
+        "localparam integer N = " + xorStages + ";\nwire [N:0] chain;\nassign chain[0] = seed;\n" +
+        "genvar i;\ngenerate for (i=0; i<N; i=i+1) begin: stages\n" +
+        "assign chain[i+1] = chain[i] ^ a[i % 64];\nend endgenerate\nassign y = chain[N];\nendmodule\n";
+    byte[] source = Encoding.UTF8.GetBytes(sourceText);
+    string sourceSha = Convert.ToHexString(SHA256.HashData(source));
+    YosysLiveTimeoutProbeRunner yosysTimeoutRunner = new(runtime.Distribution);
+    DateTimeOffset started = DateTimeOffset.UtcNow;
+    YosysWslStructuralResult result = await new YosysWslStructuralRun(yosysTimeoutRunner,
+        2 * 1024 * 1024, YosysWslTestProbe.WallTimeout, enforceGuestCgroup: true,
+        wallBudget: TimeSpan.FromSeconds(20)).RunAsync(runtime, "yosys_wall_timeout_probe.sv", source,
+        sourceSha, top, userApproved: true);
+    double elapsedMilliseconds = (DateTimeOffset.UtcNow - started).TotalMilliseconds;
+    bool cleanupConfirmed = yosysTimeoutRunner.CleanupCalls == 2 &&
+        yosysTimeoutRunner.CleanupExitCodes.Count == 2 && yosysTimeoutRunner.CleanupExitCodes.All(code => code == 0) &&
+        yosysTimeoutRunner.CleanupErrors.All(string.IsNullOrEmpty) &&
+        yosysTimeoutRunner.CleanupOutput.Contains("cgroup-oom-kill=0", StringComparison.Ordinal);
+    bool stageRemoved = yosysTimeoutRunner.AnalysisWorkingDirectory is { } stage && !Directory.Exists(stage);
+    bool guestProcessExited = yosysTimeoutRunner.ObservedWslProcessExited();
+    if (result.Status != ToolRunStatus.Blocked || result.Json is not null || result.JsonSha256 is not null ||
+        !result.Message.Contains("20-second wall limit", StringComparison.Ordinal) ||
+        !yosysTimeoutRunner.ObservedPinnedYosys || !cleanupConfirmed || !guestProcessExited || !stageRemoved)
+    {
+        string phases = "observedYosys=" + yosysTimeoutRunner.ObservedPinnedYosys +
+            "; lastGuestProbe=" + yosysTimeoutRunner.LastGuestProbe +
+            "; cleanupCalls=" + yosysTimeoutRunner.CleanupCalls +
+            "; cleanupExitCodes=" + string.Join(",", yosysTimeoutRunner.CleanupExitCodes) +
+            "; cleanupErrors=" + string.Join(" || ", yosysTimeoutRunner.CleanupErrors) +
+            "; cleanup=" + yosysTimeoutRunner.CleanupOutput +
+            "; guestWslExited=" + guestProcessExited + "; stageRemoved=" + stageRemoved;
+        throw new Exception("The live product Yosys guest did not fail closed on wall timeout: " +
+            result.Status + " · " + result.Message + " · phases=" + phases);
+    }
+    string profileSha = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(args[1])));
+    string resultsDirectory = Path.Combine(Directory.GetCurrentDirectory(), "samples", "HybridCPU",
+        "physical-experiment", "results");
+    Directory.CreateDirectory(resultsDirectory);
+    string receiptPath = Path.Combine(resultsDirectory, "yosys-live-wall-timeout-" +
+        DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".json");
+    var receipt = new
+    {
+        schema = "circuitweave.studio.yosys-live-wall-timeout-probe/v1",
+        completedAtUtc = DateTimeOffset.UtcNow,
+        profileSha256 = profileSha,
+        artifactId = "yosys_wall_timeout_probe.sv",
+        top,
+        sourceSha256 = sourceSha,
+        sourceBytes = source.Length,
+        generatedXorStages = xorStages,
+        yosysVersion = runtime.ExpectedVersionOutput,
+        yosysExecutableSha256 = runtime.FileSha256["usr/bin/yosys"],
+        yosysRuntimeIdentitySha256 = runtime.IdentitySha256,
+        wallBudgetSeconds = 20,
+        cgroupLimits = new { memoryMaxBytes = 4L * 1024 * 1024 * 1024, memorySwapMaxBytes = 0,
+            pidsMax = 64, cpuMax = "200000 100000" },
+        elapsedMilliseconds,
+        outcome = result.Status.ToString(),
+        resultAdmitted = result.Json is not null,
+        observedPinnedYosysProcess = yosysTimeoutRunner.ObservedPinnedYosys,
+        observedWslProcessExited = guestProcessExited,
+        cgroupCleanupConfirmed = cleanupConfirmed,
+        cleanupCalls = yosysTimeoutRunner.CleanupCalls,
+        cleanupExitCodes = yosysTimeoutRunner.CleanupExitCodes,
+        cleanupOutput = yosysTimeoutRunner.CleanupOutput.Trim(),
+        stageRemoved,
+        message = result.Message
+    };
+    await File.WriteAllTextAsync(receiptPath, JsonSerializer.Serialize(receipt,
+        new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine, new UTF8Encoding(false));
+    Console.WriteLine("PASS live pinned Yosys production wall timeout · observed real Yosys process · 20 s cap · " +
+        "cgroup cleanup and WSL exit confirmed · no JSON admitted · receipt=" + receiptPath);
+    return;
+}
+
+if (args.Length == 5 && args[0] == "--openroad-wsl-core-power-experiment")
+{
+    await OpenRoadPowerExperimentReplay.RunAsync(args);
+    return;
+}
+
+if ((args.Length == 5 || args.Length == 7) && args[0] == "--openroad-wsl-route-experiment")
+{
+    await OpenRoadPowerExperimentReplay.RunRoutingExperimentAsync(args);
+    return;
+}
+
+if (args.Length == 4 && args[0] == "--openroad-wsl-core-power-cancel-probe")
+{
+    await OpenRoadPowerExperimentReplay.RunCancellationProbeAsync(args);
+    return;
+}
+
+if (args.Length == 2 && args[0] == "--verify-openroad-power-activity")
+{
+    await OpenRoadPowerExperimentReplay.RunActivityReaderProbeAsync(args);
+    return;
+}
+
+if (args.Length == 5 && args[0] == "--verify-openroad-producer-candidate")
+{
+    try
+    {
+        await OpenRoadCandidateReceiptVerifier.VerifyAsync(args);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
+        JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException or
+        FormatException or OverflowException or NotSupportedException)
+    {
+        Console.Error.WriteLine("BLOCKED · OpenROAD Core-candidate receipt verification failed: " + ex.Message);
+        Environment.ExitCode = 2;
+    }
+    return;
+}
+
+if ((args.Length == 2 || args.Length == 4 && args[2] == "--core-publication") &&
+    args[0] == "--verify-nextpnr-wsl-experiment")
+{
+    try
+    {
+        bool coreCandidateVerification = args.Length == 4;
+        string runDirectory = Path.GetFullPath(args[1]);
+        string experimentDirectory = Path.GetDirectoryName(Path.GetDirectoryName(runDirectory) ?? string.Empty) ??
+            throw new InvalidDataException("Experiment run directory is too shallow.");
+        string resultsRoot = Path.GetFullPath(Path.Combine(experimentDirectory, "results"));
+        if (!Path.GetDirectoryName(runDirectory)!.Equals(resultsRoot, StringComparison.OrdinalIgnoreCase) ||
+            !Path.GetFileName(runDirectory).StartsWith("nextpnr-product-host-", StringComparison.Ordinal))
+            throw new InvalidDataException("Run receipt is outside the sample nextpnr results layout.");
+        SafeToolPaths.CheckComponentsNoLinks(resultsRoot, directory: true);
+        SafeToolPaths.CheckComponentsNoLinks(runDirectory, directory: true);
+        string[] expectedNames = ["netlist.json", "receipt.json", "report.json", "result.asc"];
+        string[] actualNames = Directory.EnumerateFileSystemEntries(runDirectory)
+            .Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal).ToArray()!;
+        if (!actualNames.SequenceEqual(expectedNames, StringComparer.Ordinal))
+            throw new InvalidDataException("Run directory file set differs from the fixed four-file receipt contract.");
+        foreach (string name in expectedNames)
+            SafeToolPaths.CheckComponentsNoLinks(Path.Combine(runDirectory, name), directory: false);
+
+        string receiptPath = Path.Combine(runDirectory, "receipt.json");
+        await using FileStream receiptStream = new(receiptPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            16 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        if (receiptStream.Length is < 1 or > 64 * 1024)
+            throw new InvalidDataException("Run receipt exceeds its 64 KiB verifier limit.");
+        byte[] receiptBytes = new byte[(int)receiptStream.Length];
+        await receiptStream.ReadExactlyAsync(receiptBytes);
+        if (receiptStream.ReadByte() != -1)
+            throw new InvalidDataException("Run receipt changed while it was being read.");
+        using JsonDocument receipt = JsonDocument.Parse(receiptBytes, new JsonDocumentOptions { MaxDepth = 16 });
+        JsonElement root = receipt.RootElement;
+        static string RequiredString(JsonElement parent, string name) =>
+            parent.GetProperty(name).GetString() is { Length: > 0 } value ? value :
+                throw new InvalidDataException("Receipt field is missing or empty: " + name);
+        string receiptArtifactId = RequiredString(root, "artifactId");
+        string receiptTop = RequiredString(root, "top");
+        string receiptSourceSha = RequiredString(root, "sourceSha256");
+        if (RequiredString(root, "schema") != "circuitweave.studio.nextpnr-wsl-experiment-receipt/v1" ||
+            RequiredString(root, "status") != ToolRunStatus.CompletedUnqualified.ToString() ||
+            RequiredString(root, "qualification") != "CompletedUnqualified; lineage Unmapped; board fit/timing/power/signoff NotRun" ||
+            (coreCandidateVerification
+                ? receiptArtifactId != "rtl-000" || receiptTop != "scalar_addw" ||
+                    receiptSourceSha != "7441544CBC2585A63DFCDE4EB17F8EB420E3B6708D1D6321FEB0304716F9D07C"
+                : receiptArtifactId != "sample-rtl-candidate" || receiptTop != "scalar_addw_preview" ||
+                    receiptSourceSha != "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4") ||
+            RequiredString(root, "netlistSha256") != RequiredString(root.GetProperty("artifacts").GetProperty("netlist"), "sha256"))
+            throw new InvalidDataException("Receipt provenance or qualification fields are inconsistent with the selected nextpnr experiment.");
+        string sampleRoot = Directory.GetParent(experimentDirectory)?.FullName ??
+            throw new InvalidDataException("Sample root is unavailable for current-pin verification.");
+        string currentProfilePath = Path.Combine(sampleRoot, "external-tools.local.json");
+        SafeToolPaths.CheckComponentsNoLinks(currentProfilePath, directory: false);
+        string sourcePath;
+        if (coreCandidateVerification)
+        {
+            string publicationPath = Path.GetFullPath(args[3]);
+            SafeToolPaths.CheckComponentsNoLinks(publicationPath, directory: false);
+            string publicationRoot = Path.GetDirectoryName(publicationPath) ??
+                throw new InvalidDataException("Core publication path has no parent directory.");
+            using JsonDocument publication = JsonDocument.Parse(await File.ReadAllBytesAsync(publicationPath),
+                new JsonDocumentOptions { MaxDepth = 32 });
+            JsonElement rootArtifact = publication.RootElement.GetProperty("artifacts").EnumerateArray()
+                .SingleOrDefault(item => item.GetProperty("id").GetString() == "rtl-000");
+            if (rootArtifact.ValueKind != JsonValueKind.Object ||
+                rootArtifact.GetProperty("kind").GetString() != "systemVerilog" ||
+                !string.Equals(rootArtifact.GetProperty("sha256").GetString(), receiptSourceSha, StringComparison.OrdinalIgnoreCase) ||
+                rootArtifact.GetProperty("byteLength").GetInt64() != 394)
+                throw new InvalidDataException("Core publication does not bind the exact expected rtl-000 candidate.");
+            string relativePath = rootArtifact.GetProperty("relativePath").GetString() ??
+                throw new InvalidDataException("Core rtl-000 path is missing.");
+            sourcePath = Path.GetFullPath(Path.Combine(publicationRoot, relativePath));
+            if (!SafeToolPaths.IsWithin(publicationRoot, sourcePath))
+                throw new InvalidDataException("Core rtl-000 path escapes its publication root.");
+        }
+        else sourcePath = Path.Combine(sampleRoot, "scalar_addw.sample.sv");
+        SafeToolPaths.CheckComponentsNoLinks(sourcePath, directory: false);
+        static async Task<(byte[] Bytes, string Sha256)> ReadBoundedRegularFileAsync(string path, int maximumBytes)
+        {
+            await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (stream.Length is < 1 || stream.Length > maximumBytes)
+                throw new InvalidDataException("Pinned verification input exceeds its byte limit: " + Path.GetFileName(path));
+            byte[] bytes = new byte[(int)stream.Length];
+            await stream.ReadExactlyAsync(bytes);
+            if (stream.ReadByte() != -1)
+                throw new InvalidDataException("Pinned verification input changed while read: " + Path.GetFileName(path));
+            return (bytes, Convert.ToHexString(SHA256.HashData(bytes)));
+        }
+        (byte[] Bytes, string Sha256) localProfile = await ReadBoundedRegularFileAsync(currentProfilePath, 1024 * 1024);
+        (byte[] Bytes, string Sha256) localSource = await ReadBoundedRegularFileAsync(sourcePath, 1024 * 1024);
+        if (!string.Equals(localProfile.Sha256, RequiredString(root, "profileSha256"), StringComparison.Ordinal) ||
+            !string.Equals(localSource.Sha256, RequiredString(root, "sourceSha256"), StringComparison.Ordinal))
+            throw new InvalidDataException("Receipt profile/source digests differ from the current local sample inputs.");
+        ExternalToolProfile currentProfile = await ExternalToolProfileReader.ReadAsync(currentProfilePath);
+        YosysWslRuntimeProfile currentYosysProfile = currentProfile.YosysWslRuntime ??
+            throw new InvalidDataException("Current sample profile omits the pinned WSL Yosys runtime.");
+        NextpnrWslRuntimeProfile currentNextpnrProfile = currentProfile.NextpnrWslRuntime ??
+            throw new InvalidDataException("Current sample profile omits the pinned Linux nextpnr runtime.");
+        YosysWslRuntimeSnapshot currentYosys = await YosysWslRuntimeSnapshot.CaptureAsync(currentYosysProfile);
+        NextpnrWslRuntimeSnapshot currentNextpnr = await NextpnrWslRuntimeSnapshot.CaptureAsync(currentNextpnrProfile);
+        JsonElement receiptYosys = root.GetProperty("yosys");
+        JsonElement receiptNextpnr = root.GetProperty("nextpnr");
+        if (!string.Equals(RequiredString(receiptYosys, "version"), currentYosysProfile.ExpectedVersionOutput, StringComparison.Ordinal) ||
+            !string.Equals(RequiredString(receiptYosys, "executableSha256"), currentYosys.FileSha256["usr/bin/yosys"], StringComparison.Ordinal) ||
+            !string.Equals(RequiredString(receiptYosys, "runtimeIdentitySha256"), currentYosys.IdentitySha256, StringComparison.Ordinal) ||
+            !string.Equals(RequiredString(receiptNextpnr, "version"), currentNextpnrProfile.ExpectedVersion, StringComparison.Ordinal) ||
+            !string.Equals(RequiredString(receiptNextpnr, "executableSha256"), currentNextpnr.FileSha256["usr/bin/nextpnr-ice40"], StringComparison.Ordinal) ||
+            !string.Equals(RequiredString(receiptNextpnr, "runtimeLockSha256"), currentNextpnrProfile.LockFileSha256, StringComparison.Ordinal) ||
+            !string.Equals(RequiredString(receiptNextpnr, "runtimeIdentitySha256"), currentNextpnr.IdentitySha256, StringComparison.Ordinal) ||
+            !string.Equals(RequiredString(receiptNextpnr, "hx8kChipDatabaseSha256"),
+                currentNextpnr.FileSha256["usr/share/nextpnr/ice40/chipdb-8k.bin"], StringComparison.Ordinal))
+            throw new InvalidDataException("Receipt tool/runtime identities differ from the current pinned profile and runtime bytes.");
+        JsonElement parameters = root.GetProperty("parameters");
+        if (RequiredString(parameters, "device") != "iCE40 HX8K candidate" ||
+            RequiredString(parameters, "package") != "CT256" || parameters.GetProperty("seed").GetInt32() != 1 ||
+            parameters.GetProperty("threads").GetInt32() != 1 ||
+            RequiredString(parameters, "pcf") is not ("empty; all top-level ports unconstrained and automatically placed" or
+                "empty; all 128 IOs unconstrained and automatically placed") ||
+            parameters.GetProperty("pythonHookPathsPassed").GetBoolean())
+            throw new InvalidDataException("Receipt target/flow settings do not match the fixed boardless experiment.");
+        JsonElement artifacts = root.GetProperty("artifacts");
+        Dictionary<string, byte[]> captured = new(StringComparer.Ordinal);
+        foreach ((string key, string expectedFile) in new[]
+                 { ("netlist", "netlist.json"), ("asc", "result.asc"), ("report", "report.json") })
+        {
+            JsonElement artifact = artifacts.GetProperty(key);
+            if (RequiredString(artifact, "file") != expectedFile ||
+                !Regex.IsMatch(RequiredString(artifact, "sha256"), @"\A[0-9A-F]{64}\z"))
+                throw new InvalidDataException("Receipt artifact name or SHA is malformed: " + key);
+            long expectedLength = artifact.GetProperty("length").GetInt64();
+            if (expectedLength is < 1 or > 1024 * 1024)
+                throw new InvalidDataException("Receipt artifact length exceeds its 1 MiB bound: " + key);
+            string path = Path.Combine(runDirectory, expectedFile);
+            await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (stream.Length != expectedLength)
+                throw new InvalidDataException("Saved artifact length differs from its receipt: " + key);
+            byte[] bytes = new byte[(int)expectedLength];
+            await stream.ReadExactlyAsync(bytes);
+            if (stream.ReadByte() != -1 || !string.Equals(Convert.ToHexString(SHA256.HashData(bytes)),
+                    RequiredString(artifact, "sha256"), StringComparison.Ordinal))
+                throw new InvalidDataException("Saved artifact SHA-256 differs from its receipt: " + key);
+            captured.Add(key, bytes);
+        }
+        string receiptNetlistSha = RequiredString(root, "netlistSha256");
+        if (!Regex.IsMatch(RequiredString(root, "profileSha256"), @"\A[0-9A-F]{64}\z") ||
+            !Regex.IsMatch(RequiredString(root, "sourceSha256"), @"\A[0-9A-F]{64}\z") ||
+            !string.Equals(receiptNetlistSha, RequiredString(artifacts.GetProperty("netlist"), "sha256"), StringComparison.Ordinal) ||
+            !string.Equals(RequiredString(receiptYosys, "jsonSha256"), receiptNetlistSha, StringComparison.Ordinal) ||
+            !string.Equals(RequiredString(receiptNextpnr, "pcfSha256"),
+                "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855", StringComparison.Ordinal) ||
+            !Regex.IsMatch(RequiredString(receiptNextpnr, "runtimeIdentitySha256"), @"\A[0-9A-F]{64}\z") ||
+            !Regex.IsMatch(RequiredString(receiptNextpnr, "runtimeLockSha256"), @"\A[0-9A-F]{64}\z") ||
+            !Regex.IsMatch(RequiredString(receiptNextpnr, "hx8kChipDatabaseSha256"), @"\A[0-9A-F]{64}\z"))
+            throw new InvalidDataException("Receipt tool/runtime/netlist/PCF identities are inconsistent or malformed.");
+
+        using JsonDocument report = JsonDocument.Parse(captured["report"], new JsonDocumentOptions { MaxDepth = 32 });
+        JsonElement reportRoot = report.RootElement;
+        JsonElement utilization = reportRoot.GetProperty("utilization");
+        foreach ((string cell, int capacity) in new[] { ("ICESTORM_LC", 7680), ("SB_IO", 256),
+                     ("ICESTORM_RAM", 32), ("ICESTORM_PLL", 2), ("SB_GB", 8), ("SB_WARMBOOT", 1) })
+        {
+            JsonElement resource = utilization.GetProperty(cell);
+            int used = resource.GetProperty("used").GetInt32();
+            if (resource.GetProperty("available").GetInt32() != capacity || used < 0 || used > capacity)
+                throw new InvalidDataException("Raw report has invalid fixed HX8K candidate utilization: " + cell);
+        }
+        if (coreCandidateVerification &&
+            (utilization.GetProperty("ICESTORM_LC").GetProperty("used").GetInt32() != 34 ||
+             utilization.GetProperty("SB_IO").GetProperty("used").GetInt32() != 192 ||
+             utilization.GetProperty("ICESTORM_RAM").GetProperty("used").GetInt32() != 0 ||
+             utilization.GetProperty("ICESTORM_PLL").GetProperty("used").GetInt32() != 0))
+            throw new InvalidDataException("Core candidate HX8K utilization does not match the captured Yosys/nextpnr result.");
+        if (reportRoot.GetProperty("fmax").EnumerateObject().Any())
+            throw new InvalidDataException("Boardless report unexpectedly contains a clock/fmax result.");
+        if (!Encoding.ASCII.GetString(captured["asc"].AsSpan(0, Math.Min(128, captured["asc"].Length)))
+                .StartsWith(".comment from next-pnr", StringComparison.Ordinal) || captured["asc"].Length <= 512 * 1024)
+            throw new InvalidDataException("Saved ASC does not match the bounded iCE40 experiment format.");
+        Console.WriteLine("PASS untrusted nextpnr receipt integrity · " + receiptArtifactId + " · 3 bounded artifacts match SHA/length · " +
+            "current source/profile/runtime/tool/chipdb pins match · HX8K candidate utilization verified · " +
+            "no fmax/timing evidence · lineage remains Unmapped");
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
+        JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException or
+        FormatException or OverflowException or NotSupportedException)
+    {
+        Console.Error.WriteLine("BLOCKED · nextpnr receipt/artifact verification failed: " + ex.Message);
+        Environment.ExitCode = 2;
+    }
+    return;
+}
+
+if (args.Length is 4 or 5 && args[0] == "--nextpnr-wsl-experiment")
+{
+    string nextpnrExperimentProfilePath = Path.GetFullPath(args[1]);
+    ExternalToolProfile nextpnrExperimentProfile = await ExternalToolProfileReader.ReadAsync(nextpnrExperimentProfilePath);
+    byte[] profileBytes = await File.ReadAllBytesAsync(nextpnrExperimentProfilePath);
+    string nextpnrExperimentProfileSha = Convert.ToHexString(SHA256.HashData(profileBytes));
+    YosysWslRuntimeProfile yosysRuntime = nextpnrExperimentProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no pinned WSL Yosys runtime.");
+    NextpnrWslRuntimeProfile nextpnrRuntime = nextpnrExperimentProfile.NextpnrWslRuntime ??
+        throw new InvalidDataException("The selected profile has no pinned Linux nextpnr experiment runtime.");
+    byte[] source = await File.ReadAllBytesAsync(args[2]);
+    string sourceSha = Convert.ToHexString(SHA256.HashData(source));
+    string artifactId = args.Length == 5 ? args[4] : "sample-rtl-candidate";
+    using CancellationTokenSource cancellation = new();
+    ConsoleCancelEventHandler cancelHandler = (_, eventArgs) =>
+    {
+        eventArgs.Cancel = true;
+        cancellation.Cancel();
+    };
+    Console.CancelKeyPress += cancelHandler;
+    string? runDirectory = null;
+    bool keepRun = false;
+    bool yosysHostInvoked = false;
+    try
+    {
+        NextpnrWslRuntimeSnapshot nextpnrSnapshot = await NextpnrWslRuntimeSnapshot.CaptureAsync(
+            nextpnrRuntime, cancellation.Token);
+        yosysHostInvoked = true;
+        YosysWslStructuralResult yosys = await new YosysWslStructuralRun().RunAsync(
+            yosysRuntime, artifactId, source, sourceSha, args[3], userApproved: true,
+            cancellation.Token, YosysWslAnalysisMode.Ice40HxSynthesis);
+        if (yosys.Status != ToolRunStatus.CompletedUnqualified || yosys.Json is null ||
+            yosys.JsonSha256 is null || yosys.ToolSha256 is null || yosys.RuntimeIdentitySha256 is null)
+            throw new InvalidOperationException("Pinned Yosys HX synthesis did not complete: " + yosys.Status + " · " + yosys.Message);
+
+        byte[] netlist = Encoding.UTF8.GetBytes(yosys.Json);
+        NextpnrWslPhysicalResult nextpnr = await new NextpnrWslPhysicalRun().RunAsync(
+            nextpnrRuntime, yosysRuntime, artifactId, args[3], sourceSha, netlist,
+            yosys.JsonSha256, userApproved: true, cancellation.Token);
+        if (nextpnr.Status != ToolRunStatus.CompletedUnqualified || nextpnr.AscBytes is null ||
+            nextpnr.ReportJson is null || nextpnr.AscSha256 is null || nextpnr.ReportSha256 is null ||
+            nextpnr.ToolSha256 is null || nextpnr.RuntimeIdentitySha256 is null || nextpnr.PcfSha256 is null)
+            throw new InvalidOperationException("Pinned nextpnr HX8K run did not complete: " + nextpnr.Status + " · " + nextpnr.Message);
+        byte[] netlistDigest = SHA256.HashData(netlist);
+        byte[] ascDigest = SHA256.HashData(nextpnr.AscBytes);
+        byte[] reportBytes = Encoding.UTF8.GetBytes(nextpnr.ReportJson);
+        byte[] reportDigest = SHA256.HashData(reportBytes);
+        if (netlist.Length > 1024 * 1024 || nextpnr.AscBytes.Length is < 1 or > 1024 * 1024 ||
+            reportBytes.Length is < 1 or > 1024 * 1024 || nextpnrSnapshot.IdentitySha256 != nextpnr.RuntimeIdentitySha256 ||
+            !CryptographicOperations.FixedTimeEquals(netlistDigest, Convert.FromHexString(yosys.JsonSha256)) ||
+            !CryptographicOperations.FixedTimeEquals(ascDigest, Convert.FromHexString(nextpnr.AscSha256)) ||
+            !CryptographicOperations.FixedTimeEquals(reportDigest, Convert.FromHexString(nextpnr.ReportSha256)))
+            throw new InvalidDataException("Refusing to persist a nextpnr run whose captured bytes exceed bounds or differ from their reported identities.");
+
+        string sampleRoot = Path.GetDirectoryName(nextpnrExperimentProfilePath) ??
+            throw new InvalidDataException("The local profile has no containing sample directory.");
+        string resultsRoot = Path.GetFullPath(Path.Combine(sampleRoot, "physical-experiment", "results"));
+        SafeToolPaths.CheckComponentsNoLinks(resultsRoot, directory: true);
+        string runName = "nextpnr-product-host-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss",
+            System.Globalization.CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N")[..8];
+        runDirectory = Path.Combine(resultsRoot, runName);
+        Directory.CreateDirectory(runDirectory);
+        SafeToolPaths.CheckComponentsNoLinks(runDirectory, directory: true);
+
+        byte[] receiptBytes = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = "circuitweave.studio.nextpnr-wsl-experiment-receipt/v1",
+            status = nextpnr.Status.ToString(),
+            message = nextpnr.Message,
+            artifactId = nextpnr.ArtifactId,
+            top = nextpnr.Top,
+            profileSha256 = nextpnrExperimentProfileSha,
+            parameters = new { device = "iCE40 HX8K candidate", package = "CT256", seed = 1, threads = 1,
+                pcf = "empty; all top-level ports unconstrained and automatically placed", pythonHookPathsPassed = false },
+            sourceSha256 = nextpnr.SourceSha256,
+            netlistSha256 = nextpnr.NetlistSha256,
+            yosys = new { version = yosys.ToolVersion, executableSha256 = yosys.ToolSha256,
+                runtimeIdentitySha256 = yosys.RuntimeIdentitySha256, jsonSha256 = yosys.JsonSha256 },
+            nextpnr = new { version = nextpnrRuntime.ExpectedVersion, executableSha256 = nextpnr.ToolSha256,
+                runtimeLockSha256 = nextpnrRuntime.LockFileSha256,
+                runtimeIdentitySha256 = nextpnr.RuntimeIdentitySha256,
+                hx8kChipDatabaseSha256 = nextpnrSnapshot.FileSha256["usr/share/nextpnr/ice40/chipdb-8k.bin"],
+                pcfSha256 = nextpnr.PcfSha256 },
+            artifacts = new
+            {
+                netlist = new { file = "netlist.json", length = netlist.Length, sha256 = yosys.JsonSha256 },
+                asc = new { file = "result.asc", length = nextpnr.AscBytes.Length, sha256 = nextpnr.AscSha256 },
+                report = new { file = "report.json", length = reportBytes.Length, sha256 = nextpnr.ReportSha256 }
+            },
+            qualification = "CompletedUnqualified; lineage Unmapped; board fit/timing/power/signoff NotRun"
+        }, new JsonSerializerOptions { WriteIndented = true });
+
+        await using (FileStream stream = new(Path.Combine(runDirectory, "netlist.json"), FileMode.CreateNew,
+            FileAccess.Write, FileShare.None)) await stream.WriteAsync(netlist, cancellation.Token);
+        await using (FileStream stream = new(Path.Combine(runDirectory, "result.asc"), FileMode.CreateNew,
+            FileAccess.Write, FileShare.None)) await stream.WriteAsync(nextpnr.AscBytes, cancellation.Token);
+        await using (FileStream stream = new(Path.Combine(runDirectory, "report.json"), FileMode.CreateNew,
+            FileAccess.Write, FileShare.None)) await stream.WriteAsync(reportBytes, cancellation.Token);
+        await using (FileStream stream = new(Path.Combine(runDirectory, "receipt.json"), FileMode.CreateNew,
+            FileAccess.Write, FileShare.None)) await stream.WriteAsync(receiptBytes, cancellation.Token);
+        using JsonDocument report = JsonDocument.Parse(reportBytes, new JsonDocumentOptions { MaxDepth = 32 });
+        JsonElement utilization = report.RootElement.GetProperty("utilization");
+        int lutUsed = utilization.GetProperty("ICESTORM_LC").GetProperty("used").GetInt32();
+        int lutAvailable = utilization.GetProperty("ICESTORM_LC").GetProperty("available").GetInt32();
+        int ioUsed = utilization.GetProperty("SB_IO").GetProperty("used").GetInt32();
+        int ioAvailable = utilization.GetProperty("SB_IO").GetProperty("available").GetInt32();
+        keepRun = true;
+        Console.WriteLine("PASS explicit pinned Yosys HX→nextpnr product-host experiment · top=" + nextpnr.Top +
+            " · source=" + nextpnr.SourceSha256 + " · netlist=" + nextpnr.NetlistSha256 +
+            " · ICESTORM_LC=" + lutUsed + "/" + lutAvailable +
+            " · SB_IO=" + ioUsed + "/" + ioAvailable +
+            " · ASC=" + nextpnr.AscSha256 + " · report=" + nextpnr.ReportSha256 +
+            " · status=CompletedUnqualified · lineage=Unmapped · artifacts=" + runDirectory);
+    }
+    catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+    {
+        Console.Error.WriteLine("CANCELLED · replay stopped; incomplete result artifacts will be removed.");
+        Environment.ExitCode = 130;
+        return;
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine((yosysHostInvoked
+            ? "BLOCKED/FAILED · replay did not produce a complete result; inspect the Yosys/nextpnr host outcome. "
+            : "BLOCKED · pinned nextpnr runtime preflight failed before invoking Yosys or nextpnr. ") +
+            ex.GetType().Name + ": " + ex.Message);
+        Environment.ExitCode = 2;
+        return;
+    }
+    finally
+    {
+        Console.CancelKeyPress -= cancelHandler;
+        if (!keepRun && runDirectory is not null && Directory.Exists(runDirectory))
+        {
+            string resultsRoot = Path.GetFullPath(Path.Combine(
+                Path.GetDirectoryName(nextpnrExperimentProfilePath) ?? throw new InvalidDataException("Profile path has no sample root."),
+                "physical-experiment", "results"));
+            SafeToolPaths.CheckComponentsNoLinks(resultsRoot, directory: true);
+            SafeToolPaths.CheckComponentsNoLinks(runDirectory, directory: true);
+            if (!SafeToolPaths.IsWithin(resultsRoot, runDirectory) ||
+                !Path.GetFileName(runDirectory).StartsWith("nextpnr-product-host-", StringComparison.Ordinal))
+                throw new InvalidDataException("Refusing to clean a nextpnr run directory outside the sample results root.");
+            Directory.Delete(runDirectory, recursive: true);
+        }
+    }
+    return;
+}
+
+if (args.Length is 5 or 6 && args[0] == "--openroad-wsl-experiment")
+{
+    bool hasArtifactId = args.Length == 6;
+    string experimentArtifactId = hasArtifactId ? args[3] : "sample-rtl-candidate";
+    string experimentTop = args[hasArtifactId ? 4 : 3];
+    string experimentReportPath = args[hasArtifactId ? 5 : 4];
+    ExternalToolProfile experimentProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile yosysRuntime = experimentProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no pinned WSL Yosys runtime.");
+    OpenRoadWslRuntimeProfile openRoadRuntime = experimentProfile.OpenRoadWslRuntime ??
+        throw new InvalidDataException("The selected profile has no pinned WSL OpenROAD runtime/collateral.");
+    OpenRoadWslRuntimeSnapshot openRoadSnapshot = await OpenRoadWslRuntimeSnapshot.CaptureAsync(openRoadRuntime);
+    YosysWslRuntimeSnapshot yosysSnapshot = await YosysWslRuntimeSnapshot.CaptureAsync(
+        yosysRuntime with { Distribution = openRoadRuntime.Distribution }, includeSky130HdLiberty: true);
+    Console.WriteLine("PASS OpenROAD profile/runtime snapshot · " + openRoadSnapshot.Files.Count +
+        " OpenROAD files · " + openRoadSnapshot.TotalBytes + " bytes · Yosys runtime " + yosysSnapshot.IdentitySha256);
+    byte[] source = await File.ReadAllBytesAsync(args[2]);
+    string sourceSha = Convert.ToHexString(SHA256.HashData(source));
+    RecordingToolProcessRunner approvalProbe = new();
+    OpenRoadWslPhysicalResult denied = await new OpenRoadWslPhysicalRun(approvalProbe).RunAsync(
+        yosysRuntime, openRoadRuntime, experimentArtifactId, experimentTop, source, sourceSha,
+        userApproved: false);
+    if (denied.Status != ToolRunStatus.Blocked || approvalProbe.Results.Count != 0)
+        throw new Exception("OpenROAD ran without explicit consent.");
+    Console.WriteLine("PASS OpenROAD consent refusal produced no process launch.");
+    RecordingToolProcessRunner missingOpenRoadRunner = new();
+    OpenRoadWslRuntimeProfile missingOpenRoadRuntime = openRoadRuntime with
+    {
+        RuntimeDirectory = Path.Combine(Path.GetTempPath(), "cw-openroad-missing-" + Guid.NewGuid().ToString("N"))
+    };
+    OpenRoadWslPhysicalResult missingOpenRoad = await new OpenRoadWslPhysicalRun(missingOpenRoadRunner)
+        .RunAsync(yosysRuntime, missingOpenRoadRuntime, experimentArtifactId, experimentTop, source, sourceSha,
+            userApproved: true);
+    if (missingOpenRoad.Status != ToolRunStatus.Blocked || missingOpenRoadRunner.Results.Count != 0)
+        throw new Exception("OpenROAD missing pinned runtime did not fail closed before process launch.");
+    Console.WriteLine("PASS missing pinned OpenROAD runtime blocks with no process launch.");
+    RecordingToolProcessRunner mismatchedOpenRoadRunner = new();
+    OpenRoadWslRuntimeProfile mismatchedOpenRoadRuntime = openRoadRuntime with
+    { IdentitySha256 = new string('0', 64) };
+    OpenRoadWslPhysicalResult mismatchedOpenRoad = await new OpenRoadWslPhysicalRun(mismatchedOpenRoadRunner)
+        .RunAsync(yosysRuntime, mismatchedOpenRoadRuntime, experimentArtifactId, experimentTop, source, sourceSha,
+            userApproved: true);
+    if (mismatchedOpenRoad.Status != ToolRunStatus.Blocked || mismatchedOpenRoadRunner.Results.Count != 0)
+        throw new Exception("OpenROAD runtime identity mismatch did not fail closed before process launch.");
+    Console.WriteLine("PASS mismatched pinned OpenROAD runtime identity blocks with no process launch.");
+    RecordingToolProcessRunner processRunner = new();
+    OpenRoadWslPhysicalRun runner = new(processRunner);
+    OpenRoadWslPhysicalResult first = await runner.RunAsync(yosysRuntime, openRoadRuntime,
+        experimentArtifactId, experimentTop, source, sourceSha, userApproved: true);
+    OpenRoadWslPhysicalResult second = await runner.RunAsync(yosysRuntime, openRoadRuntime,
+        experimentArtifactId, experimentTop, source, sourceSha, userApproved: true);
+    string openRoadLaunchText = string.Join(" ", processRunner.Launches
+        .SelectMany(launch => launch.Arguments));
+    if (first.Status != ToolRunStatus.CompletedUnqualified || second.Status != ToolRunStatus.CompletedUnqualified ||
+        first.SourceSha256 != sourceSha || first.NetlistSha256 != second.NetlistSha256 ||
+        first.MetricsSha256 != second.MetricsSha256 || first.CellAreaUm2 != second.CellAreaUm2 ||
+        first.TimingConstraintsSha256 != second.TimingConstraintsSha256 ||
+        first.TimingReportSha256 != second.TimingReportSha256 ||
+        first.ExperimentalWorstPathSlackNs != second.ExperimentalWorstPathSlackNs ||
+        first.ExperimentalWorstPathSlackNs is null ||
+        first.CellCount != second.CellCount || first.PlacedCellCount != first.CellCount || first.PlacementFailures != 0 ||
+        !openRoadLaunchText.Contains("--size 67108864 --tmpfs /tmp", StringComparison.Ordinal) ||
+        !openRoadLaunchText.Contains("--size 67108864 --tmpfs /output", StringComparison.Ordinal) ||
+        first.OpenRoadRuntimeIdentitySha256 != openRoadRuntime.IdentitySha256)
+        throw new Exception("Pinned OpenROAD host experiment failed or was not repeatable: " +
+            first.Status + " / " + first.Message + " · " + second.Status + " / " + second.Message +
+            " · process calls=" + processRunner.Results.Count + " · last output=" +
+            string.Join("\n", processRunner.Results.TakeLast(4).Select(result =>
+                "exit=" + result.ExitCode + " stdout-tail=" + result.StdoutText[^Math.Min(result.StdoutText.Length, 5000)..] +
+                " stderr=" + result.StderrText[..Math.Min(result.StderrText.Length, 3000)])));
+    string reportRoot = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!,
+        "physical-experiment", "asic", "results"));
+    string sampleSdcPath = Path.Combine(reportRoot, "..", "experimental-virtual-clock.sdc");
+    byte[] sampleSdcBytes = await File.ReadAllBytesAsync(sampleSdcPath);
+    string sampleSdcSha256 = Convert.ToHexString(SHA256.HashData(sampleSdcBytes));
+    string rtlText = Encoding.UTF8.GetString(source);
+    string startPort = first.ExperimentalStartpoint?.Split('[', 2)[0] ?? "";
+    string endPort = first.ExperimentalEndpoint?.Split('[', 2)[0] ?? "";
+    if (sampleSdcSha256 != first.TimingConstraintsSha256 ||
+        string.IsNullOrWhiteSpace(startPort) || string.IsNullOrWhiteSpace(endPort) ||
+        !Regex.IsMatch(rtlText, @"\b" + Regex.Escape(startPort) + @"\b") ||
+        !Regex.IsMatch(rtlText, @"\b" + Regex.Escape(endPort) + @"\b"))
+        throw new Exception("Product timing assumptions differ from the saved sample SDC or OpenSTA returned a path outside the selected RTL interface.");
+    string reportPath = SafeToolPaths.RequireCanonicalAbsolute(Path.GetFullPath(experimentReportPath));
+    string reportDirectory = Path.GetDirectoryName(reportPath) ?? throw new InvalidDataException("OpenROAD report has no directory.");
+    SafeToolPaths.CheckComponentsNoLinks(reportDirectory, directory: true);
+    if (!SafeToolPaths.IsWithin(reportRoot, reportPath)) throw new InvalidDataException("OpenROAD report must remain under the sample ASIC results folder.");
+    byte[] reportBytes = JsonSerializer.SerializeToUtf8Bytes(new { first, second }, new JsonSerializerOptions { WriteIndented = true });
+    await using (FileStream report = new(reportPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        await report.WriteAsync(reportBytes);
+    string reportSha = Convert.ToHexString(SHA256.HashData(reportBytes));
+    Console.WriteLine("PASS explicit pinned Yosys→OpenROAD host experiment · artifact=" + experimentArtifactId + " · top=" + experimentTop +
+        " · cells=" + first.CellCount + " placed=" + first.PlacedCellCount + " failures=" + first.PlacementFailures +
+        " · mapped cell area=" + first.CellAreaUm2 + " µm² · test core=" + first.CoreAreaUm2 +
+        " µm² · utilization=" + first.UtilizationPercent + "% · source=" + sourceSha +
+        " · netlist=" + first.NetlistSha256 + " · metrics=" + first.MetricsSha256 +
+        " · experiment WNS=" + first.ExperimentalWorstPathSlackNs + " ns · SDC=" + first.TimingConstraintsSha256 +
+        " · timing report=" + first.TimingReportSha256 + " · report=" + reportSha +
+        " · target timing acceptance/routing/power/signoff NotRun · lineage Unmapped");
+    return;
+}
+
 if (args.Length == 2 && args[0] == "--refresh-yosys-wsl-runtime-pins")
 {
     string runtimeProfileFullPath = Path.GetFullPath(args[1]);
@@ -70,39 +986,59 @@ if (args.Length == 2 && args[0] == "--wsl-cgroup-boundary-probe")
     YosysWslRuntimeProfile runtime = cgroupProfile.YosysWslRuntime ??
         throw new InvalidDataException("The selected profile has no pinned WSL helper runtime.");
     YosysWslRuntimeSnapshot snapshot = await YosysWslRuntimeSnapshot.CaptureAsync(runtime);
-    string full = Path.GetFullPath(snapshot.RuntimeDirectory);
-    string drive = Path.GetPathRoot(full) ?? throw new InvalidDataException("Runtime has no drive root.");
-    string runtimeWsl = "/mnt/" + char.ToLowerInvariant(drive[0]) + "/" + full[3..].Replace('\\', '/');
-    string libraryWsl = runtimeWsl + "/usr/lib/x86_64-linux-gnu";
-    string loaderWsl = libraryWsl + "/ld-linux-x86-64.so.2";
-    string dashWsl = runtimeWsl + "/usr/bin/dash";
-    string probe = "uid= gid= groups= caps=; while read -r key value rest; do case \"$key\" in " +
-        "Uid:) uid=$value ;; Gid:) gid=$value ;; Groups:) groups=$value ;; CapEff:) caps=$value ;; esac; done " +
-        "< /proc/self/status; IFS=: read -r hierarchy controllers path < /proc/self/cgroup; " +
-        "group=/sys/fs/cgroup$path; read -r memory < $group/memory.max; read -r swap < $group/memory.swap.max; " +
-        "read -r pids < $group/pids.max; read -r cpu < $group/cpu.max; read -r oom < $group/memory.oom.group; " +
-        "printf 'uid=%s gid=%s groups=%s caps=%s memory=%s swap=%s pids=%s cpu=%s oom=%s\\n' " +
-        "\"$uid\" \"$gid\" \"$groups\" \"$caps\" \"$memory\" \"$swap\" \"$pids\" \"$cpu\" \"$oom\"";
-    string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ??
-        throw new InvalidOperationException("Windows system root is unavailable.");
-    Dictionary<string, string> environment = new(StringComparer.OrdinalIgnoreCase)
+    DirectoryInfo stage = Directory.CreateTempSubdirectory("cw-cgroup-boundary-");
+    try
     {
-        ["SystemRoot"] = systemRoot, ["WINDIR"] = systemRoot,
-        ["PATH"] = Path.Combine(systemRoot, "System32")
-    };
-    ToolProcessResult boundary = await WslCgroupProcessRunner.RunAsync(new BoundedProcessRunner(),
-        Path.Combine(systemRoot, "System32", "wsl.exe"), runtime.Distribution,
-        runtimeWsl, loaderWsl, libraryWsl, dashWsl,
-        [loaderWsl, "--library-path", libraryWsl, dashWsl, "-c", probe],
-        Environment.CurrentDirectory, environment, 4096, TimeSpan.FromSeconds(10), CancellationToken.None);
-    const string expected = "uid=65534 gid=65534 groups= caps=0000000000000000 " +
-        "memory=4294967296 swap=0 pids=64 cpu=200000 100000 oom=1";
-    if (boundary.ExitCode != 0 || boundary.OutputTruncated || boundary.StderrText.Length != 0 ||
-        boundary.StdoutText.Trim() != expected)
-        throw new Exception("WSL guest cgroup boundary probe failed: exit=" + boundary.ExitCode +
-            " · stdout=" + boundary.StdoutText + " · stderr=" + boundary.StderrText);
-    Console.WriteLine("PASS pinned WSL root bootstrap/cgroup/setpriv boundary · " + expected +
-        " · root cleanup confirmed before return");
+        string stagedRuntime = Path.Combine(stage.FullName, "runtime");
+        Directory.CreateDirectory(stagedRuntime);
+        foreach ((string relative, string expectedSha) in snapshot.FileSha256)
+        {
+            string sourcePath = Path.Combine(snapshot.RuntimeDirectory,
+                relative.Replace('/', Path.DirectorySeparatorChar));
+            string stagedPath = Path.Combine(stagedRuntime, relative.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(stagedPath)!);
+            File.Copy(sourcePath, stagedPath);
+            await using FileStream stream = new(stagedPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            string observedSha = Convert.ToHexString(await SHA256.HashDataAsync(stream));
+            if (!string.Equals(observedSha, expectedSha, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Staged cgroup boundary runtime differs from its pin: " + relative);
+        }
+        string full = Path.GetFullPath(stagedRuntime);
+        string drive = Path.GetPathRoot(full) ?? throw new InvalidDataException("Runtime has no drive root.");
+        string runtimeWsl = "/mnt/" + char.ToLowerInvariant(drive[0]) + "/" + full[3..].Replace('\\', '/');
+        string libraryWsl = runtimeWsl + "/usr/lib/x86_64-linux-gnu";
+        string loaderWsl = libraryWsl + "/ld-linux-x86-64.so.2";
+        string dashWsl = runtimeWsl + "/usr/bin/dash";
+        string probe = "uid= gid= groups= caps=; while read -r key value rest; do case \"$key\" in " +
+            "Uid:) uid=$value ;; Gid:) gid=$value ;; Groups:) groups=$value ;; CapEff:) caps=$value ;; esac; done " +
+            "< /proc/self/status; IFS=: read -r hierarchy controllers path < /proc/self/cgroup; " +
+            "group=/sys/fs/cgroup$path; read -r memory < $group/memory.max; read -r swap < $group/memory.swap.max; " +
+            "read -r pids < $group/pids.max; read -r cpu < $group/cpu.max; read -r oom < $group/memory.oom.group; " +
+            "printf 'uid=%s gid=%s groups=%s caps=%s memory=%s swap=%s pids=%s cpu=%s oom=%s\\n' " +
+            "\"$uid\" \"$gid\" \"$groups\" \"$caps\" \"$memory\" \"$swap\" \"$pids\" \"$cpu\" \"$oom\"";
+        string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ??
+            throw new InvalidOperationException("Windows system root is unavailable.");
+        Dictionary<string, string> environment = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["SystemRoot"] = systemRoot, ["WINDIR"] = systemRoot,
+            ["PATH"] = Path.Combine(systemRoot, "System32")
+        };
+        ToolProcessResult boundary = await WslCgroupProcessRunner.RunAsync(new BoundedProcessRunner(),
+            Path.Combine(systemRoot, "System32", "wsl.exe"), runtime.Distribution,
+            runtimeWsl, loaderWsl, libraryWsl, dashWsl,
+            [loaderWsl, "--library-path", libraryWsl, dashWsl, "-c", probe],
+            stage.FullName, environment, 4096, TimeSpan.FromSeconds(10), CancellationToken.None);
+        const string expected = "uid=65534 gid=65534 groups= caps=0000000000000000 " +
+            "memory=4294967296 swap=0 pids=64 cpu=200000 100000 oom=1";
+        if (boundary.ExitCode != 0 || boundary.OutputTruncated || boundary.StderrText.Length != 0 ||
+            boundary.StdoutText.Trim() != expected)
+            throw new Exception("WSL guest cgroup boundary probe failed: exit=" + boundary.ExitCode +
+                " · stdout=" + boundary.StdoutText + " · stderr=" + boundary.StderrText);
+        Console.WriteLine("PASS pinned WSL root bootstrap/cgroup/setpriv boundary · " + expected +
+            " · root cleanup confirmed before return");
+    }
+    finally { stage.Delete(recursive: true); }
     return;
 }
 if (args.Length == 2 && args[0] == "--wsl-runtime-junction-probe")
@@ -157,6 +1093,69 @@ if (args.Length == 2 && args[0] == "--wsl-runtime-junction-probe")
         if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: false);
     }
 }
+if (args.Length == 2 && args[0] == "--wsl-cgroup-live-cleanup-failure-probe")
+{
+    ExternalToolProfile liveCgroupProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
+    YosysWslRuntimeProfile liveRuntime = liveCgroupProfile.YosysWslRuntime ??
+        throw new InvalidDataException("The selected profile has no pinned WSL helper runtime.");
+    YosysWslRuntimeSnapshot snapshot = await YosysWslRuntimeSnapshot.CaptureAsync(liveRuntime);
+    DirectoryInfo stage = Directory.CreateTempSubdirectory("cw-cgroup-live-cleanup-");
+    try
+    {
+        string stagedRuntime = Path.Combine(stage.FullName, "runtime");
+        Directory.CreateDirectory(stagedRuntime);
+        foreach ((string relative, string expectedSha) in snapshot.FileSha256)
+        {
+            string sourcePath = Path.Combine(snapshot.RuntimeDirectory,
+                relative.Replace('/', Path.DirectorySeparatorChar));
+            string stagedPath = Path.Combine(stagedRuntime, relative.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(stagedPath)!);
+            File.Copy(sourcePath, stagedPath);
+            await using FileStream stream = new(stagedPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            string observedSha = Convert.ToHexString(await SHA256.HashDataAsync(stream));
+            if (!string.Equals(observedSha, expectedSha, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Staged live cleanup runtime differs from its pin: " + relative);
+        }
+
+        string full = Path.GetFullPath(stagedRuntime);
+        string drive = Path.GetPathRoot(full) ?? throw new InvalidDataException("Runtime has no drive root.");
+        string runtimeWsl = "/mnt/" + char.ToLowerInvariant(drive[0]) + "/" + full[3..].Replace('\\', '/');
+        string libraryWsl = runtimeWsl + "/usr/lib/x86_64-linux-gnu";
+        string loaderWsl = libraryWsl + "/ld-linux-x86-64.so.2";
+        string dashWsl = runtimeWsl + "/usr/bin/dash";
+        string helperWsl = runtimeWsl + "/usr/bin/cw-cgroup-dir";
+        string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ??
+            throw new InvalidOperationException("Windows system root is unavailable.");
+        Dictionary<string, string> environment = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["SystemRoot"] = systemRoot, ["WINDIR"] = systemRoot,
+            ["PATH"] = Path.Combine(systemRoot, "System32")
+        };
+        LiveCgroupCleanupFailureRunner runner = new(liveRuntime.Distribution, loaderWsl,
+            libraryWsl, dashWsl, helperWsl);
+        bool refusedAfterGuestSuccess = false;
+        try
+        {
+            _ = await WslCgroupProcessRunner.RunAsync(runner,
+                Path.Combine(systemRoot, "System32", "wsl.exe"), liveRuntime.Distribution,
+                runtimeWsl, loaderWsl, libraryWsl, dashWsl,
+                [loaderWsl, "--library-path", libraryWsl, dashWsl, "-c", "printf 'guest-success\\n'"],
+                stage.FullName, environment, 1024, TimeSpan.FromSeconds(15), CancellationToken.None);
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains(
+            "cleanup could not be confirmed", StringComparison.Ordinal))
+        { refusedAfterGuestSuccess = true; }
+        finally { await runner.RecoverInjectedCgroupAsync(CancellationToken.None); }
+
+        if (!runner.NestedCgroupCreated || !refusedAfterGuestSuccess || runner.GroupPath is not null)
+            throw new Exception("Live cgroup cleanup failure was not observed as a refused result followed by verified cleanup.");
+        Console.WriteLine("PASS live cgroup cleanup failure after a success-shaped guest result was refused; " +
+            "injected child cgroup was removed and parent cleanup verified");
+    }
+    finally { stage.Delete(recursive: true); }
+    return;
+}
 if (args.Length >= 3 && args[0] == "--yosys-wsl-device-alias-probe")
 {
     ExternalToolProfile aliasProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
@@ -208,9 +1207,10 @@ if (args.Length == 1 && args[0] == "--wsl-cgroup-unavailable-probe")
     string bootstrap = unavailableRunner.Launches.First().Arguments.Last();
     if (unavailable.ExitCode != 125 || unavailableRunner.Launches.Count != 2 ||
         !bootstrap.Contains("|| exit 125", StringComparison.Ordinal) ||
-        bootstrap.IndexOf("|| exit 125", StringComparison.Ordinal) > bootstrap.IndexOf("setpriv", StringComparison.Ordinal))
+        bootstrap.IndexOf("|| exit 125", StringComparison.Ordinal) >
+            bootstrap.IndexOf("cw-run-nobody", StringComparison.Ordinal))
         throw new Exception("Unavailable cgroup did not return before privilege drop/EDA launch.");
-    Console.WriteLine("PASS unavailable cgroup/controller returns nonzero before setpriv/EDA; absent-group cleanup confirmed");
+    Console.WriteLine("PASS unavailable cgroup/controller returns nonzero before cw-run-nobody/EDA; absent-group cleanup confirmed");
     return;
 }
 if (args.Length == 2 && args[0] == "--wsl-cgroup-physical-experiment")
@@ -237,17 +1237,34 @@ if (args.Length == 2 && args[0] == "--wsl-cgroup-physical-experiment")
                 " stderr=" + x.StderrText[..Math.Min(x.StderrText.Length, 260)])) +
             " · launch args=" + string.Join(" ## ", cgroupRun.Launches.Select(x => string.Join(" | ", x.Arguments))));
     byte[] netlist = Encoding.UTF8.GetBytes(synthesis.Json);
-    NextpnrWslPhysicalResult physical = await new NextpnrWslPhysicalRun().RunAsync(
+    RecordingToolProcessRunner nextpnrRun = new();
+    NextpnrWslPhysicalResult physical = await new NextpnrWslPhysicalRun(nextpnrRun,
+        enforceGuestCgroup: true).RunAsync(
         experimentNextpnrRuntime, experimentYosysRuntime, "scalar_addw.sample.sv",
         "scalar_addw_preview", rtlSha, netlist, synthesis.JsonSha256!, userApproved: true);
     if (physical.Status != ToolRunStatus.CompletedUnqualified || physical.AscBytes is null ||
         physical.ReportJson is null || physical.SourceSha256 != rtlSha || physical.NetlistSha256 != synthesis.JsonSha256 ||
         !physical.Message.Contains(WslCgroupProcessRunner.BoundaryDescription, StringComparison.Ordinal))
         throw new Exception("nextpnr cgroup product run failed: " + physical.Status + " · " + physical.Message);
+    string nextpnrLaunch = string.Join("\n", nextpnrRun.Launches.SelectMany(x => x.Arguments)) + "\n" +
+        string.Join("\n", nextpnrRun.Launches.SelectMany(x => x.Environment.Select(kv => kv.Key + "=" + kv.Value)));
+    string[] hookFlags = ["--pre-pack", "--post-pack", "--pre-place", "--post-place", "--pre-route",
+        "--post-route", "--python"];
+    if (nextpnrRun.Launches.Count < 2 ||
+        hookFlags.Any(flag => nextpnrLaunch.Contains(flag, StringComparison.OrdinalIgnoreCase)) ||
+        nextpnrLaunch.Contains(".py", StringComparison.OrdinalIgnoreCase) ||
+        !nextpnrLaunch.Contains("--unshare-all", StringComparison.Ordinal) ||
+        !nextpnrLaunch.Contains("--cap-drop", StringComparison.Ordinal) ||
+        !nextpnrLaunch.Contains("/stage/netlist.json", StringComparison.Ordinal) ||
+        !nextpnrLaunch.Contains("/stage/boardless-unconstrained.pcf", StringComparison.Ordinal) ||
+        !nextpnrLaunch.Contains("/usr/share/nextpnr", StringComparison.Ordinal) ||
+        nextpnrLaunch.Contains("PYTHONPATH=", StringComparison.OrdinalIgnoreCase))
+        throw new Exception("nextpnr fixed-route Python-hook/sandbox launch qualification failed.");
     Console.WriteLine("PASS product Yosys→nextpnr cgroup execution · source=" + rtlSha +
         " · yosys=" + synthesis.ToolSha256 + " · netlist=" + synthesis.JsonSha256 +
         " · ASC=" + physical.AscSha256 + " · report=" + physical.ReportSha256 +
-        " · CompletedUnqualified · each WSL cgroup cleanup confirmed");
+        " · fixed route has no hook flags/path or Python env override · only staged netlist/PCF inputs · " +
+        "CompletedUnqualified · each WSL cgroup cleanup confirmed");
     return;
 }
 
@@ -289,6 +1306,18 @@ if (args.Length == 1 && args[0] == "--example-profile-smoke")
 }
 if (args.Length == 4 && args[0] == "--yosys-wsl-experiment")
 {
+    if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Private EDA stage ACL probe requires Windows.");
+    DirectoryInfo privateStageProbe = PrivateWindowsToolStage.Create("cw-acl-probe-");
+    try
+    {
+        string expectedStageRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "CircuitWeaveStudio", "private-stages");
+        if (!privateStageProbe.FullName.StartsWith(expectedStageRoot + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase))
+            throw new Exception("Private EDA stage was not created under LocalAppData.");
+    }
+    finally { privateStageProbe.Delete(recursive: true); }
+
     ExternalToolProfile experimentProfile = await ExternalToolProfileReader.ReadAsync(args[1]);
     YosysWslRuntimeProfile runtime = experimentProfile.YosysWslRuntime ??
         throw new InvalidDataException("The selected profile has no WSL Yosys runtime pin.");
@@ -338,6 +1367,10 @@ if (args.Length == 4 && args[0] == "--yosys-wsl-experiment")
     string[] launchedCommands = processRunner.Launches
         .Select(x => string.Join(" ", x.Arguments)).ToArray();
     if (launchedCommands.Length != 6 ||
+        processRunner.Launches.Any(x => !x.WorkingDirectory.StartsWith(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "CircuitWeaveStudio", "private-stages") + Path.DirectorySeparatorChar,
+            StringComparison.OrdinalIgnoreCase)) ||
         processRunner.Launches.Any(x => x.MaximumOutputBytesPerStream > 1024 * 1024) ||
         processRunner.Launches.Where((_, index) => index % 3 != 0)
             .Any(x => x.MaximumOutputBytesPerStream != 1024 * 1024) ||
@@ -503,7 +1536,8 @@ if (args.Length == 7 && args[0] == "--nextpnr-wsl-experiment")
     Console.WriteLine("PASS unavailable pinned nextpnr isolation runtime · Blocked before any process launch");
 
     NextpnrWslRuntimeSnapshot snapshot = await NextpnrWslRuntimeSnapshot.CaptureAsync(nextpnr);
-    string tempRoot = Path.GetTempPath();
+    string tempRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "CircuitWeaveStudio", "private-stages");
     HashSet<string> stagesBeforeCancel = Directory.GetDirectories(tempRoot, "cw-nextpnr-wsl-*", SearchOption.TopDirectoryOnly)
         .ToHashSet(StringComparer.OrdinalIgnoreCase);
     using CancellationTokenSource inFlightCancellation = new();
@@ -579,8 +1613,8 @@ if (args.Length == 7 && args[0] == "--nextpnr-wsl-experiment")
             first.Status + " · " + first.Message + " · second=" + second.Status + " · " + second.Message);
     using JsonDocument report = JsonDocument.Parse(first.ReportJson);
     JsonElement utilization = report.RootElement.GetProperty("utilization");
-    if (utilization.GetProperty("ICESTORM_LC").GetProperty("used").GetInt32() != 34 ||
-        utilization.GetProperty("SB_IO").GetProperty("used").GetInt32() != 128 ||
+        if ((args.Length == 4 && (utilization.GetProperty("ICESTORM_LC").GetProperty("used").GetInt32() != 34 ||
+            utilization.GetProperty("SB_IO").GetProperty("used").GetInt32() != 128)) ||
         report.RootElement.GetProperty("fmax").EnumerateObject().Any())
         throw new Exception("Unexpected boardless nextpnr HX8K report metrics.");
     await File.WriteAllBytesAsync(args[6], first.AscBytes);
@@ -588,7 +1622,7 @@ if (args.Length == 7 && args[0] == "--nextpnr-wsl-experiment")
     await File.WriteAllTextAsync(savedReport, first.ReportJson);
     Console.WriteLine("PASS product-host nextpnr in-flight Cancel · staged input and pinned runtime write/file rename/directory substitution refused · " +
         "process-tree stopped · no captured ASC · temp stage removed");
-    Console.WriteLine("PASS isolated product-host nextpnr P&R · HX8K candidate / CT256 · " + top +
+    Console.WriteLine("PASS isolated product-host nextpnr P&R · artifact=scalar_addw.sample.sv · HX8K candidate / CT256 · " + top +
         " · ICESTORM_LC=34/7680 · SB_IO=128/256 · all IO unconstrained · no clock/fmax · repeat ASC " +
         first.AscSha256 + " · report " + first.ReportSha256 + " · runtime " + snapshot.IdentitySha256 +
         " · unqualified / Unmapped");
@@ -3952,5 +4986,43 @@ sealed class ToolFixture : IDisposable
         try { Directory.Delete(Root, recursive: true); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+    }
+}
+
+sealed class IcarusNoProcessRunner : IToolProcessRunner
+{
+    public int Calls { get; private set; }
+    public Task<ToolProcessResult> RunAsync(ToolLaunchSpec launch, CancellationToken cancellationToken)
+    {
+        Calls++;
+        throw new Exception("Unexpected process launch in Icarus no-launch probe: " + launch.ExecutablePath);
+    }
+}
+
+sealed class IcarusCancellationRunner(CancellationTokenSource cancellation) : IToolProcessRunner
+{
+    public int Calls { get; private set; }
+    public Task<ToolProcessResult> RunAsync(ToolLaunchSpec launch, CancellationToken cancellationToken)
+    {
+        Calls++;
+        if (Calls == 1)
+        {
+            cancellation.Cancel();
+            throw new OperationCanceledException(cancellation.Token);
+        }
+        // The WSL process tree is not launched in this fake. Returning a successful
+        // cleanup command result tests only cancellation/result-admission control flow.
+        return Task.FromResult(new ToolProcessResult(0, [], [], false));
+    }
+}
+
+sealed class IcarusOutputLimitRunner : IToolProcessRunner
+{
+    public int Calls { get; private set; }
+    public Task<ToolProcessResult> RunAsync(ToolLaunchSpec launch, CancellationToken cancellationToken)
+    {
+        Calls++;
+        return Task.FromResult(new ToolProcessResult(0,
+            Calls == 1 ? new byte[256 * 1024] : [], [], Calls == 1));
     }
 }

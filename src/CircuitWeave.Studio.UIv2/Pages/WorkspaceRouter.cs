@@ -43,6 +43,12 @@ internal static class WorkspaceRouter
         YosysWslStructuralResult? physicalYosysResult, Action cancelPhysicalYosys,
         Action<string, string> runPhysicalNextpnr, bool physicalNextpnrRunning,
         NextpnrWslPhysicalResult? physicalNextpnrResult, Action cancelPhysicalNextpnr,
+        Action<string, string> runPhysicalOpenRoad, bool physicalOpenRoadRunning,
+        OpenRoadWslPhysicalResult? physicalOpenRoadResult, Action cancelPhysicalOpenRoad,
+        Action<string, string> runPhysicalPower, bool physicalPowerRunning,
+        OpenRoadWslPhysicalResult? physicalPowerResult, Action cancelPhysicalPower,
+        Action<string, string> runPhysicalOpenSta, bool physicalOpenStaRunning,
+        OpenStaWslTimingResult? physicalOpenStaResult, Action cancelPhysicalOpenSta,
         ExactSourceTarget? definitionTarget,
         TraceabilitySnapshot? traceBaseline, Action<TraceabilitySnapshot?> pinTraceBaseline,
         Action<StudioArtifactInspection> openArtifact, ComparisonPageProps compareProps,
@@ -108,7 +114,13 @@ internal static class WorkspaceRouter
                 RunYosys: runPhysicalYosys, YosysRunning: physicalYosysRunning,
                 YosysResult: physicalYosysResult, CancelYosys: cancelPhysicalYosys,
                 RunNextpnr: runPhysicalNextpnr, NextpnrRunning: physicalNextpnrRunning,
-                NextpnrResult: physicalNextpnrResult, CancelNextpnr: cancelPhysicalNextpnr))
+                NextpnrResult: physicalNextpnrResult, CancelNextpnr: cancelPhysicalNextpnr,
+                RunOpenRoad: runPhysicalOpenRoad, OpenRoadRunning: physicalOpenRoadRunning,
+                OpenRoadResult: physicalOpenRoadResult, CancelOpenRoad: cancelPhysicalOpenRoad,
+                RunPower: runPhysicalPower, PowerRunning: physicalPowerRunning,
+                PowerResult: physicalPowerResult, CancelPower: cancelPhysicalPower,
+                RunOpenSta: runPhysicalOpenSta, OpenStaRunning: physicalOpenStaRunning,
+                OpenStaResult: physicalOpenStaResult, CancelOpenSta: cancelPhysicalOpenSta))
             .WithKey("s08:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Tools => Microsoft.UI.Reactor.Factories.Component<
             ToolCenterWorkspacePage, ToolCenterPageProps>(new(toolProfile, toolsLoading,

@@ -8,6 +8,15 @@ namespace CircuitWeave.Studio.UIv2.Physical;
 /// <summary>Shared user-visible summaries for explicit, unqualified physical experiments.</summary>
 internal static class PhysicalExperimentSummary
 {
+    internal static string OpenSta(OpenStaWslTimingResult result) =>
+        result.Status + " · " + result.Message +
+        Pin("source SHA-256", result.SourceSha256) + Pin("mapped netlist SHA-256", result.NetlistSha256) +
+        Pin("Liberty SHA-256", result.LibertySha256) + Pin("SDC SHA-256", result.SdcSha256) +
+        Pin("OpenSTA executable SHA-256", result.ToolSha256) + Pin("OpenSTA runtime identity SHA-256", result.RuntimeIdentitySha256) +
+        Pin("timing report SHA-256", result.TimingReportSha256) +
+        (result.WorstSlackNs is { } slack ? " · virtual-clock worst slack=" + slack.ToString("0.######", CultureInfo.InvariantCulture) + " ns" : "") +
+        " · mapped-netlist STA only; placement parasitics/SPEF NotRun; lineage Unmapped";
+
     internal static string Yosys(YosysWslStructuralResult result)
     {
         string details = result.Status + " · " + result.Message +
@@ -75,6 +84,99 @@ internal static class PhysicalExperimentSummary
         catch (JsonException) { return detail + " · report unavailable"; }
         catch (InvalidOperationException) { return detail + " · utilization unavailable"; }
         catch (KeyNotFoundException) { return detail + " · utilization unavailable"; }
+    }
+
+    internal static string OpenRoad(OpenRoadWslPhysicalResult result)
+    {
+        string detail = result.Status + " · " + result.Message +
+            Pin("source SHA-256", result.SourceSha256) + Pin("mapped netlist SHA-256", result.NetlistSha256) +
+            Pin("Yosys SHA-256", result.YosysSha256) + Pin("Yosys runtime SHA-256", result.YosysRuntimeIdentitySha256) +
+            Pin("OpenROAD SHA-256", result.OpenRoadSha256) + Pin("OpenROAD runtime SHA-256", result.OpenRoadRuntimeIdentitySha256) +
+            Pin("Liberty SHA-256", result.LibertySha256) + Pin("technology LEF SHA-256", result.TechnologyLefSha256) +
+            Pin("cell LEF SHA-256", result.CellLefSha256) + Pin("metrics SHA-256", result.MetricsSha256) +
+            " · inserted tapcells=" + (result.TapCellCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") +
+            " master=" + (result.TapCellMaster ?? "unavailable") +
+            " spacing=" + (result.TapCellDistanceMicrons?.ToString("0.##", CultureInfo.InvariantCulture) ?? "unavailable") +
+            " µm · OpenROAD DB VDD/VSS-connected tapcells=" +
+            (result.TapCellPowerGroundConnectionCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") + "/" +
+            (result.TapCellCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") +
+            " · row gap filler cells (NWELL continuity experiment)=" +
+            (result.WellContinuityFillerCellCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") +
+            " masters=" + (result.WellContinuityFillerCellMasters ?? "unavailable") +
+            "; DEF wildcard VPWR/VGND mappings=" +
+            (result.TapCellSpecialNetDefWildcardMappingCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") +
+            "; explicit tap PG refs in DEF SPECIALNETS=" +
+            (result.TapCellSpecialNetDefReferenceCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") +
+            " · experimental internal VDD/VSS PDN grid=" +
+            (result.PdnSpecialNetCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") + " special nets / " +
+            (result.PdnStripeSegmentCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") +
+            " stripe segments; no package/board connection · OpenROAD script SHA-256=" +
+            (result.PhysicalRecipeSha256 ?? "unavailable");
+        return result.CellAreaUm2 is { } area && result.CoreAreaUm2 is { } core &&
+            result.UtilizationPercent is { } utilization && result.CellCount is { } count &&
+            result.PlacedCellCount is { } placed && result.PlacementFailures is { } failures
+            ? detail + " · mapped cell area=" + area.ToString("0.####", CultureInfo.InvariantCulture) +
+                " µm² · test core=" + core.ToString("0.####", CultureInfo.InvariantCulture) +
+                " µm² · placement utilization=" + utilization.ToString("0.####", CultureInfo.InvariantCulture) +
+                "% · mapped/placed cells=" + count.ToString(CultureInfo.InvariantCulture) + "/" +
+                placed.ToString(CultureInfo.InvariantCulture) + " · placement failures=" +
+                failures.ToString(CultureInfo.InvariantCulture) +
+                " · sample-only virtual-clock STA smoke: " +
+                (result.ExperimentalStartpoint ?? "?") + " → " + (result.ExperimentalEndpoint ?? "?") +
+                " worst path slack=" +
+                (result.ExperimentalWorstPathSlackNs?.ToString("0.######", CultureInfo.InvariantCulture) ?? "unavailable") +
+                " ns · SDC assumptions SHA-256=" + (result.TimingConstraintsSha256 ?? "unavailable") +
+                " · timing report SHA-256=" + (result.TimingReportSha256 ?? "unavailable") +
+                " · routing metrics: " + (result.RoutingWireLengthReport ?? "unavailable") +
+                " · OpenROAD router self-reported DRC metric (independent DRC NotRun): " +
+                (result.RoutingDrcMetricSummary ?? "unavailable") +
+                " · DRC metric SHA=" + (result.RoutingDrcMetricSummarySha256 ?? "unavailable") +
+                " · guide coverage SHA=" + (result.RoutingGuideCoverageSha256 ?? "unavailable") +
+                " · detailed wirelength report SHA=" + (result.RoutingWireLengthReportSha256 ?? "unavailable") +
+                " · no target timing acceptance/PEX/signoff · lineage Unmapped"
+            : detail;
+    }
+
+    internal static string Power(OpenRoadWslPhysicalResult result)
+    {
+        string? total = null;
+        if (result.PowerReport is { } report)
+        {
+            string? line = report.Split('\n').Select(value => value.Trim())
+                .FirstOrDefault(value => value.StartsWith("Total ", StringComparison.Ordinal));
+            string[] fields = line?.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) ?? [];
+            if (fields.Length >= 5 && double.TryParse(fields[4], NumberStyles.Float,
+                CultureInfo.InvariantCulture, out double watts) && double.IsFinite(watts) && watts >= 0)
+                total = (watts * 1000).ToString("0.#######", CultureInfo.InvariantCulture) + " mW";
+        }
+        return result.Status + " · " + result.Message + (total is null ? "" : " · synthetic vector activity estimate total=" + total) +
+        Pin("source SHA-256", result.SourceSha256) +
+        Pin("activity VCD SHA-256", result.ActivityVcdSha256) + Pin("activity receipt SHA-256", result.ActivityReceiptSha256) +
+        Pin("mapped netlist SHA-256", result.NetlistSha256) + Pin("Liberty SHA-256", result.LibertySha256) +
+        Pin("OpenROAD SHA-256", result.OpenRoadSha256) + Pin("runtime identity SHA-256", result.OpenRoadRuntimeIdentitySha256) +
+        Pin("OpenROAD script SHA-256", result.PhysicalRecipeSha256) +
+        " · inserted tapcells=" + (result.TapCellCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") +
+        " master=" + (result.TapCellMaster ?? "unavailable") +
+        " spacing=" + (result.TapCellDistanceMicrons?.ToString("0.##", CultureInfo.InvariantCulture) ?? "unavailable") + " µm" +
+        " · OpenROAD DB VDD/VSS-connected tapcells=" +
+        (result.TapCellPowerGroundConnectionCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") + "/" +
+        (result.TapCellCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") +
+        " · row gap filler cells (NWELL continuity experiment)=" +
+        (result.WellContinuityFillerCellCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") +
+        " masters=" + (result.WellContinuityFillerCellMasters ?? "unavailable") +
+        "; DEF wildcard VPWR/VGND mappings=" +
+        (result.TapCellSpecialNetDefWildcardMappingCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") +
+        "; explicit tap PG refs in DEF SPECIALNETS=" +
+        (result.TapCellSpecialNetDefReferenceCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") +
+        " · experimental internal VDD/VSS PDN grid=" +
+        (result.PdnSpecialNetCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") + " special nets / " +
+        (result.PdnStripeSegmentCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") +
+        " stripe segments; no package/board connection" +
+        " · synthetic vector activity estimate only; direct annotation=" +
+        (result.DirectVcdAnnotatedPinCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") +
+        "/192 top-level bits; unannotated standard-cell pins=" +
+        (result.UnannotatedCellPinCount?.ToString(CultureInfo.InvariantCulture) ?? "unavailable") +
+        " · project workload, target timing, extracted parasitics, signoff and lineage Unmapped";
     }
 
     private static string Pin(string label, string? digest) =>

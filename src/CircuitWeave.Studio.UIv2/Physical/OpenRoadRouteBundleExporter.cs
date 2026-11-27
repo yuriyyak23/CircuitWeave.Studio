@@ -1,0 +1,203 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.ToolProviders;
+using CircuitWeave.Studio.ToolProviders.External;
+
+namespace CircuitWeave.Studio.UIv2.Physical;
+
+internal static class OpenRoadRouteBundleExporter
+{
+    private const int MaximumDefBytes = 512 * 1024;
+    private const int MaximumReportBytes = 1024 * 1024;
+    private const int MaximumBundlePayloadBytes = 4 * 1024 * 1024;
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
+    internal static void WriteNew(string destinationPath, string projectPath, OpenRoadWslPhysicalResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if (result.Status != ToolRunStatus.CompletedUnqualified ||
+            string.IsNullOrWhiteSpace(result.ArtifactId) || string.IsNullOrWhiteSpace(result.Top) ||
+            result.RoutingDefText is null)
+            throw new InvalidDataException("Only a completed OpenROAD result with exact route bytes can be exported.");
+        if (!Path.IsPathFullyQualified(destinationPath) || !Path.IsPathFullyQualified(projectPath) ||
+            !Path.GetExtension(destinationPath).Equals(".zip", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Choose an absolute local .zip destination.");
+
+        string fullPath = Path.GetFullPath(destinationPath);
+        string projectRoot = Path.GetDirectoryName(Path.GetFullPath(projectPath)) ??
+            throw new InvalidDataException("Accepted project directory is unavailable.");
+        string relative = Path.GetRelativePath(projectRoot, fullPath);
+        if (!Path.IsPathRooted(relative) && relative != ".." &&
+            !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw new InvalidDataException("Choose an export destination outside the accepted publication.");
+        if (new Uri(fullPath).IsUnc)
+            throw new InvalidDataException("Choose a local export destination.");
+
+        string? parent = Path.GetDirectoryName(fullPath);
+        if (parent is null || !Directory.Exists(parent))
+            throw new DirectoryNotFoundException("Export destination folder does not exist.");
+        for (DirectoryInfo? directory = new(parent); directory is not null; directory = directory.Parent)
+            if ((directory.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Export destination directories cannot contain links or reparse points.");
+
+        byte[] routeBytes = EncodeBounded(result.RoutingDefText, MaximumDefBytes, "routed DEF");
+        RequireSha(result.RoutingDefSha256, SHA256.HashData(routeBytes), "routed DEF");
+        RequireIdentity(result.SourceSha256, "source");
+        RequireIdentity(result.NetlistSha256, "mapped netlist");
+        RequireIdentity(result.YosysSha256, "Yosys executable");
+        RequireIdentity(result.YosysRuntimeIdentitySha256, "Yosys runtime");
+        RequireIdentity(result.OpenRoadSha256, "OpenROAD executable");
+        RequireIdentity(result.OpenRoadRuntimeIdentitySha256, "OpenROAD runtime");
+        RequireIdentity(result.LibertySha256, "Liberty");
+        RequireIdentity(result.TechnologyLefSha256, "technology LEF");
+        RequireIdentity(result.CellLefSha256, "cell LEF");
+        RequireIdentity(result.MetricsSha256, "OpenROAD metrics");
+        RequireIdentity(result.TimingConstraintsSha256, "SDC");
+        RequireIdentity(result.PhysicalRecipeSha256, "OpenROAD script");
+
+        List<BundleEntry> entries = [new("routed.def", routeBytes)];
+        AddReport(entries, "reports/yosys-metrics.json", result.MetricsJson, result.MetricsSha256);
+        AddReport(entries, "reports/opensta-timing.rpt", result.TimingReport, result.TimingReportSha256);
+        AddReport(entries, "reports/openroad-routing.rpt", result.RoutingReport, result.RoutingReportSha256);
+        AddReport(entries, "reports/openroad-router-drc-metric.txt", result.RoutingDrcMetricSummary,
+            result.RoutingDrcMetricSummarySha256);
+        AddReport(entries, "reports/openroad-guide-coverage.txt", result.RoutingGuideCoverage,
+            result.RoutingGuideCoverageSha256);
+        AddReport(entries, "reports/openroad-wirelength.rpt", result.RoutingWireLengthReport,
+            result.RoutingWireLengthReportSha256);
+
+        int payloadBytes = entries.Sum(entry => entry.Bytes.Length);
+        if (payloadBytes > MaximumBundlePayloadBytes)
+            throw new InvalidDataException("OpenROAD export bundle exceeds its bounded payload limit.");
+        var receipt = new
+        {
+            schema = "circuitweave.studio.ui-physical-route-bundle/v1",
+            status = result.Status.ToString(),
+            qualification = "CompletedUnqualified; experiment only; project timing acceptance, independent DRC/LVS signoff, PEX and power signoff are not asserted",
+            lineage = "Unmapped",
+            producerPublication = (string?)null,
+            artifactId = result.ArtifactId,
+            top = result.Top,
+            sourceSha256 = result.SourceSha256,
+            mappedNetlistSha256 = result.NetlistSha256,
+            tools = new
+            {
+                yosysVersion = "Pinned by the active tool profile",
+                yosysExecutableSha256 = result.YosysSha256,
+                yosysRuntimeIdentitySha256 = result.YosysRuntimeIdentitySha256,
+                openRoadVersion = result.OpenRoadVersion,
+                openRoadExecutableSha256 = result.OpenRoadSha256,
+                openRoadRuntimeIdentitySha256 = result.OpenRoadRuntimeIdentitySha256
+            },
+            collateral = new
+            {
+                libertySha256 = result.LibertySha256,
+                technologyLefSha256 = result.TechnologyLefSha256,
+                cellLefSha256 = result.CellLefSha256,
+                sdcSha256 = result.TimingConstraintsSha256
+            },
+            openRoadScriptSha256 = result.PhysicalRecipeSha256,
+            routedDefSha256 = result.RoutingDefSha256,
+            routedDefByteLength = routeBytes.Length,
+            experimentalMetrics = new
+            {
+                cellAreaUm2 = result.CellAreaUm2,
+                coreAreaUm2 = result.CoreAreaUm2,
+                utilizationPercent = result.UtilizationPercent,
+                mappedCellCount = result.CellCount,
+                placedCellCount = result.PlacedCellCount,
+                placementFailures = result.PlacementFailures,
+                worstPathSlackNs = result.ExperimentalWorstPathSlackNs,
+                startpoint = result.ExperimentalStartpoint,
+                endpoint = result.ExperimentalEndpoint,
+                tapCellCount = result.TapCellCount,
+                tapCellMaster = result.TapCellMaster,
+                wellContinuityFillerCellCount = result.WellContinuityFillerCellCount,
+                wellContinuityFillerCellMasters = result.WellContinuityFillerCellMasters,
+                pdnSpecialNetCount = result.PdnSpecialNetCount,
+                pdnStripeSegmentCount = result.PdnStripeSegmentCount,
+                tapCellPowerGroundConnectionCount = result.TapCellPowerGroundConnectionCount,
+                tapCellSpecialNetDefWildcardMappingCount = result.TapCellSpecialNetDefWildcardMappingCount,
+                routerDrcMetricSha256 = result.RoutingDrcMetricSummarySha256,
+                independentDrc = "NotRun by this UI action"
+            },
+            reports = entries.Select(entry => new
+            {
+                path = entry.Path,
+                byteLength = entry.Bytes.Length,
+                sha256 = Convert.ToHexString(SHA256.HashData(entry.Bytes))
+            }).ToArray(),
+            exportedUtc = DateTimeOffset.UtcNow,
+            runQualificationMessage = result.Message
+        };
+        byte[] receiptBytes = JsonSerializer.SerializeToUtf8Bytes(receipt,
+            new JsonSerializerOptions { WriteIndented = true });
+        if (receiptBytes.Length > 128 * 1024)
+            throw new InvalidDataException("OpenROAD export receipt exceeds its size limit.");
+        entries.Add(new BundleEntry("receipt.json", receiptBytes));
+
+        bool created = false;
+        try
+        {
+            using FileStream stream = new(fullPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+            created = true;
+            using (ZipArchive archive = new(stream, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                foreach (BundleEntry entry in entries)
+                {
+                    ZipArchiveEntry zipEntry = archive.CreateEntry(entry.Path, CompressionLevel.Optimal);
+                    using Stream target = zipEntry.Open();
+                    target.Write(entry.Bytes);
+                }
+            }
+            stream.Flush(flushToDisk: true);
+        }
+        catch
+        {
+            if (created)
+            {
+                try { File.Delete(fullPath); }
+                catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { }
+            }
+            throw;
+        }
+    }
+
+    private static void AddReport(List<BundleEntry> entries, string path, string? text, string? expectedSha)
+    {
+        if (text is null && expectedSha is null) return;
+        if (text is null || expectedSha is null)
+            throw new InvalidDataException("OpenROAD report body/hash pair is incomplete: " + path);
+        byte[] bytes = EncodeBounded(text, MaximumReportBytes, path, allowEmpty: true);
+        RequireSha(expectedSha, SHA256.HashData(bytes), path);
+        entries.Add(new BundleEntry(path, bytes));
+    }
+
+    private static byte[] EncodeBounded(string value, int maximumBytes, string label, bool allowEmpty = false)
+    {
+        byte[] bytes;
+        try { bytes = StrictUtf8.GetBytes(value); }
+        catch (EncoderFallbackException ex) { throw new InvalidDataException(label + " is not valid Unicode.", ex); }
+        if ((!allowEmpty && bytes.Length == 0) || bytes.Length > maximumBytes)
+            throw new InvalidDataException(label + " is empty or exceeds its byte limit.");
+        return bytes;
+    }
+
+    private static void RequireIdentity(string? value, string label)
+    {
+        if (value is null || value.Length != 64 || !value.All(Uri.IsHexDigit))
+            throw new InvalidDataException("OpenROAD route result is missing a valid " + label + " SHA-256 identity.");
+    }
+
+    private static void RequireSha(string? expected, byte[] actual, string label)
+    {
+        string observed = Convert.ToHexString(actual);
+        if (!string.Equals(expected, observed, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException(label + " bytes do not match their reported SHA-256.");
+    }
+
+    private sealed record BundleEntry(string Path, byte[] Bytes);
+}

@@ -121,6 +121,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Traceability/TraceabilityProjection.cs" Link="TraceabilityProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalWorkspaceProjection.cs" Link="PhysicalWorkspaceProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalExperimentSummary.cs" Link="PhysicalExperimentSummary.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/OpenRoadRouteBundleExporter.cs" Link="OpenRoadRouteBundleExporter.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalToolIdentityProjection.cs" Link="PhysicalToolIdentityProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalReportState.cs" Link="PhysicalReportState.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalObservationProjection.cs" Link="PhysicalObservationProjection.cs" />

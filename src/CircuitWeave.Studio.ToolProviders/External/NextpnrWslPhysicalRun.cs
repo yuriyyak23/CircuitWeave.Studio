@@ -70,7 +70,7 @@ public sealed class NextpnrWslPhysicalRun
                 nextpnrProfile, cancellationToken).ConfigureAwait(false);
             YosysWslRuntimeSnapshot sandboxSnapshot = await YosysWslRuntimeSnapshot.CaptureAsync(
                 sandboxProfile, cancellationToken).ConfigureAwait(false);
-            DirectoryInfo stage = Directory.CreateTempSubdirectory("cw-nextpnr-wsl-");
+            DirectoryInfo stage = PrivateWindowsToolStage.Create("cw-nextpnr-wsl-");
             stageRoot = stage.FullName;
             string nextpnrRoot = Path.Combine(stageRoot, "nextpnr-runtime");
             string sandboxRoot = Path.Combine(stageRoot, "sandbox-runtime");
@@ -174,7 +174,7 @@ public sealed class NextpnrWslPhysicalRun
             string ascSha = Convert.ToHexString(SHA256.HashData(asc));
             string reportSha = Convert.ToHexString(SHA256.HashData(report));
             return new(ToolRunStatus.CompletedUnqualified,
-                "BOARDLESS EXPERIMENT · HX8K candidate / CT256 · all 128 IOs unconstrained and automatically placed · no clock/SDC · timing, board fit, verification NotRun · lineage Unmapped · " +
+                "BOARDLESS EXPERIMENT · HX8K candidate / CT256 · all top-level ports unconstrained and automatically placed · no clock/SDC · timing, board fit, verification NotRun · lineage Unmapped · " +
                 WslCgroupProcessRunner.BoundaryDescription,
                 artifactId!, topName, sourceDigest.ToUpperInvariant(), Convert.ToHexString(netlistDigest),
                 nextpnrProfile.ExpectedVersion, nextpnrSnapshot.FileSha256["usr/bin/nextpnr-ice40"],

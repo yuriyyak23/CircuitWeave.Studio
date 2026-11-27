@@ -1,6 +1,7 @@
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.Storage.Pickers;
+using System.Globalization;
 
 namespace CircuitWeave.Studio.UIv2.Services;
 
@@ -97,6 +98,27 @@ internal static class ProjectPicker
         if (!Path.IsPathFullyQualified(path) ||
             !Path.GetExtension(path).Equals(".svg", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Graphviz output must be saved as an SVG file.");
+        return Path.GetFullPath(path);
+    }
+
+    public static async Task<string?> PickPhysicalRouteBundleOutputAsync()
+    {
+        Window window = ReactorApp.PrimaryWindow?.NativeWindow ??
+            throw new InvalidOperationException("UIv2 main window is not ready.");
+        FileSavePicker picker = new(window.AppWindow.Id)
+        {
+            SuggestedFileName = "openroad-route-experiment-" +
+                DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture) + ".zip",
+            DefaultFileExtension = ".zip",
+            SuggestedStartLocation = PickerLocationId.Desktop,
+            SettingsIdentifier = "CircuitWeaveStudio.PhysicalRouteBundle"
+        };
+        picker.FileTypeChoices.Add("CircuitWeave OpenROAD route bundle", new List<string> { ".zip" });
+        string? path = (await picker.PickSaveFileAsync())?.Path;
+        if (path is null) return null;
+        if (!Path.IsPathFullyQualified(path) ||
+            !Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Physical route bundle must be saved as a local .zip file.");
         return Path.GetFullPath(path);
     }
 

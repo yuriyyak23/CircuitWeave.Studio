@@ -36,9 +36,11 @@ The launcher uses Debug/x64 and forwards arguments to `CircuitWeave.Studio.UIv2.
 
 - [HybridCPU examples](samples/HybridCPU/README.md) use a tracked structural graph, handwritten RTL, a demonstration waveform and report fixtures. Open [the sample workspace](samples/HybridCPU/HybridCPU.cwsolution) or its [publication](samples/HybridCPU/studio.project.json).
 - [Pinned Golden AddWord](docs/architecture/REAL_HYBRIDCPU_STARTUP.md) uses `Run-HybridCpu-AddWord.cmd` for an explicit Core publication before opening UIv2. That bounded source-derived candidate has its own scope.
-- Available actions depend on an admitted input, the installed and pinned tool profile, and per-tool approval. Built-in graph layout and bounded VCD reading work without these actions. Stage 8 reads published report previews and has explicit, unqualified WSL experiments for Yosys and boardless nextpnr. See [the provider matrix](docs/architecture/PROVIDERS.md) for the exact scope.
+- Available actions depend on an admitted input, the installed and pinned tool profile, and per-tool approval. Built-in graph layout and bounded VCD reading work without these actions. Stage 8 reads published report previews and has explicit, unqualified WSL experiments for Yosys, boardless nextpnr, SKY130 HD mapping, OpenROAD routing/export and standalone OpenSTA. See [the provider matrix](docs/architecture/PROVIDERS.md) for the exact scope.
 
 ## Documentation
+
+- [Краткий отчёт HardwareBridge и Studio](docs/current/HARDWAREBRIDGE_STUDIO_PROGRESS.md)
 
 - [Whitebook](docs/whitebook/README.md) and [implementation dependencies](docs/architecture/INTERFACES.md)
 - [Roadmap and history](docs/roadmap/README.md), [open owner tasks](docs/current/BLOCKERS.md) and [architecture decisions](docs/adr/README.md)
