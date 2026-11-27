@@ -63,6 +63,8 @@ try
     WorkspaceScopeTests.Run();
     WorkspaceInventoryTests.Run();
     DestinationValidationTests.Run();
+    SourceExportRetryTests.Run();
+    AdvisoryExportTests.Run();
     Console.WriteLine("Source export draft smoke passed.");
 }
 finally { Directory.Delete(root, recursive: true); }

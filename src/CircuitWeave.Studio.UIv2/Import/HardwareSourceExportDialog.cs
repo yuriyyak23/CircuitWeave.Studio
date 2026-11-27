@@ -4,6 +4,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Windows.Storage.Pickers;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Graphics;
 
 namespace CircuitWeave.Studio.UIv2.Import;
 
@@ -20,7 +22,7 @@ internal static class HardwareSourceExportDialog
             if (owner.Content is not FrameworkElement root || root.XamlRoot is null) return;
             string? input = await PickInputAsync(owner);
             if (input is null) return;
-            await ShowWorkspaceAsync(owner, root, input, acceptedPath);
+            await ShowWorkspaceAsync(owner, input, acceptedPath);
         }
         catch (Exception ex)
         {
@@ -37,8 +39,10 @@ internal static class HardwareSourceExportDialog
         return (await picker.PickSingleFileAsync())?.Path;
     }
 
-    private static async Task ShowWorkspaceAsync(Window owner, FrameworkElement root, string input, Func<string?> acceptedPath)
+    private static async Task ShowWorkspaceAsync(Window owner, string input, Func<string?> acceptedPath)
     {
+        var window = new Window { Title = "C# source import — CircuitWeave Studio" };
+        window.AppWindow.Resize(new SizeInt32(1000, 800));
         string workspaceRoot = Path.GetDirectoryName(Path.GetFullPath(input))!;
         var additionalRoots = new List<string>();
         var selected = new HashSet<(string Project, string File)>();
@@ -50,15 +54,19 @@ internal static class HardwareSourceExportDialog
         int page = 0;
         const int PageSize = 80;
         using var cancellation = new CancellationTokenSource();
+        CancellationToken token = cancellation.Token;
+        var completion = new TaskCompletionSource<object?>();
+        var diagnosticLines = new List<string>();
+        string? resultPath = null;
 
         var inputText = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var scopeText = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "Choose a read scope and select Analyze. Nothing is built or executed." };
         var summary = new TextBlock { Text = "No files selected.", TextWrapping = TextWrapping.Wrap };
         var exportHint = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var results = new ListView { Height = 110, SelectionMode = ListViewSelectionMode.None, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var results = new ListView { MinHeight = 120, SelectionMode = ListViewSelectionMode.None, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetName(results, "Discovery diagnostics and export plan");
-        var rows = new ListView { Height = 200, SelectionMode = ListViewSelectionMode.None, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var rows = new ListView { MinHeight = 160, SelectionMode = ListViewSelectionMode.None, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetName(rows, "Projects and C sharp source files");
         var selectAll = new Button { Content = "Select all files" };
         var clear = new Button { Content = "Clear selection" };
@@ -72,6 +80,10 @@ internal static class HardwareSourceExportDialog
         var chooseDestination = new Button { Content = "Export folder…" };
         var prepare = new Button { Content = "Review draft plan" };
         var export = new Button { Content = "Export draft", IsEnabled = false };
+        var copyDiagnostics = new Button { Content = "Copy diagnostics" };
+        var copyResult = new Button { Content = "Copy result path", IsEnabled = false };
+        var close = new Button { Content = "Close" };
+        var resultText = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var destinationText = new TextBlock { Text = "Export folder: not selected", TextWrapping = TextWrapping.Wrap };
         var buttons = new[] { selectAll, clear, previousPage, nextPage, analyze, chooseRoot, addRoot, chooseInput, chooseDestination, prepare, export };
         var projectChecks = new Dictionary<string, CheckBox>(StringComparer.OrdinalIgnoreCase);
@@ -119,6 +131,7 @@ internal static class HardwareSourceExportDialog
         void InvalidatePlan()
         {
             plan = null;
+            resultPath = null; resultText.Text = ""; copyResult.IsEnabled = false;
             summary.Text = $"Selected source files: {selected.Count}. Required dependencies may add files to the export.";
             UpdateExportState();
         }
@@ -178,26 +191,30 @@ internal static class HardwareSourceExportDialog
         }
         void InvalidateInventory()
         {
-            inventory = null; page = 0; selected.Clear(); rows.Items.Clear(); results.Items.Clear();
+            inventory = null; page = 0; selected.Clear(); rows.Items.Clear(); results.Items.Clear(); diagnosticLines.Clear();
             projectChecks.Clear(); fileChecks.Clear(); InvalidatePlan();
         }
         void ShowIssues(IEnumerable<InventoryIssue> issues)
         {
             results.Items.Clear();
-            foreach (var issue in issues.Take(200))
-                results.Items.Add(new TextBlock { Text = $"{issue.Code}: {issue.Message}\n{issue.ReferringProject} → {issue.OriginalReference}\n{issue.ResolvedPath}", TextWrapping = TextWrapping.Wrap });
-            if (issues.Skip(200).Any()) results.Items.Add("Further diagnostics omitted from this view.");
+            diagnosticLines.Clear();
+            foreach (var issue in issues)
+                diagnosticLines.Add($"{issue.Code}: {issue.Message}\n{issue.ReferringProject} → {issue.OriginalReference}\n{issue.ResolvedPath}");
+            foreach (string line in diagnosticLines.Take(200))
+                results.Items.Add(new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap });
+            if (diagnosticLines.Count > 200) results.Items.Add("Further diagnostics omitted from this view; Copy diagnostics includes all entries.");
         }
         void ShowError(Exception ex)
         {
             results.Items.Clear();
-            results.Items.Add(new TextBlock { Text = ex.Message, TextWrapping = TextWrapping.Wrap });
+            diagnosticLines.Add(ex.ToString());
+            results.Items.Add(new TextBlock { Text = ex.ToString(), TextWrapping = TextWrapping.Wrap });
             status.Text = "Action blocked. Correct the issue below and retry; no files were exported.";
         }
         async Task<string?> PickFolder()
         {
             SetBusy(true);
-            try { return await ImportTemplatePicker.PickDestinationAsync(owner); }
+            try { return await ImportTemplatePicker.PickDestinationAsync(window); }
             catch (Exception ex) { if (!closed) ShowError(ex); return null; }
             finally { if (!closed) SetBusy(false); }
         }
@@ -207,7 +224,7 @@ internal static class HardwareSourceExportDialog
             if (busy) return;
             string? picked;
             SetBusy(true);
-            try { picked = await PickInputAsync(owner); }
+            try { picked = await PickInputAsync(window); }
             catch (Exception ex) { if (!closed) ShowError(ex); return; }
             finally { if (!closed) SetBusy(false); }
             if (picked is null || closed) return;
@@ -246,7 +263,7 @@ internal static class HardwareSourceExportDialog
             {
                 var scope = new WorkspaceScope(workspaceRoot, additionalRoots);
                 status.Text = "Discovering projects and files without executing MSBuild…";
-                var found = await Task.Run(() => WorkspaceInventoryReader.Discover(input, scope, cancellation.Token), cancellation.Token);
+                var found = await Task.Run(() => WorkspaceInventoryReader.Discover(input, scope, token), token);
                 if (closed) return;
                 inventory = found; Populate(); ShowIssues(found.Issues);
                 status.Text = $"Found {found.Projects.Length} projects and {found.Issues.Length} issues. Select projects or files. Read roots are distinct from the export folder.";
@@ -272,20 +289,23 @@ internal static class HardwareSourceExportDialog
                 status.Text = "Analyzing source types and required dependencies…";
                 var prepared = await Task.Run(() =>
                 {
-                    var scan = PassiveSourceExport.Scan(input, scope, cancellation.Token);
+                    var scan = PassiveSourceExport.Scan(input, scope, token);
                     var ids = SourceSelection.GetTypeIdsForFiles(scan, selection);
-                    return (Plan: PassiveSourceExport.Plan(scan, ids, cancellation.Token), Diagnostics: scan.Diagnostics);
-                }, cancellation.Token);
+                    return (Plan: PassiveSourceExport.Plan(scan, ids, token), Diagnostics: scan.Diagnostics);
+                }, token);
                 if (closed) return;
-                plan = prepared.Plan; results.Items.Clear();
+                plan = prepared.Plan; results.Items.Clear(); diagnosticLines.Clear();
                 foreach (var warning in inventory.Issues)
-                    results.Items.Add(new TextBlock { Text = $"Advisory {warning.Code}: {warning.Message} {warning.ReferringProject} → {warning.OriginalReference}", TextWrapping = TextWrapping.Wrap });
+                    diagnosticLines.Add($"Advisory {warning.Code}: {warning.Message} {warning.ReferringProject} → {warning.OriginalReference} ({warning.ResolvedPath})");
                 foreach (var diagnostic in prepared.Diagnostics)
-                    results.Items.Add(new TextBlock { Text = "Analysis: " + diagnostic, TextWrapping = TextWrapping.Wrap });
+                    diagnosticLines.Add("Analysis: " + diagnostic);
                 foreach (var required in plan.Preview.Required)
-                    results.Items.Add(new TextBlock { Text = "Required dependency: " + required, TextWrapping = TextWrapping.Wrap });
+                    diagnosticLines.Add("Required dependency: " + required);
                 foreach (var file in plan.Preview.Files)
-                    results.Items.Add(new TextBlock { Text = file.Project + " · " + file.Source, TextWrapping = TextWrapping.Wrap });
+                    diagnosticLines.Add("Export file: " + file.Project + " · " + file.Source + " → " + file.Target);
+                foreach (var line in diagnosticLines.Take(200))
+                    results.Items.Add(new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap });
+                if (diagnosticLines.Count > 200) results.Items.Add("Further entries omitted from view; Copy diagnostics includes all entries.");
                 status.Text = $"Draft plan: {plan.Preview.Roots.Length} selected types, {plan.Preview.Required.Length} required dependency types, {plan.Preview.Files.Length} output files. Dependencies can add unselected files. Compiler not run.";
             }
             catch (OperationCanceledException) { }
@@ -301,8 +321,13 @@ internal static class HardwareSourceExportDialog
             try
             {
                 var currentPlan = plan; string currentDestination = destination; string? publication = acceptedPath();
-                string output = await Task.Run(() => PassiveSourceExport.WriteDraft(currentPlan, currentDestination, publication, cancellation.Token), cancellation.Token);
-                if (!closed) { status.Text = "Draft exported: " + output + " · CompilerHandoffBlocked; compiler not run."; plan = null; }
+                string output = await Task.Run(() => PassiveSourceExport.WriteDraft(currentPlan, currentDestination, publication, token), token);
+                if (!closed)
+                {
+                    resultPath = output; copyResult.IsEnabled = true;
+                    resultText.Text = "Draft source export saved to: " + output + "\nContains selected C# source files and export-manifest.json. No .csproj or Studio project was imported. Compiler not run.";
+                    status.Text = "Draft source export completed. CompilerHandoffBlocked."; plan = null;
+                }
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) { if (!closed) ShowError(ex); }
@@ -319,18 +344,59 @@ internal static class HardwareSourceExportDialog
             grid.Children.Add(first); grid.Children.Add(second);
             return grid;
         }
-        var body = new StackPanel { Spacing = 6, MaxWidth = 460, HorizontalAlignment = HorizontalAlignment.Stretch };
-        body.Children.Add(inputText); body.Children.Add(scopeText);
-        body.Children.Add(new TextBlock { Text = "Analyze approves the displayed folders for reading. The export folder is separate. Passive inventory is incomplete; no MSBuild, restore or compiler is run.", TextWrapping = TextWrapping.Wrap });
-        body.Children.Add(TwoButtons(chooseInput, chooseRoot)); body.Children.Add(TwoButtons(addRoot, analyze));
-        body.Children.Add(status); body.Children.Add(TwoButtons(selectAll, clear));
-        body.Children.Add(TwoButtons(previousPage, nextPage)); body.Children.Add(pageText); body.Children.Add(summary);
-        body.Children.Add(rows); body.Children.Add(prepare); body.Children.Add(TwoButtons(chooseDestination, export));
-        body.Children.Add(destinationText); body.Children.Add(exportHint); body.Children.Add(results);
-        var dialog = new ContentDialog { XamlRoot = root.XamlRoot, Title = "Import C# projects and sources",
-            Content = new ScrollViewer { Content = body, MaxHeight = 650, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }, CloseButtonText = "Close" };
+        copyDiagnostics.Click += (_, _) =>
+        {
+            try
+            {
+                var data = new DataPackage();
+                data.SetText("Input: " + input + "\nRead root: " + workspaceRoot + "\nAdditional roots: " +
+                    string.Join("; ", additionalRoots) + "\n" + status.Text + "\n\n" + string.Join("\n\n", diagnosticLines));
+                Clipboard.SetContent(data); status.Text = "Diagnostics copied to clipboard.";
+            }
+            catch (Exception ex) { ShowError(ex); }
+        };
+        copyResult.Click += (_, _) =>
+        {
+            if (resultPath is null) return;
+            try { var data = new DataPackage(); data.SetText(resultPath); Clipboard.SetContent(data); status.Text = "Export path copied to clipboard."; }
+            catch (Exception ex) { ShowError(ex); }
+        };
+        close.Click += (_, _) => window.Close();
+
+        var header = new StackPanel { Spacing = 6 };
+        header.Children.Add(inputText); header.Children.Add(scopeText);
+        header.Children.Add(new TextBlock { Text = "Analyze approves the displayed folders for reading. Passive inventory is incomplete; no MSBuild, restore or compiler is run.", TextWrapping = TextWrapping.Wrap });
+        header.Children.Add(TwoButtons(chooseInput, chooseRoot)); header.Children.Add(TwoButtons(addRoot, analyze));
+        header.Children.Add(status); header.Children.Add(TwoButtons(selectAll, clear));
+        header.Children.Add(TwoButtons(previousPage, nextPage)); header.Children.Add(pageText); header.Children.Add(summary);
+        var controls = new StackPanel { Spacing = 6 };
+        controls.Children.Add(prepare); controls.Children.Add(TwoButtons(chooseDestination, export));
+        controls.Children.Add(destinationText); controls.Children.Add(exportHint); controls.Children.Add(resultText);
+
+        var body = new Grid { Padding = new Thickness(16), RowSpacing = 6 };
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var headerScroll = new ScrollViewer { Content = header, MaxHeight = 240, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        Grid.SetRow(headerScroll, 0); body.Children.Add(headerScroll);
+        Grid.SetRow(rows, 1); body.Children.Add(rows);
+        Grid.SetRow(controls, 2); body.Children.Add(controls);
+        Grid.SetRow(results, 3); body.Children.Add(results);
+        var footer = new Grid { ColumnSpacing = 6 };
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(copyResult, 1); Grid.SetColumn(close, 2);
+        footer.Children.Add(copyDiagnostics); footer.Children.Add(copyResult); footer.Children.Add(close);
+        Grid.SetRow(footer, 4); body.Children.Add(footer);
+        window.Content = body;
         UpdateExportState();
-        dialog.Closed += (_, _) => { closed = true; cancellation.Cancel(); };
-        await dialog.ShowAsync();
+        void OnOwnerClosed(object sender, WindowEventArgs e) { if (!closed) window.Close(); }
+        owner.Closed += OnOwnerClosed;
+        window.Closed += (_, _) => { closed = true; cancellation.Cancel(); completion.TrySetResult(null); };
+        try { window.Activate(); await completion.Task; }
+        finally { owner.Closed -= OnOwnerClosed; }
     }
 }
