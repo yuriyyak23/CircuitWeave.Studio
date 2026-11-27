@@ -49,6 +49,7 @@ internal enum PhysicalPane { Overview, Timing, Area, Power, Placement, Routing, 
 /// </summary>
 internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
 {
+    private readonly PhysicalProgressDialog _progressDialog = new();
     private static readonly string[] EnglishPanes =
         ["Overview", "Timing", "Area", "Power", "Placement", "Routing", "DRC/LVS", "Reports"];
     private static readonly string[] RussianPanes =
@@ -368,6 +369,31 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         string experimentTop = ReferenceEquals(experiment.Session, Props.Session) &&
             experiment.Revision == Props.Revision ? experiment.Top :
             Props.Handoff?.IsCurrent(Props.Session, Props.Revision, Props.Stale) == true ? Props.Handoff.TopHint : "";
+        // These are operation-level states, not percentages or current-file telemetry.
+        var runningOperations = new List<string>();
+        var cancellationActions = new List<Action>();
+        void AddRunning(bool running, string name, Action? cancel)
+        {
+            if (!running) return;
+            runningOperations.Add(name);
+            if (cancel is not null) cancellationActions.Add(cancel);
+        }
+        AddRunning(Props.YosysRunning, "Yosys", Props.CancelYosys);
+        AddRunning(Props.NextpnrRunning, "nextpnr", Props.CancelNextpnr);
+        AddRunning(Props.OpenRoadRunning, "OpenROAD routing", Props.CancelOpenRoad);
+        AddRunning(Props.PowerRunning, "OpenROAD power", Props.CancelPower);
+        AddRunning(Props.OpenStaRunning, "OpenSTA", Props.CancelOpenSta);
+        Action? cancelRunning = runningOperations.Count > 0 && cancellationActions.Count == runningOperations.Count
+            ? () => { foreach (Action cancel in cancellationActions) cancel(); } : null;
+        UseEffect(() =>
+        {
+            _progressDialog.Update(runningOperations.Count > 0, string.Join(" · ", runningOperations),
+                experimentInput?.ArtifactId ?? "—", experimentTop.Length > 0 ? experimentTop : "—",
+                cancelRunning, Props.Language == UiLanguage.Russian, runningOperations.Count > 1);
+            return static () => { };
+        }, Props.YosysRunning, Props.NextpnrRunning, Props.OpenRoadRunning, Props.PowerRunning,
+            Props.OpenStaRunning, Props.CancelYosys, Props.CancelNextpnr, Props.CancelOpenRoad,
+            Props.CancelPower, Props.CancelOpenSta, experimentInput?.ArtifactId, experimentTop, Props.Language);
         ToolProfileRow? yosysPin = Props.ToolsLoading || Props.ToolProfile?.CurrentSettings is null
             ? null : Props.ToolProfile.Pins.FirstOrDefault(p => p.Id == "oss-cad-suite");
         PhysicalToolIdentityDisplay yosysIdentity = PhysicalToolIdentityDisplay.From(yosysPin);
@@ -971,6 +997,8 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 : TextBlock(L("Blocked host binding(s): ") + observed.Rejections.Count +
                     " · " + UiSafetyPolicy.Preview(observed.Rejections[0], 220))
                     .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)).Grid(row: 2, column: 0))
-            .VAlign(Microsoft.UI.Xaml.VerticalAlignment.Stretch);
+            .VAlign(Microsoft.UI.Xaml.VerticalAlignment.Stretch)
+            .OnMount(root => _progressDialog.Attach(root))
+            .OnUnmount(_ => _progressDialog.Detach());
     }
 }
