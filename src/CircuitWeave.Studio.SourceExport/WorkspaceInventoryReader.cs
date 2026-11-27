@@ -21,10 +21,10 @@ public static class WorkspaceInventoryReader
     {
         ArgumentNullException.ThrowIfNull(scope);
         string entry = Path.GetFullPath(inputPath);
-        var issues = new List<InventoryIssue>();
-        var projects = new List<InventoryProject>();
-        var queue = new Queue<string>();
-        var visited = new HashSet<string>(Paths);
+        List<InventoryIssue> issues = new List<InventoryIssue>();
+        List<InventoryProject> projects = new List<InventoryProject>();
+        Queue<string> queue = new Queue<string>();
+        HashSet<string> visited = new HashSet<string>(Paths);
         int entries = 0;
 
         void Issue(string code, string referring, string original, string resolved, string message) =>
@@ -66,14 +66,14 @@ public static class WorkspaceInventoryReader
         }
         string ReadText(string path)
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (stream.Length > MaxXmlBytes) throw new InvalidDataException("Project or solution exceeds the inventory size budget.");
-            using var reader = new StreamReader(stream, new UTF8Encoding(false, true), true);
+            using StreamReader reader = new StreamReader(stream, new UTF8Encoding(false, true), true);
             return reader.ReadToEnd();
         }
         XElement ReadXml(string path)
         {
-            using var reader = XmlReader.Create(new StringReader(ReadText(path)), new XmlReaderSettings
+            using XmlReader reader = XmlReader.Create(new StringReader(ReadText(path)), new XmlReaderSettings
             { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = MaxXmlBytes });
             return XElement.Load(reader);
         }
@@ -115,8 +115,8 @@ public static class WorkspaceInventoryReader
                         Issue("CWSE2004", project, (string?)reference.Attribute("Include") ?? "", "", "Conditional reference not evaluated; shown as advisory.");
                     AddReference(project, (string?)reference.Attribute("Include") ?? "");
                 }
-                var sources = new List<string>();
-                var directories = new Stack<string>();
+                List<string> sources = new List<string>();
+                Stack<string> directories = new Stack<string>();
                 directories.Push(Path.GetDirectoryName(project)!);
                 while (directories.TryPop(out string? directory))
                 {
@@ -158,7 +158,7 @@ public static class SourceSelection
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(files);
         var paths = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        var selected = new Dictionary<string, HashSet<string>>(paths);
+        Dictionary<string, HashSet<string>> selected = new Dictionary<string, HashSet<string>>(paths);
         foreach (var (project, source) in files)
         {
             string projectPath = Path.GetFullPath(project);

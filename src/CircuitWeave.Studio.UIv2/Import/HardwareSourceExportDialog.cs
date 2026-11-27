@@ -34,18 +34,18 @@ internal static class HardwareSourceExportDialog
 
     private static async Task<string?> PickInputAsync(Window owner)
     {
-        var picker = new FileOpenPicker(owner.AppWindow.Id);
+        FileOpenPicker picker = new FileOpenPicker(owner.AppWindow.Id);
         foreach (string extension in new[] { ".sln", ".slnx", ".csproj" }) picker.FileTypeFilter.Add(extension);
         return (await picker.PickSingleFileAsync())?.Path;
     }
 
     private static async Task ShowWorkspaceAsync(Window owner, string input, Func<string?> acceptedPath)
     {
-        var window = new Window { Title = "C# source import — CircuitWeave Studio" };
+        Window window = new Window { Title = "C# source import — CircuitWeave Studio" };
         window.AppWindow.Resize(new SizeInt32(1000, 800));
         string workspaceRoot = Path.GetDirectoryName(Path.GetFullPath(input))!;
-        var additionalRoots = new List<string>();
-        var selected = new HashSet<(string Project, string File)>();
+        List<string> additionalRoots = new List<string>();
+        HashSet<(string Project, string File)> selected = new HashSet<(string Project, string File)>();
         WorkspaceInventory? inventory = null;
         ExportPlan? plan = null;
         string? destination = null;
@@ -53,44 +53,44 @@ internal static class HardwareSourceExportDialog
         bool busy = false, updating = false, closed = false;
         int page = 0;
         const int PageSize = 80;
-        using var cancellation = new CancellationTokenSource();
+        using CancellationTokenSource cancellation = new CancellationTokenSource();
         CancellationToken token = cancellation.Token;
-        var completion = new TaskCompletionSource<object?>();
-        var diagnosticLines = new List<string>();
-        var operationHistory = new List<string>();
+        TaskCompletionSource<object?> completion = new TaskCompletionSource<object?>();
+        List<string> diagnosticLines = new List<string>();
+        List<string> operationHistory = new List<string>();
         string? resultPath = null;
         string exportOutcome = "Export has not been attempted.";
 
-        var inputText = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var scopeText = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "Choose a read scope and select Analyze. Nothing is built or executed." };
-        var summary = new TextBlock { Text = "No files selected.", TextWrapping = TextWrapping.Wrap };
-        var exportHint = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var results = new ListView { MinHeight = 120, SelectionMode = ListViewSelectionMode.None, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        TextBlock inputText = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        TextBlock scopeText = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        TextBlock status = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "Choose a read scope and select Analyze. Nothing is built or executed." };
+        TextBlock summary = new TextBlock { Text = "No files selected.", TextWrapping = TextWrapping.Wrap };
+        TextBlock exportHint = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        ListView results = new ListView { MinHeight = 120, SelectionMode = ListViewSelectionMode.None, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetName(results, "Discovery diagnostics and export plan");
-        var rows = new ListView { MinHeight = 160, SelectionMode = ListViewSelectionMode.None, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        ListView rows = new ListView { MinHeight = 160, SelectionMode = ListViewSelectionMode.None, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetName(rows, "Projects and C sharp source files");
-        var selectAll = new Button { Content = "Select all files" };
-        var clear = new Button { Content = "Clear selection" };
-        var previousPage = new Button { Content = "Previous" };
-        var nextPage = new Button { Content = "Next" };
-        var pageText = new TextBlock();
-        var analyze = new Button { Content = "Analyze projects" };
-        var chooseRoot = new Button { Content = "Choose read root" };
-        var addRoot = new Button { Content = "Add read root" };
-        var chooseInput = new Button { Content = "Choose input" };
-        var chooseDestination = new Button { Content = "Export folder…" };
-        var prepare = new Button { Content = "Review draft plan" };
-        var export = new Button { Content = "Export draft", IsEnabled = false };
-        var copyDiagnostics = new Button { Content = "Copy diagnostics" };
-        var copyResult = new Button { Content = "Copy result path", IsEnabled = false };
-        var openResult = new Button { Content = "Open export folder", IsEnabled = false };
-        var close = new Button { Content = "Close" };
-        var resultText = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var destinationText = new TextBlock { Text = "Export folder: not selected", TextWrapping = TextWrapping.Wrap };
+        Button selectAll = new Button { Content = "Select all files" };
+        Button clear = new Button { Content = "Clear selection" };
+        Button previousPage = new Button { Content = "Previous" };
+        Button nextPage = new Button { Content = "Next" };
+        TextBlock pageText = new TextBlock();
+        Button analyze = new Button { Content = "Analyze projects" };
+        Button chooseRoot = new Button { Content = "Choose read root" };
+        Button addRoot = new Button { Content = "Add read root" };
+        Button chooseInput = new Button { Content = "Choose input" };
+        Button chooseDestination = new Button { Content = "Export folder…" };
+        Button prepare = new Button { Content = "Review draft plan" };
+        Button export = new Button { Content = "Export draft", IsEnabled = false };
+        Button copyDiagnostics = new Button { Content = "Copy diagnostics" };
+        Button copyResult = new Button { Content = "Copy result path", IsEnabled = false };
+        Button openResult = new Button { Content = "Open export folder", IsEnabled = false };
+        Button close = new Button { Content = "Close" };
+        TextBlock resultText = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        TextBlock destinationText = new TextBlock { Text = "Export folder: not selected", TextWrapping = TextWrapping.Wrap };
         var buttons = new[] { selectAll, clear, previousPage, nextPage, analyze, chooseRoot, addRoot, chooseInput, chooseDestination, prepare, export };
-        var projectChecks = new Dictionary<string, CheckBox>(StringComparer.OrdinalIgnoreCase);
-        var fileChecks = new Dictionary<(string Project, string File), CheckBox>();
+        Dictionary<string, CheckBox> projectChecks = new Dictionary<string, CheckBox>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<(string Project, string File), CheckBox> fileChecks = new Dictionary<(string Project, string File), CheckBox>();
 
         void UpdateExportState()
         {
@@ -164,8 +164,8 @@ internal static class HardwareSourceExportDialog
                 var project = entry.Project;
                 if (entry.File is null)
                 {
-                var projectLabel = new TextBlock { Text = Path.GetFileName(project.Path), TextWrapping = TextWrapping.Wrap };
-                var projectCheck = new CheckBox { Content = projectLabel, IsThreeState = true, HorizontalAlignment = HorizontalAlignment.Stretch };
+                    TextBlock projectLabel = new TextBlock { Text = Path.GetFileName(project.Path), TextWrapping = TextWrapping.Wrap };
+                    CheckBox projectCheck = new CheckBox { Content = projectLabel, IsThreeState = true, HorizontalAlignment = HorizontalAlignment.Stretch };
                 ToolTipService.SetToolTip(projectCheck, project.Path);
                 AutomationProperties.SetName(projectCheck, "Select project " + project.Path);
                 projectChecks[project.Path] = projectCheck;
@@ -182,8 +182,8 @@ internal static class HardwareSourceExportDialog
                 }
                 string file = entry.File;
                     var key = (project.Path, file);
-                    var fileLabel = new TextBlock { Text = Path.GetRelativePath(Path.GetDirectoryName(project.Path)!, file), TextWrapping = TextWrapping.Wrap };
-                    var fileCheck = new CheckBox { Content = fileLabel, Margin = new Thickness(20, 0, 0, 0), IsChecked = selected.Contains(key), HorizontalAlignment = HorizontalAlignment.Stretch };
+                TextBlock fileLabel = new TextBlock { Text = Path.GetRelativePath(Path.GetDirectoryName(project.Path)!, file), TextWrapping = TextWrapping.Wrap };
+                CheckBox fileCheck = new CheckBox { Content = fileLabel, Margin = new Thickness(20, 0, 0, 0), IsChecked = selected.Contains(key), HorizontalAlignment = HorizontalAlignment.Stretch };
                     ToolTipService.SetToolTip(fileCheck, file);
                     AutomationProperties.SetName(fileCheck, "Select source file " + file);
                     fileChecks[key] = fileCheck;
@@ -289,7 +289,7 @@ internal static class HardwareSourceExportDialog
             SetBusy(true); InvalidateInventory();
             try
             {
-                var scope = new WorkspaceScope(workspaceRoot, additionalRoots);
+                WorkspaceScope scope = new WorkspaceScope(workspaceRoot, additionalRoots);
                 status.Text = "Discovering projects and files without executing MSBuild…";
                 var found = await Task.Run(() => WorkspaceInventoryReader.Discover(input, scope, token), token);
                 if (closed) return;
@@ -313,7 +313,7 @@ internal static class HardwareSourceExportDialog
             SetBusy(true); plan = null;
             try
             {
-                var scope = new WorkspaceScope(workspaceRoot, additionalRoots);
+                WorkspaceScope scope = new WorkspaceScope(workspaceRoot, additionalRoots);
                 var selection = selected.ToArray();
                 status.Text = "Analyzing source types and required dependencies…";
                 var prepared = await Task.Run(() =>
@@ -374,7 +374,7 @@ internal static class HardwareSourceExportDialog
         };
         static Grid TwoButtons(Button first, Button second)
         {
-            var grid = new Grid { ColumnSpacing = 6 };
+            Grid grid = new Grid { ColumnSpacing = 6 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             first.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -387,7 +387,7 @@ internal static class HardwareSourceExportDialog
         {
             try
             {
-                var data = new DataPackage();
+                DataPackage data = new DataPackage();
                 data.SetText("Input: " + input + "\nRead root: " + workspaceRoot + "\nAdditional roots: " +
                     string.Join("; ", additionalRoots) + "\nExport folder: " + (destination ?? "not selected") +
                     "\nDestination validation: " + (destinationError ?? "no current error") + "\n" + exportOutcome +
@@ -400,7 +400,7 @@ internal static class HardwareSourceExportDialog
         copyResult.Click += (_, _) =>
         {
             if (resultPath is null) return;
-            try { var data = new DataPackage(); data.SetText(resultPath); Clipboard.SetContent(data); status.Text = "Export path copied to clipboard."; }
+            try { DataPackage data = new DataPackage(); data.SetText(resultPath); Clipboard.SetContent(data); status.Text = "Export path copied to clipboard."; }
             catch (Exception ex) { ShowError(ex); }
         };
         openResult.Click += async (_, _) =>
@@ -420,28 +420,28 @@ internal static class HardwareSourceExportDialog
         };
         close.Click += (_, _) => window.Close();
 
-        var header = new StackPanel { Spacing = 6 };
+        StackPanel header = new StackPanel { Spacing = 6 };
         header.Children.Add(inputText); header.Children.Add(scopeText);
         header.Children.Add(new TextBlock { Text = "Analyze approves the displayed folders for reading. Passive inventory is incomplete; no MSBuild, restore or compiler is run.", TextWrapping = TextWrapping.Wrap });
         header.Children.Add(TwoButtons(chooseInput, chooseRoot)); header.Children.Add(TwoButtons(addRoot, analyze));
         header.Children.Add(status); header.Children.Add(TwoButtons(selectAll, clear));
         header.Children.Add(TwoButtons(previousPage, nextPage)); header.Children.Add(pageText); header.Children.Add(summary);
-        var controls = new StackPanel { Spacing = 6 };
+        StackPanel controls = new StackPanel { Spacing = 6 };
         controls.Children.Add(prepare); controls.Children.Add(TwoButtons(chooseDestination, export));
         controls.Children.Add(destinationText); controls.Children.Add(exportHint); controls.Children.Add(resultText);
 
-        var body = new Grid { Padding = new Thickness(16), RowSpacing = 6 };
+        Grid body = new Grid { Padding = new Thickness(16), RowSpacing = 6 };
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var headerScroll = new ScrollViewer { Content = header, MaxHeight = 240, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        ScrollViewer headerScroll = new ScrollViewer { Content = header, MaxHeight = 240, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         Grid.SetRow(headerScroll, 0); body.Children.Add(headerScroll);
         Grid.SetRow(rows, 1); body.Children.Add(rows);
         Grid.SetRow(controls, 2); body.Children.Add(controls);
         Grid.SetRow(results, 3); body.Children.Add(results);
-        var footer = new StackPanel { Spacing = 6 };
+        StackPanel footer = new StackPanel { Spacing = 6 };
         footer.Children.Add(TwoButtons(copyDiagnostics, copyResult));
         footer.Children.Add(TwoButtons(openResult, close));
         Grid.SetRow(footer, 4); body.Children.Add(footer);

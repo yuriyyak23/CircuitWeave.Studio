@@ -89,7 +89,7 @@ internal static class EngineeringAnalyticsProjection
         if (graphOrigin is not null)
         {
             // The accepted graph already passed the node budget in HwirGraphCapture.
-            var counts = new SortedDictionary<StudioGraphNodeKind, long>();
+            SortedDictionary<StudioGraphNodeKind, long> counts = new SortedDictionary<StudioGraphNodeKind, long>();
             long unrecognized = 0;
             foreach (StudioGraphNode node in session.Graph.Nodes)
             {

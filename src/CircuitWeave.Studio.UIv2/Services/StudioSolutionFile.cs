@@ -93,7 +93,7 @@ internal sealed record StudioSolutionFile(string Schema, string Publication, str
         string temporary = Path.Combine(folder, "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
+            using (FileStream stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
             {
                 stream.Write(bytes);
                 stream.Flush(flushToDisk: true);

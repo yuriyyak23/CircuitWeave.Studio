@@ -636,7 +636,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                     if (!double.IsFinite(width) || !double.IsFinite(height) ||
                         width < 0 || height < 0 || sender is not Grid host)
                         return;
-                    var bounds = new Rect(0, 0, width, height);
+                    Rect bounds = new Rect(0, 0, width, height);
                     if (host.Clip is RectangleGeometry clip)
                         clip.Rect = bounds;
                     else

@@ -20,7 +20,7 @@ public static class WaveformRulerProjection
             throw new ArgumentOutOfRangeException(nameof(width));
 
         int divisions = Math.Clamp((int)(width / 155), 1, 4);
-        var marks = new List<WaveformRulerMark>(divisions + 1);
+        List<WaveformRulerMark> marks = new List<WaveformRulerMark>(divisions + 1);
         ulong? previousTick = null;
         for (int i = 0; i <= divisions; i++)
         {

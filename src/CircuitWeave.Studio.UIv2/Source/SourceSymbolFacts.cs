@@ -124,7 +124,7 @@ public sealed record SourceSymbolFacts(
             }
         }
 
-        var result = new List<SourceFact>
+        List<SourceFact> result = new List<SourceFact>
         {
             new("Project ID", session.Project.ProjectId),
             new("UI revision (not producer evidence)", revision.ToString(System.Globalization.CultureInfo.InvariantCulture)),
@@ -181,7 +181,7 @@ public sealed record SourceSymbolFacts(
     public string CopyText()
     {
         if (!CanCopy) return "";
-        var result = new StringBuilder(1024);
+        StringBuilder result = new StringBuilder(1024);
         result.AppendLine("CircuitWeave Studio — SOURCE-ONLY OBSERVATIONS / UNQUALIFIED");
         result.AppendLine("Roslyn member admission: Unknown (no accepted per-member contract).");
         foreach (var property in Properties)

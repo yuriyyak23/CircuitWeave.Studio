@@ -89,7 +89,7 @@ internal static class ImportTemplateWorkflow
             string ns = string.Join(".", declaration.Ancestors()
                 .OfType<BaseNamespaceDeclarationSyntax>().Reverse()
                 .Select(n => n.Name.ToString()));
-            var warnings = new List<string>();
+            List<string> warnings = new List<string>();
             if (diagnostics.Length != 0) warnings.Add("Syntax errors: review before editing");
             if (declaration.Modifiers.Any(SyntaxKind.PartialKeyword))
                 warnings.Add("Partial: only this declaration is included");
@@ -196,7 +196,7 @@ internal static class ImportTemplateWorkflow
         bool committed = false;
         try
         {
-            await using (var output = new FileStream(plan.OutputPath, FileMode.CreateNew,
+            await using (FileStream output = new FileStream(plan.OutputPath, FileMode.CreateNew,
                 FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous))
             {
                 created = true;

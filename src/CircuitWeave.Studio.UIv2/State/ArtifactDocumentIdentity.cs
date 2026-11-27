@@ -47,7 +47,7 @@ public sealed record ArtifactDocumentIdentity(
     {
         if (session is null || inspection is null ||
             !session.Artifacts.Contains(inspection)) return null;
-        var key = new ArtifactDocumentIdentity(session.Project.ProjectId,
+        ArtifactDocumentIdentity key = new ArtifactDocumentIdentity(session.Project.ProjectId,
             revision, inspection.Artifact.Id, inspection.ActualSha256.ToLowerInvariant(),
             inspection.Artifact.Kind.ToString());
         return key.IsAdmitted(session, revision) ? key : null;

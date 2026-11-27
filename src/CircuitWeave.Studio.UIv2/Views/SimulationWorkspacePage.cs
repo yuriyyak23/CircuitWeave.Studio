@@ -736,7 +736,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 setDiagnostic("Blocked: select a signal and load a current SHA-checked index first.");
                 return;
             }
-            var op = new CancellationTokenSource();
+            CancellationTokenSource op = new CancellationTokenSource();
             _probeOperation = op;
             long ticket = Interlocked.Increment(ref _probeTicket);
             setProbing(true);

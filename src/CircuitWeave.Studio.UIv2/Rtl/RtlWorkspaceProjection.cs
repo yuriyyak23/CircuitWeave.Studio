@@ -344,7 +344,7 @@ public static class RtlProblems
             return new([], 0, 0, 0, false);
 
         int count = Math.Min(session.Diagnostics.Count, MaxMessages);
-        var matches = new List<RtlProblemRow>();
+        List<RtlProblemRow> matches = new List<RtlProblemRow>();
         for (int i = 0; i < count; i++)
         {
             string? message = session.Diagnostics[i];

@@ -53,7 +53,7 @@ internal static class SolutionOutline
             CheckPath(file);
             using var stream = File.OpenRead(file);
             if (stream.Length > MaxFileBytes) throw new InvalidDataException();
-            using var reader = new StreamReader(stream);
+            using StreamReader reader = new StreamReader(stream);
             char[] data = new char[MaxFileBytes + 1];
             int count = reader.ReadBlock(data, 0, data.Length);
             if (count > MaxFileBytes) throw new InvalidDataException();
@@ -62,7 +62,7 @@ internal static class SolutionOutline
 
         XElement ReadXml(string file)
         {
-            using var reader = XmlReader.Create(new StringReader(ReadText(file)),
+            using XmlReader reader = XmlReader.Create(new StringReader(ReadText(file)),
                 new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
             return XElement.Load(reader);
         }
@@ -136,12 +136,12 @@ internal static class SolutionOutline
             // Keep duplicate declarations visible. Silently collapsing them makes
             // a malformed/ambiguous solution look like a clean project inventory.
             var declarations = projects.Take(49).ToArray();
-            var duplicatePaths = declarations
+            HashSet<string> duplicatePaths = declarations
                 .GroupBy(p => CanonicalDeclarationPath(scope, p), StringComparer.OrdinalIgnoreCase)
                 .Where(group => group.Count() > 1)
                 .Select(group => group.Key)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var nodes = declarations.Take(48).Select(p => duplicatePaths.Contains(CanonicalDeclarationPath(scope, p))
+            List<SolutionNode> nodes = declarations.Take(48).Select(p => duplicatePaths.Contains(CanonicalDeclarationPath(scope, p))
                 ? Leaf(Path.GetFileNameWithoutExtension(p) + " · duplicate reference",
                     "The solution declares this project path more than once; project preview is ambiguous.")
                 : Project(scope, p)).ToList();

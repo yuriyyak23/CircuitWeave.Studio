@@ -95,7 +95,7 @@ public sealed class RtlModuleBitIndex
     {
         ArgumentNullException.ThrowIfNull(module);
         token.ThrowIfCancellationRequested();
-        var counts = new Dictionary<int, int[]>();
+        Dictionary<int, int[]> counts = new Dictionary<int, int[]>();
         int references = 0;
 
         void Add(IReadOnlyList<SchematicBit> bits, int kind)
@@ -152,7 +152,7 @@ public sealed class RtlNetlistConnectivityIndex
         ArgumentNullException.ThrowIfNull(snapshot);
         if (snapshot.Modules.Count is < 1 or > 32)
             throw new InvalidDataException("Netlist module count exceeds index budget.");
-        var result = new Dictionary<string, RtlModuleBitIndex>(StringComparer.Ordinal);
+        Dictionary<string, RtlModuleBitIndex> result = new Dictionary<string, RtlModuleBitIndex>(StringComparer.Ordinal);
         int totalReferences = 0;
         foreach (SchematicModule module in snapshot.Modules)
         {

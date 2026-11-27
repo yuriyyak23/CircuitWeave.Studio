@@ -300,7 +300,7 @@ internal static class WindowsNoFollowArtifactReader
             throw new PlatformNotSupportedException("Windows secure reader requires x64 Windows.");
         if (segments.Length == 0)
             throw new IOException("A relative file path is required.");
-        var ownedDirectories = new List<SafeFileHandle>();
+        List<SafeFileHandle> ownedDirectories = new List<SafeFileHandle>();
         try
         {
             SafeFileHandle parent = rootDirectory;
@@ -337,11 +337,11 @@ internal static class WindowsNoFollowArtifactReader
         IntPtr unicodeBuffer = IntPtr.Zero, attributesBuffer = IntPtr.Zero;
         try
         {
-            var unicode = new UnicodeString { Length = checked((ushort)(name.Length * 2)),
+            UnicodeString unicode = new UnicodeString { Length = checked((ushort)(name.Length * 2)),
                 MaximumLength = checked((ushort)(name.Length * 2)), Buffer = nameBuffer };
             unicodeBuffer = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeString>());
             Marshal.StructureToPtr(unicode, unicodeBuffer, false);
-            var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>(),
+            ObjectAttributes attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>(),
                 RootDirectory = parent.DangerousGetHandle(), ObjectName = unicodeBuffer,
                 Attributes = ObjCaseInsensitive | ObjDontReparse };
             attributesBuffer = Marshal.AllocHGlobal(Marshal.SizeOf<ObjectAttributes>());

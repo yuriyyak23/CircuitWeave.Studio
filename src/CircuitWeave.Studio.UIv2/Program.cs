@@ -39,7 +39,7 @@ internal static class StartupOptions
 
     internal static void ResolveArguments(IReadOnlyList<string> args)
     {
-        var projectArguments = new List<string>();
+        List<string> projectArguments = new List<string>();
         for (int i = 0; i < args.Count; i++)
         {
             if (args[i] == "--external-tools-profile")

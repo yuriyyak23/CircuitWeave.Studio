@@ -23,7 +23,7 @@ internal sealed class ReviewBookmarkTarget
         if (side is null || !row.ExactInspected)
             return null;
 
-        var identity = new ArtifactDocumentIdentity(side.ProjectId, side.AcceptedRevision,
+        ArtifactDocumentIdentity identity = new ArtifactDocumentIdentity(side.ProjectId, side.AcceptedRevision,
             row.ArtifactId, row.Sha256, row.Kind);
         if (!identity.IsAdmitted(side.Session, side.AcceptedRevision) ||
             !side.Session.Artifacts.Any(a => a.Artifact.Id == row.ArtifactId && a.ActualSize == row.Bytes))

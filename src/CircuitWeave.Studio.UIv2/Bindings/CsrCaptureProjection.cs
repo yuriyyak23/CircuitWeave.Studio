@@ -15,7 +15,7 @@ internal static class CsrCaptureProjection
             return false;
 
         string previewId = session.Project.DefaultGraphArtifactId ?? "hwir";
-        var reader = new CsrCandidateRunReceiptReader();
+        CsrCandidateRunReceiptReader reader = new CsrCandidateRunReceiptReader();
         return Pinned(session, revision, reader.GetReceiptArtifactId(session.Project),
                    receipt.ReceiptSha256, StudioArtifactKind.CandidateRunProvenance) &&
                Pinned(session, revision, previewId, receipt.PublishedPreviewSha256, StudioArtifactKind.HardwareIr) &&

@@ -147,13 +147,13 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         UseEffect(() =>
         {
             if (document is null) return static () => { };
-            var cancellation = new CancellationTokenSource();
+            CancellationTokenSource cancellation = new CancellationTokenSource();
             CancellationToken token = cancellation.Token;
             _ = Task.Run(() =>
             {
                 try
                 {
-                    var colors = CSharpSyntaxColors.Create(document, token);
+                    CSharpSyntaxColors colors = CSharpSyntaxColors.Create(document, token);
                     ReactorApp.UIDispatcher?.TryEnqueue(() =>
                     {
                         if (!token.IsCancellationRequested) setSyntax((document, colors));

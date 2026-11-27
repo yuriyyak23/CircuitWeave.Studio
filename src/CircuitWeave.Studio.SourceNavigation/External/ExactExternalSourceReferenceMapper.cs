@@ -42,7 +42,7 @@ public sealed class ExactExternalSourceReferenceMapper : IExternalSourceReferenc
         _sourceSetDigest = admittedSourceSetDigest;
         // Never trust a caller-supplied IReadOnlyCollection.Count as an allocation cap.
         // A custom collection can report one item but enumerate arbitrarily many.
-        var items = new List<AdmittedExternalSourceFile>(
+        List<AdmittedExternalSourceFile> items = new List<AdmittedExternalSourceFile>(
             Math.Min(Math.Max(admittedFiles.Count, 0), MaxFiles));
         foreach (var item in admittedFiles)
         {
@@ -65,8 +65,8 @@ public sealed class ExactExternalSourceReferenceMapper : IExternalSourceReferenc
             if (chars > 16 * 1024 * 1024)
                 throw new ArgumentException("Source file metadata exceeds 16 Mi characters.");
         }
-        var byId = new Dictionary<string, int>(StringComparer.Ordinal);
-        var byPath = new Dictionary<(string Repository, string Commit, string Path), int>();
+        Dictionary<string, int> byId = new Dictionary<string, int>(StringComparer.Ordinal);
+        Dictionary<(string Repository, string Commit, string Path), int> byPath = new Dictionary<(string Repository, string Commit, string Path), int>();
         foreach (var binding in bindings)
         {
             if (binding is null) continue;
@@ -82,7 +82,7 @@ public sealed class ExactExternalSourceReferenceMapper : IExternalSourceReferenc
             var key = PathKey(binding.Repository, binding.Commit, binding.RelativePath);
             byPath[key] = byPath.GetValueOrDefault(key) + 1;
         }
-        var allowed = new Dictionary<string, AdmittedExternalSourceFile>(StringComparer.Ordinal);
+        Dictionary<string, AdmittedExternalSourceFile> allowed = new Dictionary<string, AdmittedExternalSourceFile>(StringComparer.Ordinal);
         foreach (var binding in bindings)
         {
             if (binding is null ||
@@ -106,7 +106,7 @@ public sealed class ExactExternalSourceReferenceMapper : IExternalSourceReferenc
         // can nevertheless name the SAME file on Windows. Do not let the first
         // spelling become a unique binding when another graph node names its alias.
         // This is intentionally conservative across OSes.
-        var locations = new Dictionary<(string, string, string, int), int>();
+        Dictionary<(string, string, string, int), int> locations = new Dictionary<(string, string, string, int), int>();
         foreach (var node in _sourceIndex.Nodes)
         {
             if (node.Origin is not { Repository: { } repository, Commit: { } commit,

@@ -91,7 +91,7 @@ public static class UiLayoutStore
         DocumentWorkspace next = fallback;
         foreach (UiArtifactTabPreference saved in profile.Artifacts)
         {
-            var key = new ArtifactDocumentIdentity(docs.ProjectId!, docs.Revision,
+            ArtifactDocumentIdentity key = new ArtifactDocumentIdentity(docs.ProjectId!, docs.Revision,
                 saved.ArtifactId, saved.Sha256.ToLowerInvariant(), saved.ViewKind);
             if (!key.IsAdmitted(session, docs.Revision)) return fallback;
             next = next.OpenArtifact(session, key);

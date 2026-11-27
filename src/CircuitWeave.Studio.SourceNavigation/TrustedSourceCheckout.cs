@@ -108,12 +108,12 @@ public sealed class TrustedSourceCheckout
                 HasReparsePointInAncestors(filePath))
                 return new(SourceExplorerStatus.Blocked, null, "Traversal or reparse point detected.");
             cancellationToken.ThrowIfCancellationRequested();
-            await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read,
+            await using FileStream stream = new FileStream(filePath, FileMode.Open, FileAccess.Read,
                 FileShare.Read, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
             if (stream.Length > MaxSourceBytes)
                 return new(SourceExplorerStatus.Blocked, null, "Source exceeds 4 MiB limit.");
             // Bound actual bytes read as well as the initial length: the file may grow mid-read.
-            using var memory = new MemoryStream((int)Math.Min(stream.Length, MaxSourceBytes));
+            using MemoryStream memory = new MemoryStream((int)Math.Min(stream.Length, MaxSourceBytes));
             var buffer = new byte[81920];
             while (true)
             {

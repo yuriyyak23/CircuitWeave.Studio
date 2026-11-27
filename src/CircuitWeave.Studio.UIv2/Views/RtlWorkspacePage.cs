@@ -191,7 +191,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 return;
             if (_veribleRequest is not null || _veribleFormatRequest is not null ||
                 _iverilogCompileRequest is not null) return;
-            var request = new CancellationTokenSource();
+            CancellationTokenSource request = new CancellationTokenSource();
             _veribleRequest = request;
             setVeribleCapture(null);
             setVeribleBusy(true);
@@ -240,7 +240,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 return;
             if (_veribleRequest is not null || _veribleFormatRequest is not null ||
                 _iverilogCompileRequest is not null) return;
-            var request = new CancellationTokenSource();
+            CancellationTokenSource request = new CancellationTokenSource();
             _veribleFormatRequest = request;
             setVeribleFormatCapture(null);
             setVeribleFormatBusy(true);
@@ -288,7 +288,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 Props.RunIverilogCompileCheck is not { } runCheck || iverilogProfileIdentity is null ||
                 _iverilogCompileRequest is not null || _veribleRequest is not null || _veribleFormatRequest is not null)
                 return;
-            var request = new CancellationTokenSource();
+            CancellationTokenSource request = new CancellationTokenSource();
             _iverilogCompileRequest = request;
             setIverilogCapture(null);
             setIverilogBusy(true);
@@ -350,7 +350,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                     _textSearchRequest?.Cancel();
                 };
             RtlArtifactDocument document = selected;
-            var request = new CancellationTokenSource();
+            CancellationTokenSource request = new CancellationTokenSource();
             _textIndexRequest = request;
             async Task BuildIndexAsync()
             {
@@ -481,7 +481,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 return;
             }
             _textSearchRequest?.Cancel();
-            var request = new CancellationTokenSource();
+            CancellationTokenSource request = new CancellationTokenSource();
             _textSearchRequest = request;
             setSearched(null);
             setSearchBusy(true);
@@ -597,7 +597,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 return;
             }
             _bitRequest?.Cancel();
-            var request = new CancellationTokenSource();
+            CancellationTokenSource request = new CancellationTokenSource();
             _bitRequest = request;
             setBitInspection(null);
             setState(state with

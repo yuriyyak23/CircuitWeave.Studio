@@ -78,7 +78,7 @@ public static class PassiveSourceExport
     {
         token.ThrowIfCancellationRequested();
         CheckPath(path);
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (stream.Length > MaxFile) throw new InvalidDataException("Input exceeds 1 MiB: " + path);
         byte[] data = new byte[(int)stream.Length];
         stream.ReadExactly(data);
@@ -93,13 +93,13 @@ public static class PassiveSourceExport
     }
     private static XElement Xml(Input input)
     {
-        using var reader = XmlReader.Create(new StringReader(Decode(input)), new XmlReaderSettings
+        using XmlReader reader = XmlReader.Create(new StringReader(Decode(input)), new XmlReaderSettings
         { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = MaxFile });
         return XElement.Load(reader);
     }
     private static IEnumerable<string> SourceFiles(string directory, CancellationToken token)
     {
-        var pending = new Stack<string>();
+        Stack<string> pending = new Stack<string>();
         pending.Push(directory);
         int entries = 0;
         while (pending.TryPop(out string? current))
@@ -147,7 +147,7 @@ public static class PassiveSourceExport
         string root = scope.WorkspaceRoot;
         string entryDirectory = Path.GetDirectoryName(full)!;
         if (!scope.Contains(full)) throw new WorkspaceScopeException(full, inputPath, full, scope.ApprovedRoots);
-        var inputs = new Dictionary<string, Input>(Paths);
+        Dictionary<string, Input> inputs = new Dictionary<string, Input>(Paths);
         int total = 0;
         Input Capture(string path)
         {
@@ -160,11 +160,11 @@ public static class PassiveSourceExport
             inputs.Add(path, input);
             return input;
         }
-        var diagnostics = new List<string> {
+        List<string> diagnostics = new List<string> {
             "Incomplete: passive inventory; MSBuild conditions, imports, Compile items, TFM, defines, generated sources and target references are not evaluated.",
             "Draft only: host framework metadata and latest Roslyn parse options are advisory, not the project's Csc profile.",
             "CompilerNotRun / CompilerHandoffBlocked: no producer-owned capture or binding qualification." };
-        var queue = new Queue<string>();
+        Queue<string> queue = new Queue<string>();
         string ext = Path.GetExtension(full).ToLowerInvariant();
         if (ext == ".csproj") queue.Enqueue(full);
         else if (ext == ".slnx")
@@ -186,9 +186,9 @@ public static class PassiveSourceExport
             }
         }
         else throw new InvalidDataException("Select .sln, .slnx or .csproj.");
-        var projects = new Dictionary<string, Project>(Paths);
-        var names = new HashSet<string>(Paths);
-        var syntaxInputs = new Dictionary<SyntaxTree, Input>();
+        Dictionary<string, Project> projects = new Dictionary<string, Project>(Paths);
+        HashSet<string> names = new HashSet<string>(Paths);
+        Dictionary<SyntaxTree, Input> syntaxInputs = new Dictionary<SyntaxTree, Input>();
         while (queue.TryDequeue(out string? path))
         {
             token.ThrowIfCancellationRequested();
@@ -206,7 +206,7 @@ public static class PassiveSourceExport
                 .Select(e => Resolve(scope, path, directory, (string?)e.Attribute("Include") ??
                     throw new InvalidDataException("Missing ProjectReference Include."))).Distinct(Paths).ToArray();
             foreach (string reference in references) queue.Enqueue(reference);
-            var trees = new List<SyntaxTree>();
+            List<SyntaxTree> trees = new List<SyntaxTree>();
             foreach (string source in SourceFiles(directory, token).Order(StringComparer.Ordinal))
             {
                 Input bytes = Capture(source);
@@ -223,8 +223,8 @@ public static class PassiveSourceExport
             .Where(p => Path.GetFileName(p).StartsWith("System.", StringComparison.Ordinal) ||
                 Path.GetFileName(p) is "mscorlib.dll" or "netstandard.dll")
             .Distinct(Paths).Select(p => MetadataReference.CreateFromFile(p)).ToArray();
-        var compilations = new Dictionary<string, CSharpCompilation>(Paths);
-        var visiting = new HashSet<string>(Paths);
+        Dictionary<string, CSharpCompilation> compilations = new Dictionary<string, CSharpCompilation>(Paths);
+        HashSet<string> visiting = new HashSet<string>(Paths);
         CSharpCompilation Build(string path)
         {
             token.ThrowIfCancellationRequested();
@@ -238,8 +238,8 @@ public static class PassiveSourceExport
             compilations.Add(path, result);
             return result;
         }
-        var units = new List<Unit>();
-        var types = new Dictionary<string, SourceType>(StringComparer.Ordinal);
+        List<Unit> units = new List<Unit>();
+        Dictionary<string, SourceType> types = new Dictionary<string, SourceType>(StringComparer.Ordinal);
         foreach (var project in projects.Values.OrderBy(p => p.Path, StringComparer.Ordinal))
         {
             var compilation = Build(project.Path);
@@ -269,7 +269,7 @@ public static class PassiveSourceExport
                 units.Add(new(syntaxInputs[tree], project.Path, tree, declarations.ToImmutable()));
             }
         }
-        var edges = new HashSet<Dependency>();
+        HashSet<Dependency> edges = new HashSet<Dependency>();
         foreach (var unit in units)
         {
             var model = compilations[unit.Project].GetSemanticModel(unit.Tree);
@@ -305,18 +305,18 @@ public static class PassiveSourceExport
 
     public static ExportPlan Plan(SourceSnapshot snapshot, IEnumerable<string> selection, CancellationToken token = default)
     {
-        var roots = selection.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToImmutableArray();
+        ImmutableArray<string> roots = selection.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToImmutableArray();
         if (roots.IsEmpty || roots.Any(id => !snapshot.Types.Any(t => t.Id == id)))
             throw new InvalidDataException("Select known source types.");
-        var closure = roots.ToHashSet(StringComparer.Ordinal);
-        var pending = new Queue<string>(roots);
+        HashSet<string> closure = roots.ToHashSet(StringComparer.Ordinal);
+        Queue<string> pending = new Queue<string>(roots);
         var outgoing = snapshot.Edges.ToLookup(e => e.From, StringComparer.Ordinal);
         while (pending.TryDequeue(out string? current))
         {
             token.ThrowIfCancellationRequested();
             foreach (var edge in outgoing[current]) if (closure.Add(edge.To)) pending.Enqueue(edge.To);
         }
-        var activeProjects = snapshot.Units.Where(u => u.Declarations.Any(d => closure.Contains(d.Id)))
+        HashSet<string> activeProjects = snapshot.Units.Where(u => u.Declarations.Any(d => closure.Contains(d.Id)))
             .Select(u => u.Project).ToHashSet(Paths);
         var files = ImmutableArray.CreateBuilder<ExportFile>();
         var contents = ImmutableArray.CreateBuilder<ImmutableArray<byte>>();
@@ -324,7 +324,7 @@ public static class PassiveSourceExport
         {
             token.ThrowIfCancellationRequested();
             var selected = unit.Declarations.Where(d => closure.Contains(d.Id)).ToArray();
-            var syntax = (CompilationUnitSyntax)unit.Tree.GetRoot(token);
+            CompilationUnitSyntax syntax = (CompilationUnitSyntax)unit.Tree.GetRoot(token);
             bool globalUsings = syntax.Usings.Any(u => u.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword));
             if (selected.Length == 0 && (!globalUsings || !activeProjects.Contains(unit.Project))) continue;
             if (syntax.DescendantTrivia(descendIntoTrivia: true).Any(t =>
@@ -432,7 +432,7 @@ public static class PassiveSourceExport
                 token.ThrowIfCancellationRequested();
                 CheckDestination();
                 CheckPath(stage);
-                using var output = new FileStream(Path.Combine(stage, name), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                using FileStream output = new FileStream(Path.Combine(stage, name), FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 output.Write(bytes);
                 output.Flush(flushToDisk: true);
             }

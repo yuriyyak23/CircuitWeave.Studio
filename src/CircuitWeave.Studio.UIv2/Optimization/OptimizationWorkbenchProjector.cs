@@ -282,7 +282,7 @@ public static class OptimizationNavigationProjection
         ArgumentNullException.ThrowIfNull(items);
         int page = ClampPage(requested, items.Count, pageSize);
         int first = checked(page * pageSize);
-        var rows = new List<T>(Math.Min(pageSize, Math.Max(0, items.Count - first)));
+        List<T> rows = new List<T>(Math.Min(pageSize, Math.Max(0, items.Count - first)));
         for (int i = first; i < Math.Min(items.Count, first + pageSize); i++)
             rows.Add(items[i]);
         return rows.AsReadOnly();

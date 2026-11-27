@@ -61,7 +61,7 @@ public sealed record ArtifactTabState(
         ArtifactDocumentIdentity? next = Active == key
             ? Mru.FirstOrDefault(k => k != key && remaining.Any(t => t.Key == k))
             : Active;
-        var lines = SelectedLines.Where(x => x.Key != key)
+        Dictionary<ArtifactDocumentIdentity, int> lines = SelectedLines.Where(x => x.Key != key)
             .ToDictionary(x => x.Key, x => x.Value);
         return (this with
         {
@@ -107,7 +107,7 @@ public sealed record ArtifactTabState(
     {
         if ((key != Active && key != Secondary) || line < 1 || line > lineCount)
             return this;
-        var lines = SelectedLines.ToDictionary(x => x.Key, x => x.Value);
+        Dictionary<ArtifactDocumentIdentity, int> lines = SelectedLines.ToDictionary(x => x.Key, x => x.Value);
         lines[key] = line;
         return this with { SelectedLines = lines };
     }

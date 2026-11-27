@@ -87,23 +87,23 @@ public sealed class SourceExplorerIndex
         var mappings = map?.Mappings.ToArray() ?? [];
         ValidateBoundedInput(graphNodes, mappings, cancellationToken);
 
-        var graphById = graphNodes.GroupBy(n => n.Id, StringComparer.Ordinal)
+        Dictionary<string, StudioGraphNode[]> graphById = graphNodes.GroupBy(n => n.Id, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.Ordinal);
-        var mapById = mappings.GroupBy(m => m.GraphNodeId, StringComparer.Ordinal)
+        Dictionary<string, StudioImportedSourceMapping[]> mapById = mappings.GroupBy(m => m.GraphNodeId, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.Ordinal);
 
         // No case folding of paths or symbol identities: both are exact, case-sensitive data.
         var origins = mappings.Select(m => (Mapping: m, Identity: Identity(m))).ToArray();
-        var duplicateOriginKeys = origins.GroupBy(x => x.Identity)
+        HashSet<SourceIdentityKey> duplicateOriginKeys = origins.GroupBy(x => x.Identity)
             .Where(g => g.Count() > 1).Select(g => g.Key)
             .ToHashSet();
-        var repeatedNames = mappings.Where(m => !IsQualifiedSymbolId(m.Source?.Symbol))
+        HashSet<(string Repository, string Commit, string? Symbol)> repeatedNames = mappings.Where(m => !IsQualifiedSymbolId(m.Source?.Symbol))
             .Where(m => !string.IsNullOrWhiteSpace(m.Source?.Symbol))
             .GroupBy(m => (m.Source.Repository, m.Source.Commit, m.Source.Symbol))
             .Where(g => g.Count() > 1)
             .Select(g => g.Key).ToHashSet();
 
-        var result = new List<SourceExplorerNode>(graphNodes.Length + mappings.Length);
+        List<SourceExplorerNode> result = new List<SourceExplorerNode>(graphNodes.Length + mappings.Length);
         foreach (var node in graphNodes)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -337,7 +337,7 @@ public sealed class SourceExplorerIndex
         else if (filter.RelativePath is not null)
             query = _paths.GetValueOrDefault(selectedPath!, []);
 
-        var found = new List<SourceExplorerNode>();
+        List<SourceExplorerNode> found = new List<SourceExplorerNode>();
         foreach (var n in query)
         {
             cancellationToken.ThrowIfCancellationRequested();

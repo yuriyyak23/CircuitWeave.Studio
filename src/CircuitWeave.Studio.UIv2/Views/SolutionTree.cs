@@ -29,7 +29,7 @@ internal sealed class SolutionTree : Component<SolutionTreeProps>
         }
         UseEffect(() =>
         {
-            var cancellation = new CancellationTokenSource();
+            CancellationTokenSource cancellation = new CancellationTokenSource();
             var token = cancellation.Token;
             setRoot(null);
             _ = Task.Run(() =>
