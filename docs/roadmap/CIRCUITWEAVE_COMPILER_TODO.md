@@ -4,6 +4,8 @@
 
 **Scope:** documented dependencies only. This repository MUST NOT implement compiler semantics, CIRCT transformations or independent equivalence verdicts. Implement these items in [CircuitWeave](https://github.com/yuriyyak23/CircuitWeave) as separate PRs. Related producer bridge: [Studio Interchange](https://github.com/yuriyyak23/CircuitWeave/blob/main/docs/architecture/Studio_Interchange.md).
 
+Рабочая последовательность для общего импорта C# HLS и первой Candidate-публикации описана в [пофазном плане](general-csharp-hls-import/README.md).
+
 ## Producer status, 2026-11-23
 
 Canonical HWIR, bounded Roslyn admission, scalar CIRCT lowering and candidate publication have implementations. The remaining items describe production scope and acceptance. The clean MultiplyWord publication already passed Studio file-only admission and projection checks. Core capture-v2 also records response bytes and a pinned local re-run matching 44 instrumented PE/PDB hashes. Core independent admission, isolated generated-source composition, owner-approved Processor selectors and trusted handoff remain open. See the [current Studio plan](Studio_Refactoring_Plan.md).

@@ -136,11 +136,21 @@ public sealed class Intel8080BridgeStagedRuntime : IAsyncDisposable
         {
             if (_disposed) throw new ObjectDisposedException(nameof(Intel8080BridgeStagedRuntime));
             token.ThrowIfCancellationRequested();
-            var frozen = inputFiles.ToDictionary(x => x.Key, x => x.Value?.ToArray() ?? throw new InvalidDataException("Missing input bytes."), StringComparer.Ordinal);
             string[] fixedNames = ["add-behavior-projection.json", "sources/Ops.cs", "sources/Flags.cs", "sources/Utils.cs", "draft/export-manifest.json"];
-            if (frozen.Count != 12 || fixedNames.Any(x => !frozen.ContainsKey(x)) ||
-                frozen.Keys.Count(x => Regex.IsMatch(x, @"\Adraft/source-[A-Fa-f0-9]{64}\.cs\z", RegexOptions.CultureInvariant)) != 7)
+            if (inputFiles.Count != 12 || fixedNames.Any(x => !inputFiles.ContainsKey(x)) ||
+                inputFiles.Keys.Count(x => Regex.IsMatch(x, @"\Adraft/source-[A-Fa-f0-9]{64}\.cs\z", RegexOptions.CultureInvariant)) != 7)
                 throw new InvalidDataException("Bridge input tree must contain exactly the fixed projection, draft and seven source files.");
+            long inputBytes = 0;
+            foreach ((string name, byte[]? bytes) in inputFiles)
+            {
+                token.ThrowIfCancellationRequested();
+                if (bytes is null || bytes.Length is < 1 or > 1024 * 1024)
+                    throw new InvalidDataException("Bridge input exceeds its byte limits.");
+                inputBytes = checked(inputBytes + bytes.Length);
+                if (inputBytes > 12L * 1024 * 1024)
+                    throw new InvalidDataException("Bridge input exceeds its byte limits.");
+            }
+            var frozen = inputFiles.ToDictionary(x => x.Key, x => x.Value.ToArray(), StringComparer.Ordinal);
             static string Hash(byte[] value) => Convert.ToHexString(SHA256.HashData(value));
             static bool Matches(string expected, string actual) => expected is { Length: 64 } &&
                 expected.All(char.IsAsciiHexDigit) && CryptographicOperations.FixedTimeEquals(Convert.FromHexString(expected), Convert.FromHexString(actual));

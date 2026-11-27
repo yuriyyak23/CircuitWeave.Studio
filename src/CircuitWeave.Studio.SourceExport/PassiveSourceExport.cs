@@ -427,7 +427,9 @@ public static class PassiveSourceExport
             ExportFile file = plan.Preview.Files[index]; byte[] bytes = plan.Contents[index].ToArray();
             result.Add("draft/" + file.Target, bytes);
             string name = Path.GetFileName(file.Source.Replace('/', Path.DirectorySeparatorChar));
-            if (name is "Ops.cs" or "Flags.cs" or "Utils.cs") result.Add("sources/" + name, bytes.ToArray());
+            string? stagedName = new[] { "Ops.cs", "Flags.cs", "Utils.cs" }
+                .SingleOrDefault(x => string.Equals(x, name, StringComparison.OrdinalIgnoreCase));
+            if (stagedName is not null) result.Add("sources/" + stagedName, bytes.ToArray());
         }
         if (result.Count != 12) throw new InvalidDataException("Bridge input set is incomplete.");
         return new System.Collections.ObjectModel.ReadOnlyDictionary<string, byte[]>(result);

@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.SourceExport;
+using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.UIv2.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -14,7 +15,8 @@ internal static class HardwareSourceExportDialog
 {
     private static int _active;
 
-    public static async Task ShowAsync(Window owner, Func<string?> acceptedPath, Func<string, Task> openDraft)
+    public static async Task ShowAsync(Window owner, Func<string?> acceptedPath, Func<string, Task> openDraft,
+        Func<string, Task> openCandidate, string? sampleDirectory)
     {
         if (Interlocked.Exchange(ref _active, 1) != 0) return;
         try
@@ -22,7 +24,7 @@ internal static class HardwareSourceExportDialog
             if (owner.Content is not FrameworkElement root || root.XamlRoot is null) return;
             string? input = await PickInputAsync(owner);
             if (input is null) return;
-            await ShowWorkspaceAsync(owner, input, acceptedPath, openDraft);
+            await ShowWorkspaceAsync(owner, input, acceptedPath, openDraft, openCandidate, sampleDirectory);
         }
         catch (Exception ex)
         {
@@ -39,7 +41,8 @@ internal static class HardwareSourceExportDialog
         return (await picker.PickSingleFileAsync())?.Path;
     }
 
-    private static async Task ShowWorkspaceAsync(Window owner, string input, Func<string?> acceptedPath, Func<string, Task> openDraft)
+    private static async Task ShowWorkspaceAsync(Window owner, string input, Func<string?> acceptedPath, Func<string, Task> openDraft,
+        Func<string, Task> openCandidate, string? sampleDirectory)
     {
         Window window = new Window { Title = "C# source import — CircuitWeave Studio" };
         window.AppWindow.Resize(new SizeInt32(1000, 800));
@@ -51,6 +54,7 @@ internal static class HardwareSourceExportDialog
         string? destination = null;
         string? destinationError = null;
         bool busy = false, updating = false, closed = false;
+        CancellationTokenSource? bridgeCancellation = null;
         int page = 0;
         const int PageSize = 80;
         using CancellationTokenSource cancellation = new CancellationTokenSource();
@@ -82,19 +86,23 @@ internal static class HardwareSourceExportDialog
         Button chooseDestination = new Button { Content = "Export folder…" };
         Button prepare = new Button { Content = "Review draft plan" };
         Button export = new Button { Content = "Export draft", IsEnabled = false };
+        Button exportAndRun = new Button { Content = "Export and run Intel 8080 ADD candidate", IsEnabled = false };
+        Button cancelBridge = new Button { Content = "Cancel Bridge run", IsEnabled = false };
         Button copyDiagnostics = new Button { Content = "Copy diagnostics" };
         Button copyResult = new Button { Content = "Copy result path", IsEnabled = false };
         Button openResult = new Button { Content = "Open export folder", IsEnabled = false };
         Button close = new Button { Content = "Close" };
         TextBlock resultText = new TextBlock { TextWrapping = TextWrapping.Wrap };
         TextBlock destinationText = new TextBlock { Text = "Export folder: not selected", TextWrapping = TextWrapping.Wrap };
-        var buttons = new[] { selectAll, clear, previousPage, nextPage, analyze, chooseRoot, addRoot, chooseInput, chooseDestination, prepare, export };
+        var buttons = new[] { selectAll, clear, previousPage, nextPage, analyze, chooseRoot, addRoot, chooseInput, chooseDestination, prepare, export, exportAndRun };
         Dictionary<string, CheckBox> projectChecks = new Dictionary<string, CheckBox>(StringComparer.OrdinalIgnoreCase);
         Dictionary<(string Project, string File), CheckBox> fileChecks = new Dictionary<(string Project, string File), CheckBox>();
 
         void UpdateExportState()
         {
             export.IsEnabled = !busy && plan is not null && destination is not null && destinationError is null;
+            exportAndRun.IsEnabled = export.IsEnabled && plan is not null && PassiveSourceExport.InspectIntel8080Add(plan).Eligible;
+            cancelBridge.IsEnabled = busy && bridgeCancellation is not null;
             exportHint.Text = busy ? "Working…" : destinationError is not null ? destinationError : selected.Count == 0
                 ? "Select one or more source files, then review the draft plan."
                 : plan is null ? "Next: select Review draft plan to inspect dependencies and files."
@@ -226,6 +234,7 @@ internal static class HardwareSourceExportDialog
                     resultText.Text = "An export already exists at:\n" + expected +
                         "\nIt will not be overwritten. Choose another export folder to save this plan again.";
                     export.IsEnabled = false;
+                    exportAndRun.IsEnabled = false;
                 }
                 else
                     resultText.Text = "Output will be saved in a new subfolder:\n" + expected +
@@ -353,36 +362,80 @@ internal static class HardwareSourceExportDialog
             catch (Exception ex) { if (!closed) ShowError(ex); }
             finally { if (!closed) { SetBusy(false); RefreshPlannedOutput(); } }
         };
-        export.Click += async (_, _) =>
+        async Task ExportAsync(bool runBridge)
         {
             if (busy || plan is null || destination is null) return;
             ValidateDestination();
             if (destinationError is not null) { exportOutcome = "Export blocked: " + destinationError; return; }
+            bridgeCancellation = runBridge ? CancellationTokenSource.CreateLinkedTokenSource(token) : null;
+            CancellationToken actionToken = bridgeCancellation?.Token ?? token;
             SetBusy(true);
             try
             {
                 var currentPlan = plan; string currentDestination = destination; string? publication = acceptedPath();
+                Intel8080BridgeLocalProfile? bridgeProfile = null;
+                YosysWslRuntimeProfile? sandboxProfile = null;
+                byte[]? projection = null;
+                if (runBridge)
+                {
+                    if (sampleDirectory is null) throw new InvalidDataException("Intel 8080 Bridge setup folder was not found.");
+                    bridgeProfile = await Intel8080BridgeLocalProfile.ReadAsync(Path.Combine(sampleDirectory, "intel8080-bridge-profile.local.json"), actionToken);
+                    var tools = await ExternalToolProfileReader.ReadAsync(Path.Combine(sampleDirectory, "external-tools.local.json"), actionToken);
+                    sandboxProfile = tools.YosysWslRuntime ?? throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
+                    if (!string.Equals(sandboxProfile.Distribution, bridgeProfile.Distribution, StringComparison.Ordinal))
+                        throw new InvalidDataException("Bridge and WSL sandbox distributions differ.");
+                    projection = await bridgeProfile.ReadPinnedProjectionAsync(actionToken);
+                }
                 string expected = PassiveSourceExport.DestinationPath(currentPlan, currentDestination);
                 exportOutcome = "Export started. Expected output folder: " + expected;
                 operationHistory.Add(exportOutcome);
                 status.Text = "Exporting draft files…";
                 resultText.Text = exportOutcome;
-                string output = await Task.Run(() => PassiveSourceExport.WriteDraft(currentPlan, currentDestination, publication, token), token);
+                string output = await Task.Run(() => PassiveSourceExport.WriteDraft(currentPlan, currentDestination, publication, actionToken), actionToken);
                 if (!closed)
                 {
                     resultPath = output; copyResult.IsEnabled = true; openResult.IsEnabled = true;
-                    resultText.Text = "Draft source export saved to: " + output + "\nOpening local draft publication. Compiler not run; package references and dependency closure are incomplete.";
+                    resultText.Text = "Draft source export saved to: " + output;
                     exportOutcome = "Export completed. Output folder: " + output;
                     operationHistory.Add(exportOutcome);
-                    status.Text = "Draft source export completed. CompilerHandoffBlocked."; plan = null;
-                    await openDraft(Path.Combine(output, "studio.project.json"));
+                    status.Text = "Draft source export completed. CompilerHandoffBlocked.";
+                    if (runBridge)
+                    {
+                        status.Text = "Running the pinned Intel 8080 ADD candidate in the isolated host…";
+                        var preflight = PassiveSourceExport.InspectIntel8080Add(currentPlan);
+                        var inputTree = PassiveSourceExport.CreateIntel8080AddInputTree(currentPlan, projection!);
+                        string candidate;
+                        await using (var staged = await Intel8080BridgeStagedRuntime.CreateAsync(bridgeProfile!.RuntimeDirectory,
+                            bridgeProfile.RuntimeLock, bridgeProfile.RuntimeLockSha256, sandboxProfile!, bridgeProfile.NativeDirectory,
+                            bridgeProfile.NativeFileSha256, actionToken))
+                        {
+                            var files = await staged.RunStagedAddAsync(inputTree, bridgeProfile.ProjectionSha256,
+                                preflight.DraftManifestSha256!, true, actionToken);
+                            ValidateDestination();
+                            if (destinationError is not null) throw new InvalidDataException(destinationError);
+                            candidate = await Intel8080BridgeCandidateWriter.WriteAsync(currentDestination, inputTree, files,
+                                staged.ProducerAssemblySha256, actionToken);
+                        }
+                        operationHistory.Add("Intel 8080 ADD candidate saved: " + candidate);
+                        resultText.Text = "Unqualified ADD sum candidate saved: " + candidate;
+                        plan = null;
+                        await openCandidate(candidate);
+                    }
+                    else
+                    {
+                        plan = null;
+                        await openDraft(Path.Combine(output, "studio.project.json"));
+                    }
                     if (!closed) window.Close();
                 }
             }
             catch (OperationCanceledException ex) { if (!closed) { exportOutcome = "Export cancelled: " + ex.Message; operationHistory.Add(exportOutcome); resultText.Text = exportOutcome; status.Text = "Export cancelled."; } }
             catch (Exception ex) { if (!closed) { exportOutcome = "Export failed: " + ex; operationHistory.Add(exportOutcome); resultText.Text = exportOutcome; ShowError(ex); } }
-            finally { if (!closed) SetBusy(false); }
-        };
+            finally { bridgeCancellation?.Dispose(); bridgeCancellation = null; if (!closed) SetBusy(false); }
+        }
+        export.Click += async (_, _) => await ExportAsync(false);
+        exportAndRun.Click += async (_, _) => await ExportAsync(true);
+        cancelBridge.Click += (_, _) => bridgeCancellation?.Cancel();
         static Grid TwoButtons(Button first, Button second)
         {
             Grid grid = new Grid { ColumnSpacing = 6 };
@@ -434,11 +487,13 @@ internal static class HardwareSourceExportDialog
         StackPanel header = new StackPanel { Spacing = 6 };
         header.Children.Add(inputText); header.Children.Add(scopeText);
         header.Children.Add(new TextBlock { Text = "Analyze approves the displayed folders for reading. Passive inventory is incomplete; no MSBuild, restore or compiler is run.", TextWrapping = TextWrapping.Wrap });
+        header.Children.Add(new TextBlock { Text = "General Core HLS producer unavailable: full-project compilation and ExplicitFilesOnly capture are not available here. Draft export contains selected sources and advisory dependencies only; it does not establish the project's compile inputs, defines, generated files or references. The separate Intel 8080 action produces a candidate HWIR only, without RTL.", TextWrapping = TextWrapping.Wrap });
         header.Children.Add(TwoButtons(chooseInput, chooseRoot)); header.Children.Add(TwoButtons(addRoot, analyze));
         header.Children.Add(status); header.Children.Add(TwoButtons(selectAll, clear));
         header.Children.Add(TwoButtons(previousPage, nextPage)); header.Children.Add(pageText); header.Children.Add(summary);
         StackPanel controls = new StackPanel { Spacing = 6 };
         controls.Children.Add(prepare); controls.Children.Add(TwoButtons(chooseDestination, export));
+        controls.Children.Add(TwoButtons(exportAndRun, cancelBridge));
         controls.Children.Add(destinationText); controls.Children.Add(exportHint); controls.Children.Add(resultText);
 
         Grid body = new Grid { Padding = new Thickness(16), RowSpacing = 6 };

@@ -918,7 +918,7 @@ internal sealed class StudioRoot : Component
         }
 
         async Task OpenAsync(string candidate, bool solutionFile = false, bool reloadCurrent = false,
-            string? expectedProjectId = null, bool openSources = false)
+            string? expectedProjectId = null, bool openSources = false, bool openHwir = false)
         {
             _physicalYosysGate.Cancel();
             _physicalNextpnrGate.Cancel();
@@ -984,6 +984,7 @@ internal sealed class StudioRoot : Component
                 DocumentWorkspace nextDocuments = docs.NewSnapshot(accepted.Project.ProjectId);
                 if (solution is not null) nextDocuments = solution.RestoreTabs(nextDocuments);
                 if (openSources) nextDocuments = nextDocuments.Open(WorkbenchView.Sources);
+                if (openHwir) nextDocuments = nextDocuments.Open(WorkbenchView.Hwir);
                 _acceptedSelectionSession = accepted;
                 _acceptedSelectionRevision = nextDocuments.Revision;
                 _suspendSelection = false;
@@ -2176,7 +2177,8 @@ internal sealed class StudioRoot : Component
             BeginSettings, wizardDraft?.Language ?? preferences.Language,
             () => _ = BrowseSolutionAsync(false), () => _ = BrowseSolutionAsync(true),
             () => _ = HardwareSourceExportDialog.ShowAsync(ImportOwner(), () => _acceptedSelectionSession?.ProjectPath,
-                path => OpenAsync(path, openSources: true))));
+                path => OpenAsync(path, openSources: true), path => OpenAsync(path, openHwir: true),
+                RepositorySamplePath is null ? null : Path.GetDirectoryName(RepositorySamplePath))));
 
         Element documents = Component<DocumentTabHost, DocumentTabProps>(new(
             docs, active, secondary, ActivateDocument, CloseDocument,
