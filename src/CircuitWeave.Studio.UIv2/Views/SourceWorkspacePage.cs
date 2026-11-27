@@ -81,6 +81,19 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         var (compactOutlineSelected, setCompactOutlineSelected) = UseState(false);
         var (viewportWidth, setViewportWidth) = UseState(1000d);
         bool compactViewport = SourceWorkspaceLayoutProjection.IsCompact(viewportWidth);
+        double outlineWidth = SourceWorkspaceLayoutProjection.ClampOutlineWidth(
+            editor.OutlineWidthDip, viewportWidth);
+        double outlineMaximum = SourceWorkspaceLayoutProjection.OutlineMaximumWidthDip(viewportWidth);
+        void SetOutlineWidth(double desired)
+        {
+            SourceEditorUiState current = Props.EditorState;
+            if (!current.IsCurrent(Props.Session?.Project.ProjectId, Props.Revision))
+                current = editor;
+            double width = SourceWorkspaceLayoutProjection.ClampOutlineWidth(desired, viewportWidth);
+            if (!double.IsFinite(current.OutlineWidthDip) ||
+                Math.Abs(width - current.OutlineWidthDip) >= 0.5)
+                Props.SaveEditorState(current with { OutlineWidthDip = width });
+        }
         var (projectNotice, setProjectNoticeState) = UseState("");
         void setProjectNotice(string value) => setProjectNoticeState(T(value));
         var (projectQuery, setProjectQuery) = UseState("");
@@ -444,9 +457,20 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
         Element outline = Grid(
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Auto, GridSize.Star()],
-            HStack(6,
-                Button(T("Symbols"), () => setShowProjects(false)).IsEnabled(showProjects),
-                Button(T("Projects"), () => setShowProjects(true)).IsEnabled(!showProjects))
+            VStack(3,
+                HStack(6,
+                    Button(T("Symbols"), () => setShowProjects(false)).IsEnabled(showProjects),
+                    Button(T("Projects"), () => setShowProjects(true)).IsEnabled(!showProjects)),
+                compactViewport ? Empty() : HStack(6,
+                    TextBlock(T("Explorer width")).VAlign(VerticalAlignment.Center),
+                    Button("−", () => SetOutlineWidth(outlineWidth - 32))
+                        .IsEnabled(outlineWidth > SourceWorkspaceLayoutProjection.MinOutlineWidthDip)
+                        .AutomationName(T("Decrease source explorer width"))
+                        .ToolTip(T("Decrease source explorer width")),
+                    Button("+", () => SetOutlineWidth(outlineWidth + 32))
+                        .IsEnabled(outlineWidth < outlineMaximum)
+                        .AutomationName(T("Increase source explorer width"))
+                        .ToolTip(T("Increase source explorer width"))))
                 .Padding(4).Grid(row: 0, column: 0),
             showProjects ? projects : Grid(
                 columns: [GridSize.Star(), GridSize.Auto], rows: [GridSize.Auto],
@@ -842,31 +866,18 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
 
         // Keep the preference separate from its current bounded rendering so a
         // temporarily narrow window does not erase the user's preferred width.
-        double outlineWidth = SourceWorkspaceLayoutProjection.ClampOutlineWidth(
-            editor.OutlineWidthDip, viewportWidth);
-        double outlineMaximum = SourceWorkspaceLayoutProjection.OutlineMaximumWidthDip(viewportWidth);
         Element OutlineResizeHandle()
         {
             bool OwnsPointer(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args) =>
                 _outlineDrag is { } drag && ReferenceEquals(drag.Handle, sender) &&
                 drag.PointerId == args.Pointer.PointerId;
 
-            void SetWidth(double desired)
-            {
-                SourceEditorUiState current = Props.EditorState;
-                if (!current.IsCurrent(Props.Session?.Project.ProjectId, Props.Revision)) return;
-                double width = SourceWorkspaceLayoutProjection.ClampOutlineWidth(desired, viewportWidth);
-                if (!double.IsFinite(current.OutlineWidthDip) ||
-                    Math.Abs(width - current.OutlineWidthDip) >= 0.5)
-                    Props.SaveEditorState(current with { OutlineWidthDip = width });
-            }
-
             void Move(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args)
             {
                 if (!OwnsPointer(sender, args) || _outlineDrag is not { } drag ||
                     drag.Handle.PointerCaptures?.Any(p => p.PointerId == drag.PointerId) != true)
                     return;
-                SetWidth(drag.Width + args.GetCurrentPoint(null).Position.X - drag.Origin);
+                SetOutlineWidth(drag.Width + args.GetCurrentPoint(null).Position.X - drag.Origin);
                 args.Handled = true;
             }
 
@@ -892,11 +903,14 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                     _ => null
                 };
                 if (next is null) return;
-                SetWidth(next.Value);
+                SetOutlineWidth(next.Value);
                 args.Handled = true;
             }
 
-            return Border(Empty()).Background(Theme.DividerStroke).IsTabStop(true)
+            return Border(TextBlock("⋮").FontSize(14)
+                .HAlign(HorizontalAlignment.Center).VAlign(VerticalAlignment.Center))
+                .Background(Theme.SubtleFill).IsTabStop(true)
+                .ToolTip(T("Drag to resize source explorer"))
                 .AutomationName(T("Resize source explorer"))
                 .Semantics(role: "slider", value: $"{outlineWidth:0} DIP",
                     rangeValue: outlineWidth,
