@@ -2171,7 +2171,8 @@ internal sealed class StudioRoot : Component
             OpenExactDefinition, CanExactDefinition(),
             SaveUiLayout, RestoreUiLayout, ResetUiLayout, ToggleSplit, ReopenClosedArtifact,
             BeginSettings, wizardDraft?.Language ?? preferences.Language,
-            () => _ = BrowseSolutionAsync(false), () => _ = BrowseSolutionAsync(true)));
+            () => _ = BrowseSolutionAsync(false), () => _ = BrowseSolutionAsync(true),
+            () => _ = HardwareSourceExportDialog.ShowAsync(ImportOwner(), () => _acceptedSelectionSession?.ProjectPath)));
 
         Element documents = Component<DocumentTabHost, DocumentTabProps>(new(
             docs, active, secondary, ActivateDocument, CloseDocument,

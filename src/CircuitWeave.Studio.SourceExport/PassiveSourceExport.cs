@@ -1,0 +1,434 @@
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace CircuitWeave.Studio.SourceExport;
+
+public sealed record SourceType(string Id, string Project, string Name, string Kind,
+    ImmutableArray<string> Locations);
+public sealed record Dependency(string From, string To);
+public sealed record ExportFile(string Project, string Source, string Target, string SourceSha256,
+    string ExportSha256, int Bytes, bool Extracted, string Encoding);
+public sealed record ExportPreview(ImmutableArray<string> Roots, ImmutableArray<string> Required,
+    ImmutableArray<Dependency> Edges, ImmutableArray<ExportFile> Files);
+public sealed class SourceSnapshot
+{
+    internal SourceSnapshot(string root, ImmutableArray<Input> inputs,
+        ImmutableArray<Unit> units, ImmutableArray<SourceType> types,
+        ImmutableArray<Dependency> edges, ImmutableArray<string> diagnostics)
+    { Root = root; Inputs = inputs; Units = units; Types = types; Edges = edges; Diagnostics = diagnostics; }
+    public string Root { get; }
+    public ImmutableArray<SourceType> Types { get; }
+    public ImmutableArray<Dependency> Edges { get; }
+    public ImmutableArray<string> Diagnostics { get; }
+    internal ImmutableArray<Input> Inputs { get; }
+    internal ImmutableArray<Unit> Units { get; }
+}
+internal sealed record Input(string Path, string Digest, ImmutableArray<byte> Bytes);
+internal sealed record Declaration(string Id, MemberDeclarationSyntax Node);
+internal sealed record Unit(Input Input, string Project, SyntaxTree Tree,
+    ImmutableArray<Declaration> Declarations);
+internal sealed record Project(string Path, string Name, string[] References, SyntaxTree[] Trees);
+public sealed class ExportPlan
+{
+    internal ExportPlan(SourceSnapshot snapshot, ExportPreview preview, ImmutableArray<ImmutableArray<byte>> contents)
+    { Snapshot = snapshot; Preview = preview; Contents = contents; }
+    internal SourceSnapshot Snapshot { get; }
+    internal ImmutableArray<ImmutableArray<byte>> Contents { get; }
+    public ExportPreview Preview { get; }
+}
+
+/// <summary>Bounded passive inventory and local draft export; never a Csc input capture or Core admission.</summary>
+public static class PassiveSourceExport
+{
+    private const int MaxFile = 1024 * 1024, MaxInputs = 1024, MaxTotal = 32 * 1024 * 1024;
+    private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
+    private static readonly UTF8Encoding Utf8 = new(false, true);
+    private static string Hash(ReadOnlySpan<byte> bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+    private static string Relative(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
+    private static bool Within(string root, string path) =>
+        Paths.Equals(root, path) || path.StartsWith(Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar,
+            StringComparison.OrdinalIgnoreCase);
+    private static bool Overlap(string a, string b) => Within(a, b) || Within(b, a);
+    private static void CheckPath(string path)
+    {
+        for (string? p = path; p is not null; p = Path.GetDirectoryName(p))
+        {
+            if ((File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Linked path refused: " + p);
+        }
+    }
+    private static string Resolve(string root, string parent, string relative)
+    {
+        if (Path.IsPathRooted(relative) || relative.IndexOfAny(['*', '?', '$', '@', '%', ':']) >= 0)
+            throw new InvalidDataException("Nonliteral or rooted reference.");
+        string path = Path.GetFullPath(relative.Replace('\\', Path.DirectorySeparatorChar), parent);
+        if (!Within(root, path)) throw new InvalidDataException("Reference escapes input root.");
+        return path;
+    }
+    private static Input Read(string path, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        CheckPath(path);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.Length > MaxFile) throw new InvalidDataException("Input exceeds 1 MiB: " + path);
+        byte[] data = new byte[(int)stream.Length];
+        stream.ReadExactly(data);
+        if (stream.ReadByte() != -1) throw new IOException("Input changed during read.");
+        return new(path, Hash(data), ImmutableArray.CreateRange(data));
+    }
+    private static string Decode(Input input)
+    {
+        ReadOnlySpan<byte> bytes = input.Bytes.AsSpan();
+        if (bytes.StartsWith(new byte[] { 0xef, 0xbb, 0xbf })) bytes = bytes[3..];
+        return Utf8.GetString(bytes);
+    }
+    private static XElement Xml(Input input)
+    {
+        using var reader = XmlReader.Create(new StringReader(Decode(input)), new XmlReaderSettings
+        { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = MaxFile });
+        return XElement.Load(reader);
+    }
+    private static IEnumerable<string> SourceFiles(string directory, CancellationToken token)
+    {
+        var pending = new Stack<string>();
+        pending.Push(directory);
+        int entries = 0;
+        while (pending.TryPop(out string? current))
+        {
+            token.ThrowIfCancellationRequested();
+            CheckPath(current);
+            foreach (string entry in Directory.EnumerateFileSystemEntries(current))
+            {
+                token.ThrowIfCancellationRequested();
+                if (++entries > 20000) throw new InvalidDataException("Directory inventory budget exceeded.");
+                var attr = File.GetAttributes(entry);
+                if ((attr & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException("Linked inventory entry refused: " + entry);
+                if ((attr & FileAttributes.Directory) != 0)
+                {
+                    string name = Path.GetFileName(entry);
+                    if (!new[] { "bin", "obj", ".git", ".vs" }.Contains(name, Paths)) pending.Push(entry);
+                }
+                else if (Paths.Equals(Path.GetExtension(entry), ".cs")) yield return entry;
+            }
+        }
+    }
+    private static string Id(INamedTypeSymbol type)
+    {
+        type = type.OriginalDefinition;
+        while (type.ContainingType is { } parent) type = parent;
+        return type.ContainingAssembly.Identity.Name + "::" +
+            type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+    }
+    private static IEnumerable<MemberDeclarationSyntax> TopTypes(CompilationUnitSyntax root) =>
+        root.DescendantNodes().OfType<MemberDeclarationSyntax>()
+            .Where(n => (n is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax) &&
+                !n.Ancestors().Any(a => a is BaseTypeDeclarationSyntax));
+
+    public static SourceSnapshot Scan(string inputPath, CancellationToken token = default)
+    {
+        string full = Path.GetFullPath(inputPath);
+        string root = Path.GetDirectoryName(full)!;
+        if (new DriveInfo(Path.GetPathRoot(root)!).DriveType != DriveType.Fixed)
+            throw new InvalidDataException("Select a fixed local drive.");
+        var inputs = new Dictionary<string, Input>(Paths);
+        int total = 0;
+        Input Capture(string path)
+        {
+            if (inputs.TryGetValue(path, out var existing)) return existing;
+            if (!Within(root, path) || inputs.Count >= MaxInputs) throw new InvalidDataException("Input scope/budget exceeded.");
+            var input = Read(path, token);
+            total = checked(total + input.Bytes.Length);
+            if (total > MaxTotal) throw new InvalidDataException("Input byte budget exceeded.");
+            inputs.Add(path, input);
+            return input;
+        }
+        var diagnostics = new List<string> {
+            "Incomplete: passive inventory; MSBuild conditions, imports, Compile items, TFM, defines, generated sources and target references are not evaluated.",
+            "Draft only: host framework metadata and latest Roslyn parse options are advisory, not the project's Csc profile.",
+            "CompilerNotRun / CompilerHandoffBlocked: no producer-owned capture or binding qualification." };
+        var queue = new Queue<string>();
+        string ext = Path.GetExtension(full).ToLowerInvariant();
+        if (ext == ".csproj") queue.Enqueue(full);
+        else if (ext == ".slnx")
+        {
+            foreach (var node in Xml(Capture(full)).Descendants().Where(e => e.Name.LocalName == "Project"))
+            {
+                string? path = (string?)node.Attribute("Path");
+                if (path is not null && path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+                    queue.Enqueue(Resolve(root, root, path));
+            }
+        }
+        else if (ext == ".sln")
+        {
+            foreach (string line in Decode(Capture(full)).Split('\n'))
+            {
+                var m = Regex.Match(line, "^Project\\(\"[^\"]+\"\\)\\s*=\\s*\"[^\"]+\"\\s*,\\s*\"([^\"]+\\.csproj)\"",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+                if (m.Success) queue.Enqueue(Resolve(root, root, m.Groups[1].Value));
+            }
+        }
+        else throw new InvalidDataException("Select .sln, .slnx or .csproj.");
+        var projects = new Dictionary<string, Project>(Paths);
+        var owners = new HashSet<string>(Paths);
+        var names = new HashSet<string>(Paths);
+        var syntaxInputs = new Dictionary<SyntaxTree, Input>();
+        while (queue.TryDequeue(out string? path))
+        {
+            token.ThrowIfCancellationRequested();
+            if (projects.ContainsKey(path)) continue;
+            if (projects.Count >= 32) throw new InvalidDataException("Project budget exceeded.");
+            var xml = Xml(Capture(path));
+            if (xml.Name.LocalName != "Project") throw new InvalidDataException("Invalid project XML.");
+            string directory = Path.GetDirectoryName(path)!;
+            string name = Path.GetFileNameWithoutExtension(path);
+            var assemblyNames = xml.Descendants().Where(e => e.Name.LocalName == "AssemblyName").ToArray();
+            if (assemblyNames.Length > 0)
+                diagnostics.Add(Relative(root, path) + ": explicit AssemblyName not evaluated; using provisional project name.");
+            if (!names.Add(name)) throw new InvalidDataException("Ambiguous provisional assembly names.");
+            var references = xml.Descendants().Where(e => e.Name.LocalName == "ProjectReference")
+                .Select(e => Resolve(root, directory, (string?)e.Attribute("Include") ??
+                    throw new InvalidDataException("Missing ProjectReference Include."))).Distinct(Paths).ToArray();
+            foreach (string reference in references) queue.Enqueue(reference);
+            var trees = new List<SyntaxTree>();
+            foreach (string source in SourceFiles(directory, token).Order(StringComparer.Ordinal))
+            {
+                if (!owners.Add(source)) throw new InvalidDataException("Overlapping passive project source roots.");
+                Input bytes = Capture(source);
+                var tree = CSharpSyntaxTree.ParseText(Decode(bytes), new CSharpParseOptions(LanguageVersion.Latest),
+                    path: Relative(root, source), cancellationToken: token);
+                trees.Add(tree);
+                syntaxInputs.Add(tree, bytes);
+            }
+            projects.Add(path, new(path, name, references, trees.ToArray()));
+        }
+        if (projects.Count == 0) throw new InvalidDataException("No C# projects discovered.");
+        var platform = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") ?? "")
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Where(p => Path.GetFileName(p).StartsWith("System.", StringComparison.Ordinal) ||
+                Path.GetFileName(p) is "mscorlib.dll" or "netstandard.dll")
+            .Distinct(Paths).Select(p => MetadataReference.CreateFromFile(p)).ToArray();
+        var compilations = new Dictionary<string, CSharpCompilation>(Paths);
+        var visiting = new HashSet<string>(Paths);
+        CSharpCompilation Build(string path)
+        {
+            token.ThrowIfCancellationRequested();
+            if (compilations.TryGetValue(path, out var result)) return result;
+            if (!visiting.Add(path)) throw new InvalidDataException("Project reference cycle.");
+            Project project = projects[path];
+            result = CSharpCompilation.Create(project.Name, project.Trees,
+                platform.Cast<MetadataReference>().Concat(project.References.Select(p => Build(p).ToMetadataReference())),
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            visiting.Remove(path);
+            compilations.Add(path, result);
+            return result;
+        }
+        var units = new List<Unit>();
+        var types = new Dictionary<string, SourceType>(StringComparer.Ordinal);
+        foreach (var project in projects.Values.OrderBy(p => p.Path, StringComparer.Ordinal))
+        {
+            var compilation = Build(project.Path);
+            foreach (var d in compilation.GetDiagnostics(token).Where(d => d.Severity == DiagnosticSeverity.Error).Take(30))
+                diagnostics.Add(project.Name + ": " + d.Id + " " + d.GetMessage(System.Globalization.CultureInfo.InvariantCulture));
+            foreach (var tree in project.Trees)
+            {
+                var model = compilation.GetSemanticModel(tree);
+                var declarations = ImmutableArray.CreateBuilder<Declaration>();
+                foreach (var node in TopTypes((CompilationUnitSyntax)tree.GetRoot(token)))
+                {
+                    if (model.GetDeclaredSymbol(node, token) is not INamedTypeSymbol type)
+                        throw new InvalidDataException("Unresolved type declaration.");
+                    string id = Id(type);
+                    string location = tree.FilePath + ":" + node.SpanStart + "+" + node.Span.Length;
+                    if (types.TryGetValue(id, out var previous))
+                    {
+                        if (type.DeclaringSyntaxReferences.Length < 2)
+                            throw new InvalidDataException("Ambiguous type identity: " + id);
+                        types[id] = previous with { Locations = previous.Locations.Add(location) };
+                    }
+                    else types.Add(id, new(id, Relative(root, project.Path),
+                        type.ToDisplayString(), type.TypeKind.ToString(), [location]));
+                    declarations.Add(new(id, node));
+                    if (types.Count > 4096) throw new InvalidDataException("Type budget exceeded.");
+                }
+                units.Add(new(syntaxInputs[tree], project.Path, tree, declarations.ToImmutable()));
+            }
+        }
+        var edges = new HashSet<Dependency>();
+        foreach (var unit in units)
+        {
+            var model = compilations[unit.Project].GetSemanticModel(unit.Tree);
+            foreach (var declaration in unit.Declarations)
+            {
+                void AddType(ITypeSymbol? type)
+                {
+                    if (type is IArrayTypeSymbol array) { AddType(array.ElementType); return; }
+                    if (type is IPointerTypeSymbol pointer) { AddType(pointer.PointedAtType); return; }
+                    if (type is not INamedTypeSymbol named || named.TypeKind == TypeKind.Error) return;
+                    string id = Id(named);
+                    if (id != declaration.Id && types.ContainsKey(id)) edges.Add(new(declaration.Id, id));
+                    foreach (var argument in named.TypeArguments) AddType(argument);
+                }
+                foreach (var node in declaration.Node.DescendantNodesAndSelf())
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (node is not (ExpressionSyntax or AttributeSyntax or ConstructorInitializerSyntax)) continue;
+                    var symbol = model.GetSymbolInfo(node, token).Symbol;
+                    if (symbol is IAliasSymbol alias) symbol = alias.Target;
+                    if (symbol is IMethodSymbol method) symbol = method.ReducedFrom ?? method;
+                    AddType(symbol as ITypeSymbol ?? symbol?.ContainingType);
+                    if (node is ExpressionSyntax expression) AddType(model.GetTypeInfo(expression, token).Type);
+                    if (edges.Count > 100000) throw new InvalidDataException("Dependency budget exceeded.");
+                }
+            }
+        }
+        return new(root, inputs.Values.OrderBy(i => i.Path, StringComparer.Ordinal).ToImmutableArray(),
+            units.ToImmutableArray(), types.Values.OrderBy(t => t.Id, StringComparer.Ordinal).ToImmutableArray(),
+            edges.OrderBy(e => e.From, StringComparer.Ordinal).ThenBy(e => e.To, StringComparer.Ordinal).ToImmutableArray(),
+            diagnostics.Distinct().ToImmutableArray());
+    }
+
+    public static ExportPlan Plan(SourceSnapshot snapshot, IEnumerable<string> selection, CancellationToken token = default)
+    {
+        var roots = selection.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToImmutableArray();
+        if (roots.IsEmpty || roots.Any(id => !snapshot.Types.Any(t => t.Id == id)))
+            throw new InvalidDataException("Select known source types.");
+        var closure = roots.ToHashSet(StringComparer.Ordinal);
+        var pending = new Queue<string>(roots);
+        var outgoing = snapshot.Edges.ToLookup(e => e.From, StringComparer.Ordinal);
+        while (pending.TryDequeue(out string? current))
+        {
+            token.ThrowIfCancellationRequested();
+            foreach (var edge in outgoing[current]) if (closure.Add(edge.To)) pending.Enqueue(edge.To);
+        }
+        var activeProjects = snapshot.Units.Where(u => u.Declarations.Any(d => closure.Contains(d.Id)))
+            .Select(u => u.Project).ToHashSet(Paths);
+        var files = ImmutableArray.CreateBuilder<ExportFile>();
+        var contents = ImmutableArray.CreateBuilder<ImmutableArray<byte>>();
+        foreach (var unit in snapshot.Units.OrderBy(u => u.Tree.FilePath, StringComparer.Ordinal))
+        {
+            token.ThrowIfCancellationRequested();
+            var selected = unit.Declarations.Where(d => closure.Contains(d.Id)).ToArray();
+            var syntax = (CompilationUnitSyntax)unit.Tree.GetRoot(token);
+            bool globalUsings = syntax.Usings.Any(u => u.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword));
+            if (selected.Length == 0 && (!globalUsings || !activeProjects.Contains(unit.Project))) continue;
+            if (syntax.DescendantTrivia(descendIntoTrivia: true).Any(t =>
+                    t.IsKind(SyntaxKind.IfDirectiveTrivia) || t.IsKind(SyntaxKind.ElifDirectiveTrivia) ||
+                    t.IsKind(SyntaxKind.ElseDirectiveTrivia)))
+                throw new InvalidDataException("Conditional compilation requires a captured Csc profile: " + unit.Tree.FilePath);
+            var remove = unit.Declarations.Where(d => !closure.Contains(d.Id)).Select(d => d.Node).ToArray();
+            if (syntax.Members.Any(m => m is GlobalStatementSyntax))
+                throw new InvalidDataException("Top-level statements in export source are not supported.");
+            ImmutableArray<byte> bytes = unit.Input.Bytes;
+            if (remove.Length > 0)
+            {
+                if (syntax.ContainsDirectives) throw new InvalidDataException("Mixed-type file with directives cannot be safely extracted: " + unit.Tree.FilePath);
+                var pruned = syntax.RemoveNodes(remove, SyntaxRemoveOptions.KeepExteriorTrivia)
+                    ?? throw new InvalidDataException("Extraction failed.");
+                string text = pruned.ToFullString();
+                if (CSharpSyntaxTree.ParseText(text).GetDiagnostics(token).Any(d => d.Severity == DiagnosticSeverity.Error))
+                    throw new InvalidDataException("Extracted source has syntax errors.");
+                bytes = ImmutableArray.CreateRange(Utf8.GetBytes(text));
+            }
+            // Fixed safe names avoid Windows reserved names, path aliases and linked output subdirectories.
+            string target = "source-" + Hash(Utf8.GetBytes(unit.Tree.FilePath)) + ".cs";
+            files.Add(new(Relative(snapshot.Root, unit.Project), unit.Tree.FilePath, target, unit.Input.Digest,
+                Hash(bytes.AsSpan()), bytes.Length, remove.Length > 0,
+                bytes.AsSpan().StartsWith(new byte[] { 0xef, 0xbb, 0xbf }) ? "UTF-8 BOM" : "UTF-8"));
+            contents.Add(bytes);
+        }
+        if (files.Count == 0) throw new InvalidDataException("No output files.");
+        return new(snapshot, new(roots, closure.Except(roots).Order(StringComparer.Ordinal).ToImmutableArray(),
+            snapshot.Edges.Where(e => closure.Contains(e.From)).ToImmutableArray(), files.ToImmutable()), contents.ToImmutable());
+    }
+
+    private static byte[] Manifest(ExportPlan plan)
+    {
+        byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = "studio.local-source-export-draft/v1",
+            status = "ExportedDraft", semanticModel = "Incomplete", compiler = "CompilerNotRun",
+            handoff = "CompilerHandoffBlocked", exporterVersion = "1-draft",
+            diagnostics = plan.Snapshot.Diagnostics, plan.Preview.Roots, plan.Preview.Required, plan.Preview.Edges,
+            plan.Preview.Files, types = plan.Snapshot.Types.Where(t => plan.Preview.Roots.Contains(t.Id) || plan.Preview.Required.Contains(t.Id)),
+            inputs = plan.Snapshot.Inputs.Select(i => new { path = Relative(plan.Snapshot.Root, i.Path), sha256 = i.Digest, bytes = i.Bytes.Length }),
+            limitations = new[] { "Passive inventory; no Csc capture.", "UTF-8 only; top-level type selection; nested types remain with owner.",
+                "No exported MSBuild project, producer receipt or qualified binding." }
+        }, new JsonSerializerOptions { WriteIndented = true });
+        if (manifest.Length > MaxFile) throw new InvalidDataException("Manifest exceeds size budget.");
+        return manifest;
+    }
+
+    public static string DestinationPath(ExportPlan plan, string destination) =>
+        Path.Combine(Path.GetFullPath(destination), "HardwareExport-" + Hash(Manifest(plan))[..24]);
+
+    public static string WriteDraft(ExportPlan plan, string destination, string? acceptedProjectPath,
+        CancellationToken token = default)
+    {
+        string parent = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
+        void CheckDestination()
+        {
+            CheckPath(parent);
+            if (!Directory.Exists(parent) || new DriveInfo(Path.GetPathRoot(parent)!).DriveType != DriveType.Fixed ||
+                Overlap(parent, plan.Snapshot.Root) ||
+                (acceptedProjectPath is not null && Overlap(parent, Path.GetDirectoryName(Path.GetFullPath(acceptedProjectPath))!)))
+                throw new InvalidDataException("Destination overlaps source/publication or is not a fixed local directory.");
+            for (DirectoryInfo? d = new(parent); d is not null; d = d.Parent)
+                if (File.Exists(Path.Combine(d.FullName, "studio.project.json")))
+                    throw new InvalidDataException("Publication destination refused.");
+        }
+        CheckDestination();
+        foreach (var input in plan.Snapshot.Inputs)
+            if (Read(input.Path, token).Digest != input.Digest)
+                throw new InvalidDataException("Input changed; scan again.");
+        byte[] manifest = Manifest(plan);
+        string final = Path.Combine(parent, "HardwareExport-" + Hash(manifest)[..24]);
+        string stage = Path.Combine(parent, ".cw-source-stage-" + Guid.NewGuid().ToString("N"));
+        if (Directory.Exists(final) || File.Exists(final)) throw new IOException("Export already exists; no overwrite.");
+        CheckDestination();
+        if (Directory.Exists(stage) || File.Exists(stage)) throw new IOException("Staging name occupied.");
+        Directory.CreateDirectory(stage);
+        try
+        {
+            void Write(string name, ReadOnlySpan<byte> bytes)
+            {
+                token.ThrowIfCancellationRequested();
+                CheckDestination();
+                CheckPath(stage);
+                using var output = new FileStream(Path.Combine(stage, name), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                output.Write(bytes);
+                output.Flush(flushToDisk: true);
+            }
+            for (int i = 0; i < plan.Preview.Files.Length; i++)
+            {
+                var file = plan.Preview.Files[i];
+                Write(file.Target, plan.Contents[i].AsSpan());
+                if (Read(Path.Combine(stage, file.Target), token).Digest != file.ExportSha256)
+                    throw new IOException("Output verification failed.");
+            }
+            foreach (var input in plan.Snapshot.Inputs)
+                if (Read(input.Path, token).Digest != input.Digest) throw new InvalidDataException("Input changed during export.");
+            Write("export-manifest.json", manifest);
+            if (Read(Path.Combine(stage, "export-manifest.json"), token).Digest != Hash(manifest))
+                throw new IOException("Manifest verification failed.");
+            token.ThrowIfCancellationRequested();
+            CheckDestination();
+            CheckPath(stage);
+            Directory.Move(stage, final);
+            return final;
+        }
+        catch (Exception ex)
+        {
+            // Deliberately do not recursively delete a path that may have been replaced by another process.
+            throw new IOException("Export not committed; inspect retained staging directory: " + stage, ex);
+        }
+    }
+}
