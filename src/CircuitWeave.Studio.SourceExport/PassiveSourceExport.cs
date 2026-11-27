@@ -403,10 +403,21 @@ public static class PassiveSourceExport
     {
         string parent = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
         void CheckDestination() => ValidateDestination(plan.Snapshot.Scope, parent, acceptedProjectPath);
+        void VerifyInputs()
+        {
+            foreach (var input in plan.Snapshot.Inputs)
+            {
+                token.ThrowIfCancellationRequested();
+                string digest;
+                try { digest = Read(input.Path, token).Digest; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                { throw new IOException("Cannot verify source input '" + input.Path + "': " + ex.Message, ex); }
+                if (digest != input.Digest)
+                    throw new InvalidDataException("Source input changed: '" + input.Path + "'. Review the draft plan again before exporting.");
+            }
+        }
         CheckDestination();
-        foreach (var input in plan.Snapshot.Inputs)
-            if (Read(input.Path, token).Digest != input.Digest)
-                throw new InvalidDataException("Input changed; scan again.");
+        VerifyInputs();
         byte[] manifest = Manifest(plan);
         string final = Path.Combine(parent, "HardwareExport-" + Hash(manifest)[..24]);
         string stage = Path.Combine(parent, ".cw-source-stage-" + Guid.NewGuid().ToString("N"));
@@ -432,8 +443,7 @@ public static class PassiveSourceExport
                 if (Read(Path.Combine(stage, file.Target), token).Digest != file.ExportSha256)
                     throw new IOException("Output verification failed.");
             }
-            foreach (var input in plan.Snapshot.Inputs)
-                if (Read(input.Path, token).Digest != input.Digest) throw new InvalidDataException("Input changed during export.");
+            VerifyInputs();
             Write("export-manifest.json", manifest);
             if (Read(Path.Combine(stage, "export-manifest.json"), token).Digest != Hash(manifest))
                 throw new IOException("Manifest verification failed.");
@@ -446,7 +456,7 @@ public static class PassiveSourceExport
         catch (Exception ex)
         {
             // Deliberately do not recursively delete a path that may have been replaced by another process.
-            throw new IOException("Export not committed; inspect retained staging directory: " + stage, ex);
+            throw new IOException("Export not committed: " + ex.Message + " Retained staging directory: " + stage, ex);
         }
     }
 }
