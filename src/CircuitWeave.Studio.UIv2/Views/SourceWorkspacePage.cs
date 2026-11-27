@@ -399,7 +399,9 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             TextBlock(UiSafetyPolicy.Preview(Props.Session.SourceInventory?.Project ?? "Unavailable", 220))
                 .TextWrapping(TextWrapping.Wrap),
             Border(ScrollView(VStack(3,
-                TextBlock(T("Source admission · producer-reported, unqualified")).Bold(),
+                TextBlock(Props.Session.SourceInventory?.IsLocalDraft == true
+                    ? "Локальный черновик · MSBuild и компилятор не запускались; зависимости могут быть неполными"
+                    : T("Source admission · producer-reported, unqualified")).Bold().TextWrapping(TextWrapping.Wrap),
                 ForEach(admissionRows, row => TextBlock(T(row.Label) + ": " +
                     UiSafetyPolicy.Preview(row.Value, 180))
                     .TextWrapping(TextWrapping.Wrap)

@@ -14,7 +14,7 @@ internal static class HardwareSourceExportDialog
 {
     private static int _active;
 
-    public static async Task ShowAsync(Window owner, Func<string?> acceptedPath)
+    public static async Task ShowAsync(Window owner, Func<string?> acceptedPath, Func<string, Task> openDraft)
     {
         if (Interlocked.Exchange(ref _active, 1) != 0) return;
         try
@@ -22,7 +22,7 @@ internal static class HardwareSourceExportDialog
             if (owner.Content is not FrameworkElement root || root.XamlRoot is null) return;
             string? input = await PickInputAsync(owner);
             if (input is null) return;
-            await ShowWorkspaceAsync(owner, input, acceptedPath);
+            await ShowWorkspaceAsync(owner, input, acceptedPath, openDraft);
         }
         catch (Exception ex)
         {
@@ -39,7 +39,7 @@ internal static class HardwareSourceExportDialog
         return (await picker.PickSingleFileAsync())?.Path;
     }
 
-    private static async Task ShowWorkspaceAsync(Window owner, string input, Func<string?> acceptedPath)
+    private static async Task ShowWorkspaceAsync(Window owner, string input, Func<string?> acceptedPath, Func<string, Task> openDraft)
     {
         Window window = new Window { Title = "C# source import — CircuitWeave Studio" };
         window.AppWindow.Resize(new SizeInt32(1000, 800));
@@ -362,10 +362,12 @@ internal static class HardwareSourceExportDialog
                 if (!closed)
                 {
                     resultPath = output; copyResult.IsEnabled = true; openResult.IsEnabled = true;
-                    resultText.Text = "Draft source export saved to: " + output + "\nContains selected C# source files and export-manifest.json. No .csproj or Studio project was imported. Compiler not run.";
+                    resultText.Text = "Draft source export saved to: " + output + "\nOpening local draft publication. Compiler not run; package references and dependency closure are incomplete.";
                     exportOutcome = "Export completed. Output folder: " + output;
                     operationHistory.Add(exportOutcome);
                     status.Text = "Draft source export completed. CompilerHandoffBlocked."; plan = null;
+                    await openDraft(Path.Combine(output, "studio.project.json"));
+                    if (!closed) window.Close();
                 }
             }
             catch (OperationCanceledException ex) { if (!closed) { exportOutcome = "Export cancelled: " + ex.Message; operationHistory.Add(exportOutcome); resultText.Text = exportOutcome; status.Text = "Export cancelled."; } }

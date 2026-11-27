@@ -918,7 +918,7 @@ internal sealed class StudioRoot : Component
         }
 
         async Task OpenAsync(string candidate, bool solutionFile = false, bool reloadCurrent = false,
-            string? expectedProjectId = null)
+            string? expectedProjectId = null, bool openSources = false)
         {
             _physicalYosysGate.Cancel();
             _physicalNextpnrGate.Cancel();
@@ -983,6 +983,7 @@ internal sealed class StudioRoot : Component
                 if (!_loadGate.IsCurrent(ticket.epoch, ticket.token)) return;
                 DocumentWorkspace nextDocuments = docs.NewSnapshot(accepted.Project.ProjectId);
                 if (solution is not null) nextDocuments = solution.RestoreTabs(nextDocuments);
+                if (openSources) nextDocuments = nextDocuments.Open(WorkbenchView.Sources);
                 _acceptedSelectionSession = accepted;
                 _acceptedSelectionRevision = nextDocuments.Revision;
                 _suspendSelection = false;
@@ -1007,7 +1008,9 @@ internal sealed class StudioRoot : Component
                 _setupInspectionGate.Cancel();
                 _setupPathGate.Cancel();
                 setWizardDraft(null);
-                setMessage((solutionFile ? "Studio solution loaded · " : "") +
+                setMessage(accepted.SourceInventory?.IsLocalDraft == true
+                    ? "Local C# draft loaded · compiler not run · dependencies incomplete · no HWIR"
+                    : (solutionFile ? "Studio solution loaded · " : "") +
                     "Validated publication bytes · Structural only · NOT VERIFIED · S02 " +
                     projection.Availability + (recentPersisted ? "" : " · Recent not saved"));
             }
@@ -2172,7 +2175,8 @@ internal sealed class StudioRoot : Component
             SaveUiLayout, RestoreUiLayout, ResetUiLayout, ToggleSplit, ReopenClosedArtifact,
             BeginSettings, wizardDraft?.Language ?? preferences.Language,
             () => _ = BrowseSolutionAsync(false), () => _ = BrowseSolutionAsync(true),
-            () => _ = HardwareSourceExportDialog.ShowAsync(ImportOwner(), () => _acceptedSelectionSession?.ProjectPath)));
+            () => _ = HardwareSourceExportDialog.ShowAsync(ImportOwner(), () => _acceptedSelectionSession?.ProjectPath,
+                path => OpenAsync(path, openSources: true))));
 
         Element documents = Component<DocumentTabHost, DocumentTabProps>(new(
             docs, active, secondary, ActivateDocument, CloseDocument,

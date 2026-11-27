@@ -20,6 +20,14 @@ internal static class SourceAdmissionProjection
                 new SourceAdmissionRow("Source reachability", "Not established")
             });
 
+        if (inventory.IsLocalDraft)
+            return Array.AsReadOnly(new[] {
+                new SourceAdmissionRow("Snapshot state", stale ? "Stale local draft" : "Local draft · unqualified"),
+                new SourceAdmissionRow("Captured source identities", inventory.CapturedSourceFiles?.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "Not available"),
+                new SourceAdmissionRow("Roslyn/Csc admission", "Not established · MSBuild and compiler were not run"),
+                new SourceAdmissionRow("Source reachability", "Not established · package references and dependencies may be incomplete")
+            });
+
         int symbols = inventory.Symbols.Count;
         int stageRows = inventory.Symbols.Count(symbol => symbol.ProducerStageStatus is not null);
         int blockingReasons = inventory.Symbols.Count(symbol =>

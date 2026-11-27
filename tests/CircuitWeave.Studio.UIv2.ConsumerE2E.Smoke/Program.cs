@@ -8,7 +8,8 @@ bool producerCandidate = args.Length == 2 && args[0] == "--producer-candidate";
 bool faultWinner = args.Length == 2 && args[0] == "--stage-aware-fault-winner";
 bool publication = args.Length == 3 && args[0] == "--publication";
 bool rejectPublication = args.Length == 2 && args[0] == "--reject-publication";
-if (args.Length > 0 && !producerCandidate && !faultWinner && !publication && !rejectPublication)
+bool localDraft = args.Length == 2 && args[0] == "--local-draft";
+if (args.Length > 0 && !producerCandidate && !faultWinner && !publication && !rejectPublication && !localDraft)
 {
     Console.Error.WriteLine("Usage: run without arguments for the repository sample, --producer-candidate <studio.project.json> for the fixed MultiplyWord candidate, --stage-aware-fault-winner <studio.project.json>, --publication <studio.project.json> <expected-project-id> for a generic publication, or --reject-publication <non-publication-json> for a fail-closed loader check.");
     return 2;
@@ -22,7 +23,7 @@ void Check(bool condition, string name)
     Console.WriteLine("PASS: " + name);
 }
 
-string projectPath = producerCandidate || faultWinner || publication || rejectPublication
+string projectPath = producerCandidate || faultWinner || publication || rejectPublication || localDraft
     ? Path.GetFullPath(args[1])
     : Path.Combine(FindRepositoryRoot(), "samples", "HybridCPU", "studio.project.json");
 StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(projectPath);
@@ -42,6 +43,18 @@ if (rejectPublication)
 }
 Check(loaded.Success && loaded.Value is not null, "StudioWorkspaceLoader accepts the selected publication");
 StudioWorkspaceSession session = loaded.Value!;
+if (localDraft)
+{
+    Check(session.SourceInventory is { IsLocalDraft: true, ProducerCheckedFiles: null }, "source inventory is a local draft without producer claim");
+    Check(session.CapturedSourceTexts?.Count > 0, "source bytes pass loader integrity checks");
+    Check(session.Graph.Trust == StudioDocumentTrust.Untrusted && session.Graph.Nodes.Count == 0 &&
+        session.Project.DefaultGraphArtifactId is null, "no hardware graph is published");
+    Check(session.SourceInventory!.Symbols.Count > 0 && session.SourceInventory.Symbols
+        .SelectMany(s => s.Declarations).Any(d => session.CapturedSourceTexts!.ContainsKey(d.File)),
+        "draft symbols reference captured source files");
+    Console.WriteLine($"PASS: {checks} local draft consumer checks; no native UI or compiler run.");
+    return 0;
+}
 if (publication)
 {
     Check(session.Project.ProjectId == args[2], "generic publication project identity matches the explicit expectation");

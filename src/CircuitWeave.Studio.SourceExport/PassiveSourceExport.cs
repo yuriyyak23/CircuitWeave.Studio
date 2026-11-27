@@ -447,6 +447,63 @@ public static class PassiveSourceExport
             Write("export-manifest.json", manifest);
             if (Read(Path.Combine(stage, "export-manifest.json"), token).Digest != Hash(manifest))
                 throw new IOException("Manifest verification failed.");
+            // This is a Studio-local draft, not a Core compiler capture or a producer claim.
+            var files = plan.Preview.Files.Select((file, index) => new
+            {
+                path = Path.Combine(final, file.Target), sha256 = file.ExportSha256.ToLowerInvariant(),
+                length = file.Bytes, bytes = plan.Contents[index].ToArray(), file.Project
+            }).ToArray();
+            var symbols = new List<object>();
+            foreach (var file in files)
+            {
+                token.ThrowIfCancellationRequested();
+                string text = Utf8.GetString(file.bytes).TrimStart('\uFEFF');
+                var tree = CSharpSyntaxTree.ParseText(text, cancellationToken: token);
+                foreach (var declaration in TopTypes((CompilationUnitSyntax)tree.GetRoot(token)))
+                {
+                    string? name = declaration switch
+                    {
+                        BaseTypeDeclarationSyntax type => type.Identifier.ValueText,
+                        DelegateDeclarationSyntax del => del.Identifier.ValueText,
+                        _ => null
+                    };
+                    if (string.IsNullOrEmpty(name)) continue;
+                    string ns = string.Join(".", declaration.Ancestors().OfType<BaseNamespaceDeclarationSyntax>()
+                        .Reverse().Select(n => n.Name.ToString()));
+                    string symbol = "global::" + (ns.Length == 0 ? "" : ns + ".") + name;
+                    var pos = declaration.GetLocation().GetLineSpan().StartLinePosition;
+                    symbols.Add(new { symbol, assembly = Path.GetFileNameWithoutExtension(file.Project),
+                        kind = declaration.Kind().ToString(), declarations = new[] { new {
+                            location = new { file = file.path, startLine = pos.Line + 1, startColumn = pos.Character + 1 },
+                            memberIds = Array.Empty<string>() } }, members = Array.Empty<object>() });
+                }
+            }
+            // Merge partial type declarations; declaration positions refer to exported bytes.
+            var groupedSymbols = symbols.Select(x => JsonSerializer.SerializeToElement(x))
+                .GroupBy(x => (x.GetProperty("assembly").GetString(), x.GetProperty("symbol").GetString()))
+                .Select(g => new { assembly = g.Key.Item1, symbol = g.Key.Item2,
+                    kind = g.First().GetProperty("kind").GetString(),
+                    declarations = g.SelectMany(x => x.GetProperty("declarations").EnumerateArray()).ToArray(),
+                    members = Array.Empty<object>() }).ToArray();
+            byte[] inventory = JsonSerializer.SerializeToUtf8Bytes(new {
+                schema = "studio.local-source-inventory/v1", disposition = "incomplete-unqualified",
+                project = "Local draft source export", configuration = "Draft - compiler not run",
+                semanticReportSha256 = Hash(manifest).ToLowerInvariant(),
+                capturedSourceFiles = files.Select(f => new { f.path, f.sha256, f.length }), symbols = groupedSymbols });
+            byte[] captured = JsonSerializer.SerializeToUtf8Bytes(new {
+                schema = "circuitweave.captured-sources/v1", inventorySha256 = Hash(inventory).ToLowerInvariant(),
+                files = files.Select(f => new { f.path, f.bytes }) });
+            if (inventory.Length > 32 * 1024 * 1024 || captured.Length > 32 * 1024 * 1024)
+                throw new InvalidDataException("Draft publication exceeds the source artifact size limit.");
+            Write("source-inventory.json", inventory);
+            Write("captured-sources.json", captured);
+            byte[] projectManifest = JsonSerializer.SerializeToUtf8Bytes(new {
+                schemaVersion = "cwstudio.project/v1", projectId = "local-draft-" + Hash(manifest)[..24].ToLowerInvariant(),
+                title = "C# source draft - incomplete, compiler not run", artifacts = new[] {
+                    new { id = "draft-source-inventory", kind = "sourceInventory", relativePath = "source-inventory.json", sha256 = Hash(inventory).ToLowerInvariant(), byteLength = inventory.Length, mediaType = "application/json" },
+                    new { id = "draft-captured-sources", kind = "capturedSources", relativePath = "captured-sources.json", sha256 = Hash(captured).ToLowerInvariant(), byteLength = captured.Length, mediaType = "application/json" }
+                } });
+            Write("studio.project.json", projectManifest);
             token.ThrowIfCancellationRequested();
             CheckDestination();
             CheckPath(stage);

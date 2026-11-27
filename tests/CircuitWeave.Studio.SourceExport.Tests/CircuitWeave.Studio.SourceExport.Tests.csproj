@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup><ProjectReference Include="../../src/CircuitWeave.Studio.SourceExport/CircuitWeave.Studio.SourceExport.csproj" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="../../src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" /></ItemGroup>
 </Project>

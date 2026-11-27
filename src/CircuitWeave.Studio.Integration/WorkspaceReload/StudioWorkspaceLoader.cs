@@ -244,20 +244,30 @@ public sealed class StudioWorkspaceLoader
             StudioArtifactInspection? hwirArtifact = project.DefaultGraphArtifactId is null ? null :
                 inspections.FirstOrDefault(a => a.Artifact.Id == project.DefaultGraphArtifactId &&
                                                 a.Artifact.Kind == StudioArtifactKind.HardwareIr);
+            string? pinnedHwir = hwirArtifact is null ? null : pinnedFiles[hwirArtifact.Artifact.Id];
+            StudioGraphSnapshot graph;
             if (hwirArtifact is null)
-                return new(null, "No default HWIR artifact in manifest.");
-            string pinnedHwir = pinnedFiles[hwirArtifact.Artifact.Id];
-            StudioLoadResult<StudioGraphSnapshot> hwir = await _hwir.ReadAsync(pinnedHwir, cancellationToken)
-                .ConfigureAwait(false);
-            if (!hwir.Success || hwir.Value is null)
-                return new(null, "HWIR import failed: " + hwir.Error);
-            StudioGraphSnapshot graph = hwir.Value with
             {
-                Trust = StudioDocumentTrust.StructuralOnly,
-                Notice = "READ ONLY / STRUCTURAL ONLY — no independently qualified C#↔RTL proof.",
-                Nodes = Array.AsReadOnly(hwir.Value.Nodes.ToArray()),
-                Edges = Array.AsReadOnly(hwir.Value.Edges.ToArray())
-            };
+                var localInventory = inspections.Where(x => x.Artifact.Kind == StudioArtifactKind.SourceInventory).ToArray();
+                var localSources = inspections.Where(x => x.Artifact.Kind == StudioArtifactKind.CapturedSources).ToArray();
+                if (project.DefaultGraphArtifactId is not null || inspections.Count != 2 || localInventory.Length != 1 ||
+                    localSources.Length != 1 || !localInventory[0].HasDeclaredDigest || !localSources[0].HasDeclaredDigest ||
+                    localInventory[0].Artifact.ByteLength is null || localSources[0].Artifact.ByteLength is null ||
+                    !(await ReadSourceInventoryAsync(pinnedFiles[localInventory[0].Artifact.Id], cancellationToken).ConfigureAwait(false)).IsLocalDraft)
+                    return new(null, "No default HWIR artifact in manifest.");
+                graph = new("studio.source-only/v1", project.ProjectId, "", "No HWIR: local source draft",
+                    Array.Empty<StudioGraphNode>(), Array.Empty<StudioGraphEdge>(), Trust: StudioDocumentTrust.Untrusted,
+                    Notice: "Local C# draft only. No HWIR was published.");
+            }
+            else
+            {
+                StudioLoadResult<StudioGraphSnapshot> hwir = await _hwir.ReadAsync(pinnedHwir!, cancellationToken).ConfigureAwait(false);
+                if (!hwir.Success || hwir.Value is null)
+                    return new(null, "HWIR import failed: " + hwir.Error);
+                graph = hwir.Value with { Trust = StudioDocumentTrust.StructuralOnly,
+                    Notice = "READ ONLY / STRUCTURAL ONLY — no independently qualified C#↔RTL proof.",
+                    Nodes = Array.AsReadOnly(hwir.Value.Nodes.ToArray()), Edges = Array.AsReadOnly(hwir.Value.Edges.ToArray()) };
+            }
 
             StudioImportedSourceMap? sourceMap = null;
             StudioArtifactInspection? source = inspections.FirstOrDefault(a => a.Artifact.Kind == StudioArtifactKind.SourceMap);
@@ -646,10 +656,11 @@ public sealed class StudioWorkspaceLoader
 
             // Unreferenced sidecar remains purely diagnostic. Capture it in the same
             // private storage; it MUST NOT influence snapshot acceptance or trust.
-            await TryCaptureDiagnosticSidecarsAsync(root, pinnedRoot, hwirArtifact.AbsolutePath,
-                cancellationToken).ConfigureAwait(false);
             StudioPublishedBuildState? buildState = null;
-            StudioLoadResult<StudioPublishedBuildState> state = await _buildState.ReadAsync(pinnedRoot, pinnedHwir, project.ProjectId,
+            if (hwirArtifact is not null)
+            {
+            await TryCaptureDiagnosticSidecarsAsync(root, pinnedRoot, hwirArtifact.AbsolutePath, cancellationToken).ConfigureAwait(false);
+            StudioLoadResult<StudioPublishedBuildState> state = await _buildState.ReadAsync(pinnedRoot, pinnedHwir!, project.ProjectId,
                 cancellationToken).ConfigureAwait(false);
             if (state.Success)
             {
@@ -658,8 +669,10 @@ public sealed class StudioWorkspaceLoader
             }
             else if (hwirArtifact.Artifact.RelativePath.StartsWith("snapshots/", StringComparison.Ordinal))
                 diagnostics.Add("Build-state unavailable: " + state.Error);
+            }
 
             StudioRtlMappingCandidateSet? rtlMappingCandidates = null;
+            if (pinnedHwir is not null) {
             StudioLoadResult<StudioRtlMappingCandidateSet> mappingCandidate =
                 await new StudioRtlMappingCandidateReader().ReadAsync(pinnedRoot, pinnedHwir,
                     project, graph, inspections, buildState, cancellationToken).ConfigureAwait(false);
@@ -671,6 +684,7 @@ public sealed class StudioWorkspaceLoader
             else if (mappingCandidate.Error is not null &&
                      !mappingCandidate.Error.Contains("sidecar absent", StringComparison.Ordinal))
                 diagnostics.Add(mappingCandidate.Error);
+            }
 
             StudioCsrCandidateRunReceipt? csrReceipt = null;
             StudioCsrCandidateRunHwir? csrRunHwir = null;
@@ -1659,9 +1673,14 @@ public sealed class StudioWorkspaceLoader
             return Array.AsReadOnly(items.ToArray());
         }
         string disposition = Field(root, "disposition", 64);
-        if (Field(root, "schema", 128) != "circuitweave.source-coverage-index/v1" ||
+        string inventorySchema = Field(root, "schema", 128);
+        bool localDraft = inventorySchema == "studio.local-source-inventory/v1";
+        if ((!localDraft && inventorySchema != "circuitweave.source-coverage-index/v1") ||
             disposition != "incomplete-unqualified")
             throw new InvalidDataException("Unsupported or qualified source inventory.");
+        if (localDraft && root.EnumerateObject().Any(p => p.Name is not
+            ("schema" or "disposition" or "project" or "configuration" or "semanticReportSha256" or "capturedSourceFiles" or "symbols")))
+            throw new InvalidDataException("Local draft contains unsupported provenance fields.");
         string digest = Field(root, "semanticReportSha256", 64);
         if (digest.Length != 64 || digest.Any(c => !char.IsAsciiHexDigit(c)))
             throw new InvalidDataException("Invalid inventory provenance digest.");
@@ -1675,6 +1694,8 @@ public sealed class StudioWorkspaceLoader
         string? metadataReferenceMode = null;
         int? metadataReferenceCount = null;
         bool producerCheckedSourcePaths = false;
+        if (localDraft && root.TryGetProperty("captureVerification", out _))
+            throw new InvalidDataException("Local draft cannot claim producer capture verification.");
         if (root.TryGetProperty("captureVerification", out JsonElement verification))
         {
             if (Field(verification, "schema", 128) != "circuitweave.source-capture-check/v1" ||
@@ -1739,7 +1760,7 @@ public sealed class StudioWorkspaceLoader
         IReadOnlyList<StudioCapturedSourceFile>? capturedSources = null;
         if (root.TryGetProperty("capturedSourceFiles", out JsonElement capturedArray))
         {
-            if (checkedFiles is null || capturedArray.ValueKind != JsonValueKind.Array || capturedArray.GetArrayLength() > 20_000)
+            if ((!localDraft && checkedFiles is null) || capturedArray.ValueKind != JsonValueKind.Array || capturedArray.GetArrayLength() > 20_000)
                 throw new InvalidDataException("Captured source identities require a bounded producer capture report.");
             List<StudioCapturedSourceFile> files = new List<StudioCapturedSourceFile>(capturedArray.GetArrayLength());
             HashSet<string> paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1802,6 +1823,10 @@ public sealed class StudioWorkspaceLoader
         foreach (JsonElement entry in symbols.EnumerateArray())
         {
             token.ThrowIfCancellationRequested();
+            if (localDraft && entry.EnumerateObject().Any(p => p.Name is not ("symbol" or "assembly" or "kind" or "declarations" or "members")))
+                throw new InvalidDataException("Local draft contains unsupported symbol claims.");
+            if (localDraft && entry.GetProperty("members").GetArrayLength() != 0)
+                throw new InvalidDataException("Local draft member semantics are not admitted.");
             string symbol = Field(entry, "symbol", 4096);
             string assembly = Field(entry, "assembly", 1024);
             string kind = Field(entry, "kind", 64);
@@ -1998,7 +2023,7 @@ public sealed class StudioWorkspaceLoader
                 throw new InvalidDataException("Bridge model inventory counts differ from published symbols.");
             bridgeModel = new(indexSha, reportSha, typeCount, classes, structs, declarations, memberCount);
         }
-        return new(project, configuration, digest, Array.AsReadOnly(result.ToArray()), checkedFiles, sourceCaptureHash, capturedSources, rootProjectStatus, checkedImports, importInventorySha, importProjects, importOccurrences, generatedSources, generatedProvenance, bridgeModel, metadataReferenceMode, metadataReferenceCount, reachabilitySummary, disposition);
+        return new(project, configuration, digest, Array.AsReadOnly(result.ToArray()), checkedFiles, sourceCaptureHash, capturedSources, rootProjectStatus, checkedImports, importInventorySha, importProjects, importOccurrences, generatedSources, generatedProvenance, bridgeModel, metadataReferenceMode, metadataReferenceCount, reachabilitySummary, disposition, localDraft);
     }
 
     private async Task TryCaptureDiagnosticSidecarsAsync(

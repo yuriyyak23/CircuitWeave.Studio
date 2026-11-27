@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.SourceExport;
+using CircuitWeave.Studio.Integration;
 
 string root = Path.Combine(Path.GetTempPath(), "cw-export-test-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
@@ -39,6 +40,16 @@ try
     string result = PassiveSourceExport.WriteDraft(plan, output, null);
     Check(result == expected, "Exact output path");
     Check(File.Exists(Path.Combine(result, "export-manifest.json")), "Manifest committed");
+    var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.Combine(result, "studio.project.json"));
+    Console.WriteLine("Draft loader: " + loaded.Success + " " + loaded.Error + " inventory=" + (loaded.Value?.SourceInventory is not null) + " texts=" + loaded.Value?.CapturedSourceTexts?.Count);
+    Check(loaded.Success && loaded.Value?.SourceInventory is { IsLocalDraft: true, ProducerCheckedFiles: null } &&
+        loaded.Value.CapturedSourceTexts?.Count == plan.Preview.Files.Length &&
+        loaded.Value.SourceInventory.Symbols.Any(s => s.Symbol.EndsWith(".Alu", StringComparison.Ordinal)),
+        "Local draft is accepted with checked bytes and no producer capture claim");
+    File.AppendAllText(Path.Combine(result, "captured-sources.json"), " ");
+    var damaged = await new StudioWorkspaceLoader().OpenAsync(Path.Combine(result, "studio.project.json"));
+    Check(!damaged.Success || damaged.Value?.CapturedSourceTexts is null,
+        "Changed captured bytes cannot be admitted");
     Check(!Directory.GetFiles(result, "*.cs").Any(f => File.ReadAllText(f).Contains("class Host")), "Host excluded");
     Check(File.ReadAllText(code).Contains("class Host"), "Original unchanged");
     Refuse(() => PassiveSourceExport.WriteDraft(plan, output, null));

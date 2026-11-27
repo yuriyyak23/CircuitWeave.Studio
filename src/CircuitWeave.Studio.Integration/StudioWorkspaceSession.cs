@@ -188,7 +188,7 @@ public sealed record StudioSourceInventory(string Project, string Configuration,
     StudioBridgeModelInventory? BridgeModelInventory = null,
     string? ProducerMetadataReferenceMode = null, int? ProducerMetadataReferenceCount = null,
     StudioSourceReachabilitySummary? SourceReachability = null,
-    string? ProducerAdmissionDisposition = null);
+    string? ProducerAdmissionDisposition = null, bool IsLocalDraft = false);
 public sealed record StudioSourceReachabilitySummary(string ReportSha256, string RootAssembly, string RootSymbol, int TypeCount, bool ProducerCheckedEdges = false);
 public sealed record StudioSourceReachability(int Depth, string? ParentAssembly, string? ParentSymbol, string? EdgeKind, string? FromMember);
 public sealed record StudioCapturedSourceFile(string Path, string Sha256, long Length);
