@@ -14,8 +14,8 @@ namespace CircuitWeave.Studio.SourceExport;
 public sealed record SourceType(string Id, string Project, string Name, string Kind,
     ImmutableArray<string> Locations);
 public sealed record Dependency(string From, string To);
-public sealed record ExportFile(string Source, string Target, string SourceSha256,
-    string ExportSha256, int Bytes, bool Extracted);
+public sealed record ExportFile(string Project, string Source, string Target, string SourceSha256,
+    string ExportSha256, int Bytes, bool Extracted, string Encoding);
 public sealed record ExportPreview(ImmutableArray<string> Roots, ImmutableArray<string> Required,
     ImmutableArray<Dependency> Edges, ImmutableArray<ExportFile> Files);
 public sealed class SourceSnapshot
@@ -137,6 +137,8 @@ public static class PassiveSourceExport
     {
         string full = Path.GetFullPath(inputPath);
         string root = Path.GetDirectoryName(full)!;
+        if (new DriveInfo(Path.GetPathRoot(root)!).DriveType != DriveType.Fixed)
+            throw new InvalidDataException("Select a fixed local drive.");
         var inputs = new Dictionary<string, Input>(Paths);
         int total = 0;
         Input Capture(string path)
@@ -307,6 +309,8 @@ public static class PassiveSourceExport
             token.ThrowIfCancellationRequested();
             foreach (var edge in outgoing[current]) if (closure.Add(edge.To)) pending.Enqueue(edge.To);
         }
+        var activeProjects = snapshot.Units.Where(u => u.Declarations.Any(d => closure.Contains(d.Id)))
+            .Select(u => u.Project).ToHashSet(Paths);
         var files = ImmutableArray.CreateBuilder<ExportFile>();
         var contents = ImmutableArray.CreateBuilder<ImmutableArray<byte>>();
         foreach (var unit in snapshot.Units.OrderBy(u => u.Tree.FilePath, StringComparer.Ordinal))
@@ -315,7 +319,11 @@ public static class PassiveSourceExport
             var selected = unit.Declarations.Where(d => closure.Contains(d.Id)).ToArray();
             var syntax = (CompilationUnitSyntax)unit.Tree.GetRoot(token);
             bool globalUsings = syntax.Usings.Any(u => u.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword));
-            if (selected.Length == 0 && !globalUsings) continue;
+            if (selected.Length == 0 && (!globalUsings || !activeProjects.Contains(unit.Project))) continue;
+            if (syntax.DescendantTrivia(descendIntoTrivia: true).Any(t =>
+                    t.IsKind(SyntaxKind.IfDirectiveTrivia) || t.IsKind(SyntaxKind.ElifDirectiveTrivia) ||
+                    t.IsKind(SyntaxKind.ElseDirectiveTrivia)))
+                throw new InvalidDataException("Conditional compilation requires a captured Csc profile: " + unit.Tree.FilePath);
             var remove = unit.Declarations.Where(d => !closure.Contains(d.Id)).Select(d => d.Node).ToArray();
             if (syntax.Members.Any(m => m is GlobalStatementSyntax))
                 throw new InvalidDataException("Top-level statements in export source are not supported.");
@@ -332,13 +340,35 @@ public static class PassiveSourceExport
             }
             // Fixed safe names avoid Windows reserved names, path aliases and linked output subdirectories.
             string target = "source-" + Hash(Utf8.GetBytes(unit.Tree.FilePath)) + ".cs";
-            files.Add(new(unit.Tree.FilePath, target, unit.Input.Digest, Hash(bytes.AsSpan()), bytes.Length, remove.Length > 0));
+            files.Add(new(Relative(snapshot.Root, unit.Project), unit.Tree.FilePath, target, unit.Input.Digest,
+                Hash(bytes.AsSpan()), bytes.Length, remove.Length > 0,
+                bytes.AsSpan().StartsWith(new byte[] { 0xef, 0xbb, 0xbf }) ? "UTF-8 BOM" : "UTF-8"));
             contents.Add(bytes);
         }
         if (files.Count == 0) throw new InvalidDataException("No output files.");
         return new(snapshot, new(roots, closure.Except(roots).Order(StringComparer.Ordinal).ToImmutableArray(),
             snapshot.Edges.Where(e => closure.Contains(e.From)).ToImmutableArray(), files.ToImmutable()), contents.ToImmutable());
     }
+
+    private static byte[] Manifest(ExportPlan plan)
+    {
+        byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = "studio.local-source-export-draft/v1",
+            status = "ExportedDraft", semanticModel = "Incomplete", compiler = "CompilerNotRun",
+            handoff = "CompilerHandoffBlocked", exporterVersion = "1-draft",
+            diagnostics = plan.Snapshot.Diagnostics, plan.Preview.Roots, plan.Preview.Required, plan.Preview.Edges,
+            plan.Preview.Files, types = plan.Snapshot.Types.Where(t => plan.Preview.Roots.Contains(t.Id) || plan.Preview.Required.Contains(t.Id)),
+            inputs = plan.Snapshot.Inputs.Select(i => new { path = Relative(plan.Snapshot.Root, i.Path), sha256 = i.Digest, bytes = i.Bytes.Length }),
+            limitations = new[] { "Passive inventory; no Csc capture.", "UTF-8 only; top-level type selection; nested types remain with owner.",
+                "No exported MSBuild project, producer receipt or qualified binding." }
+        }, new JsonSerializerOptions { WriteIndented = true });
+        if (manifest.Length > MaxFile) throw new InvalidDataException("Manifest exceeds size budget.");
+        return manifest;
+    }
+
+    public static string DestinationPath(ExportPlan plan, string destination) =>
+        Path.Combine(Path.GetFullPath(destination), "HardwareExport-" + Hash(Manifest(plan))[..24]);
 
     public static string WriteDraft(ExportPlan plan, string destination, string? acceptedProjectPath,
         CancellationToken token = default)
@@ -359,20 +389,12 @@ public static class PassiveSourceExport
         foreach (var input in plan.Snapshot.Inputs)
             if (Read(input.Path, token).Digest != input.Digest)
                 throw new InvalidDataException("Input changed; scan again.");
-        var manifest = JsonSerializer.SerializeToUtf8Bytes(new
-        {
-            schema = "studio.local-source-export-draft/v1",
-            status = "ExportedDraft", semanticModel = "Incomplete", compiler = "CompilerNotRun",
-            handoff = "CompilerHandoffBlocked", plan.Preview.Roots, plan.Preview.Required, plan.Preview.Edges,
-            plan.Preview.Files, types = plan.Snapshot.Types.Where(t => plan.Preview.Roots.Contains(t.Id) || plan.Preview.Required.Contains(t.Id)),
-            inputs = plan.Snapshot.Inputs.Select(i => new { path = Relative(plan.Snapshot.Root, i.Path), sha256 = i.Digest, bytes = i.Bytes.Length }),
-            limitations = new[] { "Passive inventory; no Csc capture.", "UTF-8 only; top-level type selection; nested types remain with owner.",
-                "No exported MSBuild project, producer receipt or qualified binding." }
-        }, new JsonSerializerOptions { WriteIndented = true });
+        byte[] manifest = Manifest(plan);
         string final = Path.Combine(parent, "HardwareExport-" + Hash(manifest)[..24]);
         string stage = Path.Combine(parent, ".cw-source-stage-" + Guid.NewGuid().ToString("N"));
         if (Directory.Exists(final) || File.Exists(final)) throw new IOException("Export already exists; no overwrite.");
         CheckDestination();
+        if (Directory.Exists(stage) || File.Exists(stage)) throw new IOException("Staging name occupied.");
         Directory.CreateDirectory(stage);
         try
         {
@@ -395,6 +417,8 @@ public static class PassiveSourceExport
             foreach (var input in plan.Snapshot.Inputs)
                 if (Read(input.Path, token).Digest != input.Digest) throw new InvalidDataException("Input changed during export.");
             Write("export-manifest.json", manifest);
+            if (Read(Path.Combine(stage, "export-manifest.json"), token).Digest != Hash(manifest))
+                throw new IOException("Manifest verification failed.");
             token.ThrowIfCancellationRequested();
             CheckDestination();
             CheckPath(stage);

@@ -18,6 +18,10 @@ try
     File.WriteAllText(Path.Combine(source, "Partial.cs"), "namespace Sample; public partial class Alu { public int G() => 2; }");
     string slnx = Path.Combine(source, "Sample.slnx");
     File.WriteAllText(slnx, "<Solution><Project Path=\"Sample.csproj\" /></Solution>");
+    string sln = Path.Combine(source, "Sample.sln");
+    File.WriteAllText(sln, "Project(\"{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}\") = \"Sample\", \"Sample.csproj\", \"{11111111-1111-1111-1111-111111111111}\"\nEndProject\n");
+    Check(PassiveSourceExport.Scan(sln).Types.Length == 3, "SLN discovery");
+    Check(PassiveSourceExport.Scan(project).Types.Length == 3, "CSPROJ discovery");
     var scan = PassiveSourceExport.Scan(slnx);
     Check(scan.Types.Length == 3, "Three logical types");
     Check(!File.Exists(sentinel), "No build task execution");
@@ -30,7 +34,10 @@ try
     Check(PassiveSourceExport.Plan(scan, [alu.Id]).Preview.Files.SequenceEqual(plan.Preview.Files), "Deterministic plan");
     Refuse(() => PassiveSourceExport.Plan(scan, []));
     Refuse(() => PassiveSourceExport.WriteDraft(plan, source, null));
+    Refuse(() => PassiveSourceExport.WriteDraft(plan, output, Path.Combine(output, "studio.project.json")));
+    string expected = PassiveSourceExport.DestinationPath(plan, output);
     string result = PassiveSourceExport.WriteDraft(plan, output, null);
+    Check(result == expected, "Exact output path");
     Check(File.Exists(Path.Combine(result, "export-manifest.json")), "Manifest committed");
     Check(!Directory.GetFiles(result, "*.cs").Any(f => File.ReadAllText(f).Contains("class Host")), "Host excluded");
     Check(File.ReadAllText(code).Contains("class Host"), "Original unchanged");
@@ -39,6 +46,19 @@ try
     Refuse(() => PassiveSourceExport.WriteDraft(plan, output, null));
     File.WriteAllText(project, "<!DOCTYPE Project [<!ENTITY x SYSTEM 'file:///never'>]><Project>&x;</Project>");
     Refuse(() => PassiveSourceExport.Scan(project));
+    string multi = Directory.CreateDirectory(Path.Combine(root, "multi")).FullName;
+    string hw = Directory.CreateDirectory(Path.Combine(multi, "Hardware")).FullName;
+    string contract = Directory.CreateDirectory(Path.Combine(multi, "Contracts")).FullName;
+    File.WriteAllText(Path.Combine(hw, "Hardware.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><ProjectReference Include=\"../Contracts/Contracts.csproj\" /></ItemGroup></Project>");
+    File.WriteAllText(Path.Combine(contract, "Contracts.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+    File.WriteAllText(Path.Combine(hw, "Alu.cs"), "namespace H; public class Alu { public int F() => C.Helper.F(); }");
+    File.WriteAllText(Path.Combine(contract, "Helper.cs"), "namespace C; public static class Helper { public static int F() => 1; }");
+    string multiSolution = Path.Combine(multi, "Multi.slnx");
+    File.WriteAllText(multiSolution, "<Solution><Project Path=\"Hardware/Hardware.csproj\" /><Project Path=\"Contracts/Contracts.csproj\" /></Solution>");
+    var multiScan = PassiveSourceExport.Scan(multiSolution);
+    var multiPlan = PassiveSourceExport.Plan(multiScan, [multiScan.Types.Single(x => x.Project.StartsWith("Hardware/")).Id]);
+    Check(multiPlan.Preview.Required.Any(x => x.StartsWith("Contracts::", StringComparison.Ordinal)), "Cross-project dependency");
+    Check(multiPlan.Preview.Files.Select(x => x.Project).Distinct().Count() == 2, "Distinct project origin");
     Console.WriteLine("Source export draft smoke passed.");
 }
 finally { Directory.Delete(root, recursive: true); }

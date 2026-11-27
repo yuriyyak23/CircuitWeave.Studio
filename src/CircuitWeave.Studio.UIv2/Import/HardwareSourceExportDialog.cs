@@ -58,11 +58,11 @@ internal static class HardwareSourceExportDialog
             ExportPlan plan = await Task.Run(() => PassiveSourceExport.Plan(scan, chosen));
             string? destination = await ImportTemplatePicker.PickDestinationAsync(owner);
             if (destination is null) return;
-            string report = "Destination parent: " + destination + "\n\nSelected roots:\n" +
+            string report = "Exact output: " + PassiveSourceExport.DestinationPath(plan, destination) + "\n\nSelected roots:\n" +
                 string.Join("\n", plan.Preview.Roots) + "\n\nRequired source types:\n" +
                 string.Join("\n", plan.Preview.Required) + "\n\nDependency edges:\n" +
                 string.Join("\n", plan.Preview.Edges.Select(e => e.From + " → " + e.To)) +
-                "\n\nFiles:\n" + string.Join("\n", plan.Preview.Files.Select(f => f.Source + " → " + f.Target)) +
+                "\n\nFiles:\n" + string.Join("\n", plan.Preview.Files.Select(f => f.Source + " → " + f.Target + " (" + f.Bytes + " bytes)")) +
                 "\n\n" + string.Join("\n", scan.Diagnostics);
             var review = new ContentDialog { XamlRoot = root.XamlRoot, Title = "Review unqualified source export",
                 Content = new ScrollViewer { MaxHeight = 420, Content = new TextBlock { Text = report, TextWrapping = TextWrapping.Wrap } },
