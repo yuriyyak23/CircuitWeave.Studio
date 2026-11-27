@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.ToolProviders.External;
 
 namespace CircuitWeave.Studio.UIv2.Physical;

@@ -18,8 +18,9 @@
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
   </ItemGroup>
   <ItemGroup>
-    <Content Include="../../samples/HybridCPU/**"
-             Exclude="../../samples/HybridCPU/yosys-wsl-runtime/**;../../samples/HybridCPU/physical-experiment/nextpnr-runtime/**;../../samples/HybridCPU/physical-experiment/asic/openroad-wsl-runtime/**;../../samples/HybridCPU/physical-experiment/**/results/**"
+    <!-- Package the sample publication and source project. External tool experiments use the checkout profile. -->
+    <Content Include="../../samples/HybridCPU/*;../../samples/HybridCPU/CSharpSample/**/*"
+             Exclude="../../samples/HybridCPU/CSharpSample/**/bin/**;../../samples/HybridCPU/CSharpSample/**/obj/**"
              Link="samples/HybridCPU/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest"
              CopyToPublishDirectory="PreserveNewest" />
