@@ -7,6 +7,8 @@
     <Project Path="src/CircuitWeave.Studio.Traces/CircuitWeave.Studio.Traces.csproj" />
     <Project Path="src/CircuitWeave.Studio.Presentation/CircuitWeave.Studio.Presentation.csproj" />
     <Project Path="src/CircuitWeave.Studio.RtlSource/CircuitWeave.Studio.RtlSource.csproj" />
+    <Project Path="src/CircuitWeave.Studio.SourceExport/CircuitWeave.Studio.SourceExport.csproj" />
+    <Project Path="src/CircuitWeave.Studio.SourceNavigation/CircuitWeave.Studio.SourceNavigation.csproj" />
     <Project Path="src/CircuitWeave.Studio.ToolProviders/CircuitWeave.Studio.ToolProviders.csproj" />
     <Project Path="src/CircuitWeave.Studio.UIv2/CircuitWeave.Studio.UIv2.csproj">
       <Platform Project="x64" />
