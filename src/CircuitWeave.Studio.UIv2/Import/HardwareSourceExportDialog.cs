@@ -7,74 +7,25 @@ using Microsoft.Windows.Storage.Pickers;
 
 namespace CircuitWeave.Studio.UIv2.Import;
 
-/// <summary>Owner-bound native dialogs launched by the existing Reactor shell; no publication admission.</summary>
+/// <summary>Passive project/source selection and draft export, with explicitly approved read roots.</summary>
 internal static class HardwareSourceExportDialog
 {
     private static int _active;
+
     public static async Task ShowAsync(Window owner, Func<string?> acceptedPath)
     {
         if (Interlocked.Exchange(ref _active, 1) != 0) return;
         try
         {
             if (owner.Content is not FrameworkElement root || root.XamlRoot is null) return;
-            string? path = await PickInputAsync(owner);
-            if (path is null) return;
-            SourceSnapshot? scan = await ScanWithScopeAsync(owner, root, path);
-            if (scan is null) return;
-            var choices = new ListView { SelectionMode = ListViewSelectionMode.Multiple, MaxHeight = 350 };
-            AutomationProperties.SetName(choices, "Hardware source type selection");
-            var search = new TextBox { PlaceholderText = "Filter by type or project" };
-            AutomationProperties.SetName(search, "Filter hardware source types");
-            var chosen = new HashSet<string>(StringComparer.Ordinal);
-            bool refreshing = false;
-            void Populate()
-            {
-                refreshing = true;
-                choices.Items.Clear();
-                foreach (var type in scan.Types.Where(t => (t.Id + " " + t.Project).Contains(search.Text, StringComparison.OrdinalIgnoreCase)))
-                {
-                    var item = new ListViewItem { Content = type.Id + " · " + type.Kind, Tag = type.Id };
-                    choices.Items.Add(item);
-                    if (chosen.Contains(type.Id)) choices.SelectedItems.Add(item);
-                }
-                refreshing = false;
-            }
-            choices.SelectionChanged += (_, e) =>
-            {
-                if (refreshing) return;
-                foreach (var item in e.RemovedItems.OfType<ListViewItem>()) if (item.Tag is string id) chosen.Remove(id);
-                foreach (var item in e.AddedItems.OfType<ListViewItem>()) if (item.Tag is string id) chosen.Add(id);
-            };
-            search.TextChanged += (_, _) => Populate();
-            Populate();
-            var body = new StackPanel { Spacing = 8 };
-            body.Children.Add(new TextBlock { Text = "Passive discovery · Incomplete · CompilerNotRun", TextWrapping = TextWrapping.Wrap });
-            body.Children.Add(search);
-            body.Children.Add(choices);
-            var select = new ContentDialog { XamlRoot = root.XamlRoot, Title = "Select hardware source types",
-                Content = body, PrimaryButtonText = "Review dependencies", CloseButtonText = "Cancel" };
-            if (await select.ShowAsync() != ContentDialogResult.Primary) return;
-            ExportPlan plan = await Task.Run(() => PassiveSourceExport.Plan(scan, chosen));
-            string? destination = await ImportTemplatePicker.PickDestinationAsync(owner);
-            if (destination is null) return;
-            string report = "Exact output: " + PassiveSourceExport.DestinationPath(plan, destination) + "\n\nSelected roots:\n" +
-                string.Join("\n", plan.Preview.Roots) + "\n\nRequired source types:\n" +
-                string.Join("\n", plan.Preview.Required) + "\n\nDependency edges:\n" +
-                string.Join("\n", plan.Preview.Edges.Select(e => e.From + " → " + e.To)) +
-                "\n\nFiles:\n" + string.Join("\n", plan.Preview.Files.Select(f => f.Source + " → " + f.Target + " (" + f.Bytes + " bytes)")) +
-                "\n\n" + string.Join("\n", scan.Diagnostics);
-            var review = new ContentDialog { XamlRoot = root.XamlRoot, Title = "Review unqualified source export",
-                Content = new ScrollViewer { MaxHeight = 420, Content = new TextBlock { Text = report, TextWrapping = TextWrapping.Wrap } },
-                PrimaryButtonText = "Export draft files", CloseButtonText = "Cancel" };
-            if (await review.ShowAsync() != ContentDialogResult.Primary) return;
-            string? publication = acceptedPath();
-            string result = await Task.Run(() => PassiveSourceExport.WriteDraft(plan, destination, publication));
-            await Message(root, "Exported draft", result + "\nCompilerHandoffBlocked — no compiler executed.");
+            string? input = await PickInputAsync(owner);
+            if (input is null) return;
+            await ShowWorkspaceAsync(owner, root, input, acceptedPath);
         }
         catch (Exception ex)
         {
             if (owner.Content is FrameworkElement root && root.XamlRoot is not null)
-                await Message(root, "Source export blocked", ex.Message);
+                await new ContentDialog { XamlRoot = root.XamlRoot, Title = "Import unavailable", Content = ex.Message, CloseButtonText = "Close" }.ShowAsync();
         }
         finally { Interlocked.Exchange(ref _active, 0); }
     }
@@ -86,72 +37,257 @@ internal static class HardwareSourceExportDialog
         return (await picker.PickSingleFileAsync())?.Path;
     }
 
-    // A broader scope is only used after the user explicitly confirms the displayed roots.
-    // Neither selecting a project nor seeing a denied reference grants additional read access.
-    private static async Task<SourceSnapshot?> ScanWithScopeAsync(Window owner, FrameworkElement root, string input)
+    private static async Task ShowWorkspaceAsync(Window owner, FrameworkElement root, string input, Func<string?> acceptedPath)
     {
         string workspaceRoot = Path.GetDirectoryName(Path.GetFullPath(input))!;
         var additionalRoots = new List<string>();
-        WorkspaceScopeException? denied = null;
-        while (true)
+        var selected = new HashSet<(string Project, string File)>();
+        WorkspaceInventory? inventory = null;
+        ExportPlan? plan = null;
+        string? destination = null;
+        bool busy = false, updating = false, closed = false;
+        int page = 0;
+        const int PageSize = 80;
+        using var cancellation = new CancellationTokenSource();
+
+        var inputText = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var scopeText = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "Choose a read scope and select Analyze. Nothing is built or executed." };
+        var summary = new TextBlock { Text = "No files selected." };
+        var results = new ListView { Height = 115, SelectionMode = ListViewSelectionMode.None };
+        AutomationProperties.SetName(results, "Discovery diagnostics and export plan");
+        var rows = new ListView { Height = 280, SelectionMode = ListViewSelectionMode.None };
+        AutomationProperties.SetName(rows, "Projects and C sharp source files");
+        var selectAll = new Button { Content = "Select all files" };
+        var clear = new Button { Content = "Clear selection" };
+        var previousPage = new Button { Content = "Previous page" };
+        var nextPage = new Button { Content = "Next page" };
+        var pageText = new TextBlock();
+        var analyze = new Button { Content = "Analyze projects" };
+        var chooseRoot = new Button { Content = "Choose read root" };
+        var addRoot = new Button { Content = "Add read root" };
+        var chooseInput = new Button { Content = "Choose solution/project" };
+        var chooseDestination = new Button { Content = "Choose export folder" };
+        var prepare = new Button { Content = "Review draft plan" };
+        var export = new Button { Content = "Export draft", IsEnabled = false };
+        var destinationText = new TextBlock { Text = "Export folder: not selected", TextWrapping = TextWrapping.Wrap };
+        var buttons = new[] { selectAll, clear, previousPage, nextPage, analyze, chooseRoot, addRoot, chooseInput, chooseDestination, prepare, export };
+        var projectChecks = new Dictionary<string, CheckBox>(StringComparer.OrdinalIgnoreCase);
+        var fileChecks = new Dictionary<(string Project, string File), CheckBox>();
+
+        void RefreshScope()
         {
-            var action = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
-            action.Items.Add("Analyze with these approved roots");
-            action.Items.Add("Choose another workspace root");
-            action.Items.Add("Approve an additional directory");
-            action.Items.Add("Choose another solution or project");
-            action.SelectedIndex = 0;
-            AutomationProperties.SetName(action, "Workspace scope action");
-            var details = new StackPanel { Spacing = 8 };
-            details.Children.Add(new TextBlock { Text = "Input: " + input, TextWrapping = TextWrapping.Wrap });
-            details.Children.Add(new TextBlock { Text = "Proposed workspace root: " + workspaceRoot, TextWrapping = TextWrapping.Wrap });
-            if (additionalRoots.Count > 0)
-                details.Children.Add(new TextBlock { Text = "Additional approved roots:\n" + string.Join("\n", additionalRoots), TextWrapping = TextWrapping.Wrap });
-            details.Children.Add(new TextBlock { Text = "Only confirm folders whose contents you trust Studio to read. Discovery does not run MSBuild or the compiler.", TextWrapping = TextWrapping.Wrap });
-            if (denied is not null)
-                details.Children.Add(new TextBlock { Text = $"{denied.Code}: {denied.Reason}\nReferring project: {denied.ReferringProject}\nReference: {denied.OriginalReference}\nResolved path: {denied.ResolvedPath}\nApproved roots: {string.Join(", ", denied.ApprovedRoots)}\n{denied.SuggestedAction}", TextWrapping = TextWrapping.Wrap });
-            details.Children.Add(action);
-            var scopeDialog = new ContentDialog { XamlRoot = root.XamlRoot, Title = "Workspace read scope",
-                Content = new ScrollViewer { MaxHeight = 420, Content = details },
-                PrimaryButtonText = "Continue", CloseButtonText = "Cancel" };
-            if (await scopeDialog.ShowAsync() != ContentDialogResult.Primary) return null;
-            switch (action.SelectedIndex)
+            inputText.Text = "Input: " + input;
+            scopeText.Text = "Read root to approve: " + workspaceRoot +
+                (additionalRoots.Count == 0 ? "" : "\nAdditional read roots: " + string.Join("; ", additionalRoots));
+        }
+        void SetBusy(bool value)
+        {
+            busy = value;
+            foreach (var button in buttons) button.IsEnabled = !value;
+            rows.IsEnabled = !value;
+            export.IsEnabled = !value && plan is not null && destination is not null;
+        }
+        void InvalidatePlan()
+        {
+            plan = null;
+            export.IsEnabled = false;
+            summary.Text = $"Selected source files: {selected.Count}. Required dependencies may add files to the export.";
+        }
+        void UpdateProjectChecks()
+        {
+            updating = true;
+            foreach (var (project, check) in projectChecks)
             {
-                case 1:
-                    string? replacement = await ImportTemplatePicker.PickDestinationAsync(owner);
-                    if (replacement is not null) { workspaceRoot = replacement; denied = null; }
-                    continue;
-                case 2:
-                    string? extra = await ImportTemplatePicker.PickDestinationAsync(owner);
-                    if (extra is not null) { additionalRoots.Add(extra); denied = null; }
-                    continue;
-                case 3:
-                    string? replacementInput = await PickInputAsync(owner);
-                    if (replacementInput is not null)
-                    {
-                        input = replacementInput;
-                        workspaceRoot = Path.GetDirectoryName(Path.GetFullPath(input))!;
-                        additionalRoots.Clear();
-                        denied = null;
-                    }
-                    continue;
+                var files = inventory?.Projects.First(p => StringComparer.OrdinalIgnoreCase.Equals(p.Path, project)).SourceFiles ?? [];
+                int count = files.Count(f => selected.Contains((project, f)));
+                check.IsChecked = files.Length == 0 || count == 0 ? false : count == files.Length ? true : null;
             }
+            updating = false;
+        }
+        void Populate(bool changed = true)
+        {
+            updating = true;
+            rows.Items.Clear(); projectChecks.Clear(); fileChecks.Clear();
+            var entries = inventory?.Projects.SelectMany(p =>
+                new[] { (Project: p, File: (string?)null) }.Concat(p.SourceFiles.Select(f => (Project: p, File: (string?)f)))).ToArray() ?? [];
+            int pages = Math.Max(1, (entries.Length + PageSize - 1) / PageSize);
+            page = Math.Clamp(page, 0, pages - 1);
+            pageText.Text = $"Page {page + 1} / {pages}";
+            foreach (var entry in entries.Skip(page * PageSize).Take(PageSize))
+            {
+                var project = entry.Project;
+                if (entry.File is null)
+                {
+                var projectCheck = new CheckBox { Content = project.Path, IsThreeState = true };
+                AutomationProperties.SetName(projectCheck, "Select project " + project.Path);
+                projectChecks[project.Path] = projectCheck;
+                rows.Items.Add(projectCheck);
+                projectCheck.Click += (_, _) =>
+                {
+                    if (updating || busy) return;
+                    bool on = projectCheck.IsChecked == true;
+                    foreach (string sourceFile in project.SourceFiles)
+                    { var projectKey = (project.Path, sourceFile); if (on) selected.Add(projectKey); else selected.Remove(projectKey); }
+                    Populate();
+                };
+                continue;
+                }
+                string file = entry.File;
+                    var key = (project.Path, file);
+                    var fileCheck = new CheckBox { Content = file, Margin = new Thickness(28, 0, 0, 0), IsChecked = selected.Contains(key) };
+                    AutomationProperties.SetName(fileCheck, "Select source file " + file);
+                    fileChecks[key] = fileCheck;
+                    fileCheck.Checked += (_, _) => { if (updating || busy) return; selected.Add(key); InvalidatePlan(); UpdateProjectChecks(); };
+                    fileCheck.Unchecked += (_, _) => { if (updating || busy) return; selected.Remove(key); InvalidatePlan(); UpdateProjectChecks(); };
+                    rows.Items.Add(fileCheck);
+            }
+            updating = false; UpdateProjectChecks(); if (changed) InvalidatePlan();
+        }
+        void InvalidateInventory()
+        {
+            inventory = null; page = 0; selected.Clear(); rows.Items.Clear(); results.Items.Clear();
+            projectChecks.Clear(); fileChecks.Clear(); InvalidatePlan();
+        }
+        void ShowIssues(IEnumerable<InventoryIssue> issues)
+        {
+            results.Items.Clear();
+            foreach (var issue in issues.Take(200))
+                results.Items.Add(new TextBlock { Text = $"{issue.Code}: {issue.Message}\n{issue.ReferringProject} → {issue.OriginalReference}\n{issue.ResolvedPath}", TextWrapping = TextWrapping.Wrap });
+            if (issues.Skip(200).Any()) results.Items.Add("Further diagnostics omitted from this view.");
+        }
+        void ShowError(Exception ex)
+        {
+            results.Items.Clear();
+            results.Items.Add(new TextBlock { Text = ex.Message, TextWrapping = TextWrapping.Wrap });
+            status.Text = "Action blocked. Correct the issue below and retry; no files were exported.";
+        }
+        async Task<string?> PickFolder()
+        {
+            SetBusy(true);
+            try { return await ImportTemplatePicker.PickDestinationAsync(owner); }
+            catch (Exception ex) { if (!closed) ShowError(ex); return null; }
+            finally { if (!closed) SetBusy(false); }
+        }
+        RefreshScope();
+        chooseInput.Click += async (_, _) =>
+        {
+            if (busy) return;
+            string? picked;
+            SetBusy(true);
+            try { picked = await PickInputAsync(owner); }
+            catch (Exception ex) { if (!closed) ShowError(ex); return; }
+            finally { if (!closed) SetBusy(false); }
+            if (picked is null || closed) return;
+            input = picked; workspaceRoot = Path.GetDirectoryName(Path.GetFullPath(input))!; additionalRoots.Clear();
+            InvalidateInventory(); RefreshScope(); status.Text = "Confirm the displayed read root by selecting Analyze projects.";
+        };
+        chooseRoot.Click += async (_, _) =>
+        {
+            if (busy) return;
+            string? picked = await PickFolder();
+            if (picked is null || closed) return;
+            workspaceRoot = picked; InvalidateInventory(); RefreshScope();
+            status.Text = "Read root changed. Select Analyze projects to approve and scan it.";
+        };
+        addRoot.Click += async (_, _) =>
+        {
+            if (busy) return;
+            string? picked = await PickFolder();
+            if (picked is null || closed) return;
+            if (!additionalRoots.Contains(picked, StringComparer.OrdinalIgnoreCase)) additionalRoots.Add(picked);
+            InvalidateInventory(); RefreshScope(); status.Text = "Read roots changed. Select Analyze projects to approve and scan them.";
+        };
+        chooseDestination.Click += async (_, _) =>
+        {
+            if (busy) return;
+            string? picked = await PickFolder();
+            if (picked is null || closed) return;
+            destination = picked; destinationText.Text = "Export folder: " + destination;
+            export.IsEnabled = plan is not null;
+        };
+        analyze.Click += async (_, _) =>
+        {
+            if (busy) return;
+            SetBusy(true); InvalidateInventory();
             try
             {
                 var scope = new WorkspaceScope(workspaceRoot, additionalRoots);
-                return await Task.Run(() => PassiveSourceExport.Scan(input, scope));
+                status.Text = "Discovering projects and files without executing MSBuild…";
+                var found = await Task.Run(() => WorkspaceInventoryReader.Discover(input, scope, cancellation.Token), cancellation.Token);
+                if (closed) return;
+                inventory = found; Populate(); ShowIssues(found.Issues);
+                status.Text = $"Found {found.Projects.Length} projects and {found.Issues.Length} issues. Select projects or files. Read roots are distinct from the export folder.";
             }
-            catch (WorkspaceScopeException ex)
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { if (!closed) ShowError(ex); }
+            finally { if (!closed) SetBusy(false); }
+        };
+        selectAll.Click += (_, _) => { if (busy || inventory is null) return; foreach (var project in inventory.Projects) foreach (var file in project.SourceFiles) selected.Add((project.Path, file)); Populate(); };
+        clear.Click += (_, _) => { if (busy) return; selected.Clear(); Populate(); };
+        previousPage.Click += (_, _) => { if (!busy) { page--; Populate(false); } };
+        nextPage.Click += (_, _) => { if (!busy) { page++; Populate(false); } };
+        prepare.Click += async (_, _) =>
+        {
+            if (busy) return;
+            if (inventory is null || selected.Count == 0) { status.Text = "Analyze first, then select at least one source file."; return; }
+            if (inventory.Issues.Any(i => i.Code != "CWSE2004")) { status.Text = "Draft preparation is blocked by inventory issues. Review the diagnostics below."; return; }
+            SetBusy(true); plan = null;
+            try
             {
-                denied = ex;
+                var scope = new WorkspaceScope(workspaceRoot, additionalRoots);
+                var selection = selected.ToArray();
+                status.Text = "Analyzing source types and required dependencies…";
+                var prepared = await Task.Run(() =>
+                {
+                    var scan = PassiveSourceExport.Scan(input, scope, cancellation.Token);
+                    var ids = SourceSelection.GetTypeIdsForFiles(scan, selection);
+                    return (Plan: PassiveSourceExport.Plan(scan, ids, cancellation.Token), Diagnostics: scan.Diagnostics);
+                }, cancellation.Token);
+                if (closed) return;
+                plan = prepared.Plan; results.Items.Clear();
+                foreach (var warning in inventory.Issues)
+                    results.Items.Add(new TextBlock { Text = $"Advisory {warning.Code}: {warning.Message} {warning.ReferringProject} → {warning.OriginalReference}", TextWrapping = TextWrapping.Wrap });
+                foreach (var diagnostic in prepared.Diagnostics)
+                    results.Items.Add(new TextBlock { Text = "Analysis: " + diagnostic, TextWrapping = TextWrapping.Wrap });
+                foreach (var required in plan.Preview.Required)
+                    results.Items.Add(new TextBlock { Text = "Required dependency: " + required, TextWrapping = TextWrapping.Wrap });
+                foreach (var file in plan.Preview.Files)
+                    results.Items.Add(new TextBlock { Text = file.Project + " · " + file.Source, TextWrapping = TextWrapping.Wrap });
+                status.Text = $"Draft plan: {plan.Preview.Roots.Length} selected types, {plan.Preview.Required.Length} required dependency types, {plan.Preview.Files.Length} output files. Dependencies can add unselected files. Compiler not run.";
             }
-        }
-    }
-
-    private static async Task Message(FrameworkElement root, string title, string text)
-    {
-        var dialog = new ContentDialog { XamlRoot = root.XamlRoot, Title = title,
-            Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, CloseButtonText = "Close" };
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { if (!closed) ShowError(ex); }
+            finally { if (!closed) SetBusy(false); }
+        };
+        export.Click += async (_, _) =>
+        {
+            if (busy || plan is null || destination is null) return;
+            SetBusy(true);
+            try
+            {
+                var currentPlan = plan; string currentDestination = destination; string? publication = acceptedPath();
+                string output = await Task.Run(() => PassiveSourceExport.WriteDraft(currentPlan, currentDestination, publication, cancellation.Token), cancellation.Token);
+                if (!closed) { status.Text = "Draft exported: " + output + " · CompilerHandoffBlocked; compiler not run."; plan = null; }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { if (!closed) ShowError(ex); }
+            finally { if (!closed) SetBusy(false); }
+        };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        actions.Children.Add(chooseInput); actions.Children.Add(chooseRoot); actions.Children.Add(addRoot); actions.Children.Add(analyze);
+        var selectionActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        selectionActions.Children.Add(selectAll); selectionActions.Children.Add(clear); selectionActions.Children.Add(previousPage); selectionActions.Children.Add(nextPage); selectionActions.Children.Add(pageText); selectionActions.Children.Add(prepare);
+        var exportActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        exportActions.Children.Add(chooseDestination); exportActions.Children.Add(export);
+        var body = new StackPanel { Spacing = 6, MinWidth = 700 };
+        body.Children.Add(inputText); body.Children.Add(scopeText);
+        body.Children.Add(new TextBlock { Text = "Analyze approves the displayed folders for reading. The export folder is separate. Passive inventory is incomplete; no MSBuild, restore or compiler is run.", TextWrapping = TextWrapping.Wrap });
+        body.Children.Add(actions); body.Children.Add(status); body.Children.Add(selectionActions); body.Children.Add(summary);
+        body.Children.Add(rows); body.Children.Add(exportActions); body.Children.Add(destinationText); body.Children.Add(results);
+        var dialog = new ContentDialog { XamlRoot = root.XamlRoot, Title = "Import C# projects and sources",
+            Content = new ScrollViewer { Content = body, MaxHeight = 700, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto }, CloseButtonText = "Close" };
+        dialog.Closed += (_, _) => { closed = true; cancellation.Cancel(); };
         await dialog.ShowAsync();
     }
 }
