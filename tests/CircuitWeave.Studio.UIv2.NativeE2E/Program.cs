@@ -236,6 +236,7 @@ try
                 "Open Physical Design workspace", "Открыть рабочую область «Физический этап»"],
             TimeSpan.FromSeconds(20));
     }
+    InvokeAny(window, ["Show technical evidence"], TimeSpan.FromSeconds(10));
     if (coreCandidateProject)
         _ = WaitForText(window, text => text.Contains(candidateArtifactId, StringComparison.Ordinal) &&
             text.Contains(candidateSourceSha, StringComparison.OrdinalIgnoreCase), TimeSpan.FromSeconds(45));
@@ -363,6 +364,7 @@ try
         }
         if (coreNextpnrOnly)
         {
+            InvokeAny(window, ["FPGA workspace"], TimeSpan.FromSeconds(10));
             InvokeAny(window, [
                 "Explicitly synthesize the accepted RTL for the pinned iCE40 HX-family Yosys flow",
                 "Явно синтезировать принятый RTL закреплённым сценарием Yosys для семейства iCE40 HX"],
@@ -661,6 +663,7 @@ try
         return 0;
     }
 
+    InvokeAny(window, ["FPGA workspace"], TimeSpan.FromSeconds(10));
     string[] yosysHxAction = ["Explicitly synthesize the accepted RTL for the pinned iCE40 HX-family Yosys flow",
         "Явно синтезировать принятый RTL закреплённым сценарием Yosys для семейства iCE40 HX"];
     InvokeAny(window, yosysHxAction, TimeSpan.FromSeconds(20));
@@ -769,6 +772,7 @@ try
         "C23CD3C134AFAAB4EE30AA73463C7102B4691B77A7C13D6A82D32AB68BEEF291");
     Console.WriteLine("PASS explicit nextpnr action and repeat rendered pinned candidate utilization and Unmapped lineage.");
 
+    InvokeAny(window, ["ASIC workspace"], TimeSpan.FromSeconds(10));
     string[] sky130Action = [
         "Explicitly map the accepted RTL to the pinned SKY130 HD Liberty library for a pre-placement area estimate",
         "Явно отобразить принятый RTL на закреплённую библиотеку SKY130 HD Liberty для оценки площади до размещения"];
