@@ -24,7 +24,8 @@ internal static class DestinationValidationTests
             if (!File.Exists(Path.Combine(result, "export-manifest.json")) || !Directory.GetFiles(result, "*.cs").Any())
                 throw new Exception("Successful validation must allow a real draft export.");
             try { PassiveSourceExport.WriteDraft(plan, output, null); throw new Exception("Occupied output was overwritten."); }
-            catch (IOException ex) when (ex.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase)) { }
+            catch (IOException ex) when (ex.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase)
+                && ex.Message.Contains(result, StringComparison.Ordinal)) { }
             Refuse(() => PassiveSourceExport.ValidateDestination(scope, source, null), "read root");
             Refuse(() => PassiveSourceExport.ValidateDestination(scope, nested, null), "read root");
             Refuse(() => PassiveSourceExport.ValidateDestination(scope, root, null), "read root");

@@ -65,6 +65,7 @@ try
     DestinationValidationTests.Run();
     SourceExportRetryTests.Run();
     AdvisoryExportTests.Run();
+    SevenFileExportTests.Run();
     Console.WriteLine("Source export draft smoke passed.");
 }
 finally { Directory.Delete(root, recursive: true); }
