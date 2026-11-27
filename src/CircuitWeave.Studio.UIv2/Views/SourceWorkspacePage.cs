@@ -495,7 +495,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                                 .Width(26).AutomationName(T("Expand or collapse ") +
                                     UiSafetyPolicy.Preview(node.Label, 90))
                             : TextBlock("").Width(26),
-                        Button(UiSafetyPolicy.Preview(label, 27) + state +
+                        Button(UiSafetyPolicy.Preview(label, 220) + state +
                             (entry?.BlockingReason is null ? "" : " · blocked"),
                             () =>
                             {
@@ -515,19 +515,33 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Auto, GridSize.Star(), GridSize.Auto],
             VStack(4,
-                editor.Documents.Count == 0 ? Empty() : HStack(4,
-                    ForEach(editor.Documents, tab =>
-                        HStack(0,
-                            Button(
-                                (tab.Key == editor.ActiveDocumentKey ? "● " : "") +
-                                UiSafetyPolicy.Preview(System.IO.Path.GetFileName(tab.Identity.FilePath), 16),
-                                () => ActivateTab(tab))
-                                .IsEnabled(!Props.Stale && tabValid.TryGetValue(tab.Key, out bool valid) && valid)
-                                .ToolTip(tab.Identity.FilePath + " · captured SHA " + tab.Identity.RawCapturedFileSha256[..12])
-                                .AutomationName(T("Activate accepted C# file") + " " + tab.Identity.FilePath),
-                            Button("×", () => CloseTab(tab))
-                                .AutomationName(T("Close local C# file tab") + " " + tab.Identity.FilePath)
-                        ).WithKey(tab.Key))),
+                editor.Documents.Count == 0 ? Empty() : (TabView(
+                    editor.Documents.Select(tab => Tab(
+                        System.IO.Path.GetFileName(tab.Identity.FilePath), Empty()) with
+                        { IsClosable = true }).ToArray()) with
+                {
+                    SelectedIndex = Math.Max(0, editor.Documents.ToList().FindIndex(
+                        tab => tab.Key == editor.ActiveDocumentKey)),
+                    CanDragTabs = false,
+                    CanReorderTabs = false,
+                    OnSelectedIndexChanged = i =>
+                    {
+                        if (Props.Stale || i < 0 || i >= editor.Documents.Count ||
+                            !Props.EditorState.IsCurrent(Props.Session?.Project.ProjectId, Props.Revision) ||
+                            !Props.EditorState.Documents.Select(d => d.Key).SequenceEqual(
+                                editor.Documents.Select(d => d.Key), StringComparer.Ordinal)) return;
+                        SourceOpenDocument target = editor.Documents[i];
+                        if (target.Key != editor.ActiveDocumentKey) ActivateTab(target);
+                    },
+                    OnTabCloseRequested = i =>
+                    {
+                        if (i < 0 || i >= editor.Documents.Count ||
+                            !Props.EditorState.IsCurrent(Props.Session?.Project.ProjectId, Props.Revision) ||
+                            !Props.EditorState.Documents.Select(d => d.Key).SequenceEqual(
+                                editor.Documents.Select(d => d.Key), StringComparer.Ordinal)) return;
+                        CloseTab(editor.Documents[i]);
+                    }
+                }),
                 HStack(8,
                     Button(T(editor.OutlineVisible ? "Hide browser" : "Show browser"),
                         () => Save(editor with { OutlineVisible = !editor.OutlineVisible }))
@@ -574,6 +588,25 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                     Button("A−", () => setFontSize(Math.Max(10, fontSize - 1))),
                     Button("A+", () => setFontSize(Math.Min(22, fontSize + 1)))),
                 HStack(6,
+                    Button(T("Previous file"), () =>
+                    {
+                        SourceEditorUiState next = editor.ActivateMostRecentDocument();
+                        SourceOpenDocument? previous = next.Documents.FirstOrDefault(
+                            d => d.Key == next.ActiveDocumentKey);
+                        if (previous is not null && previous.Key != editor.ActiveDocumentKey)
+                            ActivateTab(previous);
+                    }).IsEnabled(!Props.Stale && editor.Documents.Count > 1)
+                        .AutomationName(T("Switch to last active source file")),
+                    Button(T("Reopen closed"), () =>
+                    {
+                        if (Props.Stale) return;
+                        SourceEditorUiState next = editor.ReopenClosedDocument(Props.Session, Props.Revision, index);
+                        Save(next);
+                        SourceOutlineEntry? reopened = index.FindUniqueByKey(next.SelectedKey);
+                        Props.ShowSourceDetails(reopened is null ? null :
+                            SourceWorkspaceSelection.Capture(Props.Session, Props.Revision, reopened));
+                    }).IsEnabled(!Props.Stale && editor.ClosedDocuments.Count > 0)
+                        .AutomationName(T("Reopen last closed source file")),
                     Button(T("Copy visible"), CopyVisible)
                         .IsEnabled(document is not null && !Props.Stale)
                         .AutomationName(T("Copy exact visible decoded captured C# and EOL")),
@@ -677,10 +710,10 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                                 }
                                 SourceCodeLine line = visible[i];
                                 return HStack(5,
-                                    Button(line.Number.ToString().PadLeft(5),
-                                        () => GoTo(line.Number))
+                                    TextBlock(line.Number.ToString().PadLeft(5))
+                                        .FontFamily("Cascadia Mono").FontSize(fontSize)
                                         .Width(54)
-                                        .AutomationName(T("Select captured source line ") + line.Number),
+                                        .AutomationName(T("Captured source line ") + line.Number),
                                     TextBlock(line.Number == activeLine ? "▸" : " ")
                                         .Width(12),
                                     CodeLine(line, colors, theme, fontSize, Props.Language),
@@ -691,7 +724,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                             getItemKey: i => hitsOpen
                                 ? "hit:" + i + ":" + hits[i].Line + ":" + hits[i].Column
                                 : "line:" + visible[i].Number,
-                            itemHeight: Math.Max(28, fontSize + 14))
+                            itemHeight: Math.Max(22, fontSize + 8))
                             .AutomationName(T(hitsOpen ? "Search results" :
                                 "Virtualized read-only captured C# editor with line numbers")))
                             .Background(Theme.CardBackground).Grid(row: 0, column: 0)
@@ -837,3 +870,4 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             });
     }
 }
+

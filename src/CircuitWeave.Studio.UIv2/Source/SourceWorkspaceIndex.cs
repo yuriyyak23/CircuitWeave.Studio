@@ -10,6 +10,36 @@ public sealed record SourceTreeRow(
     string Key, SourceTreeLevel Level, string Label, SourceOutlineEntry? Entry,
     bool HasChildren);
 
+/// <summary>Human-readable tree labels only. Never use these values for lookup or joins.</summary>
+public static class SourceTreeDisplayNames
+{
+    // Type arguments and parameter types may also carry Roslyn's global qualifier.
+    // This is display-only: exact IDs and search continue using the original value.
+    private static string WithoutGlobalPrefix(string value) =>
+        value.Replace("global::", "", StringComparison.Ordinal);
+
+    public static string Namespace(string value) => WithoutGlobalPrefix(value);
+
+    public static string Type(string value, string namespaceLabel)
+    {
+        string name = WithoutGlobalPrefix(value);
+        string prefix = WithoutGlobalPrefix(namespaceLabel) + ".";
+        return name.StartsWith(prefix, StringComparison.Ordinal) ? name[prefix.Length..] : name;
+    }
+
+    public static string Member(string memberId, string typeSymbol)
+    {
+        // XML documentation IDs may carry M:/P:/F:/E: prefixes. They are
+        // presentation syntax here; the original member ID remains untouched.
+        string name = memberId.Length > 2 && memberId[1] == ':' &&
+            memberId[0] is 'M' or 'P' or 'F' or 'E' ? memberId[2..] : memberId;
+        name = WithoutGlobalPrefix(name);
+        string type = WithoutGlobalPrefix(typeSymbol);
+        string prefix = type + ".";
+        return name.StartsWith(prefix, StringComparison.Ordinal) ? name[prefix.Length..] : name;
+    }
+}
+
 /// <summary>
 /// Identity is assembly + full Roslyn type/member ID + exact published location.
 /// Display grouping is never used as an identity or a source-to-HWIR join.
@@ -257,13 +287,13 @@ public sealed class SourceWorkspaceIndex
             foreach (IGrouping<string, SourceOutlineEntry> ns in assembly.GroupBy(e => e.NamespaceLabel, StringComparer.Ordinal))
             {
                 string nKey = aKey + "/namespace:" + ns.Key.Length + ":" + ns.Key;
-                result.Add(new(nKey, SourceTreeLevel.Namespace, ns.Key, null, true));
+                result.Add(new(nKey, SourceTreeLevel.Namespace, SourceTreeDisplayNames.Namespace(ns.Key), null, true));
                 if (!filtering && collapsed.Contains(nKey)) continue;
                 foreach (IGrouping<string, SourceOutlineEntry> type in ns.GroupBy(e => e.TypeSymbol, StringComparer.Ordinal))
                 {
                     SourceOutlineEntry? typeEntry = type.FirstOrDefault(e => !e.IsMember && !e.IsTypeDeclaration);
                     string tKey = nKey + "/type:" + type.Key.Length + ":" + type.Key;
-                    result.Add(new(tKey, SourceTreeLevel.Type, type.Key,
+                    result.Add(new(tKey, SourceTreeLevel.Type, SourceTreeDisplayNames.Type(type.Key, ns.Key),
                         typeEntry, type.Any(e => e.IsMember || e.IsTypeDeclaration)));
                     if (!filtering && collapsed.Contains(tKey)) continue;
                     foreach (SourceOutlineEntry declaration in type.Where(e => e.IsTypeDeclaration)
@@ -282,13 +312,13 @@ public sealed class SourceWorkspaceIndex
                             if (!filtering && collapsed.Contains(fKey)) continue;
                             foreach (SourceOutlineEntry? member in file)
                                 result.Add(new(member.Key, SourceTreeLevel.Member,
-                                    member.MemberId!, member, false));
+                                    SourceTreeDisplayNames.Member(member.MemberId!, member.TypeSymbol), member, false));
                         }
                     }
                     else
                         foreach (SourceOutlineEntry? member in type.Where(e => e.IsMember))
                             result.Add(new(member.Key, SourceTreeLevel.Member,
-                                member.MemberId!, member, false));
+                                SourceTreeDisplayNames.Member(member.MemberId!, member.TypeSymbol), member, false));
                 }
             }
         }

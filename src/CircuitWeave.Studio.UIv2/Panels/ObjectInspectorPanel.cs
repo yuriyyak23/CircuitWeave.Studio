@@ -46,6 +46,17 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                 Edges: incident, Association: association);
         }, selectionIdentity, Props.Revision, Props.Stale);
 
+        // Source facts are bounded but may scan the accepted symbol inventory.
+        // Recompute only when the selected immutable snapshot or its revision changes.
+        SourceSymbolFacts? cachedSourceFacts = UseMemo(() =>
+            Props.Active == WorkbenchView.Sources && Props.Session is { } sourceSession &&
+            Props.Source is { } sourceSelection &&
+            sourceSelection.IsCurrent(sourceSession, Props.Revision)
+                ? SourceSymbolFacts.Capture(sourceSession, Props.Revision,
+                    sourceSelection.Entry, Props.Stale)
+                : null,
+            Props.Active, Props.Session, Props.Source, Props.Revision, Props.Stale);
+
         if (Props.Active == WorkbenchView.Bindings)
         {
             BindingMatrixRow? row = Props.Stale ? null :
@@ -142,8 +153,11 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
             // Reuse the same exact, bounded source-only projection as the workspace.
             // In particular a pipe-delimited legacy dependency key can collide
             // across different assembly/type/member IDs: never display a guessed join.
-            SourceSymbolFacts sourceFacts = SourceSymbolFacts.Capture(
-                Props.Session, Props.Revision, item, Props.Stale);
+            SourceSymbolFacts? sourceFacts = cachedSourceFacts;
+            if (sourceFacts is null)
+                return VStack(8,
+                    TextBlock("SOURCE INSPECTOR").Bold().FontSize(13).Padding(12),
+                    TextBlock("Source facts unavailable for this selection.").Padding(10));
             if (sourceFacts.Availability != SourceFactsAvailability.Available)
                 return VStack(8,
                     TextBlock("SOURCE INSPECTOR").Bold().FontSize(13).Padding(12),
@@ -162,25 +176,30 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                 ScrollView(VStack(8,
                     TextBlock(UiSafetyPolicy.Preview(item.Label, 220)).Bold()
                         .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
-                    WorkspaceLine("Assembly", item.Assembly),
-                    WorkspaceLine("Type", item.TypeSymbol),
-                    WorkspaceLine("Member ID", item.MemberId ?? "Type inventory only"),
+                    TextBlock("Overview").Bold(),
                     WorkspaceLine("Kind", item.Kind),
                     WorkspaceLine("Text", item.TextState.ToString()),
-                    TextBlock("Published location / integrity").Bold(),
-                    WorkspaceLine("Path", item.File ?? "No exact member location"),
-                    WorkspaceLine("Line / column", item.Line is null ? "Unknown" :
-                        item.Line + ":" + item.Column),
-                    WorkspaceLine("Captured file SHA-256", item.FileSha256 ?? "Not published"),
-                    TextBlock("Observed producer facts · NOT Roslyn admission evidence").Bold()
+                    WorkspaceLine("Location", item.File is null ? "Unavailable" :
+                        item.Line is null ? "Line unknown" : item.Line + ":" + item.Column),
+                    Expander("Exact identity and published location", VStack(4,
+                        WorkspaceLine("Assembly", item.Assembly),
+                        WorkspaceLine("Type", item.TypeSymbol),
+                        WorkspaceLine("Member ID", item.MemberId ?? "Type inventory only"),
+                        WorkspaceLine("Path", item.File ?? "No exact member location"),
+                        WorkspaceLine("Captured file SHA-256", item.FileSha256 ?? "Not published")
+                    )),
+                    TextBlock("Compiler and producer facts · NOT Roslyn admission evidence").Bold()
                         .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                     WorkspaceLine("HWIR status", item.HwirProducerStatus ?? "Unknown / not published"),
                     WorkspaceLine("Independent verification", item.VerificationProducerStatus ?? "NotRun / not published"),
                     WorkspaceLine("Blocking reason", item.BlockingReason ?? "No reason published"),
                     WorkspaceLine("Dependency count", item.ObservedDependencyCount?.ToString() ?? "Unknown"),
-                    WorkspaceLine("Observed dependency rows", dependencies.Count +
-                        (sourceFacts.DependenciesPartial ? "+ / first 32 shown" : "")),
-                    ForEach((dependencies ?? []).Take(15), (d, i) =>
+                    TextBlock("Dependencies").Bold(),
+                    WorkspaceLine("Observed dependency rows", !sourceFacts.DependenciesPublished
+                        ? "Unknown / not published"
+                        : "Showing " + Math.Min(dependencies.Count, 15) + " of " +
+                            dependencies.Count + (sourceFacts.DependenciesPartial ? "+ captured (bounded)" : " captured")),
+                    ForEach(dependencies.Take(15), (d, i) =>
                         TextBlock(UiSafetyPolicy.Preview(d.Kind + " → " + d.Assembly +
                             " / " + d.Target + " @ " + d.File + ":" + d.Line, 235))
                             .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
@@ -193,6 +212,7 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                             ? "No admitted bridge provenance in this publication."
                             : "Producer-reported · unqualified · not independently verified; digest comparison below is byte identity only.")
                         .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                    Expander("Provenance and technical details", VStack(5,
                     WorkspaceLine("Snapshot digest", bridge?.SnapshotDigest ?? "Not published"),
                     WorkspaceLine("Original source SHA-256", bridge?.OriginalSourceSha256 ?? "Not published"),
                     WorkspaceLine("Metadata SHA-256", bridge?.MetadataSha256 ?? "Not published"),
@@ -207,7 +227,8 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                     WorkspaceLine("Base commit", bridge?.BaseCommit ?? "Not published"),
                     WorkspaceLine("Source capture SHA-256", bridge?.SourceCaptureSha256 ?? "Not published"),
                     WorkspaceLine("Repository", "Not published as an exact source-member property"),
-                    WorkspaceLine("Semantic report SHA-256", Props.Session.SourceInventory?.SemanticReportSha256),
+                    WorkspaceLine("Semantic report SHA-256", Props.Session.SourceInventory?.SemanticReportSha256)
+                    )),
                     TextBlock("Source-map relation is not digest-bound to a Roslyn member ID. Cross-probe blocked.")
                         .FontSize(11).Opacity(0.7)
                 ).Padding(10))
@@ -301,3 +322,4 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
             TextBlock(UiSafetyPolicy.Preview(text, 200)).FontSize(11)
                 .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap).IsTextSelectionEnabled());
 }
+

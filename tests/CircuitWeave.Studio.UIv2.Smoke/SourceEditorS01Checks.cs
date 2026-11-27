@@ -183,6 +183,49 @@ internal static class SourceEditorS01Checks
             "no pinned baseline is blocked");
         Check(SourceHwirJump.BlockReason(first, null, 4, false)
             .Contains("Select a source"), "no candidate HWIR mapping promoted");
+        // Display labels must never replace producer identities or exact keys.
+        const string qualifiedType = "global::Chip.Unit";
+        const string qualifiedMember = "M:Chip.Unit.Tick(System.Int32)";
+        const string otherType = "global::Other.Unit";
+        const string otherMember = "M:Other.Unit.Tick(System.Int32)";
+        var labelInventory = new StudioSourceInventory("TEST-ONLY", "test", new string('a', 64),
+        [
+            new StudioSourceInventorySymbol(qualifiedType, "Asm.One", "Class", 0,
+                [new StudioSourceInventoryDeclaration("one.cs", 1, 1, 1)],
+                [new StudioSourceInventoryMember(qualifiedMember, "Method", 0,
+                    [new StudioSourceInventoryMemberLocation("one.cs", 2, 1)])]),
+            new StudioSourceInventorySymbol(otherType, "Asm.Two", "Class", 0,
+                [new StudioSourceInventoryDeclaration("two.cs", 1, 1, 1)],
+                [new StudioSourceInventoryMember(otherMember, "Method", 0,
+                    [new StudioSourceInventoryMemberLocation("two.cs", 2, 1)])])
+        ]);
+        var labelIndex = SourceWorkspaceIndex.Create(labelInventory, null);
+        var labelRows = labelIndex.VisibleTree(null, new HashSet<string>());
+        var typeRows = labelRows.Where(r => r.Level == SourceTreeLevel.Type).ToArray();
+        var memberRows = labelRows.Where(r => r.Level == SourceTreeLevel.Member).ToArray();
+        Check(labelRows.Where(r => r.Level == SourceTreeLevel.Namespace)
+            .All(r => !r.Label.StartsWith("global::", StringComparison.Ordinal)),
+            "namespace display omits global qualifier");
+        Check(typeRows.Length == 2 && typeRows.All(r => r.Label == "Unit") &&
+            typeRows[0].Key != typeRows[1].Key &&
+            typeRows[0].Entry!.TypeSymbol != typeRows[1].Entry!.TypeSymbol,
+            "same short type label retains distinct exact keys and symbols");
+        Check(memberRows.Length == 2 &&
+            memberRows.All(r => r.Label == "Tick(System.Int32)") &&
+            memberRows[0].Key != memberRows[1].Key &&
+            memberRows.Select(r => r.Entry!.MemberId).ToHashSet(StringComparer.Ordinal)
+                .SetEquals([qualifiedMember, otherMember]),
+            "same short member label retains producer IDs and keys");
+        Check(labelIndex.FindExact("Asm.One", qualifiedType, qualifiedMember).Count == 1 &&
+            labelIndex.FindExact("Asm.One", "Chip.Unit", qualifiedMember).Count == 0 &&
+            labelIndex.FindExact("Asm.One", qualifiedType, "Tick(System.Int32)").Count == 0,
+            "display normalization does not change exact selectors");
+        Check(SourceTreeDisplayNames.Type("global::Chipset.Unit", "Chip") == "Chipset.Unit" &&
+            SourceTreeDisplayNames.Member("M:Other.Unit.Tick()", qualifiedType) == "Other.Unit.Tick()" &&
+            SourceTreeDisplayNames.Member("M:global::Chip.Unit.Tick(global::System.Int32)", qualifiedType)
+                == "Tick(System.Int32)",
+            "shortening respects parent boundaries and removes display-only global qualifiers");
         return checks;
     }
 }
+
