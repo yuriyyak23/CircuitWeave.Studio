@@ -35,6 +35,8 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
     private readonly SyntaxThemeObserver _syntaxTheme = new();
     private bool _pickingInput;
     private long _inputGeneration;
+    private sealed record OutlineDrag(UIElement Handle, uint PointerId, double Origin, double Width);
+    private OutlineDrag? _outlineDrag;
 
     public override Element Render()
     {
@@ -838,6 +840,88 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 factsPanel.Grid(row: 1, column: 0))
             : code;
 
+        // Keep the preference separate from its current bounded rendering so a
+        // temporarily narrow window does not erase the user's preferred width.
+        double outlineWidth = SourceWorkspaceLayoutProjection.ClampOutlineWidth(
+            editor.OutlineWidthDip, viewportWidth);
+        double outlineMaximum = SourceWorkspaceLayoutProjection.OutlineMaximumWidthDip(viewportWidth);
+        Element OutlineResizeHandle()
+        {
+            bool OwnsPointer(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args) =>
+                _outlineDrag is { } drag && ReferenceEquals(drag.Handle, sender) &&
+                drag.PointerId == args.Pointer.PointerId;
+
+            void SetWidth(double desired)
+            {
+                SourceEditorUiState current = Props.EditorState;
+                if (!current.IsCurrent(Props.Session?.Project.ProjectId, Props.Revision)) return;
+                double width = SourceWorkspaceLayoutProjection.ClampOutlineWidth(desired, viewportWidth);
+                if (!double.IsFinite(current.OutlineWidthDip) ||
+                    Math.Abs(width - current.OutlineWidthDip) >= 0.5)
+                    Props.SaveEditorState(current with { OutlineWidthDip = width });
+            }
+
+            void Move(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args)
+            {
+                if (!OwnsPointer(sender, args) || _outlineDrag is not { } drag ||
+                    drag.Handle.PointerCaptures?.Any(p => p.PointerId == drag.PointerId) != true)
+                    return;
+                SetWidth(drag.Width + args.GetCurrentPoint(null).Position.X - drag.Origin);
+                args.Handled = true;
+            }
+
+            void End(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args)
+            {
+                if (!OwnsPointer(sender, args)) return;
+                _outlineDrag = null;
+                ((UIElement)sender).ReleasePointerCapture(args.Pointer);
+                args.Handled = true;
+            }
+
+            void OnResizeKey(object _, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs args)
+            {
+                bool ctrl = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
+                    VirtualKey.Control) & CoreVirtualKeyStates.Down) != 0;
+                double step = ctrl ? 32 : 8;
+                double? next = args.Key switch
+                {
+                    VirtualKey.Left => outlineWidth - step,
+                    VirtualKey.Right => outlineWidth + step,
+                    VirtualKey.Home => SourceWorkspaceLayoutProjection.MinOutlineWidthDip,
+                    VirtualKey.End => outlineMaximum,
+                    _ => null
+                };
+                if (next is null) return;
+                SetWidth(next.Value);
+                args.Handled = true;
+            }
+
+            return Border(Empty()).Background(Theme.DividerStroke).IsTabStop(true)
+                .AutomationName(T("Resize source explorer"))
+                .Semantics(role: "slider", value: $"{outlineWidth:0} DIP",
+                    rangeValue: outlineWidth,
+                    rangeMin: SourceWorkspaceLayoutProjection.MinOutlineWidthDip,
+                    rangeMax: outlineMaximum)
+                .HelpText(T("Drag to resize. Use Left or Right arrows; Ctrl changes by 32 DIP, Home and End select limits."))
+                .OnKeyDown(OnResizeKey)
+                .OnPointerPressed((sender, args) =>
+                {
+                    if (sender is not UIElement handle ||
+                        !args.GetCurrentPoint(null).Properties.IsLeftButtonPressed ||
+                        _outlineDrag is not null || !handle.CapturePointer(args.Pointer)) return;
+                    _outlineDrag = new(handle, args.Pointer.PointerId,
+                        args.GetCurrentPoint(null).Position.X, outlineWidth);
+                    args.Handled = true;
+                })
+                .OnPointerMoved(Move)
+                .OnPointerReleased((sender, args) => { Move(sender, args); End(sender, args); })
+                .OnPointerCanceled(End)
+                .OnPointerCaptureLost((sender, args) =>
+                {
+                    if (OwnsPointer(sender, args)) _outlineDrag = null;
+                });
+        }
+
         Element workspace = compactViewport
             ? VStack(5,
                 HStack(6,
@@ -852,12 +936,15 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                     ? Border(outline).Background(Theme.CardBackground)
                     : editorArea)
             : Grid(
-                columns: [GridSize.Px(editor.OutlineVisible ? 258 : 0), GridSize.Star()],
+                columns: [GridSize.Px(editor.OutlineVisible ? outlineWidth : 0),
+                    GridSize.Px(editor.OutlineVisible ? SourceWorkspaceLayoutProjection.SplitterWidthDip : 0),
+                    GridSize.Star()],
                 rows: [GridSize.Star()],
                 editor.OutlineVisible
                     ? Border(outline).Background(Theme.CardBackground).Grid(row: 0, column: 0)
                     : Empty(),
-                editorArea.Grid(row: 0, column: 1));
+                editor.OutlineVisible ? OutlineResizeHandle().Grid(row: 0, column: 1) : Empty(),
+                editorArea.Grid(row: 0, column: 2));
 
         return workspace.VAlign(VerticalAlignment.Stretch)
             .OnSizeChanged((_, args) =>
@@ -870,6 +957,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             .OnUnmount(_ =>
             {
                 _inputGeneration++;
+                _outlineDrag = null;
                 _syntaxTheme.Detach();
             })
             .OnPreviewKeyDown(OnKey);

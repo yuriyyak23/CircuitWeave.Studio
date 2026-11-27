@@ -29,6 +29,9 @@ public sealed record SourceEditorUiState(
     IReadOnlyList<SourceOpenDocument>? OpenDocuments = null,
     string? ActiveDocumentKey = null)
 {
+    // UI-only preferred width; the rendered width is bounded by the current viewport.
+    public double OutlineWidthDip { get; init; } = SourceWorkspaceLayoutProjection.DefaultOutlineWidthDip;
+
     // In-memory navigation hints, scoped to this accepted revision, never trust identities.
     public IReadOnlyList<string> RecentDocumentKeys { get; init; } = [];
     public IReadOnlyList<SourceOpenDocument> ClosedDocuments { get; init; } = [];
