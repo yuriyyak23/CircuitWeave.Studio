@@ -50,6 +50,10 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         ["Overview", "Timing", "Area", "Power", "Placement", "Routing", "DRC/LVS", "Reports"];
     private static readonly string[] RussianPanes =
         ["Обзор", "Тайминг", "Площадь", "Энергопотребление", "Размещение", "Трассировка", "DRC/LVS", "Отчёты"];
+    private static readonly string[] EnglishFpgaPanes =
+        ["Overview", "Timing", "Resources", "Power", "Placement", "Routing", "Board constraints", "Reports"];
+    private static readonly string[] RussianFpgaPanes =
+        ["Обзор", "Тайминг", "Ресурсы", "Энергопотребление", "Размещение", "Трассировка", "Ограничения платы", "Отчёты"];
 
     public override Element Render()
     {
@@ -57,14 +61,55 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         Element InspectorLine(string key, string? value)
         {
             string preview = UiSafetyPolicy.Preview(value, 240);
-            return Grid(columns: [GridSize.Px(108), GridSize.Star()], rows: [GridSize.Auto],
+            return Grid(columns: [GridSize.Px(220), GridSize.Star()], rows: [GridSize.Auto],
                 TextBlock(key).Bold().TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
                     .Grid(row: 0, column: 0),
                 TextBlock(preview).AutomationName(L(key) + ": " + preview)
                     .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
                     .Grid(row: 0, column: 1));
         }
-        string[] panes = Props.Language == UiLanguage.Russian ? RussianPanes : EnglishPanes;
+        Element InspectorField(string key, string? value)
+        {
+            string preview = UiSafetyPolicy.Preview(value, 240);
+            return VStack(3, TextBlock(key).Bold().FontSize(12)
+                .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                TextBlock(preview).AutomationName(key + ": " + preview)
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap));
+        }
+        (bool fpga, Action<bool>? setFpga) = UseState(false);
+        (bool evidence, Action<bool>? setEvidence) = UseState(false);
+        Element Evidence(Element content) => evidence ? content : Empty();
+        Element Section(string icon, string title, params Element[] contents) =>
+            Border(VStack(8,
+                HStack(8, TextBlock(icon).FontSize(18), TextBlock(title).Bold().FontSize(17)),
+                VStack(6, contents)).Padding(12)).Background(Theme.CardBackground);
+        Element Table(params (string Name, string? Value, string Scope)[] rows) =>
+            VStack(3,
+                Grid(columns: [GridSize.Star(), GridSize.Star(), GridSize.Star()], rows: [GridSize.Auto],
+                    TextBlock(L("METRIC")).Bold().Grid(row: 0, column: 0),
+                    TextBlock(L("VALUE")).Bold().Grid(row: 0, column: 1),
+                    TextBlock(L("SCOPE")).Bold().Grid(row: 0, column: 2)).Padding(8),
+                ForEach(rows, row =>
+                    Border(Grid(columns: [GridSize.Star(), GridSize.Star(), GridSize.Star()], rows: [GridSize.Auto],
+                        TextBlock(row.Name).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap).Grid(row: 0, column: 0),
+                        TextBlock(UiSafetyPolicy.Preview(row.Value, 500)).Bold()
+                            .AutomationName(row.Name + ": " + UiSafetyPolicy.Preview(row.Value, 500))
+                            .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap).Grid(row: 0, column: 1),
+                        TextBlock(row.Scope).FontSize(12).Opacity(0.8)
+                            .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap).Grid(row: 0, column: 2))
+                        .Padding(8)).Background(Theme.CardBackground).WithKey(row.Name)));
+        string? Number(double? number, string unit = "") => number is { } v && double.IsFinite(v)
+            ? v.ToString("0.######", CultureInfo.InvariantCulture) + unit : null;
+        string? Count(int? n) => n?.ToString(CultureInfo.InvariantCulture);
+        Element Receipt(ToolRunStatus status, string message, Func<string> full) => VStack(4,
+            TextBlock(status.ToString()).Bold(),
+            TextBlock(UiSafetyPolicy.Preview(message, 300)).FontSize(12)
+                .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+            TextBlock(L("Experiment only · Unmapped · not signoff")).FontSize(12),
+            evidence ? TextBlock(full()).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap) : Empty());
+        string[] panes = Props.Language == UiLanguage.Russian
+            ? (fpga ? RussianFpgaPanes : RussianPanes)
+            : (fpga ? EnglishFpgaPanes : EnglishPanes);
         (int paneIndex, Action<int>? setPane) = UseState(0);
         (string search, Action<string>? setSearch) = UseState("");
         (string? routeDefCopyStatus, Action<string?>? setRouteDefCopyStatus) = UseState<string?>(null);
@@ -125,8 +170,13 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             Props.InspectNextpnrVersion is not null);
         PhysicalCandidatePage candidates =
             PhysicalWorkspaceProjection.SearchCandidates(Props.Session, Props.Stale, search, page);
-        PhysicalObservationData observed = PhysicalObservationProjection.Build(
+        PhysicalObservationData allObserved = PhysicalObservationProjection.Build(
             Props.Session, Props.Revision, Props.Stale, Props.BoundReports);
+        PhysicalObservationData observed = allObserved with
+        {
+            Reports = allObserved.Reports.Where(r => r.Pins.Implementation ==
+                (fpga ? PhysicalImplementationKind.Fpga : PhysicalImplementationKind.Asic)).ToArray()
+        };
         PhysicalReportCandidate? selectedCandidate = candidates.Rows.FirstOrDefault(x =>
             selection?.IsCurrent(Props.Session, Props.Revision, Props.Stale, x) == true);
         StudioPhysicalReportPreview? selectedCandidatePreview =
@@ -334,12 +384,59 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             Props.ToolProfile?.CurrentSettings?.Profile?.OpenRoadWslRuntime is { } openRoadRuntime
                 ? L("Declared WSL runtime identity; host rechecks it on run") + ": " + openRoadRuntime.IdentitySha256
                 : ToolStatus("openroad");
-        Element experimentResult = Empty();
-        if (Props.YosysResult is { } runResult)
+        string experimentScope = L("Experiment / Unqualified");
+        string placementScope = L("Test geometry / Unqualified");
+        string timingScope = L("Virtual clock / Unqualified");
+        Element AsicArea(OpenRoadWslPhysicalResult r) => r.Status != ToolRunStatus.CompletedUnqualified
+            ? TextBlock(r.Status.ToString()) : Table(
+            (L("SKY130 mapped cell area"), Number(r.CellAreaUm2, " µm²"), placementScope),
+            (L("Arbitrary test core area"), Number(r.CoreAreaUm2, " µm²"), placementScope),
+            (L("Placement utilization"), Number(r.UtilizationPercent, "%"), placementScope),
+            (L("Mapped cell count"), Count(r.CellCount), placementScope),
+            (L("Placed cell count"), Count(r.PlacedCellCount), placementScope),
+            (L("Placement failures"), Count(r.PlacementFailures), placementScope));
+        Element AsicTiming(OpenRoadWslPhysicalResult r) => r.Status != ToolRunStatus.CompletedUnqualified
+            ? TextBlock(r.Status.ToString()) : Table(
+            (L("Experimental STA worst path"), r.ExperimentalStartpoint is null || r.ExperimentalEndpoint is null
+                ? null : r.ExperimentalStartpoint + " → " + r.ExperimentalEndpoint, timingScope),
+            (L("Experimental STA slack"), Number(r.ExperimentalWorstPathSlackNs, " ns"), timingScope));
+        Element AsicRouting(OpenRoadWslPhysicalResult r) => r.Status != ToolRunStatus.CompletedUnqualified
+            ? TextBlock(r.Status.ToString()) : Table(
+            (L("Experimental routing metrics"), r.RoutingWireLengthReport, experimentScope),
+            (L("Router DRC (self-reported)"), r.RoutingDrcMetricSummary, L("Independent DRC NotRun")),
+            (L("Tapcells"), Count(r.TapCellCount), placementScope),
+            (L("Connected tapcells"), Count(r.TapCellPowerGroundConnectionCount), placementScope),
+            (L("Well continuity fillers"), Count(r.WellContinuityFillerCellCount), placementScope),
+            (L("PDN special nets"), Count(r.PdnSpecialNetCount), placementScope),
+            (L("PDN stripe segments"), Count(r.PdnStripeSegmentCount), placementScope));
+        Element FpgaResources(NextpnrWslPhysicalResult r)
         {
-            experimentResult = VStack(4,
-                TextBlock(L(PhysicalExperimentSummary.Yosys(runResult)))
-                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+            var metrics = PhysicalExperimentSummary.NextpnrResources(r);
+            return metrics.Count == 0 ? TextBlock(L("No resource measurements available"))
+                : Table(metrics.Select(m => (m.Name, (string?)(m.Used.ToString(CultureInfo.InvariantCulture) +
+                    " / " + m.Available.ToString(CultureInfo.InvariantCulture)), L("Used / available · boardless"))).ToArray());
+        }
+        Element YosysMetrics(YosysWslStructuralResult r)
+        {
+            if (r.Status != ToolRunStatus.CompletedUnqualified) return TextBlock(r.Status.ToString());
+            if (r.AnalysisMode == YosysWslAnalysisMode.Sky130HdAreaEstimation)
+                return Table((L("Mapped cell area"), r.CellAreaUnit is { Length: > 0 }
+                    ? Number(r.CellArea, " " + r.CellAreaUnit) : null, L("Pre-placement estimate")));
+            var cells = PhysicalExperimentSummary.YosysCells(r);
+            return cells.Count == 0 ? TextBlock(L("No resource measurements available"))
+                : Table(cells.Select(m => (m.Key, (string?)m.Value.ToString(CultureInfo.InvariantCulture),
+                    L("Cell count · not area"))).ToArray());
+        }
+        Element experimentResult = Empty();
+        if (Props.YosysResult is { } runResult &&
+            (runResult.AnalysisMode == YosysWslAnalysisMode.GenericStructure ||
+             (fpga ? runResult.AnalysisMode == YosysWslAnalysisMode.Ice40HxSynthesis
+                   : runResult.AnalysisMode == YosysWslAnalysisMode.Sky130HdAreaEstimation)))
+        {
+            experimentResult = Section("▦", L("Synthesis results"),
+                Receipt(runResult.Status, runResult.Message, () => PhysicalExperimentSummary.Yosys(runResult)),
+                YosysMetrics(runResult),
+                Evidence(VStack(4,
                 InspectorLine(L("Run artifact ID"), runResult.ArtifactId),
                 InspectorLine(L("Analysis mode"), runResult.AnalysisMode switch
                 {
@@ -353,17 +450,16 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 InspectorLine(L("Yosys executable SHA-256"), runResult.ToolSha256),
                 InspectorLine(L("Runtime identity SHA"), runResult.RuntimeIdentitySha256),
                 InspectorLine(L("SKY130 HD Liberty SHA"), runResult.TechnologyLibrarySha256),
-                InspectorLine(L("Mapped cell area"), runResult.CellArea?.ToString("0.####",
-                    System.Globalization.CultureInfo.InvariantCulture) +
-                    (runResult.CellAreaUnit is null ? "" : " " + runResult.CellAreaUnit)),
-                InspectorLine(L("Result JSON SHA"), runResult.JsonSha256));
+                InspectorLine(L("Result JSON SHA"), runResult.JsonSha256))));
         }
         Element nextpnrResult = Empty();
-        if (Props.NextpnrResult is { } physicalResult)
+        if (fpga && Props.NextpnrResult is { } physicalResult)
         {
-            nextpnrResult = VStack(4,
-                TextBlock(L(PhysicalExperimentSummary.Nextpnr(physicalResult)))
+            nextpnrResult = Section("▥", L("FPGA resource utilization"),
+                Receipt(physicalResult.Status, physicalResult.Message, () => PhysicalExperimentSummary.Nextpnr(physicalResult)),
+                TextBlock(L("iCE40 HX8K / CT256 · boardless · timing/power/signoff NotRun"))
                     .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                FpgaResources(physicalResult), Evidence(VStack(4,
                 InspectorLine(L("P&R artifact ID"), physicalResult.ArtifactId),
                 InspectorLine(L("P&R top"), physicalResult.Top),
                 InspectorLine(L("P&R source SHA"), physicalResult.SourceSha256),
@@ -373,14 +469,16 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 InspectorLine(L("nextpnr runtime identity"), physicalResult.RuntimeIdentitySha256),
                 InspectorLine(L("PCF SHA-256 (empty experiment PCF)"), physicalResult.PcfSha256),
                 InspectorLine(L("ASC SHA-256"), physicalResult.AscSha256),
-                InspectorLine(L("Report SHA-256"), physicalResult.ReportSha256));
+                InspectorLine(L("Report SHA-256"), physicalResult.ReportSha256))));
         }
         Element openRoadResult = Empty();
-        if (Props.OpenRoadResult is { } openRoadRun)
+        if (!fpga && Props.OpenRoadResult is { } openRoadRun)
         {
-            openRoadResult = VStack(4,
-                TextBlock(L(PhysicalExperimentSummary.OpenRoad(openRoadRun)))
-                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+            openRoadResult = Section("▣", L("ASIC placement and routing results"),
+                Receipt(openRoadRun.Status, openRoadRun.Message, () => PhysicalExperimentSummary.OpenRoad(openRoadRun)),
+                AsicArea(openRoadRun), TextBlock(L("Timing")).Bold(), AsicTiming(openRoadRun),
+                TextBlock(L("Routing / DRC / power grid")).Bold(), AsicRouting(openRoadRun),
+                Evidence(VStack(4,
                 InspectorLine(L("OpenROAD artifact ID"), openRoadRun.ArtifactId),
                 InspectorLine(L("OpenROAD top"), openRoadRun.Top),
                 InspectorLine(L("OpenROAD source SHA"), openRoadRun.SourceSha256),
@@ -390,30 +488,11 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 InspectorLine(L("OpenROAD runtime identity"), openRoadRun.OpenRoadRuntimeIdentitySha256),
                 InspectorLine(L("OpenROAD script SHA"), openRoadRun.PhysicalRecipeSha256),
                 InspectorLine(L("Routed DEF SHA"), openRoadRun.RoutingDefSha256),
-                InspectorLine(L("SKY130 mapped cell area"), openRoadRun.CellAreaUm2?.ToString("0.####",
-                    System.Globalization.CultureInfo.InvariantCulture) + " µm²"),
-                InspectorLine(L("Arbitrary test core area"), openRoadRun.CoreAreaUm2?.ToString("0.####",
-                    System.Globalization.CultureInfo.InvariantCulture) + " µm²"),
-                InspectorLine(L("Placement utilization"), openRoadRun.UtilizationPercent?.ToString("0.####",
-                    System.Globalization.CultureInfo.InvariantCulture) + "%"),
-                InspectorLine(L("Mapped cell count"), openRoadRun.CellCount?.ToString(
-                    System.Globalization.CultureInfo.InvariantCulture)),
-                InspectorLine(L("Placed cell count"), openRoadRun.PlacedCellCount?.ToString(
-                    System.Globalization.CultureInfo.InvariantCulture)),
-                InspectorLine(L("Placement failures"), openRoadRun.PlacementFailures?.ToString(
-                    System.Globalization.CultureInfo.InvariantCulture)),
-                InspectorLine(L("OpenROAD metrics SHA"), openRoadRun.MetricsSha256));
-            openRoadResult = VStack(4, openRoadResult,
-                InspectorLine(L("Experimental STA worst path"),
-                    openRoadRun.ExperimentalStartpoint is null || openRoadRun.ExperimentalEndpoint is null
-                        ? null : openRoadRun.ExperimentalStartpoint + " → " + openRoadRun.ExperimentalEndpoint),
-                InspectorLine(L("Experimental STA slack"), openRoadRun.ExperimentalWorstPathSlackNs is { } timingSlack
-                    ? timingSlack.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture) + " ns" : null),
+                InspectorLine(L("OpenROAD metrics SHA"), openRoadRun.MetricsSha256),
                 InspectorLine(L("Experimental SDC SHA"), openRoadRun.TimingConstraintsSha256),
                 InspectorLine(L("Experimental timing report SHA"), openRoadRun.TimingReportSha256),
-                InspectorLine(L("Experimental routing metrics"), openRoadRun.RoutingWireLengthReport),
                 InspectorLine(L("Experimental route coverage SHA"), openRoadRun.RoutingGuideCoverageSha256),
-                InspectorLine(L("OpenROAD router DRC metric SHA (not independent DRC)"), openRoadRun.RoutingDrcMetricSummarySha256),
+                InspectorLine(L("OpenROAD router DRC metric SHA (not independent DRC)"), openRoadRun.RoutingDrcMetricSummarySha256))),
                 Button(L("Copy exact routed DEF"), () => CopyOpenRoadRouteDef(openRoadRun))
                     .IsEnabled(openRoadRun.Status == ToolRunStatus.CompletedUnqualified &&
                         openRoadRun.RoutingDefText is not null && openRoadRun.RoutingDefSha256 is not null)
@@ -432,54 +511,56 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             AnalysisMode: YosysWslAnalysisMode.Ice40HxSynthesis, Json: not null, JsonSha256: not null } hx &&
             hx.ArtifactId == experimentInput?.ArtifactId && hx.Top == experimentTop &&
             string.Equals(hx.SourceSha256, experimentInput?.Sha256, StringComparison.OrdinalIgnoreCase);
-        Element experimentPanel = experimentInput is null ? Empty() : VStack(5,
-            TextBlock(L("Yosys RTL experiment")).Bold(),
+        Element experimentPanel = experimentInput is null ? Empty() : Section("⚙", L("Experiment setup"),
             InspectorLine(L("Artifact ID"), experimentInput.ArtifactId),
-            InspectorLine(L("Observed SHA"), experimentInput.Sha256),
+            Evidence(InspectorLine(L("Observed SHA"), experimentInput.Sha256)),
             TextBox(experimentTop, value => setExperiment?.Invoke(
                     (Props.Session, Props.Revision, value[..Math.Min(value.Length, 129)])),
                 placeholderText: L("Top module"))
                 .AutomationName(L("Top module")),
-            PhysicalWorkspaceProjection.IsExperimentTop(experimentTop)
+            evidence && PhysicalWorkspaceProjection.IsExperimentTop(experimentTop)
                 ? InspectorLine(L("Generic Yosys script"),
                     "read_verilog -sv input.sv; hierarchy -top " + experimentTop + "; proc; opt; write_json")
-                : TextBlock(L("Enter a simple top module name.")),
-            PhysicalWorkspaceProjection.IsExperimentTop(experimentTop)
+                : !PhysicalWorkspaceProjection.IsExperimentTop(experimentTop)
+                    ? TextBlock(L("Enter a simple top module name.")) : Empty(),
+            evidence && fpga && PhysicalWorkspaceProjection.IsExperimentTop(experimentTop)
                 ? InspectorLine(L("iCE40 HX-family script"),
                     "read_verilog -sv input.sv; synth_ice40 -device hx -top " + experimentTop + "; write_json -")
                 : Empty(),
-            PhysicalWorkspaceProjection.IsExperimentTop(experimentTop) && hasSky130HdLiberty
+            evidence && !fpga && PhysicalWorkspaceProjection.IsExperimentTop(experimentTop) && hasSky130HdLiberty
                 ? InspectorLine(L("SKY130 HD Liberty script"),
                     "read_verilog -sv input.sv; synth -top " + experimentTop + " -noabc; dfflibmap; abc -liberty SKY130_HD_TT; stat -liberty SKY130_HD_TT -json")
                 : Empty(),
-            hasOpenStaExperiment && Props.OpenStaRunning
+            !fpga && hasOpenStaExperiment && Props.OpenStaRunning
                 ? Button(L("Cancel standalone OpenSTA experiment"), () => Props.CancelOpenSta?.Invoke())
                     .IsEnabled(Props.CancelOpenSta is not null)
                     .AutomationName(L("Cancel the active isolated standalone OpenSTA experiment"))
-                : hasOpenStaExperiment
+                : !fpga && hasOpenStaExperiment
                     ? Button(L("Run independent OpenSTA on exact sample candidate"), () => Props.RunOpenSta?.Invoke(experimentInput!.ArtifactId, experimentTop))
                         .IsEnabled(!Props.Stale && !Props.ToolsLoading && !Props.YosysRunning && !Props.NextpnrRunning &&
                             !Props.OpenRoadRunning && !Props.PowerRunning && Props.RunOpenSta is not null)
                         .AutomationName(L("Explicitly run the pinned standalone OpenSTA experiment on the exact sample source, mapped netlist, Liberty and SDC"))
                     : Empty(),
-            hasOpenStaExperiment
+            !fpga && hasOpenStaExperiment
                 ? InspectorLine(L("Independent OpenSTA experiment setup"), L("Pinned mapped sample netlist, SKY130 HD TT Liberty and 10 ns virtual clock; no placement parasitics/SPEF; sample-only and Unmapped"))
                 : Empty(),
-            Props.OpenStaResult is { } staResult
-                ? VStack(4,
-                    TextBlock(L(PhysicalExperimentSummary.OpenSta(staResult))).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
-                    InspectorLine(L("OpenSTA worst path"), staResult.Startpoint is null || staResult.Endpoint is null ? null : staResult.Startpoint + " → " + staResult.Endpoint),
-                    InspectorLine(L("OpenSTA worst slack"), staResult.WorstSlackNs?.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture) + " ns"),
+            !fpga && Props.OpenStaResult is { } staResult
+                ? Section("◷", "OpenSTA",
+                    Receipt(staResult.Status, staResult.Message, () => PhysicalExperimentSummary.OpenSta(staResult)),
+                    Table((L("OpenSTA worst path"), staResult.Startpoint is null || staResult.Endpoint is null
+                        ? null : staResult.Startpoint + " → " + staResult.Endpoint, timingScope),
+                        (L("OpenSTA worst slack"), Number(staResult.WorstSlackNs, " ns"), timingScope)),
+                    Evidence(VStack(4,
                     InspectorLine(L("OpenSTA report SHA"), staResult.TimingReportSha256),
-                    InspectorLine(L("OpenSTA bounded report"), staResult.TimingReport))
+                    InspectorLine(L("OpenSTA bounded report"), staResult.TimingReport))))
                 : Empty(),
-            InspectorLine(L("Windows Yosys package SHA-256 (declared; not used here)"), yosysIdentity.ExecutableSha256),
+            Evidence(VStack(4, InspectorLine(L("Windows Yosys package SHA-256 (declared; not used here)"), yosysIdentity.ExecutableSha256),
             InspectorLine(L("WSL runtime identity SHA-256 (declared)"),
                 Props.ToolProfile?.CurrentSettings?.Profile?.YosysWslRuntime?.IdentitySha256),
-            InspectorLine(L("SKY130 HD Liberty SHA-256 (declared)"), hasSky130HdLiberty
+            !fpga ? InspectorLine(L("SKY130 HD Liberty SHA-256 (declared)"), hasSky130HdLiberty
                 ? Props.ToolProfile?.CurrentSettings?.Profile?.YosysWslRuntime?.FileSha256
                     .GetValueOrDefault(YosysWslRuntimeSnapshot.Sky130HdLibertyKey)
-                : null),
+                : null) : Empty())),
             Props.YosysRunning
                 ? Button(L("Cancel Yosys experiment"), () => Props.CancelYosys?.Invoke())
                     .IsEnabled(Props.CancelYosys is not null)
@@ -491,35 +572,35 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                         .IsEnabled(!Props.Stale && !Props.ToolsLoading && !Props.NextpnrRunning && !Props.OpenRoadRunning && hasWslRuntime &&
                             PhysicalWorkspaceProjection.IsExperimentTop(experimentTop) && Props.RunYosys is not null)
                         .AutomationName(L("Explicitly run pinned WSL Yosys on the accepted RTL snapshot")),
-                    Button(L("Run iCE40 HX-family synthesis"), () =>
+                    fpga ? Button(L("Run iCE40 HX-family synthesis"), () =>
                             Props.RunYosys?.Invoke(experimentInput.ArtifactId, experimentTop,
                                 YosysWslAnalysisMode.Ice40HxSynthesis))
                         .IsEnabled(!Props.Stale && !Props.ToolsLoading && !Props.NextpnrRunning && !Props.OpenRoadRunning && hasWslRuntime &&
                             PhysicalWorkspaceProjection.IsExperimentTop(experimentTop) && Props.RunYosys is not null)
-                        .AutomationName(L("Explicitly synthesize the accepted RTL for the pinned iCE40 HX-family Yosys flow")),
-                    Button(L("Estimate SKY130 HD standard-cell area"), () =>
+                        .AutomationName(L("Explicitly synthesize the accepted RTL for the pinned iCE40 HX-family Yosys flow")) : Empty(),
+                    !fpga ? Button(L("Estimate SKY130 HD standard-cell area"), () =>
                             Props.RunYosys?.Invoke(experimentInput.ArtifactId, experimentTop,
                                 YosysWslAnalysisMode.Sky130HdAreaEstimation))
                         .IsEnabled(!Props.Stale && !Props.ToolsLoading && !Props.NextpnrRunning && !Props.OpenRoadRunning && hasWslRuntime &&
                             hasSky130HdLiberty && PhysicalWorkspaceProjection.IsExperimentTop(experimentTop) &&
                             Props.RunYosys is not null)
-                        .AutomationName(L("Explicitly map the accepted RTL to the pinned SKY130 HD Liberty library for a pre-placement area estimate"))),
-            currentHxNetlist && hasNextpnrWslRuntime && Props.NextpnrRunning
+                        .AutomationName(L("Explicitly map the accepted RTL to the pinned SKY130 HD Liberty library for a pre-placement area estimate")) : Empty()),
+            fpga && currentHxNetlist && hasNextpnrWslRuntime && Props.NextpnrRunning
                 ? Button(L("Cancel nextpnr placement/routing"), () => Props.CancelNextpnr?.Invoke())
                     .IsEnabled(Props.CancelNextpnr is not null)
                     .AutomationName(L("Cancel the active isolated nextpnr experiment"))
-                : currentHxNetlist && hasNextpnrWslRuntime
+                : fpga && currentHxNetlist && hasNextpnrWslRuntime
                     ? Button(L("Run boardless nextpnr HX8K experiment"), () =>
                             Props.RunNextpnr?.Invoke(experimentInput!.ArtifactId, experimentTop))
                         .IsEnabled(!Props.Stale && !Props.ToolsLoading && !Props.NextpnrRunning && !Props.OpenRoadRunning &&
                             Props.RunNextpnr is not null)
                         .AutomationName(L("Explicitly run pinned nextpnr on the current exact Yosys HX netlist"))
                     : Empty(),
-            hasOpenRoadWslRuntime && Props.OpenRoadRunning
+            !fpga && hasOpenRoadWslRuntime && Props.OpenRoadRunning
                 ? Button(L("Cancel OpenROAD routing experiment"), () => Props.CancelOpenRoad?.Invoke())
                     .IsEnabled(Props.CancelOpenRoad is not null)
                     .AutomationName(L("Cancel the active isolated OpenROAD experiment"))
-                : hasOpenRoadWslRuntime
+                : !fpga && hasOpenRoadWslRuntime
                     ? Button(L("Run SKY130 HD OpenROAD routing experiment"), () =>
                         {
                             setRouteDefCopyStatus?.Invoke(null);
@@ -530,14 +611,14 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                             PhysicalWorkspaceProjection.IsExperimentTop(experimentTop) && Props.RunOpenRoad is not null)
                 .AutomationName(L("Explicitly run the pinned Yosys and OpenROAD SKY130 HD routing experiment on the selected RTL snapshot"))
                     : Empty(),
-            hasOpenRoadWslRuntime
+            !fpga && hasOpenRoadWslRuntime
                 ? InspectorLine(L("OpenROAD experiment geometry"), L("Experimental 100 µm die, 5 µm core margin, 25% placement density; sample-only virtual-clock SDC for timing smoke"))
                 : Empty(),
-            hasOpenRoadWslRuntime
+            !fpga && hasOpenRoadWslRuntime
                 ? TextBlock(L("Pinned SKY130 HD OpenROAD placement, global/detailed routing and virtual-clock STA smoke available; target timing acceptance/PEX/power/signoff NotRun; lineage Unmapped"))
                     .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
                 : Empty(),
-            powerActivity is not null && experimentInput?.ArtifactId == powerActivity.ArtifactId &&
+            !fpga && powerActivity is not null && experimentInput?.ArtifactId == powerActivity.ArtifactId &&
                 string.Equals(experimentInput?.Sha256, powerActivity.SourceSha256, StringComparison.OrdinalIgnoreCase) &&
                 experimentTop == powerActivity.Top
                 ? VStack(4,
@@ -549,31 +630,34 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                             .IsEnabled(!Props.Stale && !Props.ToolsLoading && !Props.YosysRunning && !Props.NextpnrRunning && !Props.OpenRoadRunning && hasPowerRuntimes && Props.RunPower is not null)
                             .AutomationName(L("Explicitly run the pinned synthetic activity power experiment")),
                     Props.PowerResult is { } powerResult
-                        ? VStack(4,
-                            TextBlock(L(PhysicalExperimentSummary.Power(powerResult))).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                        ? Section("ϟ", L("Power"),
+                            Receipt(powerResult.Status, powerResult.Message, () => PhysicalExperimentSummary.Power(powerResult)),
+                            Table((L("Synthetic activity total"), PhysicalExperimentSummary.SyntheticPowerTotal(powerResult), experimentScope),
+                                (L("Direct VCD annotated pins"), Count(powerResult.DirectVcdAnnotatedPinCount), experimentScope),
+                                (L("Unannotated cell pins"), Count(powerResult.UnannotatedCellPinCount), experimentScope)),
                             InspectorLine(L("Power report"), powerResult.PowerReport),
+                            Evidence(VStack(4,
                             InspectorLine(L("VCD annotation"), powerResult.ActivityAnnotationReport),
                             InspectorLine(L("Activity VCD SHA"), powerResult.ActivityVcdSha256),
-                            InspectorLine(L("Activity receipt SHA"), powerResult.ActivityReceiptSha256))
+                            InspectorLine(L("Activity receipt SHA"), powerResult.ActivityReceiptSha256))))
                         : Empty())
                 : Empty(),
-            TextBlock(L(hasWslRuntime
-                ? hasNextpnrWslRuntime
-                    ? hasSky130HdLiberty
-                        ? "Pinned WSL Yosys, SKY130 HD Liberty area estimate, and nextpnr boardless experiment available; timing/power/signoff NotRun; lineage Unmapped"
-                        : "Pinned WSL Yosys and nextpnr boardless experiment available; board pinout/timing/verification NotRun; lineage Unmapped"
-                    : hasSky130HdLiberty
-                        ? "Pinned WSL Yosys generic, iCE40 HX-family synthesis and SKY130 HD Liberty area estimate available; nextpnr runtime unavailable; lineage Unmapped"
-                        : "Pinned WSL Yosys generic and iCE40 HX-family synthesis are available; nextpnr runtime unavailable; lineage Unmapped"
-                : "Unmapped · pinned isolated WSL Yosys runtime unavailable"))
-                .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
-            experimentResult, nextpnrResult, openRoadResult);
+            TextBlock(L(fpga
+                ? "Boardless FPGA experiment only; board constraints and timing not admitted."
+                : "ASIC sample experiments only; project timing, PEX and signoff not admitted."))
+                .FontSize(12).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap));
 
-        Element overview = VStack(10,
-            TextBlock(L("Publication prerequisites")).Bold().FontSize(17),
-            prerequisiteTable,
-            netlistSummary,
-            experimentPanel,
+        Element overview = VStack(12,
+            Section(fpga ? "▥" : "▣", fpga ? "FPGA · iCE40" : "ASIC · SKY130 HD",
+                TextBlock(L(fpga
+                    ? "FPGA synthesis and boardless place/route; no board acceptance."
+                    : "ASIC area, placement, routing, timing and power observations; no signoff."))
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                Table((L("Bound reports"), observed.Reports.Count.ToString(CultureInfo.InvariantCulture), L("Observed / Unqualified")),
+                    (L("Report candidates"), data.TotalReportCandidates.ToString(CultureInfo.InvariantCulture), L("Shared inventory")))),
+            experimentPanel, experimentResult, nextpnrResult, openRoadResult,
+            evidence || experimentInput is null
+                ? Section("≡", L("Publication prerequisites"), prerequisiteTable, netlistSummary) : Empty(),
             observed.HasObservations
                 ? VStack(5,
                     TextBlock(L("Observed reports · ") + observed.Reports.Count +
@@ -593,33 +677,31 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                             .AutomationName(L("Open bounded physical report manifest inventory")),
                         Button(L("Inspect RTL"), () => Props.Navigate(WorkbenchView.Rtl))
                             .AutomationName(L("Open RTL without starting EDA")))),
-            HStack(8,
-                TextBlock(L("OpenSTA: ") + openStaRuntimeStatus + " · " +
-                    L("OpenROAD WSL experiment runtime: ") + openRoadRuntimeStatus)
-                    .FontSize(12).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+            Section("⚙", L("Tool readiness"),
+                !fpga ? TextBlock(L("OpenSTA: ") + (evidence ? openStaRuntimeStatus : ToolStatus("opensta")))
+                    .FontSize(12).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap) : Empty(),
+                !fpga ? TextBlock(L("OpenROAD WSL experiment runtime: ") +
+                    (evidence ? openRoadRuntimeStatus : hasOpenRoadWslRuntime ? L("Declared runtime") : ToolStatus("openroad")))
+                    .FontSize(12).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap) : Empty(),
                 Button(L("Tool Center"), () => Props.Navigate(WorkbenchView.Tools))
                     .AutomationName(L("Open Tool Center to inspect physical tool profile")),
-                Props.ToolInspecting
+                fpga && Props.ToolInspecting
                     ? Button(L("Cancel tool inspection"), () => Props.CancelToolInspection?.Invoke())
                         .IsEnabled(Props.CancelToolInspection is not null)
                         .AutomationName(L("Cancel the running external tool inspection"))
-                    : Button(L("Check nextpnr --version once"), () =>
+                    : fpga ? Button(L("Check nextpnr --version once"), () =>
                         Props.InspectNextpnrVersion?.Invoke("nextpnr-ice40"))
                         .IsEnabled(CanInspectNextpnrVersion())
-                        .AutomationName(L("Explicitly check the pinned nextpnr version once; no design input is launched"))),
-            TextBlock(L(" · nextpnr-ice40 package: ") + ToolStatus("nextpnr-ice40"))
-                .FontSize(12).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
-            TextBlock(L(" · nextpnr HX8K data: ") + NextpnrTargetDataStatus())
-                .FontSize(12).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
-            TextBlock(nextpnrIdentitySummary)
-                .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
-                .AutomationName(nextpnrIdentitySummary),
-            TextBlock(L("Qualified Stage 8 runs require producer-bound netlist, target, constraints and ordered stage lineage, qualified pinned tool/runtime/PDK, and a reviewed isolated cancellable broker."))
-                .FontSize(11).Opacity(0.75),
-            TextBlock(L("Pinned boardless nextpnr experiment is available; Python-hook runtime and board constraints are not qualified for product design."))
-                .FontSize(11).Opacity(0.75),
-            TextBlock(L("Yosys and boardless nextpnr experiments are available; qualified physical design remains unavailable."))
-                .FontSize(11).Opacity(0.75));
+                        .AutomationName(L("Explicitly check the pinned nextpnr version once; no design input is launched")) : Empty(),
+                fpga ? TextBlock(L(" · nextpnr-ice40 package: ") + ToolStatus("nextpnr-ice40"))
+                    .FontSize(12).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap) : Empty(),
+                fpga ? TextBlock(L(" · nextpnr HX8K data: ") + NextpnrTargetDataStatus())
+                    .FontSize(12).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap) : Empty(),
+                fpga && evidence ? TextBlock(nextpnrIdentitySummary)
+                    .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                    .AutomationName(nextpnrIdentitySummary) : Empty()),
+            Evidence(TextBlock(L("Qualified Stage 8 runs require producer-bound netlist, target, constraints and ordered stage lineage, qualified pinned tool/runtime/PDK, and a reviewed isolated cancellable broker."))
+                .FontSize(11).Opacity(0.75).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)));
 
         Element reportInventory = VStack(7,
             HStack(8,
@@ -701,6 +783,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 PhysicalPane.Power => "No admitted activity, power methodology, voltage, coverage or power units. Unknown is not 0 W.",
                 PhysicalPane.Placement => "EXT13 OpenROAD can expose area, not bounded placement coordinates. Inspect Area or Reports.",
                 PhysicalPane.Routing => "No admitted routing/SPEF geometry or parasitic coverage. No native PnR viewer is launched.",
+                PhysicalPane.DrcLvs when fpga => "No admitted board pinout, PCF, clock or board acceptance. Boardless routing does not establish board readiness.",
                 PhysicalPane.DrcLvs => "No independently admitted DRC/LVS, waiver scope or signoff evidence.",
                 _ => "No producer-owned, validated physical report and matching scope."
             }));
@@ -709,38 +792,61 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         {
             PhysicalPane.Overview => overview,
             PhysicalPane.Reports => reportInventory,
-            PhysicalPane.Timing => observed.Reports.Any(r => r.Metrics.Any(m => m.Name is "wns" or "tns"))
-                ? metricRows(L("Timing / WNS / TNS · exact signs preserved"),
-                    m => m.Name is "wns" or "tns")
-                : WorkspaceChrome.Empty(L("No admitted timing values"),
-                    L("OpenSTA needs exact SDC, Liberty, netlist, corner and pinned time-unit configuration. No path IDs are published.")),
-            PhysicalPane.Area => observed.Reports.Any(r => r.Metrics.Any(m => m.Name is "design-area" or "utilization"))
-                ? metricRows(L("Area / utilization · observed method only"),
-                    m => m.Name is "design-area" or "utilization")
-                : WorkspaceChrome.Empty(L("No admitted area measurements"),
-                    L("A Yosys cell count is not um². OpenROAD needs exact Liberty/LEF, target, corner and constraints.")),
+            PhysicalPane.Timing => VStack(8,
+                !fpga && Props.OpenRoadResult is { } timingRun
+                    ? Section("◷", L("Experimental timing · Unqualified"), AsicTiming(timingRun)) : Empty(),
+                !fpga && Props.OpenStaResult is { } standalone
+                    ? Section("◷", "OpenSTA", Table((L("OpenSTA worst slack"),
+                        Number(standalone.WorstSlackNs, " ns"), timingScope))) : Empty(),
+                observed.Reports.Any(r => r.Metrics.Any(m => m.Name is "wns" or "tns"))
+                    ? metricRows(L("Timing / WNS / TNS · exact signs preserved"), m => m.Name is "wns" or "tns")
+                    : WorkspaceChrome.Empty(L("No admitted timing values"),
+                        L("OpenSTA needs exact SDC, Liberty, netlist, corner and pinned time-unit configuration. No path IDs are published."))),
+            PhysicalPane.Area or PhysicalPane.Placement => VStack(8,
+                !fpga && Props.OpenRoadResult is { } areaRun
+                    ? Section("▣", L("ASIC placement and routing results"), AsicArea(areaRun)) : Empty(),
+                fpga && Props.NextpnrResult is { } resourceRun
+                    ? Section("▥", L("FPGA resource utilization"), FpgaResources(resourceRun)) : Empty(),
+                observed.Reports.Any(r => r.Metrics.Any(m => m.Name is "design-area" or "utilization"))
+                    ? metricRows(L("Area / utilization · observed method only"), m => m.Name is "design-area" or "utilization")
+                    : unavailable),
+            PhysicalPane.Routing or PhysicalPane.DrcLvs => VStack(8,
+                !fpga && Props.OpenRoadResult is { } routeRun
+                    ? Section("▣", L("Routing / DRC / power grid"), AsicRouting(routeRun)) : Empty(),
+                fpga && pane == PhysicalPane.Routing && Props.NextpnrResult is { } pnrRun
+                    ? Section("▥", L("FPGA resource utilization"), FpgaResources(pnrRun)) : Empty(),
+                unavailable),
+            PhysicalPane.Power => VStack(8,
+                !fpga && Props.PowerResult is { } powerRun
+                    ? Section("ϟ", L("Power"), Receipt(powerRun.Status, powerRun.Message,
+                        () => PhysicalExperimentSummary.Power(powerRun)),
+                        Table((L("Synthetic activity total"), PhysicalExperimentSummary.SyntheticPowerTotal(powerRun), experimentScope),
+                            (L("Direct VCD annotated pins"), Count(powerRun.DirectVcdAnnotatedPinCount), experimentScope),
+                            (L("Unannotated cell pins"), Count(powerRun.UnannotatedCellPinCount), experimentScope)),
+                        InspectorLine(L("Power report"), powerRun.PowerReport)) : Empty(),
+                unavailable),
             _ => unavailable
         };
 
         Element inspector = selectedRun is not null
             ? ScrollView(VStack(5,
                 TextBlock(L("Run provenance · unqualified")).Bold().FontSize(16),
-                InspectorLine(L("Report ID"), selectedRun.ReportArtifactId),
-                InspectorLine(L("Tool/version"), selectedRun.Tool + " / " + selectedRun.ToolVersion),
-                InspectorLine(L("Target"), selectedRun.Pins.TargetId),
-                InspectorLine(L("Technology"), selectedRun.Pins.Implementation.ToString()),
-                InspectorLine(L("Corner / mode"), selectedRun.Pins.Corner + " / " + selectedRun.Pins.Mode),
-                InspectorLine(L("Run"), selectedRun.Pins.RunId),
-                InspectorLine(L("Time unit"), selectedRun.Pins.TimeUnit),
-                InspectorLine(L("Unit config SHA"), selectedRun.Pins.TimeUnitConfigurationSha256),
-                InspectorLine(L("Report SHA"), selectedRun.ReportSha256),
-                InspectorLine(L("Snapshot SHA"), selectedRun.Pins.SnapshotSha256),
-                InspectorLine(L("Netlist SHA"), selectedRun.Pins.NetlistSha256),
-                InspectorLine(L("SDC SHA"), selectedRun.Pins.ConstraintsSha256),
-                InspectorLine(L("Liberty SHA"), selectedRun.Pins.LibertySha256),
-                InspectorLine(L("Technology SHA"), selectedRun.Pins.TechnologySha256),
-                InspectorLine(L("Device SHA"), selectedRun.Pins.DeviceSha256),
-                InspectorLine(L("Produced UTC"), selectedRun.ReportProducedUtc),
+                InspectorField(L("Report ID"), selectedRun.ReportArtifactId),
+                InspectorField(L("Tool/version"), selectedRun.Tool + " / " + selectedRun.ToolVersion),
+                InspectorField(L("Target"), selectedRun.Pins.TargetId),
+                InspectorField(L("Technology"), selectedRun.Pins.Implementation.ToString()),
+                InspectorField(L("Corner / mode"), selectedRun.Pins.Corner + " / " + selectedRun.Pins.Mode),
+                InspectorField(L("Run"), selectedRun.Pins.RunId),
+                InspectorField(L("Time unit"), selectedRun.Pins.TimeUnit),
+                InspectorField(L("Unit config SHA"), selectedRun.Pins.TimeUnitConfigurationSha256),
+                InspectorField(L("Report SHA"), selectedRun.ReportSha256),
+                InspectorField(L("Snapshot SHA"), selectedRun.Pins.SnapshotSha256),
+                InspectorField(L("Netlist SHA"), selectedRun.Pins.NetlistSha256),
+                InspectorField(L("SDC SHA"), selectedRun.Pins.ConstraintsSha256),
+                InspectorField(L("Liberty SHA"), selectedRun.Pins.LibertySha256),
+                InspectorField(L("Technology SHA"), selectedRun.Pins.TechnologySha256),
+                InspectorField(L("Device SHA"), selectedRun.Pins.DeviceSha256),
+                InspectorField(L("Produced UTC"), selectedRun.ReportProducedUtc),
                 Button(L("Copy unqualified summary"), () => CopyRun(PhysicalRunSelection.From(selectedRun)))
                     .AutomationName(L("Copy bounded unqualified physical report summary")),
                 copyStatus is { } feedback && feedback.Selection == runSelection
@@ -754,14 +860,14 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             : selectedCandidate is not null
                 ? ScrollView(VStack(5,
                     TextBlock(L("Manifest candidate · NoAdapter")).Bold().FontSize(16),
-                    InspectorLine(L("Artifact ID"), selectedCandidate.ArtifactId),
-                    InspectorLine(L("Format"), selectedCandidate.Format),
-                    InspectorLine(L("Path"), selectedCandidate.RelativePath),
-                    InspectorLine(L("Declared SHA"), selectedCandidate.DeclaredSha256),
-                    InspectorLine(L("Observed SHA"), selectedCandidate.ObservedSha256),
-                    InspectorLine(L("Declared size"), selectedCandidate.DeclaredBytes?.ToString()),
-                    InspectorLine(L("Observed size"), selectedCandidate.ObservedBytes.ToString()),
-                    InspectorLine(L("Integrity"), selectedCandidate.Inspection),
+                    InspectorField(L("Artifact ID"), selectedCandidate.ArtifactId),
+                    InspectorField(L("Format"), selectedCandidate.Format),
+                    InspectorField(L("Path"), selectedCandidate.RelativePath),
+                    InspectorField(L("Declared SHA"), selectedCandidate.DeclaredSha256),
+                    InspectorField(L("Observed SHA"), selectedCandidate.ObservedSha256),
+                    InspectorField(L("Declared size"), selectedCandidate.DeclaredBytes?.ToString()),
+                    InspectorField(L("Observed size"), selectedCandidate.ObservedBytes.ToString()),
+                    InspectorField(L("Integrity"), selectedCandidate.Inspection),
                     TextBlock(L("Published report text · candidate only")).Bold(),
                     selectedCandidatePreview?.Text is { } candidateText
                         ? TextBlock(UiSafetyPolicy.Preview(candidateText, 16_000))
@@ -780,14 +886,34 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                         .FontSize(12).Opacity(0.75)
                         .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)).Padding(8);
 
-        return VStack(6,
+        bool busy = Props.YosysRunning || Props.NextpnrRunning || Props.OpenRoadRunning ||
+            Props.OpenStaRunning || Props.PowerRunning || Props.ToolInspecting;
+        void SwitchTechnology(bool nextFpga)
+        {
+            if (busy || nextFpga == fpga) return;
+            setFpga?.Invoke(nextFpga);
+            setPane?.Invoke(0);
+            SelectRun(null);
+            setSelection?.Invoke(null);
+            setLeft?.Invoke(null);
+            setRight?.Invoke(null);
+        }
+        Element header = VStack(6,
             WorkspaceChrome.Header(L("Physical Design · report workbench"),
                 L("Read-only reports · independently pinned observations only · no automatic EDA"), Props.Stale,
                 L("Stale capture"), L("Structural only")),
+            HStack(8,
+                Button((fpga ? "▣ " : "● ") + "ASIC · SKY130 HD", () => SwitchTechnology(false))
+                    .IsEnabled(!busy).AutomationName("ASIC workspace"),
+                Button((fpga ? "● " : "▥ ") + "FPGA · iCE40", () => SwitchTechnology(true))
+                    .IsEnabled(!busy).AutomationName("FPGA workspace"),
+                Button(L(evidence ? "Hide technical evidence" : "Show technical evidence"),
+                    () => setEvidence?.Invoke(!evidence)).AutomationName(evidence
+                        ? "Hide technical evidence" : "Show technical evidence")),
             HStack(12,
                 ComboBox(panes, Math.Clamp(paneIndex, 0, panes.Length - 1),
                     i => { setPane?.Invoke(i); setMetricPage?.Invoke(0); })
-                    .Width(175).AutomationName(L("Select Physical Design subview")),
+                    .IsEnabled(!busy).Width(175).AutomationName(L("Select Physical Design subview")),
                 observed.HasObservations
                     ? ComboBox(runChoices, currentRunIndex, i => {
                         SelectRun(i > 0 && i <= observed.Reports.Count
@@ -801,8 +927,9 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 L(" · Evidence: ") + data.EvidenceState +
                 L(" · Reports: ") + observed.Reports.Count + L(" bound / ") +
                 data.TotalReportCandidates + L(" candidate(s)"))
-                .FontSize(11).Opacity(0.75),
-            Props.Stale
+                .FontSize(11).Opacity(0.75).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap));
+        bool showInspector = pane == PhysicalPane.Reports || selectedRun is not null || selectedCandidate is not null;
+        Element body = Props.Stale
                 ? VStack(8,
                     WorkspaceChrome.Empty(L("STALE · retained accepted publication"),
                         L("Previous selections and physical values are disabled. Re-open and revalidate the publication.")),
@@ -817,17 +944,20 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                             .IsEnabled(Props.Browse is not null)
                             .AutomationName(L("Open a publication through the existing StudioWorkspaceLoader")))
                     : Grid(
-                        columns: [GridSize.Star(), GridSize.Px(290)],
+                        columns: [GridSize.Star(), GridSize.Px(showInspector ? 290 : 0)],
                         rows: [GridSize.Star()],
                         ScrollView(VStack(8, center, WorkspaceChrome.Disclaimer(L(
                             "Published observations are UNQUALIFIED. No C# ↔ RTL equivalence or hardware proof is inferred."))).Padding(6))
                             .Grid(row: 0, column: 0),
-                        inspector.Grid(row: 0, column: 1)
-                    ).Height(505),
-            observed.Rejections.Count == 0 ? Empty()
+                        (showInspector ? inspector : Empty()).Grid(row: 0, column: 1)
+                    );
+        return Grid(columns: [GridSize.Star()], rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
+            header.Grid(row: 0, column: 0),
+            body.Grid(row: 1, column: 0),
+            (observed.Rejections.Count == 0 ? Empty()
                 : TextBlock(L("Blocked host binding(s): ") + observed.Rejections.Count +
                     " · " + UiSafetyPolicy.Preview(observed.Rejections[0], 220))
-                    .FontSize(11)
-        );
+                    .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)).Grid(row: 2, column: 0))
+            .VAlign(Microsoft.UI.Xaml.VerticalAlignment.Stretch);
     }
 }

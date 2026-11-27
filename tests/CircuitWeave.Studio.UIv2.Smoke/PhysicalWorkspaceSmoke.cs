@@ -138,6 +138,9 @@ internal static class PhysicalWorkspaceSmoke
             "\"a\":{\"type\":\"SB_LUT4\"},\"b\":{\"type\":\"SB_CARRY\"}," +
             "\"c\":{\"type\":\"SB_DFFES\"}}}}}", DigestA, DigestB,
             YosysWslAnalysisMode.Ice40HxSynthesis);
+        check(PhysicalExperimentSummary.YosysCells(completedHx).Count > 0 &&
+            PhysicalExperimentSummary.YosysCells(completedHx with { Status = ToolRunStatus.Blocked }).Count == 0,
+            "Physical workspace synthesis table uses only completed experiment results");
         string hxDisplay = PhysicalExperimentSummary.Yosys(completedHx);
         check(hxDisplay.Contains("CompletedUnqualified", StringComparison.Ordinal) &&
               hxDisplay.Contains("SB_CARRY=1", StringComparison.Ordinal) &&
@@ -249,6 +252,12 @@ internal static class PhysicalWorkspaceSmoke
             "\"SB_IO\":{\"used\":128,\"available\":256}," +
             "\"ICESTORM_RAM\":{\"used\":0,\"available\":32}," +
             "\"ICESTORM_PLL\":{\"used\":0,\"available\":2}}}");
+        check(PhysicalExperimentSummary.NextpnrResources(completedNextpnr).Count > 0 &&
+            PhysicalExperimentSummary.NextpnrResources(completedNextpnr with { ReportJson = "{}" }).Count == 0 &&
+            PhysicalExperimentSummary.NextpnrResources(completedNextpnr with { Status = ToolRunStatus.Cancelled }).Count == 0 &&
+            PhysicalExperimentSummary.NextpnrResources(completedNextpnr with
+                { ReportJson = """{"utilization":{"ICESTORM_LC":{"used":4,"available":2}}}""" }).Count == 0,
+            "Physical workspace FPGA resource table fails closed for missing, cancelled and invalid counts");
         string nextpnrDisplay = PhysicalExperimentSummary.Nextpnr(completedNextpnr);
         check(nextpnrDisplay.Contains("CompletedUnqualified", StringComparison.Ordinal) &&
               nextpnrDisplay.Contains("ICESTORM_LC=34/7680", StringComparison.Ordinal) &&

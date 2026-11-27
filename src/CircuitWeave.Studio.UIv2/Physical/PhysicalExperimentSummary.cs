@@ -8,6 +8,54 @@ namespace CircuitWeave.Studio.UIv2.Physical;
 /// <summary>Shared user-visible summaries for explicit, unqualified physical experiments.</summary>
 internal static class PhysicalExperimentSummary
 {
+    // Display-only rows from already returned, bounded experiment receipts, not arbitrary manifest candidates.
+    internal sealed record ResourceRow(string Name, int Used, int Available);
+
+    internal static IReadOnlyList<ResourceRow> NextpnrResources(NextpnrWslPhysicalResult result)
+    {
+        if (result.Status != ToolRunStatus.CompletedUnqualified || result.ReportJson is not { Length: > 0 and <= 1048576 } json)
+            return [];
+        try
+        {
+            using JsonDocument report = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32 });
+            JsonElement utilization = report.RootElement.GetProperty("utilization");
+            List<ResourceRow> rows = [];
+            foreach (string name in new[] { "ICESTORM_LC", "SB_IO", "ICESTORM_RAM", "ICESTORM_PLL" })
+            {
+                if (!utilization.TryGetProperty(name, out JsonElement row)) continue;
+                if (!row.TryGetProperty("used", out JsonElement u) || u.ValueKind != JsonValueKind.Number ||
+                    !u.TryGetInt32(out int used) || !row.TryGetProperty("available", out JsonElement a) ||
+                    a.ValueKind != JsonValueKind.Number || !a.TryGetInt32(out int available) ||
+                    used < 0 || available < 0 || used > available) return [];
+                rows.Add(new(name, used, available));
+            }
+            return rows.AsReadOnly();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException) { return []; }
+    }
+
+    internal static IReadOnlyList<KeyValuePair<string, int>> YosysCells(YosysWslStructuralResult result)
+    {
+        if (result.Status != ToolRunStatus.CompletedUnqualified || result.Json is null ||
+            result.Json.Length > 1048576 || string.IsNullOrEmpty(result.Top) ||
+            result.AnalysisMode == YosysWslAnalysisMode.Sky130HdAreaEstimation) return [];
+        try
+        {
+            using JsonDocument json = JsonDocument.Parse(result.Json, new JsonDocumentOptions { MaxDepth = 32 });
+            JsonElement cells = json.RootElement.GetProperty("modules").GetProperty(result.Top).GetProperty("cells");
+            Dictionary<string, int> counts = new(StringComparer.Ordinal);
+            foreach (JsonProperty cell in cells.EnumerateObject())
+            {
+                string? type = cell.Value.GetProperty("type").GetString();
+                if (string.IsNullOrEmpty(type) || type.Length > 128) return [];
+                counts[type] = counts.GetValueOrDefault(type) + 1;
+                if (counts.Count > 128) return [];
+            }
+            return counts.OrderBy(m => m.Key, StringComparer.Ordinal).ToArray();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException) { return []; }
+    }
+
     internal static string OpenSta(OpenStaWslTimingResult result) =>
         result.Status + " · " + result.Message +
         Pin("source SHA-256", result.SourceSha256) + Pin("mapped netlist SHA-256", result.NetlistSha256) +
@@ -137,8 +185,9 @@ internal static class PhysicalExperimentSummary
             : detail;
     }
 
-    internal static string Power(OpenRoadWslPhysicalResult result)
+    internal static string? SyntheticPowerTotal(OpenRoadWslPhysicalResult result)
     {
+        if (result.Status != ToolRunStatus.CompletedUnqualified) return null;
         string? total = null;
         if (result.PowerReport is { } report)
         {
@@ -149,6 +198,12 @@ internal static class PhysicalExperimentSummary
                 CultureInfo.InvariantCulture, out double watts) && double.IsFinite(watts) && watts >= 0)
                 total = (watts * 1000).ToString("0.#######", CultureInfo.InvariantCulture) + " mW";
         }
+        return total;
+    }
+
+    internal static string Power(OpenRoadWslPhysicalResult result)
+    {
+        string? total = SyntheticPowerTotal(result);
         return result.Status + " · " + result.Message + (total is null ? "" : " · synthetic vector activity estimate total=" + total) +
         Pin("source SHA-256", result.SourceSha256) +
         Pin("activity VCD SHA-256", result.ActivityVcdSha256) + Pin("activity receipt SHA-256", result.ActivityReceiptSha256) +
