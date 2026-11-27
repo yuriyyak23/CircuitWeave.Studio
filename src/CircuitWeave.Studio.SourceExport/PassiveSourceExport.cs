@@ -421,7 +421,7 @@ public static class PassiveSourceExport
         byte[] manifest = Manifest(plan);
         string final = Path.Combine(parent, "HardwareExport-" + Hash(manifest)[..24]);
         string stage = Path.Combine(parent, ".cw-source-stage-" + Guid.NewGuid().ToString("N"));
-        if (Directory.Exists(final) || File.Exists(final)) throw new IOException("Export already exists; no overwrite.");
+        if (Directory.Exists(final) || File.Exists(final)) throw new IOException("Export already exists at '" + final + "'; no files were overwritten. Choose another export folder or inspect the existing export.");
         CheckDestination();
         if (Directory.Exists(stage) || File.Exists(stage)) throw new IOException("Staging name occupied.");
         Directory.CreateDirectory(stage);
@@ -452,6 +452,11 @@ public static class PassiveSourceExport
             CheckPath(stage);
             Directory.Move(stage, final);
             return final;
+        }
+        catch (OperationCanceledException ex) when (token.IsCancellationRequested)
+        {
+            // Do not recursively delete a stage that another process might have replaced.
+            throw new OperationCanceledException("Export canceled; inspect retained staging directory: " + stage, ex, token);
         }
         catch (Exception ex)
         {

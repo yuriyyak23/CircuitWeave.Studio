@@ -57,7 +57,9 @@ internal static class HardwareSourceExportDialog
         CancellationToken token = cancellation.Token;
         var completion = new TaskCompletionSource<object?>();
         var diagnosticLines = new List<string>();
+        var operationHistory = new List<string>();
         string? resultPath = null;
+        string exportOutcome = "Export has not been attempted.";
 
         var inputText = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var scopeText = new TextBlock { TextWrapping = TextWrapping.Wrap };
@@ -82,6 +84,7 @@ internal static class HardwareSourceExportDialog
         var export = new Button { Content = "Export draft", IsEnabled = false };
         var copyDiagnostics = new Button { Content = "Copy diagnostics" };
         var copyResult = new Button { Content = "Copy result path", IsEnabled = false };
+        var openResult = new Button { Content = "Open export folder", IsEnabled = false };
         var close = new Button { Content = "Close" };
         var resultText = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var destinationText = new TextBlock { Text = "Export folder: not selected", TextWrapping = TextWrapping.Wrap };
@@ -131,7 +134,8 @@ internal static class HardwareSourceExportDialog
         void InvalidatePlan()
         {
             plan = null;
-            resultPath = null; resultText.Text = ""; copyResult.IsEnabled = false;
+            resultPath = null; resultText.Text = ""; copyResult.IsEnabled = false; openResult.IsEnabled = false;
+            exportOutcome = "Export has not been attempted for the current selection.";
             summary.Text = $"Selected source files: {selected.Count}. Required dependencies may add files to the export.";
             UpdateExportState();
         }
@@ -209,7 +213,21 @@ internal static class HardwareSourceExportDialog
             results.Items.Clear();
             diagnosticLines.Add(ex.ToString());
             results.Items.Add(new TextBlock { Text = ex.ToString(), TextWrapping = TextWrapping.Wrap });
-            status.Text = "Action blocked. Correct the issue below and retry; no files were exported.";
+            status.Text = "Action failed. See the details below.";
+        }
+        void RefreshPlannedOutput()
+        {
+            if (plan is null || destination is null || destinationError is not null) return;
+            try
+            {
+                string expected = PassiveSourceExport.DestinationPath(plan, destination);
+                resultText.Text = "Output will be saved in a new subfolder:\n" + expected +
+                    "\nSelect Export draft to write these files.";
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or NotSupportedException)
+            {
+                resultText.Text = "Cannot determine output path: " + ex.Message;
+            }
         }
         async Task<string?> PickFolder()
         {
@@ -252,8 +270,11 @@ internal static class HardwareSourceExportDialog
             if (busy) return;
             string? picked = await PickFolder();
             if (picked is null || closed) return;
+            resultPath = null; resultText.Text = ""; copyResult.IsEnabled = false; openResult.IsEnabled = false;
+            exportOutcome = "Export has not been attempted for the selected destination.";
             destination = picked; destinationText.Text = "Export folder: " + destination;
             ValidateDestination();
+            RefreshPlannedOutput();
         };
         analyze.Click += async (_, _) =>
         {
@@ -281,6 +302,7 @@ internal static class HardwareSourceExportDialog
             if (busy) return;
             if (inventory is null || selected.Count == 0) { status.Text = "Analyze first, then select at least one source file."; return; }
             if (inventory.Issues.Any(i => i.Code != "CWSE2004")) { status.Text = "Draft preparation is blocked by inventory issues. Review the diagnostics below."; return; }
+            resultPath = null; resultText.Text = ""; copyResult.IsEnabled = false; openResult.IsEnabled = false;
             SetBusy(true); plan = null;
             try
             {
@@ -307,6 +329,8 @@ internal static class HardwareSourceExportDialog
                     results.Items.Add(new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap });
                 if (diagnosticLines.Count > 200) results.Items.Add("Further entries omitted from view; Copy diagnostics includes all entries.");
                 status.Text = $"Draft plan: {plan.Preview.Roots.Length} selected types, {plan.Preview.Required.Length} required dependency types, {plan.Preview.Files.Length} output files. Dependencies can add unselected files. Compiler not run.";
+                exportOutcome = "Export has not been attempted for the current plan.";
+                RefreshPlannedOutput();
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) { if (!closed) ShowError(ex); }
@@ -316,21 +340,28 @@ internal static class HardwareSourceExportDialog
         {
             if (busy || plan is null || destination is null) return;
             ValidateDestination();
-            if (destinationError is not null) return;
+            if (destinationError is not null) { exportOutcome = "Export blocked: " + destinationError; return; }
             SetBusy(true);
             try
             {
                 var currentPlan = plan; string currentDestination = destination; string? publication = acceptedPath();
+                string expected = PassiveSourceExport.DestinationPath(currentPlan, currentDestination);
+                exportOutcome = "Export started. Expected output folder: " + expected;
+                operationHistory.Add(exportOutcome);
+                status.Text = "Exporting draft files…";
+                resultText.Text = exportOutcome;
                 string output = await Task.Run(() => PassiveSourceExport.WriteDraft(currentPlan, currentDestination, publication, token), token);
                 if (!closed)
                 {
-                    resultPath = output; copyResult.IsEnabled = true;
+                    resultPath = output; copyResult.IsEnabled = true; openResult.IsEnabled = true;
                     resultText.Text = "Draft source export saved to: " + output + "\nContains selected C# source files and export-manifest.json. No .csproj or Studio project was imported. Compiler not run.";
+                    exportOutcome = "Export completed. Output folder: " + output;
+                    operationHistory.Add(exportOutcome);
                     status.Text = "Draft source export completed. CompilerHandoffBlocked."; plan = null;
                 }
             }
-            catch (OperationCanceledException) { }
-            catch (Exception ex) { if (!closed) ShowError(ex); }
+            catch (OperationCanceledException ex) { if (!closed) { exportOutcome = "Export cancelled: " + ex.Message; operationHistory.Add(exportOutcome); resultText.Text = exportOutcome; status.Text = "Export cancelled."; } }
+            catch (Exception ex) { if (!closed) { exportOutcome = "Export failed: " + ex; operationHistory.Add(exportOutcome); resultText.Text = exportOutcome; ShowError(ex); } }
             finally { if (!closed) SetBusy(false); }
         };
         static Grid TwoButtons(Button first, Button second)
@@ -350,7 +381,10 @@ internal static class HardwareSourceExportDialog
             {
                 var data = new DataPackage();
                 data.SetText("Input: " + input + "\nRead root: " + workspaceRoot + "\nAdditional roots: " +
-                    string.Join("; ", additionalRoots) + "\n" + status.Text + "\n\n" + string.Join("\n\n", diagnosticLines));
+                    string.Join("; ", additionalRoots) + "\nExport folder: " + (destination ?? "not selected") +
+                    "\nDestination validation: " + (destinationError ?? "no current error") + "\n" + exportOutcome +
+                    "\n" + status.Text + "\n\nExport history:\n" + string.Join("\n", operationHistory) +
+                    "\n\n" + string.Join("\n\n", diagnosticLines));
                 Clipboard.SetContent(data); status.Text = "Diagnostics copied to clipboard.";
             }
             catch (Exception ex) { ShowError(ex); }
@@ -360,6 +394,21 @@ internal static class HardwareSourceExportDialog
             if (resultPath is null) return;
             try { var data = new DataPackage(); data.SetText(resultPath); Clipboard.SetContent(data); status.Text = "Export path copied to clipboard."; }
             catch (Exception ex) { ShowError(ex); }
+        };
+        openResult.Click += async (_, _) =>
+        {
+            if (resultPath is null || destination is null) return;
+            try
+            {
+                PassiveSourceExport.ValidateDestination(new WorkspaceScope(workspaceRoot, additionalRoots), destination, acceptedPath());
+                if (!StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(resultPath), Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination))) ||
+                    (File.GetAttributes(resultPath) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("The export folder is no longer the expected local directory.");
+                var folder = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(resultPath);
+                if (!await Windows.System.Launcher.LaunchFolderAsync(folder))
+                    throw new IOException("Windows could not open the export folder.");
+            }
+            catch (Exception ex) { if (!closed) ShowError(ex); }
         };
         close.Click += (_, _) => window.Close();
 
@@ -384,12 +433,9 @@ internal static class HardwareSourceExportDialog
         Grid.SetRow(rows, 1); body.Children.Add(rows);
         Grid.SetRow(controls, 2); body.Children.Add(controls);
         Grid.SetRow(results, 3); body.Children.Add(results);
-        var footer = new Grid { ColumnSpacing = 6 };
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        Grid.SetColumn(copyResult, 1); Grid.SetColumn(close, 2);
-        footer.Children.Add(copyDiagnostics); footer.Children.Add(copyResult); footer.Children.Add(close);
+        var footer = new StackPanel { Spacing = 6 };
+        footer.Children.Add(TwoButtons(copyDiagnostics, copyResult));
+        footer.Children.Add(TwoButtons(openResult, close));
         Grid.SetRow(footer, 4); body.Children.Add(footer);
         window.Content = body;
         UpdateExportState();
