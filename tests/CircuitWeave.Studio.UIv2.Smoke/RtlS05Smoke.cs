@@ -31,6 +31,14 @@ internal static class RtlS05Smoke
               RtlToolActionConcurrencyPolicy.ReadinessReason(false, false) is null,
             "disabled action guidance identifies serialization and profile loading instead of blaming artifact selection");
 
+        RtlTextMarker[] markerFixture = [new(42, "module ALU"), new(141, "interface bus"), new(420, "module alu")];
+        Check(RtlOutlineFilter.Apply(markerFixture, "aLu").Select(x => x.Line).SequenceEqual([42, 420]) &&
+              RtlOutlineFilter.Apply(markerFixture, "141") is [{ Line: 141 }],
+            "lexical marker filter ignores case, preserves order and supports line numbers");
+        Check(RtlOutlineFilter.Apply(markerFixture, "  ").Count == 3 &&
+              RtlOutlineFilter.Apply(markerFixture, new string('a', 129)).Count == 0,
+            "empty marker filter shows bounded list and oversized query is rejected");
+
         StudioWorkspaceSession Fixture(
             string? text = "module demo;\n  logic a;\r\nendmodule\n",
             string projectId = "test-only",
@@ -359,6 +367,13 @@ internal static class RtlS05Smoke
               far.LineCount == 8003 && far.Pages > 200 &&
               far.Search("module last").Hits.Single().Line == 8002,
               "navigate indexed text beyond 65536-character prefix");
+        var farPrefix = RtlTextProjection.Create(farText);
+        Check(far.Pages > farPrefix.Pages &&
+              !RtlIndexedTextProjection.CanAdvance(farPrefix.Pages - 1, farPrefix, null) &&
+              RtlIndexedTextProjection.CanAdvance(farPrefix.Pages - 1, farPrefix, far) &&
+              !RtlIndexedTextProjection.CanAdvance(far.Pages - 1, farPrefix, far) &&
+              !RtlIndexedTextProjection.CanAdvance(0, null, far),
+              "next page follows indexed capture beyond prefix and stops at its final page");
         Check(far.Markers.Count == 2 && far.Markers[1].Line == 8002,
               "bounded lexical markers cover the entire accepted preview");
         int farPage = (8002 - 1) / RtlIndexedTextProjection.LinesPerPage;
