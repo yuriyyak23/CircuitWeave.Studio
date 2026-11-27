@@ -46,3 +46,7 @@ The launcher uses Debug/x64 and forwards arguments to `CircuitWeave.Studio.UIv2.
 - [Roadmap and history](docs/roadmap/README.md), [open owner tasks](docs/current/BLOCKERS.md) and [architecture decisions](docs/adr/README.md)
 - [External tool setup](docs/architecture/EXTERNAL_TOOL_SETUP.md), [security model](docs/architecture/SECURITY_AND_UI.md) and [source/license policy](docs/sources/README.md)
 - [Contributing](CONTRIBUTING.md) and [GPL-3.0 license](LICENSE)
+
+### Local C# hardware source draft export
+
+See [Hardware Source Export draft](docs/implementation/HARDWARE_SOURCE_EXPORT_DRAFT.md). This passive local authoring workflow is not compiler admission or producer evidence.

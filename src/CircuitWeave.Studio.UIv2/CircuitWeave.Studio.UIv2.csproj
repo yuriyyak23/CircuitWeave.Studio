@@ -26,6 +26,7 @@
              CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../CircuitWeave.Studio.SourceExport/CircuitWeave.Studio.SourceExport.csproj" />
     <ProjectReference Include="../CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
     <ProjectReference Include="../CircuitWeave.Studio.ToolProviders/CircuitWeave.Studio.ToolProviders.csproj" />
     <ProjectReference Include="../CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
