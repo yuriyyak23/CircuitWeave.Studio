@@ -4,6 +4,64 @@ CircuitWeave Studio is a Windows x64 workbench for authoring C# hardware source 
 
 UIv2 opens publications through `StudioWorkspaceLoader`. The admitted snapshot supplies the C# Sources, HWIR, SystemVerilog, waveform and report views. Source, HWIR and RTL navigation uses exact endpoints when the publisher supplies them and the loader validates them. Hardware output retains its declared scope. Independent verification, target qualification and physical signoff each require evidence specific to that claim.
 
+## Purpose and project goals
+
+CircuitWeave Studio brings source inspection, hardware artifacts and engineering evidence into one desktop workspace. Its goal is to let an engineer move from a C# hardware design input to a reviewable Core publication, then inspect its structure, RTL, diagnostics and related results without losing the identity and provenance of the artifacts.
+
+The workbench supports both exploration of existing publications and explicitly requested production workflows. A local source draft helps prepare inputs; a Core publication carries producer-owned artifacts; and verification or physical implementation requires additional, separately scoped evidence. Current support and outstanding acceptance are recorded in [status](docs/current/STATUS.md) and [owner tasks](docs/current/BLOCKERS.md).
+
+### Project boundaries
+
+```mermaid
+flowchart TD
+    Input["C# project or captured input"] --> Studio["Studio UIv2"]
+    Studio -->|"Explicit capture and build request"| Core["CircuitWeave Core"]
+    HB["HardwareBridge provenance"] -.->|"Where required"| Core
+    Core -->|"Versioned publication"| Loader["Studio publication loader"]
+    Loader --> Views["Sources, HWIR, RTL and reports"]
+    Studio -->|"Explicit approved action"| Tools["Pinned external tools"]
+    Golden["HybridCPU Golden ISE"] -.->|"Reference in selected workflows"| Studio
+```
+
+| Component | Responsibility |
+|---|---|
+| **Studio** | Windows workbench, local draft preparation, explicit orchestration and approvals, publication admission, navigation and presentation. |
+| **CircuitWeave Core** | Supported project evaluation/capture, hardware admission and semantics, HWIR and RTL production, artifact identities and publication. |
+| **HardwareBridge** | Compiler-input provenance for applicable external compiler routes; ordinary supported Core capture does not universally require HardwareBridge. |
+| **External tools** | Separately configured capabilities such as diagnostics, simulation and physical experiments; availability depends on the specific provider and pins. |
+| **Golden ISE / independent verification** | Reference or verification for explicitly defined scenarios; neither is inferred from visual similarity or a successful tool exit. |
+
+The arrows describe ownership and data flow, not a claim that every input supports every stage. See [interface and dependency rules](docs/architecture/INTERFACES.md) and the [compatibility and evidence matrix](docs/architecture/FORMATS_AND_EVIDENCE.md).
+
+## From source to an inspectable result
+
+```mermaid
+flowchart TD
+    Source["Select project or explicit sources"] --> Choice{"Choose workflow"}
+    Choice --> Draft["Local source draft"]
+    Choice --> Capture["Approved capture and Core request"]
+    Capture --> Production["Core admission and production"]
+    Production --> Publication["Versioned publication"]
+    Publication --> Admission["Studio validates and loads snapshot"]
+    Admission --> Inspect["Inspect available artifacts"]
+    Inspect --> Experiment["Optional approved tool experiment"]
+```
+
+A draft is a bounded local source selection, not evidence that hardware was admitted or RTL was generated. The Core route needs the supported request, runtime identities and approvals described in [publication and launch](docs/architecture/FILE_PUBLICATION_AND_LAUNCH.md#c-project-to-core-publication). If capture, generators, producer or publication admission cannot satisfy their prerequisites, the corresponding step remains blocked. Loading an existing publication can be useful independently of producing a new one.
+
+### Workspace areas
+
+| Area | What an engineer can inspect | Boundary |
+|---|---|---|
+| Sources and navigation | Project/source inventory, local drafts, documents, symbols and available source locations. | Exact source-to-HWIR/RTL navigation requires validated publisher-supplied endpoints. |
+| Bindings and HWIR | Available binding metadata, structural hardware graphs and diagnostics. | A structural graph describes its published scope; it does not alone establish behavioral equivalence. |
+| SystemVerilog and schematic | Published RTL, lexical module markers and available netlist or schematic views. | A lexical top hint is editable and is not an independently verified top or design closure. |
+| Simulation and waveforms | Available VCD data, timing observations and imported reports; selected tool handoffs where supported. | A sample waveform or imported report does not prove equivalence or cover all workloads. |
+| Verification and traceability | Published provenance, exact mappings and candidate evidence when present. | Missing or ambiguous relations stay unavailable; verification requires evidence bound to the claimed inputs and scope. |
+| Physical Design | Report previews and explicit bounded WSL synthesis, place-and-route or timing experiments for supported profiles. | Local sample results may be `CompletedUnqualified` / `Unmapped`; target qualification and signoff remain separate. |
+
+For the precise list of enabled commands, identity checks and prerequisites, use the [provider matrix](docs/architecture/PROVIDERS.md). Views can have partial or absent content depending on the loaded publication.
+
 ## Getting started and installation
 
 Start with the [installation and setup manual](docs/manuals/INSTALLATION.md). It covers the Windows x64 prerequisites, exact SDK, checkout and launch, WSL 2 setup, external-tool installation, local profile and troubleshooting. The [manuals index](docs/manuals/README.md) links to the detailed provider and publication guides.
@@ -59,6 +117,23 @@ The launcher uses Debug/x64 and forwards arguments to UIv2. With no project argu
 | Open a source-derived Golden subset | [Pinned Golden AddWord](docs/architecture/REAL_HYBRIDCPU_STARTUP.md) invokes Core through `Run-HybridCpu-AddWord.cmd` and opens its bounded HWIR candidate. The fixed Intel 8080 ADD action in the wizard is another HWIR-only candidate route with separate acceptance. |
 
 See the [C# HLS implementation and replay record](docs/implementation/GENERAL_CSHARP_HLS_IMPORT_2026-11-28.md), the [artifact and evidence matrix](docs/architecture/FORMATS_AND_EVIDENCE.md) and the [provider matrix](docs/architecture/PROVIDERS.md) for exact scope and prerequisites.
+
+## Repository guide
+
+| Path | Contents |
+|---|---|
+| [src](src) | UIv2 and portable Studio projects for contracts, loading, presentation, source navigation, traces and tool providers. |
+| [tests](tests) | Portable smoke, contract and integration checks, plus Windows UIv2 test projects. |
+| [samples](samples) | Example publications and inputs, including the synthetic HybridCPU workspace. |
+| [schemas](schemas) | Versioned project and artifact schema definitions. |
+| [config](config) | Example local configuration; machine-specific tool profiles are separate. |
+| [eng](eng) | Engineering scripts, including external-tool profile generation and checks. |
+| [CircuitWeave_External_Tools_Install](CircuitWeave_External_Tools_Install) | Optional installer, profiles, lock and inventories for external tools. |
+| [docs](docs) | Manuals, current status, architecture, whitebook, roadmap and decisions. |
+
+## Test and contribution guidance
+
+The portable smoke command in [Build and launch](#build-and-launch) exercises a subset of the repository. A Windows UIv2 build, interactive UI acceptance, external-tool execution and independent verification are different checks; passing one does not establish the others. For the applicable test matrix and trust rules, start with [CONTRIBUTING.md](CONTRIBUTING.md), [current status](docs/current/STATUS.md) and [open tasks](docs/current/BLOCKERS.md). Record the exact revision, command, environment and result when reporting validation.
 
 ## Evidence and documentation
 
