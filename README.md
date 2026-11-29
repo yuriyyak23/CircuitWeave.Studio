@@ -5,12 +5,24 @@ CircuitWeave Studio is a Windows x64 workbench for authoring C# hardware source 
 UIv2 opens publications through `StudioWorkspaceLoader`. The admitted snapshot supplies the C# Sources, HWIR, SystemVerilog, waveform and report views. Source, HWIR and RTL navigation uses exact endpoints when the publisher supplies them and the loader validates them. Hardware output retains its declared scope. Independent verification, target qualification and physical signoff each require evidence specific to that claim.
 
 <img width="1426" height="746" alt="image" src="https://github.com/user-attachments/assets/9940c8d5-f4fb-4957-b516-8f86bd7cc3dc" />
+
+<table width="100%">     
+    
+  <tr>
+
 <img width="1426" height="746" alt="image" src="https://github.com/user-attachments/assets/419333c2-4109-49ee-99d4-c9b65e63c6a6" />
 <img width="1426" height="795" alt="image" src="https://github.com/user-attachments/assets/bc851e26-4e8a-4a53-8e5c-9e10ba3d410d" />
 <img width="1426" height="795" alt="image" src="https://github.com/user-attachments/assets/48a15152-c8d2-4724-b661-d67cbb240439" />
+
+ </tr>
+  
+  <tr>
+
 <img width="1426" height="856" alt="image" src="https://github.com/user-attachments/assets/138210ff-d0d4-420e-90dc-336c2d015d7c" />
 <img width="1920" height="1032" alt="image" src="https://github.com/user-attachments/assets/5bfb2cc6-db20-4fda-a3d5-bb20cbaa6343" />
 <img width="1920" height="1032" alt="image" src="https://github.com/user-attachments/assets/7ee82e61-3e1f-4a81-bed9-1394716001f7" />
+  </tr>
+</table>
 
 
 ## Purpose and project goals
