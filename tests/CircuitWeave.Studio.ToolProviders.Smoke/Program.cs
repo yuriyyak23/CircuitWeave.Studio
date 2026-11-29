@@ -33,9 +33,32 @@ static async Task RunCaptureRuntimeLockSmokeAsync()
             await File.WriteAllBytesAsync(path, bytes);
         }
         string lockPath = Path.Combine(stageRoot, "csharp-hls-capture-runtime-lock.json");
+        var lockedFiles = runtimeFiles.Select(pair => new
+        {
+            path = pair.Key,
+            bytes = pair.Value.Length,
+            sha256 = Convert.ToHexString(SHA256.HashData(pair.Value)).ToLowerInvariant(),
+            executable = pair.Key == "dotnet"
+        }).ToArray();
+        string treeSha = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(lockedFiles))).ToLowerInvariant();
+        long runtimeTotalBytes = runtimeFiles.Values.Sum(bytes => (long)bytes.Length);
+        byte[] acquisitionReceiptBytes = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = "circuitweave.csharp-hls-capture-runtime-acquisition/v2",
+            manifestSha256 = new string('b', 64), treeSha256 = treeSha,
+            fileCount = runtimeFiles.Count, totalBytes = runtimeTotalBytes,
+            archives = new[]
+            {
+                new { fileName = "dotnet-sdk-11.0.100-linux-x64.tar.gz", sha512 = new string('1', 128), memberCount = 1, expandedBytes = 1 },
+                new { fileName = "dotnet-sdk-10.0.404-linux-x64.tar.gz", sha512 = new string('2', 128), memberCount = 1, expandedBytes = 1 }
+            }
+        });
+        string acquisitionReceiptPath = Path.Combine(stageRoot, "csharp-hls-capture-runtime-acquisition-receipt.json");
+        await File.WriteAllBytesAsync(acquisitionReceiptPath, acquisitionReceiptBytes);
+        string acquisitionReceiptSha = Convert.ToHexString(SHA256.HashData(acquisitionReceiptBytes)).ToLowerInvariant();
         byte[] lockBytes = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            schema = CSharpHlsCaptureRuntimeSnapshot.LockSchema,
+            schema = CSharpHlsCaptureRuntimeSnapshot.LockSchemaWithAcquisition,
             runtime = "dotnet-sdk-msbuild-reference-packs",
             rid = "linux-x64",
             sdkVersion = CSharpHlsCaptureRuntimeSnapshot.PinnedSdkVersion,
@@ -44,15 +67,17 @@ static async Task RunCaptureRuntimeLockSmokeAsync()
                 new { targetFramework = "net10.0", version = "10.0.15", path = "packs/Microsoft.NETCore.App.Ref/10.0.15/ref/net10.0" },
                 new { targetFramework = "net11.0", version = "11.0.0", path = "packs/Microsoft.NETCore.App.Ref/11.0.0/ref/net11.0" }
             },
-            fileCount = runtimeFiles.Count,
-            totalBytes = runtimeFiles.Values.Sum(bytes => (long)bytes.Length),
-            files = runtimeFiles.Select(pair => new
+            acquisition = new
             {
-                path = pair.Key,
-                bytes = pair.Value.Length,
-                sha256 = Convert.ToHexString(SHA256.HashData(pair.Value)).ToLowerInvariant(),
-                executable = pair.Key == "dotnet"
-            }).ToArray()
+                schema = "circuitweave.csharp-hls-capture-runtime-acquisition/v2",
+                receiptFile = "csharp-hls-capture-runtime-acquisition-receipt.json",
+                receiptSha256 = acquisitionReceiptSha, manifestSha256 = new string('b', 64),
+                treeSha256 = treeSha, fileCount = runtimeFiles.Count,
+                totalBytes = runtimeTotalBytes
+            },
+            fileCount = runtimeFiles.Count,
+            totalBytes = runtimeTotalBytes,
+            files = lockedFiles
         });
         await File.WriteAllBytesAsync(lockPath, lockBytes);
         string lockSha = Convert.ToHexString(SHA256.HashData(lockBytes)).ToLowerInvariant();
@@ -175,6 +200,153 @@ if (args.Length == 1 && args[0] == "--csharp-hls-project-capture-receipt-smoke")
     return;
 }
 
+if (args.Length == 1 && args[0] == "--csharp-hls-publication-source-binding-smoke")
+{
+    static string Hash(byte[] value) => Convert.ToHexString(SHA256.HashData(value));
+    static byte[] Inventory(byte[] source, byte[] generated, string? captureSha) => JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        schema = "circuitweave.source-coverage-index/v1",
+        disposition = "incomplete-unqualified",
+        semanticReportSha256 = new string('d', 64),
+        captureVerification = new
+        {
+            schema = "circuitweave.source-capture-check/v1",
+            status = "producer-reported-listed-inputs-match",
+            semanticReportSha256 = new string('d', 64),
+            sourceCaptureSha256 = captureSha,
+            projectGraphSha256 = new string('e', 64),
+            rootProject = captureSha is null ? "not-captured" : "matched",
+            scope = "bounded test fixture"
+        },
+        capturedSourceFiles = new[]
+        {
+            new { path = "/source/main.cs", sha256 = Hash(source), length = (long)source.Length, relativePath = "main.cs" }
+        },
+        generatedSourceFiles = new[]
+        {
+            new { path = "Generated.g.cs", sha256 = Hash(generated), length = (long)generated.Length,
+                generator = "Fixture.Generator", hintName = "Generated.g.cs" }
+        }
+    });
+    static byte[] Captured(byte[] inventory, byte[] source, byte[] generated, string? inventoryShaOverride = null) =>
+        JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = "circuitweave.captured-sources/v1",
+            inventorySha256 = inventoryShaOverride ?? Hash(inventory),
+            files = new[] { new { path = "/source/main.cs", bytes = Convert.ToBase64String(source) } },
+            generatedFiles = new[] { new { path = "Generated.g.cs", bytes = Convert.ToBase64String(generated) } }
+        });
+    static void ExpectRefusal(byte[] inventory, byte[] captured, string inventorySha, string? captureSha, string description)
+    {
+        bool refused = false;
+        try { CSharpHlsPublicationEvidenceReader.ValidateSourceArtifactBindings(inventory, captured, inventorySha, captureSha); }
+        catch (InvalidDataException) { refused = true; }
+        if (!refused) throw new InvalidDataException("Source artifact binding accepted " + description + ".");
+    }
+
+    byte[] source = Encoding.UTF8.GetBytes("class Main {}\n");
+    byte[] generated = Encoding.UTF8.GetBytes("class Generated {}\n");
+    string captureSha = new string('a', 64);
+    byte[] capturedInventory = Inventory(source, generated, captureSha);
+    string inventorySha = Hash(capturedInventory);
+    CSharpHlsPublicationEvidenceReader.ValidateSourceArtifactBindings(capturedInventory,
+        Captured(capturedInventory, source, generated), inventorySha, captureSha);
+    byte[] directInventory = Inventory(source, generated, null);
+    string directInventorySha = Hash(directInventory);
+    CSharpHlsPublicationEvidenceReader.ValidateSourceArtifactBindings(directInventory,
+        Captured(directInventory, source, generated), directInventorySha, null);
+    ExpectRefusal(capturedInventory, Captured(capturedInventory, source, generated, new string('b', 64)),
+        inventorySha, captureSha, "a captured-sources inventory pin mismatch");
+    ExpectRefusal(capturedInventory, Captured(capturedInventory, Encoding.UTF8.GetBytes("class Other {}\n"), generated),
+        inventorySha, captureSha, "source bytes that differ from inventory");
+    ExpectRefusal(capturedInventory, Captured(capturedInventory, source, Encoding.UTF8.GetBytes("class OtherGenerated {}\n")),
+        inventorySha, captureSha, "generated-source bytes that differ from inventory");
+    ExpectRefusal(capturedInventory, Captured(capturedInventory, source, generated), inventorySha,
+        new string('c', 64), "a capture SHA different from publication evidence");
+    ExpectRefusal(directInventory, Captured(directInventory, source, generated), directInventorySha,
+        captureSha, "a direct request inventory without a capture identity");
+    Console.WriteLine("PASS source inventory/captured bytes bind by exact inventory SHA, source/generated path and SHA rows, with capture-backed and direct-request identities.");
+    return;
+}
+
+if (args.Length == 1 && args[0] == "--csharp-hls-generator-attestation-detection-smoke")
+{
+    byte[] v11Nested = """{"schemaVersion":"circuitweave.csharp-hls-request/v11","snapshot":{"projectReferences":[{"generatorAttestation":{"keyId":"test"}}]}}"""u8.ToArray();
+    byte[] v12Nested = Encoding.UTF8.GetBytes(
+        "{\"schemaVersion\":\"circuitweave.csharp-hls-request/v12\",\"captureSha256\":\"" + new string('a', 64) +
+        "\",\"snapshot\":{\"languageVersion\":\"15.0\",\"projectReferences\":[{" +
+        "\"languageVersion\":\"13.0\",\"generatorAttestation\":{\"keyId\":\"test\"}}]}}");
+    byte[] v12NoAttestation = """{"schemaVersion":"circuitweave.csharp-hls-request/v12","snapshot":{"projectReferences":[{"languageVersion":"13.0"}]}}"""u8.ToArray();
+    byte[] v13Nested = Encoding.UTF8.GetBytes(
+        "{\"schemaVersion\":\"circuitweave.csharp-hls-request/v13\",\"captureSha256\":\"" + new string('a', 64) +
+        "\",\"snapshot\":{\"languageVersion\":\"15.0\",\"outputType\":\"Library\",\"projectReferences\":[{" +
+        "\"languageVersion\":\"13.0\",\"outputType\":\"Exe\",\"generatorAttestation\":{\"keyId\":\"test\"}}]}}");
+    byte[] v13NoAttestation = """{"schemaVersion":"circuitweave.csharp-hls-request/v13","snapshot":{"projectReferences":[{"outputType":"Exe"}]}}"""u8.ToArray();
+    if (!CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v11Nested) ||
+        !CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v12Nested) ||
+        !CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v13Nested) ||
+        CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v12NoAttestation) ||
+        CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v13NoAttestation))
+        throw new InvalidDataException("Nested generator-attestation detection did not preserve v11-v13 semantics.");
+    Console.WriteLine("PASS v11-v13 nested generator attestations are detected; v12/v13 without an attestation remain unmarked.");
+    return;
+}
+
+if (args.Length == 1 && args[0] == "--csharp-hls-capture-envelope-smoke")
+{
+    const string stagedGraphRoot = "/input/project";
+    byte[] v6Capture = """
+        {"schemaVersion":"circuitweave.csharp-hls-sdk-project-capture/v6","status":"CapturedSdkEvaluatedCompileItems","coverage":"ProjectEvaluated","targetFramework":"net11.0","configuration":"Debug","graphRoot":"/input/project","useSdkRoslynForCompanion":false,"snapshot":{"languageVersion":"13.0","sources":[{}],"metadataReferences":[{}],"projectReferences":[{"languageVersion":"15.0","projectReferences":[]}]}}
+        """u8.ToArray();
+    (int sourceCount, int metadataCount) = CSharpHlsProducerHost.ValidateCaptureEnvelope(
+        v6Capture, "net11.0", "Debug", stagedGraphRoot);
+    if (sourceCount != 1 || metadataCount != 1)
+        throw new InvalidDataException("Capture envelope validator returned incorrect source/reference counts.");
+    Console.WriteLine("PASS capture v6 binds staged graphRoot, false SDK Roslyn profile and typed root/node language versions.");
+
+    byte[][] invalidCaptures =
+    [
+        Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(v6Capture).Replace("\"graphRoot\":\"/input/project\"", "\"graphRoot\":\"/input/other\"", StringComparison.Ordinal)),
+        Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(v6Capture).Replace("\"useSdkRoslynForCompanion\":false", "\"useSdkRoslynForCompanion\":true", StringComparison.Ordinal)),
+        Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(v6Capture).Replace("\"languageVersion\":\"13.0\"", "\"languageVersion\":\"14.0\"", StringComparison.Ordinal)),
+        Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(v6Capture).Replace("\"languageVersion\":\"15.0\"", "\"sources\":[]", StringComparison.Ordinal))
+    ];
+    foreach (byte[] invalidCapture in invalidCaptures)
+    {
+        bool refused = false;
+        try { _ = CSharpHlsProducerHost.ValidateCaptureEnvelope(invalidCapture, "net11.0", "Debug", stagedGraphRoot); }
+        catch (InvalidDataException) { refused = true; }
+        if (!refused) throw new InvalidDataException("Capture envelope validator accepted a wrong root, marker or language profile.");
+    }
+    Console.WriteLine("PASS capture v6 refuses graphRoot mismatch, true SDK Roslyn selection, unsupported root language and missing child language.");
+    byte[] v5WithUntypedLanguage = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(v6Capture)
+        .Replace("sdk-project-capture/v6", "sdk-project-capture/v5", StringComparison.Ordinal));
+    bool unversionedLanguageRefused = false;
+    try { _ = CSharpHlsProducerHost.ValidateCaptureEnvelope(v5WithUntypedLanguage, "net11.0", "Debug", stagedGraphRoot); }
+    catch (InvalidDataException) { unversionedLanguageRefused = true; }
+    if (!unversionedLanguageRefused)
+        throw new InvalidDataException("Capture v5 accepted v6 languageVersion fields.");
+    Console.WriteLine("PASS older capture schemas cannot carry v6-only project languageVersion fields.");
+    byte[] v7Capture = """
+        {"schemaVersion":"circuitweave.csharp-hls-sdk-project-capture/v7","status":"CapturedSdkEvaluatedCompileItems","coverage":"ProjectEvaluated","targetFramework":"net11.0","configuration":"Debug","graphRoot":"/input/project","useSdkRoslynForCompanion":false,"snapshot":{"languageVersion":"13.0","outputType":"Library","sources":[{}],"metadataReferences":[{}],"projectReferences":[{"languageVersion":"15.0","outputType":"Exe","projectReferences":[]}]}}
+        """u8.ToArray();
+    _ = CSharpHlsProducerHost.ValidateCaptureEnvelope(v7Capture, "net11.0", "Debug", stagedGraphRoot);
+    foreach (byte[] invalid in new[]
+    {
+        Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(v7Capture).Replace("\"outputType\":\"Exe\"", "\"outputType\":\"WinExe\"", StringComparison.Ordinal)),
+        Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(v7Capture).Replace(",\"outputType\":\"Exe\"", "", StringComparison.Ordinal)),
+        Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(v7Capture).Replace("sdk-project-capture/v7", "sdk-project-capture/v6", StringComparison.Ordinal))
+    })
+    {
+        bool refused = false;
+        try { _ = CSharpHlsProducerHost.ValidateCaptureEnvelope(invalid, "net11.0", "Debug", stagedGraphRoot); }
+        catch (InvalidDataException) { refused = true; }
+        if (!refused) throw new InvalidDataException("Capture envelope accepted invalid or unversioned outputType.");
+    }
+    Console.WriteLine("PASS capture v7 requires Library/Exe outputType on root and child; unsupported values and v6 field smuggling refuse.");
+    return;
+}
+
 if (args.Length == 1 && args[0] == "--csharp-hls-generator-graph-classifier")
 {
     byte[] graphCapture = Encoding.UTF8.GetBytes("""
@@ -214,7 +386,7 @@ if (args.Length == 4 && args[0] == "--validate-csharp-hls-capture-runtime")
 {
     CSharpHlsCaptureRuntimeSnapshot snapshot = await CSharpHlsCaptureRuntimeSnapshot.CaptureAsync(
         new CSharpHlsCaptureRuntimeProfile(args[1], args[2], args[3]));
-    Console.WriteLine($"PASS locked capture runtime v2 · SDK {snapshot.SdkVersion} · {snapshot.FileCount} files · {snapshot.TotalBytes} bytes · identity {snapshot.IdentitySha256}");
+    Console.WriteLine($"PASS locked capture runtime v2/v3 · SDK {snapshot.SdkVersion} · {snapshot.FileCount} files · {snapshot.TotalBytes} bytes · identity {snapshot.IdentitySha256}");
     return;
 }
 if (args.Length == 4 && args[0] == "--csharp-hls-generator-capture-live-host")
@@ -247,7 +419,8 @@ if (args.Length == 4 && args[0] == "--csharp-hls-generator-capture-live-host")
     StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
         run.ProducerReceipt, run.HostReceipt.RequestSha256, opened.Value,
         run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
-    if (!string.Equals(receipt.CaptureSha256, route.Receipt.AttachedCaptureSha256, StringComparison.OrdinalIgnoreCase) ||
+    if (receipt.PublicationEvidence is null ||
+        !string.Equals(receipt.CaptureSha256, route.Receipt.AttachedCaptureSha256, StringComparison.OrdinalIgnoreCase) ||
         !string.Equals(route.Receipt.FinalHlsRequestSha256, run.HostReceipt.RequestSha256, StringComparison.OrdinalIgnoreCase) ||
         !string.Equals(run.HostReceipt.GeneratorRouteReceiptSha256,
             Convert.ToHexString(SHA256.HashData(route.ReceiptBytes)).ToLowerInvariant(), StringComparison.OrdinalIgnoreCase))
@@ -377,7 +550,7 @@ if (args.Length == 4 && args[0] == "--csharp-hls-host-profile")
         throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
     byte[] request = await File.ReadAllBytesAsync(args[3]);
     byte[] projectAttestationRequest = Encoding.UTF8.GetBytes(
-        "{\"schemaVersion\":\"circuitweave.csharp-hls-request/v10\",\"snapshot\":{" +
+        "{\"schemaVersion\":\"circuitweave.csharp-hls-request/v11\",\"snapshot\":{" +
         "\"projectReferences\":[{\"generatorAttestation\":{\"keyId\":\"test\"}}]}}");
     bool nestedAttestationRequiresKey = false;
     try
@@ -394,8 +567,29 @@ if (args.Length == 4 && args[0] == "--csharp-hls-host-profile")
         nestedAttestationRequiresKey = error.Message.Contains("generator attestation public key", StringComparison.Ordinal);
     }
     if (!nestedAttestationRequiresKey)
-        throw new Exception("A v10 ProjectReference generator attestation was not recognized as requiring the pinned key.");
-    Console.WriteLine("PASS v10 ProjectReference generator attestation requires the separately pinned trust key.");
+        throw new Exception("A v11 ProjectReference generator attestation was not recognized as requiring the pinned key.");
+    Console.WriteLine("PASS v11 ProjectReference generator attestation requires the separately pinned trust key.");
+    byte[] v12ProjectAttestationRequest = Encoding.UTF8.GetBytes(
+        "{\"schemaVersion\":\"circuitweave.csharp-hls-request/v12\",\"captureSha256\":\"" + new string('a', 64) +
+        "\",\"snapshot\":{\"languageVersion\":\"15.0\",\"projectReferences\":[{" +
+        "\"languageVersion\":\"13.0\",\"generatorAttestation\":{\"keyId\":\"test\"}}]}}");
+    bool v12NestedAttestationRequiresKey = false;
+    try
+    {
+        _ = await CSharpHlsProducerHost.PrepareAsync(local.ToRuntimeProfile() with
+        {
+            GeneratorAttestationPublicKeyPath = null,
+            GeneratorAttestationPublicKeySha256 = null,
+            GeneratorAttestationKeyId = null
+        }, host, v12ProjectAttestationRequest);
+    }
+    catch (InvalidDataException error)
+    {
+        v12NestedAttestationRequiresKey = error.Message.Contains("generator attestation public key", StringComparison.Ordinal);
+    }
+    if (!v12NestedAttestationRequiresKey)
+        throw new Exception("A v12 ProjectReference generator attestation was not recognized as requiring the pinned key.");
+    Console.WriteLine("PASS v12 ProjectReference generator attestation requires the separately pinned trust key.");
     bool badPinRejected = false;
     try
     {
@@ -483,7 +677,8 @@ if (args.Length == 4 && args[0] == "--csharp-hls-capture-live-host")
         StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
             run.ProducerReceipt, run.HostReceipt.RequestSha256, opened.Value,
             run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
-        if (!string.Equals(receipt.CaptureSha256, captureSha, StringComparison.OrdinalIgnoreCase) ||
+        if (receipt.PublicationEvidence is null ||
+            !string.Equals(receipt.CaptureSha256, captureSha, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(receipt.ProducerImageSha256, run.HostReceipt.ProducerImageSha256, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(receipt.ProducerSourceSnapshotSha256, run.HostReceipt.ProducerSourceSnapshotSha256,
                 StringComparison.OrdinalIgnoreCase))
@@ -801,19 +996,23 @@ if (args.Length == 11 && args[0] == "--csharp-hls-live-host")
         identityBoundReceipt["producerImageSha256"] = new string('a', 64);
         identityBoundReceipt["producerSourceSnapshotSha256"] = new string('b', 64);
         byte[] identityBoundReceiptBytes = JsonSerializer.SerializeToUtf8Bytes(identityBoundReceipt);
-        StudioCSharpHlsProducerReceipt identityBoundReceiptModel = CSharpHlsProducerReceiptReader.Read(
-            identityBoundReceiptBytes, preview.RequestSha256, session);
-        if (identityBoundReceiptModel.CaptureSha256 != new string('c', 64) ||
-            identityBoundReceiptModel.ProducerImageSha256 != new string('a', 64) ||
-            identityBoundReceiptModel.ProducerSourceSnapshotSha256 != new string('b', 64))
-            throw new InvalidDataException("Studio receipt reader did not expose capture and producer image/source identity pins.");
+        bool atomicIdentityMismatchRejected = false;
+        try
+        {
+            _ = CSharpHlsProducerReceiptReader.Read(identityBoundReceiptBytes, preview.RequestSha256, session,
+                run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
+        }
+        catch (InvalidDataException) { atomicIdentityMismatchRejected = true; }
+        if (!atomicIdentityMismatchRejected)
+            throw new InvalidDataException("Studio accepted a post-publication receipt whose capture and producer identities differ from atomic evidence.");
         JsonObject incompleteIdentityReceipt = JsonNode.Parse(identityBoundReceiptBytes)!.AsObject();
         incompleteIdentityReceipt.Remove("producerSourceSnapshotSha256");
         bool incompleteIdentityRejected = false;
         try
         {
             _ = CSharpHlsProducerReceiptReader.Read(JsonSerializer.SerializeToUtf8Bytes(incompleteIdentityReceipt),
-                preview.RequestSha256, session);
+                preview.RequestSha256, session, run.HostReceipt.ProducerImageSha256,
+                run.HostReceipt.ProducerSourceSnapshotSha256);
         }
         catch (InvalidDataException) { incompleteIdentityRejected = true; }
         if (!incompleteIdentityRejected)
@@ -824,7 +1023,8 @@ if (args.Length == 11 && args[0] == "--csharp-hls-live-host")
         try
         {
             _ = CSharpHlsProducerReceiptReader.Read(JsonSerializer.SerializeToUtf8Bytes(malformedCaptureReceipt),
-                preview.RequestSha256, session);
+                preview.RequestSha256, session, run.HostReceipt.ProducerImageSha256,
+                run.HostReceipt.ProducerSourceSnapshotSha256);
         }
         catch (InvalidDataException) { malformedCaptureRejected = true; }
         if (!malformedCaptureRejected)

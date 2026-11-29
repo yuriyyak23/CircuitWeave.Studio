@@ -8,7 +8,8 @@ public sealed record StudioCSharpHlsProducerReceipt(string RequestSha256, string
     string ManifestSha256, string StudioSnapshotSha256, string ProfileId, string Configuration,
     string TargetFramework, string ProducerVersion, string? ProducerImageSha256,
     string? ProducerSourceSnapshotSha256, string DefaultRootId, bool RtlCandidatePublished,
-    IReadOnlyList<string> RtlArtifactIds);
+    IReadOnlyList<string> RtlArtifactIds,
+    StudioCSharpHlsPublicationEvidence? PublicationEvidence = null);
 
 /// <summary>Admits Core receipt v1 only when it binds to the exact already-loaded Studio snapshot.</summary>
 public static class CSharpHlsProducerReceiptReader
@@ -163,11 +164,26 @@ public static class CSharpHlsProducerReceiptReader
         if (seenRoots.Count != loadedIndex.Roots.Count || !seenRoots.Contains(defaultRoot))
             throw new InvalidDataException("Core receipt root inventory is incomplete or has no default root.");
 
+        StudioCSharpHlsPublicationEvidence? publicationEvidence = null;
+        if (session.Artifacts.Any(item => item.Artifact.Id == CSharpHlsPublicationEvidenceReader.ArtifactId &&
+                                          item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance))
+        {
+            if (producerImageSha256 is null || producerSourceSnapshotSha256 is null ||
+                expectedProducerImageSha256 is null || expectedProducerSourceSnapshotSha256 is null)
+                throw new InvalidDataException("Atomic C# HLS publication evidence requires externally expected producer image/source pins.");
+            publicationEvidence = CSharpHlsPublicationEvidenceReader.Read(session, requestSha,
+                expectedProducerImageSha256, expectedProducerSourceSnapshotSha256);
+            if (!OptionalDigestEquals(publicationEvidence.CaptureSha256, captureSha) ||
+                !EqualDigest(publicationEvidence.SnapshotSha256, snapshotSha) ||
+                !EqualDigest(publicationEvidence.CompanionSha256, companionSha) ||
+                publicationEvidence.RootId != defaultRoot)
+                throw new InvalidDataException("Atomic C# HLS publication evidence differs from the post-publication receipt snapshot, companion, capture, or root.");
+        }
         _ = indexArtifact;
         return new(requestSha, captureSha, snapshotSha, manifestSha, studioSnapshotSha, profile, configuration,
             targetFramework, producerVersion, producerImageSha256, producerSourceSnapshotSha256,
             defaultRoot, rtlIds.Count > 0 || defaultRtlId is not null,
-            Array.AsReadOnly(rtlIds.Distinct(StringComparer.Ordinal).ToArray()));
+            Array.AsReadOnly(rtlIds.Distinct(StringComparer.Ordinal).ToArray()), publicationEvidence);
     }
 
     private static StudioArtifactInspection ExactArtifact(StudioWorkspaceSession session, string id,

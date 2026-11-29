@@ -1,3 +1,4 @@
+using System.Text;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Navigation;
@@ -51,6 +52,47 @@ if (captureScopeSmoke)
     try { _ = StudioCSharpHlsRequestCaptureScope.Describe(unsupportedModeRequest); }
     catch (InvalidDataException) { refused = true; }
     Check(refused, "unsupported ProjectEvaluated compile-item mode is refused rather than summarized as complete");
+
+    byte[] v12Request = """{"schemaVersion":"circuitweave.csharp-hls-request/v12","captureSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","snapshot":{"coverage":"ProjectEvaluated","compileItemMode":"ExplicitIncludes","languageVersion":"15.0","sources":[],"metadataReferences":[],"projectReferences":[{"languageVersion":"13.0","sources":[],"metadataReferences":[],"projectReferences":[]}]}}"""u8.ToArray();
+    string v12Summary = StudioCSharpHlsRequestCaptureScope.Describe(v12Request);
+    Check(v12Summary.Contains("capture aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", StringComparison.Ordinal) &&
+          v12Summary.Contains("2 project node(s)", StringComparison.Ordinal),
+        "request v12 capture scope displays the externally bound capture SHA and accepts per-node 13.0/15.0 language versions");
+
+    foreach (string malformedV12 in new[]
+    {
+        """{"schemaVersion":"circuitweave.csharp-hls-request/v12","captureSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","snapshot":{"coverage":"ProjectEvaluated","compileItemMode":"ExplicitIncludes","sources":[],"metadataReferences":[],"projectReferences":[]}}""",
+        """{"schemaVersion":"circuitweave.csharp-hls-request/v12","captureSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","snapshot":{"coverage":"ProjectEvaluated","compileItemMode":"ExplicitIncludes","languageVersion":"15.0","sources":[],"metadataReferences":[],"projectReferences":[{"sources":[],"metadataReferences":[],"projectReferences":[]}]}}""",
+        """{"schemaVersion":"circuitweave.csharp-hls-request/v12","captureSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","snapshot":{"coverage":"ProjectEvaluated","compileItemMode":"ExplicitIncludes","languageVersion":"14.0","sources":[],"metadataReferences":[],"projectReferences":[]}}"""
+    })
+    {
+        bool malformedRefused = false;
+        try { _ = StudioCSharpHlsRequestCaptureScope.Describe(Encoding.UTF8.GetBytes(malformedV12)); }
+        catch (InvalidDataException) { malformedRefused = true; }
+        Check(malformedRefused, "request v12 refuses a missing or unsupported root/node languageVersion");
+    }
+
+    byte[] unversionedLanguageMode = """{"schemaVersion":"circuitweave.csharp-hls-request/v11","snapshot":{"coverage":"ProjectEvaluated","compileItemMode":"ExplicitIncludes","languageVersion":"13.0","sources":[],"metadataReferences":[],"projectReferences":[]}}"""u8.ToArray();
+    bool unversionedLanguageRefused = false;
+    try { _ = StudioCSharpHlsRequestCaptureScope.Describe(unversionedLanguageMode); }
+    catch (InvalidDataException) { unversionedLanguageRefused = true; }
+    Check(unversionedLanguageRefused, "requests before v12 cannot smuggle untyped project languageVersion fields");
+
+    byte[] v13Request = """{"schemaVersion":"circuitweave.csharp-hls-request/v13","captureSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","snapshot":{"coverage":"ProjectEvaluated","compileItemMode":"ExplicitIncludes","languageVersion":"15.0","outputType":"Library","sources":[],"metadataReferences":[],"projectReferences":[{"languageVersion":"13.0","outputType":"Exe","sources":[],"metadataReferences":[],"projectReferences":[]}]}}"""u8.ToArray();
+    Check(StudioCSharpHlsRequestCaptureScope.Describe(v13Request).Contains("2 project node(s)", StringComparison.Ordinal),
+        "request v13 accepts typed root/node outputType alongside per-node language versions");
+    foreach (string malformedV13 in new[]
+    {
+        """{"schemaVersion":"circuitweave.csharp-hls-request/v13","snapshot":{"coverage":"ProjectEvaluated","compileItemMode":"ExplicitIncludes","outputType":"Library","sources":[],"metadataReferences":[],"projectReferences":[{}]}}""",
+        """{"schemaVersion":"circuitweave.csharp-hls-request/v13","snapshot":{"coverage":"ProjectEvaluated","compileItemMode":"ExplicitIncludes","outputType":"WinExe","sources":[],"metadataReferences":[],"projectReferences":[]}}""",
+        """{"schemaVersion":"circuitweave.csharp-hls-request/v12","snapshot":{"coverage":"ExplicitFilesOnly","outputType":"Library","sources":[],"metadataReferences":[],"projectReferences":[]}}"""
+    })
+    {
+        bool outputTypeRefused = false;
+        try { _ = StudioCSharpHlsRequestCaptureScope.Describe(Encoding.UTF8.GetBytes(malformedV13)); }
+        catch (InvalidDataException) { outputTypeRefused = true; }
+        Check(outputTypeRefused, "request v13 requires supported outputType on all nodes and older schemas reject outputType smuggling");
+    }
     Console.WriteLine($"PASS: {checks} request capture-scope checks.");
     return 0;
 }

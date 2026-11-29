@@ -115,7 +115,7 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Selected Core project must exist inside its approved source root.");
         SafeToolPaths.CheckComponentsNoLinks(canonicalProjectRoot, directory: true);
         SafeToolPaths.CheckComponentsNoLinks(sourceProject, directory: false);
-        RejectDirectoryBuildOverrides(canonicalProjectRoot);
+        ValidateDirectoryBuildImportsWithinApprovedRoot(canonicalProjectRoot);
 
         CSharpHlsProducerRuntimeSnapshot producer = await CSharpHlsProducerRuntimeSnapshot.CaptureAsync(
             producerProfile, cancellationToken).ConfigureAwait(false);
@@ -181,7 +181,7 @@ public static partial class CSharpHlsProducerHost
                     projectPins.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), relativeProject, targetFramework,
                     configuration, captureRuntime.IdentitySha256, producer.ImageIdentitySha256,
                     producer.SourceSnapshotSha256, system.IdentitySha256,
-                    WslCgroupProcessRunner.BoundaryDescription, "capture-project-v1", "closed-fs-v1", "network-disabled"));
+                    WslCgroupProcessRunner.BoundaryDescription, "capture-project-v2-graph-root", "closed-fs-v1", "network-disabled"));
                 CSharpHlsProjectCapturePreview preview = new(relativeProject, projectTreeSha, projectBytes,
                     projectPins.Count, targetFramework,
                     configuration, captureRuntime.IdentitySha256, producer.ImageIdentitySha256,
@@ -228,6 +228,7 @@ public static partial class CSharpHlsProducerHost
                 string referencePack = "/runtime/capture/dotnet/packs/Microsoft.NETCore.App.Ref/" +
                     referencePackVersion + "/ref/" + targetFramework;
                 string projectPath = "/input/project/" + relativeProject;
+                const string projectGraphRoot = "/input/project";
                 string[] guestArgs =
                 [
                     cgroupLoader, "--library-path", cgroupLibrary, bwrap,
@@ -258,7 +259,8 @@ public static partial class CSharpHlsProducerHost
                     guestCli, "csharp-hls", "capture-project",
                     "--project", projectPath, "--tfm", targetFramework,
                     "--configuration", configuration, "--reference-pack", referencePack,
-                    "--output", "/output/capture.json", "--dotnet-root", "/runtime/capture/dotnet"
+                    "--output", "/output/capture.json", "--dotnet-root", "/runtime/capture/dotnet",
+                    "--graph-root", projectGraphRoot
                 ];
                 ToolProcessResult process = await WslCgroupProcessRunner.RunAsync(
                     runner, wslExe, producerProfile.Distribution,
@@ -296,19 +298,8 @@ public static partial class CSharpHlsProducerHost
                     StringField(summaryRoot, "targetFramework") != targetFramework ||
                     StringField(summaryRoot, "configuration") != configuration)
                     throw new InvalidDataException("Core capture response did not bind the exact evaluated capture bytes and selection.");
-                using JsonDocument capture = JsonDocument.Parse(captureBytes, new JsonDocumentOptions { MaxDepth = 32 });
-                JsonElement captureRoot = capture.RootElement;
-                if (StringField(captureRoot, "schemaVersion") is not (
-                        "circuitweave.csharp-hls-sdk-project-capture/v1" or
-                        "circuitweave.csharp-hls-sdk-project-capture/v2") ||
-                    StringField(captureRoot, "status") != "CapturedSdkEvaluatedCompileItems" ||
-                    StringField(captureRoot, "coverage") != "ProjectEvaluated" ||
-                    StringField(captureRoot, "targetFramework") != targetFramework ||
-                    StringField(captureRoot, "configuration") != configuration)
-                    throw new InvalidDataException("Core capture JSON does not match the approved project capture request.");
-                JsonElement snapshot = captureRoot.GetProperty("snapshot");
-                int sourceCount = snapshot.GetProperty("sources").GetArrayLength();
-                int metadataCount = snapshot.GetProperty("metadataReferences").GetArrayLength();
+                (int sourceCount, int metadataCount) = ValidateCaptureEnvelope(
+                    captureBytes, targetFramework, configuration, projectGraphRoot);
                 CSharpHlsProjectCaptureHostReceipt receipt = new(CaptureHostReceiptSchema,
                     approval.Nonce, relativeProject, canonicalProjectRoot, projectTreeSha, projectBytes, projectPins.Count, captureSha,
                     captureRuntime.IdentitySha256, producer.ImageIdentitySha256,
@@ -497,12 +488,123 @@ public static partial class CSharpHlsProducerHost
         !path.Contains('\\') && !path.Contains(':') && !path.Any(char.IsControl) &&
         path.Split('/').All(part => part.Length > 0 && part is not ("." or ".."));
 
-    private static void RejectDirectoryBuildOverrides(string root)
+    private static void ValidateDirectoryBuildImportsWithinApprovedRoot(string root)
     {
-        for (DirectoryInfo? directory = new(root); directory is not null; directory = directory.Parent)
-            if (new[] { "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props" }
-                .Any(name => File.Exists(Path.Combine(directory.FullName, name))))
-                throw new InvalidDataException("Directory.Build.* and Directory.Packages.props prevent restricted Core project capture.");
+        string canonicalRoot = SafeToolPaths.RequireCanonicalAbsolute(root);
+        for (DirectoryInfo? directory = new(canonicalRoot); directory is not null; directory = directory.Parent)
+        {
+            string directoryPath = SafeToolPaths.RequireCanonicalAbsolute(directory.FullName);
+            bool insideApprovedTree = SafeToolPaths.IsWithin(canonicalRoot, directoryPath);
+            if (File.Exists(Path.Combine(directoryPath, "Directory.Packages.props")))
+                throw new InvalidDataException("Directory.Packages.props prevents restricted Core project capture.");
+            if (!insideApprovedTree && new[] { "Directory.Build.props", "Directory.Build.targets" }
+                    .Any(name => File.Exists(Path.Combine(directoryPath, name))))
+                throw new InvalidDataException("Directory.Build imports above the approved staged project tree cannot be captured.");
+        }
+    }
+
+    internal static (int SourceCount, int MetadataReferenceCount) ValidateCaptureEnvelope(
+        ReadOnlyMemory<byte> captureBytes, string targetFramework, string configuration, string expectedGraphRoot)
+    {
+        using JsonDocument capture = JsonDocument.Parse(captureBytes,
+            new JsonDocumentOptions { MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
+        JsonElement captureRoot = capture.RootElement;
+        string captureSchema = StringField(captureRoot, "schemaVersion");
+        if (captureSchema is not (
+                "circuitweave.csharp-hls-sdk-project-capture/v1" or
+                "circuitweave.csharp-hls-sdk-project-capture/v2" or
+                "circuitweave.csharp-hls-sdk-project-capture/v3" or
+                "circuitweave.csharp-hls-sdk-project-capture/v4" or
+                "circuitweave.csharp-hls-sdk-project-capture/v5" or
+                "circuitweave.csharp-hls-sdk-project-capture/v6" or
+                "circuitweave.csharp-hls-sdk-project-capture/v7") ||
+            StringField(captureRoot, "status") != "CapturedSdkEvaluatedCompileItems" ||
+            StringField(captureRoot, "coverage") != "ProjectEvaluated" ||
+            StringField(captureRoot, "targetFramework") != targetFramework ||
+            StringField(captureRoot, "configuration") != configuration)
+            throw new InvalidDataException("Core capture JSON does not match the approved project capture request.");
+        bool requiresGraphRoot = captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v4" or
+            "circuitweave.csharp-hls-sdk-project-capture/v5" or "circuitweave.csharp-hls-sdk-project-capture/v6" or
+            "circuitweave.csharp-hls-sdk-project-capture/v7";
+        bool requiresSdkRoslynFalse = captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v5" or
+            "circuitweave.csharp-hls-sdk-project-capture/v6" or "circuitweave.csharp-hls-sdk-project-capture/v7";
+        if (requiresGraphRoot)
+        {
+            if (StringField(captureRoot, "graphRoot") != expectedGraphRoot)
+                throw new InvalidDataException("Core capture graphRoot does not match the exact staged project tree.");
+        }
+        else if (captureRoot.TryGetProperty("graphRoot", out _))
+            throw new InvalidDataException("An older Core capture cannot carry an unversioned graphRoot.");
+        if (requiresSdkRoslynFalse)
+        {
+            if (!captureRoot.TryGetProperty("useSdkRoslynForCompanion", out JsonElement sdkRoslynProfile) ||
+                sdkRoslynProfile.ValueKind != JsonValueKind.False)
+                throw new InvalidDataException("Core capture v5+ must pin useSdkRoslynForCompanion=false.");
+        }
+        else if (captureRoot.TryGetProperty("useSdkRoslynForCompanion", out _))
+            throw new InvalidDataException("An older Core capture cannot carry an unversioned SDK Roslyn marker.");
+
+        JsonElement snapshot = captureRoot.GetProperty("snapshot");
+        if (captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v6" or "circuitweave.csharp-hls-sdk-project-capture/v7")
+            ValidateProjectLanguageVersions(snapshot, depth: 0);
+        else if (ContainsProjectLanguageVersion(snapshot, depth: 0))
+            throw new InvalidDataException("Project languageVersion is supported only by Core capture v6.");
+        if (captureSchema == "circuitweave.csharp-hls-sdk-project-capture/v7")
+            ValidateProjectOutputTypes(snapshot, depth: 0);
+        else if (ContainsProjectOutputType(snapshot, depth: 0))
+            throw new InvalidDataException("Project outputType is supported only by Core capture v7.");
+        return (snapshot.GetProperty("sources").GetArrayLength(),
+            snapshot.GetProperty("metadataReferences").GetArrayLength());
+    }
+
+    private static bool ContainsProjectOutputType(JsonElement node, int depth)
+    {
+        if (depth > 32 || node.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Core capture project graph is malformed or too deep.");
+        if (node.TryGetProperty("outputType", out _)) return true;
+        if (!node.TryGetProperty("projectReferences", out JsonElement references)) return false;
+        if (references.ValueKind != JsonValueKind.Array || references.GetArrayLength() > 64)
+            throw new InvalidDataException("Core capture projectReferences is outside its bound.");
+        return references.EnumerateArray().Any(child => ContainsProjectOutputType(child, depth + 1));
+    }
+
+    private static void ValidateProjectOutputTypes(JsonElement node, int depth)
+    {
+        if (depth > 32 || node.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Core capture v7 project graph is malformed or too deep.");
+        if (!node.TryGetProperty("outputType", out JsonElement outputType) ||
+            outputType.ValueKind != JsonValueKind.String || outputType.GetString() is not ("Library" or "Exe"))
+            throw new InvalidDataException("Core capture v7 project node has a missing or unsupported outputType.");
+        if (!node.TryGetProperty("projectReferences", out JsonElement references)) return;
+        if (references.ValueKind != JsonValueKind.Array || references.GetArrayLength() > 64)
+            throw new InvalidDataException("Core capture v7 projectReferences is outside its bound.");
+        foreach (JsonElement child in references.EnumerateArray())
+            ValidateProjectOutputTypes(child, depth + 1);
+    }
+
+    private static bool ContainsProjectLanguageVersion(JsonElement node, int depth)
+    {
+        if (depth > 32 || node.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Core capture project graph is malformed or too deep.");
+        if (node.TryGetProperty("languageVersion", out _)) return true;
+        if (!node.TryGetProperty("projectReferences", out JsonElement references)) return false;
+        if (references.ValueKind != JsonValueKind.Array || references.GetArrayLength() > 64)
+            throw new InvalidDataException("Core capture projectReferences is outside its bound.");
+        return references.EnumerateArray().Any(child => ContainsProjectLanguageVersion(child, depth + 1));
+    }
+
+    private static void ValidateProjectLanguageVersions(JsonElement node, int depth)
+    {
+        if (depth > 32 || node.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Core capture v6 project graph is malformed or too deep.");
+        if (!node.TryGetProperty("languageVersion", out JsonElement languageVersion) ||
+            languageVersion.ValueKind != JsonValueKind.String || languageVersion.GetString() is not ("13.0" or "15.0"))
+            throw new InvalidDataException("Core capture v6 project node has a missing or unsupported languageVersion.");
+        if (!node.TryGetProperty("projectReferences", out JsonElement references)) return;
+        if (references.ValueKind != JsonValueKind.Array || references.GetArrayLength() > 64)
+            throw new InvalidDataException("Core capture v6 projectReferences is outside its bound.");
+        foreach (JsonElement child in references.EnumerateArray())
+            ValidateProjectLanguageVersions(child, depth + 1);
     }
 
     private static string StringField(JsonElement root, string name)

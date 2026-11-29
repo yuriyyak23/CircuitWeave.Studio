@@ -1724,13 +1724,17 @@ public sealed class StudioWorkspaceLoader
                 Field(verification, "status", 128) != "producer-reported-listed-inputs-match" ||
                 Field(verification, "semanticReportSha256", 64) != digest)
                 throw new InvalidDataException("Invalid source capture verification claim.");
-            foreach (string? name in new[] { "sourceCaptureSha256", "projectGraphSha256" })
+            if (verification.TryGetProperty("sourceCaptureSha256", out JsonElement sourceCaptureValue) &&
+                sourceCaptureValue.ValueKind != JsonValueKind.Null)
             {
-                string value = Field(verification, name, 64);
-                if (value.Length != 64 || value.Any(c => !char.IsAsciiHexDigit(c)))
+                if (sourceCaptureValue.ValueKind != JsonValueKind.String || sourceCaptureValue.GetString() is not { } value ||
+                    value.Length != 64 || value.Any(c => !char.IsAsciiHexDigit(c)))
                     throw new InvalidDataException("Invalid source capture digest.");
-                if (name == "sourceCaptureSha256") sourceCaptureHash = value;
+                sourceCaptureHash = value;
             }
+            string projectGraphSha = Field(verification, "projectGraphSha256", 64);
+            if (projectGraphSha.Length != 64 || projectGraphSha.Any(c => !char.IsAsciiHexDigit(c)))
+                throw new InvalidDataException("Invalid source project graph digest.");
             _ = Field(verification, "scope", 1024);
             if (verification.TryGetProperty("sourceReachabilityEvidence", out JsonElement pathEvidence) && pathEvidence.ValueKind != JsonValueKind.Null)
             {
@@ -1753,6 +1757,10 @@ public sealed class StudioWorkspaceLoader
                 if (rootProjectStatus is not ("matched" or "not-captured"))
                     throw new InvalidDataException("Invalid root project capture status.");
             }
+            if (rootProjectStatus is null ||
+                rootProjectStatus == "matched" && sourceCaptureHash is null ||
+                rootProjectStatus == "not-captured" && sourceCaptureHash is not null)
+                throw new InvalidDataException("Root-project capture status and source capture SHA-256 disagree.");
             if (verification.TryGetProperty("checkedImports", out JsonElement importsValue) && importsValue.ValueKind != JsonValueKind.Null)
             {
                 if (!importsValue.TryGetInt32(out int n) || n is < 1 or > 4096 || rootProjectStatus != "matched")

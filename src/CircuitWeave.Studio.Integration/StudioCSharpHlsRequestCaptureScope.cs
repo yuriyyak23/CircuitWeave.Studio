@@ -21,20 +21,28 @@ public static class StudioCSharpHlsRequestCaptureScope
         string schema = RequiredString(root, "schemaVersion", "Core request");
         const string schemaPrefix = "circuitweave.csharp-hls-request/v";
         if (!schema.StartsWith(schemaPrefix, StringComparison.Ordinal) ||
-            !int.TryParse(schema.AsSpan(schemaPrefix.Length), out int version) || version is < 2 or > 10)
+            !int.TryParse(schema.AsSpan(schemaPrefix.Length), out int version) || version is < 2 or > 13)
             throw new InvalidDataException("Core request schema version is not supported by the capture-scope reader.");
         string captureIdentity = "";
-        if (version == 10)
+        if (version >= 10)
         {
             if (!root.TryGetProperty("captureSha256", out JsonElement captureShaValue) ||
                 captureShaValue.ValueKind != JsonValueKind.String || captureShaValue.GetString() is not { Length: 64 } captureSha ||
                 !captureSha.All(Uri.IsHexDigit))
-                throw new InvalidDataException("Core request v10 is missing its exact capture SHA-256 identity.");
+                throw new InvalidDataException("Core request v10+ is missing its exact capture SHA-256 identity.");
             captureIdentity = " · capture " + captureSha.ToLowerInvariant();
         }
 
         JsonElement snapshot = RequiredObject(root, "snapshot", "Core request");
         RequireUniqueProperties(snapshot, "Core request snapshot");
+        if (version >= 12)
+            ValidateLanguageVersions(snapshot, depth: 0);
+        else if (ContainsLanguageVersion(snapshot, depth: 0))
+            throw new InvalidDataException("Project languageVersion is supported only by request v12.");
+        if (version == 13)
+            ValidateProjectOutputTypes(snapshot, depth: 0);
+        else if (ContainsProjectOutputType(snapshot, depth: 0))
+            throw new InvalidDataException("Project outputType is supported only by request v13.");
         string coverage = RequiredString(snapshot, "coverage", "Core request snapshot");
         int sourceFiles = CountArrayRecursively(snapshot, "sources", depth: 0);
         int metadataReferences = CountArrayRecursively(snapshot, "metadataReferences", depth: 0);
@@ -62,6 +70,42 @@ public static class StudioCSharpHlsRequestCaptureScope
         }
 
         throw new InvalidDataException("Core request capture coverage is unsupported.");
+    }
+
+    private static void ValidateProjectOutputTypes(JsonElement node, int depth)
+    {
+        if (depth > 32) throw new InvalidDataException("Core project graph exceeds its depth bound.");
+        RequireUniqueProperties(node, "Core project node");
+        string outputType = RequiredString(node, "outputType", "Core project node");
+        if (outputType is not ("Library" or "Exe"))
+            throw new InvalidDataException("Core project outputType must be Library or Exe.");
+        foreach (JsonElement child in ProjectReferences(node))
+            ValidateProjectOutputTypes(child, depth + 1);
+    }
+
+    private static bool ContainsProjectOutputType(JsonElement node, int depth)
+    {
+        if (depth > 32) throw new InvalidDataException("Core project graph exceeds its depth bound.");
+        if (node.TryGetProperty("outputType", out _)) return true;
+        return ProjectReferences(node).Any(child => ContainsProjectOutputType(child, depth + 1));
+    }
+
+    private static void ValidateLanguageVersions(JsonElement node, int depth)
+    {
+        if (depth > 32) throw new InvalidDataException("Core project graph exceeds its depth bound.");
+        RequireUniqueProperties(node, "Core project node");
+        string languageVersion = RequiredString(node, "languageVersion", "Core project node");
+        if (languageVersion is not ("13.0" or "15.0"))
+            throw new InvalidDataException("Core project languageVersion must be 13.0 or 15.0.");
+        foreach (JsonElement child in ProjectReferences(node))
+            ValidateLanguageVersions(child, depth + 1);
+    }
+
+    private static bool ContainsLanguageVersion(JsonElement node, int depth)
+    {
+        if (depth > 32) throw new InvalidDataException("Core project graph exceeds its depth bound.");
+        if (node.TryGetProperty("languageVersion", out _)) return true;
+        return ProjectReferences(node).Any(child => ContainsLanguageVersion(child, depth + 1));
     }
 
     private static int CountProjectNodes(JsonElement node, int depth)

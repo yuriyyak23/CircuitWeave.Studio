@@ -1175,14 +1175,15 @@ public static partial class CSharpHlsProducerHost
         return "/mnt/" + char.ToLowerInvariant(drive[0]) + "/" + full[3..].Replace('\\', '/');
     }
 
-    private static bool RequestUsesGeneratorAttestation(ReadOnlySpan<byte> requestBytes)
+    internal static bool RequestUsesGeneratorAttestation(ReadOnlySpan<byte> requestBytes)
     {
         using JsonDocument document = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions { MaxDepth = 16 });
         JsonElement root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("schemaVersion", out JsonElement schema) ||
             schema.ValueKind != JsonValueKind.String) return false;
         if (schema.GetString() == "circuitweave.csharp-hls-request/v9") return true;
-        if (schema.GetString() != "circuitweave.csharp-hls-request/v10" ||
+        if (schema.GetString() is not ("circuitweave.csharp-hls-request/v10" or "circuitweave.csharp-hls-request/v11" or
+                "circuitweave.csharp-hls-request/v12" or "circuitweave.csharp-hls-request/v13") ||
             !root.TryGetProperty("snapshot", out JsonElement snapshot) || snapshot.ValueKind != JsonValueKind.Object)
             return false;
         static bool HasNodeAttestation(JsonElement node)

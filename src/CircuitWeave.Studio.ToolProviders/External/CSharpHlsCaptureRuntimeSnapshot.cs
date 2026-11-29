@@ -19,6 +19,7 @@ public sealed record CSharpHlsCaptureRuntimeFile(string RelativePath, long Bytes
 public sealed class CSharpHlsCaptureRuntimeSnapshot
 {
     public const string LockSchema = "circuitweave.csharp-hls-capture-runtime-lock/v2";
+    public const string LockSchemaWithAcquisition = "circuitweave.csharp-hls-capture-runtime-lock/v3";
     public const int MaximumLockBytes = 16 * 1024 * 1024;
     public const int MaximumFileCount = 20_000;
     public const long MaximumFileBytes = 512L * 1024 * 1024;
@@ -39,6 +40,7 @@ public sealed class CSharpHlsCaptureRuntimeSnapshot
     public string LockSha256 { get; }
     public string IdentitySha256 => LockSha256;
     public string SdkVersion { get; }
+    public string? AcquisitionReceiptSha256 { get; }
     public int FileCount => Entries.Count;
     public long TotalBytes { get; }
     public IReadOnlyList<CSharpHlsCaptureRuntimeFile> Entries { get; }
@@ -46,12 +48,13 @@ public sealed class CSharpHlsCaptureRuntimeSnapshot
 
     private CSharpHlsCaptureRuntimeSnapshot(string runtimeDirectory, string lockFilePath,
         string lockSha256, string sdkVersion, long totalBytes,
-        IReadOnlyList<CSharpHlsCaptureRuntimeFile> entries)
+        IReadOnlyList<CSharpHlsCaptureRuntimeFile> entries, string? acquisitionReceiptSha256 = null)
     {
         RuntimeDirectory = runtimeDirectory;
         LockFilePath = lockFilePath;
         LockSha256 = lockSha256;
         SdkVersion = sdkVersion;
+        AcquisitionReceiptSha256 = acquisitionReceiptSha256;
         TotalBytes = totalBytes;
         Entries = entries;
         FileSha256 = new ReadOnlyDictionary<string, string>(entries.ToDictionary(
@@ -78,13 +81,54 @@ public sealed class CSharpHlsCaptureRuntimeSnapshot
             new JsonDocumentOptions { MaxDepth = 12, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
         JsonElement root = document.RootElement;
         RequireNoDuplicateProperties(root, "Capture runtime lock");
-        RequireProperties(root, "schema", "runtime", "rid", "sdkVersion", "referencePacks", "fileCount", "totalBytes", "files");
-        if (Text(root, "schema") != LockSchema ||
+        string lockSchema = Text(root, "schema");
+        bool hasAcquisition = lockSchema == LockSchemaWithAcquisition;
+        RequireProperties(root, hasAcquisition
+            ? ["schema", "runtime", "rid", "sdkVersion", "referencePacks", "acquisition", "fileCount", "totalBytes", "files"]
+            : ["schema", "runtime", "rid", "sdkVersion", "referencePacks", "fileCount", "totalBytes", "files"]);
+        if (lockSchema is not (LockSchema or LockSchemaWithAcquisition) ||
             Text(root, "runtime") != "dotnet-sdk-msbuild-reference-packs" ||
             Text(root, "rid") != "linux-x64" || Text(root, "sdkVersion") != PinnedSdkVersion)
             throw new InvalidDataException("Capture runtime lock schema, RID or SDK version is unsupported.");
 
         ValidateReferencePacks(Required(root, "referencePacks", JsonValueKind.Array));
+        string? acquisitionReceiptSha = null;
+        string? acquisitionTreeSha = null;
+        int acquisitionFileCount = 0;
+        long acquisitionTotalBytes = 0;
+        if (hasAcquisition)
+        {
+            JsonElement acquisition = Required(root, "acquisition", JsonValueKind.Object);
+            RequireProperties(acquisition, "schema", "receiptFile", "receiptSha256", "manifestSha256", "treeSha256", "fileCount", "totalBytes");
+            if (Text(acquisition, "schema") != "circuitweave.csharp-hls-capture-runtime-acquisition/v2" ||
+                Text(acquisition, "receiptFile") != "csharp-hls-capture-runtime-acquisition-receipt.json" ||
+                !Regex.IsMatch(Text(acquisition, "receiptSha256"), @"\A[a-f0-9]{64}\z", RegexOptions.CultureInvariant) ||
+                !Regex.IsMatch(Text(acquisition, "manifestSha256"), @"\A[a-f0-9]{64}\z", RegexOptions.CultureInvariant) ||
+                !Regex.IsMatch(Text(acquisition, "treeSha256"), @"\A[a-f0-9]{64}\z", RegexOptions.CultureInvariant))
+                throw new InvalidDataException("Capture runtime acquisition identity is malformed.");
+            acquisitionReceiptSha = Text(acquisition, "receiptSha256");
+            acquisitionTreeSha = Text(acquisition, "treeSha256");
+            acquisitionFileCount = Integer(acquisition, "fileCount", 1, MaximumFileCount);
+            acquisitionTotalBytes = LongInteger(acquisition, "totalBytes", 1, MaximumTotalBytes);
+            string receiptPath = Path.Combine(Path.GetDirectoryName(lockPath)!, Text(acquisition, "receiptFile"));
+            SafeToolPaths.CheckComponentsNoLinks(receiptPath, directory: false);
+            byte[] receiptBytes = await File.ReadAllBytesAsync(receiptPath, cancellationToken).ConfigureAwait(false);
+            if (receiptBytes.Length is < 1 or > 1024 * 1024 ||
+                !EqualDigest(Convert.ToHexString(SHA256.HashData(receiptBytes)), Text(acquisition, "receiptSha256")))
+                throw new InvalidDataException("Capture runtime acquisition receipt is missing or differs from its locked SHA-256.");
+            using JsonDocument receiptDocument = JsonDocument.Parse(receiptBytes,
+                new JsonDocumentOptions { MaxDepth = 12, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
+            JsonElement receiptRoot = receiptDocument.RootElement;
+            RequireNoDuplicateProperties(receiptRoot, "Capture runtime acquisition receipt");
+            RequireProperties(receiptRoot, "schema", "manifestSha256", "treeSha256", "fileCount", "totalBytes", "archives");
+            if (Text(receiptRoot, "schema") != "circuitweave.csharp-hls-capture-runtime-acquisition/v2" ||
+                Text(receiptRoot, "manifestSha256") != Text(acquisition, "manifestSha256") ||
+                Text(receiptRoot, "treeSha256") != acquisitionTreeSha ||
+                Integer(receiptRoot, "fileCount", 1, MaximumFileCount) != acquisitionFileCount ||
+                LongInteger(receiptRoot, "totalBytes", 1, MaximumTotalBytes) != acquisitionTotalBytes ||
+                Required(receiptRoot, "archives", JsonValueKind.Array).GetArrayLength() != 2)
+                throw new InvalidDataException("Capture runtime acquisition receipt fields differ from the lock's provenance identity.");
+        }
         JsonElement fileArray = Required(root, "files", JsonValueKind.Array);
         int declaredCount = Integer(root, "fileCount", 1, MaximumFileCount);
         if (fileArray.GetArrayLength() is < 1 or > MaximumFileCount || fileArray.GetArrayLength() != declaredCount)
@@ -128,12 +172,24 @@ public sealed class CSharpHlsCaptureRuntimeSnapshot
         }
         if (total != declaredTotal)
             throw new InvalidDataException("Capture runtime aggregate byte count does not match the lock.");
+        if (hasAcquisition)
+        {
+            byte[] tree = JsonSerializer.SerializeToUtf8Bytes(entries.Select(entry => new
+            {
+                path = entry.RelativePath, bytes = entry.Bytes, sha256 = entry.Sha256,
+                executable = entry.Executable
+            }));
+            string treeSha = Convert.ToHexString(SHA256.HashData(tree)).ToLowerInvariant();
+            if (acquisitionFileCount != entries.Count || acquisitionTotalBytes != total ||
+                !EqualDigest(acquisitionTreeSha!, treeSha))
+                throw new InvalidDataException("Capture runtime acquisition tree identity differs from its locked file closure.");
+        }
 
         ValidateRequiredClosure(runtimeRoot, entries);
         ValidateDirectoryClosure(runtimeRoot, paths);
 
         return new(runtimeRoot, lockPath, profile.LockFileSha256.ToUpperInvariant(),
-            PinnedSdkVersion, total, Array.AsReadOnly(entries.ToArray()));
+            PinnedSdkVersion, total, Array.AsReadOnly(entries.ToArray()), acquisitionReceiptSha);
     }
 
     /// <summary>Copies this validated runtime into a previously absent private staging directory and rehashes it.</summary>
