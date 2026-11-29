@@ -9,7 +9,7 @@ using CircuitWeave.Studio.ToolProviders;
 namespace CircuitWeave.Studio.ToolProviders.External;
 
 /// <summary>
-/// Machine-local configuration for Core's root-only generator route. The runtime directory is a
+/// Machine-local configuration for Core's generator route. The runtime directory is a
 /// composed, immutable Linux root containing the Core producer, pinned SDK, Python, route scripts,
 /// and the complete system-library closure. Root-owned key/work/budget/cgroup paths stay in WSL.
 /// </summary>
@@ -53,6 +53,7 @@ public sealed record CSharpHlsGeneratorRoutePreview(
     string Boundary,
     string PreviewDigest)
 {
+    public IReadOnlyList<string?> GeneratorProjectIds { get; init; } = Array.Empty<string?>();
     private int _issued;
 
     public CSharpHlsGeneratorRouteApproval ApproveOnce()
@@ -80,19 +81,13 @@ public sealed class CSharpHlsGeneratorRouteApproval
 public sealed class CSharpHlsGeneratorRouteReceipt
 {
     internal CSharpHlsGeneratorRouteReceipt(string schema, string status, string captureSha256,
-        string hostPinsSha256, string generatorRequestSha256, string requestDigest, string inputSnapshotSha256,
-        string manifestSha256, string attestationSha256, string attestationKeyId, string trustedPublicKeySha256,
-        string hostBudgetAttestationSha256, string isolationReceiptSha256, int generatedSourceCount,
-        bool zeroOutputObserved, string evidence, string execution, string attachedCaptureSha256,
+        string hostPinsSha256, string attestationKeyId, string trustedPublicKeySha256,
+        IReadOnlyList<CSharpHlsGeneratorRouteStepReceipt> steps, string attachedCaptureSha256,
         string finalHlsRequestSha256, string producerImageSha256, string producerSourceSnapshotSha256)
     {
         Schema = schema; Status = status; CaptureSha256 = captureSha256; HostPinsSha256 = hostPinsSha256;
-        GeneratorRequestSha256 = generatorRequestSha256; RequestDigest = requestDigest;
-        InputSnapshotSha256 = inputSnapshotSha256; ManifestSha256 = manifestSha256;
-        AttestationSha256 = attestationSha256; AttestationKeyId = attestationKeyId;
-        TrustedPublicKeySha256 = trustedPublicKeySha256; HostBudgetAttestationSha256 = hostBudgetAttestationSha256;
-        IsolationReceiptSha256 = isolationReceiptSha256; GeneratedSourceCount = generatedSourceCount;
-        ZeroOutputObserved = zeroOutputObserved; Evidence = evidence; Execution = execution;
+        AttestationKeyId = attestationKeyId; TrustedPublicKeySha256 = trustedPublicKeySha256;
+        Steps = steps;
         AttachedCaptureSha256 = attachedCaptureSha256; FinalHlsRequestSha256 = finalHlsRequestSha256;
         ProducerImageSha256 = producerImageSha256; ProducerSourceSnapshotSha256 = producerSourceSnapshotSha256;
     }
@@ -100,24 +95,34 @@ public sealed class CSharpHlsGeneratorRouteReceipt
     public string Status { get; }
     public string CaptureSha256 { get; }
     public string HostPinsSha256 { get; }
-    public string GeneratorRequestSha256 { get; }
-    public string RequestDigest { get; }
-    public string InputSnapshotSha256 { get; }
-    public string ManifestSha256 { get; }
-    public string AttestationSha256 { get; }
     public string AttestationKeyId { get; }
     public string TrustedPublicKeySha256 { get; }
-    public string HostBudgetAttestationSha256 { get; }
-    public string IsolationReceiptSha256 { get; }
-    public int GeneratedSourceCount { get; }
-    public bool ZeroOutputObserved { get; }
-    public string Evidence { get; }
-    public string Execution { get; }
+    public IReadOnlyList<CSharpHlsGeneratorRouteStepReceipt> Steps { get; }
+    // Convenience projections retain the existing single-route status UI while the receipt
+    // itself carries and validates every node's individual lineage.
+    public string GeneratorRequestSha256 => Steps[^1].GeneratorRequestSha256;
+    public string RequestDigest => Steps[^1].RequestDigest;
+    public string InputSnapshotSha256 => Steps[^1].InputSnapshotSha256;
+    public string ManifestSha256 => Steps[^1].ManifestSha256;
+    public string AttestationSha256 => Steps[^1].AttestationSha256;
+    public string HostBudgetAttestationSha256 => Steps[^1].HostBudgetAttestationSha256;
+    public string IsolationReceiptSha256 => Steps[^1].IsolationReceiptSha256;
+    public int GeneratedSourceCount => Steps.Sum(step => step.GeneratedSourceCount);
+    public bool ZeroOutputObserved => GeneratedSourceCount == 0;
+    public string Evidence => "StructuralOnly";
+    public string Execution => "NotEstablished";
     public string AttachedCaptureSha256 { get; }
     public string FinalHlsRequestSha256 { get; }
     public string ProducerImageSha256 { get; }
     public string ProducerSourceSnapshotSha256 { get; }
 }
+
+public sealed record CSharpHlsGeneratorRouteStepReceipt(string? ProjectId,
+    string InputCaptureSha256, string GeneratorRequestSha256, string RequestDigest,
+    string InputSnapshotSha256, string ManifestSha256, string AttestationSha256,
+    string HostBudgetAttestationSha256, string IsolationReceiptSha256,
+    int GeneratedSourceCount, bool ZeroOutputObserved, string Evidence, string Execution,
+    string AttachedCaptureSha256);
 
 public sealed class CSharpHlsGeneratorRouteRun
 {
@@ -138,14 +143,14 @@ public sealed class CSharpHlsGeneratorRouteRun
     public CSharpHlsGeneratorRouteReceipt Receipt { get; }
 }
 
-public enum CSharpHlsGeneratorRouteNeed { NotRequired, RequiredForRoot, UnsupportedProjectReference }
+public enum CSharpHlsGeneratorRouteNeed { NotRequired, RequiredForRoot, RequiredForProjectGraph, UnsupportedProjectReference }
 
-/// <summary>Runs and validates Core's pinned single-root generator route after one-use approval.</summary>
+/// <summary>Runs and validates Core's pinned child-first generator route after one-use approval.</summary>
 public static class CSharpHlsGeneratorRouteHost
 {
     public const string ProfileSchema = "circuitweave.studio.csharp-hls-generator-route-profile/v1";
     public const string LockSchema = "circuitweave.studio.csharp-hls-generator-route-runtime-lock/v1";
-    public const string ReceiptSchema = "circuitweave.csharp-hls-generator-route-receipt/v1";
+    public const string ReceiptSchema = "circuitweave.csharp-hls-generator-route-receipt/v2";
     public const int MaximumLockBytes = 8 * 1024 * 1024;
     public const int MaximumFileCount = 10_000;
     public const long MaximumFileBytes = 512L * 1024 * 1024;
@@ -154,7 +159,7 @@ public static class CSharpHlsGeneratorRouteHost
     public const int MaximumContextBytes = 12 * 1024 * 1024;
     public const int MaximumHostPinsBytes = 64 * 1024;
     public const int MaximumPublicKeyBytes = 64 * 1024;
-    public const int MaximumReceiptBytes = 32 * 1024;
+    public const int MaximumReceiptBytes = 128 * 1024;
     public const int MaximumOutputBytes = 1024 * 1024;
     private static readonly JsonSerializerOptions ProfileJson = new()
     {
@@ -167,12 +172,16 @@ public static class CSharpHlsGeneratorRouteHost
     private const string ObserverCommand = "tools/linux/run-csharp-hls-generator-observe.py";
     private static readonly string[] ReceiptFields =
     [
-        "schema", "status", "captureSha256", "hostPinsSha256", "generatorRequestSha256",
-        "requestDigest", "inputSnapshotSha256", "manifestSha256", "attestationSha256",
-        "attestationKeyId", "trustedPublicKeySha256", "hostBudgetAttestationSha256",
+        "schema", "status", "captureSha256", "hostPinsSha256", "attestationKeyId",
+        "trustedPublicKeySha256", "steps", "attachedCaptureSha256", "finalHlsRequestSha256",
+        "producerImageSha256", "producerSourceSnapshotSha256"
+    ];
+    private static readonly string[] StepFields =
+    [
+        "projectId", "inputCaptureSha256", "generatorRequestSha256", "requestDigest",
+        "inputSnapshotSha256", "manifestSha256", "attestationSha256", "hostBudgetAttestationSha256",
         "isolationReceiptSha256", "generatedSourceCount", "zeroOutputObserved", "evidence",
-        "execution", "attachedCaptureSha256", "finalHlsRequestSha256", "producerImageSha256",
-        "producerSourceSnapshotSha256"
+        "execution", "attachedCaptureSha256"
     ];
 
     public static async Task<CSharpHlsGeneratorRouteRun?> RunApprovedAsync(
@@ -194,8 +203,9 @@ public static class CSharpHlsGeneratorRouteHost
             throw new InvalidDataException("Generator route capture or semantic context exceeds its byte bound.");
         string captureSha = Sha(captureBytes.Span);
         string contextSha = Sha(semanticContextBytes.Span);
-        if (ClassifyCapture(captureBytes.Span) != CSharpHlsGeneratorRouteNeed.RequiredForRoot)
-            throw new InvalidDataException("Core generator route accepts only root-analyzer captures without analyzer-bearing ProjectReference nodes; use direct request-from-capture when no root analyzers exist.");
+        string?[] expectedProjectIds = AnalyzerNodeOrder(captureBytes.Span);
+        if (expectedProjectIds.Length == 0)
+            throw new InvalidDataException("Core generator route requires at least one captured analyzer-bearing compilation node.");
         ValidateProfile(profile, producerProfile);
         CSharpHlsProducerRuntimeSnapshot producer = await CSharpHlsProducerRuntimeSnapshot.CaptureAsync(
             producerProfile, cancellationToken).ConfigureAwait(false);
@@ -223,13 +233,17 @@ public static class CSharpHlsGeneratorRouteHost
             profile.RuntimeLockSha256.ToLowerInvariant(),
             profile.HostPinsSha256.ToLowerInvariant(), profile.TrustedPublicKeySha256.ToLowerInvariant(),
             producer.ImageIdentitySha256, producer.SourceSnapshotSha256,
-            profile.SigningKeyId, profile.Distribution, profile.CgroupRootWsl, profile.WorkRootWsl,
-            profile.BudgetDirectoryWsl, profile.SigningKeyWsl, "root-only-route-v1", "network-disabled"));
+            profile.SigningKeyId, expectedProjectIds.Length.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            profile.Distribution, profile.CgroupRootWsl, profile.WorkRootWsl,
+            profile.BudgetDirectoryWsl, profile.SigningKeyWsl, "multi-node-route-v2", "network-disabled"));
         CSharpHlsGeneratorRoutePreview preview = new(captureSha, contextSha, runtime.IdentitySha256,
             runtime.LockSha256,
             profile.HostPinsSha256.ToUpperInvariant(), profile.TrustedPublicKeySha256.ToUpperInvariant(),
             producer.ImageIdentitySha256, producer.SourceSnapshotSha256,
-            profile.SigningKeyId, "WSL cgroup v2 · root-only Core route · pinned runtime · network disabled", previewDigest);
+            profile.SigningKeyId, "WSL cgroup v2 · Core generator route · " +
+                expectedProjectIds.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                " analyzer node(s) · pinned runtime · network disabled", previewDigest)
+            { GeneratorProjectIds = Array.AsReadOnly(expectedProjectIds.ToArray()) };
         CSharpHlsGeneratorRouteApproval? approval = await approve(preview).ConfigureAwait(false);
         if (approval is null) return null;
         cancellationToken.ThrowIfCancellationRequested();
@@ -319,8 +333,11 @@ public static class CSharpHlsGeneratorRouteHost
                 guestPath(profile.PythonRelativePath), guestPath(profile.DriverRootRelativePath),
                 guestPath(profile.CoordinatorRelativePath), routeArgs, stageRoot,
                 runtime.ExecutableFiles.Order(StringComparer.Ordinal).ToArray(), environment,
-                MaximumOutputBytes, TimeSpan.FromMinutes(21), cancellationToken,
-                memoryLimitBytes: 1024L * 1024 * 1024,
+                MaximumOutputBytes, TimeSpan.FromMinutes(checked(expectedProjectIds.Length * 60 + 40)), cancellationToken,
+                // Project captures can contain the full SDK reference surface for every node.
+                // Keep the route coordinator isolated but allow that exact, pinned input to be
+                // materialized without the former 1 GiB host-side OOM ceiling.
+                memoryLimitBytes: 16L * 1024 * 1024 * 1024,
                 shellLoaderWsl: guestPath(profile.LoaderRelativePath),
                 shellLibraryWsl: guestPath(profile.LibraryRelativePath)).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
@@ -336,7 +353,8 @@ public static class CSharpHlsGeneratorRouteHost
             string requestSha = Sha(request);
             string receiptSha = Sha(receiptBytes);
             CSharpHlsGeneratorRouteReceipt receipt = ParseAndValidateReceipt(receiptBytes, captureSha,
-                profile, producer, attachedSha, requestSha);
+                expectedProjectIds, profile, producer.ImageIdentitySha256, producer.SourceSnapshotSha256,
+                attachedSha, requestSha);
             using JsonDocument response = JsonDocument.Parse(process.StandardOutput,
                 new JsonDocumentOptions { MaxDepth = 8 });
             JsonElement responseRoot = response.RootElement;
@@ -384,8 +402,9 @@ public static class CSharpHlsGeneratorRouteHost
         return profile;
     }
 
-    private static CSharpHlsGeneratorRouteReceipt ParseAndValidateReceipt(ReadOnlySpan<byte> bytes,
-        string captureSha, CSharpHlsGeneratorRouteProfile profile, CSharpHlsProducerRuntimeSnapshot producer,
+    internal static CSharpHlsGeneratorRouteReceipt ParseAndValidateReceipt(ReadOnlySpan<byte> bytes,
+        string captureSha, IReadOnlyList<string?> expectedProjectIds,
+        CSharpHlsGeneratorRouteProfile profile, string producerImageSha256, string producerSourceSnapshotSha256,
         string attachedSha, string requestSha)
     {
         using JsonDocument document = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions { MaxDepth = 8 });
@@ -394,14 +413,54 @@ public static class CSharpHlsGeneratorRouteHost
         if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != ReceiptFields.Length ||
             ReceiptFields.Any(field => !root.TryGetProperty(field, out _)))
             throw new InvalidDataException("Generator route receipt has missing or unknown fields.");
+        if (!root.TryGetProperty("steps", out JsonElement stepsElement) ||
+            stepsElement.ValueKind != JsonValueKind.Array || stepsElement.GetArrayLength() != expectedProjectIds.Count ||
+            expectedProjectIds.Count is < 1 or > 65)
+            throw new InvalidDataException("Generator route receipt steps do not match the captured analyzer graph.");
+        List<CSharpHlsGeneratorRouteStepReceipt> steps = [];
+        string expectedInputCaptureSha = captureSha;
+        int totalGeneratedSources = 0;
+        int stepIndex = 0;
+        HashSet<string> projectIds = new(StringComparer.Ordinal);
+        foreach (JsonElement item in stepsElement.EnumerateArray())
+        {
+            RequireExactFields(item, StepFields, "Generator route step");
+            string? projectId = item.GetProperty("projectId").ValueKind switch
+            {
+                JsonValueKind.Null => null,
+                JsonValueKind.String => item.GetProperty("projectId").GetString(),
+                _ => throw new InvalidDataException("Generator route project ID must be a string or null for the root.")
+            };
+            if (!string.Equals(projectId, expectedProjectIds[stepIndex], StringComparison.Ordinal) ||
+                projectId is not null && (projectId.Length > 256 || !projectIds.Add(projectId)))
+                throw new InvalidDataException("Generator route step order or project IDs differ from the captured child-first graph.");
+            CSharpHlsGeneratorRouteStepReceipt step = new(projectId,
+                Text(item, "inputCaptureSha256"), Text(item, "generatorRequestSha256"), Text(item, "requestDigest"),
+                Text(item, "inputSnapshotSha256"), Text(item, "manifestSha256"), Text(item, "attestationSha256"),
+                Text(item, "hostBudgetAttestationSha256"), Text(item, "isolationReceiptSha256"),
+                Number(item, "generatedSourceCount"), Boolean(item, "zeroOutputObserved"),
+                Text(item, "evidence"), Text(item, "execution"), Text(item, "attachedCaptureSha256"));
+            if (!EqualDigest(step.InputCaptureSha256, expectedInputCaptureSha) ||
+                step.GeneratedSourceCount is < 0 or > 2048 ||
+                step.ZeroOutputObserved != (step.GeneratedSourceCount == 0) ||
+                step.Evidence != "StructuralOnly" || step.Execution != "NotEstablished")
+                throw new InvalidDataException("Generator route step capture chain, output count or bounded evidence is invalid.");
+            totalGeneratedSources = checked(totalGeneratedSources + step.GeneratedSourceCount);
+            if (totalGeneratedSources > 8192)
+                throw new InvalidDataException("Generator route aggregate output count exceeds the 8192-source bound.");
+            foreach (string digest in new[] { step.GeneratorRequestSha256, step.RequestDigest,
+                         step.InputSnapshotSha256, step.ManifestSha256, step.AttestationSha256,
+                         step.HostBudgetAttestationSha256, step.IsolationReceiptSha256,
+                         step.AttachedCaptureSha256 })
+                RequireSha(digest, "generator route step digest");
+            expectedInputCaptureSha = step.AttachedCaptureSha256;
+            steps.Add(step);
+            stepIndex++;
+        }
         CSharpHlsGeneratorRouteReceipt receipt = new(
             Text(root, "schema"), Text(root, "status"), Text(root, "captureSha256"),
-            Text(root, "hostPinsSha256"), Text(root, "generatorRequestSha256"), Text(root, "requestDigest"),
-            Text(root, "inputSnapshotSha256"), Text(root, "manifestSha256"), Text(root, "attestationSha256"),
-            Text(root, "attestationKeyId"), Text(root, "trustedPublicKeySha256"),
-            Text(root, "hostBudgetAttestationSha256"), Text(root, "isolationReceiptSha256"),
-            Number(root, "generatedSourceCount"), Boolean(root, "zeroOutputObserved"),
-            Text(root, "evidence"), Text(root, "execution"), Text(root, "attachedCaptureSha256"),
+            Text(root, "hostPinsSha256"), Text(root, "attestationKeyId"),
+            Text(root, "trustedPublicKeySha256"), steps, Text(root, "attachedCaptureSha256"),
             Text(root, "finalHlsRequestSha256"), Text(root, "producerImageSha256"),
             Text(root, "producerSourceSnapshotSha256"));
         if (receipt.Schema != ReceiptSchema || receipt.Status != "Ready" ||
@@ -409,18 +468,21 @@ public static class CSharpHlsGeneratorRouteHost
             !EqualDigest(receipt.HostPinsSha256, profile.HostPinsSha256) ||
             !EqualDigest(receipt.TrustedPublicKeySha256, profile.TrustedPublicKeySha256) ||
             !EqualDigest(receipt.AttachedCaptureSha256, attachedSha) ||
+            !EqualDigest(receipt.AttachedCaptureSha256, expectedInputCaptureSha) ||
             !EqualDigest(receipt.FinalHlsRequestSha256, requestSha) ||
-            !EqualDigest(receipt.ProducerImageSha256, producer.ImageIdentitySha256) ||
-            !EqualDigest(receipt.ProducerSourceSnapshotSha256, producer.SourceSnapshotSha256) ||
+            !EqualDigest(receipt.ProducerImageSha256, producerImageSha256) ||
+            !EqualDigest(receipt.ProducerSourceSnapshotSha256, producerSourceSnapshotSha256) ||
             !string.Equals(receipt.AttestationKeyId, profile.SigningKeyId, StringComparison.Ordinal) ||
-            receipt.GeneratedSourceCount is < 0 or > 2048 || receipt.ZeroOutputObserved != (receipt.GeneratedSourceCount == 0) ||
-            receipt.Evidence != "StructuralOnly" || receipt.Execution != "NotEstablished")
+            receipt.Steps.Count != expectedProjectIds.Count)
             throw new InvalidDataException("Generator route receipt does not bind approved inputs, output bytes, trust identity, or bounded evidence.");
-        foreach (string digest in new[] { receipt.GeneratorRequestSha256, receipt.RequestDigest,
-                     receipt.InputSnapshotSha256, receipt.ManifestSha256, receipt.AttestationSha256,
-                     receipt.HostBudgetAttestationSha256, receipt.IsolationReceiptSha256 })
-            RequireSha(digest, "generator route receipt digest");
         return receipt;
+    }
+
+    private static void RequireExactFields(JsonElement value, IReadOnlyCollection<string> expected, string subject)
+    {
+        if (value.ValueKind != JsonValueKind.Object || value.EnumerateObject().Count() != expected.Count ||
+            expected.Any(name => !value.TryGetProperty(name, out _)))
+            throw new InvalidDataException(subject + " has missing or unknown fields.");
     }
 
     private static void ValidateProfile(CSharpHlsGeneratorRouteProfile profile, CSharpHlsProducerRuntimeProfile producer)
@@ -457,6 +519,15 @@ public static class CSharpHlsGeneratorRouteHost
 
     public static CSharpHlsGeneratorRouteNeed ClassifyCapture(ReadOnlySpan<byte> captureBytes)
     {
+        string?[] order = AnalyzerNodeOrder(captureBytes);
+        if (order.Length == 0) return CSharpHlsGeneratorRouteNeed.NotRequired;
+        return order.Any(projectId => projectId is not null)
+            ? CSharpHlsGeneratorRouteNeed.RequiredForProjectGraph
+            : CSharpHlsGeneratorRouteNeed.RequiredForRoot;
+    }
+
+    private static string?[] AnalyzerNodeOrder(ReadOnlySpan<byte> captureBytes)
+    {
         using JsonDocument document = JsonDocument.Parse(captureBytes.ToArray(), new JsonDocumentOptions { MaxDepth = 32 });
         JsonElement root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("snapshot", out JsonElement snapshot) ||
@@ -472,21 +543,46 @@ public static class CSharpHlsGeneratorRouteHost
                 throw new InvalidDataException("Generator analyzer list is missing or malformed.");
             return analyzers.GetArrayLength() != 0;
         }
+        static bool HasExistingObservation(JsonElement owner) =>
+            HasNonNull(owner, "generatorObservation") || HasNonNull(owner, "generatorAttestation") ||
+            HasNonNull(owner, "generatedSources");
+
+        static bool HasNonNull(JsonElement owner, string property) =>
+            owner.TryGetProperty(property, out JsonElement value) && value.ValueKind != JsonValueKind.Null;
         if (!snapshot.TryGetProperty("projectReferences", out JsonElement references) || references.ValueKind != JsonValueKind.Array)
             throw new InvalidDataException("Captured project references are malformed.");
-        bool HasNestedAnalyzers(JsonElement nodes)
+        List<string?> order = [];
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        int visited = 0;
+        void Visit(JsonElement nodes, int depth)
         {
+            if (depth > 6) throw new InvalidDataException("Captured project graph exceeds the Core route depth bound.");
             foreach (JsonElement node in nodes.EnumerateArray())
             {
-                if (HasAnalyzers(node)) return true;
+                if (++visited > 64) throw new InvalidDataException("Captured project graph exceeds the Core route node bound.");
+                if (node.ValueKind != JsonValueKind.Object || !node.TryGetProperty("projectId", out JsonElement idElement) ||
+                    idElement.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(idElement.GetString()) ||
+                    !ids.Add(idElement.GetString()!))
+                    throw new InvalidDataException("Captured project IDs are missing or duplicated.");
                 if (!node.TryGetProperty("projectReferences", out JsonElement children) || children.ValueKind != JsonValueKind.Array)
                     throw new InvalidDataException("Captured project-reference children are malformed.");
-                if (HasNestedAnalyzers(children)) return true;
+                Visit(children, depth + 1);
+                if (HasAnalyzers(node))
+                {
+                    if (HasExistingObservation(node))
+                        throw new InvalidDataException("Analyzer-bearing ProjectReference already has generator output or observation; route requires a fresh node.");
+                    order.Add(idElement.GetString());
+                }
             }
-            return false;
         }
-        if (HasNestedAnalyzers(references)) return CSharpHlsGeneratorRouteNeed.UnsupportedProjectReference;
-        return HasAnalyzers(snapshot) ? CSharpHlsGeneratorRouteNeed.RequiredForRoot : CSharpHlsGeneratorRouteNeed.NotRequired;
+        Visit(references, 1);
+        if (HasAnalyzers(snapshot))
+        {
+            if (HasExistingObservation(snapshot))
+                throw new InvalidDataException("Root analyzer inputs already have generator output or observation; route requires a fresh capture.");
+            order.Add(null);
+        }
+        return order.ToArray();
     }
 
     private static string GetRuntimePin(CSharpHlsGeneratorRouteRuntimeSnapshot snapshot, string relative) =>
@@ -592,7 +688,7 @@ public static class CSharpHlsGeneratorRouteHost
     { value = value.Trim(); return value.Length <= 768 ? value : value[..768]; }
 }
 
-/// <summary>SHA-locked, complete runtime root needed by the root-only Core generator coordinator.</summary>
+/// <summary>SHA-locked, complete runtime root needed by the Core multi-node generator coordinator.</summary>
 public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
 {
     public const int MaximumLockBytes = CSharpHlsGeneratorRouteHost.MaximumLockBytes;

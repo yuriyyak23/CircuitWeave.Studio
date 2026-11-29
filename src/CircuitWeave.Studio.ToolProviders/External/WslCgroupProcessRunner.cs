@@ -170,7 +170,7 @@ internal static class WslCgroupProcessRunner
                 ? string.Concat(outputDirectories.Select((path, index) =>
                     "[ -d " + Quote(path) + " ] && [ ! -L " + Quote(path) + " ] || { echo output-directory-invalid:" +
                     index.ToString(System.Globalization.CultureInfo.InvariantCulture) + " >&2; exit 125; }\n" +
-                    "/usr/bin/chmod 733 -- " + Quote(path) + " || { echo output-directory-mode-failed:" +
+                    "/usr/bin/chmod 777 -- " + Quote(path) + " || { echo output-directory-mode-failed:" +
                     index.ToString(System.Globalization.CultureInfo.InvariantCulture) + " >&2; exit 125; }\n"))
                 : "") +
             "group=" + groupPath + "\n" +

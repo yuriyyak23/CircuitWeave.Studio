@@ -771,6 +771,7 @@ internal static class HardwareSourceExportDialog
                                     "\nAttestation key ID: " + routePreview.SigningKeyId +
                                     "\nProducer image SHA-256: " + routePreview.ProducerImageSha256 +
                                     "\nProducer source snapshot SHA-256: " + routePreview.ProducerSourceSnapshotSha256 +
+                                    "\nGenerator nodes (dependency-first): " + string.Join(", ", routePreview.GeneratorProjectIds.Select(id => id ?? "<root>")) +
                                     "\nIsolation: " + routePreview.Boundary +
                                     "\nCore will bind the generated-source observation and signed attestation to this capture. Evidence remains StructuralOnly / NotEstablished; this is not semantic or RTL verification."
                             },
@@ -1087,12 +1088,9 @@ internal static class HardwareSourceExportDialog
         JsonElement root = document.RootElement;
         string[] fields =
         [
-            "schema", "status", "captureSha256", "hostPinsSha256", "generatorRequestSha256",
-            "requestDigest", "inputSnapshotSha256", "manifestSha256", "attestationSha256",
-            "attestationKeyId", "trustedPublicKeySha256", "hostBudgetAttestationSha256",
-            "isolationReceiptSha256", "generatedSourceCount", "zeroOutputObserved", "evidence",
-            "execution", "attachedCaptureSha256", "finalHlsRequestSha256", "producerImageSha256",
-            "producerSourceSnapshotSha256"
+            "schema", "status", "captureSha256", "hostPinsSha256", "attestationKeyId",
+            "trustedPublicKeySha256", "steps", "attachedCaptureSha256", "finalHlsRequestSha256",
+            "producerImageSha256", "producerSourceSnapshotSha256"
         ];
         if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != fields.Length)
             return false;
@@ -1105,26 +1103,56 @@ internal static class HardwareSourceExportDialog
             ? root.GetProperty(name).GetString() ?? string.Empty : string.Empty;
         bool SameDigest(string name, string expected) =>
             string.Equals(Text(name), expected, StringComparison.OrdinalIgnoreCase);
+        if (root.GetProperty("steps").ValueKind != JsonValueKind.Array ||
+            root.GetProperty("steps").GetArrayLength() != receipt.Steps.Count) return false;
+        string[] stepFields =
+        [
+            "projectId", "inputCaptureSha256", "generatorRequestSha256", "requestDigest",
+            "inputSnapshotSha256", "manifestSha256", "attestationSha256", "hostBudgetAttestationSha256",
+            "isolationReceiptSha256", "generatedSourceCount", "zeroOutputObserved", "evidence",
+            "execution", "attachedCaptureSha256"
+        ];
+        int index = 0;
+        foreach (JsonElement step in root.GetProperty("steps").EnumerateArray())
+        {
+            if (step.ValueKind != JsonValueKind.Object || step.EnumerateObject().Count() != stepFields.Length ||
+                stepFields.Any(field => !step.TryGetProperty(field, out _))) return false;
+            string? projectId = step.GetProperty("projectId").ValueKind switch
+            {
+                JsonValueKind.Null => null,
+                JsonValueKind.String => step.GetProperty("projectId").GetString(),
+                _ => "<invalid>"
+            };
+            CSharpHlsGeneratorRouteStepReceipt expected = receipt.Steps[index++];
+            if (!string.Equals(projectId, expected.ProjectId, StringComparison.Ordinal) ||
+                !SameStepDigest(step, "inputCaptureSha256", expected.InputCaptureSha256) ||
+                !SameStepDigest(step, "generatorRequestSha256", expected.GeneratorRequestSha256) ||
+                !SameStepDigest(step, "requestDigest", expected.RequestDigest) ||
+                !SameStepDigest(step, "inputSnapshotSha256", expected.InputSnapshotSha256) ||
+                !SameStepDigest(step, "manifestSha256", expected.ManifestSha256) ||
+                !SameStepDigest(step, "attestationSha256", expected.AttestationSha256) ||
+                !SameStepDigest(step, "hostBudgetAttestationSha256", expected.HostBudgetAttestationSha256) ||
+                !SameStepDigest(step, "isolationReceiptSha256", expected.IsolationReceiptSha256) ||
+                step.GetProperty("generatedSourceCount").ValueKind != JsonValueKind.Number ||
+                step.GetProperty("generatedSourceCount").GetInt32() != expected.GeneratedSourceCount ||
+                step.GetProperty("zeroOutputObserved").ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
+                step.GetProperty("zeroOutputObserved").GetBoolean() != expected.ZeroOutputObserved ||
+                step.GetProperty("evidence").GetString() != expected.Evidence ||
+                step.GetProperty("execution").GetString() != expected.Execution ||
+                !SameStepDigest(step, "attachedCaptureSha256", expected.AttachedCaptureSha256)) return false;
+        }
         return Text("schema") == receipt.Schema && Text("status") == receipt.Status &&
             SameDigest("captureSha256", receipt.CaptureSha256) &&
             SameDigest("hostPinsSha256", receipt.HostPinsSha256) &&
-            SameDigest("generatorRequestSha256", receipt.GeneratorRequestSha256) &&
-            SameDigest("requestDigest", receipt.RequestDigest) &&
-            SameDigest("inputSnapshotSha256", receipt.InputSnapshotSha256) &&
-            SameDigest("manifestSha256", receipt.ManifestSha256) &&
-            SameDigest("attestationSha256", receipt.AttestationSha256) &&
             Text("attestationKeyId") == receipt.AttestationKeyId &&
             SameDigest("trustedPublicKeySha256", receipt.TrustedPublicKeySha256) &&
-            SameDigest("hostBudgetAttestationSha256", receipt.HostBudgetAttestationSha256) &&
-            SameDigest("isolationReceiptSha256", receipt.IsolationReceiptSha256) &&
-            root.GetProperty("generatedSourceCount").ValueKind == JsonValueKind.Number &&
-            root.GetProperty("generatedSourceCount").GetInt32() == receipt.GeneratedSourceCount &&
-            root.GetProperty("zeroOutputObserved").ValueKind is JsonValueKind.True or JsonValueKind.False &&
-            root.GetProperty("zeroOutputObserved").GetBoolean() == receipt.ZeroOutputObserved &&
-            Text("evidence") == receipt.Evidence && Text("execution") == receipt.Execution &&
             SameDigest("attachedCaptureSha256", receipt.AttachedCaptureSha256) &&
             SameDigest("finalHlsRequestSha256", receipt.FinalHlsRequestSha256) &&
             SameDigest("producerImageSha256", receipt.ProducerImageSha256) &&
             SameDigest("producerSourceSnapshotSha256", receipt.ProducerSourceSnapshotSha256);
+
+        static bool SameStepDigest(JsonElement step, string property, string expected) =>
+            step.GetProperty(property).ValueKind == JsonValueKind.String &&
+            string.Equals(step.GetProperty(property).GetString(), expected, StringComparison.OrdinalIgnoreCase);
     }
 }

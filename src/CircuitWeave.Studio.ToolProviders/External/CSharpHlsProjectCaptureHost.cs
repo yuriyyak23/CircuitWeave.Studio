@@ -50,6 +50,7 @@ public sealed record CSharpHlsProjectCaptureHostReceipt(
     string Schema,
     string ApprovalNonce,
     string ProjectRelativePath,
+    string ProjectSourceRoot,
     string ProjectTreeSha256,
     long ProjectInputBytes,
     int ProjectInputFileCount,
@@ -309,7 +310,7 @@ public static partial class CSharpHlsProducerHost
                 int sourceCount = snapshot.GetProperty("sources").GetArrayLength();
                 int metadataCount = snapshot.GetProperty("metadataReferences").GetArrayLength();
                 CSharpHlsProjectCaptureHostReceipt receipt = new(CaptureHostReceiptSchema,
-                    approval.Nonce, relativeProject, projectTreeSha, projectBytes, projectPins.Count, captureSha,
+                    approval.Nonce, relativeProject, canonicalProjectRoot, projectTreeSha, projectBytes, projectPins.Count, captureSha,
                     captureRuntime.IdentitySha256, producer.ImageIdentitySha256,
                     producer.SourceSnapshotSha256, system.IdentitySha256,
                     targetFramework, configuration, preview.Boundary, process.ExitCode,

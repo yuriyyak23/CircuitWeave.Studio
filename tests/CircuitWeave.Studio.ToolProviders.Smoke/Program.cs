@@ -143,7 +143,7 @@ static void RunProjectCaptureReceiptSmoke()
         """);
     CSharpHlsProjectCaptureHostReceipt receipt = new(
         "circuitweave.studio.csharp-hls-project-capture-host-receipt/v1", "nonce-1", "src/App.csproj",
-        treeSha, 1024, 3, captureSha, captureRuntimeSha, imageSha, sourceSha, systemSha,
+        "C:\\project", treeSha, 1024, 3, captureSha, captureRuntimeSha, imageSha, sourceSha, systemSha,
         "net10.0", "Debug", "bounded-test-boundary", 0, stdoutSha, stderrSha, 512, 2, 16);
     CSharpHlsProducerRuntimeProfile profile = new("Ubuntu-24.04", "C:\\runtime", "C:\\lock.json",
         new string('0', 64), new string('0', 40), "/usr/local/bin/firtool", new string('0', 64), "1.160.0")
@@ -175,6 +175,36 @@ if (args.Length == 1 && args[0] == "--csharp-hls-project-capture-receipt-smoke")
     return;
 }
 
+if (args.Length == 1 && args[0] == "--csharp-hls-generator-graph-classifier")
+{
+    byte[] graphCapture = Encoding.UTF8.GetBytes("""
+        {"snapshot":{"generatorInputs":{"analyzers":[]},"projectReferences":[{"projectId":"child","generatorInputs":{"analyzers":[{"path":"analyzer.dll"}]},"projectReferences":[]}]}}
+        """);
+    if (CSharpHlsGeneratorRouteHost.ClassifyCapture(graphCapture) != CSharpHlsGeneratorRouteNeed.RequiredForProjectGraph)
+        throw new Exception("Analyzer-bearing ProjectReference was not classified for the Core-owned graph route.");
+    JsonNode observed = JsonNode.Parse(graphCapture)!;
+    observed["snapshot"]!["projectReferences"]![0]!["generatorObservation"] = new JsonObject();
+    bool observedNodeRefused = false;
+    try { _ = CSharpHlsGeneratorRouteHost.ClassifyCapture(Encoding.UTF8.GetBytes(observed.ToJsonString())); }
+    catch (InvalidDataException) { observedNodeRefused = true; }
+    if (!observedNodeRefused)
+        throw new Exception("A ProjectReference whose generators were already observed was accepted for a new route.");
+    JsonNode duplicate = JsonNode.Parse(graphCapture)!;
+    duplicate["snapshot"]!["projectReferences"]![0]!["projectId"] = "";
+    bool malformedIdRefused = false;
+    try { _ = CSharpHlsGeneratorRouteHost.ClassifyCapture(Encoding.UTF8.GetBytes(duplicate.ToJsonString())); }
+    catch (InvalidDataException) { malformedIdRefused = true; }
+    if (!malformedIdRefused) throw new Exception("Malformed ProjectReference ID was accepted by route classification.");
+    Console.WriteLine("PASS analyzer-bearing ProjectReference enters the Core graph route; pre-observed and malformed nodes fail closed.");
+    return;
+}
+
+if (args.Length == 1 && args[0] == "--csharp-hls-generator-route-receipt-smoke")
+{
+    GeneratorRouteReceiptSmoke.Run();
+    return;
+}
+
 if (args.Length == 1 && args[0] == "--csharp-hls-capture-runtime-lock-smoke")
 {
     await RunCaptureRuntimeLockSmokeAsync();
@@ -185,6 +215,48 @@ if (args.Length == 4 && args[0] == "--validate-csharp-hls-capture-runtime")
     CSharpHlsCaptureRuntimeSnapshot snapshot = await CSharpHlsCaptureRuntimeSnapshot.CaptureAsync(
         new CSharpHlsCaptureRuntimeProfile(args[1], args[2], args[3]));
     Console.WriteLine($"PASS locked capture runtime v2 · SDK {snapshot.SdkVersion} · {snapshot.FileCount} files · {snapshot.TotalBytes} bytes · identity {snapshot.IdentitySha256}");
+    return;
+}
+if (args.Length == 4 && args[0] == "--csharp-hls-generator-capture-live-host")
+{
+    CSharpHlsProducerLocalProfile local = await CSharpHlsProducerLocalProfile.ReadAsync(args[1]);
+    if (local.GeneratorRouteProfile is null)
+        throw new InvalidDataException("Exact-capture generator smoke requires the pinned Core route profile.");
+    ExternalToolProfile tools = await ExternalToolProfileReader.ReadAsync(
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!, "external-tools.local.json"));
+    YosysWslRuntimeProfile host = tools.YosysWslRuntime ??
+        throw new InvalidDataException("Pinned WSL cgroup and bubblewrap runtime is missing.");
+    byte[] capture = await File.ReadAllBytesAsync(args[2]);
+    byte[] context = await File.ReadAllBytesAsync(args[3]);
+    string captureSha = Convert.ToHexString(SHA256.HashData(capture)).ToLowerInvariant();
+    CSharpHlsGeneratorRouteRun? route = await CSharpHlsGeneratorRouteHost.RunApprovedAsync(
+        local.GeneratorRouteProfile, local.ToRuntimeProfile(), capture, context,
+        preview => Task.FromResult<CSharpHlsGeneratorRouteApproval?>(preview.ApproveOnce()));
+    if (route is null || !string.Equals(route.Receipt.CaptureSha256, captureSha, StringComparison.OrdinalIgnoreCase))
+        throw new InvalidDataException("Core route did not bind the exact supplied capture bytes.");
+    await using CSharpHlsProducerRunPreview producerPreview = await CSharpHlsProducerHost.PrepareAsync(
+        local.ToRuntimeProfile(), host, route.FinalRequestBytes, generatorRouteRun: route);
+    await using CSharpHlsProducerRun run = await CSharpHlsProducerHost.RunAsync(
+        producerPreview, producerPreview.ApproveOnce());
+    StudioLoadResult<StudioWorkspaceSession> opened = await new StudioWorkspaceLoader().OpenAsync(run.PublicationPath);
+    if (!opened.Success || opened.Value is null || opened.Value.SourceInventory is null ||
+        opened.Value.CapturedSourceTexts is not { Count: > 0 } ||
+        !opened.Value.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) ||
+        !opened.Value.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog))
+        throw new InvalidDataException("Studio loader refused exact-capture generator publication: " + opened.Error);
+    StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
+        run.ProducerReceipt, run.HostReceipt.RequestSha256, opened.Value,
+        run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
+    if (!string.Equals(receipt.CaptureSha256, route.Receipt.AttachedCaptureSha256, StringComparison.OrdinalIgnoreCase) ||
+        !string.Equals(route.Receipt.FinalHlsRequestSha256, run.HostReceipt.RequestSha256, StringComparison.OrdinalIgnoreCase) ||
+        !string.Equals(run.HostReceipt.GeneratorRouteReceiptSha256,
+            Convert.ToHexString(SHA256.HashData(route.ReceiptBytes)).ToLowerInvariant(), StringComparison.OrdinalIgnoreCase))
+        throw new InvalidDataException("Producer receipt did not bind the exact attached capture, request and route receipt.");
+    run.KeepPublication();
+    Console.WriteLine("PASS exact capture SHA -> Core v2 generator route -> request/factory -> producer -> Studio loader · capture " +
+        captureSha + " · attached " + route.Receipt.AttachedCaptureSha256 + " · request " + receipt.RequestSha256 +
+        " · route receipt " + run.HostReceipt.GeneratorRouteReceiptSha256 + " · manifest " + receipt.ManifestSha256 +
+        " · snapshot " + receipt.SnapshotSha256);
     return;
 }
 if (args.Length == 5 && args[0] == "--validate-csharp-hls-generator-route-runtime")
@@ -427,6 +499,32 @@ if (args.Length == 4 && args[0] == "--csharp-hls-capture-live-host")
     }
     return;
 }
+if (args.Length == 7 && args[0] == "--csharp-hls-generator-input-refusal-live-host")
+{
+    CSharpHlsProducerLocalProfile local = await CSharpHlsProducerLocalProfile.ReadAsync(args[1]);
+    ExternalToolProfile tools = await ExternalToolProfileReader.ReadAsync(
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!, "external-tools.local.json"));
+    YosysWslRuntimeProfile host = tools.YosysWslRuntime ??
+        throw new InvalidDataException("Pinned WSL cgroup and bubblewrap profile is missing.");
+    byte[] context = await File.ReadAllBytesAsync(args[6]);
+    CSharpHlsProjectCaptureRun? capture = await CSharpHlsProducerHost.RunApprovedProjectCaptureAsync(
+        local.ToRuntimeProfile(), host, local.ToCaptureRuntimeProfile(), args[2], args[3], args[4], args[5],
+        preview => Task.FromResult<CSharpHlsProjectCaptureApproval?>(preview.ApproveOnce()));
+    if (capture is null) throw new InvalidDataException("Approved project capture unexpectedly cancelled.");
+    bool refused = false;
+    try
+    {
+        await using CSharpHlsProducerRunPreview preview = await CSharpHlsProducerHost.PrepareFromCaptureAsync(
+            local.ToRuntimeProfile(), host, capture.CaptureBytes, capture.CaptureSha256, context,
+            projectCaptureReceipt: capture.HostReceipt);
+    }
+    catch (InvalidDataException error) when (error.Message.Contains("CWHLS1017", StringComparison.Ordinal))
+    { refused = true; }
+    if (!refused)
+        throw new InvalidDataException("Capture with analyzer inputs and no generator observation did not fail closed with CWHLS1017.");
+    Console.WriteLine("PASS analyzer-bearing capture without generated output or signed zero-output observation refused with CWHLS1017 · " + capture.CaptureSha256);
+    return;
+}
 if (args.Length == 6 && args[0] == "--csharp-hls-project-capture-producer-live-host")
 {
     string localProfilePath = Path.GetFullPath(args[1]);
@@ -461,6 +559,26 @@ if (args.Length == 6 && args[0] == "--csharp-hls-project-capture-producer-live-h
     if (capture is null) throw new InvalidDataException("Approved Core project capture unexpectedly cancelled.");
     if (CSharpHlsGeneratorRouteHost.ClassifyCapture(capture.CaptureBytes) != CSharpHlsGeneratorRouteNeed.RequiredForRoot)
         throw new InvalidDataException("Live project route fixture did not capture root analyzer inputs.");
+    JsonObject projectGraphCapture = JsonNode.Parse(capture.CaptureBytes)!.AsObject();
+    projectGraphCapture["snapshot"]!["projectReferences"] = new JsonArray(new JsonObject
+    {
+        ["projectId"] = "route-child-fixture",
+        ["generatorInputs"] = new JsonObject { ["analyzers"] = new JsonArray(new JsonObject { ["path"] = "analyzer.dll" }) },
+        ["projectReferences"] = new JsonArray()
+    });
+    if (CSharpHlsGeneratorRouteHost.ClassifyCapture(Encoding.UTF8.GetBytes(projectGraphCapture.ToJsonString())) !=
+        CSharpHlsGeneratorRouteNeed.RequiredForProjectGraph)
+        throw new InvalidDataException("Analyzer-bearing ProjectReference capture was not admitted to the pinned Core graph route.");
+    projectGraphCapture["snapshot"]!["projectReferences"]![0]!["generatorObservation"] = new JsonObject();
+    bool previouslyObservedNodeRefused = false;
+    try
+    {
+        _ = CSharpHlsGeneratorRouteHost.ClassifyCapture(Encoding.UTF8.GetBytes(projectGraphCapture.ToJsonString()));
+    }
+    catch (InvalidDataException) { previouslyObservedNodeRefused = true; }
+    if (!previouslyObservedNodeRefused)
+        throw new InvalidDataException("ProjectReference generator node with existing observation was offered to a fresh route.");
+    Console.WriteLine("PASS analyzer-bearing ProjectReference is routed as a Core graph and previously observed nodes refuse before route approval.");
 
     CSharpHlsGeneratorRouteRun? generatorRoute = await CSharpHlsGeneratorRouteHost.RunApprovedAsync(
         local.GeneratorRouteProfile, local.ToRuntimeProfile(), capture.CaptureBytes, context,
@@ -491,7 +609,8 @@ if (args.Length == 6 && args[0] == "--csharp-hls-project-capture-producer-live-h
             !string.Equals(generatorReceipt.CaptureSha256, capture.CaptureSha256, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(generatorReceipt.FinalHlsRequestSha256,
                 Convert.ToHexString(SHA256.HashData(generatorRoute.FinalRequestBytes)).ToLowerInvariant(), StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(captureReceipt.CaptureSha256, receipt.CaptureSha256, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(captureReceipt.CaptureSha256, generatorReceipt.CaptureSha256, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(generatorReceipt.AttachedCaptureSha256, receipt.CaptureSha256, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(run.HostReceipt.ProjectCaptureReceiptSha256, Convert.ToHexString(SHA256.HashData(
                 JsonSerializer.SerializeToUtf8Bytes(captureReceipt, new JsonSerializerOptions
                 { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = false }))).ToLowerInvariant(), StringComparison.OrdinalIgnoreCase))
@@ -505,6 +624,60 @@ if (args.Length == 6 && args[0] == "--csharp-hls-project-capture-producer-live-h
             " / HWIR " + opened.Value.Artifacts.Count(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) +
             " / RTL " + opened.Value.Artifacts.Count(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog));
     }
+    return;
+}
+if (args.Length == 6 && args[0] == "--csharp-hls-project-graph-live-host")
+{
+    string localProfilePath = Path.GetFullPath(args[1]);
+    string projectRoot = Path.GetFullPath(args[2]);
+    byte[] context = await File.ReadAllBytesAsync(args[5]);
+    CSharpHlsProducerLocalProfile local = await CSharpHlsProducerLocalProfile.ReadAsync(localProfilePath);
+    CSharpHlsGeneratorRouteProfile routeProfile = local.GeneratorRouteProfile ??
+        throw new InvalidDataException("Project graph smoke requires the pinned Core route profile.");
+    ExternalToolProfile tools = await ExternalToolProfileReader.ReadAsync(
+        Path.Combine(Path.GetDirectoryName(localProfilePath)!, "external-tools.local.json"));
+    YosysWslRuntimeProfile host = tools.YosysWslRuntime ??
+        throw new InvalidDataException("Pinned WSL cgroup and bubblewrap runtime is missing.");
+    CSharpHlsProjectCaptureRun? capture = await CSharpHlsProducerHost.RunApprovedProjectCaptureAsync(
+        local.ToRuntimeProfile(), host, local.ToCaptureRuntimeProfile(), projectRoot, args[3], args[4], "Debug",
+        preview => Task.FromResult<CSharpHlsProjectCaptureApproval?>(preview.ApproveOnce()));
+    if (capture is null || CSharpHlsGeneratorRouteHost.ClassifyCapture(capture.CaptureBytes) !=
+        CSharpHlsGeneratorRouteNeed.RequiredForProjectGraph)
+        throw new InvalidDataException("Fresh capture did not classify as an analyzer-bearing ProjectReference graph.");
+    CSharpHlsGeneratorRouteRun? route = await CSharpHlsGeneratorRouteHost.RunApprovedAsync(
+        routeProfile, local.ToRuntimeProfile(), capture.CaptureBytes, context,
+        preview => Task.FromResult<CSharpHlsGeneratorRouteApproval?>(preview.ApproveOnce()));
+    if (route is null || route.Receipt.Steps.Count < 2 ||
+        route.Receipt.Steps[^1].ProjectId is not null ||
+        route.Receipt.Steps.Take(route.Receipt.Steps.Count - 1).Any(step => step.ProjectId is null))
+        throw new InvalidDataException("Core graph route did not report dependency-first ProjectReference steps followed by the root.");
+    await using CSharpHlsProducerRunPreview producerPreview = await CSharpHlsProducerHost.PrepareAsync(
+        local.ToRuntimeProfile(), host, route.FinalRequestBytes, projectCaptureReceipt: capture.HostReceipt,
+        generatorRouteRun: route);
+    await using CSharpHlsProducerRun run = await CSharpHlsProducerHost.RunAsync(
+        producerPreview, producerPreview.ApproveOnce());
+    StudioLoadResult<StudioWorkspaceSession> opened = await new StudioWorkspaceLoader().OpenAsync(run.PublicationPath);
+    if (!opened.Success || opened.Value is null || opened.Value.SourceInventory is null ||
+        opened.Value.CapturedSourceTexts is not { Count: > 0 } ||
+        !opened.Value.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) ||
+        !opened.Value.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog))
+        throw new InvalidDataException("Studio loader refused ProjectReference graph publication: " + opened.Error);
+    StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
+        run.ProducerReceipt, run.HostReceipt.RequestSha256, opened.Value,
+        run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
+    if (run.HostReceipt.ProjectCaptureReceipt?.CaptureSha256 != capture.CaptureSha256 ||
+        run.HostReceipt.GeneratorRouteReceipt?.AttachedCaptureSha256 != route.Receipt.AttachedCaptureSha256 ||
+        run.HostReceipt.GeneratorRouteReceipt?.Steps.Count != route.Receipt.Steps.Count ||
+        run.HostReceipt.GeneratorRouteReceiptSha256 != route.ReceiptSha256 ||
+        receipt.CaptureSha256 != route.Receipt.AttachedCaptureSha256 ||
+        receipt.RequestSha256 != route.FinalRequestSha256)
+        throw new InvalidDataException("Bounded producer receipt did not preserve the capture, per-node route and final-request lineage.");
+    run.KeepPublication();
+    Console.WriteLine("PASS ProjectReference graph capture → Core v2 per-node observation/attach → v10 request → producer → loader · " +
+        string.Join(" → ", route.Receipt.Steps.Select(step => step.ProjectId ?? "<root>")) +
+        " · capture " + capture.CaptureSha256 + " · attached " + route.Receipt.AttachedCaptureSha256 +
+        " · request " + receipt.RequestSha256 + " · route receipt " + run.HostReceipt.GeneratorRouteReceiptSha256 +
+        " · manifest " + receipt.ManifestSha256 + " · snapshot " + receipt.SnapshotSha256);
     return;
 }
 if (args.Length == 2 && args[0] == "--csharp-hls-root-switch")

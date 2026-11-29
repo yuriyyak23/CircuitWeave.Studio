@@ -39,9 +39,7 @@ internal static class CSharpHlsBuildCoordinator
             targetFramework, configuration, approveCapture, cancellationToken).ConfigureAwait(false);
         if (capture is null) return null;
         CSharpHlsGeneratorRouteNeed routeNeed = CSharpHlsGeneratorRouteHost.ClassifyCapture(capture.CaptureBytes);
-        if (routeNeed == CSharpHlsGeneratorRouteNeed.UnsupportedProjectReference)
-            throw new InvalidDataException("CWHLS1017: generator-bearing ProjectReference observations are not yet supported by the isolated route.");
-        if (routeNeed == CSharpHlsGeneratorRouteNeed.RequiredForRoot)
+        if (routeNeed is CSharpHlsGeneratorRouteNeed.RequiredForRoot or CSharpHlsGeneratorRouteNeed.RequiredForProjectGraph)
         {
             if (generatorRouteProfile is null || approveGeneratorRoute is null)
                 throw new InvalidDataException("CWHLS1017: this capture requires the pinned, approved root generator route.");

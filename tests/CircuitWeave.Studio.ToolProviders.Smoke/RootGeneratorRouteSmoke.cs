@@ -83,7 +83,7 @@ internal static class RootGeneratorRouteSmoke
             !stagedRunner.Launches[0].Arguments.Contains("/host/loader") ||
             !stagedRunner.Launches[0].Arguments.Contains("/usr/bin/dash") ||
             !stagedSetup.Contains("/usr/bin/chmod -R go-w", StringComparison.Ordinal) ||
-            !stagedSetup.Contains("/usr/bin/chmod 733 -- '/stage/output'", StringComparison.Ordinal) ||
+            !stagedSetup.Contains("/usr/bin/chmod 777 -- '/stage/output'", StringComparison.Ordinal) ||
             !stagedSetup.Contains("'/runtime/usr/bin/cw-cgroup-dir'", StringComparison.Ordinal) ||
             !stagedSetup.Contains("'/runtime/usr/bin/cw-run-nobody'", StringComparison.Ordinal))
             throw new Exception("Ordinary staged WSL route did not restore pinned executable modes under the host shell.");

@@ -657,6 +657,9 @@ public static partial class CSharpHlsProducerHost
         bool relativePathSafe = !string.IsNullOrWhiteSpace(receipt.ProjectRelativePath) &&
             !Path.IsPathRooted(receipt.ProjectRelativePath) &&
             receipt.ProjectRelativePath.Replace('\\', '/').Split('/').All(part => part is not ("" or "." or ".."));
+        bool sourceRootSafe = !string.IsNullOrWhiteSpace(receipt.ProjectSourceRoot) &&
+            Path.IsPathFullyQualified(receipt.ProjectSourceRoot) &&
+            !receipt.ProjectSourceRoot.Contains('\0') && receipt.ProjectSourceRoot.Length <= 4096;
         if (receipt.Schema != "circuitweave.studio.csharp-hls-project-capture-host-receipt/v1" ||
             receipt.ExitCode != 0 || receipt.CaptureBytes < 1 || receipt.ProjectInputBytes < 1 ||
             receipt.ProjectInputFileCount is < 1 or > 2048 || receipt.CapturedSourceCount < 1 ||
@@ -675,7 +678,7 @@ public static partial class CSharpHlsProducerHost
             !EqualDigest(receipt.SystemRuntimeIdentitySha256, systemRuntimeIdentitySha256) ||
             Field(request, "configuration") != receipt.Configuration ||
             !request.TryGetProperty("snapshot", out JsonElement snapshot) ||
-            Field(snapshot, "targetFramework") != receipt.TargetFramework || !relativePathSafe ||
+            Field(snapshot, "targetFramework") != receipt.TargetFramework || !relativePathSafe || !sourceRootSafe ||
             string.IsNullOrEmpty(receipt.Boundary) || receipt.Boundary.Length > 1024 ||
             string.IsNullOrEmpty(receipt.ApprovalNonce) || receipt.ApprovalNonce.Length > 128)
             throw new InvalidDataException("Project capture host receipt does not bind the request and exact capture/runtime identities.");
@@ -691,8 +694,9 @@ public static partial class CSharpHlsProducerHost
         CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt, CSharpHlsGeneratorRouteRun? route)
     {
         if (route is null) return null;
-        if (projectCaptureReceipt is null)
-            throw new InvalidDataException("A Core generator route receipt requires its original project capture receipt.");
+        // A Studio project-capture receipt is optional for an externally pinned capture.
+        // The route host creates this run only after binding the exact input bytes/SHA;
+        // when a project receipt exists, also require its capture identity to agree.
         if (route.ReceiptBytes.Length is < 1 or > CSharpHlsGeneratorRouteHost.MaximumReceiptBytes ||
             !Regex.IsMatch(route.ReceiptSha256, @"\A[A-Fa-f0-9]{64}\z", RegexOptions.CultureInvariant) ||
             !EqualDigest(Convert.ToHexString(SHA256.HashData(route.ReceiptBytes)), route.ReceiptSha256) ||
@@ -700,7 +704,8 @@ public static partial class CSharpHlsProducerHost
             !EqualDigest(Convert.ToHexString(SHA256.HashData(route.AttachedCaptureBytes)), route.AttachedCaptureSha256) ||
             !EqualDigest(route.Receipt.FinalHlsRequestSha256, route.FinalRequestSha256) ||
             !EqualDigest(Convert.ToHexString(SHA256.HashData(route.FinalRequestBytes)), route.FinalRequestSha256) ||
-            !EqualDigest(route.Receipt.CaptureSha256, projectCaptureReceipt.CaptureSha256) ||
+            (projectCaptureReceipt is not null &&
+                !EqualDigest(route.Receipt.CaptureSha256, projectCaptureReceipt.CaptureSha256)) ||
             !EqualDigest(route.Receipt.ProducerImageSha256, producer.ImageIdentitySha256) ||
             !EqualDigest(route.Receipt.ProducerSourceSnapshotSha256, producer.SourceSnapshotSha256) ||
             !EqualDigest(route.FinalRequestSha256, Convert.ToHexString(SHA256.HashData(requestBytes))) ||
@@ -831,6 +836,7 @@ public static partial class CSharpHlsProducerHost
             string coreWsl = wslStage + "/runtime/core";
             string inputWsl = wslStage + "/input";
             string outputWsl = wslStage + "/publication";
+            string workspaceWsl = outputWsl + "/workspace";
             string cgroupLoader = systemWsl + "/" + LoaderRelative;
             string cgroupLibrary = systemWsl + "/" + LibraryRelative;
             string cgroupDash = systemWsl + "/usr/bin/dash";
@@ -871,6 +877,8 @@ public static partial class CSharpHlsProducerHost
                 "--producer-image-sha256", preview.ProducerImageSha256.ToLowerInvariant(),
                 "--producer-source-snapshot-sha256", preview.ProducerSourceSnapshotSha256.ToLowerInvariant()
             ];
+            if (preview.ProjectCaptureReceipt is { } captureReceipt)
+                guestArgs.AddRange(["--source-display-root", captureReceipt.ProjectSourceRoot]);
             if (requiresGeneratorAttestation)
                 guestArgs.AddRange(["--generator-attestation-public-key", "/input/attestation-public.pem",
                     "--generator-attestation-public-key-sha256", preview.Profile.GeneratorAttestationPublicKeySha256!,
@@ -908,7 +916,8 @@ public static partial class CSharpHlsProducerHost
                 {
                     "core/" + Entrypoint, "host/cw-run-nobody-bind-data",
                     preview.Profile.FirtoolWslPath.TrimStart('/')
-                }).ToArray(), shellDashWsl: "/usr/bin/dash")
+                }).ToArray(), shellDashWsl: "/usr/bin/dash",
+                writableOutputDirectoriesWsl: [workspaceWsl])
                 .ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             if (process.OutputTruncated)
