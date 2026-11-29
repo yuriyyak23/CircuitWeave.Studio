@@ -1,7 +1,7 @@
 flowchart TD
-  Select["Explicit local selection"] --> Admit["Manifest and artifact admission"]
-  Admit -->|success| Session["Captured workspace"]
-  Admit -->|refusal| Diagnostic["Diagnostic"]
-  Session --> Projection["Read-only projection"]
-  Projection -->|explicit consent| Gate["Per-tool admission"]
-  Gate -->|approved pins| Result["Unqualified local output"]
+  Select["Explicit publication selection"] --> Admit["Manifest and artifact admission"]
+  Admit -->|success| Session["Admitted workspace"]
+  Admit -->|refusal| Diagnostic["Diagnostic and preserved previous session"]
+  Session --> Views["Sources, HWIR, RTL and report projections"]
+  Views -->|explicit action| Gate["Per-tool approval and input recheck"]
+  Gate -->|approved inputs| Result["Bounded local result"]

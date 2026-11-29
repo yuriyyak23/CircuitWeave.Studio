@@ -1,19 +1,7 @@
-# Масштабирование визуализации CPU
+# Масштабирование графов, source и waveform
 
-> Текущие численные границы [admission](../architecture/FILE_PUBLICATION_AND_LAUNCH.md#admission-and-session-lifetime) и [VCD](09_Waveforms_and_Time.md) описаны отдельно от целевых benchmark tiers ниже.
+Текущий loader ограничивает размер публикации и артефактов. Источники и RTL отображаются через bounded windows/preview, waveform readers применяют ограниченные выборки. Нагрузка standalone decoder и нагрузка UI с текущими controls — самостоятельные измерения. [Лимиты публикации](../architecture/FILE_PUBLICATION_AND_LAUNCH.md#admission-and-session-lifetime) · [Лимиты VCD](09_Waveforms_and_Time.md).
 
-**Статус:** Whitebook v0.1 / design contract, не подтверждение готовой реализации.
+Для больших inputs следует измерять время admission, первую интерактивную отрисовку, поиск/навигацию, обновление viewport, отмену и peak memory. Benchmark должен фиксировать artifact SHA и размер, число узлов/сигналов/событий, host и revision UI. EXT11 фиксирует отдельный bounded regression scope. [EXT11](../implementation/EXT11_Performance.md).
 
-## Назначение
-
-Граф HybridCPU может содержать десятки и сотни тысяч узлов, а waveform — миллионы временных событий. Запрещено отрисовывать каждую leaf cell WinUI tree и читать весь VCD/FST в память. Нужны hierarchical aggregation, lazy node expansion, paging, indexed signal catalog, immutable snapshots, кеш по artifact digest, cancellation и фоновый decode.
-
-## Встраивание и реализация
-
-Renderer tiers: TreeChart/ForceGraph для небольших деревьев, SVG/Canvas/WebView2 для среднего масштаба, Win2D с canvas-level tiling для больших графов. Параллельное преобразование структуры не должно нарушать deterministic IDs. Label/viewport/state кеш отдельно от source/hardware data.
-
-## Ограничения и приёмка
-
-Ввести benchmark набор 100/10k/100k nodes, 1/10/100M waveform events, UX latency budgets и memory instrumentation только после измерения на реальном CPU.
-
-[Общий Whitebook](README.md) · [Roadmap](../roadmap/README.md)
+Развитие включает агрегирование иерархии, lazy expansion, paging/виртуализацию, cache по artifact identity и cancellable background decode. Раскладка и кэш состояния представления сохраняют детерминированные ID и не меняют исходные артефакты. Выбор renderer и численных бюджетов опирается на измерения с реальными входами.

@@ -1,19 +1,7 @@
-# Golden ISE и RTL: архитектурное сравнение
+# Golden ISE и RTL: наблюдения и независимая проверка
 
-> В UIv2 доступно сравнение принятых снимков и отдельных candidate observations. Целевая независимая Golden↔RTL проверка ниже требует общего контракта и oracle. [Статус UIv2](../current/STATUS.md#uiv2).
+UIv2 показывает сравнение допущенных снимков и ограниченных статических candidate retire observations. Оно помогает найти различия по доступным идентичностям и полям событий. Текущий reader сохраняет происхождение, контекст и временную информацию, присутствующие в принятом входе. [Контракт retire JSONL](../architecture/FORMATS_AND_EVIDENCE.md#compatibility-matrix).
 
-**Статус:** Whitebook v0.1 / design contract, не подтверждение готовой реализации.
+Для независимой проверки Golden↔RTL нужны независимый oracle, точные inputs/outputs, toolchain identity, область и способ сопоставления. Combinational, cycle и retire modes требуют собственной семантики. Cycle/SMT ordering, допустимое stuttering, register/memory effects и fault behavior следует определять в общем контракте, затем извлекать из него первый достоверный mismatch и coverage. Статус при отсутствии такого прогона остаётся `NotRun`.
 
-## Назначение
-
-Studio показывает независимые C# Golden traces и RTL retire/memory traces, группируя события по SMT context, cycle, instruction/PC, slot class, register writes, memory effects и faults. Источник доказательства — только CircuitWeave.Verification; Studio не оценивает эквивалентность по визуальному сходству двух полосок.
-
-## Встраивание и реализация
-
-Контракт StudioRetireEvent и StudioTraceComparison фиксирует данные для будущего pane. Первый несовпадающий retire event может быть подсвечен при наличии evidence и аутентичных traces. Поддерживать nullable cycle и допускаемое stuttering только в форме подписанного архитектурного timing contract. Всегда показывать provenance, режим сравнения (combinational/cycle/retire), bounds и coverage.
-
-## Ограничения и приёмка
-
-Нет источника independent oracle → статус NotRun. Незавершённая реализация не должна генерировать sample PASS.
-
-[Общий Whitebook](README.md) · [Roadmap](../roadmap/README.md)
+Источник независимого результата — выдавший его verifier. Кандидатные сравнения, демонстрационная трасса и совпадение видимых наблюдений не дают общего заключения об эквивалентности. [Verification Explorer](12_Verification_Explorer.md).

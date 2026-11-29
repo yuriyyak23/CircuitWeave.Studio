@@ -1,8 +1,13 @@
 # CircuitWeave Studio — Whitebook
 
-Whitebook описывает архитектуру продукта и границы доказательств. Для актуального состояния общего C# HLS импорта используйте [сводку реализации](../implementation/GENERAL_CSHARP_HLS_IMPORT_2026-11-28.md); roadmap и критерии приёмки находятся в [плане импорта](../roadmap/general-csharp-hls-import/README.md). Остальные части текущего статуса от 27 ноября являются датированным аудитом, не источником более новых ревизий. [Матрица совместимости](../architecture/FORMATS_AND_EVIDENCE.md) фиксирует границы публикации, [матрица инструментов](../architecture/PROVIDERS.md) — активные действия, а [реестр](../current/documents.json) отмечает исторические и проектные материалы.
+Whitebook описывает поддерживаемый UIv2, архитектуру продукта и границы доказательств. Срез для этой редакции — Studio `150dc2bb6bb83fb06805f20acbbf91db1b264ba0` и Core `db75bd383d49b40db9400fb2c1dbf12271893929`, проверенные 29 ноября 2026 года.
 
-Golden ISE задаёт внешний эталон, HardwareBridge владеет программным происхождением, Core — аппаратной публикацией, Studio — допуском и представлением данных. Независимая проверка подтверждается отдельными связанными свидетельствами.
+- [Маршруты workspace и C# HLS](04_Project_Workspaces.md) описывают допущенные данные, явный Core build и подтверждённую область.
+- [Контракты публикации](../architecture/FORMATS_AND_EVIDENCE.md) и [инструменты](../architecture/PROVIDERS.md) определяют форматы, версии и исполняемые возможности.
+- [Проверки и evidence](18_Release_and_Test.md) отделяют текущий исходный код, датированные live прогоны, нативную приёмку и qualification. Крупные логи, proof packs и отдельные артефакты прогонов могут храниться вне Git.
+- [План рефакторинга Studio и Core](../roadmap/STUDIO_CORE_REFACTORING_ROADMAP.md) содержит следующие пакеты работ. [Индекс roadmap](../roadmap/README.md) ведёт к планам и датированным материалам. [Реестр](../current/documents.json) помогает найти статус остальных документов.
+
+Golden ISE задаёт внешний эталон, HardwareBridge владеет происхождением compiler inputs на своём маршруте, Core — аппаратной семантикой и публикацией, Studio — оркестрацией согласованных действий, допуском и представлением. Независимая проверка подтверждается отдельными связанными evidence.
 
 ## Разделы
 
@@ -19,11 +24,11 @@ Golden ISE задаёт внешний эталон, HardwareBridge владее
 - [10_Golden_vs_RTL — Golden ISE и RTL: архитектурное сравнение](10_Golden_vs_RTL.md)
 - [11_HybridCPU_Inspector — Панели подсистем HybridCPU-v2](11_HybridCPU_Inspector.md)
 - [12_Verification_Explorer — Evidence-first verification explorer](12_Verification_Explorer.md)
-- [13_Tool_Providers — Внешние визуализаторы и Provider SPI](13_Tool_Providers.md)
-- [14_WebView2_and_Security — WebView2, SVG/HTML и границы доверия](14_WebView2_and_Security.md)
+- [13_Tool_Providers — Внешние инструменты](13_Tool_Providers.md)
+- [14_WebView2_and_Security — Нативное отображение, SVG и web-адаптер](14_WebView2_and_Security.md)
 - [15_Performance_and_Large_Graphs — Масштабирование визуализации CPU](15_Performance_and_Large_Graphs.md)
 - [16_Integration_and_Versioning — Версионирование и интеграция с CircuitWeave](16_Integration_and_Versioning.md)
-- [17_Extensibility — Расширения, API и аппаратные templates](17_Extensibility.md)
+- [17_Extensibility — Расширения и подключение инструментов](17_Extensibility.md)
 - [18_Release_and_Test — CI, версии SDK и упаковка](18_Release_and_Test.md)
 - [19_Threat_Model_and_Risks — Угрозы, риски и вопросы](19_Threat_Model_and_Risks.md)
 

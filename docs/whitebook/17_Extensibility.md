@@ -1,19 +1,5 @@
-# Расширения, API и аппаратные templates
+# Расширения и подключение инструментов
 
-> Реализованные действия перечислены в [матрице инструментов](../architecture/PROVIDERS.md). Ниже сохранён проект Provider SPI.
+Доступные внешние действия регистрируются в ToolProviders, опираются на profile и pinned identity. Они получают типизированный текущий input и явно согласованное действие. DTO-проекции Presentation и предметных библиотек позволяют проверять данные headless, а UIv2 выбирает нужные представления по доступной capability. [Реализованные действия](../architecture/PROVIDERS.md).
 
-**Статус:** Whitebook v0.1 / design contract, не подтверждение готовой реализации.
-
-## Назначение
-
-Сторонние визуализаторы реализуют IStudioGraphExporter/IStudioVisualizationPipeline/IStudioPanelPresenter. Подключение расширений осуществляется через явный реестр capabilities и доверенных пакетов. Поддержка live plugin DLL с произвольной загрузкой запрещена по умолчанию; предпочтительны out-of-process подписанные providers и IPC boundaries.
-
-## Встраивание и реализация
-
-Reactor позволяет UI panels как чистые функции состояния и действий; модельный API остаётся DTO-first, чтобы расширение можно было запустить в headless CLI/CI. UI toolbar commands не должны напрямую менять/генерировать проверочный evidence. Выводить обогащённые hints: AST/hardware semantics/provenance diagnostics без гарантий полноценной hardware correctness.
-
-## Ограничения и приёмка
-
-Gate: API versioning, provider capability negotiations, no side effects from rendering and reproducible graph export.
-
-[Общий Whitebook](README.md) · [Roadmap](../roadmap/README.md)
+Для нового provider требуются versioned capability, фиксированный scope и executable/runtime identity, правила отмены и ограничений, структурированный output и правила evidence. Out-of-process runner даёт расширение с проверяемой границей. Любая будущая схема загрузки пакетов должна отдельно определить доверенных издателей, update/rollback и проверку подписей. Пассивные authoring templates и явные hardware build actions используют разные уровни доверия.

@@ -4,11 +4,18 @@ See [admission and session lifetime](FILE_PUBLICATION_AND_LAUNCH.md) and [provid
 
 ## Reactor/UI threads
 
-`ReactorApp.Run<StudioRoot>` owns the UI event loop. `Component.Render` reads view state and returns native WinUI elements. Never call CircuitWeave's `HwComponent.Describe`, Roslyn compilation, external tool execution, blocking VCD parsing or Golden CPU stepping inside Render. Future background tasks must expose immutable snapshots and dispatch UI changes safely to the UI thread.
+`ReactorApp.Run<StudioRoot>` owns the UI event loop. `Component.Render` projects view state into native WinUI elements. Keep project evaluation, provider execution, blocking parsers and other I/O in bounded operations outside Render. Dispatch the resulting state to the UI thread. Before applying an asynchronous result, verify its session, revision and action identity. Stage 08 displays progress and cancellation requests from action state. Provider cleanup and result admission remain provider responsibilities.
+
+## Separate authorization boundaries
+
+- Publication selection admits bounded files for inspection. The loader checks exact bytes where pins are present. A publication alone supplies neither authority to run a tool nor an independent verification result.
+- Passive C# draft export uses operator-selected read roots and a separate destination. Explicit SDK capture, generator observation and producer execution are separately scoped actions. The Core request and route records bind the permitted inputs and outputs.
+- A configured executable pin establishes byte identity. AppContainer, WSL staging, namespaces, cgroup isolation and output validation each cover their particular operation. Use the [provider matrix](PROVIDERS.md) to check the scope of that operation.
+- External evidence can carry the same identity checks as a tracked payload when available. A reported outcome and access to its exact bytes are separate facts. See [run evidence and retention](FORMATS_AND_EVIDENCE.md#run-evidence-and-retention).
 
 ## Threat model
 
-Untrusted inputs: hwir/project JSON, netlists, source maps, HDL source, VCD/FST, SVG/HTML and provider output. Their contents can be huge, malicious or stale. Path traversal and symlinks may point outside the workspace. Native child tools are **not** made safe by process SHA pin alone: use immutable trusted install roots, OS permissions and isolated workspaces.
+Untrusted inputs: hwir/project JSON, netlists, source maps, HDL source, VCD/FST, SVG/HTML and provider output. Their contents can be huge, malicious or stale. Path traversal and symlinks may point outside the workspace. Native child tools require trusted install roots, OS permissions and isolated workspaces alongside executable pins.
 
 ### Required before WebView2 enablement
 
@@ -21,4 +28,4 @@ Untrusted inputs: hwir/project JSON, netlists, source maps, HDL source, VCD/FST,
 
 ## Build and packaging
 
-UIv2 is unpackaged (`WindowsPackageType=None`). WinUI 3 builds on Windows only. Runtime launch, DPI/keyboard/accessibility, Windows App SDK deployment, installer signing and MSIX remain release gates; compiling a WinUI project is not a launch test.
+UIv2 is unpackaged (`WindowsPackageType=None`). WinUI 3 builds on Windows only. Release acceptance includes a native launch, DPI and keyboard/accessibility checks, Windows App SDK deployment, and installer/signing checks for the selected distribution.
