@@ -1,5 +1,7 @@
 # Publish a HybridCPU word operation and open it in Studio
 
+These launchers target bounded Golden and working-tree scalar operations. For supported SDK projects, use the [C# project to Core publication route](FILE_PUBLICATION_AND_LAUNCH.md#c-project-to-core-publication).
+
 On Windows, use the repository's pinned .NET SDK, Git, and trusted local CircuitWeave and HybridCPU checkouts. Run the launchers from the Studio repository root. Replace the example directories with your checkout and output paths.
 
 ## Pinned Golden AddWord
@@ -35,6 +37,6 @@ Pass `--publish-only` to produce files without opening Studio. If publication fa
 
 ## Source inventory and optional candidate run
 
-The working producer validates the captured project and source identities, dependency index, and observed MSBuild imports. Where the publication includes selected generator outputs, Studio checks the published text hashes and distinguishes generated partial declarations from disk sources. The HardwareBridge HWIR source-index checks cover identity, declarations, and member consistency. These results describe the published inputs. They do not establish current source freshness, full MSBuild evaluation, generator closure, or processor elaboration.
+The working producer validates the captured project and source identities, dependency index, and observed MSBuild imports. Where the publication includes selected generator outputs, Studio checks the published text hashes and distinguishes generated partial declarations from disk sources. The HardwareBridge HWIR source-index checks cover identity, declarations, and member consistency. These results describe the published inputs and the recorded capture scope. Freshness, evaluated project closure, generator observations and processor coverage each require their own scope and identities.
 
-For a producer command that accepts `--candidate-run`, supply the absolute output directory from the separate Windows candidate run. For MultiplyWord, the producer smoke script is `tests/CircuitWeave.P14.Cli/WindowsGoldenRtlSmoke.ps1` with `-Operation MultiplyWord`. Use the same source inputs for the run and publication. The producer matches the receipt's MLIR and payload digests before it imports RTL and VCD and records unattested `candidateRunProvenance`. See the [producer compatibility notes](../implementation/EXT08_ProducerBundleProbe.md).
+For a producer command that accepts `--candidate-run`, supply the absolute output directory from the separate Windows candidate run. For MultiplyWord, the producer smoke script is `tests/CircuitWeave.P14.Cli/WindowsGoldenRtlSmoke.ps1` with `-Operation MultiplyWord`. Use the same source inputs for the run and publication. The producer matches the receipt's MLIR and payload digests before it imports RTL and VCD and records unattested `candidateRunProvenance`. See the [producer compatibility notes](../implementation/EXT08_ProducerBundleProbe.md) and [run evidence and retention](FORMATS_AND_EVIDENCE.md#run-evidence-and-retention) for externally retained candidate payloads.

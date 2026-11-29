@@ -1,19 +1,7 @@
-# Угрозы, риски и вопросы
+# Границы доверия и открытые требования
 
-> Текущие [границы допуска и исполнения](../architecture/SECURITY_AND_UI.md) и [задачи квалификации](../current/BLOCKERS.md) уточняют целевую threat model ниже.
+Публикации, локальные проекты и tool outputs являются данными на границе доверия. Studio ограничивает чтение, проверяет versioned shape, path confinement, raw SHA и size там, где они требуются, и сохраняет scoped evidence. Открытие публикации и локального draft пассивны. Core/EDA запуск требуют экрана явного действия, соответствующих pins, approval scope и policy используемого host. [Допуск публикации](../architecture/FILE_PUBLICATION_AND_LAUNCH.md) · [Tool security gates](../architecture/external-tools/SECURITY_GATES.md).
 
-**Статус:** Whitebook v0.1 / design contract, не подтверждение готовой реализации.
+Область проверки включает path traversal и подмену файлов/путей, malformed/oversized JSON и VCD, ложные claims о доказательствах, вредоносный HDL/include и SVG external resources. Локальные ключи подписи, секреты и credential не попадают в publication, profile examples или публичные протоколы. Результаты cancellation и stale execution не подменяют текущую сессию или evidence.
 
-## Назначение
-
-Недоверенные проекты могут включать HTML/SVG, path traversal, zip archives, огромные graphs, ложные verified bits, чужие source repos, внешние tool invocations и malicious VCD. Полноценная Studio должна работать в принципе «data-only unless user explicitly starts trusted tool». Производственные секреты/учётные данные не должны попадать в проектные artifacts или логи.
-
-## Встраивание и реализация
-
-Границы запуска инструментов, допуска артефактов и работы с чужими результатами описаны в [контракте публикации и запуска](../architecture/FILE_PUBLICATION_AND_LAUNCH.md) и [требованиях к изоляции](../architecture/external-tools/SECURITY_GATES.md). Для привязки сигналов после synthesis требуется подтверждённая карта. Для больших входов применяются [лимиты графов и артефактов](../implementation/EXT11_Performance.md).
-
-## Ограничения и приёмка
-
-Открытые вопросы: точный SignalMap v1, семантические CPU probes, trace timestamps/contexts, безопасный WebView2 origin, поддержка FST random access, plugin package signing.
-
-[Общий Whitebook](README.md) · [Roadmap](../roadmap/README.md)
+Следующие отдельные требования — воспроизводимый Core runtime и host bootstrap, production isolation для программ и EDA, versioned synthesis signal map и согласованный independent verification contract. Поддержка WebView2, FST random access и package extensions зависит от соответствующих адаптеров и приемочных проверок. [Открытые задачи владельцев](../current/BLOCKERS.md) · [Web-адаптер](14_WebView2_and_Security.md).

@@ -1,19 +1,13 @@
-# Evidence-first verification explorer
+# Verification Explorer и доказательства
 
-> Текущие Verification и Traceability показывают опубликованные candidate receipts и точные связи, когда они доступны. [Матрица](../architecture/FORMATS_AND_EVIDENCE.md) определяет границы приёма. Ниже сохранены требования к независимому evidence.
+Текущие Verification и Traceability показывают опубликованные candidate receipts, статус producer и точные связи при наличии. Typed readers допускают только поддерживаемые роли и проверяют нужные ID и digest joins. [Матрица форматов](../architecture/FORMATS_AND_EVIDENCE.md).
 
-**Статус:** Whitebook v0.1 / design contract, не подтверждение готовой реализации.
+| Область | Что фиксировать |
+|---|---|
+| Compiler/producer | Версию и scope capture, аппаратный admission, root, request, HWIR и emitted RTL identity. |
+| Simulation, formal, Golden↔RTL | Oracle и сравниваемые inputs, toolchain и invocation, mode, bounds/coverage, статус и witness/report. |
+| Synthesis, placement, route, timing/PPA | Точный RTL/top, target/PDK/library/constraints, ordered stage receipts и область метрик. |
 
-## Назначение
+Этапы независимы: successful lint относится к синтаксическому/стилевому анализу, bounded formal — к своему bound, локальные эксперименты — к закреплённым входам. Текст `verified` вне независимого workflow или локальный `CompletedUnqualified` сам по себе не создаёт `VerifiedEvidence`.
 
-Представлять в независимой таблице: source closure, bindings status, HWIR admission, golden vectors, RTL simulation, formal, cycle, retire, synthesis, timing/PPA. Каждый элемент содержит Pass/Fail/Blocked/NotRun, хэш, исходный путь, инструмент, version, invocation, test count, bounds. Соотношение доказательств не транзитивно: passing lint ≠ passing functional; formal bound ≠ unbounded proof.
-
-## Встраивание и реализация
-
-Данные принимаются только из immutable verification evidence object; если существует лишь string verified в manifest, статус Trust остаётся StructuralOnly. Внешние tool outputs и лог-файлы должны быть escaping/sanitized before UI. Попытка клика на отсутствующее evidence порождает объяснение, но не создаёт доказательство.
-
-## Ограничения и приёмка
-
-UI не выполняет verification pass, пока не реализованы оркестратор и путь к независимому backend. Тесты: stale hash, wrong toolchain, partial failures, missing stage.
-
-[Общий Whitebook](README.md) · [Roadmap](../roadmap/README.md)
+Сырые логи, traces и proof packs могут храниться отдельно. В репозитории остаются вывод, область, версии, ссылки/идентификаторы и известные SHA. Viewer показывает недоступность внешнего материала, если его bytes нельзя предъявить или проверить. Недоступный файл сам по себе не устанавливает ни успех, ни отказ прогона. [Область приёмки](18_Release_and_Test.md).

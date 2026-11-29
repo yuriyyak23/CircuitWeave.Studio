@@ -1,6 +1,6 @@
 # Studio publication and launch
 
-[Current status](../current/STATUS.md) · [Compatibility](FORMATS_AND_EVIDENCE.md) · [Windows build and launcher](../../README.md#build-and-launch)
+[Run history](../current/STATUS.md) · [Compatibility](FORMATS_AND_EVIDENCE.md) · [Windows build and launcher](../../README.md#build-and-launch)
 
 ## Selection and startup
 
@@ -12,11 +12,19 @@ The profile override takes precedence over the saved profile hint. When neither 
 |---|---|
 | `studio.project.json` | `StudioWorkspaceLoader.OpenAsync` admits a Core publication with a default HWIR artifact. |
 | `.cwsolution` and `.cwproject` | UIv2 `StudioSolutionFile` reads/writes `cwstudio.solution/v1` JSON. It carries a `publication` reference, up to 32 C# solution/project input paths, up to 32 distinct supported `tabs` and an `activeTab` among them. Paths resolve relative to the settings file or from absolute local drive paths. The solution reader has a 256 KiB cap and refuses linked solution paths and unknown JSON members. The publication still goes through the same loader. C# inputs are references, with no build or execution implied. |
-| `.csproj` through Import / Export Hardware Sources | UIv2's `CSharpHlsBuildCoordinator` delegates to ToolProviders for bounded SDK project capture, then the pinned Core producer route and ordinary publication loader. Project evaluation and generation require explicit one-use approvals; unsupported graph shapes, stale inputs and unavailable runtime pins are refused. The passive draft export is a separate `ExplicitFilesOnly` inventory/source capture. |
+| C# input through Import / Export Hardware Sources | A passive solution or project inventory supports an `ExplicitFilesOnly` draft. The live producer route takes a selected supported SDK `.csproj`, TFM, configuration and typed semantic context. The wizard also accepts supported prepared Core captures or requests. |
 
-The checked-in [HybridCPU workspace](../../samples/HybridCPU/HybridCPU.cwsolution) demonstrates the wrapper format. [AddWord startup](REAL_HYBRIDCPU_STARTUP.md) invokes Core only through the explicitly requested producer launcher. The old WinUI project and its helper recipes belong to migration history.
+The checked-in [HybridCPU workspace](../../samples/HybridCPU/HybridCPU.cwsolution) demonstrates the wrapper format. [AddWord startup](REAL_HYBRIDCPU_STARTUP.md) invokes Core only through the explicitly requested producer launcher.
 
-The C# wizard route uses the current UIv2 and `StudioRoot`; its successful publication handoff remains `StudioRoot` → `ReadOnlyProjectGateway` → `StudioWorkspaceLoader`. A prior prepared-capture publication was opened with Sources, HWIR and RTL in one snapshot. A fresh `.csproj` wizard publication is still blocked until the machine-local route runtime is republished with the current Core ancestry check and its lock/profile refreshed. See the [current C# HLS audit](../implementation/GENERAL_CSHARP_HLS_IMPORT_2026-11-28.md) for exact acceptance evidence and blocker.
+## C# project to Core publication
+
+1. UIv2 shows the selected project, TFM, configuration and typed semantic context. The context carries the Core profile and root intent. Passive inventory can help the operator choose inputs and records only explicitly captured files.
+2. `CSharpHlsBuildCoordinator` delegates project evaluation to pinned Core `capture-project` after one-use approval. ToolProviders leases the bounded input and SDK closure, stages output on WSL ext4 and checks the returned capture identity. Supported evaluated inputs carry the `ProjectEvaluated` scope.
+3. If the exact capture requires generator observations, Studio prompts for separate one-use route approval. The pinned route handles supported dependency-first graph nodes and attaches signed generated output or a signed zero-output observation. Studio validates receipt v2 against the capture, graph order, per-node identities and capture SHA chain. A required missing route or unattested generation is refused with `CWHLS1017`.
+4. Core constructs the versioned request from the capture and semantic context. Studio shows the frozen request preview and obtains producer approval. The producer host validates request, runtime and receipt bindings, then UIv2 opens the resulting manifest through `StudioRoot` → `ReadOnlyProjectGateway` → `StudioWorkspaceLoader`. Refusal or cancellation preserves the last admitted workspace.
+5. Project Overview exposes published roots and refusal reasons. Sources, HWIR and SystemVerilog use admitted artifacts. Exact endpoints require validated publication joins. A root with RTL can still have `Unmapped` navigation or lack the target package required for publication-bound Physical Design.
+
+The 2026-11-29 [live ToolProviders record](../technical-debt/TODO.md) covers a single-root SDK capture and an analyzer-bearing two-node ProjectReference graph through signed observation, request v10, Core production and the normal loader. Earlier [prepared-publication UIv2 replay](../implementation/GENERAL_CSHARP_HLS_IMPORT_2026-11-28.md) covers inspection and root switching. Native project-button acceptance and a reproducible runtime distribution remain open. The [artifact and evidence guide](FORMATS_AND_EVIDENCE.md#run-evidence-and-retention) explains how to read references to retained outputs.
 
 ## Admission and session lifetime
 

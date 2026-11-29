@@ -2,7 +2,7 @@
 
 [Текущее состояние и проверенные ревизии](../current/STATUS.md) · [Задачи владельцев и критерии приёмки](../current/BLOCKERS.md) · [Реестр документов](../current/documents.json)
 
-Используйте реестр задач для приоритета и зависимостей. Текущие правила допуска описаны в [архитектуре публикации](../architecture/FILE_PUBLICATION_AND_LAUNCH.md), [матрице совместимости](../architecture/FORMATS_AND_EVIDENCE.md) и [матрице инструментов](../architecture/PROVIDERS.md).
+Начните с [плана рефакторинга Studio и Core](STUDIO_CORE_REFACTORING_ROADMAP.md). В нём приоритеты, зависимости, критерии приёмки и карта предложений двух внешних обзоров. Реестр задач фиксирует открытые условия приёмки владельцев. Текущие правила допуска описаны в [архитектуре публикации](../architecture/FILE_PUBLICATION_AND_LAUNCH.md), [матрице совместимости](../architecture/FORMATS_AND_EVIDENCE.md) и [матрице инструментов](../architecture/PROVIDERS.md).
 
 - [Модернизация UIv2](Studio_Refactoring_Plan.md) и [стратегия миграции](../../src/CircuitWeave.Studio.UIv2/docs/strategy/README.md) сохраняют контекст планирования.
 - [Очередь внешних инструментов](External_Tools_Integration_Queue.md) и [план рефакторинга](External_Tools_Refactor_Plan.md) сохраняют порядок работ и результаты локальных прогонов.

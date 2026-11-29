@@ -1,5 +1,7 @@
 # General C# HLS import through Studio
 
+> Dated implementation record. The root-only and `CWHLS4001` observations describe the runtime used below. Later local ToolProviders runs covered the child-first graph route and the HardwareBridge capture. Native project-button acceptance remains open. See [current status](../current/STATUS.md) and the [refactoring roadmap](../roadmap/STUDIO_CORE_REFACTORING_ROADMAP.md).
+
 Status as of 2026-11-29. Studio HEAD: `00727928a28ff0a4c3c86ac0cb3ac3ff6ee0f5bc`; Core HEAD: `02b6d7e56e58eca81ca04b133ce9059ddadc7a8b`. Both working trees contain uncommitted work. Core is maintained concurrently; its working tree and installed runtime are distinct inputs.
 
 ## User route and scope
