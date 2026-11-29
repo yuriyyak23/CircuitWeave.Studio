@@ -98,13 +98,14 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
             throw new PlatformNotSupportedException("Pinned runtime no-follow handles require Windows.");
         uint share = allowChildMutation ? FileShareRead | FileShareWrite : FileShareRead;
         uint flags = OpenReparsePoint | (directory ? BackupSemantics : SequentialScan | Overlapped);
-        SafeFileHandle handle = CreateFileW(path, directory ? FileReadAttributes : GenericRead, share,
+        SafeFileHandle handle = CreateFileW(ToExtendedPath(path), directory ? FileReadAttributes : GenericRead, share,
             IntPtr.Zero, OpenExisting, flags, IntPtr.Zero);
         if (handle.IsInvalid)
         {
             int error = Marshal.GetLastWin32Error();
             handle.Dispose();
-            throw new IOException("Could not acquire a no-follow runtime lease.", new Win32Exception(error));
+            throw new IOException("Could not acquire a no-follow runtime lease for '" + path + "'.",
+                new Win32Exception(error));
         }
         if (!GetFileInformationByHandleEx(handle, FileAttributeTagInfoClass,
                 out FileAttributeTagInfo info, (uint)Marshal.SizeOf<FileAttributeTagInfo>()))
@@ -132,6 +133,15 @@ internal sealed class PinnedRuntimeLease : IAsyncDisposable
             handle.Dispose();
             throw;
         }
+    }
+
+    private static string ToExtendedPath(string path)
+    {
+        string canonical = SafeToolPaths.RequireCanonicalAbsolute(path);
+        if (canonical.StartsWith("\\\\?\\", StringComparison.Ordinal)) return canonical;
+        if (canonical.StartsWith("\\\\", StringComparison.Ordinal))
+            return "\\\\?\\UNC\\" + canonical[2..];
+        return "\\\\?\\" + canonical;
     }
 
     private static string GetResolvedPath(SafeFileHandle handle)

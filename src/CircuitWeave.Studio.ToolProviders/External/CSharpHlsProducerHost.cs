@@ -1,0 +1,1557 @@
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using CircuitWeave.Studio.ToolProviders;
+
+namespace CircuitWeave.Studio.ToolProviders.External;
+
+/// <summary>Machine-local pins for one self-contained Linux Core producer and its RTL tool.</summary>
+public sealed record CSharpHlsProducerRuntimeProfile(string Distribution, string RuntimeDirectory,
+    string LockFilePath, string LockFileSha256, string SourceHead, string FirtoolWslPath,
+    string FirtoolSha256, string FirtoolVersion)
+{
+    public string? SourceSnapshotSha256 { get; init; }
+    public string? CaptureRuntimeDirectory { get; init; }
+    public string? CaptureRuntimeLockFilePath { get; init; }
+    public string? CaptureRuntimeLockFileSha256 { get; init; }
+    /// <summary>Exact Windows mirror of the WSL firtool binary and its dynamic dependency closure.</summary>
+    public string? FirtoolRuntimeDirectory { get; init; }
+    public string? FirtoolRuntimeLockPath { get; init; }
+    public string? FirtoolRuntimeLockSha256 { get; init; }
+    public string? BindDataLauncherPath { get; init; }
+    public string? BindDataLauncherSha256 { get; init; }
+    public string? GeneratorAttestationPublicKeyPath { get; init; }
+    public string? GeneratorAttestationPublicKeySha256 { get; init; }
+    public string? GeneratorAttestationKeyId { get; init; }
+}
+
+/// <summary>Machine-local settings for the generic Core producer host; never a portable project default.</summary>
+public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distribution,
+    string RuntimeDirectory, string LockFilePath, string LockFileSha256, string SourceHead,
+    string SourceSnapshotSha256,
+    string FirtoolWslPath, string FirtoolSha256, string FirtoolVersion,
+    string FirtoolRuntimeDirectory, string FirtoolRuntimeLockPath, string FirtoolRuntimeLockSha256,
+    string BindDataLauncherPath, string BindDataLauncherSha256)
+{
+    public const string LocalSchema = "circuitweave.studio.csharp-hls-host-profile/v2";
+    public const string LocalSchemaWithCaptureRuntime = "circuitweave.studio.csharp-hls-host-profile/v3";
+    public const string LocalSchemaWithGeneratorRoute = "circuitweave.studio.csharp-hls-host-profile/v4";
+    public const int MaximumBytes = 64 * 1024;
+    public string? GeneratorAttestationPublicKeyPath { get; init; }
+    public string? GeneratorAttestationPublicKeySha256 { get; init; }
+    public string? GeneratorAttestationKeyId { get; init; }
+    public string? CaptureRuntimeDirectory { get; init; }
+    public string? CaptureRuntimeLockFilePath { get; init; }
+    public string? CaptureRuntimeLockFileSha256 { get; init; }
+    public CSharpHlsGeneratorRouteProfile? GeneratorRouteProfile { get; init; }
+    public string? GeneratorRouteProfileSha256 { get; init; }
+
+    public static async Task<CSharpHlsProducerLocalProfile> ReadAsync(string path,
+        CancellationToken cancellationToken = default)
+    {
+        string absolute = SafeToolPaths.RequireCanonicalAbsolute(path);
+        SafeToolPaths.CheckComponentsNoLinks(absolute, directory: false);
+        await using FileStream stream = new(absolute, FileMode.Open, FileAccess.Read, FileShare.Read,
+            16 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        if (stream.Length is < 1 or > MaximumBytes)
+            throw new InvalidDataException("Local C# HLS host profile exceeds its 64 KiB bound.");
+        byte[] bytes = new byte[checked((int)stream.Length)];
+        await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
+        using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8 });
+        JsonElement root = document.RootElement;
+        string[] names = ["schema", "distribution", "runtimeDirectory", "lockFilePath", "lockFileSha256",
+            "sourceHead", "sourceSnapshotSha256", "firtoolWslPath", "firtoolSha256", "firtoolVersion", "firtoolRuntimeDirectory",
+            "firtoolRuntimeLockPath", "firtoolRuntimeLockSha256", "bindDataLauncherPath", "bindDataLauncherSha256"];
+        string[] optionalTrustNames = ["generatorAttestationPublicKeyPath", "generatorAttestationPublicKeySha256", "generatorAttestationKeyId"];
+        string[] captureRuntimeNames = ["captureRuntimeDirectory", "captureRuntimeLockFilePath", "captureRuntimeLockFileSha256"];
+        string[] generatorRouteNames = ["generatorRouteProfilePath", "generatorRouteProfileSha256"];
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (JsonProperty property in root.EnumerateObject())
+            if (!names.Contains(property.Name, StringComparer.Ordinal) &&
+                !optionalTrustNames.Contains(property.Name, StringComparer.Ordinal) &&
+                !captureRuntimeNames.Contains(property.Name, StringComparer.Ordinal) &&
+                !generatorRouteNames.Contains(property.Name, StringComparer.Ordinal) || !seen.Add(property.Name))
+                throw new InvalidDataException("Local C# HLS host profile has an unknown or duplicate field.");
+        if (root.ValueKind != JsonValueKind.Object || !names.All(seen.Contains))
+            throw new InvalidDataException("Local C# HLS host profile is missing required fields.");
+        string Value(string name) => root.GetProperty(name).ValueKind == JsonValueKind.String
+            ? root.GetProperty(name).GetString()! : throw new InvalidDataException("Local C# HLS host profile field is not a string: " + name);
+        CSharpHlsProducerLocalProfile profile = new(Value("schema"), Value("distribution"),
+            Value("runtimeDirectory"), Value("lockFilePath"), Value("lockFileSha256"), Value("sourceHead"),
+            Value("sourceSnapshotSha256"),
+            Value("firtoolWslPath"), Value("firtoolSha256"), Value("firtoolVersion"),
+            Value("firtoolRuntimeDirectory"), Value("firtoolRuntimeLockPath"), Value("firtoolRuntimeLockSha256"),
+            Value("bindDataLauncherPath"), Value("bindDataLauncherSha256"));
+        if (optionalTrustNames.Any(seen.Contains))
+        {
+            if (!optionalTrustNames.All(seen.Contains))
+                throw new InvalidDataException("Local C# HLS attestation trust pin fields must be supplied together.");
+            string TrustValue(string name) => Value(name);
+            profile = profile with
+            {
+                GeneratorAttestationPublicKeyPath = TrustValue(optionalTrustNames[0]),
+                GeneratorAttestationPublicKeySha256 = TrustValue(optionalTrustNames[1]),
+                GeneratorAttestationKeyId = TrustValue(optionalTrustNames[2])
+            };
+        }
+        if (captureRuntimeNames.Any(seen.Contains))
+        {
+            if (!captureRuntimeNames.All(seen.Contains))
+                throw new InvalidDataException("Local C# HLS capture runtime pin fields must be supplied together.");
+            profile = profile with
+            {
+                CaptureRuntimeDirectory = Value(captureRuntimeNames[0]),
+                CaptureRuntimeLockFilePath = Value(captureRuntimeNames[1]),
+                CaptureRuntimeLockFileSha256 = Value(captureRuntimeNames[2])
+            };
+        }
+        if (generatorRouteNames.Any(seen.Contains))
+        {
+            if (!generatorRouteNames.All(seen.Contains))
+                throw new InvalidDataException("Local C# HLS generator route profile pins must be supplied together.");
+            CSharpHlsGeneratorRouteProfile route = await CSharpHlsGeneratorRouteHost.ReadProfileAsync(
+                Value(generatorRouteNames[0]), Value(generatorRouteNames[1]), cancellationToken).ConfigureAwait(false);
+            profile = profile with { GeneratorRouteProfile = route, GeneratorRouteProfileSha256 = Value(generatorRouteNames[1]) };
+        }
+        bool legacySchema = profile.Schema == LocalSchema && !captureRuntimeNames.Any(seen.Contains);
+        bool captureSchema = profile.Schema == LocalSchemaWithCaptureRuntime && captureRuntimeNames.All(seen.Contains);
+        bool routeSchema = profile.Schema == LocalSchemaWithGeneratorRoute && captureRuntimeNames.All(seen.Contains) &&
+            generatorRouteNames.All(seen.Contains);
+        if ((!legacySchema && !captureSchema && !routeSchema) || profile.Distribution is not ("Ubuntu" or "Ubuntu-24.04") ||
+            profile.FirtoolVersion != "1.160.0" ||
+            !Regex.IsMatch(profile.SourceHead, @"\A[0-9a-fA-F]{40}\z", RegexOptions.CultureInvariant) ||
+            !Regex.IsMatch(profile.SourceSnapshotSha256, @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant) ||
+            !Regex.IsMatch(profile.LockFileSha256, @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant) ||
+            !Regex.IsMatch(profile.FirtoolSha256, @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant) ||
+            !Regex.IsMatch(profile.FirtoolRuntimeLockSha256, @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant) ||
+            !Regex.IsMatch(profile.BindDataLauncherSha256, @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant))
+            throw new InvalidDataException("Local C# HLS host profile schema or pinned identity is unsupported.");
+        CSharpHlsProducerHost.ValidateWslPath(profile.FirtoolWslPath);
+        foreach (string localPath in new[] { profile.RuntimeDirectory, profile.LockFilePath,
+                     profile.FirtoolRuntimeDirectory, profile.FirtoolRuntimeLockPath, profile.BindDataLauncherPath,
+                     profile.GeneratorAttestationPublicKeyPath, profile.CaptureRuntimeDirectory,
+                     profile.CaptureRuntimeLockFilePath }.Where(path => path is not null).Select(path => path!))
+            _ = SafeToolPaths.RequireCanonicalAbsolute(localPath);
+        if (profile.CaptureRuntimeLockFileSha256 is { } captureLockSha &&
+            !Regex.IsMatch(captureLockSha, @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant))
+            throw new InvalidDataException("Local C# HLS capture runtime lock SHA-256 is malformed.");
+        if (profile.GeneratorAttestationPublicKeyPath is not null &&
+            (!Regex.IsMatch(profile.GeneratorAttestationPublicKeySha256 ?? "", @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant) ||
+             string.IsNullOrWhiteSpace(profile.GeneratorAttestationKeyId) || profile.GeneratorAttestationKeyId.Length > 128))
+            throw new InvalidDataException("Local C# HLS generator attestation key pin is malformed.");
+        if (profile.GeneratorAttestationPublicKeyPath is { } publicKeyPath)
+        {
+            SafeToolPaths.CheckComponentsNoLinks(publicKeyPath, directory: false);
+            byte[] publicKey = await File.ReadAllBytesAsync(publicKeyPath, cancellationToken).ConfigureAwait(false);
+            if (publicKey.Length is < 1 or > 16 * 1024 || !CryptographicOperations.FixedTimeEquals(
+                    SHA256.HashData(publicKey), Convert.FromHexString(profile.GeneratorAttestationPublicKeySha256!)))
+                throw new InvalidDataException("Local C# HLS generator attestation public key differs from its SHA-256 pin.");
+        }
+        SafeToolPaths.CheckComponentsNoLinks(profile.BindDataLauncherPath, directory: false);
+        await using (FileStream launcher = new(profile.BindDataLauncherPath, FileMode.Open, FileAccess.Read,
+            FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan))
+        {
+            if (launcher.Length is < 1 or > 1024 * 1024 || !CryptographicOperations.FixedTimeEquals(
+                    SHA256.HashData(await File.ReadAllBytesAsync(profile.BindDataLauncherPath, cancellationToken)
+                        .ConfigureAwait(false)), Convert.FromHexString(profile.BindDataLauncherSha256)))
+                throw new InvalidDataException("Local C# HLS bind-data launcher differs from its SHA-256 pin.");
+        }
+        return profile;
+    }
+
+    public CSharpHlsProducerRuntimeProfile ToRuntimeProfile() => new(Distribution, RuntimeDirectory,
+        LockFilePath, LockFileSha256, SourceHead, FirtoolWslPath, FirtoolSha256, FirtoolVersion)
+    {
+        SourceSnapshotSha256 = SourceSnapshotSha256,
+        FirtoolRuntimeDirectory = FirtoolRuntimeDirectory,
+        FirtoolRuntimeLockPath = FirtoolRuntimeLockPath,
+        FirtoolRuntimeLockSha256 = FirtoolRuntimeLockSha256,
+        BindDataLauncherPath = BindDataLauncherPath,
+        BindDataLauncherSha256 = BindDataLauncherSha256,
+        GeneratorAttestationPublicKeyPath = GeneratorAttestationPublicKeyPath,
+        GeneratorAttestationPublicKeySha256 = GeneratorAttestationPublicKeySha256,
+        GeneratorAttestationKeyId = GeneratorAttestationKeyId,
+        CaptureRuntimeDirectory = CaptureRuntimeDirectory,
+        CaptureRuntimeLockFilePath = CaptureRuntimeLockFilePath,
+        CaptureRuntimeLockFileSha256 = CaptureRuntimeLockFileSha256
+    };
+
+    public CSharpHlsCaptureRuntimeProfile ToCaptureRuntimeProfile() =>
+        new(CaptureRuntimeDirectory ?? throw new InvalidDataException("Pinned capture runtime directory is missing."),
+            CaptureRuntimeLockFilePath ?? throw new InvalidDataException("Pinned capture runtime lock path is missing."),
+            CaptureRuntimeLockFileSha256 ?? throw new InvalidDataException("Pinned capture runtime lock SHA is missing."));
+}
+
+public sealed record CSharpHlsHostOutputFile(string RelativePath, long Bytes, string Sha256);
+
+/// <summary>Host-generated isolation record; producer-reported evidence remains separate.</summary>
+public sealed record CSharpHlsHostReceipt(string Schema, string ApprovalNonce, string RequestSha256,
+    string ProducerIdentitySha256, string ProducerImageSha256, string ProducerSourceSnapshotSha256,
+    string SystemRuntimeIdentitySha256, string FirtoolRuntimeIdentitySha256,
+    string FirtoolSha256,
+    string Boundary, int ExitCode, string StandardOutputSha256, string StandardErrorSha256,
+    string ManifestSha256, IReadOnlyList<CSharpHlsHostOutputFile> OutputFiles,
+    string? ProjectCaptureReceiptSha256 = null,
+    CSharpHlsProjectCaptureHostReceipt? ProjectCaptureReceipt = null,
+    string? GeneratorRouteReceiptSha256 = null,
+    CSharpHlsGeneratorRouteReceipt? GeneratorRouteReceipt = null,
+    byte[]? GeneratorRouteReceiptBytes = null);
+
+/// <summary>Consumes one exact approval grant and owns the staged run until publication admission.</summary>
+public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
+{
+    private int _approvalIssued;
+    private int _runStarted;
+    private int _transferred;
+    private int _disposed;
+
+    internal CSharpHlsProducerRunPreview(string stageRoot, byte[] requestBytes, string requestSha256,
+        CSharpHlsProducerRuntimeProfile profile, string producerIdentitySha256, string producerImageSha256,
+        string producerSourceSnapshotSha256,
+        YosysWslRuntimeProfile systemProfile, string systemIdentitySha256,
+        string firtoolRuntimeIdentitySha256, string previewDigest,
+        CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt = null,
+        string? projectCaptureReceiptSha256 = null,
+        CSharpHlsGeneratorRouteReceipt? generatorRouteReceipt = null,
+        string? generatorRouteReceiptSha256 = null,
+        byte[]? generatorRouteReceiptBytes = null)
+    {
+        StageRoot = stageRoot;
+        RequestBytes = requestBytes;
+        RequestSha256 = requestSha256;
+        Profile = profile;
+        ProducerIdentitySha256 = producerIdentitySha256;
+        ProducerImageSha256 = producerImageSha256;
+        ProducerSourceSnapshotSha256 = producerSourceSnapshotSha256;
+        SystemProfile = systemProfile;
+        SystemIdentitySha256 = systemIdentitySha256;
+        FirtoolRuntimeIdentitySha256 = firtoolRuntimeIdentitySha256;
+        PreviewDigest = previewDigest;
+        ProjectCaptureReceipt = projectCaptureReceipt;
+        ProjectCaptureReceiptSha256 = projectCaptureReceiptSha256;
+        GeneratorRouteReceipt = generatorRouteReceipt;
+        GeneratorRouteReceiptSha256 = generatorRouteReceiptSha256;
+        GeneratorRouteReceiptBytes = generatorRouteReceiptBytes;
+    }
+
+    internal string StageRoot { get; }
+    internal byte[] RequestBytes { get; }
+    internal CSharpHlsProducerRuntimeProfile Profile { get; }
+    internal YosysWslRuntimeProfile SystemProfile { get; }
+    internal string PreviewDigest { get; }
+    internal string SystemIdentitySha256 { get; }
+    internal string FirtoolRuntimeIdentitySha256 { get; }
+    public string RequestSha256 { get; }
+    public string ProducerIdentitySha256 { get; }
+    public string ProducerImageSha256 { get; }
+    public string ProducerSourceSnapshotSha256 { get; }
+    public CSharpHlsProjectCaptureHostReceipt? ProjectCaptureReceipt { get; }
+    public string? ProjectCaptureReceiptSha256 { get; }
+    public CSharpHlsGeneratorRouteReceipt? GeneratorRouteReceipt { get; }
+    public string? GeneratorRouteReceiptSha256 { get; }
+    public byte[]? GeneratorRouteReceiptBytes { get; }
+    public string OutputDirectory => Path.Combine(StageRoot, "publication");
+    public string Boundary => WslCgroupProcessRunner.BoundaryDescription +
+        " · bubblewrap unshare-all · closed root filesystem · network namespace unshared";
+
+    /// <summary>Creates the only grant usable for this preview; a second approval is refused.</summary>
+    public CSharpHlsRunApproval ApproveOnce()
+    {
+        if (Interlocked.CompareExchange(ref _approvalIssued, 1, 0) != 0)
+            throw new InvalidOperationException("This C# HLS run preview has already been approved.");
+        return new CSharpHlsRunApproval(PreviewDigest, Guid.NewGuid().ToString("N"));
+    }
+
+    internal bool TryBegin(CSharpHlsRunApproval approval)
+    {
+        ArgumentNullException.ThrowIfNull(approval);
+        if (!approval.Consume(PreviewDigest)) return false;
+        return Interlocked.CompareExchange(ref _runStarted, 1, 0) == 0;
+    }
+
+    internal void TransferPublication() => Interlocked.Exchange(ref _transferred, 1);
+
+    public ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0 && Volatile.Read(ref _transferred) == 0)
+            CSharpHlsProducerHost.RemoveStage(StageRoot);
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>A one-use grant tied to one immutable request/runtime/output preview digest.</summary>
+public sealed class CSharpHlsRunApproval
+{
+    private int _consumed;
+    internal CSharpHlsRunApproval(string previewDigest, string nonce)
+    { PreviewDigest = previewDigest; Nonce = nonce; }
+    internal string PreviewDigest { get; }
+    public string Nonce { get; }
+    internal bool Consume(string digest) => Interlocked.CompareExchange(ref _consumed, 1, 0) == 0 &&
+        string.Equals(PreviewDigest, digest, StringComparison.Ordinal);
+}
+
+/// <summary>Successful output is temporary until the caller admits it through Studio's loader.</summary>
+public sealed class CSharpHlsProducerRun : IAsyncDisposable
+{
+    private int _kept;
+    private int _disposed;
+    internal CSharpHlsProducerRun(string stageRoot, string publicationPath, byte[] producerReceipt,
+        CSharpHlsHostReceipt hostReceipt)
+    { StageRoot = stageRoot; PublicationPath = publicationPath; ProducerReceipt = producerReceipt; HostReceipt = hostReceipt; }
+    private string StageRoot { get; }
+    public string PublicationPath { get; }
+    public ReadOnlyMemory<byte> ProducerReceipt { get; }
+    public CSharpHlsHostReceipt HostReceipt { get; }
+
+    /// <summary>Call only after StudioWorkspaceLoader and the producer receipt reader admit the publication.</summary>
+    public void KeepPublication() => Interlocked.Exchange(ref _kept, 1);
+
+    public ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0 && Volatile.Read(ref _kept) == 0)
+            CSharpHlsProducerHost.RemoveStage(StageRoot);
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>Runs a pinned Core producer in the existing WSL cgroup host and a closed bubblewrap filesystem.</summary>
+public static partial class CSharpHlsProducerHost
+{
+    public const int MaximumRequestBytes = 384 * 1024 * 1024;
+    public const int MaximumSemanticContextBytes = 12 * 1024 * 1024;
+    public const int MaximumOutputBytesPerStream = 512 * 1024;
+    public const int MaximumOutputFiles = 4096;
+    public const long MaximumPublicationBytes = 128L * 1024 * 1024 + 4L * 1024 * 1024;
+    internal const string RuntimeLockSchema = "circuitweave.csharp-hls-runtime-lock/v1";
+    private const string HostReceiptSchema = "circuitweave.studio.csharp-hls-host-receipt/v5";
+    private const string LoaderRelative = "usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2";
+    private const string LibraryRelative = "usr/lib/x86_64-linux-gnu";
+    internal const string Entrypoint = "CircuitWeave.Cli";
+
+    /// <summary>Validates the optional v3 SDK/MSBuild closure before a project capture is staged.</summary>
+    public static Task<CSharpHlsCaptureRuntimeSnapshot> CaptureRuntimeSnapshotAsync(
+        CSharpHlsProducerRuntimeProfile profile, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        if (profile.CaptureRuntimeDirectory is not { Length: > 0 } runtimeDirectory ||
+            profile.CaptureRuntimeLockFilePath is not { Length: > 0 } lockPath ||
+            profile.CaptureRuntimeLockFileSha256 is not { Length: 64 } lockSha)
+            throw new InvalidDataException("A versioned C# HLS profile with a separately pinned capture runtime is required.");
+        return CSharpHlsCaptureRuntimeSnapshot.CaptureAsync(
+            new CSharpHlsCaptureRuntimeProfile(runtimeDirectory, lockPath, lockSha), cancellationToken);
+    }
+
+    public static async Task<CSharpHlsProducerRunPreview> PrepareAsync(
+        CSharpHlsProducerRuntimeProfile profile, YosysWslRuntimeProfile systemProfile,
+        ReadOnlyMemory<byte> requestBytes, CancellationToken cancellationToken = default,
+        CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt = null,
+        CSharpHlsGeneratorRouteRun? generatorRouteRun = null)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        ArgumentNullException.ThrowIfNull(systemProfile);
+        if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+            throw new PlatformNotSupportedException("The pinned Core C# HLS host currently supports Windows x64 to WSL x64 only.");
+        if (requestBytes.Length is < 1 or > MaximumRequestBytes)
+            throw new InvalidDataException("Core C# HLS request exceeds its 384 MiB bound.");
+        if (!string.Equals(profile.Distribution, systemProfile.Distribution, StringComparison.Ordinal))
+            throw new InvalidDataException("Core producer and WSL system runtime distributions differ.");
+
+        if (projectCaptureReceipt is not null)
+        {
+            CSharpHlsCaptureRuntimeSnapshot captureRuntime = await CaptureRuntimeSnapshotAsync(profile,
+                cancellationToken).ConfigureAwait(false);
+            if (!EqualDigest(captureRuntime.IdentitySha256, projectCaptureReceipt.CaptureRuntimeIdentitySha256))
+                throw new InvalidDataException("Project capture receipt evaluator runtime identity differs from the current locked SDK closure.");
+        }
+
+        byte[] frozenRequest = requestBytes.ToArray();
+        string requestSha = Convert.ToHexString(SHA256.HashData(frozenRequest));
+        bool requiresGeneratorAttestation = RequestUsesGeneratorAttestation(frozenRequest);
+        ValidateGeneratorAttestationTrust(profile, requiresGeneratorAttestation);
+        ValidateRequestToolchain(frozenRequest, profile);
+        CSharpHlsProducerRuntimeSnapshot producer = await CSharpHlsProducerRuntimeSnapshot.CaptureAsync(profile,
+            cancellationToken).ConfigureAwait(false);
+        YosysWslRuntimeSnapshot system = await YosysWslRuntimeSnapshot.CaptureAsync(systemProfile,
+            cancellationToken).ConfigureAwait(false);
+        CSharpHlsFirtoolRuntimeSnapshot firtoolRuntime = await CSharpHlsFirtoolRuntimeSnapshot.CaptureAsync(
+            profile, cancellationToken).ConfigureAwait(false);
+        string? projectCaptureReceiptSha = ValidateProjectCaptureReceipt(frozenRequest, profile,
+            projectCaptureReceipt, producer.ImageIdentitySha256, producer.SourceSnapshotSha256,
+            system.IdentitySha256, generatorRouteRun);
+        string? generatorRouteReceiptSha = ValidateGeneratorRouteRun(frozenRequest, profile, producer,
+            projectCaptureReceipt, generatorRouteRun);
+        await VerifyWslFirtoolRuntimeAsync(new BoundedProcessRunner(), profile, firtoolRuntime,
+            cancellationToken).ConfigureAwait(false);
+        string previewDigest = HashText(string.Join('\n', requestSha, producer.IdentitySha256,
+            producer.ImageIdentitySha256, producer.SourceSnapshotSha256,
+            system.IdentitySha256, firtoolRuntime.IdentitySha256, profile.Distribution,
+            profile.GeneratorAttestationPublicKeySha256 ?? "", profile.GeneratorAttestationKeyId ?? "",
+            projectCaptureReceiptSha ?? "",
+            generatorRouteReceiptSha ?? "",
+            WslCgroupProcessRunner.BoundaryDescription,
+            "closed-fs-v1", "output-v1"));
+        DirectoryInfo stage = PrivateWindowsToolStage.Create("cw-csharp-hls-");
+        return new CSharpHlsProducerRunPreview(stage.FullName, frozenRequest, requestSha, profile,
+            producer.IdentitySha256, producer.ImageIdentitySha256, producer.SourceSnapshotSha256,
+            systemProfile, system.IdentitySha256,
+            firtoolRuntime.IdentitySha256, previewDigest, projectCaptureReceipt,
+            projectCaptureReceiptSha, generatorRouteRun?.Receipt, generatorRouteReceiptSha,
+            generatorRouteRun?.ReceiptBytes.ToArray());
+    }
+
+    /// <summary>Creates the semantic request with the locked Core bundle before the normal preview/approval flow.</summary>
+    public static async Task<CSharpHlsProducerRunPreview> PrepareFromCaptureAsync(
+        CSharpHlsProducerRuntimeProfile profile, YosysWslRuntimeProfile systemProfile,
+        ReadOnlyMemory<byte> captureBytes, string expectedCaptureSha256,
+        ReadOnlyMemory<byte> semanticContextBytes, CancellationToken cancellationToken = default,
+        CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt = null)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        ArgumentNullException.ThrowIfNull(systemProfile);
+        byte[] frozenCapture = captureBytes.ToArray();
+        byte[] frozenSemanticContext = semanticContextBytes.ToArray();
+        if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+            throw new PlatformNotSupportedException("The pinned Core C# HLS host currently supports Windows x64 to WSL x64 only.");
+        if (frozenCapture.Length is < 1 or > MaximumRequestBytes || frozenSemanticContext.Length is < 1 or > MaximumSemanticContextBytes ||
+            expectedCaptureSha256 is not { Length: 64 } || !expectedCaptureSha256.All(Uri.IsHexDigit))
+            throw new InvalidDataException("Capture, semantic context or external capture SHA is outside its bound.");
+        if (!EqualDigest(Convert.ToHexString(SHA256.HashData(frozenCapture)), expectedCaptureSha256))
+            throw new InvalidDataException("Capture bytes do not match the external capture SHA-256 pin.");
+        ValidateCaptureSemanticContext(frozenCapture, frozenSemanticContext);
+        if (!string.Equals(profile.Distribution, systemProfile.Distribution, StringComparison.Ordinal))
+            throw new InvalidDataException("Core producer and WSL host runtime distributions differ.");
+
+        CSharpHlsProducerRuntimeSnapshot producer = await CSharpHlsProducerRuntimeSnapshot.CaptureAsync(profile,
+            cancellationToken).ConfigureAwait(false);
+        YosysWslRuntimeSnapshot system = await YosysWslRuntimeSnapshot.CaptureAsync(systemProfile,
+            cancellationToken).ConfigureAwait(false);
+        CSharpHlsFirtoolRuntimeSnapshot firtoolRuntime = await CSharpHlsFirtoolRuntimeSnapshot.CaptureAsync(
+            profile, cancellationToken).ConfigureAwait(false);
+        await VerifyWslFirtoolRuntimeAsync(new BoundedProcessRunner(), profile, firtoolRuntime,
+            cancellationToken).ConfigureAwait(false);
+        DirectoryInfo stage = PrivateWindowsToolStage.Create("cw-csharp-hls-request-");
+        string stageRoot = stage.FullName;
+        List<PinnedRuntimeLease> leases = new();
+        try
+        {
+            string runtimeRoot = Path.Combine(stageRoot, "runtime");
+            string coreRoot = Path.Combine(runtimeRoot, "core");
+            string inputRoot = Path.Combine(stageRoot, "input");
+            string outputRoot = Path.Combine(stageRoot, "output");
+            Directory.CreateDirectory(coreRoot);
+            Directory.CreateDirectory(inputRoot);
+            Directory.CreateDirectory(outputRoot);
+            await CopyPinnedFilesAsync(profile.RuntimeDirectory, coreRoot, producer.Files, cancellationToken)
+                .ConfigureAwait(false);
+            await CopyHashPinnedFilesAsync(system.RuntimeDirectory, runtimeRoot, system.FileSha256,
+                YosysWslRuntimeSnapshot.MaximumFileBytes, cancellationToken).ConfigureAwait(false);
+            SortedDictionary<string, string> runtimePins = new(StringComparer.Ordinal);
+            foreach ((string relative, string sha) in system.FileSha256) runtimePins.Add(relative, sha);
+            SortedDictionary<string, (long Bytes, string Sha256)> additionalFirtoolFiles = new(StringComparer.Ordinal);
+            if (profile.BindDataLauncherPath is not { Length: > 0 } launcherPath ||
+                profile.BindDataLauncherSha256 is not { Length: 64 } launcherSha ||
+                Path.GetFileName(launcherPath) != "cw-run-nobody-bind-data")
+                throw new InvalidDataException("Pinned bind-data launcher path and SHA are required.");
+            string stagedLauncherDirectory = Path.Combine(runtimeRoot, "host");
+            Directory.CreateDirectory(stagedLauncherDirectory);
+            FileInfo launcherInfo = new(launcherPath);
+            if (launcherInfo.Length is < 1 or > 1024 * 1024)
+                throw new InvalidDataException("Pinned bind-data launcher exceeds its 1 MiB bound.");
+            SortedDictionary<string, (long Bytes, string Sha256)> launcherPin = new(StringComparer.Ordinal)
+            {
+                ["cw-run-nobody-bind-data"] = (launcherInfo.Length, launcherSha.ToUpperInvariant())
+            };
+            await CopyPinnedFilesAsync(Path.GetDirectoryName(launcherPath)!, stagedLauncherDirectory,
+                launcherPin, cancellationToken).ConfigureAwait(false);
+            runtimePins.Add("host/cw-run-nobody-bind-data", launcherSha.ToUpperInvariant());
+            foreach ((string relative, (long bytes, string sha)) in firtoolRuntime.Files)
+            {
+                if (runtimePins.TryGetValue(relative, out string? existingSha))
+                {
+                    if (!EqualDigest(existingSha, sha))
+                        throw new InvalidDataException("WSL system and firtool runtime locks conflict at " + relative + ".");
+                }
+                else
+                {
+                    runtimePins.Add(relative, sha);
+                    additionalFirtoolFiles.Add(relative, (bytes, sha));
+                }
+            }
+            if (additionalFirtoolFiles.Count > 0)
+                await CopyPinnedFilesAsync(firtoolRuntime.RuntimeDirectory, runtimeRoot, additionalFirtoolFiles,
+                    cancellationToken).ConfigureAwait(false);
+
+            string capturePath = Path.Combine(inputRoot, "capture.json");
+            string contextPath = Path.Combine(inputRoot, "semantic-context-v1.json");
+            string outputPath = Path.Combine(outputRoot, "request.json");
+            await File.WriteAllBytesAsync(capturePath, frozenCapture, cancellationToken).ConfigureAwait(false);
+            await File.WriteAllBytesAsync(contextPath, frozenSemanticContext, cancellationToken).ConfigureAwait(false);
+            leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, coreRoot,
+                producer.Files.ToDictionary(pair => pair.Key, pair => pair.Value.Sha256, StringComparer.Ordinal),
+                cancellationToken).ConfigureAwait(false));
+            leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, runtimeRoot,
+                runtimePins, cancellationToken).ConfigureAwait(false));
+            await using FileStream captureLease = OpenReadLease(capturePath);
+            await using FileStream contextLease = OpenReadLease(contextPath);
+            if (!EqualDigest(Convert.ToHexString(await SHA256.HashDataAsync(captureLease, cancellationToken)
+                    .ConfigureAwait(false)), expectedCaptureSha256))
+                throw new InvalidDataException("Staged capture differs from its external SHA-256 pin.");
+
+            string wslStage = ToWslPath(stageRoot);
+            string systemWsl = wslStage + "/runtime";
+            string inputWsl = wslStage + "/input";
+            string outputWsl = wslStage + "/output";
+            string cgroupLoader = systemWsl + "/" + LoaderRelative;
+            string cgroupLibrary = systemWsl + "/" + LibraryRelative;
+            string bwrap = systemWsl + "/usr/bin/bwrap";
+            string guestLibrary = "/runtime/" + LibraryRelative;
+            string[] firtoolLibraryDirectories = firtoolRuntime.Files.Keys
+                .Where(path => Regex.IsMatch(path[(path.LastIndexOf('/') + 1)..],
+                    @"\A.+\.so(?:\.[0-9]+)*\z", RegexOptions.CultureInvariant))
+                .Select(path => "/" + path[..path.LastIndexOf('/')])
+                .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            string firtoolLibraryPath = string.Join(':', firtoolLibraryDirectories
+                .Prepend(guestLibrary).Prepend("/usr/lib/x86_64-linux-gnu"));
+            string guestCli = "/runtime/core/" + Entrypoint;
+            List<string> guestArgs =
+            [
+                cgroupLoader, "--library-path", cgroupLibrary, bwrap,
+                "--unshare-user", "--uid", "0", "--gid", "0", "--unshare-all",
+                "--as-pid-1", "--die-with-parent", "--cap-drop", "ALL",
+                "--tmpfs", "/", "--dir", "/runtime", "--dir", "/input", "--dir", "/output",
+                "--dir", "/usr", "--dir", "/usr/lib", "--dir", "/usr/lib/x86_64-linux-gnu",
+                "--dir", "/lib64", "--dir", "/tmp", "--size", "67108864", "--tmpfs", "/tmp",
+                "--chmod", "1777", "/tmp", "--proc", "/proc", "--dev", "/dev",
+                "--ro-bind", systemWsl, "/runtime",
+                "--ro-bind", systemWsl + "/" + LoaderRelative, "/lib64/ld-linux-x86-64.so.2",
+                "--ro-bind", inputWsl, "/input", "--bind", outputWsl, "/output",
+                "--setenv", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "1",
+                "--setenv", "LD_LIBRARY_PATH", firtoolLibraryPath,
+                "--setenv", "HOME", "/tmp", "--setenv", "TMPDIR", "/tmp",
+                "--setenv", "PATH", "/runtime/core", "--chdir", "/tmp",
+                guestCli, "csharp-hls", "request-from-capture",
+                "--capture", "/input/capture.json", "--capture-sha256", expectedCaptureSha256.ToLowerInvariant(),
+                "--context", "/input/semantic-context-v1.json", "--output", "/output/request.json"
+            ];
+            string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ??
+                throw new InvalidDataException("Windows system root is unavailable.");
+            string wslExe = Path.Combine(systemRoot, "System32", "wsl.exe");
+            SafeToolPaths.CheckComponentsNoLinks(wslExe, directory: false);
+            Dictionary<string, string> environment = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["SystemRoot"] = systemRoot, ["WINDIR"] = systemRoot, ["PATH"] = Path.Combine(systemRoot, "System32")
+            };
+            ToolProcessResult process = await WslCgroupProcessRunner.RunAsync(
+                new BoundedProcessRunner(), wslExe, profile.Distribution, systemWsl,
+                cgroupLoader, cgroupLibrary, systemWsl + "/usr/bin/dash", guestArgs, stageRoot,
+                environment, MaximumOutputBytesPerStream, TimeSpan.FromMinutes(2), cancellationToken,
+                memoryLimitBytes: 1024L * 1024 * 1024,
+                shellLoaderWsl: "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+                shellLibraryWsl: "/usr/lib/x86_64-linux-gnu",
+                readOnlyBindDataSources: ExpandFirtoolBindDataSources(firtoolRuntime.Files),
+                unprivilegedLauncherWsl: systemWsl + "/host/cw-run-nobody-bind-data",
+                runtimeExecutablePaths: YosysWslRuntimeSnapshot.ExecutableFileKeys.Concat(new[]
+                {
+                    "core/" + Entrypoint, "host/cw-run-nobody-bind-data", profile.FirtoolWslPath.TrimStart('/')
+                }).ToArray(), shellDashWsl: "/usr/bin/dash").ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (process.OutputTruncated)
+                throw new InvalidDataException("Core semantic request factory exceeded the bounded output capture limit.");
+            if (process.ExitCode != 0)
+            {
+                string diagnostic = (process.StderrText + " " + process.StdoutText).Trim();
+                if (diagnostic.Length > 768) diagnostic = diagnostic[..768];
+                throw new InvalidDataException("Core semantic request factory refused the capture (exit " +
+                    process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) + "): " + diagnostic);
+            }
+            using JsonDocument response = JsonDocument.Parse(process.StandardOutput, new JsonDocumentOptions { MaxDepth = 8 });
+            JsonElement root = response.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("status", out JsonElement status) ||
+                status.GetString() != "Ready" || !root.TryGetProperty("code", out JsonElement code) ||
+                code.GetString() != "CWHLS2000" || !root.TryGetProperty("requestSha256", out JsonElement shaValue) ||
+                shaValue.ValueKind != JsonValueKind.String || shaValue.GetString() is not { Length: 64 } requestSha ||
+                !requestSha.All(Uri.IsHexDigit))
+                throw new InvalidDataException("Core semantic request factory did not return a bounded ready receipt.");
+            FileInfo requestInfo = new(outputPath);
+            if (!requestInfo.Exists || requestInfo.Length is < 1 or > MaximumRequestBytes)
+                throw new InvalidDataException("Core semantic request factory did not emit a bounded request file.");
+            byte[] requestBytes = await File.ReadAllBytesAsync(outputPath, cancellationToken).ConfigureAwait(false);
+            if (!EqualDigest(Convert.ToHexString(SHA256.HashData(requestBytes)), requestSha))
+                throw new InvalidDataException("Core semantic request bytes do not match the factory's returned SHA-256.");
+            ValidateRequestToolchain(requestBytes, profile);
+            CSharpHlsProducerRuntimeSnapshot producerAfter = await CSharpHlsProducerRuntimeSnapshot.CaptureAsync(profile,
+                cancellationToken).ConfigureAwait(false);
+            YosysWslRuntimeSnapshot systemAfter = await YosysWslRuntimeSnapshot.CaptureAsync(systemProfile,
+                cancellationToken).ConfigureAwait(false);
+            CSharpHlsFirtoolRuntimeSnapshot firtoolAfter = await CSharpHlsFirtoolRuntimeSnapshot.CaptureAsync(
+                profile, cancellationToken).ConfigureAwait(false);
+            if (!EqualDigest(producer.IdentitySha256, producerAfter.IdentitySha256) ||
+                !EqualDigest(producer.SourceSnapshotSha256, producerAfter.SourceSnapshotSha256) ||
+                !EqualDigest(system.IdentitySha256, systemAfter.IdentitySha256) ||
+                !EqualDigest(firtoolRuntime.IdentitySha256, firtoolAfter.IdentitySha256))
+                throw new InvalidDataException("STALE: Core, host, or firtool runtime changed while creating the semantic request.");
+            return await PrepareAsync(profile, systemProfile, requestBytes, cancellationToken,
+                projectCaptureReceipt).ConfigureAwait(false);
+        }
+        finally
+        {
+            foreach (PinnedRuntimeLease lease in leases.AsEnumerable().Reverse())
+                await lease.DisposeAsync().ConfigureAwait(false);
+            RemoveStage(stageRoot);
+        }
+    }
+
+    private static void ValidateCaptureSemanticContext(ReadOnlyMemory<byte> captureBytes,
+        ReadOnlyMemory<byte> semanticContextBytes)
+    {
+        using JsonDocument capture = JsonDocument.Parse(captureBytes,
+            new JsonDocumentOptions { MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
+        using JsonDocument context = JsonDocument.Parse(semanticContextBytes,
+            new JsonDocumentOptions { MaxDepth = 16, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
+        JsonElement captureRoot = capture.RootElement;
+        JsonElement contextRoot = context.RootElement;
+
+        static string RequiredString(JsonElement owner, string property, string description)
+        {
+            if (owner.ValueKind != JsonValueKind.Object || !owner.TryGetProperty(property, out JsonElement value) ||
+                value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(value.GetString()))
+                throw new InvalidDataException(description + " is missing a valid '" + property + "' field.");
+            return value.GetString()!;
+        }
+
+        string captureSchema = RequiredString(captureRoot, "schemaVersion", "Core project capture");
+        if (captureSchema is not ("circuitweave.csharp-hls-sdk-project-capture/v1" or
+            "circuitweave.csharp-hls-sdk-project-capture/v2") ||
+            RequiredString(captureRoot, "status", "Core project capture") != "CapturedSdkEvaluatedCompileItems" ||
+            RequiredString(captureRoot, "coverage", "Core project capture") != "ProjectEvaluated")
+            throw new InvalidDataException("Core request factory input must be a ProjectEvaluated SDK project capture.");
+
+        if (RequiredString(contextRoot, "schemaVersion", "Core semantic context") !=
+            "circuitweave.csharp-hls-semantic-context/v1")
+            throw new InvalidDataException("Core request factory input must use semantic-context v1.");
+        string captureConfiguration = RequiredString(captureRoot, "configuration", "Core project capture");
+        string contextConfiguration = RequiredString(contextRoot, "configuration", "Core semantic context");
+        if (captureConfiguration is not ("Debug" or "Release") || contextConfiguration != captureConfiguration)
+            throw new InvalidDataException("Core semantic context configuration must match the evaluated capture configuration.");
+
+        if (!captureRoot.TryGetProperty("snapshot", out JsonElement snapshot) || snapshot.ValueKind != JsonValueKind.Object ||
+            RequiredString(snapshot, "coverage", "Core capture snapshot") != "ProjectEvaluated")
+            throw new InvalidDataException("Core project capture snapshot coverage is inconsistent.");
+    }
+
+    internal static string? ValidateProjectCaptureReceipt(ReadOnlySpan<byte> requestBytes,
+        CSharpHlsProducerRuntimeProfile profile, CSharpHlsProjectCaptureHostReceipt? receipt,
+        string producerImageSha256, string producerSourceSnapshotSha256,
+        string systemRuntimeIdentitySha256, CSharpHlsGeneratorRouteRun? generatorRouteRun = null)
+    {
+        if (receipt is null) return null;
+        static bool IsDigest(string value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
+        static string? Field(JsonElement element, string name) => element.TryGetProperty(name, out JsonElement value) &&
+            value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        using JsonDocument requestDocument = JsonDocument.Parse(requestBytes.ToArray());
+        JsonElement request = requestDocument.RootElement;
+        string? captureSha = Field(request, "captureSha256");
+        bool relativePathSafe = !string.IsNullOrWhiteSpace(receipt.ProjectRelativePath) &&
+            !Path.IsPathRooted(receipt.ProjectRelativePath) &&
+            receipt.ProjectRelativePath.Replace('\\', '/').Split('/').All(part => part is not ("" or "." or ".."));
+        if (receipt.Schema != "circuitweave.studio.csharp-hls-project-capture-host-receipt/v1" ||
+            receipt.ExitCode != 0 || receipt.CaptureBytes < 1 || receipt.ProjectInputBytes < 1 ||
+            receipt.ProjectInputFileCount is < 1 or > 2048 || receipt.CapturedSourceCount < 1 ||
+            receipt.MetadataReferenceCount < 1 || !IsDigest(receipt.CaptureSha256) ||
+            !IsDigest(receipt.ProjectTreeSha256) || !IsDigest(receipt.CaptureRuntimeIdentitySha256) ||
+            !IsDigest(receipt.ProducerImageSha256) || !IsDigest(receipt.ProducerSourceSnapshotSha256) ||
+            !IsDigest(receipt.SystemRuntimeIdentitySha256) || !IsDigest(receipt.StandardOutputSha256) ||
+            !IsDigest(receipt.StandardErrorSha256) || !IsDigest(captureSha ?? "") ||
+            (generatorRouteRun is null && !EqualDigest(receipt.CaptureSha256, captureSha!)) ||
+            (generatorRouteRun is not null &&
+                (!EqualDigest(receipt.CaptureSha256, generatorRouteRun.Receipt.CaptureSha256) ||
+                 !EqualDigest(generatorRouteRun.Receipt.AttachedCaptureSha256, captureSha!))) ||
+            !EqualDigest(receipt.ProducerImageSha256, producerImageSha256) ||
+            !EqualDigest(receipt.ProducerSourceSnapshotSha256, producerSourceSnapshotSha256) ||
+            !EqualDigest(receipt.ProducerSourceSnapshotSha256, profile.SourceSnapshotSha256 ?? "") ||
+            !EqualDigest(receipt.SystemRuntimeIdentitySha256, systemRuntimeIdentitySha256) ||
+            Field(request, "configuration") != receipt.Configuration ||
+            !request.TryGetProperty("snapshot", out JsonElement snapshot) ||
+            Field(snapshot, "targetFramework") != receipt.TargetFramework || !relativePathSafe ||
+            string.IsNullOrEmpty(receipt.Boundary) || receipt.Boundary.Length > 1024 ||
+            string.IsNullOrEmpty(receipt.ApprovalNonce) || receipt.ApprovalNonce.Length > 128)
+            throw new InvalidDataException("Project capture host receipt does not bind the request and exact capture/runtime identities.");
+        byte[] receiptBytes = JsonSerializer.SerializeToUtf8Bytes(receipt, new JsonSerializerOptions
+        { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = false });
+        if (receiptBytes.Length > 64 * 1024)
+            throw new InvalidDataException("Project capture host receipt exceeds its 64 KiB bound.");
+        return Convert.ToHexString(SHA256.HashData(receiptBytes)).ToLowerInvariant();
+    }
+
+    private static string? ValidateGeneratorRouteRun(ReadOnlySpan<byte> requestBytes,
+        CSharpHlsProducerRuntimeProfile profile, CSharpHlsProducerRuntimeSnapshot producer,
+        CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt, CSharpHlsGeneratorRouteRun? route)
+    {
+        if (route is null) return null;
+        if (projectCaptureReceipt is null)
+            throw new InvalidDataException("A Core generator route receipt requires its original project capture receipt.");
+        if (route.ReceiptBytes.Length is < 1 or > CSharpHlsGeneratorRouteHost.MaximumReceiptBytes ||
+            !Regex.IsMatch(route.ReceiptSha256, @"\A[A-Fa-f0-9]{64}\z", RegexOptions.CultureInvariant) ||
+            !EqualDigest(Convert.ToHexString(SHA256.HashData(route.ReceiptBytes)), route.ReceiptSha256) ||
+            !EqualDigest(route.Receipt.AttachedCaptureSha256, route.AttachedCaptureSha256) ||
+            !EqualDigest(Convert.ToHexString(SHA256.HashData(route.AttachedCaptureBytes)), route.AttachedCaptureSha256) ||
+            !EqualDigest(route.Receipt.FinalHlsRequestSha256, route.FinalRequestSha256) ||
+            !EqualDigest(Convert.ToHexString(SHA256.HashData(route.FinalRequestBytes)), route.FinalRequestSha256) ||
+            !EqualDigest(route.Receipt.CaptureSha256, projectCaptureReceipt.CaptureSha256) ||
+            !EqualDigest(route.Receipt.ProducerImageSha256, producer.ImageIdentitySha256) ||
+            !EqualDigest(route.Receipt.ProducerSourceSnapshotSha256, producer.SourceSnapshotSha256) ||
+            !EqualDigest(route.FinalRequestSha256, Convert.ToHexString(SHA256.HashData(requestBytes))) ||
+            route.Receipt.Evidence != "StructuralOnly" || route.Receipt.Execution != "NotEstablished" ||
+            route.Receipt.Schema != CSharpHlsGeneratorRouteHost.ReceiptSchema || route.Receipt.Status != "Ready")
+            throw new InvalidDataException("Core generator route receipt, project capture receipt, producer identity or final request bytes do not agree.");
+
+        using JsonDocument request = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions { MaxDepth = 32 });
+        if (!request.RootElement.TryGetProperty("captureSha256", out JsonElement capture) ||
+            capture.ValueKind != JsonValueKind.String ||
+            !EqualDigest(capture.GetString() ?? "", route.Receipt.AttachedCaptureSha256))
+            throw new InvalidDataException("Producer request capture identity does not equal the generator route's attached capture.");
+
+        if (profile.GeneratorAttestationPublicKeySha256 is not { } trustedSha ||
+            profile.GeneratorAttestationKeyId is not { } trustedKeyId ||
+            !EqualDigest(route.Receipt.TrustedPublicKeySha256, trustedSha) ||
+            !string.Equals(route.Receipt.AttestationKeyId, trustedKeyId, StringComparison.Ordinal))
+            throw new InvalidDataException("Generator route attestation key differs from the producer host trust pin.");
+        return route.ReceiptSha256.ToLowerInvariant();
+    }
+
+    public static async Task<CSharpHlsProducerRun> RunAsync(CSharpHlsProducerRunPreview preview,
+        CSharpHlsRunApproval approval, IToolProcessRunner? processRunner = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(preview);
+        if (!preview.TryBegin(approval)) throw new UnauthorizedAccessException("One-use C# HLS approval is invalid, stale, or already consumed.");
+        cancellationToken.ThrowIfCancellationRequested();
+        string stageRoot = preview.StageRoot;
+        List<PinnedRuntimeLease> leases = new();
+        bool success = false;
+        try
+        {
+            CSharpHlsProducerRuntimeSnapshot producer = await CSharpHlsProducerRuntimeSnapshot.CaptureAsync(
+                preview.Profile, cancellationToken).ConfigureAwait(false);
+            YosysWslRuntimeSnapshot system = await YosysWslRuntimeSnapshot.CaptureAsync(
+                preview.SystemProfile, cancellationToken).ConfigureAwait(false);
+            CSharpHlsFirtoolRuntimeSnapshot firtoolRuntime = await CSharpHlsFirtoolRuntimeSnapshot.CaptureAsync(
+                preview.Profile, cancellationToken).ConfigureAwait(false);
+            await VerifyWslFirtoolRuntimeAsync(processRunner ?? new BoundedProcessRunner(), preview.Profile,
+                firtoolRuntime, cancellationToken).ConfigureAwait(false);
+            if (!EqualDigest(producer.IdentitySha256, preview.ProducerIdentitySha256) ||
+                !EqualDigest(producer.SourceSnapshotSha256, preview.ProducerSourceSnapshotSha256) ||
+                !EqualDigest(system.IdentitySha256, preview.SystemIdentitySha256) ||
+                !EqualDigest(firtoolRuntime.IdentitySha256, preview.FirtoolRuntimeIdentitySha256))
+                throw new InvalidDataException("STALE: Core producer, WSL system, or firtool runtime changed after approval.");
+
+            string runtimeRoot = Path.Combine(stageRoot, "runtime");
+            string coreRoot = Path.Combine(runtimeRoot, "core");
+            string toolchainRoot = Path.Combine(runtimeRoot, "toolchain");
+            string inputRoot = Path.Combine(stageRoot, "input");
+            string publicationRoot = Path.Combine(stageRoot, "publication");
+            Directory.CreateDirectory(coreRoot);
+            Directory.CreateDirectory(toolchainRoot);
+            Directory.CreateDirectory(inputRoot);
+            Directory.CreateDirectory(publicationRoot);
+            Directory.CreateDirectory(Path.Combine(publicationRoot, "workspace"));
+            await CopyPinnedFilesAsync(preview.Profile.RuntimeDirectory, coreRoot, producer.Files,
+                cancellationToken).ConfigureAwait(false);
+            await CopyHashPinnedFilesAsync(system.RuntimeDirectory, runtimeRoot,
+                system.FileSha256, YosysWslRuntimeSnapshot.MaximumFileBytes,
+                cancellationToken).ConfigureAwait(false);
+            SortedDictionary<string, string> runtimePins = new(StringComparer.Ordinal);
+            foreach ((string relative, string sha) in system.FileSha256) runtimePins.Add(relative, sha);
+            SortedDictionary<string, (long Bytes, string Sha256)> additionalFirtoolFiles = new(StringComparer.Ordinal);
+            if (preview.Profile.BindDataLauncherPath is not { Length: > 0 } launcherPath ||
+                preview.Profile.BindDataLauncherSha256 is not { Length: 64 } launcherSha ||
+                Path.GetFileName(launcherPath) != "cw-run-nobody-bind-data")
+                throw new InvalidDataException("Pinned bind-data launcher path and SHA are required.");
+            string launcherDirectory = Path.GetDirectoryName(launcherPath)!;
+            string stagedLauncherDirectory = Path.Combine(runtimeRoot, "host");
+            Directory.CreateDirectory(stagedLauncherDirectory);
+            FileInfo launcherInfo = new(launcherPath);
+            if (launcherInfo.Length is < 1 or > 1024 * 1024)
+                throw new InvalidDataException("Pinned bind-data launcher exceeds its 1 MiB bound.");
+            SortedDictionary<string, (long Bytes, string Sha256)> launcherPin = new(StringComparer.Ordinal)
+            {
+                ["cw-run-nobody-bind-data"] = (launcherInfo.Length, launcherSha.ToUpperInvariant())
+            };
+            await CopyPinnedFilesAsync(launcherDirectory, stagedLauncherDirectory, launcherPin,
+                cancellationToken).ConfigureAwait(false);
+            runtimePins.Add("host/cw-run-nobody-bind-data", launcherSha.ToUpperInvariant());
+            foreach ((string relative, (long bytes, string sha)) in firtoolRuntime.Files)
+            {
+                if (runtimePins.TryGetValue(relative, out string? existingSha))
+                {
+                    if (!EqualDigest(existingSha, sha))
+                        throw new InvalidDataException("WSL system and firtool runtime locks conflict at " + relative + ".");
+                }
+                else
+                {
+                    runtimePins.Add(relative, sha);
+                    additionalFirtoolFiles.Add(relative, (bytes, sha));
+                }
+            }
+            if (additionalFirtoolFiles.Count > 0)
+                await CopyPinnedFilesAsync(firtoolRuntime.RuntimeDirectory, runtimeRoot, additionalFirtoolFiles,
+                    cancellationToken).ConfigureAwait(false);
+            string requestPath = Path.Combine(inputRoot, "request.json");
+            await File.WriteAllBytesAsync(requestPath, preview.RequestBytes, cancellationToken).ConfigureAwait(false);
+            bool requiresGeneratorAttestation = RequestUsesGeneratorAttestation(preview.RequestBytes);
+            ValidateGeneratorAttestationTrust(preview.Profile, requiresGeneratorAttestation);
+            if (requiresGeneratorAttestation)
+            {
+                SafeToolPaths.CheckComponentsNoLinks(preview.Profile.GeneratorAttestationPublicKeyPath!, directory: false);
+                byte[] publicKey = await File.ReadAllBytesAsync(preview.Profile.GeneratorAttestationPublicKeyPath!, cancellationToken)
+                    .ConfigureAwait(false);
+                if (publicKey.Length is < 1 or > 16 * 1024 || !CryptographicOperations.FixedTimeEquals(
+                        SHA256.HashData(publicKey), Convert.FromHexString(preview.Profile.GeneratorAttestationPublicKeySha256!)))
+                    throw new InvalidDataException("STALE: generator attestation public key changed after host profile validation.");
+                await File.WriteAllBytesAsync(Path.Combine(inputRoot, "attestation-public.pem"), publicKey, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            ValidateRequestToolchain(preview.RequestBytes, preview.Profile);
+
+            leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, coreRoot,
+                producer.Files.ToDictionary(pair => pair.Key, pair => pair.Value.Sha256, StringComparer.Ordinal),
+                cancellationToken).ConfigureAwait(false));
+            leases.Add(await PinnedRuntimeLease.OpenAsync(stageRoot, runtimeRoot,
+                runtimePins, cancellationToken).ConfigureAwait(false));
+            await using FileStream requestLease = OpenReadLease(requestPath);
+            if (!EqualDigest(Convert.ToHexString(await SHA256.HashDataAsync(requestLease, cancellationToken)
+                    .ConfigureAwait(false)), preview.RequestSha256))
+                throw new InvalidDataException("STALE: staged Core request differs from the approved request digest.");
+
+            string wslStage = ToWslPath(stageRoot);
+            string systemWsl = wslStage + "/runtime";
+            string coreWsl = wslStage + "/runtime/core";
+            string inputWsl = wslStage + "/input";
+            string outputWsl = wslStage + "/publication";
+            string cgroupLoader = systemWsl + "/" + LoaderRelative;
+            string cgroupLibrary = systemWsl + "/" + LibraryRelative;
+            string cgroupDash = systemWsl + "/usr/bin/dash";
+            string bwrap = systemWsl + "/usr/bin/bwrap";
+            string guestLibrary = "/runtime/" + LibraryRelative;
+            string[] firtoolLibraryDirectories = firtoolRuntime.Files.Keys
+                .Where(path => Regex.IsMatch(path[(path.LastIndexOf('/') + 1)..],
+                    @"\A.+\.so(?:\.[0-9]+)*\z", RegexOptions.CultureInvariant))
+                .Select(path => "/" + path[..path.LastIndexOf('/')])
+                .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            string firtoolLibraryPath = string.Join(':', firtoolLibraryDirectories
+                .Prepend(guestLibrary).Prepend("/usr/lib/x86_64-linux-gnu"));
+            string guestCli = "/runtime/core/" + Entrypoint;
+            string requestSha = preview.RequestSha256.ToLowerInvariant();
+            List<string> guestArgs =
+            [
+                cgroupLoader, "--library-path", cgroupLibrary, bwrap,
+                "--unshare-user", "--uid", "0", "--gid", "0", "--unshare-all",
+                "--as-pid-1", "--die-with-parent", "--cap-drop", "ALL",
+                "--tmpfs", "/", "--dir", "/runtime", "--dir", "/input", "--dir", "/output",
+                "--dir", "/usr", "--dir", "/usr/local", "--dir", "/usr/local/lib", "--dir", "/usr/lib",
+                "--dir", "/usr/lib/x86_64-linux-gnu", "--dir", "/lib64",
+                "--dir", "/tmp", "--size", "67108864", "--tmpfs", "/tmp", "--chmod", "1777", "/tmp",
+                "--proc", "/proc", "--dev", "/dev",
+                "--ro-bind", systemWsl, "/runtime",
+                "--ro-bind", systemWsl + "/" + LoaderRelative, "/lib64/ld-linux-x86-64.so.2",
+                "--ro-bind", inputWsl, "/input",
+                "--bind", outputWsl, "/output",
+                "--setenv", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "1",
+                "--setenv", "LD_LIBRARY_PATH", firtoolLibraryPath,
+                "--setenv", "HOME", "/tmp",
+                "--setenv", "TMPDIR", "/tmp",
+                "--setenv", "PATH", "/runtime/core",
+                "--chdir", "/tmp",
+                guestCli,
+                "csharp-hls", "produce", "--request", "/input/request.json",
+                "--request-sha256", requestSha, "--workspace", "/output/workspace",
+                "--producer-image-sha256", preview.ProducerImageSha256.ToLowerInvariant(),
+                "--producer-source-snapshot-sha256", preview.ProducerSourceSnapshotSha256.ToLowerInvariant()
+            ];
+            if (requiresGeneratorAttestation)
+                guestArgs.AddRange(["--generator-attestation-public-key", "/input/attestation-public.pem",
+                    "--generator-attestation-public-key-sha256", preview.Profile.GeneratorAttestationPublicKeySha256!,
+                    "--generator-attestation-key-id", preview.Profile.GeneratorAttestationKeyId!]);
+            string[] runtimeDirectories = firtoolRuntime.Files.Keys
+                .SelectMany(path => ParentDirectories("/" + path))
+                .Append("/usr/local/lib")
+                .Distinct(StringComparer.Ordinal).OrderBy(path => path.Count(ch => ch == '/'))
+                .ThenBy(path => path, StringComparer.Ordinal).ToArray();
+            int insertAt = guestArgs.IndexOf("--ro-bind");
+            guestArgs.InsertRange(insertAt, runtimeDirectories
+                .Where(directory => directory is not ("/usr" or "/usr/local" or "/usr/local/lib" or
+                    "/usr/lib" or "/usr/lib/x86_64-linux-gnu" or "/lib64"))
+                .SelectMany(directory => new[] { "--dir", directory }));
+            string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ??
+                throw new InvalidOperationException("Windows system root is unavailable.");
+            string wslExe = Path.Combine(systemRoot, "System32", "wsl.exe");
+            SafeToolPaths.CheckComponentsNoLinks(wslExe, directory: false);
+            Dictionary<string, string> environment = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["SystemRoot"] = systemRoot,
+                ["WINDIR"] = systemRoot,
+                ["PATH"] = Path.Combine(systemRoot, "System32")
+            };
+            ToolProcessResult process = await WslCgroupProcessRunner.RunAsync(
+                processRunner ?? new BoundedProcessRunner(), wslExe, preview.Profile.Distribution,
+                systemWsl, cgroupLoader, cgroupLibrary, cgroupDash, guestArgs, stageRoot,
+                environment, MaximumOutputBytesPerStream, TimeSpan.FromMinutes(2), cancellationToken,
+                memoryLimitBytes: 4L * 1024 * 1024 * 1024,
+                shellLoaderWsl: "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+                shellLibraryWsl: "/usr/lib/x86_64-linux-gnu",
+                readOnlyBindDataSources: ExpandFirtoolBindDataSources(firtoolRuntime.Files),
+                unprivilegedLauncherWsl: systemWsl + "/host/cw-run-nobody-bind-data",
+                runtimeExecutablePaths: YosysWslRuntimeSnapshot.ExecutableFileKeys.Concat(new[]
+                {
+                    "core/" + Entrypoint, "host/cw-run-nobody-bind-data",
+                    preview.Profile.FirtoolWslPath.TrimStart('/')
+                }).ToArray(), shellDashWsl: "/usr/bin/dash")
+                .ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (process.OutputTruncated)
+                throw new InvalidDataException("Core producer exceeded the bounded stdout/stderr capture limit.");
+            if (process.ExitCode != 0)
+            {
+                string diagnostic = (process.StderrText + " " + process.StdoutText).Trim();
+                if (diagnostic.Length > 768) diagnostic = diagnostic[..768];
+                throw new InvalidDataException("Core producer refused or failed (exit " +
+                    process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) + "): " + diagnostic);
+            }
+
+            (byte[] receiptBytes, string guestPublication) = ReadProducerResponse(process.StandardOutput);
+            ValidateProducerReceiptToolchain(receiptBytes, preview.RequestBytes, preview.Profile,
+                preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256);
+            if (guestPublication != "/output/workspace/studio.project.json")
+                throw new InvalidDataException("Core producer response identifies a different publication path.");
+            string manifestPath = Path.Combine(publicationRoot, "workspace", "studio.project.json");
+            OutputFile[] outputFiles = await InspectPublicationAsync(
+                Path.GetDirectoryName(manifestPath)!, cancellationToken).ConfigureAwait(false);
+            OutputFile manifest = outputFiles.SingleOrDefault(file => file.RelativePath == "studio.project.json") ??
+                throw new InvalidDataException("Core producer did not publish studio.project.json.");
+            string producerIdentity = preview.ProducerIdentitySha256;
+            string systemIdentity = preview.SystemIdentitySha256;
+            CSharpHlsHostOutputFile[] hostFiles = outputFiles.Select(file =>
+                new CSharpHlsHostOutputFile(file.RelativePath, file.Bytes, file.Sha256)).ToArray();
+            CSharpHlsHostReceipt hostReceipt = new(HostReceiptSchema, approval.Nonce, preview.RequestSha256,
+                producerIdentity, preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256, systemIdentity,
+                preview.FirtoolRuntimeIdentitySha256, preview.Profile.FirtoolSha256,
+                preview.Boundary, process.ExitCode, process.CapturedStdoutSha256,
+                process.CapturedStderrSha256, manifest.Sha256, Array.AsReadOnly(hostFiles),
+                preview.ProjectCaptureReceiptSha256, preview.ProjectCaptureReceipt,
+                preview.GeneratorRouteReceiptSha256, preview.GeneratorRouteReceipt,
+                preview.GeneratorRouteReceiptBytes?.ToArray());
+
+            await requestLease.DisposeAsync().ConfigureAwait(false);
+            foreach (PinnedRuntimeLease lease in leases) await lease.DisposeAsync().ConfigureAwait(false);
+            leases.Clear();
+            Directory.Delete(runtimeRoot, recursive: true);
+            Directory.Delete(inputRoot, recursive: true);
+            preview.TransferPublication();
+            success = true;
+            return new CSharpHlsProducerRun(stageRoot, manifestPath, receiptBytes, hostReceipt);
+        }
+        finally
+        {
+            foreach (PinnedRuntimeLease lease in leases.AsEnumerable().Reverse())
+                await lease.DisposeAsync().ConfigureAwait(false);
+            if (!success) RemoveStage(stageRoot);
+        }
+    }
+
+    private static async Task<OutputFile[]> InspectPublicationAsync(string root, CancellationToken token)
+    {
+        string canonicalRoot = SafeToolPaths.RequireCanonicalAbsolute(root);
+        SafeToolPaths.CheckComponentsNoLinks(canonicalRoot, directory: true);
+        Stack<string> pending = new();
+        pending.Push(canonicalRoot);
+        List<OutputFile> files = new();
+        HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
+        long total = 0;
+        while (pending.TryPop(out string? directory))
+        {
+            token.ThrowIfCancellationRequested();
+            foreach (string entry in Directory.EnumerateFileSystemEntries(directory))
+            {
+                token.ThrowIfCancellationRequested();
+                FileAttributes attributes = File.GetAttributes(entry);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException("Core publication contains a reparse point.");
+                if ((attributes & FileAttributes.Directory) != 0)
+                {
+                    pending.Push(entry);
+                    continue;
+                }
+                string relative = Path.GetRelativePath(canonicalRoot, entry).Replace(Path.DirectorySeparatorChar, '/');
+                if (!SafeRelative(relative) || !names.Add(relative) || files.Count >= MaximumOutputFiles)
+                    throw new InvalidDataException("Core publication has an unsafe, colliding, or excessive output inventory.");
+                long maxFile = relative == "studio.project.json" ? 4L * 1024 * 1024 : 32L * 1024 * 1024;
+                await using FileStream stream = new(entry, FileMode.Open, FileAccess.Read, FileShare.Read,
+                    65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                if (stream.Length < 0 || stream.Length > maxFile)
+                    throw new InvalidDataException("Core publication contains an output file outside its size bound.");
+                total = checked(total + stream.Length);
+                if (total > MaximumPublicationBytes)
+                    throw new InvalidDataException("Core publication exceeds its total output byte bound.");
+                string sha = Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false));
+                files.Add(new(relative, stream.Length, sha));
+            }
+        }
+        if (files.Count is < 2 or > MaximumOutputFiles ||
+            files.Count(file => file.RelativePath == "studio.project.json") != 1 ||
+            files.Any(file => file.RelativePath is not ("studio.project.json" or ".studio-publish.lock") &&
+                !file.RelativePath.StartsWith("snapshots/", StringComparison.Ordinal)) ||
+            files.Any(file => file.RelativePath == ".studio-publish.lock" && file.Bytes != 0))
+            throw new InvalidDataException("Core publication contains missing, duplicate, or out-of-scope output files.");
+        return files.OrderBy(file => file.RelativePath, StringComparer.Ordinal).ToArray();
+    }
+
+    private static (byte[] Receipt, string Publication) ReadProducerResponse(byte[] stdout)
+    {
+        if (stdout.Length is < 1 or > MaximumOutputBytesPerStream)
+            throw new InvalidDataException("Core producer response exceeds its byte bound.");
+        using JsonDocument document = JsonDocument.Parse(stdout, new JsonDocumentOptions { MaxDepth = 32 });
+        JsonElement root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("status", out JsonElement status) ||
+            status.GetString() != "CandidateOnly" || !root.TryGetProperty("publication", out JsonElement publication) ||
+            publication.ValueKind != JsonValueKind.String || !root.TryGetProperty("receipt", out JsonElement receipt) ||
+            receipt.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Core producer response is not a bounded CandidateOnly publication receipt.");
+        byte[] receiptBytes = Encoding.UTF8.GetBytes(receipt.GetRawText());
+        if (receiptBytes.Length is < 1 or > 512 * 1024)
+            throw new InvalidDataException("Core producer receipt exceeds its byte bound.");
+        return (receiptBytes, publication.GetString()!);
+    }
+
+    internal static void ValidateProducerReceiptToolchain(ReadOnlySpan<byte> receiptBytes,
+        ReadOnlySpan<byte> requestBytes, CSharpHlsProducerRuntimeProfile profile,
+        string? expectedProducerImageSha256 = null, string? expectedSourceSnapshotSha256 = null)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        using JsonDocument request = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions { MaxDepth = 32 });
+        using JsonDocument receipt = JsonDocument.Parse(receiptBytes.ToArray(), new JsonDocumentOptions { MaxDepth = 32 });
+        JsonElement requestRoot = request.RootElement;
+        JsonElement receiptRoot = receipt.RootElement;
+        static string? Text(JsonElement element, string name) => element.TryGetProperty(name, out JsonElement value) &&
+            value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        if (requestRoot.ValueKind != JsonValueKind.Object || receiptRoot.ValueKind != JsonValueKind.Object ||
+            Text(receiptRoot, "schema") != "circuitweave.csharp-hls-receipt/v1" ||
+            !requestRoot.TryGetProperty("toolchain", out JsonElement requestToolchain) ||
+            requestToolchain.ValueKind != JsonValueKind.Object ||
+            !receiptRoot.TryGetProperty("toolchain", out JsonElement receiptToolchain) ||
+            receiptToolchain.ValueKind != JsonValueKind.Object ||
+            !receiptRoot.TryGetProperty("rtl", out JsonElement rtl) || rtl.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Core producer receipt is missing its versioned toolchain or RTL identity.");
+
+        foreach (string field in new[] { "sdkVersion", "languageVersion", "roslynVersion", "backendId" })
+        {
+            string? requested = Text(requestToolchain, field);
+            string? reported = Text(receiptToolchain, field);
+            if (requested is null || !string.Equals(requested, reported, StringComparison.Ordinal))
+                throw new InvalidDataException("Core producer receipt toolchain differs from the frozen request: " + field);
+        }
+
+        JsonElement firtoolVersionValue = receiptToolchain.TryGetProperty("firtoolVersion", out JsonElement versionValue)
+            ? versionValue : throw new InvalidDataException("Core producer receipt is missing firtoolVersion.");
+        JsonElement firtoolShaValue = receiptToolchain.TryGetProperty("firtoolSha256", out JsonElement shaValue)
+            ? shaValue : throw new InvalidDataException("Core producer receipt is missing firtoolSha256.");
+        string? reportedVersion = firtoolVersionValue.ValueKind == JsonValueKind.Null ? null :
+            firtoolVersionValue.ValueKind == JsonValueKind.String ? firtoolVersionValue.GetString() :
+            throw new InvalidDataException("Core producer receipt firtoolVersion is malformed.");
+        string? reportedSha = firtoolShaValue.ValueKind == JsonValueKind.Null ? null :
+            firtoolShaValue.ValueKind == JsonValueKind.String ? firtoolShaValue.GetString() :
+            throw new InvalidDataException("Core producer receipt firtoolSha256 is malformed.");
+        if ((reportedVersion is null) != (reportedSha is null) ||
+            (reportedVersion is not null && (reportedVersion != profile.FirtoolVersion ||
+                reportedSha is null || !Regex.IsMatch(reportedSha, @"\A[A-Fa-f0-9]{64}\z", RegexOptions.CultureInvariant) ||
+                !EqualDigest(reportedSha, profile.FirtoolSha256!))))
+            throw new InvalidDataException("Core producer receipt firtool identity differs from the pinned host runtime.");
+
+        string? rtlStatus = Text(rtl, "status");
+        JsonElement rtlFirtoolShaValue = rtl.TryGetProperty("firtoolSha256", out JsonElement rtlShaValue)
+            ? rtlShaValue : throw new InvalidDataException("Core producer receipt RTL is missing firtoolSha256.");
+        string? rtlFirtoolSha = rtlFirtoolShaValue.ValueKind == JsonValueKind.Null ? null :
+            rtlFirtoolShaValue.ValueKind == JsonValueKind.String ? rtlFirtoolShaValue.GetString() :
+            throw new InvalidDataException("Core producer receipt RTL firtoolSha256 is malformed.");
+        if ((rtlStatus == "CandidateOnly" && (reportedVersion != profile.FirtoolVersion ||
+                reportedSha is null || !EqualDigest(reportedSha, profile.FirtoolSha256!) ||
+                rtlFirtoolSha is null || !Regex.IsMatch(rtlFirtoolSha, @"\A[A-Fa-f0-9]{64}\z", RegexOptions.CultureInvariant) ||
+                !EqualDigest(rtlFirtoolSha, profile.FirtoolSha256!))) ||
+            (rtlFirtoolSha is not null && (reportedSha is null ||
+                !Regex.IsMatch(rtlFirtoolSha, @"\A[A-Fa-f0-9]{64}\z", RegexOptions.CultureInvariant) ||
+                !EqualDigest(rtlFirtoolSha, reportedSha))))
+            throw new InvalidDataException("Core producer RTL receipt is not bound to the pinned FIRTool identity.");
+        string? expectedCaptureSha256 = Text(requestRoot, "captureSha256");
+        if (Text(receiptRoot, "captureSha256") != expectedCaptureSha256 ||
+            (expectedProducerImageSha256 is not null &&
+                !EqualDigest(Text(receiptRoot, "producerImageSha256") ?? "", expectedProducerImageSha256)) ||
+            (expectedSourceSnapshotSha256 is not null &&
+                !EqualDigest(Text(receiptRoot, "producerSourceSnapshotSha256") ?? "", expectedSourceSnapshotSha256)))
+            throw new InvalidDataException("Core producer receipt does not bind the exact capture and locked producer image/source snapshot.");
+    }
+
+    private static async Task CopyPinnedFilesAsync(string sourceRoot, string destinationRoot,
+        IReadOnlyDictionary<string, (long Bytes, string Sha256)> pins, CancellationToken token)
+    {
+        foreach ((string relative, (long bytes, string sha)) in pins.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            token.ThrowIfCancellationRequested();
+            string source = Path.Combine(sourceRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+            string target = Path.Combine(destinationRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+            SafeToolPaths.CheckComponentsNoLinks(source, directory: false);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            await CopyOnePinnedFileAsync(source, target, sha, bytes, token).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task CopyHashPinnedFilesAsync(string sourceRoot, string destinationRoot,
+        IReadOnlyDictionary<string, string> pins, long maximumFileBytes, CancellationToken token)
+    {
+        foreach ((string relative, string sha) in pins.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            token.ThrowIfCancellationRequested();
+            string source = Path.Combine(sourceRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+            string target = Path.Combine(destinationRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+            SafeToolPaths.CheckComponentsNoLinks(source, directory: false);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            bool allowEmpty = relative.StartsWith("usr/share/yosys/", StringComparison.Ordinal);
+            await CopyOnePinnedFileAsync(source, target, sha, maximumFileBytes, token, allowEmpty).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task CopyOnePinnedFileAsync(string source, string target, string expectedSha,
+        long maximumBytes, CancellationToken token, bool allowEmpty = false)
+    {
+        SafeToolPaths.CheckComponentsNoLinks(source, directory: false);
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        await using FileStream input = new(source, FileMode.Open, FileAccess.Read, FileShare.Read,
+            65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        if ((!allowEmpty && input.Length < 1) || input.Length > maximumBytes)
+            throw new InvalidDataException("Pinned runtime file is outside its byte bound.");
+        await using FileStream output = new(target, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+            65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        byte[] buffer = new byte[65536];
+        long copied = 0;
+        int read;
+        while ((read = await input.ReadAsync(buffer, token).ConfigureAwait(false)) != 0)
+        {
+            copied = checked(copied + read);
+            if (copied > maximumBytes) throw new InvalidDataException("Pinned runtime copy exceeded its byte bound.");
+            hash.AppendData(buffer, 0, read);
+            await output.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
+        }
+        await output.FlushAsync(token).ConfigureAwait(false);
+        if (copied != input.Length || !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(expectedSha)))
+            throw new InvalidDataException("STALE: pinned runtime changed while it was staged.");
+    }
+
+    private static FileStream OpenReadLease(string path)
+    {
+        SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
+        FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        if (stream.Length is < 1 or > MaximumRequestBytes) { stream.Dispose(); throw new InvalidDataException("Staged request exceeds its byte bound."); }
+        return stream;
+    }
+
+    private static string ToWslPath(string path)
+    {
+        string full = SafeToolPaths.RequireCanonicalAbsolute(path);
+        string? drive = Path.GetPathRoot(full);
+        if (drive is null || drive.Length != 3 || drive[1] != ':' || new DriveInfo(drive).DriveType != DriveType.Fixed)
+            throw new InvalidDataException("Pinned Core host requires a local fixed Windows drive for private staging.");
+        SafeToolPaths.CheckComponentsNoLinks(full, directory: true);
+        return "/mnt/" + char.ToLowerInvariant(drive[0]) + "/" + full[3..].Replace('\\', '/');
+    }
+
+    private static bool RequestUsesGeneratorAttestation(ReadOnlySpan<byte> requestBytes)
+    {
+        using JsonDocument document = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions { MaxDepth = 16 });
+        JsonElement root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("schemaVersion", out JsonElement schema) ||
+            schema.ValueKind != JsonValueKind.String) return false;
+        if (schema.GetString() == "circuitweave.csharp-hls-request/v9") return true;
+        if (schema.GetString() != "circuitweave.csharp-hls-request/v10" ||
+            !root.TryGetProperty("snapshot", out JsonElement snapshot) || snapshot.ValueKind != JsonValueKind.Object)
+            return false;
+        static bool HasNodeAttestation(JsonElement node)
+        {
+            if (node.ValueKind != JsonValueKind.Object) return false;
+            if (node.TryGetProperty("generatorAttestation", out JsonElement attestation) &&
+                attestation.ValueKind == JsonValueKind.Object) return true;
+            if (!node.TryGetProperty("projectReferences", out JsonElement references) ||
+                references.ValueKind != JsonValueKind.Array) return false;
+            foreach (JsonElement reference in references.EnumerateArray())
+                if (HasNodeAttestation(reference)) return true;
+            return false;
+        }
+        return HasNodeAttestation(snapshot);
+    }
+
+    private static void ValidateGeneratorAttestationTrust(CSharpHlsProducerRuntimeProfile profile, bool required)
+    {
+        bool supplied = profile.GeneratorAttestationPublicKeyPath is not null ||
+            profile.GeneratorAttestationPublicKeySha256 is not null || profile.GeneratorAttestationKeyId is not null;
+        if (required && !supplied)
+            throw new InvalidDataException("C# HLS request schema v9 requires a separately configured pinned generator attestation public key.");
+        if (supplied && (profile.GeneratorAttestationPublicKeyPath is null ||
+            profile.GeneratorAttestationPublicKeySha256 is not { Length: 64 } sha || !sha.All(Uri.IsHexDigit) ||
+            profile.GeneratorAttestationKeyId is not { Length: > 0 and <= 128 } keyId ||
+            keyId.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '-' or ':'))))
+            throw new InvalidDataException("Generator attestation trust key path, SHA-256 and key ID must be configured together.");
+    }
+
+    internal static void ValidateRequestToolchain(ReadOnlySpan<byte> requestBytes,
+        CSharpHlsProducerRuntimeProfile profile)
+    {
+        using JsonDocument document = JsonDocument.Parse(requestBytes.ToArray(), new JsonDocumentOptions
+        { AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow, MaxDepth = 32 });
+        if (document.RootElement.ValueKind != JsonValueKind.Object ||
+            !document.RootElement.TryGetProperty("toolchain", out JsonElement toolchain) ||
+            toolchain.ValueKind != JsonValueKind.Object ||
+            !toolchain.TryGetProperty("circtExecutablePath", out JsonElement executablePath) ||
+            executablePath.ValueKind != JsonValueKind.String ||
+            !toolchain.TryGetProperty("circtExecutableSha256", out JsonElement executableSha) ||
+            executableSha.ValueKind != JsonValueKind.String)
+            throw new InvalidDataException("Core request is missing its pinned firtool path or SHA-256.");
+
+        string requestedPath = executablePath.GetString()!;
+        if (!string.Equals(requestedPath, profile.FirtoolWslPath, StringComparison.Ordinal))
+            throw new InvalidDataException("Core request firtool path '" + requestedPath +
+                "' differs from the machine-local pinned WSL path '" + profile.FirtoolWslPath + "'.");
+        if (!string.Equals(executableSha.GetString(), profile.FirtoolSha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Core request firtool SHA-256 differs from the machine-local pinned WSL tool profile.");
+    }
+
+    internal static void ValidateWslPath(string? path)
+    {
+        if (path is null || path.Length is < 2 or > 4096 || path[0] != '/' ||
+            !Regex.IsMatch(path, @"\A/(?:[A-Za-z0-9._+-]+/)*[A-Za-z0-9._+-]+\z", RegexOptions.CultureInvariant) ||
+            path.Split('/').Any(segment => segment is "." or ".."))
+            throw new InvalidDataException("Core firtool WSL path must be a canonical absolute path without traversal or shell characters.");
+    }
+
+    private static bool SafeRelative(string relative) => relative.Length is > 0 and <= 4096 &&
+        Regex.IsMatch(relative, @"\A[A-Za-z0-9._+-]+(?:/[A-Za-z0-9._+-]+)*\z", RegexOptions.CultureInvariant) &&
+        relative.Split('/').All(part => part is not ("." or ".."));
+
+    private static string HashText(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    private static bool EqualDigest(string left, string right) => left.Length == 64 && right.Length == 64 &&
+        CryptographicOperations.FixedTimeEquals(Convert.FromHexString(left), Convert.FromHexString(right));
+
+    private static IEnumerable<string> ParentDirectories(string path)
+    {
+        int slash = path.LastIndexOf('/');
+        while (slash > 0)
+        {
+            yield return path[..slash];
+            slash = path.LastIndexOf('/', slash - 1);
+        }
+    }
+
+    private static IReadOnlyList<(string Path, string Sha256)> ExpandFirtoolBindDataSources(
+        IReadOnlyDictionary<string, (long Bytes, string Sha256)> files)
+    {
+        List<(string Path, string Sha256)> sources = new();
+        HashSet<string> sharedObjectNames = new(StringComparer.Ordinal);
+        foreach ((string relative, (long _, string sha)) in files)
+        {
+            string path = "/" + relative;
+            sources.Add((path, sha));
+            string fileName = relative[(relative.LastIndexOf('/') + 1)..];
+            if (!Regex.IsMatch(fileName, @"\A.+\.so(?:\.[0-9]+)*\z", RegexOptions.CultureInvariant)) continue;
+            if (!sharedObjectNames.Add(fileName))
+                throw new InvalidDataException("Pinned firtool runtime contains colliding shared-library basenames.");
+            sources.Add((path, sha));
+        }
+        if (sources.Count > WslCgroupProcessRunner.MaximumReadOnlyBindDataSources)
+            throw new InvalidDataException("Pinned firtool bind-data closure exceeds the bounded descriptor limit.");
+        return Array.AsReadOnly(sources.ToArray());
+    }
+
+    private static async Task VerifyWslFirtoolRuntimeAsync(IToolProcessRunner runner,
+        CSharpHlsProducerRuntimeProfile profile, CSharpHlsFirtoolRuntimeSnapshot snapshot,
+        CancellationToken cancellationToken)
+    {
+        string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ??
+            throw new InvalidOperationException("Windows system root is unavailable.");
+        string wslExe = Path.Combine(systemRoot, "System32", "wsl.exe");
+        SafeToolPaths.CheckComponentsNoLinks(wslExe, directory: false);
+        string[] paths = snapshot.Files.Keys.Select(relative => "/" + relative).ToArray();
+        ToolLaunchSpec launch = new(wslExe, snapshot.RuntimeDirectory,
+            ["-d", profile.Distribution, "--user", "root", "--exec", "/usr/bin/sha256sum", "--", .. paths],
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["SystemRoot"] = systemRoot,
+                ["WINDIR"] = systemRoot,
+                ["PATH"] = Path.Combine(systemRoot, "System32")
+            }, 64 * 1024, "", 0);
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(30));
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, timeout.Token);
+        ToolProcessResult result;
+        try { result = await runner.RunAsync(launch, linked.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException ex) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        { throw new TimeoutException("WSL firtool runtime verification exceeded its 30 second budget.", ex); }
+        if (result.ExitCode != 0 || result.OutputTruncated)
+            throw new InvalidDataException("WSL firtool runtime files could not be verified against their lock.");
+        Dictionary<string, string> actual = new(StringComparer.Ordinal);
+        foreach (string line in result.StdoutText.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (line.Length < 67 || !Regex.IsMatch(line[..64], @"\A[0-9A-Fa-f]{64}\z", RegexOptions.CultureInvariant))
+                throw new InvalidDataException("WSL firtool runtime verifier returned malformed output.");
+            string path = line[66..].TrimEnd('\r');
+            if (!actual.TryAdd(path, line[..64].ToUpperInvariant()))
+                throw new InvalidDataException("WSL firtool runtime verifier returned duplicate paths.");
+        }
+        if (actual.Count != snapshot.Files.Count || snapshot.Files.Any(pair =>
+                !actual.TryGetValue("/" + pair.Key, out string? sha) || !EqualDigest(sha, pair.Value.Sha256)))
+            throw new InvalidDataException("STALE: a WSL firtool runtime file differs from its reviewed SHA-256 lock.");
+    }
+
+    internal static void RemoveStage(string root)
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Private staging cleanup requires Windows ACLs.");
+        if (!Directory.Exists(root)) return;
+        SafeToolPaths.CheckComponentsNoLinks(root, directory: true);
+        Directory.Delete(root, recursive: true);
+        if (Directory.Exists(root)) throw new IOException("Core C# HLS staging cleanup could not be confirmed.");
+    }
+
+    private sealed record OutputFile(string RelativePath, long Bytes, string Sha256);
+}
+
+/// <summary>Validates every member of the Core self-contained Linux runtime lock before staging.</summary>
+public sealed class CSharpHlsProducerRuntimeSnapshot
+{
+    public const int MaximumLockBytes = 2 * 1024 * 1024;
+    public const int MaximumFileCount = 1024;
+    public const long MaximumFileBytes = 128L * 1024 * 1024;
+    public const long MaximumTotalBytes = 512L * 1024 * 1024;
+
+    public string IdentitySha256 { get; }
+    public string ImageIdentitySha256 { get; }
+    public string SourceSnapshotSha256 { get; }
+    public IReadOnlyDictionary<string, (long Bytes, string Sha256)> Files { get; }
+    public long TotalBytes { get; }
+    private CSharpHlsProducerRuntimeSnapshot(string identity, string imageIdentitySha256, string sourceSnapshotSha256,
+        IReadOnlyDictionary<string, (long, string)> files, long total)
+    { IdentitySha256 = identity; ImageIdentitySha256 = imageIdentitySha256;
+        SourceSnapshotSha256 = sourceSnapshotSha256; Files = files; TotalBytes = total; }
+
+    public static async Task<CSharpHlsProducerRuntimeSnapshot> CaptureAsync(
+        CSharpHlsProducerRuntimeProfile profile, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        if (profile.Distribution is not ("Ubuntu" or "Ubuntu-24.04") ||
+            !Regex.IsMatch(profile.SourceHead ?? "", @"\A[0-9a-fA-F]{40}\z", RegexOptions.CultureInvariant) ||
+            !Regex.IsMatch(profile.SourceSnapshotSha256 ?? "", @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant) ||
+            !Regex.IsMatch(profile.LockFileSha256 ?? "", @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant) ||
+            profile.FirtoolVersion != "1.160.0" ||
+            !Regex.IsMatch(profile.FirtoolSha256 ?? "", @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant))
+            throw new InvalidDataException("Core C# HLS runtime profile is not a supported pinned Linux x64 bundle.");
+        string runtimeRoot = SafeToolPaths.RequireCanonicalAbsolute(profile.RuntimeDirectory);
+        string lockPath = SafeToolPaths.RequireCanonicalAbsolute(profile.LockFilePath);
+        SafeToolPaths.CheckComponentsNoLinks(runtimeRoot, directory: true);
+        SafeToolPaths.CheckComponentsNoLinks(lockPath, directory: false);
+        if (profile.BindDataLauncherPath is not { Length: > 0 } configuredLauncher ||
+            profile.BindDataLauncherSha256 is not { Length: 64 } launcherSha ||
+            !Regex.IsMatch(launcherSha, @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant))
+            throw new InvalidDataException("Pinned bubblewrap bind-data launcher is required for the exact FIRTool closure.");
+        string launcherPath = SafeToolPaths.RequireCanonicalAbsolute(configuredLauncher);
+        SafeToolPaths.CheckComponentsNoLinks(launcherPath, directory: false);
+        await using FileStream launcherStream = new(launcherPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        if (launcherStream.Length is < 1 or > 1024 * 1024 || !EqualDigest(
+                Convert.ToHexString(await SHA256.HashDataAsync(launcherStream, cancellationToken).ConfigureAwait(false)),
+                launcherSha))
+            throw new InvalidDataException("STALE: bubblewrap bind-data launcher differs from its SHA-256 pin.");
+        CSharpHlsProducerHost.ValidateWslPath(profile.FirtoolWslPath);
+        byte[] lockBytes = await File.ReadAllBytesAsync(lockPath, cancellationToken).ConfigureAwait(false);
+        if (lockBytes.Length is < 1 or > MaximumLockBytes || !EqualDigest(
+                Convert.ToHexString(SHA256.HashData(lockBytes)), profile.LockFileSha256!))
+            throw new InvalidDataException("Core producer runtime lock changed or exceeds its 2 MiB bound.");
+        using JsonDocument document = JsonDocument.Parse(lockBytes, new JsonDocumentOptions { MaxDepth = 16 });
+        JsonElement root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || GetText(root, "schema") != CSharpHlsProducerHost.RuntimeLockSchema ||
+            GetText(root, "producer") != "CircuitWeave.Cli csharp-hls" || GetText(root, "rid") != "linux-x64" ||
+            !root.TryGetProperty("selfContained", out JsonElement selfContained) || selfContained.ValueKind != JsonValueKind.True ||
+            GetText(root, "sourceHead") != profile.SourceHead ||
+            GetText(root, "sourceSnapshotSha256") is not { } sourceSnapshotSha256 ||
+            !Regex.IsMatch(sourceSnapshotSha256, @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant) ||
+            !EqualDigest(sourceSnapshotSha256, profile.SourceSnapshotSha256!) ||
+            !root.TryGetProperty("fileCount", out JsonElement countElement) || !countElement.TryGetInt32(out int declaredCount) ||
+            !root.TryGetProperty("totalBytes", out JsonElement bytesElement) || !bytesElement.TryGetInt64(out long declaredTotal) ||
+            !root.TryGetProperty("files", out JsonElement entries) || entries.ValueKind != JsonValueKind.Array ||
+            entries.GetArrayLength() is < 1 or > MaximumFileCount || entries.GetArrayLength() != declaredCount)
+            throw new InvalidDataException("Core producer runtime lock schema, RID, source revision, or file count is invalid.");
+        SortedDictionary<string, (long Bytes, string Sha256)> files = new(StringComparer.Ordinal);
+        HashSet<string> folded = new(StringComparer.OrdinalIgnoreCase);
+        long total = 0;
+        foreach (JsonElement entry in entries.EnumerateArray())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (entry.ValueKind != JsonValueKind.Object || GetText(entry, "path") is not { } relative ||
+                !SafeRuntimeRelative(relative) || !folded.Add(relative) ||
+                !entry.TryGetProperty("bytes", out JsonElement lengthElement) || !lengthElement.TryGetInt64(out long length) ||
+                length is < 1 or > MaximumFileBytes || GetText(entry, "sha256") is not { } sha ||
+                !Regex.IsMatch(sha, @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant) ||
+                !files.TryAdd(relative, (length, sha.ToUpperInvariant())))
+                throw new InvalidDataException("Core producer runtime lock contains an invalid file pin.");
+            total = checked(total + length);
+            if (total > MaximumTotalBytes) throw new InvalidDataException("Core producer runtime exceeds its total byte limit.");
+            string path = Path.Combine(runtimeRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+            SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
+            await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (stream.Length != length || !EqualDigest(Convert.ToHexString(await SHA256.HashDataAsync(stream,
+                    cancellationToken).ConfigureAwait(false)), sha))
+                throw new InvalidDataException("STALE: Core producer runtime file differs from its lock: " + relative);
+        }
+        if (total != declaredTotal || !files.ContainsKey(CSharpHlsProducerHost.Entrypoint))
+            throw new InvalidDataException("Core producer total bytes or entrypoint does not match the runtime profile.");
+        string fileInventory = string.Join('\n', files.Select(pair => pair.Key + "\t" +
+            pair.Value.Bytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\t" + pair.Value.Sha256));
+        string imageIdentity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            "circuitweave-csharp-hls-producer-image/v1\n" + sourceSnapshotSha256.ToUpperInvariant() + "\n" + fileInventory + "\n")));
+        string identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n',
+            files.Select(pair => pair.Key + "\t" + pair.Value.Bytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\t" + pair.Value.Sha256)) +
+            "\nsource-snapshot\t" + sourceSnapshotSha256.ToUpperInvariant() +
+            "\nfirtool\t" + profile.FirtoolWslPath + "\t" + profile.FirtoolVersion + "\t" + profile.FirtoolSha256!.ToUpperInvariant() +
+            "\nbind-data-launcher\t" + launcherPath + "\t" + launcherSha.ToUpperInvariant() + "\n")));
+        return new(identity, imageIdentity, sourceSnapshotSha256.ToLowerInvariant(),
+            new System.Collections.ObjectModel.ReadOnlyDictionary<string, (long Bytes, string Sha256)>(files), total);
+    }
+
+    private static string? GetText(JsonElement element, string name) => element.TryGetProperty(name, out JsonElement value) &&
+        value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    private static bool SafeRuntimeRelative(string value) => value.Length is > 0 and <= 4096 &&
+        Regex.IsMatch(value, @"\A[A-Za-z0-9._+-]+(?:/[A-Za-z0-9._+-]+)*\z", RegexOptions.CultureInvariant) &&
+        value.Split('/').All(part => part is not ("." or ".."));
+    private static bool EqualDigest(string left, string right) => left.Length == 64 && right.Length == 64 &&
+        CryptographicOperations.FixedTimeEquals(Convert.FromHexString(left), Convert.FromHexString(right));
+}
+
+/// <summary>Validates the exact Linux dynamic-loader closure for firtool and the self-contained apphost.</summary>
+public sealed class CSharpHlsFirtoolRuntimeSnapshot
+{
+    public const string LockSchema = "circuitweave.studio.csharp-hls-linux-runtime-lock/v1";
+    public const int MaximumLockBytes = 1024 * 1024;
+    public const int MaximumFileCount = 256;
+    public const long MaximumFileBytes = 128L * 1024 * 1024;
+    public const long MaximumTotalBytes = 256L * 1024 * 1024;
+    private const string FirtoolEntryPath = "usr/local/bin/cw-firtool-1.160.0";
+
+    public string RuntimeDirectory { get; }
+    public string IdentitySha256 { get; }
+    public IReadOnlyDictionary<string, (long Bytes, string Sha256)> Files { get; }
+    public long TotalBytes { get; }
+
+    private CSharpHlsFirtoolRuntimeSnapshot(string runtimeDirectory, string identity,
+        IReadOnlyDictionary<string, (long Bytes, string Sha256)> files, long totalBytes)
+    {
+        RuntimeDirectory = runtimeDirectory;
+        IdentitySha256 = identity;
+        Files = files;
+        TotalBytes = totalBytes;
+    }
+
+    public static async Task<CSharpHlsFirtoolRuntimeSnapshot> CaptureAsync(
+        CSharpHlsProducerRuntimeProfile profile, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        if (profile.FirtoolRuntimeDirectory is not { Length: > 0 } configuredRoot ||
+            profile.FirtoolRuntimeLockPath is not { Length: > 0 } configuredLock ||
+            profile.FirtoolRuntimeLockSha256 is not { Length: 64 } expectedLockSha ||
+            !expectedLockSha.All(Uri.IsHexDigit))
+            throw new InvalidDataException("Pinned firtool runtime lock and mirror directory are required.");
+        string runtimeRoot = SafeToolPaths.RequireCanonicalAbsolute(configuredRoot);
+        string lockPath = SafeToolPaths.RequireCanonicalAbsolute(configuredLock);
+        SafeToolPaths.CheckComponentsNoLinks(runtimeRoot, directory: true);
+        SafeToolPaths.CheckComponentsNoLinks(lockPath, directory: false);
+        byte[] lockBytes = await File.ReadAllBytesAsync(lockPath, cancellationToken).ConfigureAwait(false);
+        string lockSha = Convert.ToHexString(SHA256.HashData(lockBytes));
+        if (lockBytes.Length is < 1 or > MaximumLockBytes || !EqualDigest(lockSha, expectedLockSha))
+            throw new InvalidDataException("Pinned firtool runtime lock changed or exceeds its 1 MiB bound.");
+
+        using JsonDocument document = JsonDocument.Parse(lockBytes, new JsonDocumentOptions { MaxDepth = 12 });
+        JsonElement root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object ||
+            GetText(root, "schema") != LockSchema || GetText(root, "rid") != "linux-x64" ||
+            GetText(root, "firtoolVersion") != profile.FirtoolVersion ||
+            !root.TryGetProperty("fileCount", out JsonElement countElement) || !countElement.TryGetInt32(out int declaredCount) ||
+            !root.TryGetProperty("totalBytes", out JsonElement totalElement) || !totalElement.TryGetInt64(out long declaredTotal) ||
+            !root.TryGetProperty("files", out JsonElement entries) || entries.ValueKind != JsonValueKind.Array ||
+            entries.GetArrayLength() is < 1 or > MaximumFileCount || entries.GetArrayLength() != declaredCount)
+            throw new InvalidDataException("Pinned firtool runtime lock schema, version, or file count is invalid.");
+        RequireExactProperties(root, ["schema", "rid", "firtoolVersion", "fileCount", "totalBytes", "files"]);
+
+        SortedDictionary<string, (long Bytes, string Sha256)> files = new(StringComparer.Ordinal);
+        HashSet<string> folded = new(StringComparer.OrdinalIgnoreCase);
+        long total = 0;
+        foreach (JsonElement entry in entries.EnumerateArray())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (entry.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Pinned firtool runtime file row is not an object.");
+            RequireExactProperties(entry, ["path", "bytes", "sha256"]);
+            string? relative = GetText(entry, "path");
+            string? sha = GetText(entry, "sha256");
+            if (relative is null || !SafeRuntimeRelative(relative) ||
+                !(relative.StartsWith("usr/lib/x86_64-linux-gnu/", StringComparison.Ordinal) ||
+                  relative.StartsWith("usr/local/", StringComparison.Ordinal)))
+                throw new InvalidDataException("Pinned firtool runtime lock contains an invalid relative path: " + relative);
+            if (!folded.Add(relative) || !entry.TryGetProperty("bytes", out JsonElement lengthElement) ||
+                !lengthElement.TryGetInt64(out long length) || length is < 1 or > MaximumFileBytes || sha is null ||
+                !Regex.IsMatch(sha, @"\A[A-Fa-f0-9]{64}\z", RegexOptions.CultureInvariant) ||
+                !files.TryAdd(relative, (length, sha.ToUpperInvariant())))
+                throw new InvalidDataException("Pinned firtool runtime lock contains an invalid pin: " + relative);
+            total = checked(total + length);
+            if (total > MaximumTotalBytes)
+                throw new InvalidDataException("Pinned firtool dependency closure exceeds its 256 MiB bound.");
+            string path = Path.Combine(runtimeRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+            SafeToolPaths.CheckComponentsNoLinks(path, directory: false);
+            await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (stream.Length != length || !EqualDigest(
+                    Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false)), sha))
+                throw new InvalidDataException("STALE: firtool runtime file differs from its lock: " + relative);
+        }
+        string configuredExecutable = profile.FirtoolWslPath.TrimStart('/');
+        if (total != declaredTotal || !files.TryGetValue(FirtoolEntryPath, out var executablePin) ||
+            !EqualDigest(executablePin.Sha256, profile.FirtoolSha256) ||
+            !files.TryGetValue(configuredExecutable, out var configuredExecutablePin) ||
+            !EqualDigest(configuredExecutablePin.Sha256, profile.FirtoolSha256))
+            throw new InvalidDataException("Firtool runtime lock does not pin both the standard and configured executable paths to the expected profile SHA.");
+
+        string identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            lockSha.ToUpperInvariant() + "\n" + profile.FirtoolVersion + "\n" + profile.FirtoolWslPath + "\n" +
+            string.Join('\n', files.Select(pair => pair.Key + "\t" +
+                pair.Value.Bytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\t" + pair.Value.Sha256)) + "\n")));
+        return new(runtimeRoot, identity,
+            new System.Collections.ObjectModel.ReadOnlyDictionary<string, (long Bytes, string Sha256)>(files), total);
+    }
+
+    private static string? GetText(JsonElement element, string name) => element.TryGetProperty(name, out JsonElement value) &&
+        value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static void RequireExactProperties(JsonElement value, IReadOnlyCollection<string> names)
+    {
+        HashSet<string> expected = new(names, StringComparer.Ordinal);
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (JsonProperty property in value.EnumerateObject())
+            if (!expected.Contains(property.Name) || !seen.Add(property.Name))
+                throw new InvalidDataException("Pinned firtool runtime lock has a duplicate or unsupported field.");
+        if (!seen.SetEquals(expected))
+            throw new InvalidDataException("Pinned firtool runtime lock is missing a required field.");
+    }
+
+    private static bool SafeRuntimeRelative(string value) => value.Length is > 0 and <= 4096 &&
+        Regex.IsMatch(value, @"\A[A-Za-z0-9._+-]+(?:/[A-Za-z0-9._+-]+)*\z", RegexOptions.CultureInvariant) &&
+        value.Split('/').All(part => part is not ("." or ".."));
+
+    private static bool EqualDigest(string left, string right) => left.Length == 64 && right.Length == 64 &&
+        CryptographicOperations.FixedTimeEquals(Convert.FromHexString(left), Convert.FromHexString(right));
+}

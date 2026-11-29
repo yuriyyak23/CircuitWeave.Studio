@@ -35,6 +35,7 @@ internal static class PinnedRuntimeLeaseSmoke
 
             await File.WriteAllBytesAsync(path, expected);
             File.Delete(path);
+            await VerifyLongPathAsync();
             await VerifyOpenRaceAsync();
             await VerifyAncestorAliasAsync();
             await VerifyAboveStageBaseAliasAsync();
@@ -42,6 +43,32 @@ internal static class PinnedRuntimeLeaseSmoke
             Console.WriteLine("PASS staged runtime leases reject mutation; runtime, stage-ancestor, and above-stage-base junction swaps are refused" +
                 (substAliasRefused ? "; SUBST drive alias is refused" : "; SUBST alias probe NotRun"));
             return 4 + (substAliasRefused ? 1 : 0);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static async Task VerifyLongPathAsync()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "cw-runtime-long-path-" + Guid.NewGuid().ToString("N"));
+        string runtime = Path.Combine(root, "runtime");
+        string relative = string.Join('/', Enumerable.Repeat("deep-segment-0123456789abcdef", 8)) + "/tool.bin";
+        string file = Path.Combine(runtime, relative.Replace('/', Path.DirectorySeparatorChar));
+        if (file.Length <= 260) throw new Exception("Long-path runtime fixture did not exceed MAX_PATH.");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        byte[] content = "long path pinned runtime"u8.ToArray();
+        await File.WriteAllBytesAsync(file, content);
+        try
+        {
+            await using PinnedRuntimeLease lease = await PinnedRuntimeLease.OpenAsync(root, runtime,
+                new Dictionary<string, string>
+                {
+                    [relative] = Convert.ToHexString(SHA256.HashData(content))
+                }, CancellationToken.None);
         }
         finally
         {

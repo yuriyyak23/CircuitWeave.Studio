@@ -63,13 +63,20 @@ internal static class WorkspaceRouter
         Func<StudioWorkspaceSession, long, RtlDocumentIdentity, CancellationToken, Task<VeribleLintResult>>? runVeribleLint = null,
         Func<StudioWorkspaceSession, long, RtlDocumentIdentity, CancellationToken, Task<VeribleFormatResult>>? runVeribleFormat = null,
         Func<StudioWorkspaceSession, long, RtlDocumentIdentity, CancellationToken, Task<IverilogSyntaxCheckResult>>? runIverilogCompileCheck = null,
-        RtlPhysicalHandoff? physicalHint = null, Action<RtlPhysicalHandoff>? preparePhysical = null) => view switch
+        RtlPhysicalHandoff? physicalHint = null, Action<RtlPhysicalHandoff>? preparePhysical = null,
+        Action<string>? selectCSharpHlsRoot = null,
+        Action<StudioCSharpHlsRoot>? openCSharpHlsSource = null,
+        Action<StudioCSharpHlsRoot>? openCSharpHlsHwirEndpoint = null,
+        Action<StudioCSharpHlsRoot>? openCSharpHlsRtlEndpoint = null) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision,
                 openImportTemplate, openArtifact, openSetup, repositorySamplePath, openSample,
                 manifestWatchEnabled, manifestWatchNotice, toggleManifestWatch, language,
-                IsSelected: isSelected)),
+                IsSelected: isSelected, SelectCSharpHlsRoot: selectCSharpHlsRoot,
+                OpenCSharpHlsSource: openCSharpHlsSource,
+                OpenCSharpHlsHwirEndpoint: openCSharpHlsHwirEndpoint,
+                OpenCSharpHlsRtlEndpoint: openCSharpHlsRtlEndpoint)),
         WorkbenchView.ImportTemplate => Microsoft.UI.Reactor.Factories.Component<
             ImportTemplatePage, ImportTemplatePageProps>(new(importTemplateState,
                 browseImportSource, browseImportDestination, createImportTemplate,

@@ -927,6 +927,32 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 ? "PARTIAL or unknown carry-in — zoom for exact intervals"
                                                 : "SHA-checked multirow index")
                                             .FontSize(11).Opacity(0.75)),
+                                            TextBlock(gtkWaveDiagnostic ?? (gtkWavePreviewCurrent
+                                                ? "GTKWave preview is bound to this publication, VCD SHA-256 and inspected tool profile."
+                                                : gtkWaveProfileIdentity is null
+                                                    ? "GTKWave preview is unavailable: configure one valid pinned executable and runtime map in Tool Center."
+                                                    : toolProfile.Pins.Any(pin => pin.Id.Equals("gtkwave", StringComparison.OrdinalIgnoreCase) &&
+                                                        pin.Readiness == ToolReadiness.Inspected)
+                                                        ? "GTKWave remains NotRun. Prepare a digest-bound preview; preparation never launches a process."
+                                                        : "GTKWave remains NotRun. Inspect the pinned executable in Tool Center before preparing a preview.")).FontSize(11),
+                                            HStack(6,
+                                                Button("Prepare GTKWave preview",
+                                                    () => _ = PrepareGtkWaveAsync())
+                                                    .IsEnabled(gtkWaveCanPrepare && !gtkWaveBusy)
+                                                    .AutomationName("Prepare exact GTKWave preview without launching"),
+                                                gtkWavePreviewCurrent
+                                                    ? Button("Open in GTKWave…", () => _ = OpenGtkWaveAsync())
+                                                        .IsEnabled(!gtkWaveBusy)
+                                                        .AutomationName("Explicitly open the reviewed VCD in pinned GTKWave")
+                                                    : Empty(),
+                                                gtkWaveBusy
+                                                    ? Button("Cancel", () =>
+                                                    {
+                                                        setGtkWaveDiagnostic("Cancelled · no GTKWave window was opened.");
+                                                        _gtkWaveOperation?.Cancel();
+                                                    })
+                                                        .AutomationName("Cancel GTKWave preview or launch")
+                                                    : Empty()),
                                     Expander("Transitions, range and export", VStack(5,
                                         ToolRow(
                                             Button("Read selected page", () => _ = ReadExactAsync(null))
@@ -999,32 +1025,6 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                             TextBlock("Candidate retire / first mismatch: Unmapped; missing exact " +
                                                 "RTL digest, Golden oracle, clock/reset, signal map, retire IDs and timebase.")
                                                 .FontSize(11),
-                                            TextBlock(gtkWaveDiagnostic ?? (gtkWavePreviewCurrent
-                                                ? "GTKWave preview is bound to this publication, VCD SHA-256 and inspected tool profile."
-                                                : gtkWaveProfileIdentity is null
-                                                    ? "GTKWave preview is unavailable: configure one valid pinned executable and runtime map in Tool Center."
-                                                    : toolProfile.Pins.Any(pin => pin.Id.Equals("gtkwave", StringComparison.OrdinalIgnoreCase) &&
-                                                        pin.Readiness == ToolReadiness.Inspected)
-                                                        ? "GTKWave remains NotRun. Prepare a digest-bound preview; preparation never launches a process."
-                                                        : "GTKWave remains NotRun. Inspect the pinned executable in Tool Center before preparing a preview.")).FontSize(11),
-                                            HStack(6,
-                                                Button("Prepare GTKWave preview",
-                                                    () => _ = PrepareGtkWaveAsync())
-                                                    .IsEnabled(gtkWaveCanPrepare && !gtkWaveBusy)
-                                                    .AutomationName("Prepare exact GTKWave preview without launching"),
-                                                gtkWavePreviewCurrent
-                                                    ? Button("Open in GTKWave…", () => _ = OpenGtkWaveAsync())
-                                                        .IsEnabled(!gtkWaveBusy)
-                                                        .AutomationName("Explicitly open the reviewed VCD in pinned GTKWave")
-                                                    : Empty(),
-                                                gtkWaveBusy
-                                                    ? Button("Cancel", () =>
-                                                    {
-                                                        setGtkWaveDiagnostic("Cancelled · no GTKWave window was opened.");
-                                                        _gtkWaveOperation?.Cancel();
-                                                    })
-                                                        .AutomationName("Cancel GTKWave preview or launch")
-                                                    : Empty()),
                                             TextBlock(diagnostic).FontSize(11),
                                             WorkspaceChrome.Disclaimer())
                                         : TextBlock(diagnostic).FontSize(11).Opacity(0.65),

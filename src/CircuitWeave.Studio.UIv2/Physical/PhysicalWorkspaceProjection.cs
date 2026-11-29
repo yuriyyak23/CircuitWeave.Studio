@@ -1,5 +1,6 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Rtl;
 
 namespace CircuitWeave.Studio.UIv2.Physical;
 
@@ -25,7 +26,8 @@ public sealed record PhysicalCandidatePage(
     IReadOnlyList<PhysicalReportCandidate> Rows, int TotalMatches, int Page,
     bool Incomplete, bool QueryTooLong);
 
-public sealed record PhysicalRtlExperimentInput(string ArtifactId, string Sha256, long Size);
+public sealed record PhysicalRtlExperimentInput(string ArtifactId, string Sha256, long Size,
+    string? ProducerRootId = null, string? ProducerTop = null);
 
 /// <summary>Selection cannot survive a session instance/revision/epoch change.</summary>
 public sealed record PhysicalCandidateSelection(
@@ -63,6 +65,41 @@ public static class PhysicalWorkspaceProjection
         if (session is null || stale || session.Artifacts.Count > MaxInspectedArtifacts ||
             session.Project.Artifacts.Count > MaxInspectedArtifacts)
             return null;
+
+        if (session.SelectedCSharpHlsRootId is { } selectedRootId)
+        {
+            StudioCSharpHlsRoot? root = session.CSharpHlsDesignIndex?.Roots
+                .SingleOrDefault(item => item.RootId == selectedRootId);
+            if (root is null || root.Status != "CandidateHwirPublished" ||
+                root.RtlStatus != "CandidateOnly" || root.RtlArtifactId is not { Length: > 0 } rtlId ||
+                root.RtlSha256 is not { Length: 64 } rtlSha ||
+                root.ModuleName is not { Length: > 0 } top || !IsExperimentTop(top))
+                return null;
+
+            StudioArtifactInspection[] exact = session.Artifacts.Where(item =>
+                item.Artifact.Kind == StudioArtifactKind.SystemVerilog && item.Artifact.Id == rtlId).Take(2).ToArray();
+            StudioRtlPreview[] previews = session.RtlPreviews?.Where(item => item.ArtifactId == rtlId &&
+                string.Equals(item.Sha256, rtlSha, StringComparison.OrdinalIgnoreCase) &&
+                item.Size == exact.FirstOrDefault()?.ActualSize).Take(2).ToArray() ?? [];
+            if (exact.Length != 1 || previews.Length != 1 || !HasExactManifestMembership(session, exact[0]) ||
+                !string.Equals(exact[0].ActualSha256, rtlSha, StringComparison.OrdinalIgnoreCase) ||
+                previews[0].Text is not { } rtlText || previews[0].UnavailableReason is not null)
+                return null;
+
+            RtlDocumentIdentity identity = new(session.Project.ProjectId, 1, rtlId, rtlSha);
+            RtlIndexedTextProjection indexed;
+            try
+            {
+                indexed = RtlIndexedTextProjection.Build(new RtlArtifactDocument(identity,
+                    exact[0].ActualSize, rtlText, null));
+            }
+            catch (InvalidDataException) { return null; }
+            if (indexed.Partial || indexed.Markers.Count(marker =>
+                    RtlPhysicalHandoff.SimpleModuleHint(marker.Preview) == top) != 1)
+                return null;
+
+            return new(rtlId, exact[0].ActualSha256, exact[0].ActualSize, root.RootId, top);
+        }
 
         StudioArtifactInspection[] candidates = session.Artifacts
             .Where(x => x.Artifact.Kind == StudioArtifactKind.SystemVerilog)
@@ -169,6 +206,9 @@ public static class PhysicalWorkspaceProjection
             string.Equals(netlists[0].Artifact.MediaType, "application/json", StringComparison.Ordinal);
         bool structurallyInspected = supportedNetlistJson && uniqueNetlist &&
             structuralPreview is { HasSummary: true };
+        PhysicalRtlExperimentInput? selectedRtlInput = FindRtlExperimentInput(session, stale);
+        bool selectedCSharpHlsRoot = selectedRtlInput?.ProducerRootId is not null;
+        bool exactRtlCandidate = selectedCSharpHlsRoot || uniqueRtlCandidate;
         PhysicalPrerequisiteState structureState = stale ? PhysicalPrerequisiteState.Stale :
             incomplete ? PhysicalPrerequisiteState.Unknown :
             netlists.Length == 0 ? PhysicalPrerequisiteState.Absent :
@@ -188,14 +228,18 @@ public static class PhysicalWorkspaceProjection
                     ? PhysicalPrerequisiteState.Stale
                     : incomplete ? PhysicalPrerequisiteState.Unknown
                     : rtlCandidates.Length == 0 ? PhysicalPrerequisiteState.Absent
-                    : uniqueRtlCandidate ? PhysicalPrerequisiteState.Inspected
+                    : exactRtlCandidate ? PhysicalPrerequisiteState.Inspected
                     : PhysicalPrerequisiteState.NotSupported,
                 incomplete ? "Inventory exceeds bounded scan; RTL candidate completeness is unknown." :
                 rtlCandidates.Length == 0 ? "No SystemVerilog artifact in the accepted manifest." :
+                selectedCSharpHlsRoot ? "Selected Core HLS root " + selectedRtlInput!.ProducerRootId + " binds exact RTL artifact " +
+                    selectedRtlInput.ArtifactId + " and module " + selectedRtlInput.ProducerTop + "; candidate only, RTL mapping Unmapped, and no target-bound constraints/library." :
                 rtlCandidates.Length > 1 ? "Multiple SystemVerilog artifacts are present; no exact design top/run binding selects one." :
                 uniqueRtlCandidate ? "One SystemVerilog artifact has exact manifest ID/SHA/length integrity; it remains a candidate, with no admitted top or Source/HWIR lineage." :
                 "The SystemVerilog artifact is not one exact, internally consistent manifest member.",
-                "Inspect the RTL candidate; require producer-published Source/HWIR/RTL endpoints and exact top/run binding."),
+                selectedCSharpHlsRoot
+                    ? "Keep Stage 8 physical actions blocked until this same publication binds target, constraints and library."
+                    : "Inspect the RTL candidate; require producer-published Source/HWIR/RTL endpoints and exact top/run binding."),
             new PhysicalPrerequisite("Synthesis netlist", netlistState,
                 incomplete ? "Inventory exceeds bounded scan; completeness unknown." :
                 netlistState == PhysicalPrerequisiteState.Inspected

@@ -18,6 +18,11 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceAdmissionProjection.cs" Link="SourceAdmissionProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/BridgeHwirDigestProjection.cs" Link="BridgeHwirDigestProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Physical/PhysicalWorkspaceProjection.cs" Link="PhysicalWorkspaceProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlDocumentIdentity.cs" Link="RtlDocumentIdentity.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlWorkspaceProjection.cs" Link="RtlWorkspaceProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlIndexedTextProjection.cs" Link="RtlIndexedTextProjection.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlPhysicalHandoff.cs" Link="RtlPhysicalHandoff.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Safety/UiSafetyPolicy.cs" Link="UiSafetyPolicy.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ArtifactDocumentIdentity.cs" Link="ArtifactDocumentIdentity.cs" />
   </ItemGroup>
 </Project>

@@ -16,5 +16,24 @@ internal sealed class ReadOnlyProjectGateway
             throw new ArgumentException("Choose an absolute studio.project.json", nameof(path));
         return _loader.OpenAsync(path, token);
     }
+
+    public async Task<StudioLoadResult<StudioWorkspaceSession>> OpenCSharpHlsAsync(
+        string path, string requestSha256, ReadOnlyMemory<byte> producerReceipt,
+        CancellationToken token)
+    {
+        StudioLoadResult<StudioWorkspaceSession> result = await OpenAsync(path, token).ConfigureAwait(false);
+        if (!result.Success || result.Value is null) return result;
+        try
+        {
+            StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
+                producerReceipt, requestSha256, result.Value);
+            return result with { Value = result.Value with { CSharpHlsProducerReceipt = receipt } };
+        }
+        catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or
+            ArgumentException or InvalidOperationException or OverflowException)
+        {
+            return new(null, "Core C# HLS receipt rejected: " + ex.Message);
+        }
+    }
 }
 

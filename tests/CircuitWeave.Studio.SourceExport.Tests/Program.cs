@@ -1,10 +1,12 @@
 using CircuitWeave.Studio.SourceExport;
 using CircuitWeave.Studio.Integration;
+using System.Text.Json;
 
-string root = Path.Combine(Path.GetTempPath(), "cw-export-test-" + Guid.NewGuid().ToString("N"));
+string root = Path.Combine(Path.GetTempPath(), "cw export test-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 try
 {
+    Check(root.Contains(' '), "Workspace fixture path contains spaces");
     string source = Directory.CreateDirectory(Path.Combine(root, "input")).FullName;
     string output = Directory.CreateDirectory(Path.Combine(root, "output")).FullName;
     string project = Path.Combine(source, "Sample.csproj");
@@ -40,6 +42,14 @@ try
     string result = PassiveSourceExport.WriteDraft(plan, output, null);
     Check(result == expected, "Exact output path");
     Check(File.Exists(Path.Combine(result, "export-manifest.json")), "Manifest committed");
+    using (JsonDocument draftManifest = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(result, "export-manifest.json"))))
+    {
+        JsonElement draft = draftManifest.RootElement;
+        Check(draft.GetProperty("coverage").GetString() == "ExplicitFilesOnly" &&
+            draft.GetProperty("compiler").GetString() == "CompilerNotRun" &&
+            draft.GetProperty("handoff").GetString() == "CompilerHandoffBlocked",
+            "Draft manifest identifies ExplicitFilesOnly coverage and blocked compiler handoff");
+    }
     var loaded = await new StudioWorkspaceLoader().OpenAsync(Path.Combine(result, "studio.project.json"));
     Console.WriteLine("Draft loader: " + loaded.Success + " " + loaded.Error + " inventory=" + (loaded.Value?.SourceInventory is not null) + " texts=" + loaded.Value?.CapturedSourceTexts?.Count);
     Check(loaded.Success && loaded.Value?.SourceInventory is { IsLocalDraft: true, ProducerCheckedFiles: null } &&

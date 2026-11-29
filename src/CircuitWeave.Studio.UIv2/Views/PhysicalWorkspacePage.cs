@@ -368,7 +368,10 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         }, Props.Handoff, Props.Session, Props.Revision, Props.Stale);
         string experimentTop = ReferenceEquals(experiment.Session, Props.Session) &&
             experiment.Revision == Props.Revision ? experiment.Top :
-            Props.Handoff?.IsCurrent(Props.Session, Props.Revision, Props.Stale) == true ? Props.Handoff.TopHint : "";
+            experimentInput?.ProducerTop ??
+            (Props.Handoff?.IsCurrent(Props.Session, Props.Revision, Props.Stale) == true
+                ? Props.Handoff.TopHint : "");
+        bool coreHlsPhysicalTargetMissing = experimentInput?.ProducerRootId is not null;
         // These are operation-level states, not percentages or current-file telemetry.
         var runningOperations = new List<string>();
         var cancellationActions = new List<Action>();
@@ -403,7 +406,8 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         bool hasNextpnrWslRuntime = Props.ToolProfile?.CurrentSettings?.Profile?.NextpnrWslRuntime is not null;
         bool hasOpenRoadWslRuntime = Props.ToolProfile?.CurrentSettings?.Profile?.OpenRoadWslRuntime is not null;
         OpenStaSampleExperimentProfile? openStaExperiment = Props.ToolProfile?.CurrentSettings?.Profile?.OpenStaSampleExperiment;
-        bool hasOpenStaExperiment = Props.ToolProfile?.CurrentSettings?.Profile?.OpenStaWslRuntime is not null &&
+        bool hasOpenStaExperiment = !coreHlsPhysicalTargetMissing &&
+            Props.ToolProfile?.CurrentSettings?.Profile?.OpenStaWslRuntime is not null &&
             openStaExperiment is not null && experimentInput?.ArtifactId == openStaExperiment.ArtifactId &&
             string.Equals(experimentInput?.Sha256, openStaExperiment.SourceSha256, StringComparison.OrdinalIgnoreCase) &&
             experimentTop == openStaExperiment.Top;
@@ -553,6 +557,10 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             Props.Handoff?.IsCurrent(Props.Session, Props.Revision, Props.Stale) == true
                 ? TextBlock(L("RTL lexical top hint · review before running; not a validated module identity."))
                     .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap) : Empty(),
+            coreHlsPhysicalTargetMissing
+                ? TextBlock("Selected Core HLS root and RTL top are exact candidates. Stage 8 physical actions remain blocked because this publication has no target-bound constraints or library.")
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                : Empty(),
             TextBox(experimentTop, value => setExperiment?.Invoke(
                     (Props.Session, Props.Revision, value[..Math.Min(value.Length, 129)])),
                 placeholderText: L("Top module"))
@@ -615,12 +623,14 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                             Props.RunYosys?.Invoke(experimentInput.ArtifactId, experimentTop,
                                 YosysWslAnalysisMode.Ice40HxSynthesis))
                         .IsEnabled(!Props.Stale && !Props.ToolsLoading && !Props.NextpnrRunning && !Props.OpenRoadRunning && hasWslRuntime &&
+                            !coreHlsPhysicalTargetMissing &&
                             PhysicalWorkspaceProjection.IsExperimentTop(experimentTop) && Props.RunYosys is not null)
                         .AutomationName(L("Explicitly synthesize the accepted RTL for the pinned iCE40 HX-family Yosys flow")) : Empty(),
                     !fpga ? Button(L("Estimate SKY130 HD standard-cell area"), () =>
                             Props.RunYosys?.Invoke(experimentInput.ArtifactId, experimentTop,
                                 YosysWslAnalysisMode.Sky130HdAreaEstimation))
                         .IsEnabled(!Props.Stale && !Props.ToolsLoading && !Props.NextpnrRunning && !Props.OpenRoadRunning && hasWslRuntime &&
+                            !coreHlsPhysicalTargetMissing &&
                             hasSky130HdLiberty && PhysicalWorkspaceProjection.IsExperimentTop(experimentTop) &&
                             Props.RunYosys is not null)
                         .AutomationName(L("Explicitly map the accepted RTL to the pinned SKY130 HD Liberty library for a pre-placement area estimate")) : Empty()),
@@ -632,7 +642,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                     ? Button(L("Run boardless nextpnr HX8K experiment"), () =>
                             Props.RunNextpnr?.Invoke(experimentInput!.ArtifactId, experimentTop))
                         .IsEnabled(!Props.Stale && !Props.ToolsLoading && !Props.NextpnrRunning && !Props.OpenRoadRunning &&
-                            Props.RunNextpnr is not null)
+                            !coreHlsPhysicalTargetMissing && Props.RunNextpnr is not null)
                         .AutomationName(L("Explicitly run pinned nextpnr on the current exact Yosys HX netlist"))
                     : Empty(),
             !fpga && hasOpenRoadWslRuntime && Props.OpenRoadRunning
@@ -647,6 +657,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                         })
                         .IsEnabled(!Props.Stale && !Props.ToolsLoading && !Props.YosysRunning &&
                             !Props.NextpnrRunning && experimentInput is not null &&
+                            !coreHlsPhysicalTargetMissing &&
                             PhysicalWorkspaceProjection.IsExperimentTop(experimentTop) && Props.RunOpenRoad is not null)
                 .AutomationName(L("Explicitly run the pinned Yosys and OpenROAD SKY130 HD routing experiment on the selected RTL snapshot"))
                     : Empty(),
@@ -657,7 +668,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 ? TextBlock(L("Pinned SKY130 HD OpenROAD placement, global/detailed routing and virtual-clock STA smoke available; target timing acceptance/PEX/power/signoff NotRun; lineage Unmapped"))
                     .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
                 : Empty(),
-            !fpga && powerActivity is not null && experimentInput?.ArtifactId == powerActivity.ArtifactId &&
+            !fpga && !coreHlsPhysicalTargetMissing && powerActivity is not null && experimentInput?.ArtifactId == powerActivity.ArtifactId &&
                 string.Equals(experimentInput?.Sha256, powerActivity.SourceSha256, StringComparison.OrdinalIgnoreCase) &&
                 experimentTop == powerActivity.Top
                 ? VStack(4,

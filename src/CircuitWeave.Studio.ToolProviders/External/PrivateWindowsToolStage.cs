@@ -15,7 +15,10 @@ internal static class PrivateWindowsToolStage
         FileSystemRights.TakeOwnership | FileSystemRights.CreateDirectories | FileSystemRights.CreateFiles;
 
     [SupportedOSPlatform("windows")]
-    public static DirectoryInfo Create(string prefix)
+    public static DirectoryInfo Create(string prefix) => Create(prefix, compactPath: false);
+
+    [SupportedOSPlatform("windows")]
+    public static DirectoryInfo Create(string prefix, bool compactPath)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Private tool staging requires Windows ACLs.");
         if (string.IsNullOrWhiteSpace(prefix) || prefix.Length > 48 || prefix.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-'))
@@ -29,7 +32,11 @@ internal static class PrivateWindowsToolStage
         SafeToolPaths.CheckComponentsNoLinks(localAppData, directory: true);
         VerifyNoUntrustedWriters(new DirectoryInfo(localAppData), user, system, administrators);
 
-        string root = Path.Combine(localAppData, "CircuitWeaveStudio", "private-stages");
+        // Full .NET SDK closures contain deeply nested analyzer and localized-resource paths.
+        // Keep project-capture staging below MAX_PATH while retaining the same private ACL checks.
+        string root = compactPath
+            ? Path.Combine(localAppData, "cwstg")
+            : Path.Combine(localAppData, "CircuitWeaveStudio", "private-stages");
         Directory.CreateDirectory(root);
         SafeToolPaths.CheckComponentsNoLinks(root, directory: true);
 

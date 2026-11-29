@@ -1,4 +1,8 @@
+using System.Text.Json;
+using System.Security.Cryptography;
+using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.SourceExport;
+using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.UIv2.Services;
 using Microsoft.UI.Xaml;
@@ -16,7 +20,8 @@ internal static class HardwareSourceExportDialog
     private static int _active;
 
     public static async Task ShowAsync(Window owner, Func<string?> acceptedPath, Func<string, Task> openDraft,
-        Func<string, Task> openCandidate, string? sampleDirectory)
+        Func<string, Task> openCandidate, Func<string, string, byte[], Task> openCSharpHls,
+        string? sampleDirectory)
     {
         if (Interlocked.Exchange(ref _active, 1) != 0) return;
         try
@@ -24,7 +29,8 @@ internal static class HardwareSourceExportDialog
             if (owner.Content is not FrameworkElement root || root.XamlRoot is null) return;
             string? input = await PickInputAsync(owner);
             if (input is null) return;
-            await ShowWorkspaceAsync(owner, input, acceptedPath, openDraft, openCandidate, sampleDirectory);
+            await ShowWorkspaceAsync(owner, input, acceptedPath, openDraft, openCandidate,
+                openCSharpHls, sampleDirectory);
         }
         catch (Exception ex)
         {
@@ -42,7 +48,8 @@ internal static class HardwareSourceExportDialog
     }
 
     private static async Task ShowWorkspaceAsync(Window owner, string input, Func<string?> acceptedPath, Func<string, Task> openDraft,
-        Func<string, Task> openCandidate, string? sampleDirectory)
+        Func<string, Task> openCandidate, Func<string, string, byte[], Task> openCSharpHls,
+        string? sampleDirectory)
     {
         Window window = new Window { Title = "C# source import — CircuitWeave Studio" };
         window.AppWindow.Resize(new SizeInt32(1000, 800));
@@ -55,6 +62,7 @@ internal static class HardwareSourceExportDialog
         string? destinationError = null;
         bool busy = false, updating = false, closed = false;
         CancellationTokenSource? bridgeCancellation = null;
+        CancellationTokenSource? producerCancellation = null;
         int page = 0;
         const int PageSize = 80;
         using CancellationTokenSource cancellation = new CancellationTokenSource();
@@ -88,13 +96,23 @@ internal static class HardwareSourceExportDialog
         Button export = new Button { Content = "Export draft", IsEnabled = false };
         Button exportAndRun = new Button { Content = "Export and run Intel 8080 ADD candidate", IsEnabled = false };
         Button cancelBridge = new Button { Content = "Cancel Bridge run", IsEnabled = false };
+        bool coreHlsProfileFilesPresent = sampleDirectory is not null &&
+            File.Exists(Path.Combine(sampleDirectory, "csharp-hls-producer.local.json")) &&
+            File.Exists(Path.Combine(sampleDirectory, "external-tools.local.json"));
+        Button runCoreHls = new Button { Content = "Build from Core request…", IsEnabled = coreHlsProfileFilesPresent };
+        Button runCoreProjectHls = new Button { Content = "Capture project and build Core C# HLS…", IsEnabled = false };
+        Button cancelCoreHls = new Button { Content = "Cancel Core run", IsEnabled = false };
+        TextBlock coreHlsAvailability = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        TextBlock coreProjectCaptureAvailability = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        bool coreProjectCaptureAvailable = false;
+        string coreProjectCaptureUnavailableReason = "Project capture unavailable: local Core host profile must use schema v3 and pin the Linux SDK/MSBuild/reference-pack runtime. The wizard will not use an ambient SDK.";
         Button copyDiagnostics = new Button { Content = "Copy diagnostics" };
         Button copyResult = new Button { Content = "Copy result path", IsEnabled = false };
         Button openResult = new Button { Content = "Open export folder", IsEnabled = false };
         Button close = new Button { Content = "Close" };
         TextBlock resultText = new TextBlock { TextWrapping = TextWrapping.Wrap };
         TextBlock destinationText = new TextBlock { Text = "Export folder: not selected", TextWrapping = TextWrapping.Wrap };
-        var buttons = new[] { selectAll, clear, previousPage, nextPage, analyze, chooseRoot, addRoot, chooseInput, chooseDestination, prepare, export, exportAndRun };
+        var buttons = new[] { selectAll, clear, previousPage, nextPage, analyze, chooseRoot, addRoot, chooseInput, chooseDestination, prepare, export, exportAndRun, runCoreHls, runCoreProjectHls };
         Dictionary<string, CheckBox> projectChecks = new Dictionary<string, CheckBox>(StringComparer.OrdinalIgnoreCase);
         Dictionary<(string Project, string File), CheckBox> fileChecks = new Dictionary<(string Project, string File), CheckBox>();
 
@@ -103,6 +121,15 @@ internal static class HardwareSourceExportDialog
             export.IsEnabled = !busy && plan is not null && destination is not null && destinationError is null;
             exportAndRun.IsEnabled = export.IsEnabled && plan is not null && PassiveSourceExport.InspectIntel8080Add(plan).Eligible;
             cancelBridge.IsEnabled = busy && bridgeCancellation is not null;
+            cancelCoreHls.IsEnabled = busy && producerCancellation is not null;
+            runCoreHls.IsEnabled = !busy && coreHlsProfileFilesPresent;
+            runCoreProjectHls.IsEnabled = !busy && coreProjectCaptureAvailable;
+            coreHlsAvailability.Text = coreHlsProfileFilesPresent
+                ? "Core HLS host profiles found. Runtime pins and isolation are validated before one-use approval."
+                : "Core producer unavailable: machine-local Core host profile or external-tool sandbox profile is missing.";
+            coreProjectCaptureAvailability.Text = coreProjectCaptureAvailable
+                ? "Evaluated project capture is available through the separately hash-pinned Linux SDK/MSBuild and reference-pack runtime."
+                : coreProjectCaptureUnavailableReason;
             exportHint.Text = busy ? "Working…" : destinationError is not null ? destinationError : selected.Count == 0
                 ? "Select one or more source files, then review the draft plan."
                 : plan is null ? "Next: select Review draft plan to inspect dependencies and files."
@@ -222,6 +249,13 @@ internal static class HardwareSourceExportDialog
             diagnosticLines.Add(ex.ToString());
             results.Items.Add(new TextBlock { Text = ex.ToString(), TextWrapping = TextWrapping.Wrap });
             status.Text = "Action failed. See the details below.";
+        }
+        static async Task WriteReceiptAsync(string path, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken)
+        {
+            await using FileStream stream = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                65536, FileOptions.Asynchronous | FileOptions.WriteThrough);
+            await stream.WriteAsync(bytes, cancellationToken);
+            await stream.FlushAsync(cancellationToken);
         }
         void RefreshPlannedOutput()
         {
@@ -433,6 +467,416 @@ internal static class HardwareSourceExportDialog
             catch (Exception ex) { if (!closed) { exportOutcome = "Export failed: " + ex; operationHistory.Add(exportOutcome); resultText.Text = exportOutcome; ShowError(ex); } }
             finally { bridgeCancellation?.Dispose(); bridgeCancellation = null; if (!closed) SetBusy(false); }
         }
+        runCoreHls.Click += async (_, _) =>
+        {
+            if (busy || sampleDirectory is null) return;
+            FileOpenPicker capturePicker = new FileOpenPicker(window.AppWindow.Id);
+            capturePicker.FileTypeFilter.Add(".json");
+            string? capturePath = (await capturePicker.PickSingleFileAsync())?.Path;
+            if (capturePath is null) return;
+            FileOpenPicker contextPicker = new FileOpenPicker(window.AppWindow.Id);
+            contextPicker.FileTypeFilter.Add(".json");
+            string? contextPath = (await contextPicker.PickSingleFileAsync())?.Path;
+            if (contextPath is null) return;
+            producerCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+            CancellationToken actionToken = producerCancellation.Token;
+            SetBusy(true);
+            try
+            {
+                status.Text = "Loading the machine-local Core host profile, exact capture and typed semantic context…";
+                CSharpHlsProducerLocalProfile local = await CSharpHlsProducerLocalProfile.ReadAsync(
+                    Path.Combine(sampleDirectory, "csharp-hls-producer.local.json"), actionToken);
+                ExternalToolProfile external = await ExternalToolProfileReader.ReadAsync(
+                    Path.Combine(sampleDirectory, "external-tools.local.json"), actionToken);
+                YosysWslRuntimeProfile hostProfile = external.YosysWslRuntime ??
+                    throw new InvalidDataException("Pinned WSL cgroup and bubblewrap profile is missing.");
+                CSharpHlsProducerRuntimeProfile producerProfile = local.ToRuntimeProfile();
+                if (!string.Equals(hostProfile.Distribution, producerProfile.Distribution, StringComparison.Ordinal))
+                    throw new InvalidDataException("Core producer and WSL host profile distributions differ.");
+                FileInfo captureInfo = new(capturePath);
+                FileInfo contextInfo = new(contextPath);
+                if (captureInfo.Length is < 1 or > CSharpHlsProducerHost.MaximumRequestBytes ||
+                    contextInfo.Length is < 1 or > CSharpHlsProducerHost.MaximumSemanticContextBytes)
+                    throw new InvalidDataException("Capture or semantic context exceeds its Core input bound.");
+                byte[] captureBytes = await File.ReadAllBytesAsync(capturePath, actionToken);
+                byte[] contextBytes = await File.ReadAllBytesAsync(contextPath, actionToken);
+                string captureSha256 = Convert.ToHexString(SHA256.HashData(captureBytes)).ToLowerInvariant();
+                status.Text = "Core is creating and validating a canonical request from this pinned capture…";
+                CSharpHlsProducerRun? run = await CSharpHlsBuildCoordinator.RunApprovedFromCaptureAsync(
+                    producerProfile, hostProfile, captureBytes, captureSha256, contextBytes, async preview =>
+                    {
+                        if (closed || actionToken.IsCancellationRequested) return false;
+                        string requestSummary = SummarizeCaptureAndContext(captureBytes, contextBytes);
+                        ContentDialog approval = new()
+                        {
+                            XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                            Title = "Run pinned Core C# HLS producer?",
+                            Content = new TextBlock
+                            {
+                                TextWrapping = TextWrapping.Wrap,
+                                Text = requestSummary + "\nCapture SHA-256: " + captureSha256 +
+                                    "\nRequest SHA-256: " + preview.RequestSha256 +
+                                    "\nCore image SHA-256: " + preview.ProducerImageSha256 +
+                                    "\nCore source snapshot SHA-256: " + preview.ProducerSourceSnapshotSha256 +
+                                    "\nCore runtime identity: " + preview.ProducerIdentitySha256 +
+                                    "\nIsolation: " + preview.Boundary +
+                                    "\nThis runs the frozen Core request. It does not build from the selected draft checkboxes."
+                            },
+                            PrimaryButtonText = "Run once",
+                            CloseButtonText = "Cancel"
+                        };
+                        return await approval.ShowAsync() == ContentDialogResult.Primary;
+                    }, actionToken);
+                if (run is null)
+                {
+                    if (!closed) status.Text = "Core C# HLS run cancelled before execution; current publication is unchanged.";
+                    return;
+                }
+                await using (run)
+                {
+                    status.Text = "Validating the bounded receipt and one loader snapshot…";
+                    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader()
+                        .OpenAsync(run.PublicationPath, actionToken);
+                    if (!loaded.Success || loaded.Value is null)
+                        throw new InvalidDataException("Studio loader refused the Core publication: " + loaded.Error);
+                    StudioWorkspaceSession session = loaded.Value;
+                    if (session.SourceInventory is null || session.CapturedSourceTexts is not { Count: > 0 } ||
+                        !session.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) ||
+                        !session.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog))
+                        throw new InvalidDataException("Core publication is incomplete: this action requires Sources, HWIR and RTL in one snapshot.");
+                    StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
+                        run.ProducerReceipt, run.HostReceipt.RequestSha256, session,
+                        run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
+                    if (run.HostReceipt.ProjectCaptureReceipt is { } captureHostReceipt)
+                    {
+                        string captureHostReceiptSha = Convert.ToHexString(SHA256.HashData(
+                            JsonSerializer.SerializeToUtf8Bytes(captureHostReceipt,
+                                new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = false })))
+                            .ToLowerInvariant();
+                        if (!string.Equals(captureHostReceiptSha, run.HostReceipt.ProjectCaptureReceiptSha256,
+                                StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(captureHostReceipt.CaptureSha256, receipt.CaptureSha256,
+                                StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("Producer host receipt is not bound to the exact Core project capture used by this publication.");
+                    }
+                    string publicationDirectory = Directory.GetParent(
+                        Path.GetDirectoryName(Path.GetFullPath(run.PublicationPath))!)!.FullName;
+                    string receiptPath = Path.Combine(publicationDirectory, "producer-receipt.json");
+                    await using (FileStream receiptStream = new(receiptPath, FileMode.CreateNew,
+                        FileAccess.Write, FileShare.None, 65536, FileOptions.Asynchronous | FileOptions.WriteThrough))
+                    {
+                        await receiptStream.WriteAsync(run.ProducerReceipt, actionToken);
+                        await receiptStream.FlushAsync(actionToken);
+                    }
+                    await openCSharpHls(run.PublicationPath, receipt.RequestSha256,
+                        run.ProducerReceipt.ToArray());
+                    run.KeepPublication();
+                    resultPath = run.PublicationPath;
+                    resultText.Text = "Core publication opened · Sources " + session.CapturedSourceTexts.Count +
+                        " · HWIR " + session.Artifacts.Count(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) +
+                        " · RTL " + session.Artifacts.Count(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog) +
+                        " · Candidate only · " + receipt.RequestSha256;
+                    status.Text = "Core producer publication accepted through StudioWorkspaceLoader.";
+                    operationHistory.Add(status.Text + " " + resultPath);
+                    if (!closed) window.Close();
+                }
+            }
+            catch (OperationCanceledException) when (actionToken.IsCancellationRequested)
+            { if (!closed) status.Text = "Core C# HLS run cancelled; current publication is unchanged."; }
+            catch (Exception ex) { if (!closed) ShowError(ex); }
+            finally
+            {
+                producerCancellation?.Dispose(); producerCancellation = null;
+                if (!closed) SetBusy(false);
+            }
+        };
+        runCoreProjectHls.Click += async (_, _) =>
+        {
+            if (busy || sampleDirectory is null || !coreProjectCaptureAvailable) return;
+            FileOpenPicker projectPicker = new(window.AppWindow.Id);
+            projectPicker.FileTypeFilter.Add(".csproj");
+            string? selectedProject = (await projectPicker.PickSingleFileAsync())?.Path;
+            if (selectedProject is null) return;
+            string fullProject = Path.GetFullPath(selectedProject);
+            string relativeProject = Path.GetRelativePath(workspaceRoot, fullProject).Replace('\\', '/');
+            if (relativeProject == ".." || relativeProject.StartsWith("../", StringComparison.Ordinal) ||
+                Path.IsPathRooted(relativeProject))
+            {
+                ShowError(new InvalidDataException("Choose a .csproj inside the import's approved read root: " + workspaceRoot));
+                return;
+            }
+
+            FileOpenPicker contextPicker = new(window.AppWindow.Id);
+            contextPicker.FileTypeFilter.Add(".json");
+            string? contextPath = (await contextPicker.PickSingleFileAsync())?.Path;
+            if (contextPath is null) return;
+            FileInfo contextInfo = new(contextPath);
+            if (contextInfo.Length is < 1 or > CSharpHlsProducerHost.MaximumSemanticContextBytes)
+            {
+                ShowError(new InvalidDataException("Semantic context must be a non-empty JSON file no larger than 12 MiB."));
+                return;
+            }
+            byte[] contextBytes = await File.ReadAllBytesAsync(contextPath, token);
+            string configuration;
+            try
+            {
+                using JsonDocument contextDocument = JsonDocument.Parse(contextBytes,
+                    new JsonDocumentOptions { MaxDepth = 16, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
+                JsonElement contextRoot = contextDocument.RootElement;
+                if (contextRoot.ValueKind != JsonValueKind.Object ||
+                    !contextRoot.TryGetProperty("schemaVersion", out JsonElement schema) ||
+                    schema.ValueKind != JsonValueKind.String ||
+                    schema.GetString() != "circuitweave.csharp-hls-semantic-context/v1" ||
+                    !contextRoot.TryGetProperty("configuration", out JsonElement config) ||
+                    config.ValueKind != JsonValueKind.String || config.GetString() is not ("Debug" or "Release"))
+                    throw new InvalidDataException("Semantic context must be v1 and explicitly select Debug or Release.");
+                configuration = config.GetString()!;
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException)
+            {
+                ShowError(new InvalidDataException("Semantic context refused: " + ex.Message));
+                return;
+            }
+
+            ComboBox targetFrameworkPicker = new() { SelectedIndex = 1, MinWidth = 180 };
+            targetFrameworkPicker.Items.Add(new ComboBoxItem { Content = "net10.0" });
+            targetFrameworkPicker.Items.Add(new ComboBoxItem { Content = "net11.0" });
+            ContentDialog targetDialog = new()
+            {
+                XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                Title = "Select Core capture target",
+                Content = new StackPanel
+                {
+                    Spacing = 8,
+                    Children =
+                    {
+                        new TextBlock { Text = "Project: " + fullProject, TextWrapping = TextWrapping.Wrap },
+                        new TextBlock { Text = "Approved read root: " + workspaceRoot, TextWrapping = TextWrapping.Wrap },
+                        new TextBlock { Text = "Configuration comes from semantic-context v1: " + configuration, TextWrapping = TextWrapping.Wrap },
+                        new TextBlock { Text = "Choose the TFM for the pinned SDK/reference-pack capture." },
+                        targetFrameworkPicker
+                    }
+                },
+                PrimaryButtonText = "Review capture",
+                CloseButtonText = "Cancel"
+            };
+            if (await targetDialog.ShowAsync() != ContentDialogResult.Primary) return;
+            string targetFramework = (targetFrameworkPicker.SelectedItem as ComboBoxItem)?.Content?.ToString() ??
+                throw new InvalidDataException("Select a supported Core capture target framework.");
+
+            producerCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+            CancellationToken actionToken = producerCancellation.Token;
+            SetBusy(true);
+            try
+            {
+                status.Text = "Validating the pinned Core producer, capture SDK, WSL runtime and project input…";
+                CSharpHlsProducerLocalProfile local = await CSharpHlsProducerLocalProfile.ReadAsync(
+                    Path.Combine(sampleDirectory, "csharp-hls-producer.local.json"), actionToken);
+                if (local.Schema is not (CSharpHlsProducerLocalProfile.LocalSchemaWithCaptureRuntime or
+                    CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute) ||
+                    local.CaptureRuntimeDirectory is not { Length: > 0 } ||
+                    local.CaptureRuntimeLockFilePath is not { Length: > 0 } ||
+                    local.CaptureRuntimeLockFileSha256 is not { Length: 64 })
+                    throw new InvalidDataException("Project capture requires host profile v3 with a separate pinned Linux SDK/MSBuild/reference-pack runtime.");
+                ExternalToolProfile external = await ExternalToolProfileReader.ReadAsync(
+                    Path.Combine(sampleDirectory, "external-tools.local.json"), actionToken);
+                YosysWslRuntimeProfile hostProfile = external.YosysWslRuntime ??
+                    throw new InvalidDataException("Pinned WSL cgroup and bubblewrap profile is missing.");
+                CSharpHlsProducerRuntimeProfile producerProfile = local.ToRuntimeProfile();
+                if (!string.Equals(hostProfile.Distribution, producerProfile.Distribution, StringComparison.Ordinal))
+                    throw new InvalidDataException("Core producer and WSL host profile distributions differ.");
+
+                status.Text = "Preparing the bounded project snapshot and pinned evaluator preview…";
+                CSharpHlsProducerRun? run = await CSharpHlsBuildCoordinator.RunApprovedProjectCaptureAndProduceAsync(
+                    producerProfile, hostProfile, local.ToCaptureRuntimeProfile(), workspaceRoot,
+                    relativeProject, targetFramework, configuration, contextBytes,
+                    async capturePreview =>
+                    {
+                        if (closed || actionToken.IsCancellationRequested) return null;
+                        ContentDialog captureApproval = new()
+                        {
+                            XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                            Title = "Capture this project with the pinned Core SDK?",
+                            Content = new TextBlock
+                            {
+                                TextWrapping = TextWrapping.Wrap,
+                                Text = "Project: " + fullProject +
+                                    "\nApproved read root: " + workspaceRoot +
+                                    "\nProject input SHA-256: " + capturePreview.ProjectTreeSha256 +
+                                    "\nInput files/bytes: " + capturePreview.ProjectInputFileCount + " / " + capturePreview.ProjectInputBytes +
+                                    "\nTFM/configuration: " + capturePreview.TargetFramework + " / " + capturePreview.Configuration +
+                                    "\nCapture SDK lock identity: " + capturePreview.CaptureRuntimeIdentitySha256 +
+                                    "\nCore image SHA-256: " + capturePreview.ProducerImageSha256 +
+                                    "\nCore source snapshot SHA-256: " + capturePreview.ProducerSourceSnapshotSha256 +
+                                    "\nWSL system identity: " + capturePreview.SystemRuntimeIdentitySha256 +
+                                    "\nIsolation: " + capturePreview.Boundary +
+                                    "\nThis runs only the pinned Core bounded project-capture profile. Analyzer-bearing captures require a separate pinned generator-route approval, followed by the producer request preview and its one-use approval."
+                            },
+                            PrimaryButtonText = "Capture once",
+                            CloseButtonText = "Cancel"
+                        };
+                        return await captureApproval.ShowAsync() == ContentDialogResult.Primary
+                            ? capturePreview.ApproveOnce() : null;
+                    },
+                    async preview =>
+                    {
+                        if (closed || actionToken.IsCancellationRequested) return false;
+                        string requestSummary = preview.ProjectCaptureReceipt is { } projectCaptureReceipt
+                            ? "Core project capture · " + projectCaptureReceipt.ProjectRelativePath +
+                                " · " + projectCaptureReceipt.TargetFramework + " / " + projectCaptureReceipt.Configuration +
+                                " · ProjectEvaluated · " + projectCaptureReceipt.CapturedSourceCount + " source(s)"
+                            : "Frozen Core capture · semantic context v1";
+                        string generatorSummary = preview.GeneratorRouteReceipt is { } generatorReceipt
+                            ? "\nGenerator observation: " + generatorReceipt.GeneratedSourceCount +
+                                (generatorReceipt.ZeroOutputObserved ? " generated sources (zero-output result)" : " generated source(s)") +
+                                " · " + generatorReceipt.Evidence + " / " + generatorReceipt.Execution
+                            : string.Empty;
+                        ContentDialog producerApproval = new()
+                        {
+                            XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                            Title = "Run pinned Core C# HLS producer?",
+                            Content = new TextBlock
+                            {
+                                TextWrapping = TextWrapping.Wrap,
+                                Text = requestSummary +
+                                    "\nProject input SHA-256: " + (preview.ProjectCaptureReceipt?.ProjectTreeSha256 ?? "unavailable") +
+                                    "\nCapture SHA-256: " + (preview.ProjectCaptureReceipt?.CaptureSha256 ?? "unavailable") +
+                                    "\nCapture SDK lock identity: " + (preview.ProjectCaptureReceipt?.CaptureRuntimeIdentitySha256 ?? "unavailable") +
+                                    "\nRequest SHA-256: " + preview.RequestSha256 +
+                                    "\nCore image SHA-256: " + preview.ProducerImageSha256 +
+                                    "\nIsolation: " + preview.Boundary +
+                                    generatorSummary +
+                                    "\nThe publication will open only after receipt and manifest checks pass."
+                            },
+                            PrimaryButtonText = "Run once",
+                            CloseButtonText = "Cancel"
+                        };
+                        return await producerApproval.ShowAsync() == ContentDialogResult.Primary;
+                    }, actionToken, local.GeneratorRouteProfile,
+                    local.GeneratorRouteProfile is null ? null : async routePreview =>
+                    {
+                        if (closed || actionToken.IsCancellationRequested) return null;
+                        ContentDialog routeApproval = new()
+                        {
+                            XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+                            Title = "Run the pinned Core generator observation route?",
+                            Content = new TextBlock
+                            {
+                                TextWrapping = TextWrapping.Wrap,
+                                Text = "Capture SHA-256: " + routePreview.CaptureSha256 +
+                                    "\nSemantic context SHA-256: " + routePreview.SemanticContextSha256 +
+                                    "\nRoute runtime identity: " + routePreview.RuntimeIdentitySha256 +
+                                    "\nHost pins SHA-256: " + routePreview.HostPinsSha256 +
+                                    "\nTrusted public key SHA-256: " + routePreview.TrustedPublicKeySha256 +
+                                    "\nAttestation key ID: " + routePreview.SigningKeyId +
+                                    "\nProducer image SHA-256: " + routePreview.ProducerImageSha256 +
+                                    "\nProducer source snapshot SHA-256: " + routePreview.ProducerSourceSnapshotSha256 +
+                                    "\nIsolation: " + routePreview.Boundary +
+                                    "\nCore will bind the generated-source observation and signed attestation to this capture. Evidence remains StructuralOnly / NotEstablished; this is not semantic or RTL verification."
+                            },
+                            PrimaryButtonText = "Observe once",
+                            CloseButtonText = "Cancel"
+                        };
+                        return await routeApproval.ShowAsync() == ContentDialogResult.Primary
+                            ? routePreview.ApproveOnce() : null;
+                    });
+                if (run is null)
+                {
+                    if (!closed) status.Text = "Core project capture, generator route or producer cancelled; current publication is unchanged.";
+                    return;
+                }
+                await using (run)
+                {
+                    status.Text = "Validating the Core receipt and one loader snapshot…";
+                    StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader()
+                        .OpenAsync(run.PublicationPath, actionToken);
+                    if (!loaded.Success || loaded.Value is null)
+                        throw new InvalidDataException("Studio loader refused the Core publication: " + loaded.Error);
+                    StudioWorkspaceSession session = loaded.Value;
+                    if (session.SourceInventory is null || session.CapturedSourceTexts is not { Count: > 0 } ||
+                        !session.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) ||
+                        !session.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog))
+                        throw new InvalidDataException("Core publication is incomplete: Sources, HWIR and RTL must share one snapshot.");
+                    StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
+                        run.ProducerReceipt, run.HostReceipt.RequestSha256, session,
+                        run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
+                    CSharpHlsProjectCaptureHostReceipt captureHostReceipt = run.HostReceipt.ProjectCaptureReceipt ??
+                        throw new InvalidDataException("Producer host receipt did not retain the approved project capture receipt.");
+                    string captureHostReceiptSha = Convert.ToHexString(SHA256.HashData(
+                        JsonSerializer.SerializeToUtf8Bytes(captureHostReceipt,
+                            new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = false })))
+                        .ToLowerInvariant();
+                    if (!string.Equals(captureHostReceiptSha, run.HostReceipt.ProjectCaptureReceiptSha256,
+                            StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Producer host receipt is not bound to the exact Core project capture receipt.");
+                    if (run.HostReceipt.GeneratorRouteReceipt is { } routeReceipt)
+                    {
+                        byte[] routeReceiptBytes = run.HostReceipt.GeneratorRouteReceiptBytes ??
+                            throw new InvalidDataException("Producer host receipt omitted the raw Core generator-route receipt bytes.");
+                        string routeReceiptSha = Convert.ToHexString(SHA256.HashData(routeReceiptBytes));
+                        if (routeReceiptBytes.Length is < 1 or > CSharpHlsGeneratorRouteHost.MaximumReceiptBytes ||
+                            !string.Equals(routeReceiptSha, run.HostReceipt.GeneratorRouteReceiptSha256,
+                                StringComparison.OrdinalIgnoreCase) ||
+                            !GeneratorRouteReceiptBytesAgree(routeReceiptBytes, routeReceipt) ||
+                            routeReceipt.Schema != CSharpHlsGeneratorRouteHost.ReceiptSchema || routeReceipt.Status != "Ready" ||
+                            routeReceipt.Evidence != "StructuralOnly" || routeReceipt.Execution != "NotEstablished" ||
+                            !string.Equals(routeReceipt.CaptureSha256, captureHostReceipt.CaptureSha256,
+                                StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(routeReceipt.AttachedCaptureSha256, receipt.CaptureSha256,
+                                StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(routeReceipt.FinalHlsRequestSha256, receipt.RequestSha256,
+                                StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("Core generator route receipt SHA or capture/request lineage does not match this project publication.");
+                    }
+                    else if (run.HostReceipt.GeneratorRouteReceiptBytes is not null ||
+                             run.HostReceipt.GeneratorRouteReceiptSha256 is not null ||
+                             !string.Equals(captureHostReceipt.CaptureSha256, receipt.CaptureSha256,
+                                 StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Producer receipt has inconsistent generator-route state or does not bind the exact project capture.");
+                    string publicationDirectory = Directory.GetParent(
+                        Path.GetDirectoryName(Path.GetFullPath(run.PublicationPath))!)!.FullName;
+                    await WriteReceiptAsync(Path.Combine(publicationDirectory, "producer-receipt.json"),
+                        run.ProducerReceipt, actionToken);
+                    byte[] captureReceiptEnvelope = JsonSerializer.SerializeToUtf8Bytes(new
+                    {
+                        schema = "circuitweave.studio.csharp-hls-project-capture-publication-receipt/v1",
+                        captureHostReceipt = captureHostReceipt,
+                        captureHostReceiptSha256 = captureHostReceiptSha,
+                        producerHostReceipt = run.HostReceipt,
+                        requestSha256 = receipt.RequestSha256,
+                        publicationManifestSha256 = receipt.ManifestSha256,
+                        publicationSnapshotSha256 = receipt.SnapshotSha256
+                    }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                    await WriteReceiptAsync(Path.Combine(publicationDirectory, "capture-host-receipt.json"),
+                        captureReceiptEnvelope, actionToken);
+                    await openCSharpHls(run.PublicationPath, receipt.RequestSha256, run.ProducerReceipt.ToArray());
+                    run.KeepPublication();
+                    resultPath = run.PublicationPath;
+                    resultText.Text = "Core project publication opened · Sources " + session.CapturedSourceTexts.Count +
+                        " · HWIR " + session.Artifacts.Count(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) +
+                        " · RTL " + session.Artifacts.Count(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog) +
+                        " · Candidate only" + (run.HostReceipt.GeneratorRouteReceipt is { } acceptedRoute
+                            ? " · generators " + acceptedRoute.GeneratedSourceCount +
+                                (acceptedRoute.ZeroOutputObserved ? " (zero-output)" : "") +
+                                " · StructuralOnly / NotEstablished"
+                            : string.Empty) + " · " + receipt.RequestSha256;
+                    status.Text = run.HostReceipt.GeneratorRouteReceipt is { } routeReceiptForStatus
+                        ? "Core project capture, signed generator observation (StructuralOnly / NotEstablished) and producer publication accepted through StudioWorkspaceLoader."
+                        : "Core project capture and producer publication accepted through StudioWorkspaceLoader.";
+                    operationHistory.Add(status.Text + " " + resultPath);
+                    if (!closed) window.Close();
+                }
+            }
+            catch (OperationCanceledException) when (actionToken.IsCancellationRequested)
+            { if (!closed) status.Text = "Core project capture/run cancelled; current publication is unchanged."; }
+            catch (Exception ex) { if (!closed) ShowError(ex); }
+            finally
+            {
+                producerCancellation?.Dispose(); producerCancellation = null;
+                if (!closed) SetBusy(false);
+            }
+        };
+        cancelCoreHls.Click += (_, _) => producerCancellation?.Cancel();
         export.Click += async (_, _) => await ExportAsync(false);
         exportAndRun.Click += async (_, _) => await ExportAsync(true);
         cancelBridge.Click += (_, _) => bridgeCancellation?.Cancel();
@@ -487,13 +931,18 @@ internal static class HardwareSourceExportDialog
         StackPanel header = new StackPanel { Spacing = 6 };
         header.Children.Add(inputText); header.Children.Add(scopeText);
         header.Children.Add(new TextBlock { Text = "Analyze approves the displayed folders for reading. Passive inventory is incomplete; no MSBuild, restore or compiler is run.", TextWrapping = TextWrapping.Wrap });
-        header.Children.Add(new TextBlock { Text = "General Core HLS producer unavailable: full-project compilation and ExplicitFilesOnly capture are not available here. Draft export contains selected sources and advisory dependencies only; it does not establish the project's compile inputs, defines, generated files or references. The separate Intel 8080 action produces a candidate HWIR only, without RTL.", TextWrapping = TextWrapping.Wrap });
+        header.Children.Add(new TextBlock { Text = "Draft coverage: ExplicitFilesOnly. Full project evaluation is unavailable on this passive route; compile items, conditions, ProjectReference closure, defines, generated sources and package references are not admitted.", TextWrapping = TextWrapping.Wrap });
+        header.Children.Add(new TextBlock { Text = "Draft export remains passive and does not capture the evaluated compilation. Build from Core request runs a frozen versioned request. Capture project and build Core C# HLS evaluates a selected .csproj from the approved read root only when a separate hash-pinned Linux SDK/MSBuild/reference-pack runtime is configured; semantic root, intent, target, toolchain and companion bytes come from the selected versioned context. Both actions use explicit one-use approvals and the ordinary publication loader. The Intel 8080 action remains a specialized candidate route.", TextWrapping = TextWrapping.Wrap });
         header.Children.Add(TwoButtons(chooseInput, chooseRoot)); header.Children.Add(TwoButtons(addRoot, analyze));
         header.Children.Add(status); header.Children.Add(TwoButtons(selectAll, clear));
         header.Children.Add(TwoButtons(previousPage, nextPage)); header.Children.Add(pageText); header.Children.Add(summary);
         StackPanel controls = new StackPanel { Spacing = 6 };
         controls.Children.Add(prepare); controls.Children.Add(TwoButtons(chooseDestination, export));
         controls.Children.Add(TwoButtons(exportAndRun, cancelBridge));
+        controls.Children.Add(TwoButtons(runCoreHls, cancelCoreHls));
+        controls.Children.Add(coreHlsAvailability);
+        controls.Children.Add(runCoreProjectHls);
+        controls.Children.Add(coreProjectCaptureAvailability);
         controls.Children.Add(destinationText); controls.Children.Add(exportHint); controls.Children.Add(resultText);
 
         Grid body = new Grid { Padding = new Thickness(16), RowSpacing = 6 };
@@ -511,12 +960,171 @@ internal static class HardwareSourceExportDialog
         footer.Children.Add(TwoButtons(copyDiagnostics, copyResult));
         footer.Children.Add(TwoButtons(openResult, close));
         Grid.SetRow(footer, 4); body.Children.Add(footer);
+        if (coreHlsProfileFilesPresent && sampleDirectory is not null)
+        {
+            try
+            {
+                CSharpHlsProducerLocalProfile localProfile = await CSharpHlsProducerLocalProfile.ReadAsync(
+                    Path.Combine(sampleDirectory, "csharp-hls-producer.local.json"), token);
+                if (localProfile.Schema is (CSharpHlsProducerLocalProfile.LocalSchemaWithCaptureRuntime or
+                        CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute) &&
+                    localProfile.CaptureRuntimeDirectory is { Length: > 0 } captureRuntimeDirectory &&
+                    localProfile.CaptureRuntimeLockFilePath is { Length: > 0 } captureRuntimeLockPath &&
+                    localProfile.CaptureRuntimeLockFileSha256 is { Length: 64 } &&
+                    Directory.Exists(captureRuntimeDirectory) && File.Exists(captureRuntimeLockPath))
+                {
+                    coreProjectCaptureAvailable = true;
+                    coreProjectCaptureUnavailableReason = string.Empty;
+                }
+                else if (localProfile.Schema is (CSharpHlsProducerLocalProfile.LocalSchemaWithCaptureRuntime or
+                             CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute))
+                    coreProjectCaptureUnavailableReason = "Project capture unavailable: the v3/v4 profile's pinned capture SDK runtime or lock file is missing.";
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+            { coreProjectCaptureUnavailableReason = "Project capture unavailable: local runtime profile refused · " + ex.Message; }
+        }
         window.Content = body;
         UpdateExportState();
         void OnOwnerClosed(object sender, WindowEventArgs e) { if (!closed) window.Close(); }
         owner.Closed += OnOwnerClosed;
-        window.Closed += (_, _) => { closed = true; cancellation.Cancel(); completion.TrySetResult(null); };
+        window.Closed += (_, _) => { closed = true; cancellation.Cancel(); producerCancellation?.Cancel(); completion.TrySetResult(null); };
         try { window.Activate(); await completion.Task; }
         finally { owner.Closed -= OnOwnerClosed; }
+    }
+
+    private static string SummarizeRequest(ReadOnlyMemory<byte> requestBytes)
+    {
+        using JsonDocument document = JsonDocument.Parse(requestBytes, new JsonDocumentOptions { MaxDepth = 32 });
+        JsonElement root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("schemaVersion", out JsonElement schema) ||
+            schema.ValueKind != JsonValueKind.String ||
+            schema.GetString() is not { } schemaVersion ||
+            !schemaVersion.StartsWith("circuitweave.csharp-hls-request/v", StringComparison.Ordinal))
+            throw new InvalidDataException("Selected JSON is not a versioned Core C# HLS request.");
+        string captureScope = StudioCSharpHlsRequestCaptureScope.Describe(requestBytes);
+        JsonElement snapshot = RequiredRequestObject(root, "snapshot");
+        JsonElement symbol = RequiredRequestObject(root, "root");
+        JsonElement intent = RequiredRequestObject(root, "intent");
+        string Text(JsonElement element, string name) => element.TryGetProperty(name, out JsonElement value) &&
+            value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "(missing)";
+        string companionSha = root.TryGetProperty("companion", out JsonElement companion)
+            ? Text(companion, "sha256") : "(missing)";
+        return "Frozen Core request · " + Text(root, "schemaVersion") + " · profile " + Text(root, "profileId") +
+            "\n" + captureScope +
+            "\nTarget framework: " + Text(snapshot, "targetFramework") +
+            "\nSource root: " + Text(snapshot, "sourceRoot") +
+            "\nSelected root: " + Text(symbol, "metadataType") + "." + Text(symbol, "member") +
+            " · module " + Text(intent, "moduleName") + " · semantic ID " + Text(intent, "semanticId") +
+            "\nCompanion SHA-256: " + companionSha;
+    }
+
+    private static string SummarizeCaptureAndContext(ReadOnlyMemory<byte> captureBytes,
+        ReadOnlyMemory<byte> semanticContextBytes)
+    {
+        using JsonDocument capture = JsonDocument.Parse(captureBytes,
+            new JsonDocumentOptions { MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
+        using JsonDocument context = JsonDocument.Parse(semanticContextBytes,
+            new JsonDocumentOptions { MaxDepth = 16, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
+        JsonElement captureRoot = capture.RootElement;
+        JsonElement contextRoot = context.RootElement;
+        string RequiredText(JsonElement owner, string name, string label)
+        {
+            if (owner.ValueKind != JsonValueKind.Object || !owner.TryGetProperty(name, out JsonElement value) ||
+                value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(value.GetString()))
+                throw new InvalidDataException(label + " is missing string " + name + ".");
+            return value.GetString()!;
+        }
+
+        string captureSchema = RequiredText(captureRoot, "schemaVersion", "Core capture");
+        if (captureSchema is not ("circuitweave.csharp-hls-sdk-project-capture/v1" or
+            "circuitweave.csharp-hls-sdk-project-capture/v2") ||
+            RequiredText(captureRoot, "status", "Core capture") != "CapturedSdkEvaluatedCompileItems")
+            throw new InvalidDataException("Selected file is not a supported evaluated Core project capture.");
+        string coverage = RequiredText(captureRoot, "coverage", "Core capture");
+        if (coverage != "ProjectEvaluated" || !captureRoot.TryGetProperty("snapshot", out JsonElement snapshot) ||
+            snapshot.ValueKind != JsonValueKind.Object || RequiredText(snapshot, "coverage", "Core capture snapshot") != coverage)
+            throw new InvalidDataException("Selected Core capture does not contain a consistent ProjectEvaluated snapshot.");
+        if (RequiredText(contextRoot, "schemaVersion", "Core semantic context") !=
+            "circuitweave.csharp-hls-semantic-context/v1")
+            throw new InvalidDataException("Selected semantic context is not a supported Core C# HLS context.");
+        JsonElement root = RequiredRequestObject(contextRoot, "root");
+        JsonElement intent = RequiredRequestObject(contextRoot, "intent");
+        string profile = RequiredText(contextRoot, "profileId", "Core semantic context");
+        string configuration = RequiredText(contextRoot, "configuration", "Core semantic context");
+        string selectedRoot = RequiredText(root, "metadataType", "Core semantic root") + "." +
+            RequiredText(root, "member", "Core semantic root");
+        string module = RequiredText(intent, "moduleName", "Core HLS intent");
+        string companionSha = RequiredText(contextRoot, "companionSha256", "Core semantic context");
+
+        using MemoryStream requestScopeBytes = new();
+        using (Utf8JsonWriter writer = new(requestScopeBytes))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("schemaVersion", "circuitweave.csharp-hls-request/v9");
+            writer.WritePropertyName("snapshot");
+            snapshot.WriteTo(writer);
+            writer.WriteEndObject();
+        }
+        string scope = StudioCSharpHlsRequestCaptureScope.Describe(requestScopeBytes.ToArray());
+        return "Core semantic request · profile " + profile + " · " + configuration +
+            "\n" + scope + "\nSelected root: " + selectedRoot + " · module " + module +
+            "\nCompanion SHA-256: " + companionSha;
+    }
+
+    private static JsonElement RequiredRequestObject(JsonElement owner, string property)
+    {
+        if (!owner.TryGetProperty(property, out JsonElement value) || value.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Core C# HLS request is missing object '" + property + "'.");
+        return value;
+    }
+
+    private static bool GeneratorRouteReceiptBytesAgree(ReadOnlySpan<byte> bytes,
+        CSharpHlsGeneratorRouteReceipt receipt)
+    {
+        using JsonDocument document = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions { MaxDepth = 8 });
+        JsonElement root = document.RootElement;
+        string[] fields =
+        [
+            "schema", "status", "captureSha256", "hostPinsSha256", "generatorRequestSha256",
+            "requestDigest", "inputSnapshotSha256", "manifestSha256", "attestationSha256",
+            "attestationKeyId", "trustedPublicKeySha256", "hostBudgetAttestationSha256",
+            "isolationReceiptSha256", "generatedSourceCount", "zeroOutputObserved", "evidence",
+            "execution", "attachedCaptureSha256", "finalHlsRequestSha256", "producerImageSha256",
+            "producerSourceSnapshotSha256"
+        ];
+        if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != fields.Length)
+            return false;
+        HashSet<string> names = new(StringComparer.Ordinal);
+        foreach (JsonProperty property in root.EnumerateObject())
+            if (!names.Add(property.Name)) return false;
+        if (fields.Any(field => !names.Contains(field))) return false;
+
+        string Text(string name) => root.GetProperty(name).ValueKind == JsonValueKind.String
+            ? root.GetProperty(name).GetString() ?? string.Empty : string.Empty;
+        bool SameDigest(string name, string expected) =>
+            string.Equals(Text(name), expected, StringComparison.OrdinalIgnoreCase);
+        return Text("schema") == receipt.Schema && Text("status") == receipt.Status &&
+            SameDigest("captureSha256", receipt.CaptureSha256) &&
+            SameDigest("hostPinsSha256", receipt.HostPinsSha256) &&
+            SameDigest("generatorRequestSha256", receipt.GeneratorRequestSha256) &&
+            SameDigest("requestDigest", receipt.RequestDigest) &&
+            SameDigest("inputSnapshotSha256", receipt.InputSnapshotSha256) &&
+            SameDigest("manifestSha256", receipt.ManifestSha256) &&
+            SameDigest("attestationSha256", receipt.AttestationSha256) &&
+            Text("attestationKeyId") == receipt.AttestationKeyId &&
+            SameDigest("trustedPublicKeySha256", receipt.TrustedPublicKeySha256) &&
+            SameDigest("hostBudgetAttestationSha256", receipt.HostBudgetAttestationSha256) &&
+            SameDigest("isolationReceiptSha256", receipt.IsolationReceiptSha256) &&
+            root.GetProperty("generatedSourceCount").ValueKind == JsonValueKind.Number &&
+            root.GetProperty("generatedSourceCount").GetInt32() == receipt.GeneratedSourceCount &&
+            root.GetProperty("zeroOutputObserved").ValueKind is JsonValueKind.True or JsonValueKind.False &&
+            root.GetProperty("zeroOutputObserved").GetBoolean() == receipt.ZeroOutputObserved &&
+            Text("evidence") == receipt.Evidence && Text("execution") == receipt.Execution &&
+            SameDigest("attachedCaptureSha256", receipt.AttachedCaptureSha256) &&
+            SameDigest("finalHlsRequestSha256", receipt.FinalHlsRequestSha256) &&
+            SameDigest("producerImageSha256", receipt.ProducerImageSha256) &&
+            SameDigest("producerSourceSnapshotSha256", receipt.ProducerSourceSnapshotSha256);
     }
 }

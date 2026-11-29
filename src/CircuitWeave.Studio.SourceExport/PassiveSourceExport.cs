@@ -366,7 +366,7 @@ public static class PassiveSourceExport
         {
             schema = "studio.local-source-export-draft/v1",
             status = "ExportedDraft", semanticModel = "Incomplete", compiler = "CompilerNotRun",
-            handoff = "CompilerHandoffBlocked", exporterVersion = "1-draft",
+            handoff = "CompilerHandoffBlocked", coverage = "ExplicitFilesOnly", exporterVersion = "1-draft",
             diagnostics = plan.Snapshot.Diagnostics, plan.Preview.Roots, plan.Preview.Required, plan.Preview.Edges,
             plan.Preview.Files, types = plan.Snapshot.Types.Where(t => plan.Preview.Roots.Contains(t.Id) || plan.Preview.Required.Contains(t.Id)),
             inputs = plan.Snapshot.Inputs.Select(i => new { path = Relative(plan.Snapshot.Root, i.Path), sha256 = i.Digest, bytes = i.Bytes.Length }),

@@ -920,7 +920,8 @@ internal sealed class StudioRoot : Component
         }
 
         async Task OpenAsync(string candidate, bool solutionFile = false, bool reloadCurrent = false,
-            string? expectedProjectId = null, bool openSources = false, bool openHwir = false)
+            string? expectedProjectId = null, bool openSources = false, bool openHwir = false,
+            string? producerRequestSha256 = null, byte[]? producerReceiptBytes = null)
         {
             _physicalYosysGate.Cancel();
             _physicalNextpnrGate.Cancel();
@@ -955,12 +956,17 @@ internal sealed class StudioRoot : Component
             setMessage("Inspecting publication and validating artifact bytes…");
             try
             {
+                if ((producerReceiptBytes is null) != (producerRequestSha256 is null))
+                    throw new InvalidDataException("Core C# HLS request digest and receipt must be supplied together.");
                 StudioSolutionFile? solution = solutionFile
                     ? await Task.Run(() => StudioSolutionFile.Read(candidate), ticket.token)
                     : reloadCurrent ? StudioSolutionFile.Create(candidate, sourceEditor?.LocalCSharpInputs ?? [], docs) : null;
                 if (!_loadGate.IsCurrent(ticket.epoch, ticket.token)) return;
-                StudioLoadResult<StudioWorkspaceSession> response =
-                    await _gateway.OpenAsync(solution?.Publication ?? candidate, ticket.token);
+                StudioLoadResult<StudioWorkspaceSession> response = producerReceiptBytes is not null &&
+                    producerRequestSha256 is not null
+                    ? await _gateway.OpenCSharpHlsAsync(solution?.Publication ?? candidate,
+                        producerRequestSha256, producerReceiptBytes, ticket.token)
+                    : await _gateway.OpenAsync(solution?.Publication ?? candidate, ticket.token);
                 if (!_loadGate.IsCurrent(ticket.epoch, ticket.token)) return;
                 if (!response.Success || response.Value is null)
                 {
@@ -1114,10 +1120,13 @@ internal sealed class StudioRoot : Component
             if (expectedWorkspace is null || stale || busy || toolsLoading || physicalYosysRunning || physicalNextpnrRunning || physicalOpenRoadRunning || physicalPowerRunning ||
                 input is null || input.ArtifactId != artifactId || inspection is null ||
                 !string.Equals(input.Sha256, inspection.ActualSha256, StringComparison.OrdinalIgnoreCase) ||
+                (input.ProducerRootId is not null && analysisMode != YosysWslAnalysisMode.GenericStructure) ||
                 !PhysicalWorkspaceProjection.IsExperimentTop(top) || profile?.YosysWslRuntime is null)
             {
                 setPhysicalYosysResult(new(ToolRunStatus.Blocked,
-                    "Blocked: current exact RTL candidate, top and pinned WSL Yosys runtime are required."));
+                    input?.ProducerRootId is not null
+                        ? "Blocked: Core HLS RTL has no publication-bound physical target, constraints or library. Generic structural analysis is the only available Yosys action."
+                        : "Blocked: current exact RTL candidate, top and pinned WSL Yosys runtime are required."));
                 return;
             }
 
@@ -1201,6 +1210,7 @@ internal sealed class StudioRoot : Component
                 string.Equals(x.Artifact.Id, artifactId, StringComparison.Ordinal));
             if (expectedWorkspace is null || stale || busy || toolsLoading || physicalYosysRunning ||
                 physicalNextpnrRunning || physicalOpenRoadRunning || physicalPowerRunning || input is null || input.ArtifactId != artifactId ||
+                input.ProducerRootId is not null ||
                 inspection is null || !string.Equals(input.Sha256, inspection.ActualSha256, StringComparison.OrdinalIgnoreCase) ||
                 !PhysicalWorkspaceProjection.IsExperimentTop(top) || profile?.YosysWslRuntime is null ||
                 profile.OpenRoadWslRuntime is null)
@@ -1301,7 +1311,7 @@ internal sealed class StudioRoot : Component
                 string.Equals(x.Artifact.Id, artifactId, StringComparison.Ordinal));
             if (expectedWorkspace is null || stale || busy || toolsLoading || physicalYosysRunning ||
                 physicalNextpnrRunning || physicalOpenRoadRunning || physicalPowerRunning || physicalOpenStaRunning ||
-                input is null || inspection is null || experiment is null || profile?.OpenStaWslRuntime is null ||
+                input is null || input.ProducerRootId is not null || inspection is null || experiment is null || profile?.OpenStaWslRuntime is null ||
                 profile.YosysWslRuntime is null ||
                 profile.OpenRoadWslRuntime is null || artifactId != experiment.ArtifactId || top != experiment.Top ||
                 input.ArtifactId != experiment.ArtifactId ||
@@ -1380,7 +1390,7 @@ internal sealed class StudioRoot : Component
             PhysicalRtlExperimentInput? input = PhysicalWorkspaceProjection.FindRtlExperimentInput(expectedWorkspace, stale);
             StudioArtifactInspection? inspection = expectedWorkspace?.Artifacts.SingleOrDefault(x => x.Artifact.Id == artifactId);
             if (expectedWorkspace is null || stale || busy || toolsLoading || physicalYosysRunning || physicalNextpnrRunning ||
-                physicalOpenRoadRunning || physicalPowerRunning || input is null || inspection is null || activity is null ||
+                physicalOpenRoadRunning || physicalPowerRunning || input is null || input.ProducerRootId is not null || inspection is null || activity is null ||
                 activity.ArtifactId != artifactId || input.ArtifactId != artifactId || activity.Top != top ||
                 !string.Equals(input.Sha256, activity.SourceSha256, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(input.Sha256, inspection.ActualSha256, StringComparison.OrdinalIgnoreCase) ||
@@ -1463,6 +1473,7 @@ internal sealed class StudioRoot : Component
                     AnalysisMode: YosysWslAnalysisMode.Ice40HxSynthesis, Json: not null, JsonSha256: not null,
                     SourceSha256: not null, Top: not null } ||
                 currentInput is null || currentInput.ArtifactId != artifactId ||
+                currentInput.ProducerRootId is not null ||
                 !string.Equals(currentInput.Sha256, yosysResult.SourceSha256, StringComparison.OrdinalIgnoreCase) ||
                 yosysResult.ArtifactId != artifactId || yosysResult.Top != top || yosysResult.Json is null ||
                 !PhysicalWorkspaceProjection.IsExperimentTop(top) || nextpnrProfile is null || sandboxProfile is null)
@@ -2103,6 +2114,159 @@ internal sealed class StudioRoot : Component
             () => { if (compareInventory is not null) setPreviewComparison(true); },
             CopyComparisonPreview);
 
+        async Task SelectCSharpHlsRootAsync(string rootId, string? mappedNodeId = null)
+        {
+            StudioWorkspaceSession? current = workspace;
+            if (current?.CSharpHlsDesignIndex is null || stale || busy || !DocumentsCurrent()) return;
+            (int epoch, CancellationToken token) ticket;
+            try { ticket = _loadGate.Begin(); }
+            catch (ObjectDisposedException) { return; }
+            setBusy(true);
+            setMessage("Validating selected Core C# HLS root artifacts…");
+            try
+            {
+                StudioLoadResult<StudioWorkspaceSession> selected =
+                    await CSharpHlsRootSelection.SelectAsync(current, rootId, ticket.token);
+                if (!_loadGate.IsCurrent(ticket.epoch, ticket.token)) return;
+                if (!selected.Success || selected.Value is null)
+                {
+                    setMessage("REFUSED: " + (selected.Error ?? "Root selection failed") + " · previous snapshot retained.");
+                    return;
+                }
+                if (mappedNodeId is not null && selected.Value.Graph.Nodes.Count(node => node.Id == mappedNodeId) != 1)
+                {
+                    setMessage("REFUSED: exact HWIR output node is not unique in the selected root · previous snapshot retained.");
+                    return;
+                }
+                BindingMatrixSnapshot projection = await _bindingReader.ReadAsync(selected.Value, ticket.token);
+                if (!_loadGate.IsCurrent(ticket.epoch, ticket.token) || !ReferenceEquals(workspace, current)) return;
+                _acceptedSelectionSession = selected.Value;
+                setWorkspace(selected.Value);
+                setBindings(projection);
+                setSelectedNode(mappedNodeId);
+                if (mappedNodeId is not null) CommitDocuments(docs.Open(WorkbenchView.Hwir));
+                StudioCSharpHlsRoot? selectedRoot = selected.Value.CSharpHlsDesignIndex?.Roots
+                    .SingleOrDefault(root => root.RootId == rootId);
+                setMessage("Core HLS root selected · " + rootId + " · " +
+                    (selectedRoot?.Status ?? "status unavailable") + " · RTL " +
+                    (selectedRoot?.RtlStatus ?? "status unavailable") + " · mapping " +
+                    (selectedRoot?.RtlMapping ?? "status unavailable"));
+            }
+            catch (OperationCanceledException) when (ticket.token.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                if (_loadGate.IsCurrent(ticket.epoch, ticket.token))
+                    setMessage("REFUSED: " + ex.GetType().Name + " · " + ex.Message + " · previous snapshot retained.");
+            }
+            finally { if (_loadGate.IsCurrent(ticket.epoch, ticket.token)) setBusy(false); }
+        }
+
+        void OpenCSharpHlsSource(StudioCSharpHlsRoot requestedRoot)
+        {
+            StudioWorkspaceSession? current = workspace;
+            if (current?.CSharpHlsDesignIndex is null || stale || busy || !DocumentsCurrent()) return;
+            StudioCSharpHlsRoot? root = current.CSharpHlsDesignIndex.Roots
+                .SingleOrDefault(item => item.RootId == requestedRoot.RootId);
+            StudioCSharpHlsRtlLocation? location = root?.ExactRtlLocation;
+            if (root is null || location is null)
+            {
+                setMessage("REFUSED: exact source mapping is not admitted by this publication.");
+                return;
+            }
+            StudioCapturedSourceFile[] sourceFiles = current.SourceInventory?.CapturedSourceFiles?
+                .Where(file => string.Equals(file.RelativePath, location.SourcePath, StringComparison.Ordinal))
+                .Take(2).ToArray() ?? [];
+            if (sourceFiles.Length != 1 || sourceFiles[0].Sha256.Length != 64 ||
+                !sourceFiles[0].Sha256.All(char.IsAsciiHexDigit))
+            {
+                setMessage("REFUSED: mapped relative path does not resolve to one pinned captured source file.");
+                return;
+            }
+            StudioCapturedSourceFile sourceFile = sourceFiles[0];
+            SourceWorkspaceIndex sourceIndex = SourceWorkspaceIndex.ForAcceptedSession(current);
+            SourceOutlineEntry[] matches = sourceIndex.Entries.Where(entry =>
+                entry.TextState == SourceTextState.Available && entry.File == sourceFile.Path &&
+                string.Equals(entry.FileSha256, sourceFile.Sha256, StringComparison.OrdinalIgnoreCase) &&
+                entry.Line == location.SourceLine && entry.Column == location.SourceColumn).Take(2).ToArray();
+            if (matches.Length != 1)
+            {
+                int sameFile = sourceIndex.Entries.Count(entry => entry.File == sourceFile.Path);
+                int sameLocation = sourceIndex.Entries.Count(entry => entry.File == sourceFile.Path &&
+                    entry.Line == location.SourceLine && entry.Column == location.SourceColumn);
+                setMessage("REFUSED: mapped source endpoint does not resolve to one exact captured source identity " +
+                    "(available-file rows=" + sameFile.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                    ", exact-location rows=" + sameLocation.ToString(System.Globalization.CultureInfo.InvariantCulture) + ").");
+                return;
+            }
+            SourceDocumentIdentity? identity = SourceDocumentIdentity.Capture(current, docs.Revision, matches[0]);
+            if (identity is null)
+            {
+                setMessage("REFUSED: mapped source endpoint is not represented by the accepted source inventory.");
+                return;
+            }
+            SourceEditorUiState next = (sourceEditor ?? SourceEditorUiState.Initial(current.Project.ProjectId, docs.Revision))
+                .OpenDocument(identity, matches[0]).GoTo(location.SourceLine, location.SourceColumn);
+            if (next.Notice.StartsWith("Source tab refused", StringComparison.Ordinal))
+            {
+                setMessage("REFUSED: " + next.Notice + " · previous accepted session retained.");
+                return;
+            }
+            SaveSourceEditor(next);
+            Open(WorkbenchView.Sources);
+            setMessage("Opened exact mapped captured source · " + location.SourcePath + ":" +
+                location.SourceLine + ":" + location.SourceColumn + " · HWIR and RTL remain CandidateOnly.");
+        }
+
+        void OpenCSharpHlsHwirEndpoint(StudioCSharpHlsRoot requestedRoot)
+        {
+            if (requestedRoot.ExactRtlLocation is not { } location) return;
+            _ = SelectCSharpHlsRootAsync(requestedRoot.RootId, "hwir:" + location.HwirOutputNodeId);
+        }
+
+        async Task OpenCSharpHlsRtlEndpointAsync(StudioCSharpHlsRoot requestedRoot)
+        {
+            StudioWorkspaceSession? current = workspace;
+            long revision = docs.Revision;
+            if (current?.CSharpHlsDesignIndex is null || stale || busy || !DocumentsCurrent() ||
+                requestedRoot.ExactRtlLocation is not { } location || requestedRoot.RtlArtifactId is not { } rtlId)
+                return;
+            StudioCSharpHlsRoot? root = current.CSharpHlsDesignIndex.Roots.SingleOrDefault(item =>
+                item.RootId == requestedRoot.RootId && item.ExactRtlLocation == location);
+            if (root is null) return;
+            StudioLoadResult<StudioWorkspaceSession> selected = await CSharpHlsRootSelection.SelectAsync(
+                current, root.RootId);
+            if (!selected.Success || selected.Value is null || !DocumentsCurrent() ||
+                !ReferenceEquals(workspace, current) || docs.Revision != revision)
+            {
+                setMessage("REFUSED: exact RTL endpoint validation failed · previous accepted session retained.");
+                return;
+            }
+            StudioArtifactInspection? rtlArtifact = current.Artifacts.SingleOrDefault(item =>
+                item.Artifact.Id == rtlId && item.Artifact.Kind == StudioArtifactKind.SystemVerilog);
+            ArtifactDocumentIdentity? key = rtlArtifact is null ? null : ArtifactDocumentIdentity.Capture(
+                current, revision, rtlArtifact);
+            RtlArtifactDocument? rtlDocument = RtlWorkspaceProjection.From(current, revision).SingleOrDefault(item =>
+                item.Identity.HasExactIdentity(current.Project.ProjectId, revision, rtlId,
+                    root.RtlSha256 ?? string.Empty, "Code"));
+            if (key is null || rtlDocument?.CanDisplay != true)
+            {
+                setMessage("REFUSED: exact RTL artifact cannot be opened as a bounded code document.");
+                return;
+            }
+            int lineCount = RtlTextProjection.Create(rtlDocument.Text).Page(0).Count;
+            if (location.RtlLine > lineCount)
+            {
+                setMessage("REFUSED: mapped RTL line is outside the bounded code view.");
+                return;
+            }
+            DocumentWorkspace next = docs.OpenArtifact(current, key)
+                .SelectArtifactLine(key, location.RtlLine, lineCount);
+            CommitDocuments(next);
+            setMessage("Opened exact mapped RTL location · " + location.RtlModule + "." +
+                location.RtlSignal + " @ " + location.RtlLine + ":" + location.RtlColumn +
+                " · CandidateOnly; verification NotRun.");
+        }
+
         Element RenderStage(WorkbenchView view, bool isSelected) => WorkspaceRouter.Render(view, isSelected,
             workspace, Open, () => _ = BrowseAsync(),
             selectedNode, SelectNode, stale, docs.Revision, ShowSourceDetails,
@@ -2155,6 +2319,10 @@ internal sealed class StudioRoot : Component
             runVeribleFormat: RunVeribleFormatAsync,
             runIverilogCompileCheck: RunIverilogCompileCheckAsync,
             physicalHint: physicalHint,
+            selectCSharpHlsRoot: rootId => _ = SelectCSharpHlsRootAsync(rootId),
+            openCSharpHlsSource: OpenCSharpHlsSource,
+            openCSharpHlsHwirEndpoint: OpenCSharpHlsHwirEndpoint,
+            openCSharpHlsRtlEndpoint: root => _ = OpenCSharpHlsRtlEndpointAsync(root),
             preparePhysical: hint =>
             {
                 if (!DocumentsCurrent() || !hint.IsCurrent(workspace, docs.Revision, stale)) return;
@@ -2187,6 +2355,8 @@ internal sealed class StudioRoot : Component
             () => _ = BrowseSolutionAsync(false), () => _ = BrowseSolutionAsync(true),
             () => _ = HardwareSourceExportDialog.ShowAsync(ImportOwner(), () => _acceptedSelectionSession?.ProjectPath,
                 path => OpenAsync(path, openSources: true), path => OpenAsync(path, openHwir: true),
+                (path, requestSha, receipt) => OpenAsync(path, openSources: true,
+                    producerRequestSha256: requestSha, producerReceiptBytes: receipt),
                 RepositorySamplePath is null ? null : Path.GetDirectoryName(RepositorySamplePath))));
 
         Element documents = Component<DocumentTabHost, DocumentTabProps>(new(

@@ -362,6 +362,40 @@ internal static class PhysicalWorkspaceSmoke
                 { Artifact = rtlCandidate.Artifact with { Sha256 = DigestB } }), false)
                 .Prerequisites[0].State == PhysicalPrerequisiteState.NotSupported,
             "S08 ambiguous or altered RTL candidate cannot be selected by order or label");
+
+        string csharpRtlText = "// generated candidate\nmodule hls_add(input logic [31:0] a);\nendmodule\n";
+        byte[] csharpRtlBytes = Encoding.UTF8.GetBytes(csharpRtlText);
+        string csharpRtlSha = Convert.ToHexString(SHA256.HashData(csharpRtlBytes));
+        StudioArtifactInspection csharpRtl = Artifact("rtl-csharp-add", StudioArtifactKind.SystemVerilog,
+            "text/plain", csharpRtlSha, csharpRtlSha, csharpRtlBytes.Length, csharpRtlBytes.Length);
+        StudioArtifactInspection otherRootRtl = Artifact("rtl-csharp-other", StudioArtifactKind.SystemVerilog,
+            "text/plain", DigestB, DigestB);
+        StudioCSharpHlsRoot csharpRoot = new("root-add", "CandidateHwirPublished", "CWHLS0000",
+            "Scalar HWIR candidate validated.", "hls_add", "hwir-add", DigestA, DigestA,
+            "CandidateOnly", "Unmapped", csharpRtl.Artifact.Id, csharpRtlSha, "CWHLS0000", "");
+        StudioWorkspaceSession multiRootSession = Session(csharpRtl, otherRootRtl) with
+        {
+            CSharpHlsDesignIndex = new(CSharpHlsDesignIndexReader.SchemaV2, "csharp-snapshot",
+                DigestA, csharpRoot.RootId, [csharpRoot]),
+            SelectedCSharpHlsRootId = csharpRoot.RootId,
+            RtlPreviews = [new(csharpRtl.Artifact.Id, "test-only/rtl-csharp-add.sv", csharpRtlSha,
+                true, csharpRtlBytes.Length, csharpRtlText, null)]
+        };
+        PhysicalRtlExperimentInput? selectedCsharpRootRtl =
+            PhysicalWorkspaceProjection.FindRtlExperimentInput(multiRootSession, false);
+        PhysicalWorkspaceData selectedCsharpRootPhysical = PhysicalWorkspaceProjection.Build(multiRootSession, false);
+        check(selectedCsharpRootRtl is { ArtifactId: "rtl-csharp-add", ProducerRootId: "root-add", ProducerTop: "hls_add" } &&
+              Prerequisite(selectedCsharpRootPhysical, "Published RTL candidate").State == PhysicalPrerequisiteState.Inspected &&
+              Prerequisite(selectedCsharpRootPhysical, "Published RTL candidate").Detail.Contains("target-bound constraints/library", StringComparison.Ordinal) &&
+              Prerequisite(selectedCsharpRootPhysical, "Constraints / SDC").State == PhysicalPrerequisiteState.Unknown &&
+              Prerequisite(selectedCsharpRootPhysical, "Libraries / corners").State == PhysicalPrerequisiteState.Unknown,
+            "S08 selected Core HLS root resolves its exact RTL/top across a multi-root publication without inventing physical pins");
+        check(PhysicalWorkspaceProjection.FindRtlExperimentInput(multiRootSession with
+                { SelectedCSharpHlsRootId = "unknown-root" }, false) is null &&
+              PhysicalWorkspaceProjection.FindRtlExperimentInput(multiRootSession with
+                { RtlPreviews = [new(csharpRtl.Artifact.Id, "test-only/rtl-csharp-add.sv", csharpRtlSha,
+                    true, csharpRtlBytes.Length, csharpRtlText.Replace("hls_add", "wrong_top", StringComparison.Ordinal), null)] }, false) is null,
+            "S08 selected Core HLS root refuses unknown selection and producer-top/RTL marker mismatch");
         StudioWorkspaceSession incompleteRtlSession = Session(rtlCandidate) with
         {
             Artifacts = new[] { rtlCandidate }.Concat(Enumerable.Range(0,

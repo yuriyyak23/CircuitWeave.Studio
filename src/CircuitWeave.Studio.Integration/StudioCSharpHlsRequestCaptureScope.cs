@@ -1,0 +1,141 @@
+using System.Text.Json;
+
+namespace CircuitWeave.Studio.Integration;
+
+/// <summary>Bounded request-scope summary for the one-use Core producer approval UI.</summary>
+public static class StudioCSharpHlsRequestCaptureScope
+{
+    public const int MaximumRequestBytes = 384 * 1024 * 1024;
+    private const int MaximumRows = 1_000_000;
+
+    public static string Describe(ReadOnlyMemory<byte> requestBytes)
+    {
+        if (requestBytes.Length is < 1 or > MaximumRequestBytes)
+            throw new InvalidDataException("Core request is empty or exceeds the capture-scope reader bound.");
+
+        using JsonDocument document = JsonDocument.Parse(requestBytes,
+            new JsonDocumentOptions { MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
+        JsonElement root = document.RootElement;
+        RequireObject(root, "Core request");
+        RequireUniqueProperties(root, "Core request");
+        string schema = RequiredString(root, "schemaVersion", "Core request");
+        const string schemaPrefix = "circuitweave.csharp-hls-request/v";
+        if (!schema.StartsWith(schemaPrefix, StringComparison.Ordinal) ||
+            !int.TryParse(schema.AsSpan(schemaPrefix.Length), out int version) || version is < 2 or > 10)
+            throw new InvalidDataException("Core request schema version is not supported by the capture-scope reader.");
+        string captureIdentity = "";
+        if (version == 10)
+        {
+            if (!root.TryGetProperty("captureSha256", out JsonElement captureShaValue) ||
+                captureShaValue.ValueKind != JsonValueKind.String || captureShaValue.GetString() is not { Length: 64 } captureSha ||
+                !captureSha.All(Uri.IsHexDigit))
+                throw new InvalidDataException("Core request v10 is missing its exact capture SHA-256 identity.");
+            captureIdentity = " · capture " + captureSha.ToLowerInvariant();
+        }
+
+        JsonElement snapshot = RequiredObject(root, "snapshot", "Core request");
+        RequireUniqueProperties(snapshot, "Core request snapshot");
+        string coverage = RequiredString(snapshot, "coverage", "Core request snapshot");
+        int sourceFiles = CountArrayRecursively(snapshot, "sources", depth: 0);
+        int metadataReferences = CountArrayRecursively(snapshot, "metadataReferences", depth: 0);
+        int projectNodes = CountProjectNodes(snapshot, depth: 0);
+
+        if (coverage == "ProjectEvaluated")
+        {
+            string compileItemMode = RequiredString(snapshot, "compileItemMode", "ProjectEvaluated snapshot");
+            if (compileItemMode is not ("ExplicitIncludes" or "SdkDefaults"))
+                throw new InvalidDataException("ProjectEvaluated request has an unsupported Compile item mode.");
+            return "Capture scope: ProjectEvaluated · " + compileItemMode + " · " +
+                projectNodes.ToString(System.Globalization.CultureInfo.InvariantCulture) + " project node(s) · " +
+                sourceFiles.ToString(System.Globalization.CultureInfo.InvariantCulture) + " source file(s) · " +
+                metadataReferences.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                " metadata reference(s)" + captureIdentity + ". Core's bounded SDK evaluation profile; this is not an unrestricted full .NET build.";
+        }
+
+        if (coverage == "ExplicitFilesOnly")
+        {
+            if (snapshot.TryGetProperty("compileItemMode", out JsonElement mode) && mode.ValueKind != JsonValueKind.Null)
+                throw new InvalidDataException("ExplicitFilesOnly request must not claim an evaluated Compile item mode.");
+            return "Capture scope: ExplicitFilesOnly · " +
+                sourceFiles.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                " explicitly listed source file(s)" + captureIdentity + ". SDK project evaluation and ProjectReference closure are not captured.";
+        }
+
+        throw new InvalidDataException("Core request capture coverage is unsupported.");
+    }
+
+    private static int CountProjectNodes(JsonElement node, int depth)
+    {
+        if (depth > 32) throw new InvalidDataException("Core project graph exceeds its depth bound.");
+        int count = 1;
+        foreach (JsonElement child in ProjectReferences(node))
+            count = AddBounded(count, CountProjectNodes(child, depth + 1));
+        return count;
+    }
+
+    private static int CountArrayRecursively(JsonElement node, string propertyName, int depth)
+    {
+        if (depth > 32) throw new InvalidDataException("Core project graph exceeds its depth bound.");
+        int count = RequiredArray(node, propertyName, "Core project node").GetArrayLength();
+        foreach (JsonElement child in ProjectReferences(node))
+            count = AddBounded(count, CountArrayRecursively(child, propertyName, depth + 1));
+        return count;
+    }
+
+    private static IEnumerable<JsonElement> ProjectReferences(JsonElement node)
+    {
+        if (!node.TryGetProperty("projectReferences", out JsonElement references)) yield break;
+        if (references.ValueKind != JsonValueKind.Array || references.GetArrayLength() > MaximumRows)
+            throw new InvalidDataException("Core projectReferences must be a bounded array.");
+        foreach (JsonElement child in references.EnumerateArray())
+        {
+            RequireObject(child, "Core project reference");
+            RequireUniqueProperties(child, "Core project reference");
+            yield return child;
+        }
+    }
+
+    private static int AddBounded(int left, int right)
+    {
+        if (right < 0 || left > MaximumRows - right)
+            throw new InvalidDataException("Core capture inventory exceeds its row bound.");
+        return left + right;
+    }
+
+    private static JsonElement RequiredObject(JsonElement owner, string property, string context)
+    {
+        if (!owner.TryGetProperty(property, out JsonElement value) || value.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException(context + " is missing object " + property + ".");
+        return value;
+    }
+
+    private static JsonElement RequiredArray(JsonElement owner, string property, string context)
+    {
+        if (!owner.TryGetProperty(property, out JsonElement value) || value.ValueKind != JsonValueKind.Array ||
+            value.GetArrayLength() > MaximumRows)
+            throw new InvalidDataException(context + " is missing a bounded array " + property + ".");
+        return value;
+    }
+
+    private static string RequiredString(JsonElement owner, string property, string context)
+    {
+        if (!owner.TryGetProperty(property, out JsonElement value) || value.ValueKind != JsonValueKind.String ||
+            string.IsNullOrWhiteSpace(value.GetString()))
+            throw new InvalidDataException(context + " is missing string " + property + ".");
+        return value.GetString()!;
+    }
+
+    private static void RequireObject(JsonElement value, string context)
+    {
+        if (value.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException(context + " must be a JSON object.");
+    }
+
+    private static void RequireUniqueProperties(JsonElement value, string context)
+    {
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (JsonProperty property in value.EnumerateObject())
+            if (!seen.Add(property.Name))
+                throw new InvalidDataException(context + " contains a duplicate property.");
+    }
+}

@@ -59,7 +59,10 @@ public sealed record StudioWorkspaceSession(
     StudioSmtNominationRepeatCandidate? SmtNominationRepeatCandidate = null,
     StudioTypedSlotFactsRunReceipt? TypedSlotFactsRunReceipt = null,
     IReadOnlyList<StudioPhysicalReportPreview>? PhysicalReportPreviews = null,
-    IReadOnlyList<StudioYosysNetlistPreview>? YosysNetlistPreviews = null)
+    IReadOnlyList<StudioYosysNetlistPreview>? YosysNetlistPreviews = null,
+    StudioCSharpHlsDesignIndex? CSharpHlsDesignIndex = null,
+    string? ProjectManifestSha256 = null,
+    StudioCSharpHlsProducerReceipt? CSharpHlsProducerReceipt = null)
 {
     /// <summary>
     /// Whether every admitted artifact was pinned by the publication manifest. This describes
@@ -67,6 +70,9 @@ public sealed record StudioWorkspaceSession(
     /// </summary>
     public StudioArtifactSetCoherence ArtifactSetCoherence =>
         StudioArtifactSetCoherenceProjector.Project(Artifacts);
+
+    /// <summary>Root selected from the admitted Core design index; selection does not add target or physical constraints.</summary>
+    public string? SelectedCSharpHlsRootId { get; init; }
 }
 
 public enum StudioArtifactSetCoherence
@@ -191,7 +197,8 @@ public sealed record StudioSourceInventory(string Project, string Configuration,
     string? ProducerAdmissionDisposition = null, bool IsLocalDraft = false);
 public sealed record StudioSourceReachabilitySummary(string ReportSha256, string RootAssembly, string RootSymbol, int TypeCount, bool ProducerCheckedEdges = false);
 public sealed record StudioSourceReachability(int Depth, string? ParentAssembly, string? ParentSymbol, string? EdgeKind, string? FromMember);
-public sealed record StudioCapturedSourceFile(string Path, string Sha256, long Length);
+public sealed record StudioCapturedSourceFile(string Path, string Sha256, long Length,
+    string? RelativePath = null);
 public sealed record StudioGeneratedSourceFile(string Path, string Sha256, long Length, string Generator, string HintName);
 public sealed record StudioGeneratedSourceProvenance(string Path, string Sha256, string ManifestSha256, string Status);
 public sealed record StudioBridgeModelInventory(string SourceIndexSha256, string SemanticReportSha256,

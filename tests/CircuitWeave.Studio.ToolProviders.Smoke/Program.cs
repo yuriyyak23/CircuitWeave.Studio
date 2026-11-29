@@ -5,9 +5,218 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.WaveformViewers;
+
+static async Task RunCaptureRuntimeLockSmokeAsync()
+{
+    string stageRoot = Path.Combine(Path.GetTempPath(), "cw-capture-runtime-lock-smoke-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(stageRoot);
+    try
+    {
+        string runtimeRoot = Path.Combine(stageRoot, "dotnet");
+        SortedDictionary<string, byte[]> runtimeFiles = new(StringComparer.Ordinal)
+        {
+            ["dotnet"] = [0x7f, (byte)'E', (byte)'L', (byte)'F', .. new byte[14], 0x3e, 0x00],
+            ["sdk/11.0.100/MSBuild.dll"] = Encoding.UTF8.GetBytes("fixture-msbuild"),
+            ["sdk/11.0.100/useSharedDesignerContext.txt"] = [],
+            ["sdk/11.0.100/Sdks/Microsoft.NET.Sdk.targets"] = Encoding.UTF8.GetBytes("fixture-targets"),
+            ["packs/Microsoft.NETCore.App.Ref/10.0.15/ref/net10.0/System.Runtime.dll"] = Encoding.UTF8.GetBytes("net10-ref"),
+            ["packs/Microsoft.NETCore.App.Ref/11.0.0/ref/net11.0/System.Runtime.dll"] = Encoding.UTF8.GetBytes("net11-ref")
+        };
+        foreach ((string relative, byte[] bytes) in runtimeFiles)
+        {
+            string path = Path.Combine(runtimeRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllBytesAsync(path, bytes);
+        }
+        string lockPath = Path.Combine(stageRoot, "csharp-hls-capture-runtime-lock.json");
+        byte[] lockBytes = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = CSharpHlsCaptureRuntimeSnapshot.LockSchema,
+            runtime = "dotnet-sdk-msbuild-reference-packs",
+            rid = "linux-x64",
+            sdkVersion = CSharpHlsCaptureRuntimeSnapshot.PinnedSdkVersion,
+            referencePacks = new[]
+            {
+                new { targetFramework = "net10.0", version = "10.0.15", path = "packs/Microsoft.NETCore.App.Ref/10.0.15/ref/net10.0" },
+                new { targetFramework = "net11.0", version = "11.0.0", path = "packs/Microsoft.NETCore.App.Ref/11.0.0/ref/net11.0" }
+            },
+            fileCount = runtimeFiles.Count,
+            totalBytes = runtimeFiles.Values.Sum(bytes => (long)bytes.Length),
+            files = runtimeFiles.Select(pair => new
+            {
+                path = pair.Key,
+                bytes = pair.Value.Length,
+                sha256 = Convert.ToHexString(SHA256.HashData(pair.Value)).ToLowerInvariant(),
+                executable = pair.Key == "dotnet"
+            }).ToArray()
+        });
+        await File.WriteAllBytesAsync(lockPath, lockBytes);
+        string lockSha = Convert.ToHexString(SHA256.HashData(lockBytes)).ToLowerInvariant();
+        CSharpHlsCaptureRuntimeProfile profile = new(runtimeRoot, lockPath, lockSha);
+        CSharpHlsCaptureRuntimeSnapshot snapshot = await CSharpHlsCaptureRuntimeSnapshot.CaptureAsync(profile);
+        string stagedRoot = Path.Combine(stageRoot, "staged-dotnet");
+        await snapshot.CopyToAsync(stagedRoot);
+        CSharpHlsCaptureRuntimeSnapshot staged = await CSharpHlsCaptureRuntimeSnapshot.CaptureAsync(
+            profile with { RuntimeDirectory = stagedRoot });
+        if (snapshot.IdentitySha256 != staged.IdentitySha256 || staged.FileCount != runtimeFiles.Count ||
+            new FileInfo(Path.Combine(stagedRoot, "sdk/11.0.100/useSharedDesignerContext.txt")).Length != 0)
+            throw new Exception("Capture runtime staging changed the locked image identity.");
+
+        string launcherPath = Path.Combine(stageRoot, "cw-run-nobody-bind-data");
+        byte[] launcher = Encoding.UTF8.GetBytes("fixture launcher");
+        await File.WriteAllBytesAsync(launcherPath, launcher);
+        string localProfilePath = Path.Combine(stageRoot, "csharp-hls-host-profile.json");
+        string firtoolSha = "bf8e606a0bae8d059a369f4dd3047e490143f0803deb0baf55af08368e6ee8b2";
+        byte[] localProfileBytes = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = CSharpHlsProducerLocalProfile.LocalSchemaWithCaptureRuntime,
+            distribution = "Ubuntu-24.04",
+            runtimeDirectory = Path.Combine(stageRoot, "producer-runtime"),
+            lockFilePath = Path.Combine(stageRoot, "producer-lock.json"),
+            lockFileSha256 = new string('a', 64),
+            sourceHead = new string('b', 40),
+            sourceSnapshotSha256 = new string('c', 64),
+            firtoolWslPath = "/usr/local/bin/cw-firtool-1.160.0",
+            firtoolSha256 = firtoolSha,
+            firtoolVersion = "1.160.0",
+            firtoolRuntimeDirectory = Path.Combine(stageRoot, "firtool-runtime"),
+            firtoolRuntimeLockPath = Path.Combine(stageRoot, "firtool-lock.json"),
+            firtoolRuntimeLockSha256 = new string('d', 64),
+            bindDataLauncherPath = launcherPath,
+            bindDataLauncherSha256 = Convert.ToHexString(SHA256.HashData(launcher)).ToLowerInvariant(),
+            captureRuntimeDirectory = runtimeRoot,
+            captureRuntimeLockFilePath = lockPath,
+            captureRuntimeLockFileSha256 = lockSha
+        });
+        await File.WriteAllBytesAsync(localProfilePath, localProfileBytes);
+        CSharpHlsProducerLocalProfile localProfile = await CSharpHlsProducerLocalProfile.ReadAsync(localProfilePath);
+        CSharpHlsCaptureRuntimeSnapshot fromHostProfile = await CSharpHlsProducerHost.CaptureRuntimeSnapshotAsync(
+            localProfile.ToRuntimeProfile());
+        if (fromHostProfile.IdentitySha256 != snapshot.IdentitySha256)
+            throw new Exception("Versioned Studio local profile did not preserve capture runtime identity.");
+
+        bool wrongLockShaRefused = false;
+        try
+        {
+            _ = await CSharpHlsCaptureRuntimeSnapshot.CaptureAsync(profile with { LockFileSha256 = new string('0', 64) });
+        }
+        catch (InvalidDataException) { wrongLockShaRefused = true; }
+        if (!wrongLockShaRefused) throw new Exception("Capture runtime accepted a mismatched external lock SHA.");
+
+        string extraFile = Path.Combine(runtimeRoot, "unlisted.bin");
+        await File.WriteAllTextAsync(extraFile, "unlisted");
+        bool extraFileRefused = false;
+        try { _ = await CSharpHlsCaptureRuntimeSnapshot.CaptureAsync(profile); }
+        catch (InvalidDataException) { extraFileRefused = true; }
+        File.Delete(extraFile);
+        if (!extraFileRefused) throw new Exception("Capture runtime lock accepted an unlisted file in its directory.");
+
+        await File.AppendAllTextAsync(Path.Combine(runtimeRoot, "sdk/11.0.100/MSBuild.dll"), "mutated");
+        string failedStage = Path.Combine(stageRoot, "failed-dotnet");
+        bool changedFileRefused = false;
+        try { await snapshot.CopyToAsync(failedStage); }
+        catch (InvalidDataException) { changedFileRefused = true; }
+        if (!changedFileRefused || Directory.Exists(failedStage))
+            throw new Exception("Capture runtime staging accepted a file changed after lock validation or left partial output.");
+        Console.WriteLine("PASS capture runtime lock verifies Linux SDK closure, SHA-pinned copy, wrong-lock, extra-file and mutation refusals.");
+    }
+    finally
+    {
+        string fullStage = Path.GetFullPath(stageRoot);
+        if (!fullStage.StartsWith(Path.GetFullPath(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Capture runtime smoke cleanup path escaped the temp directory.");
+        if (Directory.Exists(fullStage)) Directory.Delete(fullStage, recursive: true);
+    }
+}
+
+static void RunProjectCaptureReceiptSmoke()
+{
+    string captureSha = new('a', 64), treeSha = new('b', 64), captureRuntimeSha = new('c', 64);
+    string imageSha = new('d', 64), sourceSha = new('e', 64), systemSha = new('f', 64);
+    string stdoutSha = new('1', 64), stderrSha = new('2', 64);
+    byte[] request = Encoding.UTF8.GetBytes("""
+        {"captureSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","configuration":"Debug","snapshot":{"targetFramework":"net10.0"}}
+        """);
+    CSharpHlsProjectCaptureHostReceipt receipt = new(
+        "circuitweave.studio.csharp-hls-project-capture-host-receipt/v1", "nonce-1", "src/App.csproj",
+        treeSha, 1024, 3, captureSha, captureRuntimeSha, imageSha, sourceSha, systemSha,
+        "net10.0", "Debug", "bounded-test-boundary", 0, stdoutSha, stderrSha, 512, 2, 16);
+    CSharpHlsProducerRuntimeProfile profile = new("Ubuntu-24.04", "C:\\runtime", "C:\\lock.json",
+        new string('0', 64), new string('0', 40), "/usr/local/bin/firtool", new string('0', 64), "1.160.0")
+    { SourceSnapshotSha256 = sourceSha };
+    string? digest = CSharpHlsProducerHost.ValidateProjectCaptureReceipt(request, profile,
+        receipt, imageSha, sourceSha, systemSha);
+    if (digest is not { Length: 64 } || !digest.All(Uri.IsHexDigit))
+        throw new Exception("Matching project capture receipt did not produce a bounded SHA-256 identity.");
+    string expectedDigest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(receipt,
+        new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }))).ToLowerInvariant();
+    if (!string.Equals(digest, expectedDigest, StringComparison.Ordinal))
+        throw new Exception("Project capture receipt digest differs from the exact camel-case receipt serialized into the publication envelope.");
+
+    bool captureMismatchRefused = false;
+    try
+    {
+        _ = CSharpHlsProducerHost.ValidateProjectCaptureReceipt(request, profile,
+            receipt with { CaptureSha256 = new string('9', 64) }, imageSha, sourceSha, systemSha);
+    }
+    catch (InvalidDataException) { captureMismatchRefused = true; }
+    if (!captureMismatchRefused)
+        throw new Exception("Project capture receipt with a mismatched capture SHA was accepted.");
+    Console.WriteLine("PASS project capture receipt binds request capture SHA, TFM/configuration and Core/WSL identities; mismatch refused.");
+}
+
+if (args.Length == 1 && args[0] == "--csharp-hls-project-capture-receipt-smoke")
+{
+    RunProjectCaptureReceiptSmoke();
+    return;
+}
+
+if (args.Length == 1 && args[0] == "--csharp-hls-capture-runtime-lock-smoke")
+{
+    await RunCaptureRuntimeLockSmokeAsync();
+    return;
+}
+if (args.Length == 4 && args[0] == "--validate-csharp-hls-capture-runtime")
+{
+    CSharpHlsCaptureRuntimeSnapshot snapshot = await CSharpHlsCaptureRuntimeSnapshot.CaptureAsync(
+        new CSharpHlsCaptureRuntimeProfile(args[1], args[2], args[3]));
+    Console.WriteLine($"PASS locked capture runtime v2 · SDK {snapshot.SdkVersion} · {snapshot.FileCount} files · {snapshot.TotalBytes} bytes · identity {snapshot.IdentitySha256}");
+    return;
+}
+if (args.Length == 5 && args[0] == "--validate-csharp-hls-generator-route-runtime")
+{
+    CSharpHlsGeneratorRouteProfile routeProfile = new(
+        CSharpHlsGeneratorRouteHost.ProfileSchema, "Ubuntu", args[1], args[2], args[3], args[4],
+        "C:\\pins.json", new string('0', 64), "C:\\trusted-public-key.pem", new string('0', 64),
+        "smoke-key", "/sys/fs/cgroup", "/root/cw-roslyn/staging", "/etc/circuitweave",
+        "/etc/cw-roslyn/generator-attestation-private.pem");
+    CSharpHlsGeneratorRouteRuntimeSnapshot routeRuntime =
+        await CSharpHlsGeneratorRouteRuntimeSnapshot.CaptureAsync(routeProfile);
+    Console.WriteLine($"PASS complete locked Core generator-route root · {routeRuntime.Files.Count} files · {routeRuntime.TotalBytes} bytes · {routeRuntime.IdentitySha256}");
+    return;
+}
+if (args.Length == 6 && args[0] == "--csharp-hls-project-capture-live-host")
+{
+    CSharpHlsProducerLocalProfile local = await CSharpHlsProducerLocalProfile.ReadAsync(args[1]);
+    ExternalToolProfile tools = await ExternalToolProfileReader.ReadAsync(
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!, "external-tools.local.json"));
+    YosysWslRuntimeProfile host = tools.YosysWslRuntime ??
+        throw new InvalidDataException("Pinned WSL cgroup and bubblewrap profile is missing.");
+    CSharpHlsProjectCaptureRun? capture = await CSharpHlsProducerHost.RunApprovedProjectCaptureAsync(
+        local.ToRuntimeProfile(), host, local.ToCaptureRuntimeProfile(), args[2], args[3], args[4], args[5],
+        preview => Task.FromResult<CSharpHlsProjectCaptureApproval?>(preview.ApproveOnce()));
+    if (capture is null || capture.CaptureBytes.Length != capture.HostReceipt.CaptureBytes ||
+        !string.Equals(Convert.ToHexString(SHA256.HashData(capture.CaptureBytes)), capture.CaptureSha256,
+            StringComparison.OrdinalIgnoreCase) ||
+        !string.Equals(capture.CaptureSha256, capture.HostReceipt.CaptureSha256, StringComparison.OrdinalIgnoreCase))
+        throw new InvalidDataException("Live Core project capture did not return the exact host-receipted capture bytes.");
+    Console.WriteLine($"PASS bounded project capture · {capture.HostReceipt.TargetFramework}/{capture.HostReceipt.Configuration} · {capture.HostReceipt.CapturedSourceCount} sources · capture {capture.CaptureSha256} · evaluator {capture.HostReceipt.CaptureRuntimeIdentitySha256}");
+    return;
+}
 
 if (args.Length == 1 && args[0] == "--intel8080-runtime-lock-smoke")
 {
@@ -33,6 +242,449 @@ if (args.Length == 7 && args[0] == "--intel8080-stage-smoke")
 if (args.Length == 4 && args[0] == "--intel8080-envelope-smoke")
 {
     await Intel8080EnvelopeSmoke.RunAsync(args[1], args[2], args[3]);
+    return;
+}
+if (args.Length == 1 && args[0] == "--csharp-hls-receipt-toolchain-smoke")
+{
+    const string firtoolSha = "bf8e606a0bae8d059a369f4dd3047e490143f0803deb0baf55af08368e6ee8b2";
+    const string requestJson = """
+        {"toolchain":{"sdkVersion":"11.0.100","languageVersion":"15.0","roslynVersion":"5.12.0.0","backendId":"circt","circtExecutablePath":"/usr/local/bin/cw-firtool-1.160.0","circtExecutableSha256":"bf8e606a0bae8d059a369f4dd3047e490143f0803deb0baf55af08368e6ee8b2"}}
+        """;
+    const string goodReceiptJson = """
+        {"schema":"circuitweave.csharp-hls-receipt/v1","toolchain":{"sdkVersion":"11.0.100","languageVersion":"15.0","roslynVersion":"5.12.0.0","backendId":"circt","firtoolVersion":"1.160.0","firtoolSha256":"bf8e606a0bae8d059a369f4dd3047e490143f0803deb0baf55af08368e6ee8b2"},"rtl":{"status":"CandidateOnly","firtoolSha256":"bf8e606a0bae8d059a369f4dd3047e490143f0803deb0baf55af08368e6ee8b2"}}
+        """;
+    CSharpHlsProducerRuntimeProfile testProfile = new("Ubuntu", "C:\\runtime", "C:\\lock.json",
+        new string('a', 64), new string('b', 40), "/usr/local/bin/cw-firtool-1.160.0", firtoolSha, "1.160.0");
+    byte[] requestBytes = Encoding.UTF8.GetBytes(requestJson);
+    CSharpHlsProducerHost.ValidateRequestToolchain(requestBytes, testProfile);
+    JsonObject wrongPathRequest = JsonNode.Parse(requestJson)!.AsObject();
+    wrongPathRequest["toolchain"]!["circtExecutablePath"] = "/usr/local/libexec/circuitweave-p00/firtool-1.160.0/bin/firtool";
+    bool wrongPathRejectedWithDetails = false;
+    try
+    {
+        CSharpHlsProducerHost.ValidateRequestToolchain(
+            Encoding.UTF8.GetBytes(wrongPathRequest.ToJsonString()), testProfile);
+    }
+    catch (InvalidDataException error)
+    {
+        wrongPathRejectedWithDetails = error.Message.Contains("/usr/local/libexec/circuitweave-p00/firtool-1.160.0/bin/firtool", StringComparison.Ordinal) &&
+            error.Message.Contains("/usr/local/bin/cw-firtool-1.160.0", StringComparison.Ordinal);
+    }
+    if (!wrongPathRejectedWithDetails) throw new Exception("Mismatched Core firtool path was not refused with request and profile paths.");
+    CSharpHlsProducerHost.ValidateProducerReceiptToolchain(Encoding.UTF8.GetBytes(goodReceiptJson), requestBytes, testProfile);
+    JsonObject badReceipt = JsonNode.Parse(goodReceiptJson)!.AsObject();
+    JsonObject badRtl = badReceipt["rtl"]?.AsObject() ?? throw new InvalidDataException("Test receipt omitted RTL.");
+    badRtl["firtoolSha256"] = new string('0', 64);
+    bool wrongRtlPinRejected = false;
+    try
+    {
+        CSharpHlsProducerHost.ValidateProducerReceiptToolchain(
+            Encoding.UTF8.GetBytes(badReceipt.ToJsonString()), requestBytes, testProfile);
+    }
+    catch (InvalidDataException) { wrongRtlPinRejected = true; }
+    if (!wrongRtlPinRejected) throw new Exception("Mismatched Core RTL receipt firtool SHA was accepted.");
+    Console.WriteLine("PASS Core request path mismatch names request and profile paths; receipt toolchain pin matches; mismatched RTL firtool SHA refused.");
+    return;
+}
+if (args.Length == 4 && args[0] == "--csharp-hls-host-profile")
+{
+    CSharpHlsProducerLocalProfile local = await CSharpHlsProducerLocalProfile.ReadAsync(args[1]);
+    ExternalToolProfile tools = await ExternalToolProfileReader.ReadAsync(args[2]);
+    YosysWslRuntimeProfile host = tools.YosysWslRuntime ??
+        throw new InvalidDataException("Pinned WSL sandbox profile is missing.");
+    byte[] request = await File.ReadAllBytesAsync(args[3]);
+    byte[] projectAttestationRequest = Encoding.UTF8.GetBytes(
+        "{\"schemaVersion\":\"circuitweave.csharp-hls-request/v10\",\"snapshot\":{" +
+        "\"projectReferences\":[{\"generatorAttestation\":{\"keyId\":\"test\"}}]}}");
+    bool nestedAttestationRequiresKey = false;
+    try
+    {
+        _ = await CSharpHlsProducerHost.PrepareAsync(local.ToRuntimeProfile() with
+        {
+            GeneratorAttestationPublicKeyPath = null,
+            GeneratorAttestationPublicKeySha256 = null,
+            GeneratorAttestationKeyId = null
+        }, host, projectAttestationRequest);
+    }
+    catch (InvalidDataException error)
+    {
+        nestedAttestationRequiresKey = error.Message.Contains("generator attestation public key", StringComparison.Ordinal);
+    }
+    if (!nestedAttestationRequiresKey)
+        throw new Exception("A v10 ProjectReference generator attestation was not recognized as requiring the pinned key.");
+    Console.WriteLine("PASS v10 ProjectReference generator attestation requires the separately pinned trust key.");
+    bool badPinRejected = false;
+    try
+    {
+        _ = await CSharpHlsProducerHost.PrepareAsync(local.ToRuntimeProfile() with
+            { LockFileSha256 = new string('0', 64) }, host, request);
+    }
+    catch (InvalidDataException) { badPinRejected = true; }
+    if (!badPinRejected) throw new Exception("Changed local Core runtime lock pin was accepted.");
+    Console.WriteLine("PASS changed local Core runtime lock pin rejected before approval.");
+    await using CSharpHlsProducerRunPreview preview = await CSharpHlsProducerHost.PrepareAsync(
+        local.ToRuntimeProfile(), host, request);
+    Console.WriteLine("PASS local Core host profile, Core runtime, WSL runtime and 118-file firtool closure pinned · " +
+        preview.RequestSha256 + " · " + preview.Boundary);
+    return;
+}
+if (args.Length == 4 && args[0] == "--csharp-hls-capture-live-host")
+{
+    string localProfilePath = args[1];
+    CSharpHlsProducerLocalProfile local = await CSharpHlsProducerLocalProfile.ReadAsync(localProfilePath);
+    ExternalToolProfile tools = await ExternalToolProfileReader.ReadAsync(
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(localProfilePath))!, "external-tools.local.json"));
+    YosysWslRuntimeProfile host = tools.YosysWslRuntime ??
+        throw new InvalidDataException("Pinned WSL cgroup and bubblewrap profile is missing.");
+    byte[] capture = await File.ReadAllBytesAsync(args[2]);
+    byte[] context = await File.ReadAllBytesAsync(args[3]);
+    string captureSha = Convert.ToHexString(SHA256.HashData(capture)).ToLowerInvariant();
+    CSharpHlsProducerRuntimeProfile producer = local.ToRuntimeProfile();
+    JsonNode mismatchContext = JsonNode.Parse(context) ?? throw new InvalidDataException("Semantic context JSON is empty.");
+    string captureConfiguration;
+    using (JsonDocument captureDocument = JsonDocument.Parse(capture))
+        captureConfiguration = captureDocument.RootElement.GetProperty("configuration").GetString() ?? "";
+    mismatchContext["configuration"] = captureConfiguration == "Debug" ? "Release" : "Debug";
+    bool mismatchedConfigurationRejected = false;
+    try
+    {
+        _ = await CSharpHlsProducerHost.PrepareFromCaptureAsync(producer, host, capture, captureSha,
+            JsonSerializer.SerializeToUtf8Bytes(mismatchContext));
+    }
+    catch (InvalidDataException ex) when (ex.Message.Contains("configuration must match", StringComparison.Ordinal))
+    { mismatchedConfigurationRejected = true; }
+    if (!mismatchedConfigurationRejected)
+        throw new InvalidDataException("Studio host accepted a semantic context from a different build configuration.");
+
+    bool badCapturePinRejected = false;
+    try
+    {
+        _ = await CSharpHlsProducerHost.PrepareFromCaptureAsync(producer, host, capture,
+            new string('0', 64), context);
+    }
+    catch (InvalidDataException) { badCapturePinRejected = true; }
+    if (!badCapturePinRejected)
+        throw new InvalidDataException("Studio host accepted a capture whose external SHA pin did not match.");
+
+    byte[] largeContext = new byte[context.Length + 70 * 1024];
+    context.CopyTo(largeContext, 0);
+    Array.Fill(largeContext, (byte)' ', context.Length, largeContext.Length - context.Length);
+    await using CSharpHlsProducerRunPreview preview = await CSharpHlsProducerHost.PrepareFromCaptureAsync(
+        producer, host, capture, captureSha, largeContext);
+    byte[] coreFactoryRequest = await File.ReadAllBytesAsync(
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[2]))!, "request-v10.json"));
+    if (!string.Equals(Convert.ToHexString(SHA256.HashData(coreFactoryRequest)), preview.RequestSha256,
+            StringComparison.OrdinalIgnoreCase))
+        throw new InvalidDataException("Studio host factory output differs from the pinned Core request-from-capture result (host=" + preview.RequestSha256 + ", fixture=" + Convert.ToHexString(SHA256.HashData(coreFactoryRequest)) + ").");
+    CSharpHlsProducerRun run = await CSharpHlsProducerHost.RunAsync(preview, preview.ApproveOnce());
+    await using (run)
+    {
+        StudioLoadResult<StudioWorkspaceSession> opened = await new StudioWorkspaceLoader().OpenAsync(run.PublicationPath);
+        if (!opened.Success || opened.Value is null || opened.Value.SourceInventory is null ||
+            opened.Value.CapturedSourceTexts is not { Count: > 0 } ||
+            !opened.Value.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) ||
+            !opened.Value.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog))
+            throw new InvalidDataException("Studio loader refused capture-factory publication: " + opened.Error);
+        StudioCSharpHlsDesignIndex designIndex = opened.Value.CSharpHlsDesignIndex ??
+            throw new InvalidDataException("Studio loader did not admit the Core C# HLS design index.");
+        bool hasLocationMap = opened.Value.Artifacts.Any(item =>
+            item.Artifact.Id == CSharpHlsDesignIndexReader.LocationMapArtifactId);
+        bool invalidLocation = designIndex.Roots.Any(root =>
+            root.RtlMapping == "ExactLocationCandidate" && root.ExactRtlLocation is null ||
+            root.RtlMapping == "Unmapped" && root.ExactRtlLocation is not null ||
+            root.RtlMapping is not ("ExactLocationCandidate" or "Unmapped"));
+        if (designIndex.Schema != CSharpHlsDesignIndexReader.SchemaV3 || !hasLocationMap || invalidLocation)
+            throw new InvalidDataException("Studio publication did not retain a manifest-bound v3 location map with exact or fail-closed mappings: schema=" +
+                designIndex.Schema + ", locationMap=" + hasLocationMap + ", mappings=" +
+                string.Join(",", designIndex.Roots.Select(root => root.RtlMapping + (root.ExactRtlLocation is null ? "" : ":exact"))) + ".");
+        StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
+            run.ProducerReceipt, run.HostReceipt.RequestSha256, opened.Value,
+            run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
+        if (!string.Equals(receipt.CaptureSha256, captureSha, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(receipt.ProducerImageSha256, run.HostReceipt.ProducerImageSha256, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(receipt.ProducerSourceSnapshotSha256, run.HostReceipt.ProducerSourceSnapshotSha256,
+                StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Studio receipt did not bind the exact capture and Core runtime identities.");
+        string publicationRoot = Directory.GetParent(Path.GetDirectoryName(run.PublicationPath)!)!.FullName;
+        await File.WriteAllBytesAsync(Path.Combine(publicationRoot, "producer-receipt.json"), run.ProducerReceipt);
+        run.KeepPublication();
+        Console.WriteLine("PASS Core request-from-capture -> WSL producer -> Studio loader · capture " + captureSha +
+            " · request " + preview.RequestSha256 + " · image " + run.HostReceipt.ProducerImageSha256 +
+            " · source snapshot " + run.HostReceipt.ProducerSourceSnapshotSha256 +
+            " · publication manifest " + run.HostReceipt.ManifestSha256 + " · Studio snapshot " + receipt.SnapshotSha256 +
+            " · " + opened.Value.CapturedSourceTexts.Count + " source(s)");
+    }
+    return;
+}
+if (args.Length == 6 && args[0] == "--csharp-hls-project-capture-producer-live-host")
+{
+    string localProfilePath = Path.GetFullPath(args[1]);
+    string projectRoot = Path.GetFullPath(args[2]);
+    string projectRelativePath = args[3];
+    string targetFramework = args[4];
+    byte[] context = await File.ReadAllBytesAsync(args[5]);
+    CSharpHlsProducerLocalProfile local = await CSharpHlsProducerLocalProfile.ReadAsync(localProfilePath);
+    if (local.Schema != CSharpHlsProducerLocalProfile.LocalSchemaWithGeneratorRoute ||
+        local.GeneratorRouteProfile is null)
+        throw new InvalidDataException("Project capture smoke requires the pinned generator-route host profile v4.");
+    ExternalToolProfile tools = await ExternalToolProfileReader.ReadAsync(
+        Path.Combine(Path.GetDirectoryName(localProfilePath)!, "external-tools.local.json"));
+    YosysWslRuntimeProfile host = tools.YosysWslRuntime ??
+        throw new InvalidDataException("Pinned WSL cgroup and bubblewrap profile is missing.");
+
+    bool approvalWasSkipped = false;
+    try
+    {
+        _ = await CSharpHlsProducerHost.RunApprovedProjectCaptureAsync(local.ToRuntimeProfile(), host,
+            local.ToCaptureRuntimeProfile(), projectRoot, "../outside.csproj", targetFramework, "Debug",
+            _ => { approvalWasSkipped = true; return Task.FromResult<CSharpHlsProjectCaptureApproval?>(null); });
+    }
+    catch (InvalidDataException) { }
+    if (approvalWasSkipped)
+        throw new InvalidDataException("Project capture requested approval for a project path outside its selected read root.");
+    Console.WriteLine("PASS project path outside selected root refused before approval.");
+
+    CSharpHlsProjectCaptureRun? capture = await CSharpHlsProducerHost.RunApprovedProjectCaptureAsync(
+        local.ToRuntimeProfile(), host, local.ToCaptureRuntimeProfile(), projectRoot, projectRelativePath,
+        targetFramework, "Debug", preview => Task.FromResult<CSharpHlsProjectCaptureApproval?>(preview.ApproveOnce()));
+    if (capture is null) throw new InvalidDataException("Approved Core project capture unexpectedly cancelled.");
+    if (CSharpHlsGeneratorRouteHost.ClassifyCapture(capture.CaptureBytes) != CSharpHlsGeneratorRouteNeed.RequiredForRoot)
+        throw new InvalidDataException("Live project route fixture did not capture root analyzer inputs.");
+
+    CSharpHlsGeneratorRouteRun? generatorRoute = await CSharpHlsGeneratorRouteHost.RunApprovedAsync(
+        local.GeneratorRouteProfile, local.ToRuntimeProfile(), capture.CaptureBytes, context,
+        preview => Task.FromResult<CSharpHlsGeneratorRouteApproval?>(preview.ApproveOnce()));
+    if (generatorRoute is null) throw new InvalidDataException("Approved Core generator route unexpectedly cancelled.");
+
+    await using CSharpHlsProducerRunPreview producerPreview = await CSharpHlsProducerHost.PrepareAsync(
+        local.ToRuntimeProfile(), host, generatorRoute.FinalRequestBytes, CancellationToken.None,
+        capture.HostReceipt, generatorRoute);
+    CSharpHlsProducerRun run = await CSharpHlsProducerHost.RunAsync(
+        producerPreview, producerPreview.ApproveOnce());
+    await using (run)
+    {
+        StudioLoadResult<StudioWorkspaceSession> opened = await new StudioWorkspaceLoader().OpenAsync(run.PublicationPath);
+        if (!opened.Success || opened.Value is null || opened.Value.SourceInventory is null ||
+            opened.Value.CapturedSourceTexts is not { Count: > 0 } ||
+            !opened.Value.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) ||
+            !opened.Value.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog))
+            throw new InvalidDataException("Studio loader refused project-capture publication: " + opened.Error);
+        StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
+            run.ProducerReceipt, run.HostReceipt.RequestSha256, opened.Value,
+            run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
+        if (run.HostReceipt.ProjectCaptureReceipt is not { } captureReceipt ||
+            run.HostReceipt.GeneratorRouteReceipt is not { } generatorReceipt ||
+            run.HostReceipt.GeneratorRouteReceiptBytes is not { Length: > 0 } generatorReceiptBytes ||
+            !string.Equals(run.HostReceipt.GeneratorRouteReceiptSha256,
+                Convert.ToHexString(SHA256.HashData(generatorReceiptBytes)).ToLowerInvariant(), StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(generatorReceipt.CaptureSha256, capture.CaptureSha256, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(generatorReceipt.FinalHlsRequestSha256,
+                Convert.ToHexString(SHA256.HashData(generatorRoute.FinalRequestBytes)).ToLowerInvariant(), StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(captureReceipt.CaptureSha256, receipt.CaptureSha256, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(run.HostReceipt.ProjectCaptureReceiptSha256, Convert.ToHexString(SHA256.HashData(
+                JsonSerializer.SerializeToUtf8Bytes(captureReceipt, new JsonSerializerOptions
+                { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = false }))).ToLowerInvariant(), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Project capture receipt was not bound to the accepted producer publication.");
+        run.KeepPublication();
+        Console.WriteLine("PASS selected .csproj → pinned capture → one-use root generator route → producer → loader · " +
+            captureReceipt.ProjectRelativePath + " · capture " + receipt.CaptureSha256 +
+            " · route receipt " + run.HostReceipt.GeneratorRouteReceiptSha256 +
+            " · request " + receipt.RequestSha256 + " · manifest " + receipt.ManifestSha256 +
+            " · snapshot " + receipt.SnapshotSha256 + " · Sources " + opened.Value.CapturedSourceTexts.Count +
+            " / HWIR " + opened.Value.Artifacts.Count(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) +
+            " / RTL " + opened.Value.Artifacts.Count(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog));
+    }
+    return;
+}
+if (args.Length == 2 && args[0] == "--csharp-hls-root-switch")
+{
+    StudioLoadResult<StudioWorkspaceSession> opened = await new StudioWorkspaceLoader().OpenAsync(args[1]);
+    if (!opened.Success || opened.Value is null)
+        throw new InvalidDataException("Studio loader refused multi-root publication: " + opened.Error);
+    StudioWorkspaceSession accepted = opened.Value;
+    StudioCSharpHlsDesignIndex index = accepted.CSharpHlsDesignIndex ??
+        throw new InvalidDataException("Publication has no admitted C# HLS design index.");
+    StudioCSharpHlsRoot[] candidates = index.Roots.Where(root =>
+        root.Status == "CandidateHwirPublished" && root.HwirArtifactId is not null).ToArray();
+    if (candidates.Length < 2)
+        throw new InvalidDataException("Multi-root check needs at least two published HWIR roots.");
+    foreach (StudioCSharpHlsRoot root in candidates.Take(2))
+    {
+        StudioLoadResult<StudioWorkspaceSession> selected = await CSharpHlsRootSelection.SelectAsync(
+            accepted, root.RootId);
+        if (!selected.Success || selected.Value is null || selected.Value.Graph is null ||
+            selected.Value.Graph.Nodes.Count == 0 ||
+            (root.RtlStatus == "CandidateOnly" && (selected.Value.RtlPreviews is not { Count: 1 } rtlPreviews ||
+                rtlPreviews[0].ArtifactId != root.RtlArtifactId)))
+            throw new InvalidDataException("Root selection did not bind the selected HWIR/RTL for " + root.RootId + ": " + selected.Error);
+        Console.WriteLine("PASS selected root " + root.RootId + " · HWIR " + root.HwirArtifactId +
+            " · RTL " + (root.RtlArtifactId ?? "none") + " · mapping " + root.RtlMapping);
+    }
+    StudioLoadResult<StudioWorkspaceSession> unknown = await CSharpHlsRootSelection.SelectAsync(
+        accepted, "root:missing-csharp-hls-root");
+    if (unknown.Success || unknown.Value is not null || accepted.CSharpHlsDesignIndex != index)
+        throw new InvalidDataException("Unknown root did not fail while preserving the accepted publication.");
+    Console.WriteLine("PASS unknown root refused; original accepted multi-root snapshot retained · " +
+        index.Roots.Count + " roots · " + candidates.Length + " published");
+    return;
+}
+if (args.Length == 11 && args[0] == "--csharp-hls-live-host")
+{
+    string runtimeRoot = Path.GetFullPath(args[2]);
+    string lockPath = Path.Combine(runtimeRoot, "studio-runtime.lock.json");
+    string firtoolRuntimeRoot = Path.GetFullPath(args[7]);
+    string firtoolRuntimeLockPath = Path.GetFullPath(args[8]);
+    string requestPath = Path.GetFullPath(args[10]);
+    ExternalToolProfile external = await ExternalToolProfileReader.ReadAsync(args[1]);
+    CSharpHlsProducerLocalProfile localHost = await CSharpHlsProducerLocalProfile.ReadAsync(
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!, "csharp-hls-producer.local.json"));
+    YosysWslRuntimeProfile system = external.YosysWslRuntime ??
+        throw new InvalidDataException("Pinned WSL cgroup and bubblewrap runtime is missing.");
+    CSharpHlsProducerRuntimeProfile producer = new(system.Distribution, runtimeRoot, lockPath,
+        args[3], args[4], args[5], args[6], "1.160.0")
+    {
+        SourceSnapshotSha256 = localHost.SourceSnapshotSha256,
+        FirtoolRuntimeDirectory = firtoolRuntimeRoot,
+        FirtoolRuntimeLockPath = firtoolRuntimeLockPath,
+        FirtoolRuntimeLockSha256 = args[9],
+        BindDataLauncherPath = localHost.BindDataLauncherPath,
+        BindDataLauncherSha256 = localHost.BindDataLauncherSha256,
+        GeneratorAttestationPublicKeyPath = localHost.GeneratorAttestationPublicKeyPath,
+        GeneratorAttestationPublicKeySha256 = localHost.GeneratorAttestationPublicKeySha256,
+        GeneratorAttestationKeyId = localHost.GeneratorAttestationKeyId
+    };
+    byte[] request = await File.ReadAllBytesAsync(requestPath);
+    bool stalePinRejected = false;
+    try
+    {
+        _ = await CSharpHlsProducerHost.PrepareAsync(producer with { LockFileSha256 = new string('0', 64) },
+            system, request);
+    }
+    catch (InvalidDataException) { stalePinRejected = true; }
+    if (!stalePinRejected) throw new Exception("Changed Core runtime lock pin was not refused before approval.");
+    Console.WriteLine("PASS changed Core runtime lock pin refused before host staging.");
+    bool staleFirtoolRuntimeRejected = false;
+    try
+    {
+        _ = await CSharpHlsProducerHost.PrepareAsync(producer with { FirtoolRuntimeLockSha256 = new string('0', 64) },
+            system, request);
+    }
+    catch (InvalidDataException) { staleFirtoolRuntimeRejected = true; }
+    if (!staleFirtoolRuntimeRejected) throw new Exception("Changed firtool dependency lock pin was not refused before approval.");
+    Console.WriteLine("PASS changed firtool dependency lock pin refused before host staging.");
+    CSharpHlsProducerRunPreview preview = await CSharpHlsProducerHost.PrepareAsync(producer, system, request);
+    try
+    {
+        CSharpHlsRunApproval approval = preview.ApproveOnce();
+        await using CSharpHlsProducerRun run = await CSharpHlsProducerHost.RunAsync(preview, approval);
+        using (JsonDocument coreReceipt = JsonDocument.Parse(run.ProducerReceipt))
+        {
+            JsonElement rtl = coreReceipt.RootElement.GetProperty("rtl");
+            Console.WriteLine("CORE_RTL=" + rtl.GetProperty("status").GetString() + "/" +
+                rtl.GetProperty("code").GetString() + ":" + rtl.GetProperty("message").GetString());
+            JsonElement roots = coreReceipt.RootElement.GetProperty("designIndex").GetProperty("roots");
+            foreach (JsonElement root in roots.EnumerateArray().Where(item => item.TryGetProperty("rtlStatus", out _)))
+                Console.WriteLine("CORE_ROOT_RTL=" + root.GetProperty("rootId").GetString() + "/" +
+                    root.GetProperty("rtlStatus").GetString() + "/" + root.GetProperty("rtlCode").GetString());
+        }
+        StudioLoadResult<StudioWorkspaceSession> opened = await new StudioWorkspaceLoader().OpenAsync(run.PublicationPath);
+        if (!opened.Success || opened.Value is null)
+            throw new InvalidDataException("Studio loader refused Core host publication: " + opened.Error);
+        StudioWorkspaceSession session = opened.Value;
+        if (session.SourceInventory is null || session.CapturedSourceTexts is not { Count: > 0 } ||
+            !session.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) ||
+            !session.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog))
+            throw new InvalidDataException("Studio loader did not admit Sources, HWIR and RTL in one publication snapshot. " +
+                "sourceInventory=" + (session.SourceInventory is not null) + "; capturedSources=" +
+                (session.CapturedSourceTexts?.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "null") +
+                "; kinds=" + string.Join(',', session.Artifacts.Select(item => item.Artifact.Kind).Distinct()) +
+                "; sourceDiagnostics=" + string.Join(" | ", session.Diagnostics.Where(item =>
+                    item.Contains("source", StringComparison.OrdinalIgnoreCase))));
+        StudioCSharpHlsProducerReceipt producerReceipt = CSharpHlsProducerReceiptReader.Read(
+            run.ProducerReceipt, preview.RequestSha256, session,
+            run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
+        bool producerImageMismatchRejected = false;
+        try
+        {
+            _ = CSharpHlsProducerReceiptReader.Read(run.ProducerReceipt, preview.RequestSha256, session,
+                new string('0', 64), run.HostReceipt.ProducerSourceSnapshotSha256);
+        }
+        catch (InvalidDataException) { producerImageMismatchRejected = true; }
+        if (!producerImageMismatchRejected)
+            throw new InvalidDataException("Studio accepted a Core producer receipt from a different runtime image.");
+        JsonObject identityBoundReceipt = JsonNode.Parse(run.ProducerReceipt.ToArray())!.AsObject();
+        identityBoundReceipt["captureSha256"] = new string('c', 64);
+        identityBoundReceipt["producerImageSha256"] = new string('a', 64);
+        identityBoundReceipt["producerSourceSnapshotSha256"] = new string('b', 64);
+        byte[] identityBoundReceiptBytes = JsonSerializer.SerializeToUtf8Bytes(identityBoundReceipt);
+        StudioCSharpHlsProducerReceipt identityBoundReceiptModel = CSharpHlsProducerReceiptReader.Read(
+            identityBoundReceiptBytes, preview.RequestSha256, session);
+        if (identityBoundReceiptModel.CaptureSha256 != new string('c', 64) ||
+            identityBoundReceiptModel.ProducerImageSha256 != new string('a', 64) ||
+            identityBoundReceiptModel.ProducerSourceSnapshotSha256 != new string('b', 64))
+            throw new InvalidDataException("Studio receipt reader did not expose capture and producer image/source identity pins.");
+        JsonObject incompleteIdentityReceipt = JsonNode.Parse(identityBoundReceiptBytes)!.AsObject();
+        incompleteIdentityReceipt.Remove("producerSourceSnapshotSha256");
+        bool incompleteIdentityRejected = false;
+        try
+        {
+            _ = CSharpHlsProducerReceiptReader.Read(JsonSerializer.SerializeToUtf8Bytes(incompleteIdentityReceipt),
+                preview.RequestSha256, session);
+        }
+        catch (InvalidDataException) { incompleteIdentityRejected = true; }
+        if (!incompleteIdentityRejected)
+            throw new InvalidDataException("Studio receipt reader accepted an image identity without its source snapshot digest.");
+        JsonObject malformedCaptureReceipt = JsonNode.Parse(identityBoundReceiptBytes)!.AsObject();
+        malformedCaptureReceipt["captureSha256"] = "not-a-sha256";
+        bool malformedCaptureRejected = false;
+        try
+        {
+            _ = CSharpHlsProducerReceiptReader.Read(JsonSerializer.SerializeToUtf8Bytes(malformedCaptureReceipt),
+                preview.RequestSha256, session);
+        }
+        catch (InvalidDataException) { malformedCaptureRejected = true; }
+        if (!malformedCaptureRejected)
+            throw new InvalidDataException("Studio receipt reader accepted a malformed capture SHA-256.");
+        StudioLoadResult<StudioWorkspaceSession> selected = await CSharpHlsRootSelection.SelectAsync(
+            session, session.CSharpHlsDesignIndex?.DefaultRootId ?? "");
+        if (!selected.Success || selected.Value?.RtlPreviews is not { Count: 1 } ||
+            string.IsNullOrWhiteSpace(selected.Value.RtlText))
+            throw new InvalidDataException("Studio root selector did not open the default root's HWIR and RTL: " + selected.Error);
+        StudioLoadResult<StudioWorkspaceSession> unknownRoot = await CSharpHlsRootSelection.SelectAsync(
+            session, "root:missing-csharp-hls-root");
+        if (unknownRoot.Success || unknownRoot.Value is not null ||
+            unknownRoot.Error is not { Length: > 0 } || session.CSharpHlsDesignIndex?.DefaultRootId !=
+                (selected.Value.CSharpHlsDesignIndex?.DefaultRootId))
+            throw new InvalidDataException("Studio root selector did not fail closed for an unknown root without replacing the accepted snapshot.");
+        bool badReceiptRejected = false;
+        try
+        {
+            _ = CSharpHlsProducerReceiptReader.Read(run.ProducerReceipt,
+                new string('0', 64), session);
+        }
+        catch (InvalidDataException) { badReceiptRejected = true; }
+        if (!badReceiptRejected) throw new InvalidDataException("Studio receipt reader accepted a different request SHA.");
+        string publicationRoot = Directory.GetParent(Path.GetDirectoryName(run.PublicationPath)!)!.FullName;
+        await File.WriteAllBytesAsync(Path.Combine(publicationRoot, "producer-receipt.json"),
+            run.ProducerReceipt.ToArray());
+        run.KeepPublication();
+    Console.WriteLine("PASS Core producer ran in WSL cgroup v2 + closed bubblewrap filesystem · " +
+            run.HostReceipt.OutputFiles.Count + " output files · loader source count " + session.CapturedSourceTexts.Count +
+            " · HWIR " + session.Artifacts.Count(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) +
+            " · RTL " + session.Artifacts.Count(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog) +
+            " · receipt " + producerReceipt.RequestSha256 + " · firtool runtime " +
+            run.HostReceipt.FirtoolRuntimeIdentitySha256 + " · manifest " + run.HostReceipt.ManifestSha256);
+        Console.WriteLine("PASS Studio default root opened HWIR + RTL; unknown root and mismatched request SHA refused without replacing the accepted snapshot.");
+        Console.WriteLine("PUBLICATION=" + run.PublicationPath);
+        Console.WriteLine("PRODUCER_REQUEST_SHA256=" + run.HostReceipt.RequestSha256);
+        Console.WriteLine("HOST_BOUNDARY=" + run.HostReceipt.Boundary);
+        bool replayRejected = false;
+        try { _ = await CSharpHlsProducerHost.RunAsync(preview, approval); }
+        catch (UnauthorizedAccessException) { replayRejected = true; }
+        if (!replayRejected) throw new Exception("Consumed C# HLS approval grant was reusable.");
+        Console.WriteLine("PASS consumed approval grant refused on replay.");
+    }
+    finally { await preview.DisposeAsync(); }
     return;
 }
 
@@ -4844,7 +5496,12 @@ else if (args.Length == 2 && args[0] == "--installation-report")
         else Console.WriteLine("SKIP: installation report has no Verilator declaration; no file was selected or launched.");
     }
 }
-else if (args.Length != 0) throw new ArgumentException("Use --installation-report <path>, --python-inventory <base> <venv>, --python-eda-report <report> <venv>, --probe-circt <profile>, --probe-circt-firtool <profile>, --probe-yosys <profile>, --probe-vvp <profile>, or --probe-slang-version <profile>.");
+else if (args.Length == 1 && args[0] == "--wsl-root-generator-route-probe")
+{
+    await RootGeneratorRouteSmoke.RunAsync();
+    return;
+}
+else if (args.Length != 0) throw new ArgumentException("Use --installation-report <path>, --python-inventory <base> <venv>, --python-eda-report <report> <venv>, --probe-circt <profile>, --probe-circt-firtool <profile>, --probe-yosys <profile>, --probe-vvp <profile>, --probe-slang-version <profile>, or --wsl-root-generator-route-probe.");
 await VerilatorRuntimeSmoke.RunAsync();
 Console.WriteLine($"S17 positive/negative smoke complete: {assertions} assertions. No EDA binaries required.");
 

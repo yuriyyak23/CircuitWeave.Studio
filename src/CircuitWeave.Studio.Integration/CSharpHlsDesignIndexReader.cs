@@ -1,0 +1,257 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using CircuitWeave.Studio.Contracts;
+
+namespace CircuitWeave.Studio.Integration;
+
+public sealed record StudioCSharpHlsRtlLocation(string SourcePath, int SourceLine, int SourceColumn,
+    string HwirOutputNodeId, string RtlModule, string RtlSignal, int RtlLine, int RtlColumn);
+
+public sealed record StudioCSharpHlsRoot(string RootId, string Status, string Code, string Message,
+    string? ModuleName, string? HwirArtifactId, string? HwirSha256, string? CanonicalHwirSha256,
+    string RtlStatus, string RtlMapping, string? RtlArtifactId, string? RtlSha256,
+    string RtlCode, string RtlMessage, StudioCSharpHlsRtlLocation? ExactRtlLocation = null);
+
+public sealed record StudioCSharpHlsDesignIndex(string Schema, string SnapshotSha256, string CompanionSha256,
+    string DefaultRootId, IReadOnlyList<StudioCSharpHlsRoot> Roots);
+
+/// <summary>Reads Core's bounded design index and optional location map after the loader has admitted their bytes.</summary>
+public static class CSharpHlsDesignIndexReader
+{
+    public const string ArtifactId = "csharp-hls-design-index";
+    public const string SchemaV2 = "circuitweave.csharp-hls-design-index/v2";
+    public const string SchemaV3 = "circuitweave.csharp-hls-design-index/v3";
+    public const string Schema = SchemaV3;
+    public const string LocationMapArtifactId = "csharp-hls-rtl-location-map";
+    public const string LocationMapSchema = "circuitweave.csharp-hls-rtl-location-map/v1";
+    private const int MaxBytes = 2 * 1024 * 1024;
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = false,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+        WriteIndented = false,
+        MaxDepth = 12
+    };
+
+    public static StudioCSharpHlsDesignIndex Read(ReadOnlySpan<byte> bytes,
+        IReadOnlyList<StudioArtifactInspection> artifacts,
+        ReadOnlySpan<byte> locationMapBytes = default,
+        IReadOnlyDictionary<string, string>? capturedSourceTexts = null,
+        IReadOnlyList<StudioRtlPreview>? rtlPreviews = null,
+        StudioSourceInventory? sourceInventory = null)
+    {
+        ArgumentNullException.ThrowIfNull(artifacts);
+        if (bytes.Length is < 1 or > MaxBytes)
+            throw new InvalidDataException("C# HLS design index exceeds its 2 MiB bound.");
+        StudioArtifactInspection indexArtifact = Unique(artifacts, ArtifactId, StudioArtifactKind.CandidateRunProvenance);
+        RequireSha(bytes, indexArtifact.ActualSha256, "design index");
+        IndexDto index = JsonSerializer.Deserialize<IndexDto>(bytes, Options)
+            ?? throw new InvalidDataException("C# HLS design index is empty.");
+        if (index.Schema is not (SchemaV2 or SchemaV3) || !Digest(index.SnapshotSha256) || !Digest(index.CompanionSha256) ||
+            index.SourceOffsetUnit != "utf16" || index.Roots is null || index.Roots.Count is < 1 or > 60 ||
+            index.Roots.Select(x => x.RootId).Distinct(StringComparer.Ordinal).Count() != index.Roots.Count ||
+            index.Roots.Any(x => !SafeRootId(x.RootId)) ||
+            index.Roots.Count(x => x.RootId == index.DefaultRootId) != 1)
+            throw new InvalidDataException("C# HLS design index identity or root inventory is invalid.");
+        byte[] canonicalIndex = JsonSerializer.SerializeToUtf8Bytes(index with
+        { Roots = index.Roots.OrderBy(x => x.RootId, StringComparer.Ordinal).ToArray() }, Options);
+        if (!bytes.SequenceEqual(canonicalIndex)) throw new InvalidDataException("C# HLS design index is not canonical.");
+
+        bool isV3 = index.Schema == SchemaV3;
+        StudioArtifactInspection[] maps = artifacts.Where(x => x.Artifact.Id == LocationMapArtifactId &&
+            x.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance).ToArray();
+        LocationMapDto? map = null;
+        if (isV3)
+        {
+            if (maps.Length != 1 || locationMapBytes.IsEmpty)
+                throw new InvalidDataException("C# HLS design-index v3 requires one admitted RTL location map.");
+            if (locationMapBytes.Length > MaxBytes) throw new InvalidDataException("RTL location map exceeds its 2 MiB bound.");
+            RequireSha(locationMapBytes, maps[0].ActualSha256, "RTL location map");
+            map = JsonSerializer.Deserialize<LocationMapDto>(locationMapBytes, Options)
+                ?? throw new InvalidDataException("RTL location map is empty.");
+            byte[] canonicalMap = JsonSerializer.SerializeToUtf8Bytes(map with
+            { Roots = map.Roots?.OrderBy(x => x.RootId, StringComparer.Ordinal).ToArray() }, Options);
+            if (!locationMapBytes.SequenceEqual(canonicalMap)) throw new InvalidDataException("RTL location map is not canonical.");
+            if (map.Schema != LocationMapSchema || !EqualDigest(map.SnapshotSha256, index.SnapshotSha256) ||
+                !EqualDigest(map.CompanionSha256, index.CompanionSha256) || map.Roots is null || map.Roots.Count is < 1 or > 60 ||
+                map.Roots.Select(x => x.RootId).Distinct(StringComparer.Ordinal).Count() != map.Roots.Count ||
+                map.Roots.Any(x => x.Status is not ("ExactLocationCandidate" or "Unmapped")) ||
+                !map.Roots.SequenceEqual(map.Roots.OrderBy(x => x.RootId, StringComparer.Ordinal)) ||
+                !map.Roots.Select(x => x.RootId).ToHashSet(StringComparer.Ordinal).SetEquals(index.Roots.Select(x => x.RootId)))
+                throw new InvalidDataException("RTL location map snapshot, companion or root inventory does not match the design index.");
+        }
+        else if (maps.Length != 0 || !locationMapBytes.IsEmpty)
+            throw new InvalidDataException("C# HLS design-index v2 cannot carry an RTL location map.");
+
+        StudioCSharpHlsRoot[] roots = index.Roots.Select(root =>
+        {
+            if (string.IsNullOrWhiteSpace(root.RootId) || root.RootId.Length > 128 ||
+                root.Status is not ("CandidateHwirPublished" or "NeedsContract" or "Refused") ||
+                root.RtlStatus is not ("CandidateOnly" or "NotRun" or "Refused"))
+                throw new InvalidDataException("C# HLS root status is invalid.");
+            string? hwirId = root.DesignArtifactId;
+            if (root.Status == "CandidateHwirPublished")
+                RequireArtifact(artifacts, hwirId, StudioArtifactKind.HardwareIr, root.DesignArtifactSha256, "root HWIR");
+            else if (hwirId is not null || root.DesignArtifactSha256 is not null)
+                throw new InvalidDataException("Non-published root declares a HWIR artifact.");
+            if (root.RtlStatus == "CandidateOnly")
+                RequireArtifact(artifacts, root.RtlArtifactId, StudioArtifactKind.SystemVerilog, root.RtlArtifactSha256, "root RTL");
+            else if (root.RtlArtifactId is not null || root.RtlArtifactSha256 is not null)
+                throw new InvalidDataException("Root without candidate RTL declares an RTL artifact.");
+
+            StudioCSharpHlsRtlLocation? exactLocation = null;
+            if (!isV3)
+            {
+                if (root.RtlMapping != "Unmapped") throw new InvalidDataException("Design-index v2 only supports Unmapped RTL status.");
+            }
+            else
+            {
+                if (root.RtlMapping is not ("Unmapped" or "ExactLocationCandidate") ||
+                    root.RtlMapping == "ExactLocationCandidate" && root.RtlStatus != "CandidateOnly")
+                    throw new InvalidDataException("Design-index v3 RTL mapping status is invalid.");
+                LocationMapRowDto row = map!.Roots!.Single(x => x.RootId == root.RootId);
+                if (root.RtlMapping != (row.Status == "ExactLocationCandidate" ? "ExactLocationCandidate" : "Unmapped"))
+                    throw new InvalidDataException("Design-index RTL mapping status differs from its location map.");
+                if (row.Status == "ExactLocationCandidate")
+                {
+                    exactLocation = ValidateExactRow(root, row, artifacts, capturedSourceTexts, rtlPreviews, sourceInventory);
+                }
+                else if (row.Reason is not { Length: > 0 and <= 512 } || HasEndpoint(row))
+                    throw new InvalidDataException("Unmapped RTL row contains malformed or unexpected endpoints.");
+            }
+            return new StudioCSharpHlsRoot(root.RootId, root.Status, root.Code, Bound(root.Message), root.ModuleName,
+                hwirId, root.DesignArtifactSha256, root.CanonicalHwirSha256, root.RtlStatus, root.RtlMapping,
+                root.RtlArtifactId, root.RtlArtifactSha256, root.RtlCode, Bound(root.RtlMessage), exactLocation);
+        }).ToArray();
+        if (roots.Single(x => x.RootId == index.DefaultRootId).Status != "CandidateHwirPublished")
+            throw new InvalidDataException("C# HLS default root is not a published HWIR candidate.");
+        return new(index.Schema, index.SnapshotSha256, index.CompanionSha256, index.DefaultRootId, Array.AsReadOnly(roots));
+    }
+
+    private static StudioCSharpHlsRtlLocation ValidateExactRow(RootDto root, LocationMapRowDto row,
+        IReadOnlyList<StudioArtifactInspection> artifacts, IReadOnlyDictionary<string, string>? sources,
+        IReadOnlyList<StudioRtlPreview>? previews, StudioSourceInventory? sourceInventory)
+    {
+        if (root.Status != "CandidateHwirPublished" || root.RtlStatus != "CandidateOnly" ||
+            root.SymbolIdentitySha256 != row.SymbolIdentitySha256 || root.SourcePath != row.SourcePath ||
+            !EqualDigest(root.SourceSha256, row.SourceSha256) || root.DesignArtifactId != row.HwirArtifactId ||
+            !EqualDigest(root.CanonicalHwirSha256, row.CanonicalHwirSha256) ||
+            root.RtlArtifactId != row.RtlArtifactId || !EqualDigest(root.RtlArtifactSha256, row.RtlArtifactSha256) ||
+            row.SourceSpanStart is not int start || row.SourceSpanLength is not int length ||
+            root.DeclarationStart != start || root.DeclarationLength != length ||
+            !Digest(row.SymbolIdentitySha256) || !Digest(row.SourceSha256) || !Digest(row.SourceSpanSha256) ||
+            !Digest(row.CanonicalHwirSha256) || !Digest(row.RtlArtifactSha256) ||
+            row.Reason is not null || row.SourcePath is null || row.SourcePath.Length > 4096 || row.SourcePath.StartsWith('/') ||
+            row.SourcePath.Contains('\\') || row.SourcePath.Contains(':') ||
+            row.SourcePath.Split('/').Any(part => part is "" or "." or "..") ||
+            row.SourcePath.Any(char.IsControl) || row.HwirOutputNodeId is null || row.HwirOutputNodeId.Length > 512 ||
+            row.HwirOutputNodeId.Any(char.IsControl) || !SafeRtlIdentifier(row.RtlModule) || row.RtlSignal != "result" ||
+            row.SourceSpanLength is not (>= 1 and <= 4 * 1024 * 1024) ||
+            row.SourceLine is not > 0 || row.SourceColumn is not > 0 || row.RtlLine is not > 0 || row.RtlColumn is not > 0)
+            throw new InvalidDataException("Exact RTL location does not match its indexed root identities.");
+        _ = Unique(artifacts, row.HwirArtifactId!, StudioArtifactKind.HardwareIr);
+        StudioArtifactInspection rtl = Unique(artifacts, row.RtlArtifactId!, StudioArtifactKind.SystemVerilog);
+        if (!EqualDigest(rtl.ActualSha256, row.RtlArtifactSha256))
+            throw new InvalidDataException("Exact RTL location artifact digest is not pinned.");
+        StudioCapturedSourceFile[] sourceIdentities = sourceInventory?.CapturedSourceFiles?
+            .Where(file => file.RelativePath == row.SourcePath).Take(2).ToArray() ?? [];
+        StudioCapturedSourceFile? sourceIdentity = sourceIdentities.Length == 1 ? sourceIdentities[0] : null;
+        string? sourceText = null;
+        bool hasSourceText = sourceIdentity is not null && sources is not null &&
+            sources.TryGetValue(sourceIdentity.Path, out sourceText);
+        if (sourceIdentity is null || !EqualDigest(sourceIdentity.Sha256, row.SourceSha256) ||
+            !hasSourceText || sourceText is null ||
+            start < 0 || length < 1 || start > sourceText.Length || length > sourceText.Length - start ||
+            !EqualDigest(Sha(Encoding.UTF8.GetBytes(sourceText.Substring(start, length))), row.SourceSpanSha256) ||
+            !Coordinates(sourceText, start, row.SourceLine.Value, row.SourceColumn.Value))
+            throw new InvalidDataException("Exact RTL location source path, bytes, span or coordinates are not captured.");
+        StudioRtlPreview? preview = previews?.SingleOrDefault(x => x.ArtifactId == row.RtlArtifactId);
+        if (preview?.Text is { } previewText &&
+            (!EqualDigest(Sha(Encoding.UTF8.GetBytes(previewText)), row.RtlArtifactSha256) ||
+             !Coordinates(previewText, OffsetAt(previewText, row.RtlLine!.Value, row.RtlColumn!.Value), row.RtlLine.Value, row.RtlColumn.Value)))
+            throw new InvalidDataException("Exact RTL location coordinates do not match the available pinned preview.");
+        return new(row.SourcePath, row.SourceLine.Value, row.SourceColumn.Value, row.HwirOutputNodeId,
+            row.RtlModule!, row.RtlSignal!, row.RtlLine.Value, row.RtlColumn.Value);
+    }
+
+    private static bool Coordinates(string text, int offset, int line, int column)
+    {
+        if (offset < 0 || offset > text.Length) return false;
+        int actualLine = 1, actualColumn = 1;
+        for (int i = 0; i < offset; i++)
+        {
+            if (text[i] == '\n') { actualLine++; actualColumn = 1; }
+            else if (text[i] != '\r') actualColumn++;
+        }
+        return actualLine == line && actualColumn == column;
+    }
+
+    private static int OffsetAt(string text, int line, int column)
+    {
+        int offset = 0, currentLine = 1;
+        while (offset < text.Length && currentLine < line)
+            if (text[offset++] == '\n') currentLine++;
+        int start = offset;
+        int end = text.IndexOfAny(['\r', '\n'], start);
+        if (end < 0) end = text.Length;
+        return column < 1 || column > end - start + 1 ? -1 : start + column - 1;
+    }
+
+    private static bool HasEndpoint(LocationMapRowDto row) => row.SymbolIdentitySha256 is not null || row.SourcePath is not null ||
+        row.SourceSha256 is not null || row.SourceSpanStart is not null || row.SourceSpanLength is not null ||
+        row.SourceSpanSha256 is not null || row.SourceLine is not null || row.SourceColumn is not null ||
+        row.HwirArtifactId is not null || row.CanonicalHwirSha256 is not null || row.HwirOutputNodeId is not null ||
+        row.RtlArtifactId is not null || row.RtlArtifactSha256 is not null || row.RtlModule is not null ||
+        row.RtlSignal is not null || row.RtlLine is not null || row.RtlColumn is not null;
+
+    private static bool SafeRootId(string? value) => value is { Length: > 0 and <= 128 } &&
+        value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or ':');
+    private static bool SafeRtlIdentifier(string? value) => value is { Length: > 0 and <= 128 } &&
+        (char.IsAsciiLetter(value[0]) || value[0] == '_') &&
+        value.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '$');
+
+    private static StudioArtifactInspection Unique(IReadOnlyList<StudioArtifactInspection> artifacts, string id, StudioArtifactKind kind)
+    {
+        StudioArtifactInspection[] found = artifacts.Where(x => x.Artifact.Id == id && x.Artifact.Kind == kind).Take(2).ToArray();
+        return found.Length == 1 ? found[0] : throw new InvalidDataException("Expected one manifest-admitted " + id + " artifact.");
+    }
+    private static void RequireArtifact(IReadOnlyList<StudioArtifactInspection> artifacts, string? id,
+        StudioArtifactKind kind, string? sha, string role)
+    {
+        if (id is null || !Digest(sha)) throw new InvalidDataException(role + " identity is missing.");
+        StudioArtifactInspection item = Unique(artifacts, id, kind);
+        if (!EqualDigest(item.ActualSha256, sha)) throw new InvalidDataException(role + " SHA does not match the design index.");
+    }
+    private static void RequireSha(ReadOnlySpan<byte> bytes, string sha, string role)
+    {
+        if (!EqualDigest(Sha(bytes), sha)) throw new InvalidDataException(role + " SHA does not match the admitted manifest bytes.");
+    }
+    private static string Sha(ReadOnlySpan<byte> bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+    private static bool Digest(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
+    private static bool EqualDigest(string? left, string? right) => Digest(left) && Digest(right) &&
+        CryptographicOperations.FixedTimeEquals(Convert.FromHexString(left!), Convert.FromHexString(right!));
+    private static string Bound(string? value) => value is { Length: > 1024 } ? value[..1024] : value ?? string.Empty;
+
+    private sealed record IndexDto(string Schema, string SnapshotSha256, string CompanionSha256,
+        string DefaultRootId, IReadOnlyList<RootDto> Roots, string SourceOffsetUnit = "utf16");
+    private sealed record RootDto(string RootId, string Status, string Code, string Message,
+        string? SymbolIdentitySha256, string? SourcePath, string? SourceSha256, int? DeclarationStart,
+        int? DeclarationLength, string? ModuleName, string? DesignArtifactId, string? DesignArtifactSha256,
+        string? CanonicalHwirSha256, string? ValidatorDigest, string RtlStatus = "NotRun",
+        string RtlMapping = "Unmapped", string? RtlArtifactId = null, string? RtlArtifactSha256 = null,
+        string RtlCode = "CWHLS2100", string RtlMessage = "", IReadOnlyList<JsonElement>? Diagnostics = null,
+        bool DiagnosticsTruncated = false, string SourceHwirMappingStatus = "Unmapped",
+        IReadOnlyList<JsonElement>? SourceHwirMappings = null, int SourceHwirMappingsOmitted = 0);
+    private sealed record LocationMapDto(string Schema, string SnapshotSha256, string CompanionSha256,
+        IReadOnlyList<LocationMapRowDto>? Roots);
+    private sealed record LocationMapRowDto(string RootId, string Status, string? Reason,
+        string? SymbolIdentitySha256, string? SourcePath, string? SourceSha256,
+        int? SourceSpanStart, int? SourceSpanLength, string? SourceSpanSha256,
+        int? SourceLine, int? SourceColumn, string? HwirArtifactId, string? CanonicalHwirSha256,
+        string? HwirOutputNodeId, string? RtlArtifactId, string? RtlArtifactSha256,
+        string? RtlModule, string? RtlSignal, int? RtlLine, int? RtlColumn);
+}

@@ -5,6 +5,7 @@ internal static class WslCgroupProcessRunner
 {
     private const long MemoryLimitBytes = 4L * 1024 * 1024 * 1024;
     private const int MaximumCapturedCleanupBytes = 4096;
+    public const int MaximumReadOnlyBindDataSources = 256;
     public const string BoundaryDescription = "WSL cgroup v2 · RAM≤4096 MiB · swap=0 · PIDs≤64 · CPU≤2 cores";
 
     public static async Task<ToolProcessResult> RunAsync(IToolProcessRunner runner, string wslExe,
@@ -13,7 +14,84 @@ internal static class WslCgroupProcessRunner
         IReadOnlyDictionary<string, string> environment, int maximumOutputBytes,
         TimeSpan wallBudget, CancellationToken token, long? memoryLimitBytes = null,
         string? shellLoaderWsl = null, string? shellLibraryWsl = null,
-        Action<string>? cleanupOutputObserver = null)
+        Action<string>? cleanupOutputObserver = null,
+        IReadOnlyList<(string Path, string Sha256)>? readOnlyBindDataSources = null,
+        string? unprivilegedLauncherWsl = null,
+        IReadOnlyList<string>? runtimeExecutablePaths = null,
+        string? shellDashWsl = null)
+        => await RunCoreAsync(runner, wslExe, distribution, runtimeRootWsl, loaderWsl, libraryWsl,
+            dashWsl, guestArguments, workingDirectory, environment, maximumOutputBytes, wallBudget,
+            token, memoryLimitBytes, shellLoaderWsl, shellLibraryWsl, cleanupOutputObserver,
+            readOnlyBindDataSources, unprivilegedLauncherWsl, rootRoute: false,
+            normalRuntimeExecutablePaths: runtimeExecutablePaths, shellDashWsl: shellDashWsl).ConfigureAwait(false);
+
+    /// <summary>
+    /// Runs only Core's pinned generator-route entrypoint as root. The route itself requires root to
+    /// read the root-owned signing key and private staging/budget directories. All resource limits,
+    /// timeout, cancellation and post-run cgroup cleanup are shared with the ordinary guest path.
+    /// </summary>
+    public static Task<ToolProcessResult> RunRootGeneratorRouteAsync(IToolProcessRunner runner,
+        string wslExe, string distribution, string runtimeRootWsl, string loaderWsl,
+        string libraryWsl, string dashWsl, string pinnedPythonWsl, string driverRootWsl,
+        string coordinatorWsl, IReadOnlyList<string> routeArguments, string workingDirectory,
+        IReadOnlyList<string> executableRuntimePaths,
+        IReadOnlyDictionary<string, string> environment, int maximumOutputBytes,
+        TimeSpan wallBudget, CancellationToken token, long? memoryLimitBytes = null,
+        string? shellLoaderWsl = null, string? shellLibraryWsl = null)
+    {
+        static bool IsCanonicalGuestPath(string value) => value.Length is > 1 and <= 4096 &&
+            value[0] == '/' && !value.Any(char.IsControl) &&
+            value.Split('/').Skip(1).All(part => part.Length > 0 && part is not ("." or ".."));
+        static bool IsWithinGuestRoot(string path, string root) =>
+            path.StartsWith(root.TrimEnd('/') + "/", StringComparison.Ordinal);
+        if (!IsCanonicalGuestPath(runtimeRootWsl) || !IsCanonicalGuestPath(pinnedPythonWsl) ||
+            !IsCanonicalGuestPath(driverRootWsl) ||
+            !IsCanonicalGuestPath(coordinatorWsl) ||
+            !IsWithinGuestRoot(pinnedPythonWsl, runtimeRootWsl) ||
+            !IsWithinGuestRoot(driverRootWsl, runtimeRootWsl) ||
+            !IsWithinGuestRoot(coordinatorWsl, driverRootWsl) ||
+            !coordinatorWsl.EndsWith("/tools/linux/run-csharp-hls-generator-route.py", StringComparison.Ordinal))
+            throw new InvalidDataException("Root WSL execution is restricted to the pinned Core generator-route coordinator.");
+        ArgumentNullException.ThrowIfNull(routeArguments);
+        ArgumentNullException.ThrowIfNull(executableRuntimePaths);
+        if (executableRuntimePaths.Count is < 1 or > CSharpHlsGeneratorRouteRuntimeSnapshot.MaximumFileCount ||
+            executableRuntimePaths.Any(path => path.Length is < 1 or > 1024 || path.StartsWith('/') ||
+                path.Contains('\\') || path.Any(char.IsControl) ||
+                path.Split('/').Any(part => part.Length == 0 || part is "." or "..")) ||
+            executableRuntimePaths.Distinct(StringComparer.Ordinal).Count() != executableRuntimePaths.Count ||
+            !executableRuntimePaths.Contains("usr/bin/python3", StringComparer.Ordinal) ||
+            !executableRuntimePaths.Contains("capture/dotnet/dotnet", StringComparer.Ordinal) ||
+            !executableRuntimePaths.Contains("usr/bin/bwrap", StringComparer.Ordinal))
+            throw new InvalidDataException("Root route executable mode plan is incomplete or malformed.");
+        byte[] executableModePlan = System.Text.Encoding.UTF8.GetBytes(
+            string.Join('\n', executableRuntimePaths.Order(StringComparer.Ordinal)) + "\n");
+        if (executableModePlan.Length > 2 * 1024 * 1024)
+            throw new InvalidDataException("Root route executable mode plan exceeds its bound.");
+        string runtimeRoot = runtimeRootWsl.TrimEnd('/');
+        string pythonLibrary = System.Text.Json.JsonSerializer.Serialize(runtimeRoot + "/usr/lib/python3.14");
+        string pythonExtensions = System.Text.Json.JsonSerializer.Serialize(runtimeRoot + "/usr/lib/python3.14/lib-dynload");
+        string pythonBootstrap = "import sys;sys.path[:]=[" + pythonLibrary + "," + pythonExtensions +"];" +
+            "sys.argv=sys.argv[1:];import runpy;runpy.run_path(sys.argv[0],run_name='__main__')";
+        string[] guestArguments = [pinnedPythonWsl, "-I", "-S", "-c", pythonBootstrap, coordinatorWsl, .. routeArguments];
+        const string hostLoader = "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2";
+        const string hostLibrary = "/usr/lib/x86_64-linux-gnu";
+        const string hostDash = "/usr/bin/dash";
+        return RunCoreAsync(runner, wslExe, distribution, runtimeRootWsl, hostLoader, hostLibrary,
+            hostDash, guestArguments, workingDirectory, environment, maximumOutputBytes, wallBudget,
+            token, memoryLimitBytes, hostLoader, hostLibrary, cleanupOutputObserver: null,
+            readOnlyBindDataSources: null, unprivilegedLauncherWsl: null, rootRoute: true,
+            rootRuntimeModePlan: executableModePlan, shellDashWsl: hostDash);
+    }
+
+    private static async Task<ToolProcessResult> RunCoreAsync(IToolProcessRunner runner, string wslExe,
+        string distribution, string runtimeRootWsl, string loaderWsl, string libraryWsl, string dashWsl,
+        IReadOnlyList<string> guestArguments, string workingDirectory,
+        IReadOnlyDictionary<string, string> environment, int maximumOutputBytes,
+        TimeSpan wallBudget, CancellationToken token, long? memoryLimitBytes,
+        string? shellLoaderWsl, string? shellLibraryWsl, Action<string>? cleanupOutputObserver,
+        IReadOnlyList<(string Path, string Sha256)>? readOnlyBindDataSources,
+        string? unprivilegedLauncherWsl, bool rootRoute, byte[]? rootRuntimeModePlan = null,
+        IReadOnlyList<string>? normalRuntimeExecutablePaths = null, string? shellDashWsl = null)
     {
         ArgumentNullException.ThrowIfNull(runner);
         long memoryLimit = memoryLimitBytes ?? MemoryLimitBytes;
@@ -24,23 +102,78 @@ internal static class WslCgroupProcessRunner
         string cgroupShellLoader = shellLoaderWsl ?? loaderWsl;
         string cgroupShellLibrary = shellLibraryWsl ?? libraryWsl;
         string guestCommand = string.Join(" ", guestArguments.Select(Quote));
+        byte[]? bindDataSourcesInput = null;
+        if (readOnlyBindDataSources is { Count: > 0 })
+        {
+            if (readOnlyBindDataSources.Count > MaximumReadOnlyBindDataSources)
+                throw new InvalidDataException("WSL read-only bind-data descriptor count exceeds its " +
+                    MaximumReadOnlyBindDataSources.ToString(System.Globalization.CultureInfo.InvariantCulture) + "-file limit.");
+            System.Text.StringBuilder descriptors = new();
+            for (int index = 0; index < readOnlyBindDataSources.Count; index++)
+            {
+                (string path, string sha) = readOnlyBindDataSources[index];
+                if (path.Length is < 2 or > 4096 || path[0] != '/' || path.Any(char.IsControl) ||
+                    path.Split('/').Any(part => part is "." or "..") ||
+                    sha.Length != 64 || !sha.All(Uri.IsHexDigit))
+                    throw new InvalidDataException("WSL read-only bind-data source must be a canonical absolute path.");
+                descriptors.Append(path).Append(' ').Append(sha).Append('\n');
+            }
+            bindDataSourcesInput = System.Text.Encoding.ASCII.GetBytes(descriptors.ToString());
+        }
+        if (rootRoute && readOnlyBindDataSources is { Count: > 0 })
+            throw new InvalidDataException("Root generator-route execution cannot use the unprivileged bind-data launcher.");
+        if (rootRoute != (rootRuntimeModePlan is not null))
+            throw new InvalidDataException("Root generator route requires its exact runtime executable mode plan.");
+        if (rootRoute && normalRuntimeExecutablePaths is not null)
+            throw new InvalidDataException("Root generator route cannot accept a second runtime mode plan.");
+        if (normalRuntimeExecutablePaths is { Count: > 0 } executablePaths &&
+            (executablePaths.Count > CSharpHlsGeneratorRouteRuntimeSnapshot.MaximumFileCount ||
+             executablePaths.Distinct(StringComparer.Ordinal).Count() != executablePaths.Count ||
+             executablePaths.Any(path => path.Length is < 1 or > 1024 || path.StartsWith('/') ||
+                 path.Contains('\\') || path.Any(char.IsControl) ||
+                 path.Split('/').Any(part => part.Length == 0 || part is "." or ".."))))
+            throw new InvalidDataException("WSL staged runtime executable mode plan is malformed.");
+        string guestExecutionCommand = rootRoute ? guestCommand : readOnlyBindDataSources is { Count: > 0 }
+            ? unprivilegedLauncherWsl is { Length: > 0 }
+                ? Quote(unprivilegedLauncherWsl) + " exec-openroad-loader-bind-data --bind-data-stdin " +
+                    readOnlyBindDataSources.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                    " -- " + guestCommand
+                : throw new InvalidDataException("A pinned WSL launcher is required for bubblewrap bind-data files.")
+            : Quote(runtimeRootWsl + "/usr/bin/cw-run-nobody") + " exec-openroad-loader " + guestCommand;
         string setup = "set -eu\n" +
+            (rootRoute ? "export PATH=" + Quote(runtimeRootWsl.TrimEnd('/') + "/usr/bin") + "\n" +
+                "export PYTHONHOME=" + Quote(runtimeRootWsl.TrimEnd('/') + "/usr") + "\n" : "") +
+            (rootRoute ?
+                "runtime=" + Quote(runtimeRootWsl) + "\n" +
+                "/usr/bin/chmod -R go-w \"$runtime\" || { echo runtime-protection-failed >&2; exit 125; }\n" +
+                "while IFS= read -r relative; do\n" +
+                "  case \"$relative\" in ''|/*|*\\\\*|*..*) echo runtime-mode-path-invalid >&2; exit 125;; esac\n" +
+                "  [ -f \"$runtime/$relative\" ] || { echo runtime-mode-path-missing:$relative >&2; exit 125; }\n" +
+                "  /usr/bin/chmod 755 \"$runtime/$relative\" || { echo runtime-mode-chmod-failed:$relative >&2; exit 125; }\n" +
+                "done\n" : normalRuntimeExecutablePaths is { Count: > 0 } normalPaths
+                    ? "runtime=" + Quote(runtimeRootWsl) + "\n" +
+                      "/usr/bin/chmod -R go-w \"$runtime\" || { echo runtime-protection-failed >&2; exit 125; }\n" +
+                      "for relative in " + string.Join(' ', normalPaths.Select(Quote)) + "; do\n" +
+                      "  [ -f \"$runtime/$relative\" ] || { echo runtime-mode-path-missing:$relative >&2; exit 125; }\n" +
+                      "  /usr/bin/chmod 755 \"$runtime/$relative\" || { echo runtime-mode-chmod-failed:$relative >&2; exit 125; }\n" +
+                      "done\n" : "") +
             "group=" + groupPath + "\n" +
-            Quote(runtimeRootWsl + "/usr/bin/cw-cgroup-dir") + " mkdir \"$group\"\n" +
+            Quote(runtimeRootWsl + "/usr/bin/cw-cgroup-dir") + " mkdir \"$group\" || { echo cgroup-create-failed >&2; exit 125; }\n" +
             "[ -w \"$group/cgroup.procs\" ] && [ -w \"$group/memory.max\" ] && " +
                 "[ -w \"$group/memory.swap.max\" ] && [ -w \"$group/pids.max\" ] && " +
-                "[ -w \"$group/cpu.max\" ] || exit 125\n" +
+                "[ -w \"$group/cpu.max\" ] || { echo cgroup-controller-unavailable >&2; exit 125; }\n" +
             "echo " + memoryLimit.ToString(System.Globalization.CultureInfo.InvariantCulture) + " > \"$group/memory.max\"\n" +
             "echo 0 > \"$group/memory.swap.max\"\n" +
             "echo 64 > \"$group/pids.max\"\n" +
             "echo '200000 100000' > \"$group/cpu.max\"\n" +
             "echo 1 > \"$group/memory.oom.group\"\n" +
-            "echo $$ > \"$group/cgroup.procs\"\n" +
-            Quote(runtimeRootWsl + "/usr/bin/cw-run-nobody") + " exec-openroad-loader " + guestCommand;
+                "echo $$ > \"$group/cgroup.procs\"\n" + guestExecutionCommand;
+        string outerDash = shellDashWsl ?? dashWsl;
         List<string> launchArguments = ["-d", distribution, "--user", "root", "--exec",
-            cgroupShellLoader, "--library-path", cgroupShellLibrary, dashWsl, "-c", setup];
+            cgroupShellLoader, "--library-path", cgroupShellLibrary, outerDash, "-c", setup];
         ToolLaunchSpec launch = new(wslExe, workingDirectory, launchArguments, environment,
-            maximumOutputBytes, "", 0);
+            maximumOutputBytes, "", (rootRuntimeModePlan ?? bindDataSourcesInput)?.Length ?? 0,
+            standardInput: rootRuntimeModePlan ?? bindDataSourcesInput);
         Exception? runFailure = null;
         ToolProcessResult? result = null;
         try
@@ -64,7 +197,7 @@ internal static class WslCgroupProcessRunner
         finally
         {
             await CleanupAsync(runner, wslExe, distribution, runtimeRootWsl, loaderWsl, libraryWsl,
-                cgroupShellLoader, cgroupShellLibrary, dashWsl, groupPath, workingDirectory, environment,
+                cgroupShellLoader, cgroupShellLibrary, outerDash, groupPath, workingDirectory, environment,
                 cleanupOutputObserver).ConfigureAwait(false);
         }
         if (runFailure is OperationCanceledException cancelled) throw cancelled;
@@ -107,8 +240,8 @@ internal static class WslCgroupProcessRunner
         { throw new InvalidOperationException("WSL cgroup cleanup could not be confirmed.", ex); }
         if (result.OutputTruncated || result.ExitCode != 0 || result.StandardError.Length != 0)
         {
-            string diagnostic = (System.Text.Encoding.UTF8.GetString(result.StandardError) + " " +
-                System.Text.Encoding.UTF8.GetString(result.StandardOutput)).Trim();
+            string diagnostic = (DecodeDiagnostic(result.StandardError) + " " +
+                DecodeDiagnostic(result.StandardOutput)).Trim();
             if (diagnostic.Length > 512) diagnostic = diagnostic[..512];
             throw new InvalidOperationException("WSL cgroup cleanup could not be confirmed (exit=" +
                 result.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) +
@@ -122,5 +255,18 @@ internal static class WslCgroupProcessRunner
         if (value.IndexOfAny(['\0', '\n', '\r']) >= 0)
             throw new InvalidDataException("Invalid WSL cgroup command argument.");
         return "'" + value.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
+    }
+
+    private static string DecodeDiagnostic(byte[] bytes)
+    {
+        if (bytes.Length >= 2 && (bytes.Length & 1) == 0)
+        {
+            int nulBytes = 0;
+            for (int index = 1; index < bytes.Length; index += 2)
+                if (bytes[index] == 0) nulBytes++;
+            if (nulBytes >= bytes.Length / 8)
+                return System.Text.Encoding.Unicode.GetString(bytes).TrimEnd('\0');
+        }
+        return System.Text.Encoding.UTF8.GetString(bytes);
     }
 }

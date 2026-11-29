@@ -236,8 +236,6 @@ public sealed class StudioWorkspaceLoader
                 }
             }
 
-            // A changed manifest is an incomplete/overlapping publication, not a reason
-            // to mix the newly referenced files with the captured old manifest.
             await AssertPointerUnchangedAsync(fullPath, pointerBytes, cancellationToken)
                 .ConfigureAwait(false);
 
@@ -1456,6 +1454,24 @@ public sealed class StudioWorkspaceLoader
                 else diagnostics.Add("Consumed decoded-bundle slots receipt unavailable: optional receipt artifact is not published.");
             }
 
+            StudioCSharpHlsDesignIndex? csharpHlsDesignIndex = null;
+            if (inspections.Any(item => item.Artifact.Id == CSharpHlsDesignIndexReader.ArtifactId))
+            {
+                byte[] indexBytes = await ReadBoundedAsync(
+                    pinnedFiles[CSharpHlsDesignIndexReader.ArtifactId], 2 * 1024 * 1024,
+                    cancellationToken).ConfigureAwait(false);
+                byte[] locationMapBytes = Array.Empty<byte>();
+                if (inspections.Any(item => item.Artifact.Id == CSharpHlsDesignIndexReader.LocationMapArtifactId))
+                    locationMapBytes = await ReadBoundedAsync(
+                        pinnedFiles[CSharpHlsDesignIndexReader.LocationMapArtifactId], 2 * 1024 * 1024,
+                        cancellationToken).ConfigureAwait(false);
+                csharpHlsDesignIndex = CSharpHlsDesignIndexReader.Read(indexBytes, inspections,
+                    locationMapBytes, capturedSourceTexts, rtlPreviews, sourceInventory);
+                diagnostics.Add(csharpHlsDesignIndex.Roots.Any(root => root.ExactRtlLocation is not null)
+                    ? "C# HLS roots are candidate inventory; exact source/HWIR/RTL location candidates are pinned to this publication; verification is NotRun."
+                    : "C# HLS roots are candidate inventory; RTL mapping is Unmapped and verification is NotRun.");
+            }
+
             await AssertPointerUnchangedAsync(fullPath, pointerBytes, cancellationToken)
                 .ConfigureAwait(false);
             return new(new(fullPath, project, graph, Array.AsReadOnly(inspections.ToArray()),
@@ -1474,7 +1490,8 @@ public sealed class StudioWorkspaceLoader
                 schedulerTdmLegacyRankReceipt, smtLegalityGuardPlaneCrosscheck, pageFaultComposedRtlReceipt,
                 smtDuplicateRetryCrosscheck, smtNominationRepeatCandidate, typedSlotFactsRunReceipt,
                 Array.AsReadOnly(physicalReportPreviews.ToArray()),
-                Array.AsReadOnly(yosysNetlistPreviews.ToArray())), null);
+                Array.AsReadOnly(yosysNetlistPreviews.ToArray()), csharpHlsDesignIndex,
+                Convert.ToHexString(SHA256.HashData(pointerBytes))), null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or
@@ -1644,6 +1661,11 @@ public sealed class StudioWorkspaceLoader
         return new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(texts);
     }
 
+    private static bool IsCanonicalCapturedRelativePath(string path) =>
+        path.Length is > 0 and <= 4096 && !path.StartsWith('/') && !path.Contains('\\') && !path.Contains(':') &&
+        !UnsafeSourceMapText(path) && path.IsNormalized(NormalizationForm.FormC) &&
+        path.Split('/').All(part => part is not ("" or "." or ".."));
+
     private static async Task<StudioSourceInventory> ReadSourceInventoryAsync(string path, CancellationToken token)
     {
         byte[] bytes = await ReadBoundedAsync(path, (int)MaxArtifactBytes, token).ConfigureAwait(false);
@@ -1764,16 +1786,20 @@ public sealed class StudioWorkspaceLoader
                 throw new InvalidDataException("Captured source identities require a bounded producer capture report.");
             List<StudioCapturedSourceFile> files = new List<StudioCapturedSourceFile>(capturedArray.GetArrayLength());
             HashSet<string> paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> relativePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (JsonElement file in capturedArray.EnumerateArray())
             {
                 token.ThrowIfCancellationRequested();
                 string sourcePath = Field(file, "path", 4096);
                 string hash = Field(file, "sha256", 64);
                 long length = file.GetProperty("length").GetInt64();
+                string? relativePath = file.TryGetProperty("relativePath", out JsonElement relativeValue)
+                    ? relativeValue.GetString() : null;
                 if (!Path.IsPathFullyQualified(sourcePath) || !paths.Add(sourcePath) ||
+                    relativePath is not null && (!IsCanonicalCapturedRelativePath(relativePath) || !relativePaths.Add(relativePath)) ||
                     hash.Length != 64 || hash.Any(c => !char.IsAsciiHexDigit(c)) || length < 0 || length > 128L * 1024 * 1024)
                     throw new InvalidDataException("Invalid or duplicate captured source identity.");
-                files.Add(new(sourcePath, hash, length));
+                files.Add(new(sourcePath, hash, length, relativePath));
             }
             capturedSources = Array.AsReadOnly(files.ToArray());
         }

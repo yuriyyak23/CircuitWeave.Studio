@@ -75,6 +75,16 @@
     "sha256": "C5B463A8136DABB152BAD8B04E89BF67BD2049EF49777ED0B96BDBC6CB5B9565"
   },
   {
+    "path": "usr/lib/x86_64-linux-gnu/libcrypto.so.3",
+    "length": 6386528,
+    "sha256": "5385F0436AC2E284BA8C5FB1488874057C29C04BE72DEA32ADD832694F381E28"
+  },
+  {
+    "path": "usr/lib/x86_64-linux-gnu/libdl.so.2",
+    "length": 14408,
+    "sha256": "403A5F4B5FB7468B8E59DCFAA290D3BCCF89722B482C5A0E1802F62FCA0A7A15"
+  },
+  {
     "path": "usr/lib/x86_64-linux-gnu/libffi.so.8",
     "length": 64184,
     "sha256": "1A0DC86F787F73E025A6E521056360AFCBE70F2A82CD808132FEFC2B4EE95DAA"
@@ -95,9 +105,19 @@
     "sha256": "1896C0DEE31C0B04CF749092FAFC383178817B02A2304E9128246108920D5156"
   },
   {
+    "path": "usr/lib/x86_64-linux-gnu/libpthread.so.0",
+    "length": 14408,
+    "sha256": "E059C2F9742C5DE70A7F813501069EA85BAB210B365F8B37FC5C205FC1C097E9"
+  },
+  {
     "path": "usr/lib/x86_64-linux-gnu/libreadline.so.8",
     "length": 364656,
     "sha256": "D2E865B97BC4631F9EEC46A202D69F5407695734A3BBAEB8C838A93D1BFE5902"
+  },
+  {
+    "path": "usr/lib/x86_64-linux-gnu/librt.so.1",
+    "length": 14624,
+    "sha256": "3E5E3A0BFBAD2C6784DEC26E8528839FFC14AFE43F2B7311882EC30541F7188B"
   },
   {
     "path": "usr/lib/x86_64-linux-gnu/libselinux.so.1",
@@ -108,6 +128,11 @@
     "path": "usr/lib/x86_64-linux-gnu/libsmartcols.so.1",
     "length": 153824,
     "sha256": "E4169720883B3C3FC341D633B8C2C7EC06B8F2E48DBD729C43474796ED062A04"
+  },
+  {
+    "path": "usr/lib/x86_64-linux-gnu/libssl.so.3",
+    "length": 1114280,
+    "sha256": "63B47F444EFA588E291E9B650A5BA2AB02F856356F2D50F13A2E477DB9119E09"
   },
   {
     "path": "usr/lib/x86_64-linux-gnu/libstdc++.so.6",
@@ -133,6 +158,11 @@
     "path": "usr/lib/x86_64-linux-gnu/libz.so.1",
     "length": 121272,
     "sha256": "27FA6C6CB94FB5B099EAD61758A300DBC392D1DBF307FFF6C16A9B8E57FDC9DE"
+  },
+  {
+    "path": "usr/lib/x86_64-linux-gnu/libzstd.so.1",
+    "length": 796824,
+    "sha256": "060EEB79531D435306665FD78329D8A9DD579F95876C5960BB67937825362A80"
   },
   {
     "path": "usr/lib/x86_64-linux-gnu/yosys-abc",

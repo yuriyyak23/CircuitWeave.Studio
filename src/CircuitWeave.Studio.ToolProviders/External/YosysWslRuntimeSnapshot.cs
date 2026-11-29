@@ -30,14 +30,25 @@ public sealed class YosysWslRuntimeSnapshot
         "usr/lib/x86_64-linux-gnu/libc.so.6", "usr/lib/x86_64-linux-gnu/libcap-ng.so.0",
         "usr/lib/x86_64-linux-gnu/libcap.so.2",
         "usr/lib/x86_64-linux-gnu/libffi.so.8", "usr/lib/x86_64-linux-gnu/libgcc_s.so.1",
-        "usr/lib/x86_64-linux-gnu/libm.so.6", "usr/lib/x86_64-linux-gnu/libpcre2-8.so.0",
+        "usr/lib/x86_64-linux-gnu/libdl.so.2", "usr/lib/x86_64-linux-gnu/libm.so.6",
+        "usr/lib/x86_64-linux-gnu/libpthread.so.0", "usr/lib/x86_64-linux-gnu/librt.so.1",
+        "usr/lib/x86_64-linux-gnu/libpcre2-8.so.0",
         "usr/lib/x86_64-linux-gnu/libreadline.so.8", "usr/lib/x86_64-linux-gnu/libselinux.so.1",
         "usr/lib/x86_64-linux-gnu/libsmartcols.so.1", "usr/lib/x86_64-linux-gnu/libstdc++.so.6",
         "usr/lib/x86_64-linux-gnu/libtcl8.6.so", "usr/lib/x86_64-linux-gnu/libtinfo.so.6",
-        "usr/lib/x86_64-linux-gnu/libz.so.1",
+        "usr/lib/x86_64-linux-gnu/libcrypto.so.3", "usr/lib/x86_64-linux-gnu/libssl.so.3",
+        "usr/lib/x86_64-linux-gnu/libz.so.1", "usr/lib/x86_64-linux-gnu/libzstd.so.1",
         "usr/lib/x86_64-linux-gnu/libbz2.so.1.0",
         "usr/lib/x86_64-linux-gnu/yosys-abc"
     }.Concat(YosysWslIce40RuntimeKeys.ShareFileKeys).ToArray());
+
+    /// <summary>Files from the exact locked closure that must regain Linux execute bits after NTFS staging.</summary>
+    public static IReadOnlyList<string> ExecutableFileKeys { get; } = Array.AsReadOnly(new[]
+    {
+        "usr/bin/bwrap", "usr/bin/cw-cgroup-dir", "usr/bin/dash", "usr/bin/prlimit",
+        "usr/bin/setpriv", "usr/bin/cw-run-nobody", "usr/bin/yosys", "usr/bin/yosys-abc",
+        "usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", "usr/lib/x86_64-linux-gnu/yosys-abc"
+    });
 
     public string Distribution { get; }
     public string RuntimeDirectory { get; }

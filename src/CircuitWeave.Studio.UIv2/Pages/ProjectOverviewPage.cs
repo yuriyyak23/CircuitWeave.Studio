@@ -16,7 +16,11 @@ internal sealed record OverviewProps(StudioWorkspaceSession? Session,
     Action ImportTemplate, Action<StudioArtifactInspection> OpenArtifact,
     Action OpenSetup, string? RepositorySamplePath, Action<string> OpenSample,
     bool ManifestWatchEnabled, string ManifestWatchNotice, Action ToggleManifestWatch,
-    UiLanguage Language = UiLanguage.English, bool IsSelected = true);
+    UiLanguage Language = UiLanguage.English, bool IsSelected = true,
+    Action<string>? SelectCSharpHlsRoot = null,
+    Action<StudioCSharpHlsRoot>? OpenCSharpHlsSource = null,
+    Action<StudioCSharpHlsRoot>? OpenCSharpHlsHwirEndpoint = null,
+    Action<StudioCSharpHlsRoot>? OpenCSharpHlsRtlEndpoint = null);
 
 /// <summary>Four independent status axes; only accepted, read-only inputs are surfaced.</summary>
 internal sealed class ProjectOverviewPage : Component<OverviewProps>
@@ -283,6 +287,71 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                         TextBlock(OverviewUiStrings.TranslateDynamic(Props.ManifestWatchNotice, Props.Language))
                             .FontSize(11).Opacity(0.72)
                     ),
+                    Props.Session.CSharpHlsDesignIndex is { } csharpIndex
+                        ? Border(VStack(5,
+                            TextBlock(T("Core C# HLS roots · StructuralOnly candidates")).Bold(),
+                            TextBlock(T("Snapshot SHA-256") + ": " + csharpIndex.SnapshotSha256).FontSize(11),
+                            ForEach(csharpIndex.Roots, root => Border(VStack(3,
+                                TextBlock((root.ModuleName ?? root.RootId) + " · " + root.Status).Bold(),
+                                TextBlock(T("HWIR") + ": " + (root.HwirArtifactId ?? "not published") + " · " + (root.HwirSha256 ?? "—")),
+                                TextBlock(T("RTL") + ": " + root.RtlStatus + " · " + (root.RtlArtifactId ?? root.RtlMessage) + " · mapping " + root.RtlMapping),
+                                root.ExactRtlLocation is { } exactLocation
+                                    ? VStack(3,
+                                        TextBlock("Source " + exactLocation.SourcePath + ":" + exactLocation.SourceLine + ":" + exactLocation.SourceColumn +
+                                            " → HWIR " + exactLocation.HwirOutputNodeId +
+                                            " → RTL " + exactLocation.RtlModule + "." + exactLocation.RtlSignal +
+                                            " @ " + exactLocation.RtlLine + ":" + exactLocation.RtlColumn).FontSize(11),
+                                        Props.OpenCSharpHlsSource is { } openSource
+                                            ? Button(T("Open exact mapped source"), () => openSource(root))
+                                                .IsEnabled(!Props.Stale)
+                                            : Empty(),
+                                        Props.OpenCSharpHlsHwirEndpoint is { } openHwirEndpoint
+                                            ? Button(T("Select exact HWIR output"), () => openHwirEndpoint(root))
+                                                .IsEnabled(!Props.Stale)
+                                            : Empty(),
+                                        Props.OpenCSharpHlsRtlEndpoint is { } openRtlEndpoint
+                                            ? Button(T("Open exact RTL location"), () => openRtlEndpoint(root))
+                                                .IsEnabled(!Props.Stale)
+                                            : Empty())
+                                    : Empty(),
+                                TextBlock(root.Message + (root.RtlStatus == "Refused" ? " · " + root.RtlMessage : "")).FontSize(11).Opacity(0.75),
+                                Props.SelectCSharpHlsRoot is { } selectRoot && root.Status == "CandidateHwirPublished"
+                                    ? Button(T("Select root in workspace"), () => selectRoot(root.RootId))
+                                        .IsEnabled(!Props.Stale)
+                                    : Empty(),
+                                root.HwirArtifactId is { } hwirId && session is { } accepted && !Props.Stale
+                                    ? Button(T("Open this root HWIR"), () =>
+                                    {
+                                        StudioArtifactInspection? artifact = accepted.Artifacts.SingleOrDefault(a =>
+                                            a.Artifact.Id == hwirId && a.Artifact.Kind == CircuitWeave.Studio.Contracts.StudioArtifactKind.HardwareIr);
+                                        if (artifact is not null) Props.OpenArtifact(artifact);
+                                    }).AutomationName(T("Open root HWIR artifact") + " " + hwirId)
+                                    : Empty(),
+                                root.RtlArtifactId is { } rtlId && session is { } acceptedRtl && !Props.Stale
+                                    ? Button(T("Open this root RTL"), () =>
+                                    {
+                                        StudioArtifactInspection? artifact = acceptedRtl.Artifacts.SingleOrDefault(a =>
+                                            a.Artifact.Id == rtlId && a.Artifact.Kind == CircuitWeave.Studio.Contracts.StudioArtifactKind.SystemVerilog);
+                                        if (artifact is not null) Props.OpenArtifact(artifact);
+                                    }).AutomationName(T("Open root RTL artifact") + " " + rtlId)
+                                    : Empty()
+                            ).Padding(7)).Background(Theme.CardBackground).WithKey(root.RootId))
+                        ).Padding(9)).Background(Theme.CardBackground)
+                        : Empty(),
+                    Props.Session.CSharpHlsProducerReceipt is { } producerReceipt
+                        ? Border(VStack(3,
+                            TextBlock(T("Core producer receipt · CandidateOnly")).Bold(),
+                            TextBlock(T("Profile") + ": " + producerReceipt.ProfileId + " · " + producerReceipt.Configuration + " · " + producerReceipt.TargetFramework),
+                            TextBlock(T("Snapshot SHA-256") + ": " + producerReceipt.SnapshotSha256).FontSize(11),
+                            TextBlock(T("Request SHA-256") + ": " + producerReceipt.RequestSha256).FontSize(11),
+                            TextBlock(T("RTL candidates") + ": " + (producerReceipt.RtlArtifactIds.Count == 0
+                                ? T("none published") : string.Join(", ", producerReceipt.RtlArtifactIds)) + " · mapping " +
+                                (session?.CSharpHlsDesignIndex is { } receiptIndex
+                                    ? string.Join(", ", receiptIndex.Roots.Select(root => root.RootId + "=" + root.RtlMapping))
+                                    : "unavailable") +
+                                " · " + T("verification NotRun"))
+                        ).Padding(9)).Background(Theme.CardBackground)
+                        : Empty(),
                     Props.Stale
                         ? Border(VStack(4,
                             TextBlock(T("STALE · previous accepted capture retained")).Bold(),

@@ -4,12 +4,17 @@ using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Physical;
 using CircuitWeave.Studio.UIv2.Source;
 
+bool captureScopeSmoke = args.Length == 1 && args[0] == "--capture-scope-smoke";
+bool captureScopeSummary = args.Length == 2 && args[0] == "--capture-scope-summary";
 bool producerCandidate = args.Length == 2 && args[0] == "--producer-candidate";
 bool faultWinner = args.Length == 2 && args[0] == "--stage-aware-fault-winner";
 bool publication = args.Length == 3 && args[0] == "--publication";
 bool rejectPublication = args.Length == 2 && args[0] == "--reject-publication";
 bool localDraft = args.Length == 2 && args[0] == "--local-draft";
-if (args.Length > 0 && !producerCandidate && !faultWinner && !publication && !rejectPublication && !localDraft)
+bool producerReceipt = args.Length == 5 && args[0] == "--producer-receipt";
+bool rejectProducerReceipt = args.Length == 5 && args[0] == "--reject-producer-receipt";
+if (args.Length > 0 && !captureScopeSmoke && !captureScopeSummary && !producerCandidate && !faultWinner && !publication && !rejectPublication && !localDraft &&
+    !producerReceipt && !rejectProducerReceipt)
 {
     Console.Error.WriteLine("Usage: run without arguments for the repository sample, --producer-candidate <studio.project.json> for the fixed MultiplyWord candidate, --stage-aware-fault-winner <studio.project.json>, --publication <studio.project.json> <expected-project-id> for a generic publication, or --reject-publication <non-publication-json> for a fail-closed loader check.");
     return 2;
@@ -23,7 +28,41 @@ void Check(bool condition, string name)
     Console.WriteLine("PASS: " + name);
 }
 
-string projectPath = producerCandidate || faultWinner || publication || rejectPublication || localDraft
+if (captureScopeSmoke)
+{
+    byte[] evaluatedRequest = """{"schemaVersion":"circuitweave.csharp-hls-request/v8","snapshot":{"coverage":"ProjectEvaluated","compileItemMode":"ExplicitIncludes","sources":[{}],"metadataReferences":[{},{}],"projectReferences":[{"sources":[{}],"metadataReferences":[{}],"projectReferences":[]}]}}"""u8.ToArray();
+    string evaluatedSummary = StudioCSharpHlsRequestCaptureScope.Describe(evaluatedRequest);
+    Check(evaluatedSummary.Contains("ProjectEvaluated", StringComparison.Ordinal) &&
+        evaluatedSummary.Contains("ExplicitIncludes", StringComparison.Ordinal) &&
+        evaluatedSummary.Contains("2 project node(s)", StringComparison.Ordinal) &&
+        evaluatedSummary.Contains("2 source file(s)", StringComparison.Ordinal) &&
+        evaluatedSummary.Contains("3 metadata reference(s)", StringComparison.Ordinal),
+        "ProjectEvaluated scope reports compile-item mode and bounded project graph totals");
+
+    byte[] explicitOnlyRequest = """{"schemaVersion":"circuitweave.csharp-hls-request/v8","snapshot":{"coverage":"ExplicitFilesOnly","sources":[{},{}],"metadataReferences":[],"projectReferences":[]}}"""u8.ToArray();
+    string explicitOnlySummary = StudioCSharpHlsRequestCaptureScope.Describe(explicitOnlyRequest);
+    Check(explicitOnlySummary.Contains("ExplicitFilesOnly", StringComparison.Ordinal) &&
+        explicitOnlySummary.Contains("2 explicitly listed source file(s)", StringComparison.Ordinal) &&
+        explicitOnlySummary.Contains("ProjectReference closure are not captured", StringComparison.Ordinal),
+        "ExplicitFilesOnly scope names the missing project evaluation and ProjectReference closure");
+
+    byte[] unsupportedModeRequest = """{"schemaVersion":"circuitweave.csharp-hls-request/v8","snapshot":{"coverage":"ProjectEvaluated","compileItemMode":"Unknown","sources":[],"metadataReferences":[],"projectReferences":[]}}"""u8.ToArray();
+    bool refused = false;
+    try { _ = StudioCSharpHlsRequestCaptureScope.Describe(unsupportedModeRequest); }
+    catch (InvalidDataException) { refused = true; }
+    Check(refused, "unsupported ProjectEvaluated compile-item mode is refused rather than summarized as complete");
+    Console.WriteLine($"PASS: {checks} request capture-scope checks.");
+    return 0;
+}
+if (captureScopeSummary)
+{
+    byte[] request = await File.ReadAllBytesAsync(args[1]);
+    Console.WriteLine(StudioCSharpHlsRequestCaptureScope.Describe(request));
+    return 0;
+}
+
+string projectPath = producerReceipt || rejectProducerReceipt ? Path.GetFullPath(args[3]) :
+    producerCandidate || faultWinner || publication || rejectPublication || localDraft
     ? Path.GetFullPath(args[1])
     : Path.Combine(FindRepositoryRoot(), "samples", "HybridCPU", "studio.project.json");
 StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader().OpenAsync(projectPath);
@@ -43,6 +82,59 @@ if (rejectPublication)
 }
 Check(loaded.Success && loaded.Value is not null, "StudioWorkspaceLoader accepts the selected publication");
 StudioWorkspaceSession session = loaded.Value!;
+if (producerReceipt || rejectProducerReceipt)
+{
+    Check(session.SourceInventory is not null && session.CapturedSourceTexts is { Count: > 0 },
+        "Core publication admits source inventory and captured source bytes in the same snapshot");
+    Check(session.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) &&
+          session.Artifacts.Any(item => item.Artifact.Kind == StudioArtifactKind.SystemVerilog) &&
+          session.CSharpHlsDesignIndex is { Roots.Count: > 0 },
+        "Core publication admits HWIR, RTL, and the root index in the same snapshot");
+    byte[] receiptBytes = await File.ReadAllBytesAsync(args[1]);
+    string expectedRequestSha = args[2];
+    if (rejectProducerReceipt)
+        expectedRequestSha = new string('0', 64);
+    try
+    {
+        StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
+            receiptBytes, expectedRequestSha, session);
+        if (rejectProducerReceipt) throw new InvalidOperationException("FAIL: mismatched producer receipt was accepted");
+        Check(session.Project.ProjectId == args[4], "receipt publication project identity matches the explicit expectation");
+        Check(receipt.RtlCandidatePublished && receipt.RtlArtifactIds.Count > 0,
+            "bounded receipt links candidate RTL and design roots to the exact loaded snapshot");
+        Check(string.Equals(receipt.ManifestSha256, session.ProjectManifestSha256, StringComparison.OrdinalIgnoreCase),
+            "bounded receipt manifest SHA matches the loader-captured manifest bytes");
+        StudioLoadResult<StudioWorkspaceSession> selected = await CSharpHlsRootSelection.SelectAsync(
+            session, session.CSharpHlsDesignIndex!.DefaultRootId);
+        Check(selected.Success && selected.Value is { RtlPreviews.Count: > 0 } selectedSession &&
+              selectedSession.Graph.Trust == StudioDocumentTrust.StructuralOnly &&
+              selectedSession.CapturedSourceTexts is { Count: > 0 },
+            "default Core root opens its HWIR and RTL while retaining the accepted captured sources");
+        StudioCSharpHlsDesignIndex loadedIndex = session.CSharpHlsDesignIndex ??
+            throw new InvalidDataException("Loaded Core publication has no design index.");
+        StudioCSharpHlsRoot alternateRoot = loadedIndex.Roots.FirstOrDefault(root =>
+            root.RootId != loadedIndex.DefaultRootId &&
+            root.Status == "CandidateHwirPublished" && root.RtlStatus == "CandidateOnly") ??
+            throw new InvalidDataException("Core publication has no second HWIR+RTL candidate root.");
+        StudioLoadResult<StudioWorkspaceSession> alternate = await CSharpHlsRootSelection.SelectAsync(
+            session, alternateRoot.RootId);
+        Check(alternate.Success && alternate.Value?.SelectedCSharpHlsRootId == alternateRoot.RootId &&
+              alternate.Value.RtlPreviews is { Count: > 0 } &&
+              loadedIndex.DefaultRootId != alternateRoot.RootId,
+            "another published root switches HWIR and RTL within the same immutable publication");
+        StudioLoadResult<StudioWorkspaceSession> unknownRoot = await CSharpHlsRootSelection.SelectAsync(
+            session, "missing-csharp-hls-root");
+        Check(!unknownRoot.Success && unknownRoot.Value is null &&
+              loadedIndex.DefaultRootId == receipt.DefaultRootId,
+            "unknown root refusal returns no replacement session");
+    }
+    catch (InvalidDataException) when (rejectProducerReceipt)
+    {
+        Check(true, "mismatched request digest is rejected before receipt admission");
+    }
+    Console.WriteLine($"PASS: {checks} C# HLS producer receipt checks; no native UI or producer execution.");
+    return 0;
+}
 if (localDraft)
 {
     Check(session.SourceInventory is { IsLocalDraft: true, ProducerCheckedFiles: null }, "source inventory is a local draft without producer claim");
