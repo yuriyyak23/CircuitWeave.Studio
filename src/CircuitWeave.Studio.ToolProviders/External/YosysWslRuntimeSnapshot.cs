@@ -46,7 +46,7 @@ public sealed class YosysWslRuntimeSnapshot
     public static IReadOnlyList<string> ExecutableFileKeys { get; } = Array.AsReadOnly(new[]
     {
         "usr/bin/bwrap", "usr/bin/cw-cgroup-dir", "usr/bin/dash", "usr/bin/prlimit",
-        "usr/bin/setpriv", "usr/bin/cw-run-nobody", "usr/bin/yosys", "usr/bin/yosys-abc",
+        "usr/bin/setpriv", "usr/bin/cw-run-nobody", "usr/bin/yosys",
         "usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", "usr/lib/x86_64-linux-gnu/yosys-abc"
     });
 

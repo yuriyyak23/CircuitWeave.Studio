@@ -12,8 +12,11 @@ The profile override takes precedence over the saved profile hint. When neither 
 |---|---|
 | `studio.project.json` | `StudioWorkspaceLoader.OpenAsync` admits a Core publication with a default HWIR artifact. |
 | `.cwsolution` and `.cwproject` | UIv2 `StudioSolutionFile` reads/writes `cwstudio.solution/v1` JSON. It carries a `publication` reference, up to 32 C# solution/project input paths, up to 32 distinct supported `tabs` and an `activeTab` among them. Paths resolve relative to the settings file or from absolute local drive paths. The solution reader has a 256 KiB cap and refuses linked solution paths and unknown JSON members. The publication still goes through the same loader. C# inputs are references, with no build or execution implied. |
+| `.csproj` through Import / Export Hardware Sources | UIv2's `CSharpHlsBuildCoordinator` delegates to ToolProviders for bounded SDK project capture, then the pinned Core producer route and ordinary publication loader. Project evaluation and generation require explicit one-use approvals; unsupported graph shapes, stale inputs and unavailable runtime pins are refused. The passive draft export is a separate `ExplicitFilesOnly` inventory/source capture. |
 
 The checked-in [HybridCPU workspace](../../samples/HybridCPU/HybridCPU.cwsolution) demonstrates the wrapper format. [AddWord startup](REAL_HYBRIDCPU_STARTUP.md) invokes Core only through the explicitly requested producer launcher. The old WinUI project and its helper recipes belong to migration history.
+
+The C# wizard route uses the current UIv2 and `StudioRoot`; its successful publication handoff remains `StudioRoot` → `ReadOnlyProjectGateway` → `StudioWorkspaceLoader`. A prior prepared-capture publication was opened with Sources, HWIR and RTL in one snapshot. A fresh `.csproj` wizard publication is still blocked until the machine-local route runtime is republished with the current Core ancestry check and its lock/profile refreshed. See the [current C# HLS audit](../implementation/GENERAL_CSHARP_HLS_IMPORT_2026-11-28.md) for exact acceptance evidence and blocker.
 
 ## Admission and session lifetime
 

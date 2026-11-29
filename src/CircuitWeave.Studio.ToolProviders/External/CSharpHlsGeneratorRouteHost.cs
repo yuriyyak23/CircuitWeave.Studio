@@ -206,7 +206,11 @@ public static class CSharpHlsGeneratorRouteHost
             string routeRelative = "core/" + relative;
             if (!runtime.Files.TryGetValue(routeRelative, out var routeFile) || routeFile.Bytes != bytes ||
                 !EqualDigest(routeFile.Sha256, sha))
-                throw new InvalidDataException("Composed generator route runtime Core files do not match the separately pinned producer image: " + relative);
+                throw new InvalidDataException("Composed generator route runtime Core file differs from the separately pinned producer image: " +
+                    relative + " · producer=" + bytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + sha +
+                    " · route=" + (runtime.Files.TryGetValue(routeRelative, out routeFile)
+                        ? routeFile.Bytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + routeFile.Sha256
+                        : "missing"));
         }
         byte[] hostPins = await ReadPinnedFileAsync(profile.HostPinsPath, profile.HostPinsSha256,
             MaximumHostPinsBytes, cancellationToken).ConfigureAwait(false);
@@ -277,7 +281,17 @@ public static class CSharpHlsGeneratorRouteHost
             string guestPath(string relative) => runtimeWsl + "/" + relative;
             string stageWsl = ToWslPath(stageRoot);
             string inputWsl = stageWsl + "/input";
-            string outputWsl = stageWsl + "/output";
+            string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ??
+                throw new InvalidDataException("Windows system root is unavailable.");
+            string wslExe = Path.Combine(systemRoot, "System32", "wsl.exe");
+            SafeToolPaths.CheckComponentsNoLinks(wslExe, directory: false);
+            Dictionary<string, string> environment = new(StringComparer.OrdinalIgnoreCase)
+            { ["SystemRoot"] = systemRoot, ["WINDIR"] = systemRoot, ["PATH"] = Path.Combine(systemRoot, "System32") };
+            IToolProcessRunner runner = processRunner ?? new BoundedProcessRunner();
+            await using WslPrivateOutputStage privateOutput = await WslPrivateOutputStage.CreateAsync(
+                runner, wslExe, profile.Distribution, stageRoot, environment,
+                allowSandboxWriter: false, cancellationToken).ConfigureAwait(false);
+            string outputWsl = privateOutput.DirectoryWsl;
             string[] routeArgs =
             [
                 "--capture", inputWsl + "/capture.json", "--capture-sha256", captureSha,
@@ -299,13 +313,6 @@ public static class CSharpHlsGeneratorRouteHost
                 "--request-output", outputWsl + "/request.json",
                 "--receipt-output", outputWsl + "/route-receipt.json"
             ];
-            string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ??
-                throw new InvalidDataException("Windows system root is unavailable.");
-            string wslExe = Path.Combine(systemRoot, "System32", "wsl.exe");
-            SafeToolPaths.CheckComponentsNoLinks(wslExe, directory: false);
-            Dictionary<string, string> environment = new(StringComparer.OrdinalIgnoreCase)
-            { ["SystemRoot"] = systemRoot, ["WINDIR"] = systemRoot, ["PATH"] = Path.Combine(systemRoot, "System32") };
-            IToolProcessRunner runner = processRunner ?? new BoundedProcessRunner();
             ToolProcessResult process = await WslCgroupProcessRunner.RunRootGeneratorRouteAsync(
                 runner, wslExe, profile.Distribution, runtimeWsl, guestPath(profile.LoaderRelativePath),
                 guestPath(profile.LibraryRelativePath), guestPath(profile.DashRelativePath),
@@ -322,9 +329,9 @@ public static class CSharpHlsGeneratorRouteHost
                     process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) + "): " +
                     TrimDiagnostic(process.StderrText + " " + process.StdoutText));
 
-            byte[] attached = await ReadBoundedFileAsync(attachedPath, MaximumCaptureBytes, cancellationToken).ConfigureAwait(false);
-            byte[] request = await ReadBoundedFileAsync(requestPath, MaximumCaptureBytes, cancellationToken).ConfigureAwait(false);
-            byte[] receiptBytes = await ReadBoundedFileAsync(receiptPath, MaximumReceiptBytes, cancellationToken).ConfigureAwait(false);
+            byte[] attached = await privateOutput.ReadFileAsync("attached-capture.json", MaximumCaptureBytes, cancellationToken).ConfigureAwait(false);
+            byte[] request = await privateOutput.ReadFileAsync("request.json", MaximumCaptureBytes, cancellationToken).ConfigureAwait(false);
+            byte[] receiptBytes = await privateOutput.ReadFileAsync("route-receipt.json", MaximumReceiptBytes, cancellationToken).ConfigureAwait(false);
             string attachedSha = Sha(attached);
             string requestSha = Sha(request);
             string receiptSha = Sha(receiptBytes);

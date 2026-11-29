@@ -76,16 +76,35 @@ internal static class RootGeneratorRouteSmoke
             TimeSpan.FromSeconds(5), CancellationToken.None,
             shellLoaderWsl: "/host/loader", shellLibraryWsl: "/host/lib",
             runtimeExecutablePaths: ["usr/bin/cw-cgroup-dir", "usr/bin/cw-run-nobody"],
-            shellDashWsl: "/usr/bin/dash");
+            shellDashWsl: "/usr/bin/dash",
+            writableOutputDirectoriesWsl: ["/stage/output"]);
         string stagedSetup = stagedRunner.Launches[0].Arguments.Last();
         if (stagedRunner.Launches.Count != 2 ||
             !stagedRunner.Launches[0].Arguments.Contains("/host/loader") ||
             !stagedRunner.Launches[0].Arguments.Contains("/usr/bin/dash") ||
             !stagedSetup.Contains("/usr/bin/chmod -R go-w", StringComparison.Ordinal) ||
+            !stagedSetup.Contains("/usr/bin/chmod 733 -- '/stage/output'", StringComparison.Ordinal) ||
             !stagedSetup.Contains("'/runtime/usr/bin/cw-cgroup-dir'", StringComparison.Ordinal) ||
             !stagedSetup.Contains("'/runtime/usr/bin/cw-run-nobody'", StringComparison.Ordinal))
             throw new Exception("Ordinary staged WSL route did not restore pinned executable modes under the host shell.");
         Console.WriteLine("PASS ordinary staged WSL route restores only pinned executables before using the hash-locked cgroup helper");
+
+        RecordingRunner unsafeOutput = new();
+        try
+        {
+            await WslCgroupProcessRunner.RunAsync(unsafeOutput, "wsl.exe", "Ubuntu",
+                "/runtime", "/runtime/loader", "/runtime/lib", "/runtime/dash",
+                ["/runtime/tool"], ".", new Dictionary<string, string>(), 1024,
+                TimeSpan.FromSeconds(5), CancellationToken.None,
+                writableOutputDirectoriesWsl: ["/stage/../outside"]);
+            throw new Exception("Staged WSL route accepted an output path containing traversal.");
+        }
+        catch (InvalidDataException)
+        {
+            if (unsafeOutput.Launches.Count != 0)
+                throw new Exception("Malformed WSL output path reached process launch before refusal.");
+        }
+        Console.WriteLine("PASS staged WSL output directory grant rejects traversal before process launch");
     }
 
     private sealed class RecordingRunner : IToolProcessRunner

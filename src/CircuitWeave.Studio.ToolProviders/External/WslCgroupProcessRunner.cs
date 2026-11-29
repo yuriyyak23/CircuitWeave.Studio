@@ -18,12 +18,14 @@ internal static class WslCgroupProcessRunner
         IReadOnlyList<(string Path, string Sha256)>? readOnlyBindDataSources = null,
         string? unprivilegedLauncherWsl = null,
         IReadOnlyList<string>? runtimeExecutablePaths = null,
-        string? shellDashWsl = null)
+        string? shellDashWsl = null,
+        IReadOnlyList<string>? writableOutputDirectoriesWsl = null)
         => await RunCoreAsync(runner, wslExe, distribution, runtimeRootWsl, loaderWsl, libraryWsl,
             dashWsl, guestArguments, workingDirectory, environment, maximumOutputBytes, wallBudget,
             token, memoryLimitBytes, shellLoaderWsl, shellLibraryWsl, cleanupOutputObserver,
             readOnlyBindDataSources, unprivilegedLauncherWsl, rootRoute: false,
-            normalRuntimeExecutablePaths: runtimeExecutablePaths, shellDashWsl: shellDashWsl).ConfigureAwait(false);
+            normalRuntimeExecutablePaths: runtimeExecutablePaths, shellDashWsl: shellDashWsl,
+            writableOutputDirectoriesWsl: writableOutputDirectoriesWsl).ConfigureAwait(false);
 
     /// <summary>
     /// Runs only Core's pinned generator-route entrypoint as root. The route itself requires root to
@@ -91,7 +93,8 @@ internal static class WslCgroupProcessRunner
         string? shellLoaderWsl, string? shellLibraryWsl, Action<string>? cleanupOutputObserver,
         IReadOnlyList<(string Path, string Sha256)>? readOnlyBindDataSources,
         string? unprivilegedLauncherWsl, bool rootRoute, byte[]? rootRuntimeModePlan = null,
-        IReadOnlyList<string>? normalRuntimeExecutablePaths = null, string? shellDashWsl = null)
+        IReadOnlyList<string>? normalRuntimeExecutablePaths = null, string? shellDashWsl = null,
+        IReadOnlyList<string>? writableOutputDirectoriesWsl = null)
     {
         ArgumentNullException.ThrowIfNull(runner);
         long memoryLimit = memoryLimitBytes ?? MemoryLimitBytes;
@@ -133,6 +136,12 @@ internal static class WslCgroupProcessRunner
                  path.Contains('\\') || path.Any(char.IsControl) ||
                  path.Split('/').Any(part => part.Length == 0 || part is "." or ".."))))
             throw new InvalidDataException("WSL staged runtime executable mode plan is malformed.");
+        if (writableOutputDirectoriesWsl is { Count: > 0 } writableDirectories &&
+            (rootRoute || writableDirectories.Count > 8 ||
+             writableDirectories.Distinct(StringComparer.Ordinal).Count() != writableDirectories.Count ||
+             writableDirectories.Any(path => path.Length is < 2 or > 4096 || path[0] != '/' ||
+                 path.Any(char.IsControl) || path.Split('/').Any(part => part is "." or ".."))))
+            throw new InvalidDataException("WSL writable output directory plan is malformed or unsupported for a root route.");
         string guestExecutionCommand = rootRoute ? guestCommand : readOnlyBindDataSources is { Count: > 0 }
             ? unprivilegedLauncherWsl is { Length: > 0 }
                 ? Quote(unprivilegedLauncherWsl) + " exec-openroad-loader-bind-data --bind-data-stdin " +
@@ -140,7 +149,7 @@ internal static class WslCgroupProcessRunner
                     " -- " + guestCommand
                 : throw new InvalidDataException("A pinned WSL launcher is required for bubblewrap bind-data files.")
             : Quote(runtimeRootWsl + "/usr/bin/cw-run-nobody") + " exec-openroad-loader " + guestCommand;
-        string setup = "set -eu\n" +
+        string setup = "set -eu\numask 077\n" +
             (rootRoute ? "export PATH=" + Quote(runtimeRootWsl.TrimEnd('/') + "/usr/bin") + "\n" +
                 "export PYTHONHOME=" + Quote(runtimeRootWsl.TrimEnd('/') + "/usr") + "\n" : "") +
             (rootRoute ?
@@ -157,6 +166,13 @@ internal static class WslCgroupProcessRunner
                       "  [ -f \"$runtime/$relative\" ] || { echo runtime-mode-path-missing:$relative >&2; exit 125; }\n" +
                       "  /usr/bin/chmod 755 \"$runtime/$relative\" || { echo runtime-mode-chmod-failed:$relative >&2; exit 125; }\n" +
                       "done\n" : "") +
+            (writableOutputDirectoriesWsl is { Count: > 0 } outputDirectories
+                ? string.Concat(outputDirectories.Select((path, index) =>
+                    "[ -d " + Quote(path) + " ] && [ ! -L " + Quote(path) + " ] || { echo output-directory-invalid:" +
+                    index.ToString(System.Globalization.CultureInfo.InvariantCulture) + " >&2; exit 125; }\n" +
+                    "/usr/bin/chmod 733 -- " + Quote(path) + " || { echo output-directory-mode-failed:" +
+                    index.ToString(System.Globalization.CultureInfo.InvariantCulture) + " >&2; exit 125; }\n"))
+                : "") +
             "group=" + groupPath + "\n" +
             Quote(runtimeRootWsl + "/usr/bin/cw-cgroup-dir") + " mkdir \"$group\" || { echo cgroup-create-failed >&2; exit 125; }\n" +
             "[ -w \"$group/cgroup.procs\" ] && [ -w \"$group/memory.max\" ] && " +

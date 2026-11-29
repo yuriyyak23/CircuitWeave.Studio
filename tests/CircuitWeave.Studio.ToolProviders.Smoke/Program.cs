@@ -199,7 +199,7 @@ if (args.Length == 5 && args[0] == "--validate-csharp-hls-generator-route-runtim
     Console.WriteLine($"PASS complete locked Core generator-route root · {routeRuntime.Files.Count} files · {routeRuntime.TotalBytes} bytes · {routeRuntime.IdentitySha256}");
     return;
 }
-if (args.Length == 6 && args[0] == "--csharp-hls-project-capture-live-host")
+if (args.Length is 6 or 7 && args[0] == "--csharp-hls-project-capture-live-host")
 {
     CSharpHlsProducerLocalProfile local = await CSharpHlsProducerLocalProfile.ReadAsync(args[1]);
     ExternalToolProfile tools = await ExternalToolProfileReader.ReadAsync(
@@ -214,7 +214,18 @@ if (args.Length == 6 && args[0] == "--csharp-hls-project-capture-live-host")
             StringComparison.OrdinalIgnoreCase) ||
         !string.Equals(capture.CaptureSha256, capture.HostReceipt.CaptureSha256, StringComparison.OrdinalIgnoreCase))
         throw new InvalidDataException("Live Core project capture did not return the exact host-receipted capture bytes.");
-    Console.WriteLine($"PASS bounded project capture · {capture.HostReceipt.TargetFramework}/{capture.HostReceipt.Configuration} · {capture.HostReceipt.CapturedSourceCount} sources · capture {capture.CaptureSha256} · evaluator {capture.HostReceipt.CaptureRuntimeIdentitySha256}");
+    if (args.Length == 7)
+    {
+        string captureOutputPath = Path.GetFullPath(args[6]);
+        if (File.Exists(captureOutputPath) || Directory.Exists(captureOutputPath))
+            throw new IOException("Requested capture output already exists.");
+        await using FileStream captureOutput = new(captureOutputPath, FileMode.CreateNew,
+            FileAccess.Write, FileShare.None, 65536, FileOptions.WriteThrough);
+        await captureOutput.WriteAsync(capture.CaptureBytes);
+        await captureOutput.FlushAsync();
+    }
+    Console.WriteLine($"PASS bounded project capture · {capture.HostReceipt.TargetFramework}/{capture.HostReceipt.Configuration} · {capture.HostReceipt.CapturedSourceCount} sources · capture {capture.CaptureSha256} · evaluator {capture.HostReceipt.CaptureRuntimeIdentitySha256}" +
+        (args.Length == 7 ? " · frozen bytes " + Path.GetFullPath(args[6]) : ""));
     return;
 }
 

@@ -4,7 +4,13 @@
 
 Studio превращает явный запрос пользователя на компиляцию выбранного C# проекта в запуск закреплённого Core producer, получает его ограниченный producer receipt и loader-compatible publication, проверяет publication существующим потребителем и открывает её в UI. Studio не реализует C# семантику/HLS, не выводит аппаратные метаданные из эвристик, не генерирует HWIR/RTL самостоятельно и не считает receipt независимым аппаратным доказательством. Сырой `argv`, process capture и произвольные producer DTO не разбираются UI: запрос/ответ — версионированный bounded контракт Core из фаз 1–4.
 
-Текущая реализация мастера — отправная точка, не общий маршрут: `src/CircuitWeave.Studio.UIv2/Import/HardwareSourceExportDialog.cs` выполняет passive inventory и `PassiveSourceExport.WriteDraft`; отдельный явно запрошенный action имеет специальную ветку `InspectIntel8080Add` → 12-файловый `CreateIntel8080AddInputTree` → `Intel8080BridgeStagedRuntime.RunStagedAddAsync` → `Intel8080BridgeCandidateWriter`. Эта ветка ограничена ровно одним `Ops.ADD` candidate. Её нельзя расширять перечислением классов/операций в Studio. `src/CircuitWeave.Studio.ToolProviders/External/Intel8080BridgeStagedRuntime.cs` закрепляет Intel8080 Bridge, runtime и native pins и проверяет конкретную WSL/cgroup границу; это не общий producer host и успешная проверка этой конфигурации не переносится на Windows или другой producer.
+## Состояние на 29.11.2026
+
+Фаза больше не является чисто проектной: UIv2/ToolProviders уже содержат общий C# HLS coordinator, capture/route hosts, machine-local profile/lock readers, one-use approval, leases и bounded receipt/publication admission. Draft export остаётся пассивным. Обычный loader уже принимал одну publication с Sources, HWIR и candidate RTL в том же snapshot; UIv2 открывал эти endpoint-ы. Это проверка prepared-capture consumer path, а не завершение свежего проекта через мастер.
+
+Capture с путём проекта, содержащим пробелы, теперь проходит после переноса output на WSL ext4 с bounded readback. Полный live маршрут останавливается на `CWHLS4001`: локальный pinned generator-route runtime v2 содержит старую проверку родства runtime roots. В параллельном Core working tree уже есть правка условия и отрицательный тест; требуется обновить и заново закрепить runtime bundle/profile. До этого нельзя отмечать B как принятую. Последний успешный snapshot должен сохраняться при отказе/отмене; свежий live отказ ещё не является доказательством этой UI-семантики.
+
+Мастер сохраняет passive inventory/draft и отдельную специализированную ветку Intel 8080 ADD. Последняя остаётся отдельным candidate маршрутом, не общим producer API; она не является критерием приёмки generic импорта.
 
 ## Конкретные изменения в Studio
 

@@ -204,7 +204,21 @@ public static partial class CSharpHlsProducerHost
                 string wslStage = ToWslPath(stageRoot);
                 string systemWsl = wslStage + "/runtime";
                 string inputWsl = wslStage + "/input";
-                string outputWsl = wslStage + "/output";
+                string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ??
+                    throw new InvalidDataException("Windows system root is unavailable.");
+                string wslExe = Path.Combine(systemRoot, "System32", "wsl.exe");
+                SafeToolPaths.CheckComponentsNoLinks(wslExe, directory: false);
+                Dictionary<string, string> environment = new(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["SystemRoot"] = systemRoot,
+                    ["WINDIR"] = systemRoot,
+                    ["PATH"] = Path.Combine(systemRoot, "System32")
+                };
+                IToolProcessRunner runner = processRunner ?? new BoundedProcessRunner();
+                await using WslPrivateOutputStage privateOutput = await WslPrivateOutputStage.CreateAsync(
+                    runner, wslExe, producerProfile.Distribution, stageRoot, environment,
+                    allowSandboxWriter: true, cancellationToken).ConfigureAwait(false);
+                string outputWsl = privateOutput.DirectoryWsl;
                 string cgroupLoader = systemWsl + "/" + LoaderRelative;
                 string cgroupLibrary = systemWsl + "/" + LibraryRelative;
                 string bwrap = systemWsl + "/usr/bin/bwrap";
@@ -245,18 +259,8 @@ public static partial class CSharpHlsProducerHost
                     "--configuration", configuration, "--reference-pack", referencePack,
                     "--output", "/output/capture.json", "--dotnet-root", "/runtime/capture/dotnet"
                 ];
-                string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ??
-                    throw new InvalidDataException("Windows system root is unavailable.");
-                string wslExe = Path.Combine(systemRoot, "System32", "wsl.exe");
-                SafeToolPaths.CheckComponentsNoLinks(wslExe, directory: false);
-                Dictionary<string, string> environment = new(StringComparer.OrdinalIgnoreCase)
-                {
-                    ["SystemRoot"] = systemRoot,
-                    ["WINDIR"] = systemRoot,
-                    ["PATH"] = Path.Combine(systemRoot, "System32")
-                };
                 ToolProcessResult process = await WslCgroupProcessRunner.RunAsync(
-                    processRunner ?? new BoundedProcessRunner(), wslExe, producerProfile.Distribution,
+                    runner, wslExe, producerProfile.Distribution,
                     systemWsl, cgroupLoader, cgroupLibrary, systemWsl + "/usr/bin/dash", guestArgs,
                     stageRoot, environment, MaximumOutputBytesPerStream, TimeSpan.FromMinutes(2),
                     cancellationToken, memoryLimitBytes: 1024L * 1024 * 1024,
@@ -278,8 +282,8 @@ public static partial class CSharpHlsProducerHost
                         process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) + "): " + diagnostic);
                 }
 
-                byte[] captureBytes = await ReadBoundedFileAsync(Path.Combine(outputRoot, "capture.json"),
-                    MaximumRequestBytes, cancellationToken).ConfigureAwait(false);
+                byte[] captureBytes = await privateOutput.ReadFileAsync("capture.json",
+                    checked((int)MaximumRequestBytes), cancellationToken).ConfigureAwait(false);
                 string captureSha = Convert.ToHexString(SHA256.HashData(captureBytes)).ToLowerInvariant();
                 using JsonDocument summary = JsonDocument.Parse(process.StandardOutput,
                     new JsonDocumentOptions { MaxDepth = 8 });

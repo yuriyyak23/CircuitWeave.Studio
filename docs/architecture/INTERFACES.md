@@ -6,7 +6,8 @@
 |---|---|
 | Publication admission | Integration `StudioWorkspaceLoader` uses Model `JsonStudioProjectReader`, artifact location/verified reads, `HwirGraphImport` and Traces. `StudioWorkspaceReloadCoordinator` and the watcher handle refresh. |
 | Standalone graph | Contracts `IStudioGraphReader` and Model `JsonStudioGraphReader` validate graph JSON. Integration `CircuitWeaveArtifactBridge` imports HWIR. Export writes deterministic DOT and supplies built-in layout. |
-| Source and provenance | Integration's source-map/inventory/capture readers supply data to UIv2 Source and Traceability projections. Exact external mappings require a separately supported typed relation. |
+| Source and provenance | Integration's source-map/inventory/capture readers supply data to UIv2 Source and Traceability projections. The supported C# HLS design index and location map can bind exact source, HWIR and candidate RTL endpoints; unsupported or absent mappings remain unmapped. |
+| C# HLS import | UIv2 `CSharpHlsBuildCoordinator` uses ToolProviders capture, generator-route and producer hosts, then admits the publication through the standard loader. Capture scope, approvals, pinned runtimes and bounded receipts remain explicit. See [current implementation and acceptance](../implementation/GENERAL_CSHARP_HLS_IMPORT_2026-11-28.md). |
 | Waveforms and traces | Traces `VcdCatalogReader`, `VcdTimelineReader`, `VcdIndexedReader` and the retire JSONL readers supply bounded observations. |
 | Rendering | UIv2 `Program` → Reactor `StudioRoot` → `WorkspaceRouter`. Presentation and domain inspection libraries supply bounded state and view models. |
 | Tool actions | ToolProviders owns profile/approval/runtime logic, Export provides graph output, RtlSource and WaveformViewers provide bounded typed inputs. See [provider capabilities](PROVIDERS.md). |
@@ -32,7 +33,7 @@ flowchart TD
 ```mermaid
 flowchart TD
   Capture["HB compiler-input provenance"] --> Producer["Core versioned lineage and physical publication"]
-  Producer --> Adapter["Studio compatibility and exact mapping"]
+  Producer --> Adapter["Further Studio compatibility and mapping"]
   Guest["Qualified disposable EDA guest"] --> Adapter
   Verifier["Independent verifier"] --> Receipt["Bound verifier receipt"]
   Receipt --> Adapter
