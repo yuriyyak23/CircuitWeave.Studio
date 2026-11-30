@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CircuitWeave.Studio.Contracts;
 
 namespace CircuitWeave.Studio.Integration;
 
@@ -21,7 +22,7 @@ public static class StudioCSharpHlsRequestCaptureScope
         string schema = RequiredString(root, "schemaVersion", "Core request");
         const string schemaPrefix = "circuitweave.csharp-hls-request/v";
         if (!schema.StartsWith(schemaPrefix, StringComparison.Ordinal) ||
-            !int.TryParse(schema.AsSpan(schemaPrefix.Length), out int version) || version is < 2 or > 13)
+            !int.TryParse(schema.AsSpan(schemaPrefix.Length), out int version) || version is < 2 or > 16)
             throw new InvalidDataException("Core request schema version is not supported by the capture-scope reader.");
         string captureIdentity = "";
         if (version >= 10)
@@ -39,10 +40,26 @@ public static class StudioCSharpHlsRequestCaptureScope
             ValidateLanguageVersions(snapshot, depth: 0);
         else if (ContainsLanguageVersion(snapshot, depth: 0))
             throw new InvalidDataException("Project languageVersion is supported only by request v12.");
-        if (version == 13)
+        if (version >= 13)
             ValidateProjectOutputTypes(snapshot, depth: 0);
         else if (ContainsProjectOutputType(snapshot, depth: 0))
-            throw new InvalidDataException("Project outputType is supported only by request v13.");
+            throw new InvalidDataException("Project outputType is supported only by request v13 or later.");
+        if (version is 14 or 15 or 16)
+        {
+            CSharpHlsNuGetBuildEffectProfileReaderV1.ValidateTree(snapshot, requireAtLeastOne: true);
+        }
+        else if (CSharpHlsNuGetBuildEffectProfileReaderV1.HasProfile(snapshot))
+            throw new InvalidDataException("NuGet build-effect profiles are supported only by request v14 or later.");
+        if (version == 16)
+            CSharpHlsFrameworkReferenceProfileReaderV1.ValidateTree(snapshot, requireAtLeastOne: true);
+        else if (CSharpHlsFrameworkReferenceProfileReaderV1.HasProfileTree(snapshot))
+            throw new InvalidDataException("Framework-reference profiles are supported only by request v16.");
+        if (version >= 15)
+            ValidateProjectNodeTfmsAndEdges(snapshot, root: true, depth: 0);
+        else if (ContainsProjectNodeTfmsOrEdges(snapshot, depth: 0))
+            throw new InvalidDataException("Per-node targetFramework and globalPropertiesToRemove require request v15.");
+        else
+            ValidateLegacyProjectNodeTfms(snapshot, RequiredString(snapshot, "targetFramework", "Core request snapshot"), 0);
         string coverage = RequiredString(snapshot, "coverage", "Core request snapshot");
         int sourceFiles = CountArrayRecursively(snapshot, "sources", depth: 0);
         int metadataReferences = CountArrayRecursively(snapshot, "metadataReferences", depth: 0);
@@ -70,6 +87,64 @@ public static class StudioCSharpHlsRequestCaptureScope
         }
 
         throw new InvalidDataException("Core request capture coverage is unsupported.");
+    }
+
+    private static void ValidateProjectNodeTfmsAndEdges(JsonElement node, bool root, int depth)
+    {
+        if (depth > 32) throw new InvalidDataException("Core project graph exceeds its depth bound.");
+        RequireUniqueProperties(node, root ? "Core request snapshot" : "Core project node");
+        string tfm = RequiredString(node, "targetFramework", root ? "Core request snapshot" : "Core project node");
+        if (tfm is not ("net10.0" or "net11.0" or "netstandard2.0") || (root && tfm == "netstandard2.0"))
+            throw new InvalidDataException("Core project targetFramework is unsupported.");
+        if (!root)
+        {
+            JsonElement removals = RequiredArray(node, "globalPropertiesToRemove", "Core project node");
+            if (removals.GetArrayLength() > 32)
+                throw new InvalidDataException("globalPropertiesToRemove exceeds its 32-entry bound.");
+            string[] names = removals.EnumerateArray().Select(value =>
+            {
+                if (value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: > 0 and <= 128 } name ||
+                    !(char.IsAsciiLetter(name[0]) || name[0] == '_') ||
+                    name.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_'))
+                    throw new InvalidDataException("globalPropertiesToRemove contains a noncanonical property name.");
+                return name;
+            }).ToArray();
+            if (!names.SequenceEqual(names.Order(StringComparer.Ordinal), StringComparer.Ordinal) ||
+                names.Distinct(StringComparer.Ordinal).Count() != names.Length)
+                throw new InvalidDataException("globalPropertiesToRemove must be sorted and unique.");
+        }
+        if (!node.TryGetProperty("metadataReferences", out JsonElement references) ||
+            references.ValueKind != JsonValueKind.Array || references.GetArrayLength() > MaximumRows)
+            throw new InvalidDataException("Core project metadataReferences must be a bounded array.");
+        foreach (JsonElement reference in references.EnumerateArray())
+        {
+            RequireObject(reference, "Core project metadata reference");
+            string path = RequiredString(reference, "path", "Core project metadata reference");
+            if (!path.StartsWith("refs/" + tfm + "/", StringComparison.Ordinal) &&
+                !path.StartsWith("refs/project/", StringComparison.Ordinal) &&
+                !path.StartsWith("refs/packages/", StringComparison.Ordinal))
+                throw new InvalidDataException("Core project metadata reference path does not match its targetFramework.");
+        }
+        foreach (JsonElement child in ProjectReferences(node))
+            ValidateProjectNodeTfmsAndEdges(child, root: false, depth + 1);
+    }
+
+    private static bool ContainsProjectNodeTfmsOrEdges(JsonElement node, int depth)
+    {
+        if (depth > 32) throw new InvalidDataException("Core project graph exceeds its depth bound.");
+        if (node.TryGetProperty("globalPropertiesToRemove", out _)) return true;
+        return ProjectReferences(node).Any(child => ContainsProjectNodeTfmsOrEdges(child, depth + 1));
+    }
+
+    private static void ValidateLegacyProjectNodeTfms(JsonElement node, string rootTfm, int depth)
+    {
+        if (depth > 32) throw new InvalidDataException("Core project graph exceeds its depth bound.");
+        foreach (JsonElement child in ProjectReferences(node))
+        {
+            if (RequiredString(child, "targetFramework", "Legacy Core project node") != rootTfm)
+                throw new InvalidDataException("Before request v15, every ProjectReference node must use the root targetFramework.");
+            ValidateLegacyProjectNodeTfms(child, rootTfm, depth + 1);
+        }
     }
 
     private static void ValidateProjectOutputTypes(JsonElement node, int depth)

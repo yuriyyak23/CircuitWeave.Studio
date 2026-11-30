@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using CircuitWeave.Studio.Contracts;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
 
@@ -517,7 +518,10 @@ public static partial class CSharpHlsProducerHost
                 "circuitweave.csharp-hls-sdk-project-capture/v4" or
                 "circuitweave.csharp-hls-sdk-project-capture/v5" or
                 "circuitweave.csharp-hls-sdk-project-capture/v6" or
-                "circuitweave.csharp-hls-sdk-project-capture/v7") ||
+                "circuitweave.csharp-hls-sdk-project-capture/v7" or
+                "circuitweave.csharp-hls-sdk-project-capture/v8" or
+                "circuitweave.csharp-hls-sdk-project-capture/v9" or
+                "circuitweave.csharp-hls-sdk-project-capture/v10") ||
             StringField(captureRoot, "status") != "CapturedSdkEvaluatedCompileItems" ||
             StringField(captureRoot, "coverage") != "ProjectEvaluated" ||
             StringField(captureRoot, "targetFramework") != targetFramework ||
@@ -525,9 +529,11 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Core capture JSON does not match the approved project capture request.");
         bool requiresGraphRoot = captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v4" or
             "circuitweave.csharp-hls-sdk-project-capture/v5" or "circuitweave.csharp-hls-sdk-project-capture/v6" or
-            "circuitweave.csharp-hls-sdk-project-capture/v7";
+            "circuitweave.csharp-hls-sdk-project-capture/v7" or "circuitweave.csharp-hls-sdk-project-capture/v8" or
+            "circuitweave.csharp-hls-sdk-project-capture/v9" or "circuitweave.csharp-hls-sdk-project-capture/v10";
         bool requiresSdkRoslynFalse = captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v5" or
-            "circuitweave.csharp-hls-sdk-project-capture/v6" or "circuitweave.csharp-hls-sdk-project-capture/v7";
+            "circuitweave.csharp-hls-sdk-project-capture/v6" or "circuitweave.csharp-hls-sdk-project-capture/v7" or
+            "circuitweave.csharp-hls-sdk-project-capture/v8" or "circuitweave.csharp-hls-sdk-project-capture/v9" or "circuitweave.csharp-hls-sdk-project-capture/v10";
         if (requiresGraphRoot)
         {
             if (StringField(captureRoot, "graphRoot") != expectedGraphRoot)
@@ -545,14 +551,31 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("An older Core capture cannot carry an unversioned SDK Roslyn marker.");
 
         JsonElement snapshot = captureRoot.GetProperty("snapshot");
-        if (captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v6" or "circuitweave.csharp-hls-sdk-project-capture/v7")
+        if (captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v6" or "circuitweave.csharp-hls-sdk-project-capture/v7" or
+            "circuitweave.csharp-hls-sdk-project-capture/v8" or "circuitweave.csharp-hls-sdk-project-capture/v9" or "circuitweave.csharp-hls-sdk-project-capture/v10")
             ValidateProjectLanguageVersions(snapshot, depth: 0);
         else if (ContainsProjectLanguageVersion(snapshot, depth: 0))
             throw new InvalidDataException("Project languageVersion is supported only by Core capture v6.");
-        if (captureSchema == "circuitweave.csharp-hls-sdk-project-capture/v7")
+        if (captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v7" or "circuitweave.csharp-hls-sdk-project-capture/v8" or
+            "circuitweave.csharp-hls-sdk-project-capture/v9" or "circuitweave.csharp-hls-sdk-project-capture/v10")
             ValidateProjectOutputTypes(snapshot, depth: 0);
         else if (ContainsProjectOutputType(snapshot, depth: 0))
-            throw new InvalidDataException("Project outputType is supported only by Core capture v7.");
+            throw new InvalidDataException("Project outputType is supported only by Core capture v7 or later.");
+        if (captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v8" or "circuitweave.csharp-hls-sdk-project-capture/v9" or
+            "circuitweave.csharp-hls-sdk-project-capture/v10")
+            CSharpHlsNuGetBuildEffectProfileReaderV1.ValidateTree(snapshot, requireAtLeastOne: true);
+        else if (CSharpHlsNuGetBuildEffectProfileReaderV1.HasProfile(snapshot))
+            throw new InvalidDataException("NuGet build-effect profiles are supported only by Core capture v8.");
+        if (captureSchema == "circuitweave.csharp-hls-sdk-project-capture/v10")
+            CSharpHlsFrameworkReferenceProfileReaderV1.ValidateTree(snapshot, requireAtLeastOne: true);
+        else if (CSharpHlsFrameworkReferenceProfileReaderV1.HasProfileTree(snapshot))
+            throw new InvalidDataException("Framework-reference profiles are supported only by Core capture v10.");
+        if (captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v9" or "circuitweave.csharp-hls-sdk-project-capture/v10")
+            ValidateProjectNodeTfmsAndEdges(snapshot, depth: 0);
+        else if (ContainsProjectNodeTfmsOrEdges(snapshot, depth: 0))
+            throw new InvalidDataException("Per-node targetFramework and globalPropertiesToRemove require Core capture v9.");
+        else
+            ValidateLegacyProjectNodeTfms(snapshot, targetFramework, depth: 0);
         return (snapshot.GetProperty("sources").GetArrayLength(),
             snapshot.GetProperty("metadataReferences").GetArrayLength());
     }
@@ -605,6 +628,89 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Core capture v6 projectReferences is outside its bound.");
         foreach (JsonElement child in references.EnumerateArray())
             ValidateProjectLanguageVersions(child, depth + 1);
+    }
+
+    private static void ValidateProjectNodeTfmsAndEdges(JsonElement node, int depth)
+    {
+        if (depth > 32 || node.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Core capture v9 project graph is malformed or too deep.");
+        bool projectNode = node.TryGetProperty("projectId", out _);
+        string tfm;
+        if (!projectNode)
+        {
+            if (!node.TryGetProperty("targetFramework", out JsonElement rootTfm) ||
+                rootTfm.ValueKind != JsonValueKind.String || rootTfm.GetString() is not ("net10.0" or "net11.0"))
+                throw new InvalidDataException("Core capture v9 root targetFramework is unsupported.");
+            tfm = rootTfm.GetString()!;
+        }
+        else
+        {
+            if (!node.TryGetProperty("targetFramework", out JsonElement tfmValue) || tfmValue.ValueKind != JsonValueKind.String ||
+                tfmValue.GetString() is not ("net10.0" or "net11.0" or "netstandard2.0"))
+                throw new InvalidDataException("Core capture v9 project node targetFramework is unsupported.");
+            tfm = tfmValue.GetString()!;
+            _ = CSharpHlsFrameworkReferenceProfileReaderV1.ValidateNode(node, tfm);
+            if (!node.TryGetProperty("globalPropertiesToRemove", out JsonElement removalValues) ||
+                removalValues.ValueKind != JsonValueKind.Array || removalValues.GetArrayLength() > 32)
+                throw new InvalidDataException("Core capture v9 project node requires a bounded globalPropertiesToRemove array.");
+            string[] names = removalValues.EnumerateArray().Select(value =>
+            {
+                if (value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: > 0 and <= 128 } name ||
+                    !(char.IsAsciiLetter(name[0]) || name[0] == '_') ||
+                    name.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_'))
+                    throw new InvalidDataException("Core capture v9 globalPropertiesToRemove contains a noncanonical property name.");
+                return name;
+            }).ToArray();
+            if (!names.SequenceEqual(names.Order(StringComparer.Ordinal), StringComparer.Ordinal) ||
+                names.Distinct(StringComparer.Ordinal).Count() != names.Length)
+                throw new InvalidDataException("Core capture v9 globalPropertiesToRemove must be sorted and unique.");
+        }
+        if (!node.TryGetProperty("metadataReferences", out JsonElement references) ||
+            references.ValueKind != JsonValueKind.Array || references.GetArrayLength() > 1_000_000)
+            throw new InvalidDataException("Core capture v9 metadataReferences must be a bounded array.");
+        foreach (JsonElement reference in references.EnumerateArray())
+        {
+            if (reference.ValueKind != JsonValueKind.Object || !reference.TryGetProperty("path", out JsonElement pathValue) ||
+                pathValue.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(pathValue.GetString()))
+                throw new InvalidDataException("Core capture v9 metadata reference row is malformed.");
+            string path = pathValue.GetString()!;
+            if (!path.StartsWith("refs/" + tfm + "/", StringComparison.Ordinal) &&
+                !path.StartsWith("refs/project/", StringComparison.Ordinal) &&
+                !path.StartsWith("refs/packages/", StringComparison.Ordinal))
+                throw new InvalidDataException("Core capture v9 metadata reference path does not match the node targetFramework.");
+        }
+        if (!node.TryGetProperty("projectReferences", out JsonElement children)) return;
+        if (children.ValueKind != JsonValueKind.Array || children.GetArrayLength() > 64)
+            throw new InvalidDataException("Core capture v9 projectReferences is outside its bound.");
+        foreach (JsonElement child in children.EnumerateArray())
+            ValidateProjectNodeTfmsAndEdges(child, depth + 1);
+    }
+
+    private static bool ContainsProjectNodeTfmsOrEdges(JsonElement node, int depth)
+    {
+        if (depth > 32 || node.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Core capture project graph is malformed or too deep.");
+        if (node.TryGetProperty("globalPropertiesToRemove", out _) || node.TryGetProperty("frameworkReferenceProfile", out _)) return true;
+        if (!node.TryGetProperty("projectReferences", out JsonElement children)) return false;
+        if (children.ValueKind != JsonValueKind.Array || children.GetArrayLength() > 64)
+            throw new InvalidDataException("Core capture projectReferences is outside its bound.");
+        return children.EnumerateArray().Any(child => ContainsProjectNodeTfmsOrEdges(child, depth + 1));
+    }
+
+    private static void ValidateLegacyProjectNodeTfms(JsonElement node, string rootTfm, int depth)
+    {
+        if (depth > 32 || node.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Core capture project graph is malformed or too deep.");
+        if (!node.TryGetProperty("projectReferences", out JsonElement children)) return;
+        if (children.ValueKind != JsonValueKind.Array || children.GetArrayLength() > 64)
+            throw new InvalidDataException("Core capture projectReferences is outside its bound.");
+        foreach (JsonElement child in children.EnumerateArray())
+        {
+            if (!child.TryGetProperty("targetFramework", out JsonElement tfm) || tfm.ValueKind != JsonValueKind.String ||
+                tfm.GetString() != rootTfm)
+                throw new InvalidDataException("Before capture v9, every ProjectReference node must use the root targetFramework.");
+            ValidateLegacyProjectNodeTfms(child, rootTfm, depth + 1);
+        }
     }
 
     private static string StringField(JsonElement root, string name)

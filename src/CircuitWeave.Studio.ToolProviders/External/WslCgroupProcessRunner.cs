@@ -74,7 +74,7 @@ internal static class WslCgroupProcessRunner
         string pythonExtensions = System.Text.Json.JsonSerializer.Serialize(runtimeRoot + "/usr/lib/python3.14/lib-dynload");
         string pythonBootstrap = "import sys;sys.path[:]=[" + pythonLibrary + "," + pythonExtensions +"];" +
             "sys.argv=sys.argv[1:];import runpy;runpy.run_path(sys.argv[0],run_name='__main__')";
-        string[] guestArguments = [pinnedPythonWsl, "-I", "-S", "-c", pythonBootstrap, coordinatorWsl, .. routeArguments];
+        string[] guestArguments = [pinnedPythonWsl, "-B", "-I", "-S", "-c", pythonBootstrap, coordinatorWsl, .. routeArguments];
         const string hostLoader = "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2";
         const string hostLibrary = "/usr/lib/x86_64-linux-gnu";
         const string hostDash = "/usr/bin/dash";

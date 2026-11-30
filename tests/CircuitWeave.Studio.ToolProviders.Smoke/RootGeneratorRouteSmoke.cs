@@ -23,7 +23,7 @@ internal static class RootGeneratorRouteSmoke
             !setup.Contains("/sys/fs/cgroup/cw-studio-", StringComparison.Ordinal) ||
             !setup.Contains("export PATH='/runtime/usr/bin'", StringComparison.Ordinal) ||
             !setup.Contains("export PYTHONHOME='/runtime/usr'", StringComparison.Ordinal) ||
-            !setup.Contains("'/runtime/python3' '-I' '-S' '-c'", StringComparison.Ordinal) ||
+            !setup.Contains("'/runtime/python3' '-B' '-I' '-S' '-c'", StringComparison.Ordinal) ||
             !setup.Contains("/usr/bin/chmod -R go-w", StringComparison.Ordinal) ||
             !setup.Contains("'/runtime/usr/bin/cw-cgroup-dir' mkdir", StringComparison.Ordinal) ||
             !setup.Contains("'/runtime/driver/tools/linux/run-csharp-hls-generator-route.py'", StringComparison.Ordinal) ||

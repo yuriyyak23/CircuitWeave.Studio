@@ -194,6 +194,118 @@ static void RunProjectCaptureReceiptSmoke()
     Console.WriteLine("PASS project capture receipt binds request capture SHA, TFM/configuration and Core/WSL identities; mismatch refused.");
 }
 
+if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
+{
+    byte[] stdoutBytes = await File.ReadAllBytesAsync(args[2]);
+    using JsonDocument response = JsonDocument.Parse(stdoutBytes, new JsonDocumentOptions { MaxDepth = 32 });
+    JsonElement responseRoot = response.RootElement;
+    JsonElement atomicPointer = responseRoot.GetProperty("atomicReceipt");
+    string pointerSchema = atomicPointer.GetProperty("schema").GetString() ?? "";
+    string pointerArtifactId = atomicPointer.GetProperty("artifactId").GetString() ?? "";
+    string pointerSha = atomicPointer.GetProperty("sha256").GetString() ?? "";
+    if (responseRoot.GetProperty("status").GetString() != "CandidateOnly" ||
+        pointerSchema is not ("circuitweave.csharp-hls-atomic-receipt/v1" or "circuitweave.csharp-hls-atomic-receipt/v2") ||
+        pointerArtifactId != "csharp-hls-atomic-receipt" ||
+        !string.Equals(pointerSha, args[6], StringComparison.OrdinalIgnoreCase))
+        throw new InvalidDataException("Core stdout atomicReceipt pointer differs from the expected v1/v2 contract.");
+
+    StudioLoadResult<StudioWorkspaceSession> opened = await new StudioWorkspaceLoader().OpenAsync(args[1]);
+    if (!opened.Success || opened.Value is null)
+        throw new InvalidDataException("Studio loader rejected the atomic-receipt publication: " + opened.Error);
+    byte[] receiptBytes = Encoding.UTF8.GetBytes(responseRoot.GetProperty("receipt").GetRawText());
+    StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(receiptBytes,
+        args[3], opened.Value, args[4], args[5], pointerSha);
+    if (!string.Equals(receipt.AtomicReceiptSha256, pointerSha, StringComparison.OrdinalIgnoreCase))
+        throw new InvalidDataException("Studio receipt reader did not preserve the manifest-verified atomic-receipt SHA.");
+    bool mismatchedPointerRejected = false;
+    try
+    {
+        _ = CSharpHlsProducerReceiptReader.Read(receiptBytes, args[3], opened.Value,
+            args[4], args[5], new string('0', 64));
+    }
+    catch (InvalidDataException) { mismatchedPointerRejected = true; }
+    if (!mismatchedPointerRejected)
+        throw new InvalidDataException("Studio receipt reader accepted a stdout pointer that differs from the manifest artifact SHA.");
+    string mutationSummary = "";
+    if (pointerSchema == "circuitweave.csharp-hls-atomic-receipt/v2")
+    {
+        StudioArtifactInspection atomicInspection = opened.Value.Artifacts.Single(item =>
+            item.Artifact.Id == "csharp-hls-atomic-receipt" &&
+            item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance);
+        JsonObject tamperedAtomic = JsonNode.Parse(await File.ReadAllBytesAsync(atomicInspection.AbsolutePath))!.AsObject();
+        tamperedAtomic["rtlLocationMap"]!["sha256"] = new string('0', 64);
+        byte[] tamperedBytes = Encoding.UTF8.GetBytes(tamperedAtomic.ToJsonString());
+        string tamperedSha = Convert.ToHexString(SHA256.HashData(tamperedBytes));
+        string tamperedPath = Path.Combine(Path.GetTempPath(), "cw-atomic-receipt-v2-mutation-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            await File.WriteAllBytesAsync(tamperedPath, tamperedBytes);
+            StudioArtifactReference tamperedArtifact = atomicInspection.Artifact with
+            { Sha256 = tamperedSha.ToLowerInvariant(), ByteLength = tamperedBytes.Length };
+            StudioArtifactInspection replacementInspection = atomicInspection with
+            { Artifact = tamperedArtifact, AbsolutePath = tamperedPath, ActualSha256 = tamperedSha, ActualSize = tamperedBytes.Length };
+            StudioWorkspaceSession tamperedSession = opened.Value with
+            {
+                Project = opened.Value.Project with
+                {
+                    Artifacts = opened.Value.Project.Artifacts.Select(item => item.Id == tamperedArtifact.Id &&
+                        item.Kind == tamperedArtifact.Kind ? tamperedArtifact : item).ToArray()
+                },
+                Artifacts = opened.Value.Artifacts.Select(item => item == atomicInspection ? replacementInspection : item).ToArray()
+            };
+            bool mapPinMutationRefused = false;
+            try
+            {
+                _ = CSharpHlsProducerReceiptReader.Read(receiptBytes, args[3], tamperedSession,
+                    args[4], args[5], tamperedSha);
+            }
+            catch (InvalidDataException) { mapPinMutationRefused = true; }
+            if (!mapPinMutationRefused)
+                throw new InvalidDataException("Studio receipt reader accepted an atomic v2 RTL location-map pin that differs from the manifest artifact.");
+            mutationSummary = " and refused a mutated RTL location-map pin";
+
+            StudioArtifactInspection mapInspection = opened.Value.Artifacts.Single(item =>
+                item.Artifact.Id == CSharpHlsDesignIndexReader.LocationMapArtifactId &&
+                item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance);
+            StudioArtifactInspection indexInspection = opened.Value.Artifacts.Single(item =>
+                item.Artifact.Id == CSharpHlsDesignIndexReader.ArtifactId &&
+                item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance);
+            byte[] designIndexBytes = await File.ReadAllBytesAsync(indexInspection.AbsolutePath);
+            byte[] locationMapBytes = await File.ReadAllBytesAsync(mapInspection.AbsolutePath);
+            void AssertMalformedMapRefused(string mutation, Action<JsonObject> mutate)
+            {
+                JsonObject mapDocument = JsonNode.Parse(locationMapBytes)!.AsObject();
+                mutate(mapDocument["roots"]!.AsArray()[0]!.AsObject());
+                byte[] malformedBytes = Encoding.UTF8.GetBytes(mapDocument.ToJsonString());
+                string malformedSha = Convert.ToHexString(SHA256.HashData(malformedBytes)).ToLowerInvariant();
+                StudioArtifactReference malformedReference = mapInspection.Artifact with
+                { Sha256 = malformedSha, ByteLength = malformedBytes.Length };
+                StudioArtifactInspection malformedInspection = mapInspection with
+                { Artifact = malformedReference, ActualSha256 = malformedSha, ActualSize = malformedBytes.Length };
+                StudioArtifactInspection[] malformedArtifacts = opened.Value.Artifacts.Select(item =>
+                    item == mapInspection ? malformedInspection : item).ToArray();
+                bool refused = false;
+                try
+                {
+                    _ = CSharpHlsDesignIndexReader.Read(designIndexBytes, malformedArtifacts, malformedBytes,
+                        opened.Value.CapturedSourceTexts, opened.Value.RtlPreviews, opened.Value.SourceInventory);
+                }
+                catch (Exception error) when (error is InvalidDataException or JsonException) { refused = true; }
+                if (!refused)
+                    throw new InvalidDataException("Studio admitted an atomic v2 location-map row with " + mutation + ".");
+            }
+            AssertMalformedMapRefused("an unknown field", row => row["unexpectedField"] = "unbound");
+            AssertMalformedMapRefused("a missing required nullable field", row => row.Remove("reason"));
+            AssertMalformedMapRefused("a wrong-typed endpoint", row => row["sourceLine"] = "not-an-integer");
+            mutationSummary += " and refused unknown/missing/wrong-type RTL location-map row fields";
+        }
+        finally { if (File.Exists(tamperedPath)) File.Delete(tamperedPath); }
+    }
+    Console.WriteLine("PASS Studio loader admitted atomic receipt " + pointerSchema[^2..] +
+        " and matched request/producer/source/HWIR/RTL pins" + mutationSummary + " · " + pointerSha);
+    return;
+}
+
 if (args.Length == 1 && args[0] == "--csharp-hls-project-capture-receipt-smoke")
 {
     RunProjectCaptureReceiptSmoke();
@@ -282,13 +394,150 @@ if (args.Length == 1 && args[0] == "--csharp-hls-generator-attestation-detection
         "\",\"snapshot\":{\"languageVersion\":\"15.0\",\"outputType\":\"Library\",\"projectReferences\":[{" +
         "\"languageVersion\":\"13.0\",\"outputType\":\"Exe\",\"generatorAttestation\":{\"keyId\":\"test\"}}]}}");
     byte[] v13NoAttestation = """{"schemaVersion":"circuitweave.csharp-hls-request/v13","snapshot":{"projectReferences":[{"outputType":"Exe"}]}}"""u8.ToArray();
+    byte[] v14NoAttestation = """{"schemaVersion":"circuitweave.csharp-hls-request/v14","snapshot":{"projectReferences":[{"outputType":"Exe"}]}}"""u8.ToArray();
+    JsonNode v14AttestedNode = JsonNode.Parse(v14NoAttestation)!;
+    v14AttestedNode["snapshot"]!["projectReferences"]![0]!["generatorAttestation"] = new JsonObject { ["keyId"] = "test" };
+    byte[] v14Nested = Encoding.UTF8.GetBytes(v14AttestedNode.ToJsonString());
     if (!CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v11Nested) ||
         !CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v12Nested) ||
         !CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v13Nested) ||
+        !CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v14Nested) ||
         CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v12NoAttestation) ||
-        CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v13NoAttestation))
+        CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v13NoAttestation) ||
+        CSharpHlsProducerHost.RequestUsesGeneratorAttestation(v14NoAttestation))
         throw new InvalidDataException("Nested generator-attestation detection did not preserve v11-v13 semantics.");
-    Console.WriteLine("PASS v11-v13 nested generator attestations are detected; v12/v13 without an attestation remain unmarked.");
+    Console.WriteLine("PASS v11-v14 nested generator attestations are detected; requests without attestations remain unmarked.");
+    return;
+}
+
+if (args.Length == 1 && args[0] == "--csharp-hls-nuget-build-effect-scope-smoke")
+{
+    const string nuGetProfileJson = """
+        {"schema":"circuitweave.csharp-hls-nuget-build-effects/v1","profileId":"microsoft-codeanalysis-analyzers-no-added-inputs-v1","packages":[{"packageId":"Microsoft.CodeAnalysis.Analyzers","packageVersion":"5.9.0","archiveSha256":"3a1ff7ec1de65781d47c9c60742f7163a4e9ce9c09c701cd8202ded9a20d4995","archiveSha512":"ktyaB3RA4bupvge2hEB02C8aezUvLXT/JXC5Mn4O7iFGRsp4d2+em4Vt/l+rl1GGB018oZZ3uv9xJjNXqzRFwQ==","propsSha256":"d25190a84a35458f89cf84cec195300b240062949de184bcee55fb17991b4f23","targetsSha256":"235e78ad1fc681ae0d8fe9da3e748a66339914c7be31a6aa39e86e51d22747ba"}],"ruleVersionProperties":[{"name":"MicrosoftCodeAnalysisAnalyzersRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersCorrectnessRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersLibraryRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisCompatibilityRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisCorrectnessRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisDesignRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisDocumentationRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisLocalizationRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisPerformanceRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisReleaseTrackingRulesVersion","value":""}],"treatWarningsAsErrors":"false","skipGlobalAnalyzerConfigForPackage":"","skipAddAllResxFilesAsAdditionalFiles":"","embeddedResourceCount":0,"status":"NoAdditionalInputs","addedAnalyzerConfigPaths":[],"addedAdditionalFilePaths":[]}
+        """;
+    string requestJson = """
+        {"schemaVersion":"circuitweave.csharp-hls-request/v14","captureSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","snapshot":{"coverage":"ProjectEvaluated","compileItemMode":"SdkDefaults","languageVersion":"13.0","outputType":"Library","sources":[{}],"metadataReferences":[{}],"projectReferences":[{"languageVersion":"15.0","outputType":"Exe","sources":[{}],"metadataReferences":[{}],"generatorInputs":{"nuGetBuildEffects":@PROFILE@},"projectReferences":[]}]}}
+        """.Replace("@PROFILE@", nuGetProfileJson, StringComparison.Ordinal);
+    byte[] request = Encoding.UTF8.GetBytes(requestJson);
+    string summary = StudioCSharpHlsRequestCaptureScope.Describe(request);
+    if (!summary.Contains("2 project node(s)", StringComparison.Ordinal))
+        throw new InvalidDataException("Request v14 with an exact NuGet build-effect profile was not admitted by the bounded request scope.");
+
+    JsonObject missingProfile = JsonNode.Parse(requestJson)!.AsObject();
+    missingProfile["snapshot"]!["projectReferences"]![0]!["generatorInputs"] = null;
+    bool missingProfileRefused = false;
+    try { _ = StudioCSharpHlsRequestCaptureScope.Describe(Encoding.UTF8.GetBytes(missingProfile.ToJsonString())); }
+    catch (InvalidDataException) { missingProfileRefused = true; }
+    JsonObject changedPin = JsonNode.Parse(requestJson)!.AsObject();
+    changedPin["snapshot"]!["projectReferences"]![0]!["generatorInputs"]!["nuGetBuildEffects"]!["packages"]![0]!["archiveSha256"] = new string('0', 64);
+    bool changedPinRefused = false;
+    try { _ = StudioCSharpHlsRequestCaptureScope.Describe(Encoding.UTF8.GetBytes(changedPin.ToJsonString())); }
+    catch (InvalidDataException) { changedPinRefused = true; }
+    byte[] v13Smuggling = Encoding.UTF8.GetBytes(requestJson.Replace("request/v14", "request/v13", StringComparison.Ordinal));
+    bool oldSchemaRefused = false;
+    try { _ = StudioCSharpHlsRequestCaptureScope.Describe(v13Smuggling); }
+    catch (InvalidDataException) { oldSchemaRefused = true; }
+    string captureJson = """
+        {"schemaVersion":"circuitweave.csharp-hls-sdk-project-capture/v8","status":"CapturedSdkEvaluatedCompileItems","coverage":"ProjectEvaluated","targetFramework":"net11.0","configuration":"Debug","graphRoot":"/input/project","useSdkRoslynForCompanion":false,"snapshot":{"languageVersion":"13.0","outputType":"Library","sources":[{}],"metadataReferences":[{}],"projectReferences":[{"languageVersion":"15.0","outputType":"Exe","generatorInputs":{"nuGetBuildEffects":@PROFILE@},"projectReferences":[]}]}}
+        """.Replace("@PROFILE@", nuGetProfileJson, StringComparison.Ordinal);
+    byte[] capture = Encoding.UTF8.GetBytes(captureJson);
+    _ = CSharpHlsProducerHost.ValidateCaptureEnvelope(capture, "net11.0", "Debug", "/input/project");
+    string v7SmugglingText = captureJson.Replace("capture/v8", "capture/v7", StringComparison.Ordinal);
+    bool oldCaptureRefused = false;
+    try { _ = CSharpHlsProducerHost.ValidateCaptureEnvelope(Encoding.UTF8.GetBytes(v7SmugglingText), "net11.0", "Debug", "/input/project"); }
+    catch (InvalidDataException) { oldCaptureRefused = true; }
+    JsonObject missingCaptureProfile = JsonNode.Parse(captureJson)!.AsObject();
+    missingCaptureProfile["snapshot"]!["projectReferences"]![0]!["generatorInputs"] = null;
+    bool missingCaptureProfileRefused = false;
+    try { _ = CSharpHlsProducerHost.ValidateCaptureEnvelope(Encoding.UTF8.GetBytes(missingCaptureProfile.ToJsonString()), "net11.0", "Debug", "/input/project"); }
+    catch (InvalidDataException) { missingCaptureProfileRefused = true; }
+    if (!missingProfileRefused || !changedPinRefused || !oldSchemaRefused || !oldCaptureRefused || !missingCaptureProfileRefused)
+        throw new InvalidDataException("Capture/request scope accepted a missing, changed or old-schema-smuggled NuGet profile.");
+    Console.WriteLine("PASS capture v8/request v14 require the exact pinned no-added-input NuGet profile; missing, mutated and legacy-schema smuggling refuse.");
+    return;
+}
+
+if (args.Length == 1 && args[0] == "--csharp-hls-v15-project-node-scope-smoke")
+{
+    const string nodeProfileJson = """
+        {"schema":"circuitweave.csharp-hls-nuget-build-effects/v1","profileId":"microsoft-codeanalysis-analyzers-no-added-inputs-v1","packages":[{"packageId":"Microsoft.CodeAnalysis.Analyzers","packageVersion":"5.9.0","archiveSha256":"3a1ff7ec1de65781d47c9c60742f7163a4e9ce9c09c701cd8202ded9a20d4995","archiveSha512":"ktyaB3RA4bupvge2hEB02C8aezUvLXT/JXC5Mn4O7iFGRsp4d2+em4Vt/l+rl1GGB018oZZ3uv9xJjNXqzRFwQ==","propsSha256":"d25190a84a35458f89cf84cec195300b240062949de184bcee55fb17991b4f23","targetsSha256":"235e78ad1fc681ae0d8fe9da3e748a66339914c7be31a6aa39e86e51d22747ba"}],"ruleVersionProperties":[{"name":"MicrosoftCodeAnalysisAnalyzersRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersCorrectnessRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersLibraryRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisCompatibilityRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisCorrectnessRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisDesignRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisDocumentationRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisLocalizationRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisPerformanceRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisReleaseTrackingRulesVersion","value":""}],"treatWarningsAsErrors":"false","skipGlobalAnalyzerConfigForPackage":"","skipAddAllResxFilesAsAdditionalFiles":"","embeddedResourceCount":0,"status":"NoAdditionalInputs","addedAnalyzerConfigPaths":[],"addedAdditionalFilePaths":[]}
+        """;
+    string request = """
+        {"schemaVersion":"circuitweave.csharp-hls-request/v15","captureSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","snapshot":{"coverage":"ProjectEvaluated","targetFramework":"net11.0","compileItemMode":"SdkDefaults","languageVersion":"15.0","outputType":"Library","generatorInputs":{"nuGetBuildEffects":@PROFILE@},"sources":[{"path":"src/Root.cs"}],"metadataReferences":[{"path":"refs/net11.0/System.Runtime.dll"}],"projectReferences":[{"projectId":"p-child","targetFramework":"netstandard2.0","globalPropertiesToRemove":[],"languageVersion":"15.0","outputType":"Library","sources":[{"path":"src/Child.cs"}],"metadataReferences":[{"path":"refs/netstandard2.0/System.Runtime.dll"}],"projectReferences":[]}]}}
+        """.Replace("@PROFILE@", nodeProfileJson, StringComparison.Ordinal);
+    string scope = StudioCSharpHlsRequestCaptureScope.Describe(Encoding.UTF8.GetBytes(request));
+    if (!scope.Contains("2 project node(s)", StringComparison.Ordinal))
+        throw new InvalidDataException("Request v15 with a netstandard child was not admitted.");
+
+    string Capture(string schema, string nodeTfm, string globals, string referencePath) =>
+        "{\"schemaVersion\":\"" + schema + "\",\"status\":\"CapturedSdkEvaluatedCompileItems\",\"coverage\":\"ProjectEvaluated\",\"targetFramework\":\"net11.0\",\"configuration\":\"Debug\",\"graphRoot\":\"/input/project\",\"useSdkRoslynForCompanion\":false,\"snapshot\":{\"targetFramework\":\"net11.0\",\"languageVersion\":\"15.0\",\"outputType\":\"Library\",\"generatorInputs\":{\"nuGetBuildEffects\":" + nodeProfileJson + "},\"sources\":[{}],\"metadataReferences\":[{\"path\":\"refs/net11.0/System.Runtime.dll\"}],\"projectReferences\":[{\"projectId\":\"p-child\",\"targetFramework\":\"" + nodeTfm + "\",\"globalPropertiesToRemove\":" + globals + ",\"languageVersion\":\"15.0\",\"outputType\":\"Library\",\"sources\":[{}],\"metadataReferences\":[{\"path\":\"" + referencePath + "\"}],\"projectReferences\":[]}]}}";
+    _ = CSharpHlsProducerHost.ValidateCaptureEnvelope(Encoding.UTF8.GetBytes(Capture(
+        "circuitweave.csharp-hls-sdk-project-capture/v9", "netstandard2.0", "[]",
+        "refs/netstandard2.0/System.Runtime.dll")), "net11.0", "Debug", "/input/project");
+
+    bool Refused(Action action)
+    {
+        try { action(); return false; }
+        catch (InvalidDataException) { return true; }
+    }
+    JsonObject duplicateGlobal = JsonNode.Parse(request)!.AsObject();
+    duplicateGlobal["snapshot"]!["projectReferences"]![0]!["globalPropertiesToRemove"] = new JsonArray("A", "A");
+    JsonObject unsortedGlobal = JsonNode.Parse(request)!.AsObject();
+    unsortedGlobal["snapshot"]!["projectReferences"]![0]!["globalPropertiesToRemove"] = new JsonArray("Z", "A");
+    JsonObject missingGlobal = JsonNode.Parse(request)!.AsObject();
+    missingGlobal["snapshot"]!["projectReferences"]![0]!.AsObject().Remove("globalPropertiesToRemove");
+    JsonObject oldRequestSmuggling = JsonNode.Parse(request)!.AsObject();
+    oldRequestSmuggling["schemaVersion"] = "circuitweave.csharp-hls-request/v14";
+    bool oldRequestRefused = Refused(() => StudioCSharpHlsRequestCaptureScope.Describe(
+        Encoding.UTF8.GetBytes(oldRequestSmuggling.ToJsonString())));
+    bool duplicateRefused = Refused(() => StudioCSharpHlsRequestCaptureScope.Describe(
+        Encoding.UTF8.GetBytes(duplicateGlobal.ToJsonString())));
+    bool unsortedRefused = Refused(() => StudioCSharpHlsRequestCaptureScope.Describe(
+        Encoding.UTF8.GetBytes(unsortedGlobal.ToJsonString())));
+    bool missingRefused = Refused(() => StudioCSharpHlsRequestCaptureScope.Describe(
+        Encoding.UTF8.GetBytes(missingGlobal.ToJsonString())));
+    bool wrongReferenceRefused = Refused(() => CSharpHlsProducerHost.ValidateCaptureEnvelope(Encoding.UTF8.GetBytes(Capture(
+        "circuitweave.csharp-hls-sdk-project-capture/v9", "netstandard2.0", "[]",
+        "refs/net11.0/System.Runtime.dll")), "net11.0", "Debug", "/input/project"));
+    bool oldCaptureRefused = Refused(() => CSharpHlsProducerHost.ValidateCaptureEnvelope(Encoding.UTF8.GetBytes(Capture(
+        "circuitweave.csharp-hls-sdk-project-capture/v8", "netstandard2.0", "[]",
+        "refs/netstandard2.0/System.Runtime.dll")), "net11.0", "Debug", "/input/project"));
+    if (!oldRequestRefused || !duplicateRefused || !unsortedRefused || !missingRefused ||
+        !wrongReferenceRefused || !oldCaptureRefused)
+        throw new InvalidDataException("Studio accepted invalid v15/v9 node TFMs, edge metadata or old-schema smuggling.");
+    Console.WriteLine("PASS capture v9/request v15 accept a netstandard child with canonical incoming-edge metadata and refuse wrong-TFM references, malformed edge arrays and v8/v14 smuggling.");
+    return;
+}
+
+if (args.Length == 1 && args[0] == "--csharp-hls-v16-framework-profile-smoke")
+{
+    const string frameworkProfileJson = """
+        {"schema":"circuitweave.csharp-hls-framework-reference-profile/v1","frameworkIdentifier":".NETStandard","packageId":"NETStandard.Library","packageVersion":"2.0.3","packageArchiveSha256":"3eb87644f79bcffb3c0331dbdac3c7837265f2cdf58a7bfd93e431776f77c9ba","packageArchiveSha512":"e78f0cea69c14895b1b089644077dbce8631a626055d96522f4d29e061d8bfc3e48aa1419e74faf265b998612c03f721f5f0cef4690f824150a5689764dee601","packageContentHash":"st47PosZSHrjECdjeIzZQbzivYBJFv6P2nv4cj2ypdI204DO+vZ7l5raGMiX4eXMJ53RfOIg+/s4DHVZ54Nu2A==","assetsSha256":"a79ea349c3a5954958013624d42172cf5465258def1dd2dbe7f6bc9084a3b82c","targetsSha256":"7a23f0ce3bed999c432e9f786855795dfba6533b4fb33bdaf387f32215f2060d","referenceClosureSha256":"d2da572aad845443c131ec98f479c78d672531e7f6d6c3704dfe93838a8c39f2","referenceCount":113,"referenceBytes":3803656}
+        """;
+    JsonObject request = JsonNode.Parse("""
+        {"schemaVersion":"circuitweave.csharp-hls-request/v16","captureSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","snapshot":{"coverage":"ProjectEvaluated","targetFramework":"net11.0","compileItemMode":"SdkDefaults","languageVersion":"15.0","outputType":"Library","sources":[],"metadataReferences":[],"projectReferences":[{"projectId":"child","targetFramework":"netstandard2.0","globalPropertiesToRemove":[],"languageVersion":"15.0","outputType":"Library","frameworkReferenceProfile":@PROFILE@,"sources":[],"metadataReferences":[],"projectReferences":[]}]}}
+        """.Replace("@PROFILE@", frameworkProfileJson, StringComparison.Ordinal))!.AsObject();
+
+    bool Refused(Action action)
+    {
+        try { action(); return false; }
+        catch (InvalidDataException) { return true; }
+    }
+    _ = StudioCSharpHlsRequestCaptureScope.Describe(Encoding.UTF8.GetBytes(request.ToJsonString()));
+    JsonObject old = (JsonObject)request.DeepClone();
+    old["schemaVersion"] = "circuitweave.csharp-hls-request/v15";
+    JsonObject wrongTfm = (JsonObject)request.DeepClone();
+    wrongTfm["snapshot"]!["projectReferences"]![0]!["targetFramework"] = "net11.0";
+    JsonObject wrongPackage = (JsonObject)request.DeepClone();
+    wrongPackage["snapshot"]!["projectReferences"]![0]!["frameworkReferenceProfile"]!["packageVersion"] = "2.0.4";
+    JsonObject missing = (JsonObject)request.DeepClone();
+    missing["snapshot"]!["projectReferences"]![0]!.AsObject().Remove("frameworkReferenceProfile");
+    if (!Refused(() => StudioCSharpHlsRequestCaptureScope.Describe(Encoding.UTF8.GetBytes(old.ToJsonString()))) ||
+        !Refused(() => StudioCSharpHlsRequestCaptureScope.Describe(Encoding.UTF8.GetBytes(wrongTfm.ToJsonString()))) ||
+        !Refused(() => StudioCSharpHlsRequestCaptureScope.Describe(Encoding.UTF8.GetBytes(wrongPackage.ToJsonString()))) ||
+        !Refused(() => StudioCSharpHlsRequestCaptureScope.Describe(Encoding.UTF8.GetBytes(missing.ToJsonString())))
+    ) throw new InvalidDataException("Request v16 accepted old-schema smuggling or invalid framework-reference profile association.");
+    Console.WriteLine("PASS request v16 requires the pinned framework profile on netstandard2.0 nodes and rejects wrong TFM/package and v15 smuggling.");
     return;
 }
 
@@ -377,6 +626,12 @@ if (args.Length == 1 && args[0] == "--csharp-hls-generator-route-receipt-smoke")
     return;
 }
 
+if (args.Length == 1 && args[0] == "--csharp-hls-generator-route-lock-v2-smoke")
+{
+    await GeneratorRouteLockV2Smoke.RunAsync();
+    return;
+}
+
 if (args.Length == 1 && args[0] == "--csharp-hls-capture-runtime-lock-smoke")
 {
     await RunCaptureRuntimeLockSmokeAsync();
@@ -418,7 +673,8 @@ if (args.Length == 4 && args[0] == "--csharp-hls-generator-capture-live-host")
         throw new InvalidDataException("Studio loader refused exact-capture generator publication: " + opened.Error);
     StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
         run.ProducerReceipt, run.HostReceipt.RequestSha256, opened.Value,
-        run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
+        run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256,
+        run.AtomicReceiptSha256);
     if (receipt.PublicationEvidence is null ||
         !string.Equals(receipt.CaptureSha256, route.Receipt.AttachedCaptureSha256, StringComparison.OrdinalIgnoreCase) ||
         !string.Equals(route.Receipt.FinalHlsRequestSha256, run.HostReceipt.RequestSha256, StringComparison.OrdinalIgnoreCase) ||
@@ -432,13 +688,19 @@ if (args.Length == 4 && args[0] == "--csharp-hls-generator-capture-live-host")
         " · snapshot " + receipt.SnapshotSha256);
     return;
 }
-if (args.Length == 5 && args[0] == "--validate-csharp-hls-generator-route-runtime")
+if (args.Length is 5 or 7 && args[0] == "--validate-csharp-hls-generator-route-runtime")
 {
+    bool provenanceRoute = args.Length == 7;
     CSharpHlsGeneratorRouteProfile routeProfile = new(
-        CSharpHlsGeneratorRouteHost.ProfileSchema, "Ubuntu", args[1], args[2], args[3], args[4],
+        provenanceRoute ? CSharpHlsGeneratorRouteHost.ProfileSchemaV2 : CSharpHlsGeneratorRouteHost.ProfileSchema,
+        "Ubuntu", args[1], args[2], args[3], args[4],
         "C:\\pins.json", new string('0', 64), "C:\\trusted-public-key.pem", new string('0', 64),
         "smoke-key", "/sys/fs/cgroup", "/root/cw-roslyn/staging", "/etc/circuitweave",
-        "/etc/cw-roslyn/generator-attestation-private.pem");
+        "/etc/cw-roslyn/generator-attestation-private.pem")
+    {
+        SourceHead = provenanceRoute ? args[5] : null,
+        ProducerImageSha256 = provenanceRoute ? args[6] : null
+    };
     CSharpHlsGeneratorRouteRuntimeSnapshot routeRuntime =
         await CSharpHlsGeneratorRouteRuntimeSnapshot.CaptureAsync(routeProfile);
     Console.WriteLine($"PASS complete locked Core generator-route root · {routeRuntime.Files.Count} files · {routeRuntime.TotalBytes} bytes · {routeRuntime.IdentitySha256}");
@@ -676,7 +938,8 @@ if (args.Length == 4 && args[0] == "--csharp-hls-capture-live-host")
                 string.Join(",", designIndex.Roots.Select(root => root.RtlMapping + (root.ExactRtlLocation is null ? "" : ":exact"))) + ".");
         StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
             run.ProducerReceipt, run.HostReceipt.RequestSha256, opened.Value,
-            run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
+            run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256,
+            run.AtomicReceiptSha256);
         if (receipt.PublicationEvidence is null ||
             !string.Equals(receipt.CaptureSha256, captureSha, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(receipt.ProducerImageSha256, run.HostReceipt.ProducerImageSha256, StringComparison.OrdinalIgnoreCase) ||
@@ -795,7 +1058,8 @@ if (args.Length == 6 && args[0] == "--csharp-hls-project-capture-producer-live-h
             throw new InvalidDataException("Studio loader refused project-capture publication: " + opened.Error);
         StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
             run.ProducerReceipt, run.HostReceipt.RequestSha256, opened.Value,
-            run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
+            run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256,
+            run.AtomicReceiptSha256);
         if (run.HostReceipt.ProjectCaptureReceipt is not { } captureReceipt ||
             run.HostReceipt.GeneratorRouteReceipt is not { } generatorReceipt ||
             run.HostReceipt.GeneratorRouteReceiptBytes is not { Length: > 0 } generatorReceiptBytes ||
@@ -859,7 +1123,8 @@ if (args.Length == 6 && args[0] == "--csharp-hls-project-graph-live-host")
         throw new InvalidDataException("Studio loader refused ProjectReference graph publication: " + opened.Error);
     StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
         run.ProducerReceipt, run.HostReceipt.RequestSha256, opened.Value,
-        run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
+        run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256,
+        run.AtomicReceiptSha256);
     if (run.HostReceipt.ProjectCaptureReceipt?.CaptureSha256 != capture.CaptureSha256 ||
         run.HostReceipt.GeneratorRouteReceipt?.AttachedCaptureSha256 != route.Receipt.AttachedCaptureSha256 ||
         run.HostReceipt.GeneratorRouteReceipt?.Steps.Count != route.Receipt.Steps.Count ||
@@ -981,12 +1246,23 @@ if (args.Length == 11 && args[0] == "--csharp-hls-live-host")
                     item.Contains("source", StringComparison.OrdinalIgnoreCase))));
         StudioCSharpHlsProducerReceipt producerReceipt = CSharpHlsProducerReceiptReader.Read(
             run.ProducerReceipt, preview.RequestSha256, session,
-            run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
+            run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256,
+            run.AtomicReceiptSha256);
+        bool atomicReceiptPointerMismatchRejected = false;
+        try
+        {
+            _ = CSharpHlsProducerReceiptReader.Read(run.ProducerReceipt, preview.RequestSha256, session,
+                run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256,
+                new string('0', 64));
+        }
+        catch (InvalidDataException) { atomicReceiptPointerMismatchRejected = true; }
+        if (!atomicReceiptPointerMismatchRejected)
+            throw new InvalidDataException("Studio accepted an atomic receipt pointer whose SHA differs from the loaded manifest artifact.");
         bool producerImageMismatchRejected = false;
         try
         {
             _ = CSharpHlsProducerReceiptReader.Read(run.ProducerReceipt, preview.RequestSha256, session,
-                new string('0', 64), run.HostReceipt.ProducerSourceSnapshotSha256);
+                new string('0', 64), run.HostReceipt.ProducerSourceSnapshotSha256, run.AtomicReceiptSha256);
         }
         catch (InvalidDataException) { producerImageMismatchRejected = true; }
         if (!producerImageMismatchRejected)
@@ -1000,7 +1276,8 @@ if (args.Length == 11 && args[0] == "--csharp-hls-live-host")
         try
         {
             _ = CSharpHlsProducerReceiptReader.Read(identityBoundReceiptBytes, preview.RequestSha256, session,
-                run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256);
+                run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256,
+                run.AtomicReceiptSha256);
         }
         catch (InvalidDataException) { atomicIdentityMismatchRejected = true; }
         if (!atomicIdentityMismatchRejected)
@@ -1012,7 +1289,7 @@ if (args.Length == 11 && args[0] == "--csharp-hls-live-host")
         {
             _ = CSharpHlsProducerReceiptReader.Read(JsonSerializer.SerializeToUtf8Bytes(incompleteIdentityReceipt),
                 preview.RequestSha256, session, run.HostReceipt.ProducerImageSha256,
-                run.HostReceipt.ProducerSourceSnapshotSha256);
+                run.HostReceipt.ProducerSourceSnapshotSha256, run.AtomicReceiptSha256);
         }
         catch (InvalidDataException) { incompleteIdentityRejected = true; }
         if (!incompleteIdentityRejected)
@@ -1024,7 +1301,7 @@ if (args.Length == 11 && args[0] == "--csharp-hls-live-host")
         {
             _ = CSharpHlsProducerReceiptReader.Read(JsonSerializer.SerializeToUtf8Bytes(malformedCaptureReceipt),
                 preview.RequestSha256, session, run.HostReceipt.ProducerImageSha256,
-                run.HostReceipt.ProducerSourceSnapshotSha256);
+                run.HostReceipt.ProducerSourceSnapshotSha256, run.AtomicReceiptSha256);
         }
         catch (InvalidDataException) { malformedCaptureRejected = true; }
         if (!malformedCaptureRejected)
@@ -1044,7 +1321,7 @@ if (args.Length == 11 && args[0] == "--csharp-hls-live-host")
         try
         {
             _ = CSharpHlsProducerReceiptReader.Read(run.ProducerReceipt,
-                new string('0', 64), session);
+                new string('0', 64), session, expectedAtomicReceiptSha256: run.AtomicReceiptSha256);
         }
         catch (InvalidDataException) { badReceiptRejected = true; }
         if (!badReceiptRejected) throw new InvalidDataException("Studio receipt reader accepted a different request SHA.");

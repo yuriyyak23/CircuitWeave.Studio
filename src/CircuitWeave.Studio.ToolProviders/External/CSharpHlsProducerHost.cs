@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.ToolProviders;
 
 namespace CircuitWeave.Studio.ToolProviders.External;
@@ -299,11 +300,13 @@ public sealed class CSharpHlsProducerRun : IAsyncDisposable
     private int _kept;
     private int _disposed;
     internal CSharpHlsProducerRun(string stageRoot, string publicationPath, byte[] producerReceipt,
-        CSharpHlsHostReceipt hostReceipt)
-    { StageRoot = stageRoot; PublicationPath = publicationPath; ProducerReceipt = producerReceipt; HostReceipt = hostReceipt; }
+        string? atomicReceiptSha256, CSharpHlsHostReceipt hostReceipt)
+    { StageRoot = stageRoot; PublicationPath = publicationPath; ProducerReceipt = producerReceipt;
+        AtomicReceiptSha256 = atomicReceiptSha256; HostReceipt = hostReceipt; }
     private string StageRoot { get; }
     public string PublicationPath { get; }
     public ReadOnlyMemory<byte> ProducerReceipt { get; }
+    public string? AtomicReceiptSha256 { get; }
     public CSharpHlsHostReceipt HostReceipt { get; }
 
     /// <summary>Call only after StudioWorkspaceLoader and the producer receipt reader admit the publication.</summary>
@@ -624,7 +627,11 @@ public static partial class CSharpHlsProducerHost
 
         string captureSchema = RequiredString(captureRoot, "schemaVersion", "Core project capture");
         if (captureSchema is not ("circuitweave.csharp-hls-sdk-project-capture/v1" or
-            "circuitweave.csharp-hls-sdk-project-capture/v2") ||
+            "circuitweave.csharp-hls-sdk-project-capture/v2" or "circuitweave.csharp-hls-sdk-project-capture/v3" or
+            "circuitweave.csharp-hls-sdk-project-capture/v4" or "circuitweave.csharp-hls-sdk-project-capture/v5" or
+            "circuitweave.csharp-hls-sdk-project-capture/v6" or "circuitweave.csharp-hls-sdk-project-capture/v7" or
+            "circuitweave.csharp-hls-sdk-project-capture/v8" or "circuitweave.csharp-hls-sdk-project-capture/v9" or
+            "circuitweave.csharp-hls-sdk-project-capture/v10") ||
             RequiredString(captureRoot, "status", "Core project capture") != "CapturedSdkEvaluatedCompileItems" ||
             RequiredString(captureRoot, "coverage", "Core project capture") != "ProjectEvaluated")
             throw new InvalidDataException("Core request factory input must be a ProjectEvaluated SDK project capture.");
@@ -640,6 +647,10 @@ public static partial class CSharpHlsProducerHost
         if (!captureRoot.TryGetProperty("snapshot", out JsonElement snapshot) || snapshot.ValueKind != JsonValueKind.Object ||
             RequiredString(snapshot, "coverage", "Core capture snapshot") != "ProjectEvaluated")
             throw new InvalidDataException("Core project capture snapshot coverage is inconsistent.");
+        if (captureSchema == "circuitweave.csharp-hls-sdk-project-capture/v10")
+            CSharpHlsFrameworkReferenceProfileReaderV1.ValidateTree(snapshot, requireAtLeastOne: true);
+        else if (CSharpHlsFrameworkReferenceProfileReaderV1.HasProfileTree(snapshot))
+            throw new InvalidDataException("Framework-reference profiles are supported only by Core capture v10.");
     }
 
     internal static string? ValidateProjectCaptureReceipt(ReadOnlySpan<byte> requestBytes,
@@ -930,7 +941,8 @@ public static partial class CSharpHlsProducerHost
                     process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) + "): " + diagnostic);
             }
 
-            (byte[] receiptBytes, string guestPublication) = ReadProducerResponse(process.StandardOutput);
+            (byte[] receiptBytes, string guestPublication, string? atomicReceiptSha256) =
+                ReadProducerResponse(process.StandardOutput);
             ValidateProducerReceiptToolchain(receiptBytes, preview.RequestBytes, preview.Profile,
                 preview.ProducerImageSha256, preview.ProducerSourceSnapshotSha256);
             if (guestPublication != "/output/workspace/studio.project.json")
@@ -940,6 +952,8 @@ public static partial class CSharpHlsProducerHost
                 Path.GetDirectoryName(manifestPath)!, cancellationToken).ConfigureAwait(false);
             OutputFile manifest = outputFiles.SingleOrDefault(file => file.RelativePath == "studio.project.json") ??
                 throw new InvalidDataException("Core producer did not publish studio.project.json.");
+            await ValidateAtomicReceiptPointerAsync(manifestPath, outputFiles, atomicReceiptSha256,
+                cancellationToken).ConfigureAwait(false);
             string producerIdentity = preview.ProducerIdentitySha256;
             string systemIdentity = preview.SystemIdentitySha256;
             CSharpHlsHostOutputFile[] hostFiles = outputFiles.Select(file =>
@@ -960,7 +974,7 @@ public static partial class CSharpHlsProducerHost
             Directory.Delete(inputRoot, recursive: true);
             preview.TransferPublication();
             success = true;
-            return new CSharpHlsProducerRun(stageRoot, manifestPath, receiptBytes, hostReceipt);
+            return new CSharpHlsProducerRun(stageRoot, manifestPath, receiptBytes, atomicReceiptSha256, hostReceipt);
         }
         finally
         {
@@ -1017,7 +1031,50 @@ public static partial class CSharpHlsProducerHost
         return files.OrderBy(file => file.RelativePath, StringComparer.Ordinal).ToArray();
     }
 
-    private static (byte[] Receipt, string Publication) ReadProducerResponse(byte[] stdout)
+    private static async Task ValidateAtomicReceiptPointerAsync(string manifestPath, IReadOnlyList<OutputFile> outputFiles,
+        string? expectedSha256, CancellationToken token)
+    {
+        byte[] manifestBytes = await File.ReadAllBytesAsync(manifestPath, token).ConfigureAwait(false);
+        using JsonDocument document = JsonDocument.Parse(manifestBytes, new JsonDocumentOptions { MaxDepth = 32 });
+        JsonElement root = document.RootElement;
+        if (!root.TryGetProperty("artifacts", out JsonElement artifacts) || artifacts.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("Core publication manifest has no artifact array for its atomic receipt pointer.");
+        JsonElement[] matches = artifacts.EnumerateArray().Where(item =>
+            item.ValueKind == JsonValueKind.Object && item.TryGetProperty("id", out JsonElement id) &&
+            id.ValueKind == JsonValueKind.String && id.GetString() == "csharp-hls-atomic-receipt").Take(2).ToArray();
+        if (matches.Length == 0)
+        {
+            if (expectedSha256 is not null)
+                throw new InvalidDataException("Core producer atomicReceipt pointer has no artifact in the final manifest.");
+            return;
+        }
+        if (matches.Length != 1 || expectedSha256 is null ||
+            !matches[0].TryGetProperty("sha256", out JsonElement sha) || sha.ValueKind != JsonValueKind.String ||
+            !EqualDigest(sha.GetString()!, expectedSha256) ||
+            !matches[0].TryGetProperty("relativePath", out JsonElement relative) || relative.ValueKind != JsonValueKind.String ||
+            !SafeRelative(relative.GetString()!) || !relative.GetString()!.StartsWith("snapshots/", StringComparison.Ordinal))
+            throw new InvalidDataException("Core producer atomicReceipt pointer does not match exactly one manifest artifact.");
+        string relativePath = relative.GetString()!;
+        OutputFile[] inspected = outputFiles.Where(file => file.RelativePath == relativePath).Take(2).ToArray();
+        if (inspected.Length != 1 || !EqualDigest(inspected[0].Sha256, expectedSha256))
+            throw new InvalidDataException("Core producer atomicReceipt artifact bytes differ from its stdout pointer.");
+        string publicationRoot = Path.GetDirectoryName(Path.GetFullPath(manifestPath)) ??
+            throw new InvalidDataException("Core publication manifest has no parent directory.");
+        string artifactPath = Path.GetFullPath(Path.Combine(publicationRoot,
+            relativePath.Replace('/', Path.DirectorySeparatorChar)));
+        if (!SafeToolPaths.IsWithin(publicationRoot, artifactPath))
+            throw new InvalidDataException("Core atomic receipt path escapes the publication directory.");
+        SafeToolPaths.CheckComponentsNoLinks(artifactPath, directory: false);
+        await using FileStream stream = new(artifactPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            16 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        if (stream.Length is < 1 or > 64 * 1024 || stream.Length != inspected[0].Bytes)
+            throw new InvalidDataException("Core atomic receipt artifact is outside its fixed byte bound.");
+        string actual = Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false));
+        if (!EqualDigest(actual, expectedSha256))
+            throw new InvalidDataException("Core atomic receipt artifact SHA differs from the producer response pointer.");
+    }
+
+    internal static (byte[] Receipt, string Publication, string? AtomicReceiptSha256) ReadProducerResponse(byte[] stdout)
     {
         if (stdout.Length is < 1 or > MaximumOutputBytesPerStream)
             throw new InvalidDataException("Core producer response exceeds its byte bound.");
@@ -1028,10 +1085,29 @@ public static partial class CSharpHlsProducerHost
             publication.ValueKind != JsonValueKind.String || !root.TryGetProperty("receipt", out JsonElement receipt) ||
             receipt.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Core producer response is not a bounded CandidateOnly publication receipt.");
+        string? atomicReceiptSha256 = null;
+        if (root.TryGetProperty("atomicReceipt", out JsonElement atomicReceipt))
+        {
+            if (atomicReceipt.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Core producer atomicReceipt pointer must be an object.");
+            HashSet<string> pointerFields = new(StringComparer.Ordinal);
+            foreach (JsonProperty property in atomicReceipt.EnumerateObject())
+                if (!pointerFields.Add(property.Name) || property.Name is not ("schema" or "artifactId" or "sha256"))
+                    throw new InvalidDataException("Core producer atomicReceipt pointer has duplicate or unsupported fields.");
+            if (pointerFields.Count != 3 ||
+                !atomicReceipt.TryGetProperty("schema", out JsonElement atomicSchema) || atomicSchema.ValueKind != JsonValueKind.String ||
+                atomicSchema.GetString() != "circuitweave.csharp-hls-atomic-receipt/v1" ||
+                !atomicReceipt.TryGetProperty("artifactId", out JsonElement atomicId) || atomicId.ValueKind != JsonValueKind.String ||
+                atomicId.GetString() != "csharp-hls-atomic-receipt" ||
+                !atomicReceipt.TryGetProperty("sha256", out JsonElement atomicSha) || atomicSha.ValueKind != JsonValueKind.String ||
+                atomicSha.GetString() is not { } digest || !Regex.IsMatch(digest, @"\A[a-fA-F0-9]{64}\z", RegexOptions.CultureInvariant))
+                throw new InvalidDataException("Core producer atomicReceipt pointer schema, artifact ID, or SHA-256 is invalid.");
+            atomicReceiptSha256 = digest;
+        }
         byte[] receiptBytes = Encoding.UTF8.GetBytes(receipt.GetRawText());
         if (receiptBytes.Length is < 1 or > 512 * 1024)
             throw new InvalidDataException("Core producer receipt exceeds its byte bound.");
-        return (receiptBytes, publication.GetString()!);
+        return (receiptBytes, publication.GetString()!, atomicReceiptSha256);
     }
 
     internal static void ValidateProducerReceiptToolchain(ReadOnlySpan<byte> receiptBytes,
@@ -1183,7 +1259,9 @@ public static partial class CSharpHlsProducerHost
             schema.ValueKind != JsonValueKind.String) return false;
         if (schema.GetString() == "circuitweave.csharp-hls-request/v9") return true;
         if (schema.GetString() is not ("circuitweave.csharp-hls-request/v10" or "circuitweave.csharp-hls-request/v11" or
-                "circuitweave.csharp-hls-request/v12" or "circuitweave.csharp-hls-request/v13") ||
+                "circuitweave.csharp-hls-request/v12" or "circuitweave.csharp-hls-request/v13" or
+                "circuitweave.csharp-hls-request/v14" or "circuitweave.csharp-hls-request/v15" or
+                "circuitweave.csharp-hls-request/v16") ||
             !root.TryGetProperty("snapshot", out JsonElement snapshot) || snapshot.ValueKind != JsonValueKind.Object)
             return false;
         static bool HasNodeAttestation(JsonElement node)

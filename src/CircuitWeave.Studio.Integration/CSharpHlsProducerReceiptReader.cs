@@ -9,7 +9,8 @@ public sealed record StudioCSharpHlsProducerReceipt(string RequestSha256, string
     string TargetFramework, string ProducerVersion, string? ProducerImageSha256,
     string? ProducerSourceSnapshotSha256, string DefaultRootId, bool RtlCandidatePublished,
     IReadOnlyList<string> RtlArtifactIds,
-    StudioCSharpHlsPublicationEvidence? PublicationEvidence = null);
+    StudioCSharpHlsPublicationEvidence? PublicationEvidence = null,
+    string? AtomicReceiptSha256 = null);
 
 /// <summary>Admits Core receipt v1 only when it binds to the exact already-loaded Studio snapshot.</summary>
 public static class CSharpHlsProducerReceiptReader
@@ -24,10 +25,22 @@ public static class CSharpHlsProducerReceiptReader
         "generatedSources", "generatorObservations", "rootResolution", "designIndex", "sourceClassification",
         "hwir", "sourceMap", "rtl", "verification", "manifestSha256", "studioSnapshotSha256"
     };
+    private static readonly HashSet<string> AtomicReceiptFields = new(StringComparer.Ordinal)
+    {
+        "schema", "status", "verificationStatus", "requestSha256", "captureSha256",
+        "producerImageSha256", "producerSourceSnapshotSha256", "snapshotSha256", "companionSha256",
+        "sourceInventory", "capturedSources", "sourceClassification", "rootId", "canonicalHwirSha256",
+        "hwir", "designIndex", "rtlStatus", "rtlMapping", "rtl"
+    };
+    private static readonly HashSet<string> AtomicReceiptV2Fields = new(AtomicReceiptFields, StringComparer.Ordinal)
+    {
+        "rtlLocationMap"
+    };
 
     public static StudioCSharpHlsProducerReceipt Read(ReadOnlyMemory<byte> bytes,
         string expectedRequestSha256, StudioWorkspaceSession session,
-        string? expectedProducerImageSha256 = null, string? expectedProducerSourceSnapshotSha256 = null)
+        string? expectedProducerImageSha256 = null, string? expectedProducerSourceSnapshotSha256 = null,
+        string? expectedAtomicReceiptSha256 = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         if (bytes.Length is < 1 or > MaximumBytes) throw new InvalidDataException("Core C# HLS receipt exceeds 512 KiB.");
@@ -150,10 +163,10 @@ public static class CSharpHlsProducerReceiptReader
             string? rootRtlId = NullableString(receiptRoot, "rtlArtifactId", 128);
             string? rootRtlSha = NullableDigest(receiptRoot, "rtlArtifactSha256");
             if (rootStatus != admittedRoot.Status || rootHwirId != admittedRoot.HwirArtifactId ||
-                !OptionalDigestEquals(rootHwirSha, admittedRoot.HwirSha256) || rootRtlStatus != admittedRoot.RtlStatus ||
+                !OptionalEqualDigest(rootHwirSha, admittedRoot.HwirSha256) || rootRtlStatus != admittedRoot.RtlStatus ||
                 (rootRtlMapping is not null && rootRtlMapping != admittedRoot.RtlMapping) ||
                 (loadedIndex.Schema == CSharpHlsDesignIndexReader.SchemaV3 && rootRtlMapping is null) ||
-                rootRtlId != admittedRoot.RtlArtifactId || !OptionalDigestEquals(rootRtlSha, admittedRoot.RtlSha256))
+                rootRtlId != admittedRoot.RtlArtifactId || !OptionalEqualDigest(rootRtlSha, admittedRoot.RtlSha256))
                 throw new InvalidDataException("Core receipt root artifact links differ from the loaded design index.");
             if (rootRtlId is not null)
             {
@@ -173,17 +186,219 @@ public static class CSharpHlsProducerReceiptReader
                 throw new InvalidDataException("Atomic C# HLS publication evidence requires externally expected producer image/source pins.");
             publicationEvidence = CSharpHlsPublicationEvidenceReader.Read(session, requestSha,
                 expectedProducerImageSha256, expectedProducerSourceSnapshotSha256);
-            if (!OptionalDigestEquals(publicationEvidence.CaptureSha256, captureSha) ||
+            if (!OptionalEqualDigest(publicationEvidence.CaptureSha256, captureSha) ||
                 !EqualDigest(publicationEvidence.SnapshotSha256, snapshotSha) ||
                 !EqualDigest(publicationEvidence.CompanionSha256, companionSha) ||
                 publicationEvidence.RootId != defaultRoot)
                 throw new InvalidDataException("Atomic C# HLS publication evidence differs from the post-publication receipt snapshot, companion, capture, or root.");
         }
+        string? atomicReceiptSha256 = ValidateAtomicReceipt(session, expectedAtomicReceiptSha256,
+            requestSha, captureSha, producerImageSha256, producerSourceSnapshotSha256,
+            snapshotSha, studioSnapshotSha, companionSha, defaultRoot, publicationEvidence);
         _ = indexArtifact;
         return new(requestSha, captureSha, snapshotSha, manifestSha, studioSnapshotSha, profile, configuration,
             targetFramework, producerVersion, producerImageSha256, producerSourceSnapshotSha256,
             defaultRoot, rtlIds.Count > 0 || defaultRtlId is not null,
-            Array.AsReadOnly(rtlIds.Distinct(StringComparer.Ordinal).ToArray()), publicationEvidence);
+            Array.AsReadOnly(rtlIds.Distinct(StringComparer.Ordinal).ToArray()), publicationEvidence, atomicReceiptSha256);
+    }
+
+    private static string? ValidateAtomicReceipt(StudioWorkspaceSession session, string? expectedSha,
+        string requestSha, string? captureSha, string? producerImageSha, string? producerSourceSha,
+        string snapshotSha, string studioSnapshotSha, string companionSha, string defaultRoot,
+        StudioCSharpHlsPublicationEvidence? evidence)
+    {
+        StudioArtifactInspection[] inspected = session.Artifacts.Where(item =>
+            item.Artifact.Id == "csharp-hls-atomic-receipt" &&
+            item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance).Take(2).ToArray();
+        StudioArtifactReference[] manifest = session.Project.Artifacts.Where(item =>
+            item.Id == "csharp-hls-atomic-receipt" &&
+            item.Kind == StudioArtifactKind.CandidateRunProvenance).Take(2).ToArray();
+        if (inspected.Length == 0 && manifest.Length == 0)
+        {
+            if (expectedSha is not null)
+                throw new InvalidDataException("Core atomic receipt pointer has no matching loaded manifest artifact.");
+            return null;
+        }
+        if (inspected.Length != 1 || manifest.Length != 1 || evidence is null ||
+            !inspected[0].HasDeclaredDigest || manifest[0] != inspected[0].Artifact ||
+            inspected[0].Artifact.ByteLength != inspected[0].ActualSize ||
+            inspected[0].ActualSize is < 1 or > CSharpHlsPublicationEvidenceReader.MaximumBytes ||
+            !EqualDigest(inspected[0].ActualSha256, inspected[0].Artifact.Sha256) ||
+            expectedSha is not null && (!Digest(expectedSha) || !EqualDigest(expectedSha, inspected[0].ActualSha256)))
+            throw new InvalidDataException("Atomic producer receipt pointer must identify exactly one bounded, manifest-pinned artifact.");
+
+        byte[] artifactBytes;
+        using (FileStream stream = new(inspected[0].AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            if (stream.Length is < 1 or > CSharpHlsPublicationEvidenceReader.MaximumBytes ||
+                stream.Length != inspected[0].ActualSize)
+                throw new InvalidDataException("Atomic producer receipt artifact changed or exceeds its byte bound.");
+            artifactBytes = new byte[checked((int)stream.Length)];
+            stream.ReadExactly(artifactBytes);
+        }
+        string actualSha = Convert.ToHexString(SHA256.HashData(artifactBytes));
+        if (!EqualDigest(actualSha, inspected[0].ActualSha256))
+            throw new InvalidDataException("Atomic producer receipt bytes differ from the loaded manifest pointer.");
+
+        using JsonDocument document = JsonDocument.Parse(artifactBytes, new JsonDocumentOptions
+        { AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow, MaxDepth = 8 });
+        JsonElement root = document.RootElement;
+        CheckUniqueObjects(root, 0);
+        string atomicSchema = root.ValueKind == JsonValueKind.Object ? String(root, "schema", 96) : "";
+        bool atomicV2 = atomicSchema == "circuitweave.csharp-hls-atomic-receipt/v2";
+        HashSet<string> expectedAtomicFields = atomicV2 ? AtomicReceiptV2Fields : AtomicReceiptFields;
+        if (root.ValueKind != JsonValueKind.Object ||
+            root.EnumerateObject().Any(property => !expectedAtomicFields.Contains(property.Name)) ||
+            expectedAtomicFields.Any(name => !root.TryGetProperty(name, out _)) ||
+            atomicSchema != (atomicV2 ? "circuitweave.csharp-hls-atomic-receipt/v2" : "circuitweave.csharp-hls-atomic-receipt/v1") ||
+            String(root, "status", 64) != "CandidateOnly" || String(root, "verificationStatus", 64) != "NotRun")
+            throw new InvalidDataException("Atomic producer receipt schema, fields, or qualification status is invalid.");
+
+        string? atomicCapture = root.GetProperty("captureSha256").ValueKind == JsonValueKind.Null
+            ? null : DigestString(root, "captureSha256");
+        string? atomicImage = DigestString(root, "producerImageSha256");
+        string? atomicSource = DigestString(root, "producerSourceSnapshotSha256");
+        string atomicSnapshot = DigestString(root, "snapshotSha256");
+        string atomicCompanion = DigestString(root, "companionSha256");
+        string atomicRoot = String(root, "rootId", 128);
+        if (!EqualDigest(DigestString(root, "requestSha256"), requestSha) ||
+            !OptionalEqualDigest(atomicCapture, captureSha) ||
+            producerImageSha is null || producerSourceSha is null ||
+            !EqualDigest(atomicImage, producerImageSha) || !EqualDigest(atomicSource, producerSourceSha) ||
+            !EqualDigest(atomicSnapshot, snapshotSha) || !EqualDigest(atomicCompanion, companionSha) ||
+            atomicRoot != defaultRoot || atomicRoot != evidence.RootId ||
+            !EqualDigest(DigestString(root, "canonicalHwirSha256"), evidence.CanonicalHwirSha256) ||
+            String(root, "rtlStatus", 64) != evidence.RtlStatus || String(root, "rtlMapping", 64) != evidence.RtlMapping ||
+            !PinEquals(AtomicPin(root, "sourceInventory"), evidence.SourceInventory) ||
+            !PinEquals(AtomicPin(root, "capturedSources"), evidence.CapturedSources) ||
+            !PinEquals(AtomicPin(root, "sourceClassification"), evidence.SourceClassification) ||
+            !PinEquals(AtomicPin(root, "hwir"), evidence.Hwir) ||
+            !PinEquals(AtomicPin(root, "designIndex"), evidence.DesignIndex) ||
+            !OptionalPinEquals(root.GetProperty("rtl"), evidence.Rtl))
+            throw new InvalidDataException("Atomic producer receipt identity or artifact pins differ from the post-publication envelope/evidence.");
+
+        if (atomicV2)
+        {
+            if (String(root, "rtlMapping", 64) != "Unmapped")
+                throw new InvalidDataException("Atomic producer receipt v2 must retain Unmapped RTL mapping status.");
+            StudioCSharpHlsPublicationArtifactPin mapPin = AtomicPin(root, "rtlLocationMap");
+            StudioCSharpHlsDesignIndex loadedIndex = session.CSharpHlsDesignIndex ??
+                throw new InvalidDataException("Loaded publication has no admitted C# HLS design index for its RTL location map.");
+            ValidateAtomicRtlLocationMap(session, mapPin, atomicSnapshot, studioSnapshotSha, atomicCompanion, loadedIndex);
+        }
+
+        return actualSha;
+    }
+
+    private static void ValidateAtomicRtlLocationMap(StudioWorkspaceSession session,
+        StudioCSharpHlsPublicationArtifactPin pin, string snapshotSha, string studioSnapshotSha, string companionSha,
+        StudioCSharpHlsDesignIndex index)
+    {
+        if (pin.ArtifactId != CSharpHlsDesignIndexReader.LocationMapArtifactId)
+            throw new InvalidDataException("Atomic producer receipt v2 uses an unsupported RTL location-map artifact identity.");
+        StudioArtifactInspection inspected = ExactArtifact(session, pin.ArtifactId,
+            StudioArtifactKind.CandidateRunProvenance, pin.Sha256, studioSnapshotSha);
+        if (inspected.ActualSize is < 1 or > 2 * 1024 * 1024)
+            throw new InvalidDataException("Atomic producer RTL location-map artifact exceeds its 2 MiB bound.");
+        byte[] bytes;
+        using (FileStream stream = new(inspected.AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            if (stream.Length is < 1 or > 2 * 1024 * 1024 || stream.Length != inspected.ActualSize)
+                throw new InvalidDataException("Atomic producer RTL location-map bytes changed or exceed their bound.");
+            bytes = new byte[checked((int)stream.Length)];
+            stream.ReadExactly(bytes);
+        }
+        if (!EqualDigest(Convert.ToHexString(SHA256.HashData(bytes)), pin.Sha256))
+            throw new InvalidDataException("Atomic producer RTL location-map bytes differ from the receipt artifact pin.");
+
+        using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions
+        { AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow, MaxDepth = 12 });
+        JsonElement map = document.RootElement;
+        CheckUniqueObjects(map, 0);
+        HashSet<string> mapFields = new(["schema", "snapshotSha256", "companionSha256", "roots"], StringComparer.Ordinal);
+        if (map.ValueKind != JsonValueKind.Object || map.EnumerateObject().Any(property => !mapFields.Contains(property.Name)) ||
+            mapFields.Any(name => !map.TryGetProperty(name, out _)) ||
+            String(map, "schema", 96) != CSharpHlsDesignIndexReader.LocationMapSchema ||
+            !EqualDigest(DigestString(map, "snapshotSha256"), snapshotSha) ||
+            !EqualDigest(DigestString(map, "companionSha256"), companionSha) ||
+            !EqualDigest(snapshotSha, index.SnapshotSha256) || !EqualDigest(companionSha, index.CompanionSha256))
+            throw new InvalidDataException("Atomic producer RTL location map identity differs from the receipt or loaded design index.");
+
+        JsonElement roots = Property(map, "roots");
+        if (roots.ValueKind != JsonValueKind.Array || roots.GetArrayLength() is < 1 or > 60 ||
+            roots.GetArrayLength() != index.Roots.Count)
+            throw new InvalidDataException("Atomic producer RTL location-map root count differs from the loaded design index.");
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        string previous = "";
+        foreach (JsonElement row in roots.EnumerateArray())
+        {
+            if (row.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Atomic producer RTL location-map root row is malformed.");
+            string rootId = String(row, "rootId", 128);
+            string status = String(row, "status", 64);
+            if (!seen.Add(rootId) || StringComparer.Ordinal.Compare(previous, rootId) >= 0 ||
+                status != "Unmapped")
+                throw new InvalidDataException("Atomic producer RTL location-map roots are duplicated, unordered, or invalid.");
+            previous = rootId;
+            StudioCSharpHlsRoot admitted = index.Roots.SingleOrDefault(item => item.RootId == rootId) ??
+                throw new InvalidDataException("Atomic producer RTL location-map root is absent from the loaded design index.");
+            if (status != admitted.RtlMapping)
+                throw new InvalidDataException("Atomic producer RTL location-map root mapping differs from the loaded design index.");
+        }
+
+        StudioArtifactInspection[] indexArtifacts = session.Artifacts.Where(item =>
+            item.Artifact.Id == CSharpHlsDesignIndexReader.ArtifactId &&
+            item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance).Take(2).ToArray();
+        if (indexArtifacts.Length != 1)
+            throw new InvalidDataException("Atomic producer receipt cannot revalidate the loaded design-index artifact.");
+        StudioArtifactInspection indexArtifact = indexArtifacts[0];
+        if (indexArtifact.ActualSize is < 1 or > 2 * 1024 * 1024)
+            throw new InvalidDataException("Atomic producer design-index artifact exceeds its 2 MiB bound.");
+        byte[] indexBytes;
+        using (FileStream stream = new(indexArtifact.AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            if (stream.Length is < 1 or > 2 * 1024 * 1024 || stream.Length != indexArtifact.ActualSize)
+                throw new InvalidDataException("Atomic producer design-index bytes changed or exceed their bound.");
+            indexBytes = new byte[checked((int)stream.Length)];
+            stream.ReadExactly(indexBytes);
+        }
+        StudioCSharpHlsDesignIndex revalidatedIndex = CSharpHlsDesignIndexReader.Read(indexBytes,
+            session.Artifacts, bytes, session.CapturedSourceTexts, session.RtlPreviews, session.SourceInventory);
+        if (revalidatedIndex.Schema != index.Schema || !EqualDigest(revalidatedIndex.SnapshotSha256, index.SnapshotSha256) ||
+            !EqualDigest(revalidatedIndex.CompanionSha256, index.CompanionSha256) ||
+            revalidatedIndex.DefaultRootId != index.DefaultRootId || revalidatedIndex.Roots.Count != index.Roots.Count ||
+            revalidatedIndex.Roots.Zip(index.Roots).Any(pair => pair.First.RootId != pair.Second.RootId ||
+                pair.First.RtlMapping != pair.Second.RtlMapping))
+            throw new InvalidDataException("Atomic producer RTL location map does not match the fully validated loaded design index.");
+    }
+
+    private static StudioCSharpHlsPublicationArtifactPin AtomicPin(JsonElement parent, string name)
+    {
+        JsonElement value = parent.GetProperty(name);
+        HashSet<string> expected = new(["artifactId", "sha256"], StringComparer.Ordinal);
+        if (value.ValueKind != JsonValueKind.Object || value.EnumerateObject().Any(item => !expected.Contains(item.Name)) ||
+            expected.Any(item => !value.TryGetProperty(item, out _)))
+            throw new InvalidDataException("Atomic producer receipt artifact pin is malformed: " + name);
+        return new(String(value, "artifactId", 160), DigestString(value, "sha256"));
+    }
+
+    private static bool PinEquals(StudioCSharpHlsPublicationArtifactPin left,
+        StudioCSharpHlsPublicationArtifactPin right) => left.ArtifactId == right.ArtifactId &&
+        EqualDigest(left.Sha256, right.Sha256);
+
+    private static bool OptionalPinEquals(JsonElement value, StudioCSharpHlsPublicationArtifactPin? expected)
+    {
+        if (value.ValueKind == JsonValueKind.Null) return expected is null;
+        return expected is not null && PinEquals(AtomicPinValue(value), expected);
+    }
+
+    private static StudioCSharpHlsPublicationArtifactPin AtomicPinValue(JsonElement value)
+    {
+        HashSet<string> expected = new(["artifactId", "sha256"], StringComparer.Ordinal);
+        if (value.ValueKind != JsonValueKind.Object || value.EnumerateObject().Any(item => !expected.Contains(item.Name)) ||
+            expected.Any(item => !value.TryGetProperty(item, out _)))
+            throw new InvalidDataException("Atomic producer receipt RTL pin is malformed.");
+        return new(String(value, "artifactId", 160), DigestString(value, "sha256"));
     }
 
     private static StudioArtifactInspection ExactArtifact(StudioWorkspaceSession session, string id,
@@ -269,6 +484,6 @@ public static class CSharpHlsProducerReceiptReader
     private static bool Digest(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
     private static bool EqualDigest(string? left, string? right) => Digest(left) && Digest(right) &&
         CryptographicOperations.FixedTimeEquals(Convert.FromHexString(left!), Convert.FromHexString(right!));
-    private static bool OptionalDigestEquals(string? left, string? right) => left is null || right is null
+    private static bool OptionalEqualDigest(string? left, string? right) => left is null || right is null
         ? left is null && right is null : EqualDigest(left, right);
 }
