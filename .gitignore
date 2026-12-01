@@ -88,7 +88,9 @@ project.lock.json
 project.fragment.lock.json
 artifacts/
 .artifacts/
-/samples/
+/samples/*
+!/samples/CSharpSample/
+/TempEnv/
 
 # ASP.NET Scaffolding
 ScaffoldingReadMe.txt
