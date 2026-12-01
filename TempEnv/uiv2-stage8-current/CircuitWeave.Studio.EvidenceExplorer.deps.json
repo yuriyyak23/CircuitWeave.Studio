@@ -1,0 +1,39 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v11.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v11.0": {
+      "CircuitWeave.Studio.EvidenceExplorer/1.0.0": {
+        "dependencies": {
+          "CircuitWeave.Studio.Contracts": "1.0.0"
+        },
+        "runtime": {
+          "CircuitWeave.Studio.EvidenceExplorer.dll": {}
+        }
+      },
+      "CircuitWeave.Studio.Contracts/1.0.0": {
+        "runtime": {
+          "CircuitWeave.Studio.Contracts.dll": {
+            "assemblyVersion": "1.0.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "CircuitWeave.Studio.EvidenceExplorer/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "CircuitWeave.Studio.Contracts/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}

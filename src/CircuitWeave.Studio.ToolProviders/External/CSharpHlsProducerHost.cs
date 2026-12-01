@@ -120,7 +120,10 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
         bool captureSchema = profile.Schema == LocalSchemaWithCaptureRuntime && captureRuntimeNames.All(seen.Contains);
         bool routeSchema = profile.Schema == LocalSchemaWithGeneratorRoute && captureRuntimeNames.All(seen.Contains) &&
             generatorRouteNames.All(seen.Contains);
-        if ((!legacySchema && !captureSchema && !routeSchema) || profile.Distribution is not ("Ubuntu" or "Ubuntu-24.04") ||
+        bool routeDistributionMatches = !routeSchema || GeneratorRouteDistributionMatches(
+            profile.Distribution, profile.GeneratorRouteProfile);
+        if ((!legacySchema && !captureSchema && !routeSchema) || !routeDistributionMatches ||
+            profile.Distribution is not ("Ubuntu" or "Ubuntu-24.04" or "Ubuntu-26.04") ||
             profile.FirtoolVersion != "1.160.0" ||
             !Regex.IsMatch(profile.SourceHead, @"\A[0-9a-fA-F]{40}\z", RegexOptions.CultureInvariant) ||
             !Regex.IsMatch(profile.SourceSnapshotSha256, @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant) ||
@@ -161,6 +164,11 @@ public sealed record CSharpHlsProducerLocalProfile(string Schema, string Distrib
         }
         return profile;
     }
+
+    internal static bool GeneratorRouteDistributionMatches(string hostDistribution,
+        CSharpHlsGeneratorRouteProfile? routeProfile) => routeProfile is not null &&
+        string.Equals(routeProfile.WslDistributionName ?? routeProfile.Distribution,
+            hostDistribution, StringComparison.Ordinal);
 
     public CSharpHlsProducerRuntimeProfile ToRuntimeProfile() => new(Distribution, RuntimeDirectory,
         LockFilePath, LockFileSha256, SourceHead, FirtoolWslPath, FirtoolSha256, FirtoolVersion)
@@ -329,6 +337,9 @@ public static partial class CSharpHlsProducerHost
     public const int MaximumOutputFiles = 4096;
     public const long MaximumPublicationBytes = 128L * 1024 * 1024 + 4L * 1024 * 1024;
     internal const string RuntimeLockSchema = "circuitweave.csharp-hls-runtime-lock/v1";
+    internal const string RuntimeLockSchemaV2 = "circuitweave.csharp-hls-runtime-lock/v2";
+    internal const string RuntimeLockSchemaV3 = "circuitweave.csharp-hls-runtime-lock/v3";
+    internal const string RuntimeLockSchemaV4 = "circuitweave.csharp-hls-runtime-lock/v4";
     private const string HostReceiptSchema = "circuitweave.studio.csharp-hls-host-receipt/v5";
     private const string LoaderRelative = "usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2";
     private const string LibraryRelative = "usr/lib/x86_64-linux-gnu";
@@ -1433,7 +1444,7 @@ public sealed class CSharpHlsProducerRuntimeSnapshot
         CSharpHlsProducerRuntimeProfile profile, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        if (profile.Distribution is not ("Ubuntu" or "Ubuntu-24.04") ||
+        if (profile.Distribution is not ("Ubuntu" or "Ubuntu-24.04" or "Ubuntu-26.04") ||
             !Regex.IsMatch(profile.SourceHead ?? "", @"\A[0-9a-fA-F]{40}\z", RegexOptions.CultureInvariant) ||
             !Regex.IsMatch(profile.SourceSnapshotSha256 ?? "", @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant) ||
             !Regex.IsMatch(profile.LockFileSha256 ?? "", @"\A[0-9a-fA-F]{64}\z", RegexOptions.CultureInvariant) ||
@@ -1463,7 +1474,23 @@ public sealed class CSharpHlsProducerRuntimeSnapshot
             throw new InvalidDataException("Core producer runtime lock changed or exceeds its 2 MiB bound.");
         using JsonDocument document = JsonDocument.Parse(lockBytes, new JsonDocumentOptions { MaxDepth = 16 });
         JsonElement root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object || GetText(root, "schema") != CSharpHlsProducerHost.RuntimeLockSchema ||
+        string? lockSchema = GetText(root, "schema");
+        bool lockV4 = lockSchema == CSharpHlsProducerHost.RuntimeLockSchemaV4;
+        string[] expectedLockFields = lockSchema switch
+        {
+            CSharpHlsProducerHost.RuntimeLockSchema => ["schema", "producer", "rid", "selfContained", "sourceHead",
+                "sourceSnapshotSha256", "fileCount", "totalBytes", "files"],
+            CSharpHlsProducerHost.RuntimeLockSchemaV2 or CSharpHlsProducerHost.RuntimeLockSchemaV3 =>
+                ["schema", "producer", "rid", "selfContained", "sourceHead", "sourceSnapshotSha256",
+                 "buildToolchain", "fileCount", "totalBytes", "files"],
+            CSharpHlsProducerHost.RuntimeLockSchemaV4 =>
+                ["schema", "producer", "rid", "selfContained", "sourceHead", "sourceSnapshotSha256",
+                 "producerImageSha256", "buildToolchain", "fileCount", "totalBytes", "files"],
+            _ => []
+        };
+        if (root.ValueKind != JsonValueKind.Object || expectedLockFields.Length == 0 ||
+            !root.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal)
+                .SequenceEqual(expectedLockFields.Order(StringComparer.Ordinal), StringComparer.Ordinal) ||
             GetText(root, "producer") != "CircuitWeave.Cli csharp-hls" || GetText(root, "rid") != "linux-x64" ||
             !root.TryGetProperty("selfContained", out JsonElement selfContained) || selfContained.ValueKind != JsonValueKind.True ||
             GetText(root, "sourceHead") != profile.SourceHead ||
@@ -1501,9 +1528,11 @@ public sealed class CSharpHlsProducerRuntimeSnapshot
         if (total != declaredTotal || !files.ContainsKey(CSharpHlsProducerHost.Entrypoint))
             throw new InvalidDataException("Core producer total bytes or entrypoint does not match the runtime profile.");
         string fileInventory = string.Join('\n', files.Select(pair => pair.Key + "\t" +
-            pair.Value.Bytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\t" + pair.Value.Sha256));
+            pair.Value.Bytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\t" + pair.Value.Sha256.ToLowerInvariant()));
         string imageIdentity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             "circuitweave-csharp-hls-producer-image/v1\n" + sourceSnapshotSha256.ToUpperInvariant() + "\n" + fileInventory + "\n")));
+        if (lockV4 && !EqualDigest(GetText(root, "producerImageSha256") ?? "", imageIdentity))
+            throw new InvalidDataException("Core producer runtime lock producerImageSha256 differs from its source snapshot and file inventory.");
         string identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n',
             files.Select(pair => pair.Key + "\t" + pair.Value.Bytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\t" + pair.Value.Sha256)) +
             "\nsource-snapshot\t" + sourceSnapshotSha256.ToUpperInvariant() +

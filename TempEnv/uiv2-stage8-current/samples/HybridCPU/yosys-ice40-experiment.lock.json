@@ -1,0 +1,57 @@
+{
+  "schema": "circuitweave.hybridcpu.yosys-ice40-experiment-lock/v1",
+  "classification": "Local experimental synthesis observation; not a producer publication or verified physical result.",
+  "input": {
+    "artifactId": "scalar_addw.sample.sv",
+    "origin": "Handwritten synthetic sample RTL; not compiled from C# or published as producer semantics.",
+    "sha256": "DDA2DA1CF022C84A18C56BA05DBB85DFBCB8372ACB9110C3537878133D3F4ED4",
+    "byteLength": 262,
+    "top": "scalar_addw_preview"
+  },
+  "invocation": {
+    "yosysScript": "read_verilog -sv input.sv; synth_ice40 -device hx -top scalar_addw_preview; write_json -",
+    "targetFamily": "iCE40 HX",
+    "candidateDevice": "HX8K candidate only; Yosys synthesis did not select a specific density/package.",
+    "constraints": "None; no package, PCF, pin assignments, clock, or board profile.",
+    "runtimePolicy": "bubblewrap --unshare-all --as-pid-1 --die-with-parent; only staged RTL and read-only runtime/support data mounted; /tmp private tmpfs; CPU 120 s, address space 2 GiB/process, file size 1 MiB, process count 64."
+  },
+  "toolchain": {
+    "distribution": "Ubuntu WSL",
+    "distributionVersion": "Not pinned",
+    "kernel": "Not pinned",
+    "yosysVersion": "Yosys 0.52 (git sha1 fee39a3284c90249e1d9684cf6944ffbbcbb8f90)",
+    "yosysSha256": "30AA795BEC7533DAC08BAD56309EDB6AC70DD33F017C28082D3C1DAE1012112F",
+    "yosysPackage": "yosys 0.52-2",
+    "bubblewrapVersion": "bubblewrap 0.11.1",
+    "bubblewrapSha256": "523DA3E7399044BE5163AEE6F57A77A6BEF7454376E28F0A0627920BAE1B76B6",
+    "yosysAbcSha256": "21869D0F63B6A2962AD7E54044E7A694F6CC392DB6443AD7BF70CDB8AD6CA16A",
+    "libbz2Package": "libbz2-1.0:amd64 1.0.8-6ubuntu0.1",
+    "libbz2Sha256": "7138AEB748F73C150B1D34D67DE69139A441910CD7B269076BA3C8B986DEA9A7",
+    "yosysShareTree": {
+      "package": "yosys 0.52-2 /usr/share/yosys",
+      "fileCount": 269,
+      "byteLength": 8049082,
+      "sha256": "1CF8BF0E18FC796A7F0AA8522B4EB4C73A23C50703A3E4F280238193739FEE8E",
+      "digestMethod": "sha256sum over sorted per-file sha256sum lines with relative paths from /usr/share/yosys"
+    },
+    "runtimeClosure": "The active Studio profile and product host now pin and stage the complete 289-file closure, including 269 usr/share/yosys files, yosys-abc, libbz2, and dash; aggregate identity is recorded above. WSL distro and kernel remain unpinned.",
+    "activeStudioRuntimeIdentitySha256": "7CDEB6DCB971D9EE8DF36DAFB9A05CF41083BF827BA75604220D6650DF69A11C",
+    "activeStudioRuntimeFileCount": 289,
+    "activeStudioRuntimeByteLength": 49900866
+  },
+  "result": {
+    "status": "StructuralOnly",
+    "netlistSha256": "9A6EF59E476E80A7BFA074A978A69125CADE4F7B4DC08C8777461AB6138C2289",
+    "cellCounts": {
+      "SB_CARRY": 31,
+      "SB_LUT4": 32
+    },
+    "registers": 0,
+    "placement": "NotRun",
+    "routing": "NotRun",
+    "timing": "NotRun",
+    "power": "NotRun",
+    "independentVerification": "NotRun",
+    "producerLineage": "Unmapped"
+  }
+}

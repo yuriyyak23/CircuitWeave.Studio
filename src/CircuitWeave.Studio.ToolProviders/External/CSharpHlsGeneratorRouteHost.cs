@@ -43,6 +43,8 @@ public sealed record CSharpHlsGeneratorRouteProfile(
 {
     public string? SourceHead { get; init; }
     public string? ProducerImageSha256 { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? WslDistributionName { get; init; }
 }
 
 public sealed record CSharpHlsGeneratorRoutePreview(
@@ -155,15 +157,20 @@ public static class CSharpHlsGeneratorRouteHost
 {
     public const string ProfileSchema = "circuitweave.studio.csharp-hls-generator-route-profile/v1";
     public const string ProfileSchemaV2 = "circuitweave.studio.csharp-hls-generator-route-profile/v2";
+    public const string ProfileSchemaV3 = "circuitweave.studio.csharp-hls-generator-route-profile/v3";
     public const string LockSchema = "circuitweave.studio.csharp-hls-generator-route-runtime-lock/v1";
     public const string LockSchemaV2 = "circuitweave.studio.csharp-hls-generator-route-runtime-lock/v2";
     public const string LockSchemaV3 = "circuitweave.studio.csharp-hls-generator-route-runtime-lock/v3";
     public const string LockSchemaV4 = "circuitweave.studio.csharp-hls-generator-route-runtime-lock/v4";
     public const string LockSchemaV5 = "circuitweave.studio.csharp-hls-generator-route-runtime-lock/v5";
     public const string LockSchemaV6 = "circuitweave.studio.csharp-hls-generator-route-runtime-lock/v6";
+    public const string LockSchemaV7 = "circuitweave.studio.csharp-hls-generator-route-runtime-lock/v7";
+    public const string LockSchemaV8 = "circuitweave.studio.csharp-hls-generator-route-runtime-lock/v8";
+    public const string LockSchemaV9 = "circuitweave.studio.csharp-hls-generator-route-runtime-lock/v9";
     public const string ReceiptSchema = "circuitweave.csharp-hls-generator-route-receipt/v2";
     public const int MaximumLockBytes = 8 * 1024 * 1024;
     public const int MaximumFileCount = 10_000;
+    public const int MaximumEncodedFileCount = 30_000;
     public const long MaximumFileBytes = 512L * 1024 * 1024;
     public const long MaximumRuntimeBytes = 8L * 1024 * 1024 * 1024;
     public const int MaximumCaptureBytes = 384 * 1024 * 1024;
@@ -209,6 +216,8 @@ public static class CSharpHlsGeneratorRouteHost
     ];
     internal static readonly string[] ProfileV2Fields =
     [.. ProfileRequiredV1Fields, .. ProfileOptionalPathFields, "sourceHead", "producerImageSha256"];
+    internal static readonly string[] ProfileV3Fields =
+    [.. ProfileRequiredV1Fields, "sourceHead", "producerImageSha256", "wslDistributionName"];
     internal static readonly string[] LockV1Fields =
     ["schema", "runtime", "rid", "sourceSnapshotSha256", "fileCount", "totalBytes", "files"];
     internal static readonly string[] LockV2Fields =
@@ -217,6 +226,9 @@ public static class CSharpHlsGeneratorRouteHost
     internal static readonly string[] LockV4Fields = LockV2Fields;
     internal static readonly string[] LockV5Fields = LockV2Fields;
     internal static readonly string[] LockV6Fields = LockV2Fields;
+    internal static readonly string[] LockV7Fields = [.. LockV6Fields, "pathEncoding"];
+    internal static readonly string[] LockV8Fields = LockV7Fields;
+    internal static readonly string[] LockV9Fields = LockV8Fields;
 
     public static async Task<CSharpHlsGeneratorRouteRun?> RunApprovedAsync(
         CSharpHlsGeneratorRouteProfile profile,
@@ -241,12 +253,23 @@ public static class CSharpHlsGeneratorRouteHost
         if (expectedProjectIds.Length == 0)
             throw new InvalidDataException("Core generator route requires at least one captured analyzer-bearing compilation node.");
         ValidateProfile(profile, producerProfile);
+        IToolProcessRunner runner = processRunner ?? new BoundedProcessRunner();
+        string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ??
+            throw new InvalidDataException("Windows system root is unavailable.");
+        string wslExe = Path.Combine(systemRoot, "System32", "wsl.exe");
+        SafeToolPaths.CheckComponentsNoLinks(wslExe, directory: false);
+        Dictionary<string, string> environment = new(StringComparer.OrdinalIgnoreCase)
+        { ["SystemRoot"] = systemRoot, ["WINDIR"] = systemRoot, ["PATH"] = Path.Combine(systemRoot, "System32") };
         CSharpHlsProducerRuntimeSnapshot producer = await CSharpHlsProducerRuntimeSnapshot.CaptureAsync(
             producerProfile, cancellationToken).ConfigureAwait(false);
         CSharpHlsGeneratorRouteRuntimeSnapshot runtime = await CSharpHlsGeneratorRouteRuntimeSnapshot.CaptureAsync(
             profile, cancellationToken).ConfigureAwait(false);
-        if (profile.Schema == ProfileSchemaV2 && !EqualDigest(runtime.CoreLockSha256, producerProfile.LockFileSha256))
+        if (profile.Schema is ProfileSchemaV2 or ProfileSchemaV3 && !EqualDigest(runtime.CoreLockSha256, producerProfile.LockFileSha256))
             throw new InvalidDataException("Generator route v2 Core lock provenance pin differs from the producer profile's exact lock bytes.");
+        if (profile.Schema == ProfileSchemaV3 && runtime.SystemRelease is null)
+            throw new InvalidDataException("Generator route profile v3 requires a locked Ubuntu system release.");
+        await VerifyWslTargetDistributionAsync(runner, wslExe, profile.WslDistributionName ?? profile.Distribution,
+            runtime.SystemRelease, environment, cancellationToken).ConfigureAwait(false);
         foreach ((string relative, (long bytes, string sha)) in producer.Files)
         {
             string routeRelative = "core/" + relative;
@@ -265,13 +288,16 @@ public static class CSharpHlsGeneratorRouteHost
         if (hostPins.Length == 0 || trustedKey.Length == 0)
             throw new InvalidDataException("Generator route host pins and trusted public key must be nonempty.");
 
-        string previewDigest = HashText(string.Join('\n', captureSha, contextSha, runtime.IdentitySha256,
+        IEnumerable<string> previewComponents = [captureSha, contextSha, runtime.IdentitySha256,
             profile.RuntimeLockSha256.ToLowerInvariant(),
             profile.HostPinsSha256.ToLowerInvariant(), profile.TrustedPublicKeySha256.ToLowerInvariant(),
             producer.ImageIdentitySha256, producer.SourceSnapshotSha256,
             profile.SigningKeyId, expectedProjectIds.Length.ToString(System.Globalization.CultureInfo.InvariantCulture),
             profile.Distribution, profile.CgroupRootWsl, profile.WorkRootWsl,
-            profile.BudgetDirectoryWsl, profile.SigningKeyWsl, "multi-node-route-v2", "network-disabled"));
+            profile.BudgetDirectoryWsl, profile.SigningKeyWsl];
+        if (profile.Schema == ProfileSchemaV3)
+            previewComponents = previewComponents.Append(profile.WslDistributionName!);
+        string previewDigest = HashText(string.Join('\n', previewComponents.Concat(["multi-node-route-v2", "network-disabled"])));
         CSharpHlsGeneratorRoutePreview preview = new(captureSha, contextSha, runtime.IdentitySha256,
             runtime.LockSha256,
             profile.HostPinsSha256.ToUpperInvariant(), profile.TrustedPublicKeySha256.ToUpperInvariant(),
@@ -331,15 +357,8 @@ public static class CSharpHlsGeneratorRouteHost
             string guestPath(string relative) => runtimeWsl + "/" + relative;
             string stageWsl = ToWslPath(stageRoot);
             string inputWsl = stageWsl + "/input";
-            string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ??
-                throw new InvalidDataException("Windows system root is unavailable.");
-            string wslExe = Path.Combine(systemRoot, "System32", "wsl.exe");
-            SafeToolPaths.CheckComponentsNoLinks(wslExe, directory: false);
-            Dictionary<string, string> environment = new(StringComparer.OrdinalIgnoreCase)
-            { ["SystemRoot"] = systemRoot, ["WINDIR"] = systemRoot, ["PATH"] = Path.Combine(systemRoot, "System32") };
-            IToolProcessRunner runner = processRunner ?? new BoundedProcessRunner();
             await using WslPrivateOutputStage privateOutput = await WslPrivateOutputStage.CreateAsync(
-                runner, wslExe, profile.Distribution, stageRoot, environment,
+                runner, wslExe, profile.WslDistributionName ?? profile.Distribution, stageRoot, environment,
                 allowSandboxWriter: false, cancellationToken).ConfigureAwait(false);
             string outputWsl = privateOutput.DirectoryWsl;
             string[] routeArgs =
@@ -364,7 +383,7 @@ public static class CSharpHlsGeneratorRouteHost
                 "--receipt-output", outputWsl + "/route-receipt.json"
             ];
             ToolProcessResult process = await WslCgroupProcessRunner.RunRootGeneratorRouteAsync(
-                runner, wslExe, profile.Distribution, runtimeWsl, guestPath(profile.LoaderRelativePath),
+                runner, wslExe, profile.WslDistributionName ?? profile.Distribution, runtimeWsl, guestPath(profile.LoaderRelativePath),
                 guestPath(profile.LibraryRelativePath), guestPath(profile.DashRelativePath),
                 guestPath(profile.PythonRelativePath), guestPath(profile.DriverRootRelativePath),
                 guestPath(profile.CoordinatorRelativePath), routeArgs, stageRoot,
@@ -419,20 +438,23 @@ public static class CSharpHlsGeneratorRouteHost
         RequireUniqueProperties(document.RootElement);
         JsonElement root = document.RootElement;
         string schema = Text(root, "schema");
-        if (schema is not (ProfileSchema or ProfileSchemaV2))
+        if (schema is not (ProfileSchema or ProfileSchemaV2 or ProfileSchemaV3))
             throw new InvalidDataException("Generator route profile schema is unsupported.");
-        RequireProfileFields(root, schema == ProfileSchemaV2);
+        RequireProfileFields(root, schema);
         CSharpHlsGeneratorRouteProfile profile = JsonSerializer.Deserialize<CSharpHlsGeneratorRouteProfile>(
             bytes, ProfileJson) ?? throw new InvalidDataException("Generator route profile is empty.");
-        if (profile.Schema is not (ProfileSchema or ProfileSchemaV2) || !IsSha(profile.RuntimeLockSha256) ||
+        bool v2Profile = profile.Schema is ProfileSchemaV2 or ProfileSchemaV3;
+        if (profile.Schema is not (ProfileSchema or ProfileSchemaV2 or ProfileSchemaV3) || !IsSha(profile.RuntimeLockSha256) ||
             !IsSha(profile.RuntimeSourceSnapshotSha256) || !IsSha(profile.HostPinsSha256) ||
             !IsSha(profile.TrustedPublicKeySha256) || string.IsNullOrWhiteSpace(profile.SigningKeyId) ||
             profile.SigningKeyId.Length > 128 ||
-            profile.Schema == ProfileSchemaV2 && (!IsGitHead(profile.SourceHead) || !IsSha(profile.ProducerImageSha256)))
+            v2Profile && (!IsGitHead(profile.SourceHead) || !IsSha(profile.ProducerImageSha256)) ||
+            profile.Schema == ProfileSchemaV3 && !IsWslDistributionName(profile.WslDistributionName))
             throw new InvalidDataException("Generator route profile schema or SHA pins are invalid.");
         foreach (string value in new[] { profile.CgroupRootWsl, profile.WorkRootWsl,
                      profile.BudgetDirectoryWsl, profile.SigningKeyWsl })
             ValidateWslAbsolutePath(value, "Generator route WSL host path");
+        ValidateCgroupRoot(profile.CgroupRootWsl);
         foreach (string value in new[] { profile.PythonRelativePath, profile.CoreCliRelativePath,
                      profile.DriverRootRelativePath, profile.CoordinatorRelativePath, profile.ObserverRelativePath,
                      profile.DotnetRelativePath, profile.BwrapRelativePath, profile.LoaderRelativePath,
@@ -530,11 +552,12 @@ public static class CSharpHlsGeneratorRouteHost
             throw new InvalidDataException(subject + " has missing or unknown fields: " + actualFields);
     }
 
-    private static void RequireProfileFields(JsonElement value, bool v2)
+    private static void RequireProfileFields(JsonElement value, string schema)
     {
         if (value.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Generator route profile must be an object.");
-        string[] required = v2 ? [.. ProfileRequiredV1Fields, "sourceHead", "producerImageSha256"] : ProfileRequiredV1Fields;
+        string[] required = schema == ProfileSchemaV3 ? ProfileV3Fields :
+            schema == ProfileSchemaV2 ? [.. ProfileRequiredV1Fields, "sourceHead", "producerImageSha256"] : ProfileRequiredV1Fields;
         HashSet<string> allowed = [.. required, .. ProfileOptionalPathFields];
         HashSet<string> actual = value.EnumerateObject().Select(property => property.Name).ToHashSet(StringComparer.Ordinal);
         if (actual.Count != value.EnumerateObject().Count() || required.Any(name => !actual.Contains(name)) ||
@@ -544,9 +567,15 @@ public static class CSharpHlsGeneratorRouteHost
 
     private static void ValidateProfile(CSharpHlsGeneratorRouteProfile profile, CSharpHlsProducerRuntimeProfile producer)
     {
-        bool v2 = profile.Schema == ProfileSchemaV2;
-        if (profile.Schema is not (ProfileSchema or ProfileSchemaV2) || profile.Distribution is not ("Ubuntu" or "Ubuntu-24.04" or "Ubuntu-26.04") ||
-            !string.Equals(profile.Distribution, producer.Distribution, StringComparison.Ordinal) ||
+        bool v2 = profile.Schema is ProfileSchemaV2 or ProfileSchemaV3;
+        bool v3 = profile.Schema == ProfileSchemaV3;
+        string wslDistributionName = profile.WslDistributionName ?? profile.Distribution;
+        if (profile.Schema is not (ProfileSchema or ProfileSchemaV2 or ProfileSchemaV3) ||
+            profile.Distribution is not ("Ubuntu" or "Ubuntu-24.04" or "Ubuntu-26.04") ||
+            v3 && (profile.Distribution is not ("Ubuntu-24.04" or "Ubuntu-26.04") ||
+                !IsWslDistributionName(profile.WslDistributionName) ||
+                !string.Equals(wslDistributionName, producer.Distribution, StringComparison.Ordinal)) ||
+            !v3 && !string.Equals(profile.Distribution, producer.Distribution, StringComparison.Ordinal) ||
             !IsSha(profile.RuntimeLockSha256) || !IsSha(profile.RuntimeSourceSnapshotSha256) ||
             !IsSha(profile.HostPinsSha256) || !IsSha(profile.TrustedPublicKeySha256) ||
             !IsSha(producer.LockFileSha256) || !IsSha(producer.SourceSnapshotSha256) ||
@@ -559,6 +588,7 @@ public static class CSharpHlsGeneratorRouteHost
         foreach (string path in new[] { profile.CgroupRootWsl, profile.WorkRootWsl,
                      profile.BudgetDirectoryWsl, profile.SigningKeyWsl })
             ValidateWslAbsolutePath(path, "Generator route WSL host path");
+        ValidateCgroupRoot(profile.CgroupRootWsl);
         foreach (string relative in new[] { profile.PythonRelativePath, profile.CoreCliRelativePath,
                      profile.DriverRootRelativePath, profile.CoordinatorRelativePath, profile.ObserverRelativePath,
                      profile.DotnetRelativePath, profile.BwrapRelativePath, profile.LoaderRelativePath,
@@ -577,6 +607,58 @@ public static class CSharpHlsGeneratorRouteHost
             !EqualDigest(trustedSha, profile.TrustedPublicKeySha256) ||
             !string.Equals(keyId, profile.SigningKeyId, StringComparison.Ordinal))
             throw new InvalidDataException("Generator route trust pins differ from the producer host's trusted attestation key.");
+    }
+
+    internal static async Task VerifyWslTargetDistributionAsync(IToolProcessRunner runner, string wslExe,
+        string wslDistributionName, string? expectedRelease, IReadOnlyDictionary<string, string> environment,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(runner);
+        if (!IsWslDistributionName(wslDistributionName))
+            throw new InvalidDataException("Generator route WSL distribution name is unsupported.");
+        if (expectedRelease is not (null or "24.04" or "26.04"))
+            throw new InvalidDataException("Generator route system release is unsupported.");
+        string workingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        if (string.IsNullOrWhiteSpace(workingDirectory) || !Directory.Exists(workingDirectory))
+            throw new InvalidDataException("Windows system directory is unavailable for WSL distribution verification.");
+        ToolLaunchSpec launch = new(wslExe, workingDirectory,
+            ["--distribution", wslDistributionName, "--user", "root", "--exec", "/usr/bin/cat", "--", "/etc/os-release"],
+            environment, 16 * 1024, "", 0);
+        ToolProcessResult result = await runner.RunAsync(launch, cancellationToken).ConfigureAwait(false);
+        if (result.ExitCode != 0 || result.OutputTruncated || result.StandardError.Length != 0 || result.StandardOutput.Length is < 1 or > 16 * 1024)
+            throw new InvalidDataException("Selected WSL distribution could not provide bounded /etc/os-release evidence.");
+        string osRelease;
+        try { osRelease = new UTF8Encoding(false, true).GetString(result.StandardOutput).TrimStart('\uFEFF'); }
+        catch (DecoderFallbackException error)
+        { throw new InvalidDataException("Selected WSL distribution /etc/os-release is not UTF-8.", error); }
+        string? id = null;
+        string? versionId = null;
+        foreach (string line in osRelease.Split('\n'))
+        {
+            string valueLine = line.TrimEnd('\r');
+            if (valueLine.StartsWith("ID=", StringComparison.Ordinal))
+            {
+                if (id is not null) throw new InvalidDataException("Selected WSL distribution has duplicate ID fields.");
+                id = ParseOsReleaseValue(valueLine[3..]);
+            }
+            else if (valueLine.StartsWith("VERSION_ID=", StringComparison.Ordinal))
+            {
+                if (versionId is not null) throw new InvalidDataException("Selected WSL distribution has duplicate VERSION_ID fields.");
+                versionId = ParseOsReleaseValue(valueLine[11..]);
+            }
+        }
+        if (!string.Equals(id, "ubuntu", StringComparison.Ordinal) ||
+            expectedRelease is not null && !string.Equals(versionId, expectedRelease, StringComparison.Ordinal))
+            throw new InvalidDataException("Selected WSL distribution does not match the route's locked Ubuntu release.");
+    }
+
+    private static string ParseOsReleaseValue(string value)
+    {
+        value = value.Trim();
+        if (value.Length >= 2 && value[0] == '"' && value[^1] == '"') value = value[1..^1];
+        if (value.Length is < 1 or > 128 || value.Any(character => char.IsControl(character) || character is '"' or '\'' or '`' or '$'))
+            throw new InvalidDataException("Selected WSL distribution /etc/os-release contains a malformed identity value.");
+        return value;
     }
 
     public static CSharpHlsGeneratorRouteNeed ClassifyCapture(ReadOnlySpan<byte> captureBytes)
@@ -705,6 +787,15 @@ public static class CSharpHlsGeneratorRouteHost
             throw new InvalidDataException(context + " is not canonical.");
     }
 
+    internal static bool IsWslDistributionName(string? value) =>
+        value is "Ubuntu" or "Ubuntu-24.04" or "Ubuntu-26.04";
+
+    private static void ValidateCgroupRoot(string value)
+    {
+        if (!value.StartsWith("/sys/fs/cgroup/", StringComparison.Ordinal))
+            throw new InvalidDataException("Generator route cgroup root must be beneath /sys/fs/cgroup.");
+    }
+
     private static void ValidateRelativePath(string value)
     {
         if (value.Length is < 1 or > 1024 || value[0] == '/' || value.Contains('\\') ||
@@ -763,13 +854,17 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
     private static readonly string[] ComponentFields = ["core", "capture", "system", "python"];
+    private static readonly string[] ComponentV9Fields = [.. ComponentFields, "cgroupHelper"];
     private static readonly string[] CoreComponentFields = ["lockSha256", "sourceHead", "sourceSnapshotSha256"];
     private static readonly string[] CoreComponentV3Fields = [.. CoreComponentFields, "buildToolchain"];
     private static readonly string[] BuildToolchainFields =
     ["schema", "sdkVersion", "sdkTreeSha256", "sdkFileCount", "sdkTotalBytes",
         "sdkArchiveSha512Expected", "acquisitionManifestSha256Expected", "globalJsonSha256", "publishProfile"];
+    private static readonly string[] BuildToolchainV2Fields = [.. BuildToolchainFields, "captureAcquisition"];
     private static readonly string[] CaptureComponentFields =
         ["lockSha256", "sdkVersion", "acquisitionReceiptSha256", "manifestSha256", "treeSha256"];
+    private static readonly string[] CaptureComponentV8Fields =
+        [.. CaptureComponentFields, "fileCount", "totalBytes"];
     private static readonly string[] SingleHashComponentFields = ["lockSha256"];
     private static readonly string[] SystemComponentV4Fields =
     ["lockSha256", "lockPath", "manifestSha256", "manifestPath", "receiptSha256", "receiptPath",
@@ -780,6 +875,24 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
     private static readonly string[] SystemComponentV6Fields =
     [.. SystemComponentV5Fields, "packageFileInventoryPath", "packageFileInventorySha256"];
     private static readonly string[] PythonComponentFields = ["closureSha256", "filePaths"];
+    private const string CgroupHelperLockPath = "provenance/cw-cgroup-dir/csharp-hls-cgroup-helper-runtime-lock.v1.json";
+    private const string CgroupHelperBuildReceiptPath = "provenance/cw-cgroup-dir/build-receipt.v1.json";
+    private const string CgroupHelperSourceRuntimePath = "provenance/cw-cgroup-dir/source.c";
+    private const string CgroupHelperLicenseRuntimePath = "provenance/cw-cgroup-dir/LICENSE";
+    private const string CgroupHelperBinaryPath = "usr/bin/cw-cgroup-dir";
+    private const string CgroupHelperBinaryBuildIdSha1 = "699966887768f64d8fd16c7832a58e0eea885287";
+    private static readonly string[] CgroupHelperComponentFields =
+    ["lockSha256", "lockPath", "sourceCommit", "sourceSnapshotSha256", "sourceSha256", "licenseSha256",
+        "buildReceiptSha256", "toolchainIdentitySha256", "binaryPath", "binarySha256", "binaryBytes", "fileCount", "totalBytes"];
+    private static readonly string[] CgroupHelperLockFields =
+    ["schema", "component", "sourceRepository", "sourceCommit", "sourcePath", "sourceSha256", "sourceSnapshotSha256",
+        "licensePath", "licenseSha256", "buildReceiptPath", "buildReceiptSha256", "toolchainIdentitySha256",
+        "binaryPath", "binaryBytes", "binarySha256", "fileCount", "totalBytes", "files"];
+    private static readonly string[] CgroupHelperFileFields = ["path", "bytes", "sha256"];
+    private static readonly string[] CgroupHelperReceiptFields =
+    ["schema", "sourceRepository", "sourceCommit", "sourcePath", "sourceSha256", "sourceSnapshotSha256",
+        "licensePath", "licenseSha256", "target", "toolchain", "toolchainIdentitySha256", "buildArguments",
+        "buildCommand", "environment", "reproducibility", "binaryPath", "binaryBytes", "binarySha256", "binaryBuildIdSha1"];
     public string RuntimeDirectory { get; }
     public string LockFilePath { get; }
     public string LockSha256 { get; }
@@ -788,14 +901,15 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
     public long TotalBytes { get; }
     public IReadOnlyDictionary<string, (long Bytes, string Sha256)> Files { get; }
     public string? CoreLockSha256 { get; }
+    public string? SystemRelease { get; }
 
     private CSharpHlsGeneratorRouteRuntimeSnapshot(string runtimeDirectory, string lockFilePath,
         string lockSha256, long totalBytes, IReadOnlyDictionary<string, (long, string)> files,
-        IReadOnlySet<string> executableFiles, string? coreLockSha256)
+        IReadOnlySet<string> executableFiles, string? coreLockSha256, string? systemRelease)
     {
         RuntimeDirectory = runtimeDirectory; LockFilePath = lockFilePath; LockSha256 = lockSha256;
         TotalBytes = totalBytes; Files = files; ExecutableFiles = executableFiles;
-        CoreLockSha256 = coreLockSha256;
+        CoreLockSha256 = coreLockSha256; SystemRelease = systemRelease;
         IdentitySha256 = ComputeRuntimeIdentity(files, executableFiles);
     }
 
@@ -813,21 +927,30 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
     }
 
     private static string ValidateComponents(JsonElement components, string sourceHead, string sourceSnapshot,
-        IReadOnlyDictionary<string, (long Bytes, string Sha256)> files, bool routeLockV3, bool routeLockV4,
-        bool routeLockV5, bool routeLockV6, string runtimeDirectory)
+        IReadOnlyDictionary<string, (long Bytes, string Sha256)> files, IReadOnlySet<string> executableFiles,
+        bool encodedPaths, bool routeLockV3, bool routeLockV4, bool routeLockV5, bool routeLockV6,
+        bool routeLockV8, bool routeLockV9, string runtimeDirectory)
     {
-        CSharpHlsGeneratorRouteHost.RequireExactFields(components, ComponentFields,
+        CSharpHlsGeneratorRouteHost.RequireExactFields(components,
+            routeLockV9 ? ComponentV9Fields : ComponentFields,
             "Generator route v2 components");
         JsonElement core = components.GetProperty("core");
         JsonElement capture = components.GetProperty("capture");
         JsonElement system = components.GetProperty("system");
         JsonElement python = components.GetProperty("python");
+        JsonElement cgroupHelper = routeLockV9 ? components.GetProperty("cgroupHelper") : default;
+        bool hasSystemAcquisition = system.TryGetProperty("manifestSha256", out _);
+        bool hasSystemSourceEvidence = system.TryGetProperty("sourceEvidenceSha256", out _);
+        bool hasSystemPackageInventory = system.TryGetProperty("packageFileInventorySha256", out _);
         CSharpHlsGeneratorRouteHost.RequireExactFields(core,
             routeLockV3 ? CoreComponentV3Fields : CoreComponentFields, "Generator route Core component");
-        CSharpHlsGeneratorRouteHost.RequireExactFields(capture, CaptureComponentFields, "Generator route capture component");
+        CSharpHlsGeneratorRouteHost.RequireExactFields(capture,
+            routeLockV8 ? CaptureComponentV8Fields : CaptureComponentFields,
+            "Generator route capture component");
         CSharpHlsGeneratorRouteHost.RequireExactFields(system,
-            routeLockV6 ? SystemComponentV6Fields : routeLockV5 ? SystemComponentV5Fields : routeLockV4 ? SystemComponentV4Fields :
-                SingleHashComponentFields, "Generator route system component");
+            hasSystemPackageInventory ? SystemComponentV6Fields : hasSystemSourceEvidence ? SystemComponentV5Fields :
+                hasSystemAcquisition ? SystemComponentV4Fields : SingleHashComponentFields,
+            "Generator route system component");
         CSharpHlsGeneratorRouteHost.RequireExactFields(python, PythonComponentFields, "Generator route Python component");
         List<string> hashes = new()
                  {
@@ -836,12 +959,12 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
                      RequiredText(capture, "manifestSha256"), RequiredText(capture, "treeSha256"),
                      RequiredText(system, "lockSha256"), RequiredText(python, "closureSha256")
                  };
-        if (routeLockV4 || routeLockV5 || routeLockV6)
+        if (hasSystemAcquisition)
             hashes.AddRange([RequiredText(system, "manifestSha256"), RequiredText(system, "receiptSha256"),
                 RequiredText(system, "treeSha256")]);
-        if (routeLockV5 || routeLockV6)
+        if (hasSystemSourceEvidence)
             hashes.AddRange([RequiredText(system, "sourceEvidenceSha256"), RequiredText(system, "sourceSnapshotSha256")]);
-        if (routeLockV6) hashes.Add(RequiredText(system, "packageFileInventorySha256"));
+        if (hasSystemPackageInventory) hashes.Add(RequiredText(system, "packageFileInventorySha256"));
         foreach (string hash in hashes)
             if (!IsSha(hash)) throw new InvalidDataException("Generator route v2 component contains a malformed SHA-256 pin.");
         string coreHead = RequiredText(core, "sourceHead");
@@ -849,15 +972,26 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
             !string.Equals(coreHead, sourceHead, StringComparison.OrdinalIgnoreCase) ||
             !Equal(RequiredText(core, "sourceSnapshotSha256"), sourceSnapshot))
             throw new InvalidDataException("Generator route v2 nested Core identity differs from the top-level source identity.");
-        if (routeLockV3 || routeLockV4)
-            ValidateBuildToolchain(core.GetProperty("buildToolchain"));
-        if (routeLockV4 || routeLockV5 || routeLockV6)
-            ValidateSystemAcquisition(system, files, runtimeDirectory, routeLockV5 || routeLockV6, routeLockV6);
+        if (routeLockV3 || routeLockV4 || routeLockV8)
+            ValidateBuildToolchain(core.GetProperty("buildToolchain"), routeLockV8);
+        if (routeLockV8)
+            ValidateCaptureAcquisitionBinding(core.GetProperty("buildToolchain"), capture,
+                files, executableFiles, encodedPaths);
+        if (routeLockV9 && (!hasSystemSourceEvidence || !hasSystemPackageInventory))
+            throw new InvalidDataException("Generator route v9 requires acquisition-backed system package inventory.");
+        if (routeLockV4 || routeLockV5 || routeLockV6 || hasSystemAcquisition)
+        {
+            ValidateSystemAcquisition(system, files, runtimeDirectory,
+                hasSystemSourceEvidence, hasSystemPackageInventory, routeLockV9);
+        }
+        if (routeLockV9)
+            ValidateCgroupHelper(cgroupHelper, files, executableFiles, runtimeDirectory);
         string sdkVersion = RequiredText(capture, "sdkVersion");
         if (sdkVersion.Length is < 1 or > 128 || sdkVersion.Any(char.IsControl))
             throw new InvalidDataException("Generator route v2 capture SDK version is malformed.");
         JsonElement pythonPaths = python.GetProperty("filePaths");
-        if (pythonPaths.ValueKind != JsonValueKind.Array || pythonPaths.GetArrayLength() is < 1 or > MaximumFileCount)
+        if (pythonPaths.ValueKind != JsonValueKind.Array || pythonPaths.GetArrayLength() is < 1 ||
+            pythonPaths.GetArrayLength() > (encodedPaths ? CSharpHlsGeneratorRouteHost.MaximumEncodedFileCount : CSharpHlsGeneratorRouteHost.MaximumFileCount))
             throw new InvalidDataException("Generator route v2 Python closure file paths are malformed.");
         List<object> pythonInventory = [];
         HashSet<string> seenPaths = new(StringComparer.Ordinal);
@@ -866,9 +1000,11 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
         {
             if (pathElement.ValueKind != JsonValueKind.String || pathElement.GetString() is not { } path)
                 throw new InvalidDataException("Generator route v2 Python closure path is not text.");
-            ValidateRuntimeRelative(path);
+            string runtimePath = encodedPaths ? DecodePortablePosixPath(path) : path;
+            if (encodedPaths) ValidateDecodedRuntimeRelative(runtimePath);
+            else ValidateRuntimeRelative(runtimePath);
             if ((priorPath.Length > 0 && string.CompareOrdinal(priorPath, path) >= 0) ||
-                !seenPaths.Add(path) || !files.TryGetValue(path, out var row))
+                !seenPaths.Add(path) || !files.TryGetValue(runtimePath, out var row))
                 throw new InvalidDataException("Generator route v2 Python closure paths must be unique, sorted, and present in the file lock.");
             pythonInventory.Add(new { path, bytes = row.Bytes, sha256 = row.Sha256.ToLowerInvariant() });
             priorPath = path;
@@ -880,9 +1016,183 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
         return RequiredText(core, "lockSha256");
     }
 
+    private static void ValidateCgroupHelper(JsonElement component,
+        IReadOnlyDictionary<string, (long Bytes, string Sha256)> files,
+        IReadOnlySet<string> executableFiles, string runtimeDirectory)
+    {
+        CSharpHlsGeneratorRouteHost.RequireExactFields(component, CgroupHelperComponentFields,
+            "Generator route v9 cgroup-helper component");
+        string lockPath = RequiredText(component, "lockPath");
+        if (lockPath != CgroupHelperLockPath || RequiredText(component, "binaryPath") != CgroupHelperBinaryPath)
+            throw new InvalidDataException("Generator route v9 cgroup-helper paths are not canonical.");
+        string lockSha = RequiredText(component, "lockSha256");
+        string sourceSnapshot = RequiredText(component, "sourceSnapshotSha256");
+        string sourceSha = RequiredText(component, "sourceSha256");
+        string licenseSha = RequiredText(component, "licenseSha256");
+        string receiptSha = RequiredText(component, "buildReceiptSha256");
+        string toolchainSha = RequiredText(component, "toolchainIdentitySha256");
+        string binarySha = RequiredText(component, "binarySha256");
+        string sourceCommit = RequiredText(component, "sourceCommit");
+        long binaryBytes = component.GetProperty("binaryBytes").GetInt64();
+        int componentFileCount = component.GetProperty("fileCount").GetInt32();
+        long componentTotalBytes = component.GetProperty("totalBytes").GetInt64();
+        if (!IsSha(lockSha) || !IsSha(sourceSnapshot) || !IsSha(sourceSha) || !IsSha(licenseSha) ||
+            !IsSha(receiptSha) || !IsSha(toolchainSha) || !IsSha(binarySha) ||
+            !CSharpHlsGeneratorRouteHost.IsGitHead(sourceCommit) || binaryBytes is < 1 or > MaximumFileBytes ||
+            componentFileCount != 4 || componentTotalBytes is < 1 or > MaximumTotalBytes)
+            throw new InvalidDataException("Generator route v9 cgroup-helper component pins or counters are malformed.");
+
+        byte[] lockBytes = ReadProvenanceFile(runtimeDirectory, files, lockPath, lockSha, MaximumLockBytes);
+        using JsonDocument lockDocument = JsonDocument.Parse(lockBytes, new JsonDocumentOptions { MaxDepth = 12 });
+        RequireUnique(lockDocument.RootElement);
+        JsonElement helperLock = lockDocument.RootElement;
+        CSharpHlsGeneratorRouteHost.RequireExactFields(helperLock, CgroupHelperLockFields,
+            "Generator route cgroup-helper runtime lock");
+        if (RequiredText(helperLock, "schema") != "circuitweave.csharp-hls-route-cgroup-helper-runtime-lock/v1" ||
+            RequiredText(helperLock, "component") != "cw-cgroup-dir" ||
+            RequiredText(helperLock, "sourceRepository") != "CircuitWeave-Studio" ||
+            RequiredText(helperLock, "sourcePath") != "samples/HybridCPU/wsl-cgroup-dir.c" ||
+            RequiredText(helperLock, "licensePath") != "LICENSE" ||
+            RequiredText(helperLock, "buildReceiptPath") != CgroupHelperBuildReceiptPath ||
+            RequiredText(helperLock, "binaryPath") != CgroupHelperBinaryPath ||
+            !string.Equals(RequiredText(helperLock, "sourceCommit"), sourceCommit, StringComparison.OrdinalIgnoreCase) ||
+            !Equal(RequiredText(helperLock, "sourceSnapshotSha256"), sourceSnapshot) ||
+            !Equal(RequiredText(helperLock, "sourceSha256"), sourceSha) ||
+            !Equal(RequiredText(helperLock, "licenseSha256"), licenseSha) ||
+            !Equal(RequiredText(helperLock, "buildReceiptSha256"), receiptSha) ||
+            !Equal(RequiredText(helperLock, "toolchainIdentitySha256"), toolchainSha) ||
+            !Equal(RequiredText(helperLock, "binarySha256"), binarySha) ||
+            helperLock.GetProperty("binaryBytes").GetInt64() != binaryBytes ||
+            helperLock.GetProperty("fileCount").GetInt32() != componentFileCount ||
+            helperLock.GetProperty("totalBytes").GetInt64() != componentTotalBytes)
+            throw new InvalidDataException("Generator route v9 cgroup-helper component differs from its embedded runtime lock.");
+
+        JsonElement helperFiles = helperLock.GetProperty("files");
+        string[] expectedPaths =
+        [CgroupHelperLicenseRuntimePath, CgroupHelperBuildReceiptPath, CgroupHelperSourceRuntimePath, CgroupHelperBinaryPath];
+        if (helperFiles.ValueKind != JsonValueKind.Array || helperFiles.GetArrayLength() != componentFileCount)
+            throw new InvalidDataException("Generator route cgroup-helper runtime lock file rows are malformed.");
+        long totalBytes = 0;
+        string previous = "";
+        Dictionary<string, (long Bytes, string Sha256)> helperRows = new(StringComparer.Ordinal);
+        foreach (JsonElement row in helperFiles.EnumerateArray())
+        {
+            CSharpHlsGeneratorRouteHost.RequireExactFields(row, CgroupHelperFileFields,
+                "Generator route cgroup-helper file row");
+            string path = RequiredText(row, "path");
+            long bytes = row.GetProperty("bytes").GetInt64();
+            string sha = RequiredText(row, "sha256");
+            if (bytes is < 1 or > MaximumFileBytes || !IsSha(sha) ||
+                (previous.Length > 0 && CompareUtf8Path(previous, path) >= 0) ||
+                !helperRows.TryAdd(path, (bytes, sha.ToLowerInvariant())))
+                throw new InvalidDataException("Generator route cgroup-helper runtime lock rows are invalid, duplicated or unsorted.");
+            totalBytes = checked(totalBytes + bytes);
+            if (!files.TryGetValue(path, out var routeRow) || routeRow.Bytes != bytes || !Equal(routeRow.Sha256, sha))
+                throw new InvalidDataException("Generator route cgroup-helper lock row differs from the composed runtime file row: " + path);
+            previous = path;
+        }
+        if (expectedPaths.Length != helperRows.Count || expectedPaths.Any(path => !helperRows.ContainsKey(path)) ||
+            totalBytes != componentTotalBytes || helperRows[CgroupHelperBinaryPath].Bytes != binaryBytes ||
+            !Equal(helperRows[CgroupHelperBinaryPath].Sha256, binarySha) ||
+            !Equal(helperRows[CgroupHelperSourceRuntimePath].Sha256, sourceSha) ||
+            !Equal(helperRows[CgroupHelperLicenseRuntimePath].Sha256, licenseSha) ||
+            !Equal(helperRows[CgroupHelperBuildReceiptPath].Sha256, receiptSha) ||
+            !executableFiles.Contains(CgroupHelperBinaryPath))
+            throw new InvalidDataException("Generator route cgroup-helper inventory does not match its source/build/binary pins.");
+
+        byte[] receiptBytes = ReadProvenanceFile(runtimeDirectory, files, CgroupHelperBuildReceiptPath,
+            receiptSha, 1024 * 1024);
+        using JsonDocument receiptDocument = JsonDocument.Parse(receiptBytes, new JsonDocumentOptions { MaxDepth = 12 });
+        RequireUnique(receiptDocument.RootElement);
+        JsonElement receipt = receiptDocument.RootElement;
+        CSharpHlsGeneratorRouteHost.RequireExactFields(receipt, CgroupHelperReceiptFields,
+            "Generator route cgroup-helper build receipt");
+        if (RequiredText(receipt, "schema") != "circuitweave.csharp-hls-route-cgroup-helper-build-receipt/v1" ||
+            RequiredText(receipt, "sourceRepository") != "CircuitWeave-Studio" ||
+            RequiredText(receipt, "sourcePath") != "samples/HybridCPU/wsl-cgroup-dir.c" ||
+            RequiredText(receipt, "licensePath") != "LICENSE" ||
+            RequiredText(receipt, "binaryPath") != CgroupHelperBinaryPath ||
+            !string.Equals(RequiredText(receipt, "sourceCommit"), sourceCommit, StringComparison.OrdinalIgnoreCase) ||
+            !Equal(RequiredText(receipt, "sourceSha256"), sourceSha) ||
+            !Equal(RequiredText(receipt, "sourceSnapshotSha256"), sourceSnapshot) ||
+            !Equal(RequiredText(receipt, "licenseSha256"), licenseSha) ||
+            !Equal(RequiredText(receipt, "toolchainIdentitySha256"), toolchainSha) ||
+            !Equal(RequiredText(receipt, "binarySha256"), binarySha) ||
+            receipt.GetProperty("binaryBytes").GetInt64() != binaryBytes ||
+            RequiredText(receipt, "binaryBuildIdSha1") != CgroupHelperBinaryBuildIdSha1 ||
+            RequiredText(receipt, "reproducibility") != "two-clean-builds-byte-identical")
+            throw new InvalidDataException("Generator route cgroup-helper build receipt differs from the helper lock.");
+        string computedToolchainSha = Convert.ToHexString(SHA256.HashData(
+            CanonicalizeJson(receipt.GetProperty("toolchain")).Append((byte)'\n').ToArray())).ToLowerInvariant();
+        if (!Equal(computedToolchainSha, toolchainSha))
+            throw new InvalidDataException("Generator route cgroup-helper toolchain digest does not match canonical receipt toolchain JSON.");
+        JsonElement target = receipt.GetProperty("target");
+        CSharpHlsGeneratorRouteHost.RequireExactFields(target, ["distribution", "release", "architecture"],
+            "Generator route cgroup-helper target");
+        if (RequiredText(target, "distribution") != "Ubuntu" || RequiredText(target, "release") != "24.04" ||
+            RequiredText(target, "architecture") != "x86_64")
+            throw new InvalidDataException("Generator route cgroup-helper build target is not the pinned Ubuntu 24.04 x86_64 host.");
+        JsonElement buildArguments = receipt.GetProperty("buildArguments");
+        if (buildArguments.ValueKind != JsonValueKind.Array || buildArguments.GetArrayLength() != 2 ||
+            buildArguments[0].GetString() != "-static-pie" || buildArguments[1].GetString() != "-O2")
+            throw new InvalidDataException("Generator route cgroup-helper build flags differ from the pinned recipe.");
+        JsonElement buildCommand = receipt.GetProperty("buildCommand");
+        string[] expectedCommand = ["/usr/bin/gcc-13", "-static-pie", "-O2", "-o",
+            "<output>/usr/bin/cw-cgroup-dir", "<source>/wsl-cgroup-dir.c"];
+        if (buildCommand.ValueKind != JsonValueKind.Array || buildCommand.GetArrayLength() != expectedCommand.Length ||
+            !buildCommand.EnumerateArray().Select(value => value.GetString()).SequenceEqual(expectedCommand))
+            throw new InvalidDataException("Generator route cgroup-helper build command differs from the pinned recipe.");
+    }
+
+    private static byte[] CanonicalizeJson(JsonElement element)
+    {
+        using MemoryStream output = new();
+        using (Utf8JsonWriter writer = new(output, new JsonWriterOptions { Encoder = CanonicalEvidenceJson.Encoder }))
+            WriteCanonicalJsonElement(writer, element);
+        return output.ToArray();
+    }
+
+    private static void WriteCanonicalJsonElement(Utf8JsonWriter writer, JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                writer.WriteStartObject();
+                foreach (JsonProperty property in element.EnumerateObject().OrderBy(item => item.Name, StringComparer.Ordinal))
+                {
+                    writer.WritePropertyName(property.Name);
+                    WriteCanonicalJsonElement(writer, property.Value);
+                }
+                writer.WriteEndObject();
+                break;
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (JsonElement value in element.EnumerateArray()) WriteCanonicalJsonElement(writer, value);
+                writer.WriteEndArray();
+                break;
+            case JsonValueKind.String:
+                writer.WriteStringValue(element.GetString());
+                break;
+            case JsonValueKind.Number:
+                writer.WriteRawValue(element.GetRawText(), skipInputValidation: false);
+                break;
+            case JsonValueKind.True:
+                writer.WriteBooleanValue(true);
+                break;
+            case JsonValueKind.False:
+                writer.WriteBooleanValue(false);
+                break;
+            case JsonValueKind.Null:
+                writer.WriteNullValue();
+                break;
+            default:
+                throw new InvalidDataException("Generator route cgroup-helper toolchain contains an unsupported JSON value.");
+        }
+    }
+
     private static void ValidateSystemAcquisition(JsonElement system,
         IReadOnlyDictionary<string, (long Bytes, string Sha256)> files, string runtimeDirectory,
-        bool routeLockV5, bool routeLockV6)
+        bool routeLockV5, bool routeLockV6, bool routeLockV9)
     {
         const string lockPath = "provenance/system-runtime/system-lock.json";
         const string manifestPath = "provenance/system-runtime/inputs.v1.json";
@@ -922,16 +1232,16 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
             byte[] inventoryBytes = ReadProvenanceFile(runtimeDirectory, files, inventoryPath,
                 RequiredText(system, "packageFileInventorySha256"), 16 * 1024 * 1024);
             ValidateSystemPackageFileInventory(inventoryBytes, systemLockBytes, files, distribution, release, architecture,
-                RequiredText(system, "treeSha256"));
+                RequiredText(system, "treeSha256"), routeLockV9);
         }
-        ValidateSystemFileLock(systemLockBytes, files);
+        ValidateSystemFileLock(systemLockBytes, files, routeLockV9);
         ValidateSystemManifestAndReceipt(manifestBytes, receiptBytes, system, distribution, release, architecture,
             routeLockV5);
     }
 
     private static void ValidateSystemPackageFileInventory(byte[] inventoryBytes, byte[] systemLockBytes,
         IReadOnlyDictionary<string, (long Bytes, string Sha256)> routeFiles, string distribution, string release,
-        string architecture, string expectedTreeSha)
+        string architecture, string expectedTreeSha, bool routeLockV9)
     {
         using JsonDocument document = JsonDocument.Parse(inventoryBytes, new JsonDocumentOptions { MaxDepth = 8 });
         RequireUnique(document.RootElement);
@@ -960,7 +1270,9 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
             if (executableElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                 throw new InvalidDataException("System package-file inventory executable flag is not Boolean.");
             bool executable = executableElement.GetBoolean();
-            ValidateRuntimeRelative(path);
+            ValidateSystemPackageRelative(path);
+            if (routeLockV9 && path == CgroupHelperBinaryPath)
+                throw new InvalidDataException("Generator route v9 cgroup-helper binary must be supplied by its separately pinned component.");
             if (count is < 0 or > MaximumFileBytes || !IsSha(sha) ||
                 (previous.Length > 0 && CompareUtf8Path(previous, path) >= 0) ||
                 !inventoryFiles.TryAdd(path, (count, sha.ToLowerInvariant())))
@@ -1012,7 +1324,7 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
     }
 
     private static void ValidateSystemFileLock(byte[] bytes,
-        IReadOnlyDictionary<string, (long Bytes, string Sha256)> files)
+        IReadOnlyDictionary<string, (long Bytes, string Sha256)> files, bool routeLockV9)
     {
         using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8 });
         RequireUnique(document.RootElement);
@@ -1025,7 +1337,9 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
             string path = RequiredText(entry, "path");
             long length = entry.GetProperty("length").GetInt64();
             string sha = RequiredText(entry, "sha256");
-            ValidateRuntimeRelative(path);
+            ValidateSystemPackageRelative(path);
+            if (routeLockV9 && path == CgroupHelperBinaryPath)
+                throw new InvalidDataException("Generator route v9 cgroup-helper binary must not be part of the system package lock.");
             if (length is < 0 or > MaximumFileBytes || !IsSha(sha) ||
                 (previous.Length > 0 && string.CompareOrdinal(previous, path) >= 0) ||
                 !files.TryGetValue(path, out var runtimeRow) || runtimeRow.Bytes != length || !Equal(runtimeRow.Sha256, sha))
@@ -1177,9 +1491,10 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
         }
     }
 
-    private static void ValidateBuildToolchain(JsonElement toolchain)
+    private static void ValidateBuildToolchain(JsonElement toolchain, bool captureLinked = false)
     {
-        CSharpHlsGeneratorRouteHost.RequireExactFields(toolchain, BuildToolchainFields,
+        CSharpHlsGeneratorRouteHost.RequireExactFields(toolchain,
+            captureLinked ? BuildToolchainV2Fields : BuildToolchainFields,
             "Generator route Core build toolchain");
         string sdkVersion = RequiredText(toolchain, "sdkVersion");
         string sdkTreeSha = RequiredText(toolchain, "sdkTreeSha256");
@@ -1192,13 +1507,96 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
         if (sdkFileCountElement.ValueKind != JsonValueKind.Number || !sdkFileCountElement.TryGetInt32(out int sdkFileCount) ||
             sdkTotalBytesElement.ValueKind != JsonValueKind.Number || !sdkTotalBytesElement.TryGetInt64(out long sdkTotalBytes))
             throw new InvalidDataException("Generator route Core build toolchain counters must be integers.");
-        if (RequiredText(toolchain, "schema") != "circuitweave.csharp-hls-build-toolchain/v1" ||
+        if (RequiredText(toolchain, "schema") != (captureLinked
+                ? "circuitweave.csharp-hls-build-toolchain/v2"
+                : "circuitweave.csharp-hls-build-toolchain/v1") ||
             sdkVersion != "11.0.100" || !IsSha(sdkTreeSha) ||
             sdkFileCount is < 1 or > 30_000 || sdkTotalBytes is < 1 or > 4L * 1024 * 1024 * 1024 ||
             archiveSha.Length != 128 || archiveSha.Any(ch => !Uri.IsHexDigit(ch) || char.IsUpper(ch)) ||
             !IsSha(manifestSha) || !IsSha(globalJsonSha) ||
             profile != "release-linux-x64-self-contained-v1")
             throw new InvalidDataException("Generator route Core build toolchain metadata is malformed or outside its pinned bounds.");
+        if (captureLinked)
+        {
+            JsonElement binding = toolchain.GetProperty("captureAcquisition");
+            CSharpHlsGeneratorRouteHost.RequireExactFields(binding,
+                ["lockSha256", "receiptSha256", "manifestSha256", "treeSha256", "fileCount", "totalBytes"],
+                "Generator route Core capture-acquisition binding");
+            foreach (string field in new[] { "lockSha256", "receiptSha256", "manifestSha256", "treeSha256" })
+                if (!IsSha(RequiredText(binding, field)))
+                    throw new InvalidDataException("Generator route Core capture-acquisition SHA is malformed: " + field);
+            if (binding.GetProperty("fileCount").ValueKind != JsonValueKind.Number ||
+                !binding.GetProperty("fileCount").TryGetInt32(out int fileCount) || fileCount is < 1 or > 20_000 ||
+                binding.GetProperty("totalBytes").ValueKind != JsonValueKind.Number ||
+                !binding.GetProperty("totalBytes").TryGetInt64(out long totalBytes) || totalBytes is < 1 or > CSharpHlsGeneratorRouteHost.MaximumRuntimeBytes)
+                throw new InvalidDataException("Generator route Core capture-acquisition counts are malformed.");
+        }
+    }
+
+    private static void ValidateCaptureAcquisitionBinding(JsonElement toolchain, JsonElement capture,
+        IReadOnlyDictionary<string, (long Bytes, string Sha256)> files,
+        IReadOnlySet<string> executableFiles, bool encodedPaths)
+    {
+        JsonElement binding = toolchain.GetProperty("captureAcquisition");
+        string[] fields = ["lockSha256", "receiptSha256", "manifestSha256", "treeSha256", "fileCount", "totalBytes"];
+        string[] captureFields = ["lockSha256", "acquisitionReceiptSha256", "manifestSha256", "treeSha256", "fileCount", "totalBytes"];
+        for (int i = 0; i < fields.Length; i++)
+        {
+            JsonElement expected = binding.GetProperty(fields[i]);
+            JsonElement observed = capture.GetProperty(captureFields[i]);
+            bool matches = i < 4
+                ? Equal(expected.GetString(), observed.GetString())
+                : expected.ValueKind == JsonValueKind.Number && observed.ValueKind == JsonValueKind.Number &&
+                  expected.GetInt64() == observed.GetInt64();
+            if (!matches)
+                throw new InvalidDataException("Generator route v8 Core capture-acquisition pin differs from the capture component: " + fields[i]);
+        }
+
+        const string sdkPrefix = "capture/dotnet/sdk/11.0.100/";
+        List<(string Path, object Row)> sdkRows = [];
+        long sdkTotalBytes = 0;
+        foreach ((string routePath, (long bytes, string sha)) in files)
+        {
+            string path = routePath;
+            if (encodedPaths) path = DecodePortablePosixPath(routePath);
+            if (!path.StartsWith(sdkPrefix, StringComparison.Ordinal)) continue;
+            string relative = path[sdkPrefix.Length..];
+            if (relative.Length == 0)
+                throw new InvalidDataException("Generator route v8 SDK subtree contains an empty relative path.");
+            sdkRows.Add((relative, new
+            {
+                path = relative,
+                kind = "file",
+                bytes,
+                sha256 = sha.ToLowerInvariant(),
+                executable = executableFiles.Contains(routePath)
+            }));
+            sdkTotalBytes = checked(sdkTotalBytes + bytes);
+        }
+        sdkRows.Sort((left, right) => CompareUtf8(left.Path, right.Path));
+        JsonElement toolchainSdkTree = toolchain.GetProperty("sdkTreeSha256");
+        int expectedSdkCount = toolchain.GetProperty("sdkFileCount").GetInt32();
+        long expectedSdkBytes = toolchain.GetProperty("sdkTotalBytes").GetInt64();
+        byte[] sdkTreeBytes = JsonSerializer.SerializeToUtf8Bytes(sdkRows.Select(row => row.Row).ToArray(),
+            CanonicalEvidenceJson);
+        string sdkTreeSha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            "circuitweave-csharp-hls-sdk-tree/v1\n").Concat(sdkTreeBytes).ToArray())).ToLowerInvariant();
+        if (!Equal(sdkTreeSha, toolchainSdkTree.GetString()) || sdkRows.Count != expectedSdkCount ||
+            sdkTotalBytes != expectedSdkBytes)
+            throw new InvalidDataException("Generator route v8 capture component SDK subtree differs from the Core build toolchain pin.");
+    }
+
+    private static int CompareUtf8(string left, string right)
+    {
+        byte[] leftBytes = Encoding.UTF8.GetBytes(left);
+        byte[] rightBytes = Encoding.UTF8.GetBytes(right);
+        int count = Math.Min(leftBytes.Length, rightBytes.Length);
+        for (int index = 0; index < count; index++)
+        {
+            int difference = leftBytes[index] - rightBytes[index];
+            if (difference != 0) return difference;
+        }
+        return leftBytes.Length.CompareTo(rightBytes.Length);
     }
 
     public static async Task<CSharpHlsGeneratorRouteRuntimeSnapshot> CaptureAsync(
@@ -1225,21 +1623,32 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
         bool v4 = schema == CSharpHlsGeneratorRouteHost.LockSchemaV4;
         bool v5 = schema == CSharpHlsGeneratorRouteHost.LockSchemaV5;
         bool v6 = schema == CSharpHlsGeneratorRouteHost.LockSchemaV6;
-        bool provenanceLock = v2 || v3 || v4 || v5 || v6;
+        bool v7 = schema == CSharpHlsGeneratorRouteHost.LockSchemaV7;
+        bool v8 = schema == CSharpHlsGeneratorRouteHost.LockSchemaV8;
+        bool v9 = schema == CSharpHlsGeneratorRouteHost.LockSchemaV9;
+        bool encodedPaths = v7 || v8 || v9;
+        bool provenanceLock = v2 || v3 || v4 || v5 || v6 || v7 || v8 || v9;
         if (documentRoot.ValueKind != JsonValueKind.Object ||
             schema is not (CSharpHlsGeneratorRouteHost.LockSchema or CSharpHlsGeneratorRouteHost.LockSchemaV2 or
                 CSharpHlsGeneratorRouteHost.LockSchemaV3 or CSharpHlsGeneratorRouteHost.LockSchemaV4 or
-                CSharpHlsGeneratorRouteHost.LockSchemaV5 or CSharpHlsGeneratorRouteHost.LockSchemaV6) ||
+                CSharpHlsGeneratorRouteHost.LockSchemaV5 or CSharpHlsGeneratorRouteHost.LockSchemaV6 or
+                CSharpHlsGeneratorRouteHost.LockSchemaV7 or CSharpHlsGeneratorRouteHost.LockSchemaV8 or
+                CSharpHlsGeneratorRouteHost.LockSchemaV9) ||
             RequiredText(documentRoot, "runtime") != "csharp-hls-generator-route-runtime" ||
             RequiredText(documentRoot, "rid") != "linux-x64")
             throw new InvalidDataException("Generator route runtime lock schema or fields are unsupported.");
         CSharpHlsGeneratorRouteHost.RequireExactFields(documentRoot,
-            v6 ? CSharpHlsGeneratorRouteHost.LockV6Fields : v5 ? CSharpHlsGeneratorRouteHost.LockV5Fields : v4 ? CSharpHlsGeneratorRouteHost.LockV4Fields :
+            v9 ? CSharpHlsGeneratorRouteHost.LockV9Fields : v8 ? CSharpHlsGeneratorRouteHost.LockV8Fields : v7 ? CSharpHlsGeneratorRouteHost.LockV7Fields :
+                v6 ? CSharpHlsGeneratorRouteHost.LockV6Fields : v5 ? CSharpHlsGeneratorRouteHost.LockV5Fields : v4 ? CSharpHlsGeneratorRouteHost.LockV4Fields :
                 v3 ? CSharpHlsGeneratorRouteHost.LockV3Fields :
                 v2 ? CSharpHlsGeneratorRouteHost.LockV2Fields :
                 CSharpHlsGeneratorRouteHost.LockV1Fields,
             "Generator route runtime lock");
-        if (provenanceLock != (profile.Schema == CSharpHlsGeneratorRouteHost.ProfileSchemaV2))
+        if (encodedPaths && RequiredText(documentRoot, "pathEncoding") != "percent-utf8-upper-hex-v1")
+            throw new InvalidDataException("Generator route v7/v8/v9 path encoding is unsupported.");
+        bool v2Profile = profile.Schema is CSharpHlsGeneratorRouteHost.ProfileSchemaV2 or
+            CSharpHlsGeneratorRouteHost.ProfileSchemaV3;
+        if (provenanceLock != v2Profile)
             throw new InvalidDataException("Generator route profile and runtime lock versions must match.");
         string sourceSnapshot = RequiredText(documentRoot, "sourceSnapshotSha256");
         if (!Equal(sourceSnapshot, profile.RuntimeSourceSnapshotSha256))
@@ -1256,7 +1665,8 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
                 throw new InvalidDataException("Generator route lock source revision or producer image differs from the v2 profile pins.");
         }
         JsonElement fileArray = documentRoot.GetProperty("files");
-        if (fileArray.ValueKind != JsonValueKind.Array || fileArray.GetArrayLength() is < 1 or > MaximumFileCount ||
+        if (fileArray.ValueKind != JsonValueKind.Array || fileArray.GetArrayLength() is < 1 ||
+            fileArray.GetArrayLength() > (encodedPaths ? CSharpHlsGeneratorRouteHost.MaximumEncodedFileCount : CSharpHlsGeneratorRouteHost.MaximumFileCount) ||
             documentRoot.GetProperty("fileCount").GetInt32() != fileArray.GetArrayLength())
             throw new InvalidDataException("Generator route runtime lock file count is invalid.");
         SortedDictionary<string, (long Bytes, string Sha256)> files = new(StringComparer.Ordinal);
@@ -1269,18 +1679,20 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
             cancellationToken.ThrowIfCancellationRequested();
             if (entry.ValueKind != JsonValueKind.Object || entry.EnumerateObject().Count() != 4)
                 throw new InvalidDataException("Generator route runtime lock entry fields are invalid.");
-            string relative = RequiredText(entry, "path");
-            ValidateRuntimeRelative(relative);
+            string lockedRelative = RequiredText(entry, "path");
+            string relative = encodedPaths ? DecodePortablePosixPath(lockedRelative) : lockedRelative;
+            if (encodedPaths) ValidateDecodedRuntimeRelative(relative);
+            else ValidateRuntimeRelative(relative);
             long count = entry.GetProperty("bytes").GetInt64();
             string sha = RequiredText(entry, "sha256");
             bool executable = entry.GetProperty("executable").ValueKind == JsonValueKind.True;
             if (entry.GetProperty("executable").ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
                 count is < 0 or > MaximumFileBytes || !IsSha(sha) ||
-                (previous.Length > 0 && string.CompareOrdinal(previous, relative) >= 0) ||
+                (previous.Length > 0 && string.CompareOrdinal(previous, lockedRelative) >= 0) ||
                 !files.TryAdd(relative, (count, sha)) || !folded.Add(relative))
                 throw new InvalidDataException("Generator route runtime lock contains an invalid or duplicate entry.");
             if (executable) executableFiles.Add(relative);
-            previous = relative;
+            previous = lockedRelative;
             total = checked(total + count);
             if (total > MaximumTotalBytes) throw new InvalidDataException("Generator route runtime exceeds its aggregate byte bound.");
             string path = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
@@ -1293,23 +1705,32 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
         if (total != documentRoot.GetProperty("totalBytes").GetInt64())
             throw new InvalidDataException("Generator route runtime lock total does not match its files.");
         string? coreLockSha256 = null;
+        string? systemRelease = null;
         if (provenanceLock)
         {
             coreLockSha256 = ValidateComponents(documentRoot.GetProperty("components"), sourceHead!, sourceSnapshot,
-                files, v3 || v4 || v5 || v6, v4, v5, v6, root);
-            if (v4 || v5 || v6)
+                files, executableFiles, encodedPaths, v3 || v4 || v5 || v6 || v7 || v8 || v9,
+                v4, v5, v6 || v9, v8 || v9, v9, root);
+            JsonElement systemComponent = documentRoot.GetProperty("components").GetProperty("system");
+            if (v4 || v5 || v6 || v7 && systemComponent.TryGetProperty("release", out _) ||
+                v8 && systemComponent.TryGetProperty("release", out _) || v9)
             {
-                JsonElement system = documentRoot.GetProperty("components").GetProperty("system");
+                JsonElement system = systemComponent;
+                string lockedRelease = RequiredText(system, "release");
                 string? expectedRelease = profile.Distribution switch
                 {
                     "Ubuntu-24.04" => "24.04",
                     "Ubuntu-26.04" => "26.04",
+                    // Legacy v1/v2 profiles used "Ubuntu" for the WSL registration name.
+                    // The v9 system component already pins the canonical release.
+                    "Ubuntu" when profile.Schema != CSharpHlsGeneratorRouteHost.ProfileSchemaV3 => lockedRelease,
                     _ => null
                 };
                 if (expectedRelease is null || RequiredText(system, "distribution") != "ubuntu" ||
-                    RequiredText(system, "release") != expectedRelease ||
+                    lockedRelease != expectedRelease ||
                     RequiredText(system, "architecture") != "amd64")
                     throw new InvalidDataException("Generator route v4/v5 host distribution differs from the pinned system runtime identity.");
+                systemRelease = expectedRelease;
             }
             SortedDictionary<string, (long Bytes, string Sha256)> coreFiles = new(StringComparer.Ordinal);
             foreach ((string relative, (long fileBytes, string sha)) in files)
@@ -1339,7 +1760,7 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
             await ValidateLinuxX64ElfAsync(Path.Combine(root, elf.Replace('/', Path.DirectorySeparatorChar)),
                 cancellationToken).ConfigureAwait(false);
         return new(root, lockPath, profile.RuntimeLockSha256.ToUpperInvariant(), total, files, executableFiles,
-            coreLockSha256);
+            coreLockSha256, systemRelease);
     }
 
     public async Task CopyToAsync(string destinationDirectory, CancellationToken cancellationToken)
@@ -1424,6 +1845,97 @@ public sealed class CSharpHlsGeneratorRouteRuntimeSnapshot
           !Regex.IsMatch(path, @"\A[A-Za-z0-9._+/-]+\z", RegexOptions.CultureInvariant) ||
           path.Split('/').Any(x => x.Length == 0 || x is "." or ".."))
           throw new InvalidDataException("Generator route runtime contains an unsafe relative path."); }
+
+    private static void ValidateSystemPackageRelative(string path)
+    {
+        bool invalidUtf8;
+        try { _ = new UTF8Encoding(false, true).GetByteCount(path); invalidUtf8 = false; }
+        catch (EncoderFallbackException) { invalidUtf8 = true; }
+        // This is an opaque key from a POSIX package inventory, not a path resolved by the
+        // Windows host. Backslash is a legal POSIX filename character (systemd escapes unit
+        // names with literal "\\xNN"); traversal is still blocked by slash components below.
+        if (invalidUtf8 || path.Length is < 1 or > 1024 || path[0] == '/' ||
+            path.Contains('\0') || path.Any(char.IsControl) ||
+            path.Split('/').Any(component => component.Length == 0 || component is "." or ".."))
+            throw new InvalidDataException("Generator route system package path is unsafe.");
+    }
+
+    private static string DecodePortablePosixPath(string encoded)
+    {
+        if (encoded.Length is < 1 or > 4096 || encoded[0] == '/' || encoded.Contains('\\') || encoded.Contains('\0'))
+            throw new InvalidDataException("Generator route encoded path is empty, absolute, or contains a raw backslash.");
+        List<string> components = [];
+        foreach (string component in encoded.Split('/'))
+        {
+            if (component.Length == 0) throw new InvalidDataException("Generator route encoded path contains an empty component.");
+            List<byte> bytes = [];
+            for (int index = 0; index < component.Length; index++)
+            {
+                char ch = component[index];
+                if (ch == '%')
+                {
+                    if (index + 2 >= component.Length || !UpperHex(component[index + 1]) || !UpperHex(component[index + 2]))
+                        throw new InvalidDataException("Generator route path percent escapes must use uppercase hexadecimal.");
+                    bytes.Add((byte)((Hex(component[index + 1]) << 4) | Hex(component[index + 2])));
+                    index += 2;
+                }
+                else if (ch <= 0x7f && PortablePathByte(ch))
+                    bytes.Add((byte)ch);
+                else
+                    throw new InvalidDataException("Generator route path contains a noncanonical raw byte.");
+            }
+            string decoded;
+            try { decoded = new UTF8Encoding(false, true).GetString(bytes.ToArray()); }
+            catch (DecoderFallbackException error)
+            { throw new InvalidDataException("Generator route encoded path is not valid UTF-8.", error); }
+            if (decoded is "" or "." or ".." || decoded.Contains('/') || decoded.Contains('\\') || decoded.Contains('\0') ||
+                decoded.Any(char.IsControl) || decoded.IndexOfAny(['<', '>', ':', '"', '|', '?', '*']) >= 0 ||
+                decoded.EndsWith(' ') || decoded.EndsWith('.') || IsWindowsDeviceName(decoded))
+                throw new InvalidDataException("Generator route encoded path decodes to an unsafe component.");
+            if (!string.Equals(EncodePortablePathComponent(decoded), component, StringComparison.Ordinal))
+                throw new InvalidDataException("Generator route path encoding is not canonical.");
+            components.Add(decoded);
+        }
+        string path = string.Join('/', components);
+        if (path.Length > 1024 || Path.IsPathRooted(path))
+            throw new InvalidDataException("Generator route decoded path exceeds its bound or is rooted.");
+        return path;
+    }
+
+    private static string EncodePortablePathComponent(string component)
+    {
+        StringBuilder encoded = new();
+        foreach (byte value in Encoding.UTF8.GetBytes(component))
+        {
+            if (PortablePathByte((char)value)) encoded.Append((char)value);
+            else encoded.Append('%').Append(value.ToString("X2", System.Globalization.CultureInfo.InvariantCulture));
+        }
+        return encoded.ToString();
+    }
+
+    private static bool PortablePathByte(char ch) =>
+        ch is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '.' or '_' or '+' or '-';
+    private static bool UpperHex(char ch) => ch is >= '0' and <= '9' or >= 'A' and <= 'F';
+    private static int Hex(char ch) => ch <= '9' ? ch - '0' : ch - 'A' + 10;
+
+    private static bool IsWindowsDeviceName(string component)
+    {
+        string basename = component.Split('.')[0];
+        return basename.Equals("CON", StringComparison.OrdinalIgnoreCase) ||
+               basename.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
+               basename.Equals("AUX", StringComparison.OrdinalIgnoreCase) ||
+               basename.Equals("NUL", StringComparison.OrdinalIgnoreCase) ||
+               Regex.IsMatch(basename, @"\A(?:COM|LPT)[1-9]\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    private static void ValidateDecodedRuntimeRelative(string path)
+    {
+        if (path.Length is < 1 or > 1024 || path[0] == '/' || Path.IsPathRooted(path) || path.Contains('\\') ||
+            path.Contains('\0') || path.Any(char.IsControl) || path.IndexOfAny(['<', '>', ':', '"', '|', '?', '*']) >= 0 ||
+            path.Split('/').Any(part => part.Length == 0 || part is "." or ".." || part.EndsWith(' ') ||
+                part.EndsWith('.') || IsWindowsDeviceName(part)))
+            throw new InvalidDataException("Generator route runtime contains an unsafe decoded relative path.");
+    }
     internal static string ComputeRuntimeIdentity(IReadOnlyDictionary<string, (long Bytes, string Sha256)> files,
         IReadOnlySet<string> executableFiles) =>
         Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(string.Join('\n', files.OrderBy(x => x.Key, StringComparer.Ordinal)

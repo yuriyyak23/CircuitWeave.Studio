@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "cwstudio.producer-provenance/v1",
+  "projectId": "csharp-hls-hls-smoke-add",
+  "buildId": "csharp-hls-98d5f1812c66",
+  "status": "blocked",
+  "evidenceScope": "candidateUnqualified",
+  "sourceDigest": "98d5f1812c6670b2c981499e160206c79f7d82d3b3b7722e9ab357c620b3cbcb",
+  "hwirClaimDigest": "b2280c641eca9c2ef92d639e1942dc5ef14fb1c941a52a7e344b6dc47995fe13",
+  "hwirPreviewFileSha256": "57f0077c26e20a3613e01fa064ad687e2ee04ab29fbd202595ef62313a84a80c",
+  "graphFileSha256": "b9d256994af2e1fe6a8dfbc73517d108b7e88345f8187bbcb77968874d844c8e",
+  "target": {
+    "name": "generic",
+    "family": "portable",
+    "backend": "circt",
+    "identityDigest": "c9db43bdb7091e5a7b75623c80b077a3a489665ed63058846794d04fcddb2114"
+  },
+  "toolchain": {
+    "backendId": "circt",
+    "toolchainDigest": "bf8e606a0bae8d059a369f4dd3047e490143f0803deb0baf55af08368e6ee8b2"
+  },
+  "rtl": [
+    {
+      "originalPath": "hls_add.sv",
+      "snapshotName": "rtl-000.sv",
+      "sha256": "c775888c2cf1db5137a614571f18f2dfc7dde10e4210dec4d3e2b2669b34e387"
+    }
+  ],
+  "transformationMap": "unknown",
+  "notice": "File digests and lexical RTL tokens are not independently attested source-to-RTL mappings."
+}

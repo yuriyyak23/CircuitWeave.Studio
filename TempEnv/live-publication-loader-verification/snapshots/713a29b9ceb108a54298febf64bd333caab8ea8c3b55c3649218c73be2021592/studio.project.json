@@ -1,0 +1,104 @@
+{
+  "schemaVersion": "cwstudio.project/v1",
+  "projectId": "csharp-hls-hls-smoke-add",
+  "title": "C# HLS candidate hls_add (STRUCTURAL ONLY \u2014 NOT VERIFIED)",
+  "artifacts": [
+    {
+      "id": "csharp-hls-atomic-receipt",
+      "kind": "candidateRunProvenance",
+      "relativePath": "csharp-hls-atomic-receipt.v4.json",
+      "sha256": "b67a85238d0416246d1f5c713238899542627b22d980e9e2082df7c9101fc257",
+      "byteLength": 1751,
+      "mediaType": "application/json"
+    },
+    {
+      "id": "csharp-hls-captured-sources",
+      "kind": "capturedSources",
+      "relativePath": "captured-sources.json",
+      "sha256": "7b1126a32e7b9483717762f251d8136a40e5baca48b597c356f6db9fdec0c595",
+      "byteLength": 2150,
+      "mediaType": "application/json"
+    },
+    {
+      "id": "csharp-hls-design-bbbe7c91cac9e19ccfa86dd3904c1972",
+      "kind": "hardwareIr",
+      "relativePath": "csharp-hls-design-bbbe7c91cac9e19ccfa86dd3904c1972.hwir.json",
+      "sha256": "e1b71c088e88f98c3bb90ca4fdfa1a77120551ea6e7a406b4b9ced580b2becb4",
+      "byteLength": 2786,
+      "mediaType": "application/octet-stream"
+    },
+    {
+      "id": "csharp-hls-design-index",
+      "kind": "candidateRunProvenance",
+      "relativePath": "csharp-hls-design-index.json",
+      "sha256": "7f775a62f9072b6e80c5985c8ad085fd9b6b582e8c01c88671573a6830737cb8",
+      "byteLength": 3163,
+      "mediaType": "application/json"
+    },
+    {
+      "id": "csharp-hls-publication-evidence",
+      "kind": "candidateRunProvenance",
+      "relativePath": "csharp-hls-publication-evidence.v3.json",
+      "sha256": "4795ba2b9edc0f88834505983a35b98fca3ce98cef69687484efeda9d234bd23",
+      "byteLength": 1757,
+      "mediaType": "application/json"
+    },
+    {
+      "id": "csharp-hls-rtl-location-map",
+      "kind": "candidateRunProvenance",
+      "relativePath": "csharp-hls-rtl-location-map.v1.json",
+      "sha256": "8778be194fc5edd16b5cf7a0d533b20c4cba0a076c45e31cf19107c8d2858416",
+      "byteLength": 800,
+      "mediaType": "application/json"
+    },
+    {
+      "id": "csharp-hls-source-classification",
+      "kind": "candidateRunProvenance",
+      "relativePath": "csharp-hls-source-classification.json",
+      "sha256": "f5dbd9f0c4c4a349a7c135d0d48e344b163bc5d3a955647b0abab17debed105b",
+      "byteLength": 1181,
+      "mediaType": "application/json"
+    },
+    {
+      "id": "csharp-hls-source-inventory",
+      "kind": "sourceInventory",
+      "relativePath": "source-inventory.json",
+      "sha256": "f479aaf3533b77c65eb52ea7638a6db18880a8ee8e00b679e79f7f2144a65be1",
+      "byteLength": 2409,
+      "mediaType": "application/json"
+    },
+    {
+      "id": "dot",
+      "kind": "dotGraph",
+      "relativePath": "graph.dot",
+      "sha256": "61921b12d776fecc5f6581bc0f1d43ebc51b89bb6f61d282bc84c8d68231599b",
+      "byteLength": 845,
+      "mediaType": "text/vnd.graphviz"
+    },
+    {
+      "id": "hwir",
+      "kind": "hardwareIr",
+      "relativePath": "hwir-preview.json",
+      "sha256": "57f0077c26e20a3613e01fa064ad687e2ee04ab29fbd202595ef62313a84a80c",
+      "byteLength": 4255,
+      "mediaType": "application/json"
+    },
+    {
+      "id": "rtl-000",
+      "kind": "systemVerilog",
+      "relativePath": "rtl-000.sv",
+      "sha256": "c775888c2cf1db5137a614571f18f2dfc7dde10e4210dec4d3e2b2669b34e387",
+      "byteLength": 438,
+      "mediaType": "text/x-systemverilog"
+    },
+    {
+      "id": "source-map",
+      "kind": "sourceMap",
+      "relativePath": "source-map.json",
+      "sha256": "828579e301273cc60193e35b9066de75d5fc9cf4cca2d59ec583df2aba75af0d",
+      "byteLength": 1759,
+      "mediaType": "application/json"
+    }
+  ],
+  "defaultGraphArtifactId": "hwir"
+}

@@ -1,0 +1,18 @@
+{
+  "schema": "studio.intel8080-bridge-profile-draft/v1",
+  "runtimeDirectory": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-main\\artifacts\\8080\\studio-bridge-recheck-20261127-01\\linux-runtime-candidate-03",
+  "runtimeLock": "intel8080-bridge-runtime-03.lock.json",
+  "runtimeLockSha256": "5AAEFB8739DB48DA561ED7519CEB690816A430D775CFE0EE88E3DAFD950491CC",
+  "distribution": "Ubuntu",
+  "nativeDirectory": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-main\\artifacts\\8080\\studio-bridge-recheck-20261127-01\\bridge-glibc-shims",
+  "projectionPath": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-main\\artifacts\\8080\\studio-bridge-recheck-20261127-01\\add-behavior-projection.json",
+  "projectionSha256": "D8CA8E3EBDDC0723D3AB07769FA0FA9434BD9A7504AC7DC2652F5BA054B4FB4B",
+  "nativeFileSha256": {
+    "libcrypto.so.3": "6A66C3BA6B3749AACC9497973FFF00F6BA61C703BA7015D0D7AB3FD9510974B6",
+    "libdl.so.2": "4DBCCA3C01CA84D092B5B7B2610F5835B55FC70A0288DD9D766B40AC9386E2D9",
+    "libpthread.so.0": "CD34F895C9D2AA669D5D2654BED6B71210FC9003C3A1E96BB5311A40FEB86039",
+    "librt.so.1": "5A00236DA5864E8D1123D74E616713110708D6E3E604188F4F256DAB4C6941D4",
+    "libssl.so.3": "8E49CEBD373D90B55F3626DA71DD97FE8E95C68DC4C064D8962B27907690736E"
+  },
+  "status": "candidate-only"
+}

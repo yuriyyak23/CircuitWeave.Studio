@@ -1,0 +1,51 @@
+{
+  "schemaVersion": "cwstudio.sourcemap/v1",
+  "snapshotId": "csharp-hls-hls-smoke-add",
+  "completeness": "partial",
+  "mappings": [
+    {
+      "graphNodeId": "hwir:hls_add:n0000",
+      "source": {
+        "repository": "file:///home/yuriy/cw-hls-handoff-20261201/m6-producer-live-smoke-20261201",
+        "commit": "bbbde10c9260a54b6c69c8caa0b56e919c86ad14",
+        "relativePath": "Logic.cs",
+        "line": 1,
+        "column": 101,
+        "symbol": "HlsSmoke.Logic.Add"
+      },
+      "assembly": "HlsSmoke",
+      "sourceIdentityDigest": "c482afbedbce3c4b07e097eb1dc480b3d329ee7b83d3bedc9626ad0a1ef95823",
+      "role": "Primary",
+      "hwirNodeId": "hls_add:n0000"
+    },
+    {
+      "graphNodeId": "hwir:hls_add:out_driver",
+      "source": {
+        "repository": "file:///home/yuriy/cw-hls-handoff-20261201/m6-producer-live-smoke-20261201",
+        "commit": "bbbde10c9260a54b6c69c8caa0b56e919c86ad14",
+        "relativePath": "Logic.cs",
+        "line": 1,
+        "column": 49,
+        "symbol": "HlsSmoke.Logic.Add"
+      },
+      "assembly": "HlsSmoke",
+      "sourceIdentityDigest": "c482afbedbce3c4b07e097eb1dc480b3d329ee7b83d3bedc9626ad0a1ef95823",
+      "role": "Primary",
+      "hwirNodeId": "hls_add:out_driver"
+    },
+    {
+      "graphNodeId": "module:hls_add",
+      "source": {
+        "repository": "file:///home/yuriy/cw-hls-handoff-20261201/m6-producer-live-smoke-20261201",
+        "commit": "bbbde10c9260a54b6c69c8caa0b56e919c86ad14",
+        "relativePath": "Logic.cs",
+        "line": 1,
+        "column": 49,
+        "symbol": "HlsSmoke.Logic.Add"
+      },
+      "assembly": "HlsSmoke",
+      "sourceIdentityDigest": "c482afbedbce3c4b07e097eb1dc480b3d329ee7b83d3bedc9626ad0a1ef95823",
+      "role": "Primary"
+    }
+  ]
+}

@@ -204,10 +204,11 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
     string pointerArtifactId = atomicPointer.GetProperty("artifactId").GetString() ?? "";
     string pointerSha = atomicPointer.GetProperty("sha256").GetString() ?? "";
     if (responseRoot.GetProperty("status").GetString() != "CandidateOnly" ||
-        pointerSchema is not ("circuitweave.csharp-hls-atomic-receipt/v1" or "circuitweave.csharp-hls-atomic-receipt/v2") ||
+        pointerSchema is not ("circuitweave.csharp-hls-atomic-receipt/v1" or "circuitweave.csharp-hls-atomic-receipt/v2" or
+            "circuitweave.csharp-hls-atomic-receipt/v3" or "circuitweave.csharp-hls-atomic-receipt/v4") ||
         pointerArtifactId != "csharp-hls-atomic-receipt" ||
         !string.Equals(pointerSha, args[6], StringComparison.OrdinalIgnoreCase))
-        throw new InvalidDataException("Core stdout atomicReceipt pointer differs from the expected v1/v2 contract.");
+        throw new InvalidDataException("Core stdout atomicReceipt pointer differs from the expected v1/v4 contract.");
 
     StudioLoadResult<StudioWorkspaceSession> opened = await new StudioWorkspaceLoader().OpenAsync(args[1]);
     if (!opened.Success || opened.Value is null)
@@ -217,6 +218,11 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
         args[3], opened.Value, args[4], args[5], pointerSha);
     if (!string.Equals(receipt.AtomicReceiptSha256, pointerSha, StringComparison.OrdinalIgnoreCase))
         throw new InvalidDataException("Studio receipt reader did not preserve the manifest-verified atomic-receipt SHA.");
+    if (pointerSchema == "circuitweave.csharp-hls-atomic-receipt/v4" &&
+        (receipt.PublicationEvidence is not { RtlMapping: "Unmapped", Rtl: not null, RtlLocationMap: not null } ||
+         opened.Value.CSharpHlsDesignIndex?.Roots.SingleOrDefault(root =>
+             root.RootId == opened.Value.CSharpHlsDesignIndex.DefaultRootId) is not { RtlMapping: "Unmapped", ExactRtlLocation: null }))
+        throw new InvalidDataException("Atomic receipt v4 did not admit CandidateOnly RTL with Unmapped source linkage.");
     bool mismatchedPointerRejected = false;
     try
     {
@@ -227,7 +233,8 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
     if (!mismatchedPointerRejected)
         throw new InvalidDataException("Studio receipt reader accepted a stdout pointer that differs from the manifest artifact SHA.");
     string mutationSummary = "";
-    if (pointerSchema == "circuitweave.csharp-hls-atomic-receipt/v2")
+    if (pointerSchema is "circuitweave.csharp-hls-atomic-receipt/v2" or "circuitweave.csharp-hls-atomic-receipt/v3" or
+        "circuitweave.csharp-hls-atomic-receipt/v4")
     {
         StudioArtifactInspection atomicInspection = opened.Value.Artifacts.Single(item =>
             item.Artifact.Id == "csharp-hls-atomic-receipt" &&
@@ -236,9 +243,74 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
         tamperedAtomic["rtlLocationMap"]!["sha256"] = new string('0', 64);
         byte[] tamperedBytes = Encoding.UTF8.GetBytes(tamperedAtomic.ToJsonString());
         string tamperedSha = Convert.ToHexString(SHA256.HashData(tamperedBytes));
-        string tamperedPath = Path.Combine(Path.GetTempPath(), "cw-atomic-receipt-v2-mutation-" + Guid.NewGuid().ToString("N") + ".json");
+        string tamperedPath = Path.Combine(Path.GetTempPath(), "cw-atomic-receipt-mutation-" + Guid.NewGuid().ToString("N") + ".json");
         try
         {
+            if (pointerSchema is "circuitweave.csharp-hls-atomic-receipt/v3" or "circuitweave.csharp-hls-atomic-receipt/v4")
+            {
+                JsonObject v2Mutation = JsonNode.Parse(await File.ReadAllBytesAsync(atomicInspection.AbsolutePath))!.AsObject();
+                v2Mutation["schema"] = "circuitweave.csharp-hls-atomic-receipt/v2";
+                // Exercise the v2 immutability guard with the forbidden value. A
+                // v3 receipt may legitimately carry Unmapped when no independent
+                // source-to-RTL relation has been established.
+                v2Mutation["rtlMapping"] = "ExactLocationCandidate";
+                byte[] v2Bytes = Encoding.UTF8.GetBytes(v2Mutation.ToJsonString());
+                string v2Sha = Convert.ToHexString(SHA256.HashData(v2Bytes));
+                await File.WriteAllBytesAsync(tamperedPath, v2Bytes);
+                StudioArtifactReference v2Artifact = atomicInspection.Artifact with
+                { Sha256 = v2Sha.ToLowerInvariant(), ByteLength = v2Bytes.Length };
+                StudioArtifactInspection v2Inspection = atomicInspection with
+                { Artifact = v2Artifact, AbsolutePath = tamperedPath, ActualSha256 = v2Sha, ActualSize = v2Bytes.Length };
+                StudioWorkspaceSession v2Session = opened.Value with
+                {
+                    Project = opened.Value.Project with
+                    {
+                        Artifacts = opened.Value.Project.Artifacts.Select(item => item.Id == v2Artifact.Id &&
+                            item.Kind == v2Artifact.Kind ? v2Artifact : item).ToArray()
+                    },
+                    Artifacts = opened.Value.Artifacts.Select(item => item == atomicInspection ? v2Inspection : item).ToArray()
+                };
+                bool exactV2Refused = false;
+                try
+                {
+                    _ = CSharpHlsProducerReceiptReader.Read(receiptBytes, args[3], v2Session,
+                        args[4], args[5], v2Sha);
+                }
+                catch (InvalidDataException) { exactV2Refused = true; }
+                if (!exactV2Refused)
+                    throw new InvalidDataException("Studio accepted ExactLocationCandidate in immutable atomic receipt v2.");
+                mutationSummary = " and refused ExactLocationCandidate under atomic receipt v2";
+                JsonObject v3Mutation = JsonNode.Parse(await File.ReadAllBytesAsync(atomicInspection.AbsolutePath))!.AsObject();
+                v3Mutation["schema"] = "circuitweave.csharp-hls-atomic-receipt/v3";
+                v3Mutation["rtlMapping"] = "ExactLocationCandidate";
+                byte[] v3Bytes = Encoding.UTF8.GetBytes(v3Mutation.ToJsonString());
+                string v3Sha = Convert.ToHexString(SHA256.HashData(v3Bytes));
+                await File.WriteAllBytesAsync(tamperedPath, v3Bytes);
+                StudioArtifactReference v3Artifact = atomicInspection.Artifact with
+                { Sha256 = v3Sha.ToLowerInvariant(), ByteLength = v3Bytes.Length };
+                StudioArtifactInspection v3Inspection = atomicInspection with
+                { Artifact = v3Artifact, AbsolutePath = tamperedPath, ActualSha256 = v3Sha, ActualSize = v3Bytes.Length };
+                StudioWorkspaceSession v3Session = opened.Value with
+                {
+                    Project = opened.Value.Project with
+                    {
+                        Artifacts = opened.Value.Project.Artifacts.Select(item => item.Id == v3Artifact.Id &&
+                            item.Kind == v3Artifact.Kind ? v3Artifact : item).ToArray()
+                    },
+                    Artifacts = opened.Value.Artifacts.Select(item => item == atomicInspection ? v3Inspection : item).ToArray()
+                };
+                bool exactV3Refused = false;
+                try
+                {
+                    _ = CSharpHlsProducerReceiptReader.Read(receiptBytes, args[3], v3Session,
+                        args[4], args[5], v3Sha);
+                }
+                catch (InvalidDataException) { exactV3Refused = true; }
+                if (!exactV3Refused)
+                    throw new InvalidDataException("Studio accepted ExactLocationCandidate in atomic receipt v3 without its v4 location-map contract.");
+                mutationSummary += " and refused ExactLocationCandidate under atomic receipt v3 without verifier evidence";
+                File.Delete(tamperedPath);
+            }
             await File.WriteAllBytesAsync(tamperedPath, tamperedBytes);
             StudioArtifactReference tamperedArtifact = atomicInspection.Artifact with
             { Sha256 = tamperedSha.ToLowerInvariant(), ByteLength = tamperedBytes.Length };
@@ -261,8 +333,82 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
             }
             catch (InvalidDataException) { mapPinMutationRefused = true; }
             if (!mapPinMutationRefused)
-                throw new InvalidDataException("Studio receipt reader accepted an atomic v2 RTL location-map pin that differs from the manifest artifact.");
-            mutationSummary = " and refused a mutated RTL location-map pin";
+                throw new InvalidDataException("Studio receipt reader accepted an atomic RTL location-map pin that differs from the manifest artifact.");
+            mutationSummary += " and refused a mutated RTL location-map pin";
+
+            if (pointerSchema == "circuitweave.csharp-hls-atomic-receipt/v4")
+            {
+                JsonObject missingMapPin = JsonNode.Parse(await File.ReadAllBytesAsync(atomicInspection.AbsolutePath))!.AsObject();
+                missingMapPin.Remove("rtlLocationMap");
+                byte[] missingMapBytes = Encoding.UTF8.GetBytes(missingMapPin.ToJsonString());
+                string missingMapSha = Convert.ToHexString(SHA256.HashData(missingMapBytes));
+                await File.WriteAllBytesAsync(tamperedPath, missingMapBytes);
+                StudioArtifactReference missingMapArtifact = atomicInspection.Artifact with
+                { Sha256 = missingMapSha.ToLowerInvariant(), ByteLength = missingMapBytes.Length };
+                StudioArtifactInspection missingMapInspection = atomicInspection with
+                { Artifact = missingMapArtifact, AbsolutePath = tamperedPath, ActualSha256 = missingMapSha, ActualSize = missingMapBytes.Length };
+                StudioWorkspaceSession missingMapSession = opened.Value with
+                {
+                    Project = opened.Value.Project with
+                    {
+                        Artifacts = opened.Value.Project.Artifacts.Select(item => item.Id == missingMapArtifact.Id &&
+                            item.Kind == missingMapArtifact.Kind ? missingMapArtifact : item).ToArray()
+                    },
+                    Artifacts = opened.Value.Artifacts.Select(item => item == atomicInspection ? missingMapInspection : item).ToArray()
+                };
+                bool missingMapRefused = false;
+                try
+                {
+                    _ = CSharpHlsProducerReceiptReader.Read(receiptBytes, args[3], missingMapSession,
+                        args[4], args[5], missingMapSha);
+                }
+                catch (InvalidDataException) { missingMapRefused = true; }
+                if (!missingMapRefused)
+                    throw new InvalidDataException("Studio accepted atomic receipt v4 without its required RTL location-map pin.");
+                mutationSummary += " and refused a missing v4 location-map pin";
+
+                StudioArtifactInspection evidenceInspection = opened.Value.Artifacts.Single(item =>
+                    item.Artifact.Id == CSharpHlsPublicationEvidenceReader.ArtifactId &&
+                    item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance);
+                JsonObject evidenceDocument = JsonNode.Parse(await File.ReadAllBytesAsync(evidenceInspection.AbsolutePath))!.AsObject();
+                async Task AssertEvidenceMapPinMutationRefused(string label, Action<JsonObject> mutate)
+                {
+                    JsonObject changed = (JsonObject)evidenceDocument.DeepClone();
+                    mutate(changed);
+                    byte[] changedBytes = Encoding.UTF8.GetBytes(changed.ToJsonString());
+                    string changedSha = Convert.ToHexString(SHA256.HashData(changedBytes));
+                    await File.WriteAllBytesAsync(tamperedPath, changedBytes);
+                    StudioArtifactReference changedArtifact = evidenceInspection.Artifact with
+                    { Sha256 = changedSha.ToLowerInvariant(), ByteLength = changedBytes.Length };
+                    StudioArtifactInspection changedInspection = evidenceInspection with
+                    { Artifact = changedArtifact, AbsolutePath = tamperedPath, ActualSha256 = changedSha, ActualSize = changedBytes.Length };
+                    StudioWorkspaceSession changedSession = opened.Value with
+                    {
+                        Project = opened.Value.Project with
+                        {
+                            Artifacts = opened.Value.Project.Artifacts.Select(item => item.Id == changedArtifact.Id &&
+                                item.Kind == changedArtifact.Kind ? changedArtifact : item).ToArray()
+                        },
+                        Artifacts = opened.Value.Artifacts.Select(item => item == evidenceInspection ? changedInspection : item).ToArray()
+                    };
+                    bool refused = false;
+                    try
+                    {
+                        _ = CSharpHlsProducerReceiptReader.Read(receiptBytes, args[3], changedSession,
+                            args[4], args[5], pointerSha);
+                    }
+                    catch (InvalidDataException) { refused = true; }
+                    finally { if (File.Exists(tamperedPath)) File.Delete(tamperedPath); }
+                    if (!refused)
+                        throw new InvalidDataException("Studio accepted publication-evidence v3 with " + label + ".");
+                }
+                await AssertEvidenceMapPinMutationRefused("a missing RTL location-map pin", value => value.Remove("rtlLocationMap"));
+                await AssertEvidenceMapPinMutationRefused("a mismatched RTL location-map pin", value =>
+                    value["rtlLocationMap"]!["sha256"] = new string('0', 64));
+                await AssertEvidenceMapPinMutationRefused("ExactLocationCandidate without independent source-to-RTL proof", value =>
+                    value["rtlMapping"] = "ExactLocationCandidate");
+                mutationSummary += " and refused missing/mismatched publication-evidence v3 map pins";
+            }
 
             StudioArtifactInspection mapInspection = opened.Value.Artifacts.Single(item =>
                 item.Artifact.Id == CSharpHlsDesignIndexReader.LocationMapArtifactId &&
@@ -275,7 +421,10 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
             void AssertMalformedMapRefused(string mutation, Action<JsonObject> mutate)
             {
                 JsonObject mapDocument = JsonNode.Parse(locationMapBytes)!.AsObject();
-                mutate(mapDocument["roots"]!.AsArray()[0]!.AsObject());
+                JsonArray mapRows = mapDocument["roots"]!.AsArray();
+                JsonObject? exactRow = mapRows.Select(item => item!.AsObject())
+                    .FirstOrDefault(row => row["status"]?.GetValue<string>() == "ExactLocationCandidate");
+                mutate(exactRow ?? mapRows[0]!.AsObject());
                 byte[] malformedBytes = Encoding.UTF8.GetBytes(mapDocument.ToJsonString());
                 string malformedSha = Convert.ToHexString(SHA256.HashData(malformedBytes)).ToLowerInvariant();
                 StudioArtifactReference malformedReference = mapInspection.Artifact with
@@ -292,12 +441,34 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
                 }
                 catch (Exception error) when (error is InvalidDataException or JsonException) { refused = true; }
                 if (!refused)
-                    throw new InvalidDataException("Studio admitted an atomic v2 location-map row with " + mutation + ".");
+                    throw new InvalidDataException("Studio admitted an atomic location-map row with " + mutation + ".");
             }
             AssertMalformedMapRefused("an unknown field", row => row["unexpectedField"] = "unbound");
+            AssertMalformedMapRefused("ExactLocationCandidate without independent source-to-RTL proof", row => row["status"] = "ExactLocationCandidate");
             AssertMalformedMapRefused("a missing required nullable field", row => row.Remove("reason"));
             AssertMalformedMapRefused("a wrong-typed endpoint", row => row["sourceLine"] = "not-an-integer");
+            if (pointerSchema == "circuitweave.csharp-hls-atomic-receipt/v4")
+                AssertMalformedMapRefused("an unmapped row carrying exact endpoints", row => { row["status"] = "Unmapped"; row["sourceLine"] = 1; row["rtlLine"] = 1; });
             mutationSummary += " and refused unknown/missing/wrong-type RTL location-map row fields";
+            JsonObject duplicateRootMap = JsonNode.Parse(locationMapBytes)!.AsObject();
+            duplicateRootMap["roots"]!.AsArray().Add(duplicateRootMap["roots"]!.AsArray()[0]!.DeepClone());
+            byte[] duplicateRootBytes = Encoding.UTF8.GetBytes(duplicateRootMap.ToJsonString());
+            string duplicateRootSha = Convert.ToHexString(SHA256.HashData(duplicateRootBytes)).ToLowerInvariant();
+            StudioArtifactReference duplicateRootReference = mapInspection.Artifact with
+            { Sha256 = duplicateRootSha, ByteLength = duplicateRootBytes.Length };
+            StudioArtifactInspection duplicateRootInspection = mapInspection with
+            { Artifact = duplicateRootReference, ActualSha256 = duplicateRootSha, ActualSize = duplicateRootBytes.Length };
+            bool duplicateRootRefused = false;
+            try
+            {
+                _ = CSharpHlsDesignIndexReader.Read(designIndexBytes,
+                    opened.Value.Artifacts.Select(item => item == mapInspection ? duplicateRootInspection : item).ToArray(),
+                    duplicateRootBytes, opened.Value.CapturedSourceTexts, opened.Value.RtlPreviews, opened.Value.SourceInventory);
+            }
+            catch (Exception error) when (error is InvalidDataException or JsonException) { duplicateRootRefused = true; }
+            if (!duplicateRootRefused)
+                throw new InvalidDataException("Studio admitted an ambiguous RTL location map with a duplicate root row.");
+            mutationSummary += " and refused an ambiguous duplicate-root location map";
         }
         finally { if (File.Exists(tamperedPath)) File.Delete(tamperedPath); }
     }
@@ -632,6 +803,14 @@ if (args.Length == 1 && args[0] == "--csharp-hls-generator-route-lock-v2-smoke")
     return;
 }
 
+if (args.Length == 3 && args[0] == "--validate-csharp-hls-generator-route-profile")
+{
+    CSharpHlsGeneratorRouteProfile routeProfile = await CSharpHlsGeneratorRouteHost.ReadProfileAsync(args[1], args[2]);
+    CSharpHlsGeneratorRouteRuntimeSnapshot route = await CSharpHlsGeneratorRouteRuntimeSnapshot.CaptureAsync(routeProfile);
+    Console.WriteLine($"PASS generator route profile and installed lock · {route.Files.Count} files · {route.TotalBytes} bytes · runtime {route.IdentitySha256}");
+    return;
+}
+
 if (args.Length == 1 && args[0] == "--csharp-hls-capture-runtime-lock-smoke")
 {
     await RunCaptureRuntimeLockSmokeAsync();
@@ -861,6 +1040,34 @@ if (args.Length == 4 && args[0] == "--csharp-hls-host-profile")
     catch (InvalidDataException) { badPinRejected = true; }
     if (!badPinRejected) throw new Exception("Changed local Core runtime lock pin was accepted.");
     Console.WriteLine("PASS changed local Core runtime lock pin rejected before approval.");
+    string lockPath = local.ToRuntimeProfile().LockFilePath!;
+    JsonObject lockMutation = JsonNode.Parse(await File.ReadAllBytesAsync(lockPath))!.AsObject();
+    if (lockMutation["schema"]?.GetValue<string>() == "circuitweave.csharp-hls-runtime-lock/v4")
+    {
+        string mutationPath = Path.Combine(Path.GetTempPath(), "cw-runtime-lock-v4-" + Guid.NewGuid().ToString("N") + ".json");
+        async Task<bool> RejectLockMutationAsync(JsonObject mutation)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(mutation.ToJsonString());
+            await File.WriteAllBytesAsync(mutationPath, bytes);
+            try
+            {
+                _ = await CSharpHlsProducerRuntimeSnapshot.CaptureAsync(local.ToRuntimeProfile() with
+                { LockFilePath = mutationPath, LockFileSha256 = Convert.ToHexString(SHA256.HashData(bytes)) });
+                return false;
+            }
+            catch (InvalidDataException) { return true; }
+            finally { File.Delete(mutationPath); }
+        }
+        JsonObject missingImage = (JsonObject)lockMutation.DeepClone();
+        missingImage.Remove("producerImageSha256");
+        if (!await RejectLockMutationAsync(missingImage))
+            throw new Exception("Core v4 runtime lock without producerImageSha256 was accepted.");
+        JsonObject mismatchedImage = (JsonObject)lockMutation.DeepClone();
+        mismatchedImage["producerImageSha256"] = new string('0', 64);
+        if (!await RejectLockMutationAsync(mismatchedImage))
+            throw new Exception("Core v4 runtime lock with mismatched producerImageSha256 was accepted.");
+        Console.WriteLine("PASS Core v4 runtime lock rejects missing or mismatched producerImageSha256.");
+    }
     await using CSharpHlsProducerRunPreview preview = await CSharpHlsProducerHost.PrepareAsync(
         local.ToRuntimeProfile(), host, request);
     Console.WriteLine("PASS local Core host profile, Core runtime, WSL runtime and 118-file firtool closure pinned · " +
@@ -929,11 +1136,9 @@ if (args.Length == 4 && args[0] == "--csharp-hls-capture-live-host")
         bool hasLocationMap = opened.Value.Artifacts.Any(item =>
             item.Artifact.Id == CSharpHlsDesignIndexReader.LocationMapArtifactId);
         bool invalidLocation = designIndex.Roots.Any(root =>
-            root.RtlMapping == "ExactLocationCandidate" && root.ExactRtlLocation is null ||
-            root.RtlMapping == "Unmapped" && root.ExactRtlLocation is not null ||
-            root.RtlMapping is not ("ExactLocationCandidate" or "Unmapped"));
+            root.RtlMapping != "Unmapped" || root.ExactRtlLocation is not null);
         if (designIndex.Schema != CSharpHlsDesignIndexReader.SchemaV3 || !hasLocationMap || invalidLocation)
-            throw new InvalidDataException("Studio publication did not retain a manifest-bound v3 location map with exact or fail-closed mappings: schema=" +
+            throw new InvalidDataException("Studio publication did not retain a manifest-bound v3 location map with fail-closed Unmapped mappings: schema=" +
                 designIndex.Schema + ", locationMap=" + hasLocationMap + ", mappings=" +
                 string.Join(",", designIndex.Roots.Select(root => root.RtlMapping + (root.ExactRtlLocation is null ? "" : ":exact"))) + ".");
         StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(

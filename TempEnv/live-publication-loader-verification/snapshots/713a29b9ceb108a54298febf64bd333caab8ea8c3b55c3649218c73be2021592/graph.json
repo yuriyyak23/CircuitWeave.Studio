@@ -1,0 +1,148 @@
+{
+  "schemaVersion": "cwstudio.graph/v1",
+  "snapshotId": "csharp-hls-hls-smoke-add",
+  "topModuleId": "module:hls_add",
+  "title": "C# HLS candidate hls_add",
+  "nodes": [
+    {
+      "id": "hwir:hls_add:n0000",
+      "displayName": "add",
+      "kind": "operation",
+      "moduleId": "hls_add",
+      "width": "32",
+      "source": {
+        "repository": "file:///home/yuriy/cw-hls-handoff-20261201/m6-producer-live-smoke-20261201",
+        "commit": "bbbde10c9260a54b6c69c8caa0b56e919c86ad14",
+        "relativePath": "Logic.cs",
+        "line": 1,
+        "column": 101,
+        "symbol": "HlsSmoke.Logic.Add"
+      },
+      "properties": {
+        "assembly": "HlsSmoke",
+        "sourceIdentityDigest": "c482afbedbce3c4b07e097eb1dc480b3d329ee7b83d3bedc9626ad0a1ef95823",
+        "sourceRole": "Primary"
+      }
+    },
+    {
+      "id": "hwir:hls_add:out_driver",
+      "displayName": "out_driver",
+      "kind": "unknown",
+      "moduleId": "hls_add",
+      "source": {
+        "repository": "file:///home/yuriy/cw-hls-handoff-20261201/m6-producer-live-smoke-20261201",
+        "commit": "bbbde10c9260a54b6c69c8caa0b56e919c86ad14",
+        "relativePath": "Logic.cs",
+        "line": 1,
+        "column": 49,
+        "symbol": "HlsSmoke.Logic.Add"
+      },
+      "properties": {
+        "assembly": "HlsSmoke",
+        "sourceIdentityDigest": "c482afbedbce3c4b07e097eb1dc480b3d329ee7b83d3bedc9626ad0a1ef95823",
+        "sourceRole": "Primary"
+      }
+    },
+    {
+      "id": "module:hls_add",
+      "displayName": "hls_add",
+      "kind": "module",
+      "source": {
+        "repository": "file:///home/yuriy/cw-hls-handoff-20261201/m6-producer-live-smoke-20261201",
+        "commit": "bbbde10c9260a54b6c69c8caa0b56e919c86ad14",
+        "relativePath": "Logic.cs",
+        "line": 1,
+        "column": 49,
+        "symbol": "HlsSmoke.Logic.Add"
+      },
+      "properties": {
+        "assembly": "HlsSmoke",
+        "sourceIdentityDigest": "c482afbedbce3c4b07e097eb1dc480b3d329ee7b83d3bedc9626ad0a1ef95823",
+        "sourceRole": "Primary"
+      }
+    },
+    {
+      "id": "port:hls_add:a",
+      "displayName": "a",
+      "kind": "inputPort",
+      "moduleId": "hls_add",
+      "width": "32"
+    },
+    {
+      "id": "port:hls_add:b",
+      "displayName": "b",
+      "kind": "inputPort",
+      "moduleId": "hls_add",
+      "width": "32"
+    },
+    {
+      "id": "port:hls_add:result",
+      "displayName": "result",
+      "kind": "outputPort",
+      "moduleId": "hls_add",
+      "width": "32"
+    }
+  ],
+  "edges": [
+    {
+      "id": "drive:hls_add:out_driver",
+      "fromId": "hwir:hls_add:out_driver",
+      "toId": "port:hls_add:result",
+      "kind": "drives",
+      "label": "result"
+    },
+    {
+      "id": "owns:hwir:hls_add:n0000",
+      "fromId": "module:hls_add",
+      "toId": "hwir:hls_add:n0000",
+      "kind": "data"
+    },
+    {
+      "id": "owns:hwir:hls_add:out_driver",
+      "fromId": "module:hls_add",
+      "toId": "hwir:hls_add:out_driver",
+      "kind": "data"
+    },
+    {
+      "id": "owns:port:hls_add:a",
+      "fromId": "module:hls_add",
+      "toId": "port:hls_add:a",
+      "kind": "data"
+    },
+    {
+      "id": "owns:port:hls_add:b",
+      "fromId": "module:hls_add",
+      "toId": "port:hls_add:b",
+      "kind": "data"
+    },
+    {
+      "id": "owns:port:hls_add:result",
+      "fromId": "module:hls_add",
+      "toId": "port:hls_add:result",
+      "kind": "data"
+    },
+    {
+      "id": "ref:hls_add:n0000:0",
+      "fromId": "port:hls_add:a",
+      "toId": "hwir:hls_add:n0000",
+      "kind": "data",
+      "label": "0"
+    },
+    {
+      "id": "ref:hls_add:n0000:1",
+      "fromId": "port:hls_add:b",
+      "toId": "hwir:hls_add:n0000",
+      "kind": "data",
+      "label": "1"
+    },
+    {
+      "id": "ref:hls_add:out_driver:source",
+      "fromId": "hwir:hls_add:n0000",
+      "toId": "hwir:hls_add:out_driver",
+      "kind": "data",
+      "label": "source"
+    }
+  ],
+  "trust": "structuralOnly",
+  "notice": "Structural HWIR projection only. Golden equivalence, RTL synthesis and verification NOT RUN."
+}

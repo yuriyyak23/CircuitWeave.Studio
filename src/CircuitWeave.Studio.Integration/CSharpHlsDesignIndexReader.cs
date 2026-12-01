@@ -79,7 +79,7 @@ public static class CSharpHlsDesignIndexReader
             if (map.Schema != LocationMapSchema || !EqualDigest(map.SnapshotSha256, index.SnapshotSha256) ||
                 !EqualDigest(map.CompanionSha256, index.CompanionSha256) || map.Roots is null || map.Roots.Count is < 1 or > 60 ||
                 map.Roots.Select(x => x.RootId).Distinct(StringComparer.Ordinal).Count() != map.Roots.Count ||
-                map.Roots.Any(x => x.Status is not ("ExactLocationCandidate" or "Unmapped")) ||
+                map.Roots.Any(x => x.Status != "Unmapped") ||
                 !map.Roots.SequenceEqual(map.Roots.OrderBy(x => x.RootId, StringComparer.Ordinal)) ||
                 !map.Roots.Select(x => x.RootId).ToHashSet(StringComparer.Ordinal).SetEquals(index.Roots.Select(x => x.RootId)))
                 throw new InvalidDataException("RTL location map snapshot, companion or root inventory does not match the design index.");
@@ -110,17 +110,12 @@ public static class CSharpHlsDesignIndexReader
             }
             else
             {
-                if (root.RtlMapping is not ("Unmapped" or "ExactLocationCandidate") ||
-                    root.RtlMapping == "ExactLocationCandidate" && root.RtlStatus != "CandidateOnly")
+                if (root.RtlMapping != "Unmapped")
                     throw new InvalidDataException("Design-index v3 RTL mapping status is invalid.");
                 LocationMapRowDto row = map!.Roots!.Single(x => x.RootId == root.RootId);
-                if (root.RtlMapping != (row.Status == "ExactLocationCandidate" ? "ExactLocationCandidate" : "Unmapped"))
+                if (row.Status != "Unmapped")
                     throw new InvalidDataException("Design-index RTL mapping status differs from its location map.");
-                if (row.Status == "ExactLocationCandidate")
-                {
-                    exactLocation = ValidateExactRow(root, row, artifacts, capturedSourceTexts, rtlPreviews, sourceInventory);
-                }
-                else if (row.Reason is not { Length: > 0 and <= 512 } || HasEndpoint(row))
+                if (row.Reason is not { Length: > 0 and <= 512 } || HasEndpoint(row))
                     throw new InvalidDataException("Unmapped RTL row contains malformed or unexpected endpoints.");
             }
             return new StudioCSharpHlsRoot(root.RootId, root.Status, root.Code, Bound(root.Message), root.ModuleName,
@@ -142,7 +137,6 @@ public static class CSharpHlsDesignIndexReader
             !EqualDigest(root.CanonicalHwirSha256, row.CanonicalHwirSha256) ||
             root.RtlArtifactId != row.RtlArtifactId || !EqualDigest(root.RtlArtifactSha256, row.RtlArtifactSha256) ||
             row.SourceSpanStart is not int start || row.SourceSpanLength is not int length ||
-            root.DeclarationStart != start || root.DeclarationLength != length ||
             !Digest(row.SymbolIdentitySha256) || !Digest(row.SourceSha256) || !Digest(row.SourceSpanSha256) ||
             !Digest(row.CanonicalHwirSha256) || !Digest(row.RtlArtifactSha256) ||
             row.Reason is not null || row.SourcePath is null || row.SourcePath.Length > 4096 || row.SourcePath.StartsWith('/') ||
@@ -153,6 +147,11 @@ public static class CSharpHlsDesignIndexReader
             row.SourceSpanLength is not (>= 1 and <= 4 * 1024 * 1024) ||
             row.SourceLine is not > 0 || row.SourceColumn is not > 0 || row.RtlLine is not > 0 || row.RtlColumn is not > 0)
             throw new InvalidDataException("Exact RTL location does not match its indexed root identities.");
+        JsonElement[] sourceHwirMatches = root.SourceHwirMappings?.Where(mapping =>
+            MatchesSourceHwirNode(mapping, row, root.CanonicalHwirSha256!)).Take(2).ToArray() ?? [];
+        if (root.SourceHwirMappingStatus != "Partial" || root.SourceHwirMappingsOmitted is < 0 or > 100_000 ||
+            sourceHwirMatches.Length != 1)
+            throw new InvalidDataException("Exact RTL location does not identify exactly one matching source-to-HWIR node mapping.");
         _ = Unique(artifacts, row.HwirArtifactId!, StudioArtifactKind.HardwareIr);
         StudioArtifactInspection rtl = Unique(artifacts, row.RtlArtifactId!, StudioArtifactKind.SystemVerilog);
         if (!EqualDigest(rtl.ActualSha256, row.RtlArtifactSha256))
@@ -163,11 +162,15 @@ public static class CSharpHlsDesignIndexReader
         string? sourceText = null;
         bool hasSourceText = sourceIdentity is not null && sources is not null &&
             sources.TryGetValue(sourceIdentity.Path, out sourceText);
-        if (sourceIdentity is null || !EqualDigest(sourceIdentity.Sha256, row.SourceSha256) ||
-            !hasSourceText || sourceText is null ||
-            start < 0 || length < 1 || start > sourceText.Length || length > sourceText.Length - start ||
-            !EqualDigest(Sha(Encoding.UTF8.GetBytes(sourceText.Substring(start, length))), row.SourceSpanSha256) ||
-            !Coordinates(sourceText, start, row.SourceLine.Value, row.SourceColumn.Value))
+        bool sourceShaMatches = sourceIdentity is not null && EqualDigest(sourceIdentity.Sha256, row.SourceSha256);
+        bool spanInBounds = sourceText is not null && start >= 0 && length >= 1 &&
+            start <= sourceText.Length && length <= sourceText.Length - start;
+        bool spanHashMatches = spanInBounds && EqualDigest(
+            Sha(Encoding.UTF8.GetBytes(sourceText!.Substring(start, length))), row.SourceSpanSha256);
+        bool sourceCoordinatesMatch = sourceText is not null &&
+            Coordinates(sourceText, start, row.SourceLine.Value, row.SourceColumn.Value);
+        if (sourceIdentity is null || !sourceShaMatches || !hasSourceText || sourceText is null ||
+            !spanInBounds || !spanHashMatches || !sourceCoordinatesMatch)
             throw new InvalidDataException("Exact RTL location source path, bytes, span or coordinates are not captured.");
         StudioRtlPreview? preview = previews?.SingleOrDefault(x => x.ArtifactId == row.RtlArtifactId);
         if (preview?.Text is { } previewText &&
@@ -176,6 +179,27 @@ public static class CSharpHlsDesignIndexReader
             throw new InvalidDataException("Exact RTL location coordinates do not match the available pinned preview.");
         return new(row.SourcePath, row.SourceLine.Value, row.SourceColumn.Value, row.HwirOutputNodeId,
             row.RtlModule!, row.RtlSignal!, row.RtlLine.Value, row.RtlColumn.Value);
+    }
+
+    private static bool MatchesSourceHwirNode(JsonElement mapping, LocationMapRowDto row, string canonicalHwirSha256)
+    {
+        static string? Text(JsonElement value, string name) =>
+            value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out JsonElement item) &&
+            item.ValueKind == JsonValueKind.String ? item.GetString() : null;
+        static int? Integer(JsonElement value, string name) =>
+            value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out JsonElement item) &&
+            item.TryGetInt32(out int parsed) ? parsed : null;
+
+        return Text(mapping, "hwirElementKind") == "node" &&
+            Text(mapping, "hwirElementId") == row.HwirOutputNodeId &&
+            EqualDigest(Text(mapping, "canonicalHwirSha256"), canonicalHwirSha256) &&
+            Text(mapping, "sourcePath") == row.SourcePath &&
+            EqualDigest(Text(mapping, "sourceSha256"), row.SourceSha256) &&
+            Integer(mapping, "sourceSpanStart") == row.SourceSpanStart &&
+            Integer(mapping, "sourceSpanLength") == row.SourceSpanLength &&
+            EqualDigest(Text(mapping, "sourceSpanSha256"), row.SourceSpanSha256) &&
+            Integer(mapping, "sourceLine") == row.SourceLine &&
+            Integer(mapping, "sourceColumn") == row.SourceColumn;
     }
 
     private static bool Coordinates(string text, int offset, int line, int column)

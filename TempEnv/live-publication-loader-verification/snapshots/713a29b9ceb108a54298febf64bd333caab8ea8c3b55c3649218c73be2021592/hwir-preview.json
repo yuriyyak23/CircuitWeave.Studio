@@ -1,0 +1,157 @@
+{
+  "schemaVersion": "hwir/v0.1",
+  "topModule": "hls_add",
+  "modules": [
+    {
+      "id": "hls_add",
+      "name": "hls_add",
+      "ports": [
+        {
+          "name": "a",
+          "direction": "input",
+          "type": {
+            "width": 32,
+            "signedness": "unsigned",
+            "fourState": false
+          },
+          "kind": "data"
+        },
+        {
+          "name": "b",
+          "direction": "input",
+          "type": {
+            "width": 32,
+            "signedness": "unsigned",
+            "fourState": false
+          },
+          "kind": "data"
+        },
+        {
+          "name": "result",
+          "direction": "output",
+          "type": {
+            "width": 32,
+            "signedness": "unsigned",
+            "fourState": false
+          },
+          "kind": "data"
+        }
+      ],
+      "nodes": [
+        {
+          "opcode": "add",
+          "operands": [
+            "a",
+            "b"
+          ],
+          "resultType": {
+            "width": 32,
+            "signedness": "unsigned",
+            "fourState": false
+          },
+          "overflow": "wrap",
+          "faults": "none",
+          "id": "n0000",
+          "origin": {
+            "repository": "file:///home/yuriy/cw-hls-handoff-20261201/m6-producer-live-smoke-20261201",
+            "commit": "bbbde10c9260a54b6c69c8caa0b56e919c86ad14",
+            "path": "Logic.cs",
+            "assembly": "HlsSmoke",
+            "type": "HlsSmoke.Logic",
+            "member": "Add",
+            "identityDigest": "c482afbedbce3c4b07e097eb1dc480b3d329ee7b83d3bedc9626ad0a1ef95823",
+            "role": "primary",
+            "line": 1,
+            "column": 101,
+            "spanStart": 100,
+            "spanLength": 5
+          }
+        },
+        {
+          "outputPort": "result",
+          "value": "n0000",
+          "id": "out_driver",
+          "origin": {
+            "repository": "file:///home/yuriy/cw-hls-handoff-20261201/m6-producer-live-smoke-20261201",
+            "commit": "bbbde10c9260a54b6c69c8caa0b56e919c86ad14",
+            "path": "Logic.cs",
+            "assembly": "HlsSmoke",
+            "type": "HlsSmoke.Logic",
+            "member": "Add",
+            "identityDigest": "c482afbedbce3c4b07e097eb1dc480b3d329ee7b83d3bedc9626ad0a1ef95823",
+            "role": "primary",
+            "line": 1,
+            "column": 49,
+            "spanStart": 48,
+            "spanLength": 59
+          }
+        }
+      ],
+      "instances": [],
+      "contract": {
+        "semanticId": "hls-smoke-add",
+        "kind": "combinational",
+        "ports": [
+          {
+            "name": "a",
+            "direction": "input",
+            "type": {
+              "width": 32,
+              "signedness": "unsigned",
+              "fourState": false
+            },
+            "kind": "data"
+          },
+          {
+            "name": "b",
+            "direction": "input",
+            "type": {
+              "width": 32,
+              "signedness": "unsigned",
+              "fourState": false
+            },
+            "kind": "data"
+          },
+          {
+            "name": "result",
+            "direction": "output",
+            "type": {
+              "width": 32,
+              "signedness": "unsigned",
+              "fourState": false
+            },
+            "kind": "data"
+          }
+        ],
+        "timing": {
+          "latencyCycles": 0,
+          "initiationInterval": 1
+        },
+        "overflow": "wrap",
+        "faults": "none"
+      },
+      "origin": {
+        "repository": "file:///home/yuriy/cw-hls-handoff-20261201/m6-producer-live-smoke-20261201",
+        "commit": "bbbde10c9260a54b6c69c8caa0b56e919c86ad14",
+        "path": "Logic.cs",
+        "assembly": "HlsSmoke",
+        "type": "HlsSmoke.Logic",
+        "member": "Add",
+        "identityDigest": "c482afbedbce3c4b07e097eb1dc480b3d329ee7b83d3bedc9626ad0a1ef95823",
+        "role": "primary",
+        "line": 1,
+        "column": 49,
+        "spanStart": 48,
+        "spanLength": 59
+      }
+    }
+  ],
+  "toolchain": {
+    "sdkVersion": "11.0.100",
+    "languageVersion": "15.0",
+    "hardwareLanguageProfile": "hwp-scalar-v1",
+    "backendId": "circt",
+    "roslynVersion": "5.12.0.0"
+  },
+  "evidence": []
+}

@@ -1,0 +1,105 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v11.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v11.0": {
+      "CircuitWeave.Studio.ToolProviders/1.0.0": {
+        "dependencies": {
+          "CircuitWeave.Studio.Contracts": "1.0.0",
+          "CircuitWeave.Studio.Export": "1.0.0",
+          "CircuitWeave.Studio.Model": "1.0.0",
+          "CircuitWeave.Studio.RtlSource": "1.0.0",
+          "CircuitWeave.Studio.WaveformViewers": "1.0.0"
+        },
+        "runtime": {
+          "CircuitWeave.Studio.ToolProviders.dll": {}
+        }
+      },
+      "CircuitWeave.Studio.Contracts/1.0.0": {
+        "runtime": {
+          "CircuitWeave.Studio.Contracts.dll": {
+            "assemblyVersion": "1.0.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      },
+      "CircuitWeave.Studio.Export/1.0.0": {
+        "dependencies": {
+          "CircuitWeave.Studio.Contracts": "1.0.0",
+          "CircuitWeave.Studio.Model": "1.0.0"
+        },
+        "runtime": {
+          "CircuitWeave.Studio.Export.dll": {
+            "assemblyVersion": "1.0.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      },
+      "CircuitWeave.Studio.Model/1.0.0": {
+        "dependencies": {
+          "CircuitWeave.Studio.Contracts": "1.0.0"
+        },
+        "runtime": {
+          "CircuitWeave.Studio.Model.dll": {
+            "assemblyVersion": "1.0.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      },
+      "CircuitWeave.Studio.RtlSource/1.0.0": {
+        "dependencies": {
+          "CircuitWeave.Studio.Contracts": "1.0.0"
+        },
+        "runtime": {
+          "CircuitWeave.Studio.RtlSource.dll": {
+            "assemblyVersion": "1.0.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      },
+      "CircuitWeave.Studio.WaveformViewers/1.0.0": {
+        "runtime": {
+          "CircuitWeave.Studio.WaveformViewers.dll": {
+            "assemblyVersion": "1.0.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "CircuitWeave.Studio.ToolProviders/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "CircuitWeave.Studio.Contracts/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "CircuitWeave.Studio.Export/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "CircuitWeave.Studio.Model/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "CircuitWeave.Studio.RtlSource/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "CircuitWeave.Studio.WaveformViewers/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "schemaVersion": "hwbindings/v0.2",
+  "generatorTargetFramework": "net11.0",
+  "toolchain": {
+    "sdkPin": "11.0.100-rc.2.26504.105",
+    "languageVersion": "15.0",
+    "hardwareLanguageProfile": "hwp-scalar-v1",
+    "backend": "circt"
+  },
+  "bindings": [
+    {
+      "bindingId": "sample-addword",
+      "revision": 1,
+      "status": "blocked",
+      "source": {
+        "repository": "sample",
+        "commit": "0000000000000000000000000000000000000000",
+        "path": "CSharpSample/AddWordSample.cs",
+        "type": "HybridCpu.Sample.AddWordSample",
+        "member": "Add",
+        "memberKind": "method",
+        "parameterTypes": [
+          "System.UInt32",
+          "System.UInt32"
+        ],
+        "returnType": "System.UInt32",
+        "genericArity": 0
+      },
+      "hardware": {
+        "moduleName": "scalar_addw_preview",
+        "kind": "combinational",
+        "semanticId": "sample-addword"
+      },
+      "implementation": {
+        "kind": "extracted"
+      },
+      "policy": {
+        "languageProfile": "hwp-scalar-v1",
+        "target": "portable",
+        "requiredLadder": [
+          "exact-identity",
+          "golden-vectors",
+          "rtl-simulation",
+          "negative-refusal"
+        ]
+      },
+      "evidence": [],
+      "blockReason": "Synthetic Studio sample; no resolver or qualification was run."
+    }
+  ]
+}

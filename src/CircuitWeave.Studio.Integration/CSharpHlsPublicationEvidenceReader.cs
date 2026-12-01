@@ -22,12 +22,15 @@ public sealed record StudioCSharpHlsPublicationEvidence(
     StudioCSharpHlsPublicationArtifactPin DesignIndex,
     string RtlStatus,
     string RtlMapping,
-    StudioCSharpHlsPublicationArtifactPin? Rtl);
+    StudioCSharpHlsPublicationArtifactPin? Rtl,
+    StudioCSharpHlsPublicationArtifactPin? RtlLocationMap = null);
 
-/// <summary>Reads Core's bounded atomic publication evidence against one admitted Studio session and host pins.</summary>
+/// <summary>Reads Core's bounded v1/v2 publication evidence against one admitted Studio session and host pins.</summary>
 public static class CSharpHlsPublicationEvidenceReader
 {
     public const string Schema = "circuitweave.csharp-hls-publication-evidence/v1";
+    public const string SchemaV2 = "circuitweave.csharp-hls-publication-evidence/v2";
+    public const string SchemaV3 = "circuitweave.csharp-hls-publication-evidence/v3";
     public const string ArtifactId = "csharp-hls-publication-evidence";
     public const int MaximumBytes = 64 * 1024;
     private const int MaximumSourceArtifactsBytes = 32 * 1024 * 1024;
@@ -38,6 +41,10 @@ public static class CSharpHlsPublicationEvidenceReader
         "producerImageSha256", "producerSourceSnapshotSha256", "snapshotSha256", "companionSha256",
         "sourceInventory", "capturedSources", "sourceClassification", "rootId", "canonicalHwirSha256",
         "hwir", "designIndex", "rtlStatus", "rtlMapping", "rtl"
+    };
+    private static readonly HashSet<string> FieldsV3 = new(Fields, StringComparer.Ordinal)
+    {
+        "rtlLocationMap"
     };
 
     public static StudioCSharpHlsPublicationEvidence Read(StudioWorkspaceSession session,
@@ -52,7 +59,7 @@ public static class CSharpHlsPublicationEvidenceReader
         StudioArtifactInspection[] candidates = session.Artifacts.Where(item =>
             item.Artifact.Id == ArtifactId && item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance).Take(2).ToArray();
         if (candidates.Length != 1)
-            throw new InvalidDataException("Loaded publication must contain exactly one C# HLS publication-evidence v1 artifact.");
+            throw new InvalidDataException("Loaded publication must contain exactly one C# HLS publication-evidence artifact.");
 
         StudioArtifactInspection evidenceArtifact = candidates[0];
         if (!evidenceArtifact.HasDeclaredDigest || evidenceArtifact.ActualSize is < 1 or > MaximumBytes ||
@@ -80,12 +87,16 @@ public static class CSharpHlsPublicationEvidenceReader
         { AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow, MaxDepth = 8 });
         JsonElement root = document.RootElement;
         CheckUnique(root);
-        if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Any(property => !Fields.Contains(property.Name)) ||
-            Fields.Any(name => !root.TryGetProperty(name, out _)))
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("C# HLS publication-evidence root must be an object.");
+        string schema = Text(root, "schema", 96);
+        HashSet<string> expectedFields = schema == SchemaV3 ? FieldsV3 : Fields;
+        if (root.EnumerateObject().Any(property => !expectedFields.Contains(property.Name)) ||
+            expectedFields.Any(name => !root.TryGetProperty(name, out _)))
             throw new InvalidDataException("C# HLS publication-evidence fields are incomplete or unsupported.");
-        if (Text(root, "schema", 96) != Schema || Text(root, "status", 64) != "CandidateOnly" ||
+        if (schema is not (Schema or SchemaV2 or SchemaV3) || Text(root, "status", 64) != "CandidateOnly" ||
             Text(root, "verificationStatus", 64) != "NotRun")
-            throw new InvalidDataException("C# HLS publication-evidence schema or status is not candidate-only v1.");
+            throw new InvalidDataException("C# HLS publication-evidence schema or status is not candidate-only v1/v3.");
 
         string requestSha = DigestField(root, "requestSha256");
         string? captureSha = root.GetProperty("captureSha256").ValueKind == JsonValueKind.Null
@@ -107,12 +118,14 @@ public static class CSharpHlsPublicationEvidenceReader
         StudioCSharpHlsPublicationArtifactPin designIndex = Pin(root, "designIndex");
         StudioCSharpHlsPublicationArtifactPin? rtl = root.GetProperty("rtl").ValueKind == JsonValueKind.Null
             ? null : Pin(root, "rtl");
+        StudioCSharpHlsPublicationArtifactPin? rtlLocationMap = schema == SchemaV3 ? Pin(root, "rtlLocationMap") : null;
         string rootId = Text(root, "rootId", 128);
         string rtlStatus = Text(root, "rtlStatus", 64);
         string rtlMapping = Text(root, "rtlMapping", 64);
-        if (rtlStatus is not ("CandidateOnly" or "NotRun" or "Refused") || rtlMapping != "Unmapped" ||
+        if (rtlStatus is not ("CandidateOnly" or "NotRun" or "Refused") ||
+            rtlMapping != "Unmapped" ||
             (rtlStatus == "CandidateOnly") != (rtl is not null))
-            throw new InvalidDataException("C# HLS publication evidence attempts to promote RTL mapping or verification.");
+            throw new InvalidDataException("C# HLS publication evidence mapping/version or verification status is invalid.");
 
         StudioCSharpHlsDesignIndex index = session.CSharpHlsDesignIndex ??
             throw new InvalidDataException("Loaded publication has no admitted C# HLS design index.");
@@ -143,9 +156,73 @@ public static class CSharpHlsPublicationEvidenceReader
         CheckArtifact(session, hwir, StudioArtifactKind.HardwareIr, ref snapshotDirectory);
         CheckArtifact(session, designIndex, StudioArtifactKind.CandidateRunProvenance, ref snapshotDirectory);
         if (rtl is not null) CheckArtifact(session, rtl, StudioArtifactKind.SystemVerilog, ref snapshotDirectory);
+        if (rtlLocationMap is not null)
+        {
+            CheckArtifact(session, rtlLocationMap, StudioArtifactKind.CandidateRunProvenance, ref snapshotDirectory);
+            ValidateRtlLocationMap(session, rtlLocationMap, snapshotSha, companionSha, rootId,
+                rtlStatus, rtlMapping, index, designIndex);
+        }
         return new(requestSha, captureSha, producerImageSha, producerSourceSha, snapshotSha, companionSha,
             sourceInventory, capturedSources, sourceClassification, rootId, canonicalHwirSha,
-            hwir, designIndex, rtlStatus, rtlMapping, rtl);
+            hwir, designIndex, rtlStatus, rtlMapping, rtl, rtlLocationMap);
+    }
+
+    private static void ValidateRtlLocationMap(StudioWorkspaceSession session,
+        StudioCSharpHlsPublicationArtifactPin pin, string snapshotSha, string companionSha, string rootId,
+        string rtlStatus, string rtlMapping, StudioCSharpHlsDesignIndex admittedIndex,
+        StudioCSharpHlsPublicationArtifactPin designIndexPin)
+    {
+        if (pin.ArtifactId != CSharpHlsDesignIndexReader.LocationMapArtifactId)
+            throw new InvalidDataException("C# HLS publication evidence uses an unsupported RTL location-map artifact identity.");
+        byte[] mapBytes = ReadArtifactBytes(session, pin, StudioArtifactKind.CandidateRunProvenance);
+        if (mapBytes.Length > 2 * 1024 * 1024)
+            throw new InvalidDataException("C# HLS RTL location map exceeds its 2 MiB bound.");
+        using JsonDocument document = JsonDocument.Parse(mapBytes, new JsonDocumentOptions
+        { AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow, MaxDepth = 12 });
+        JsonElement map = document.RootElement;
+        CheckUnique(map);
+        HashSet<string> fields = new(["schema", "snapshotSha256", "companionSha256", "roots"], StringComparer.Ordinal);
+        if (map.ValueKind != JsonValueKind.Object || map.EnumerateObject().Any(property => !fields.Contains(property.Name)) ||
+            fields.Any(name => !map.TryGetProperty(name, out _)) ||
+            Text(map, "schema", 96) != CSharpHlsDesignIndexReader.LocationMapSchema ||
+            !DigestEquals(DigestField(map, "snapshotSha256"), snapshotSha) ||
+            !DigestEquals(DigestField(map, "companionSha256"), companionSha) ||
+            !DigestEquals(snapshotSha, admittedIndex.SnapshotSha256) ||
+            !DigestEquals(companionSha, admittedIndex.CompanionSha256))
+            throw new InvalidDataException("C# HLS RTL location-map identity differs from publication evidence or the admitted design index.");
+        JsonElement roots = map.GetProperty("roots");
+        if (roots.ValueKind != JsonValueKind.Array || roots.GetArrayLength() is < 1 or > 60 ||
+            roots.GetArrayLength() != admittedIndex.Roots.Count)
+            throw new InvalidDataException("C# HLS RTL location-map root inventory differs from the admitted design index.");
+        JsonElement[] selectedRows = roots.EnumerateArray().Where(row =>
+            row.ValueKind == JsonValueKind.Object && row.TryGetProperty("rootId", out JsonElement id) &&
+            id.ValueKind == JsonValueKind.String && id.GetString() == rootId).Take(2).ToArray();
+        if (selectedRows.Length != 1 || Text(selectedRows[0], "status", 64) != rtlMapping)
+            throw new InvalidDataException("C# HLS RTL location map selected root is absent, ambiguous, or has a different mapping.");
+        StudioCSharpHlsRoot[] selectedRoots = admittedIndex.Roots.Where(item => item.RootId == rootId).Take(2).ToArray();
+        if (selectedRoots.Length != 1 || selectedRoots[0].RtlStatus != rtlStatus ||
+            selectedRoots[0].RtlMapping != rtlMapping ||
+            (rtlMapping == "ExactLocationCandidate" &&
+                (rtlStatus != "CandidateOnly" || selectedRoots[0].RtlArtifactId is null ||
+                 selectedRoots[0].RtlSha256 is null || selectedRoots[0].ExactRtlLocation is null)))
+            throw new InvalidDataException("C# HLS RTL location map selected root differs from its design-index row or lacks candidate RTL.");
+
+        StudioArtifactInspection[] indexArtifacts = session.Artifacts.Where(item =>
+            item.Artifact.Id == designIndexPin.ArtifactId && item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance).Take(2).ToArray();
+        if (indexArtifacts.Length != 1)
+            throw new InvalidDataException("C# HLS publication evidence cannot revalidate its design-index artifact.");
+        byte[] indexBytes = ReadArtifactBytes(session, designIndexPin, StudioArtifactKind.CandidateRunProvenance);
+        StudioCSharpHlsDesignIndex revalidated = CSharpHlsDesignIndexReader.Read(indexBytes,
+            session.Artifacts, mapBytes, session.CapturedSourceTexts, session.RtlPreviews, session.SourceInventory);
+        if (revalidated.Schema != admittedIndex.Schema || !DigestEquals(revalidated.SnapshotSha256, admittedIndex.SnapshotSha256) ||
+            !DigestEquals(revalidated.CompanionSha256, admittedIndex.CompanionSha256) ||
+            revalidated.DefaultRootId != admittedIndex.DefaultRootId ||
+            revalidated.Roots.Count != admittedIndex.Roots.Count ||
+            revalidated.Roots.Zip(admittedIndex.Roots).Any(pair => pair.First.RootId != pair.Second.RootId ||
+                pair.First.RtlStatus != pair.Second.RtlStatus || pair.First.RtlMapping != pair.Second.RtlMapping ||
+                pair.First.RtlArtifactId != pair.Second.RtlArtifactId ||
+                !OptionalDigestEquals(pair.First.RtlSha256, pair.Second.RtlSha256)))
+            throw new InvalidDataException("C# HLS RTL location map does not match the fully validated design-index rows.");
     }
 
     private static void CheckArtifact(StudioWorkspaceSession session, StudioCSharpHlsPublicationArtifactPin pin,

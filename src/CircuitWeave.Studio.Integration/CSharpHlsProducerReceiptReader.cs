@@ -130,7 +130,7 @@ public static class CSharpHlsProducerReceiptReader
         StudioCSharpHlsRoot admittedDefaultRoot = loadedIndex.Roots.SingleOrDefault(item => item.RootId == defaultRoot) ??
             throw new InvalidDataException("Core receipt default root is absent from the loaded design index.");
         if (rtlStatus is not ("CandidateOnly" or "NotRun" or "Refused") ||
-            rtlMapping is not ("Unmapped" or "ExactLocationCandidate") || rtlMapping != admittedDefaultRoot.RtlMapping ||
+            rtlMapping != "Unmapped" || rtlMapping != admittedDefaultRoot.RtlMapping ||
             (defaultRtlId is null) != (defaultRtlSha is null))
             throw new InvalidDataException("Core receipt RTL status or artifact identity is invalid.");
         if (defaultRtlId is not null)
@@ -246,11 +246,15 @@ public static class CSharpHlsProducerReceiptReader
         CheckUniqueObjects(root, 0);
         string atomicSchema = root.ValueKind == JsonValueKind.Object ? String(root, "schema", 96) : "";
         bool atomicV2 = atomicSchema == "circuitweave.csharp-hls-atomic-receipt/v2";
-        HashSet<string> expectedAtomicFields = atomicV2 ? AtomicReceiptV2Fields : AtomicReceiptFields;
+        bool atomicV3 = atomicSchema == "circuitweave.csharp-hls-atomic-receipt/v3";
+        bool atomicV4 = atomicSchema == "circuitweave.csharp-hls-atomic-receipt/v4";
+        HashSet<string> expectedAtomicFields = atomicV2 || atomicV3 || atomicV4 ? AtomicReceiptV2Fields : AtomicReceiptFields;
         if (root.ValueKind != JsonValueKind.Object ||
             root.EnumerateObject().Any(property => !expectedAtomicFields.Contains(property.Name)) ||
             expectedAtomicFields.Any(name => !root.TryGetProperty(name, out _)) ||
-            atomicSchema != (atomicV2 ? "circuitweave.csharp-hls-atomic-receipt/v2" : "circuitweave.csharp-hls-atomic-receipt/v1") ||
+            atomicSchema is not ("circuitweave.csharp-hls-atomic-receipt/v1" or
+                "circuitweave.csharp-hls-atomic-receipt/v2" or "circuitweave.csharp-hls-atomic-receipt/v3" or
+                "circuitweave.csharp-hls-atomic-receipt/v4") ||
             String(root, "status", 64) != "CandidateOnly" || String(root, "verificationStatus", 64) != "NotRun")
             throw new InvalidDataException("Atomic producer receipt schema, fields, or qualification status is invalid.");
 
@@ -281,10 +285,18 @@ public static class CSharpHlsProducerReceiptReader
         {
             if (String(root, "rtlMapping", 64) != "Unmapped")
                 throw new InvalidDataException("Atomic producer receipt v2 must retain Unmapped RTL mapping status.");
+        }
+        if (atomicV2 || atomicV3 || atomicV4)
+        {
+            if ((atomicV3 || atomicV4) && evidence.RtlMapping != "Unmapped")
+                throw new InvalidDataException("Atomic producer receipts v3/v4 must retain Unmapped RTL mapping status until independent source-to-RTL evidence has a versioned receipt contract.");
             StudioCSharpHlsPublicationArtifactPin mapPin = AtomicPin(root, "rtlLocationMap");
+            if (atomicV4 && (evidence.RtlLocationMap is null || !PinEquals(mapPin, evidence.RtlLocationMap)))
+                throw new InvalidDataException("Atomic producer receipt v4 RTL location-map pin differs from publication evidence v3.");
             StudioCSharpHlsDesignIndex loadedIndex = session.CSharpHlsDesignIndex ??
                 throw new InvalidDataException("Loaded publication has no admitted C# HLS design index for its RTL location map.");
-            ValidateAtomicRtlLocationMap(session, mapPin, atomicSnapshot, studioSnapshotSha, atomicCompanion, loadedIndex);
+            ValidateAtomicRtlLocationMap(session, mapPin, atomicSnapshot, studioSnapshotSha, atomicCompanion,
+                loadedIndex, allowExact: false);
         }
 
         return actualSha;
@@ -292,7 +304,7 @@ public static class CSharpHlsProducerReceiptReader
 
     private static void ValidateAtomicRtlLocationMap(StudioWorkspaceSession session,
         StudioCSharpHlsPublicationArtifactPin pin, string snapshotSha, string studioSnapshotSha, string companionSha,
-        StudioCSharpHlsDesignIndex index)
+        StudioCSharpHlsDesignIndex index, bool allowExact)
     {
         if (pin.ArtifactId != CSharpHlsDesignIndexReader.LocationMapArtifactId)
             throw new InvalidDataException("Atomic producer receipt v2 uses an unsupported RTL location-map artifact identity.");

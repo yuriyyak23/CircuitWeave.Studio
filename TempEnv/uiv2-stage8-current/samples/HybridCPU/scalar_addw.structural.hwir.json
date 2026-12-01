@@ -1,0 +1,42 @@
+{
+  "schemaVersion": "hwir/v0.1",
+  "topModule": "scalar",
+  "modules": [
+    {
+      "id": "scalar",
+      "name": "scalar_addw_preview",
+      "ports": [
+        {
+          "name": "a",
+          "direction": "input"
+        },
+        {
+          "name": "b",
+          "direction": "input"
+        },
+        {
+          "name": "result",
+          "direction": "output"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "add32",
+          "opcode": "add_wrap"
+        },
+        {
+          "id": "sext",
+          "opcode": "sign_extend"
+        }
+      ],
+      "instances": []
+    }
+  ],
+  "toolchain": {
+    "sdkVersion": "11.0.100-rc.2.26504.105",
+    "languageVersion": "15",
+    "hardwareLanguageProfile": "hwp-scalar-v1",
+    "backendId": "circt"
+  },
+  "evidence": []
+}

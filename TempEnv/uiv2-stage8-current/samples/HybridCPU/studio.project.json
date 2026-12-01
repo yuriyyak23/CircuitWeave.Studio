@@ -1,0 +1,88 @@
+{
+  "schemaVersion": "cwstudio.project/v1",
+  "projectId": "hybridcpu-studio-examples",
+  "title": "HybridCPU Studio examples \u2014 NOT VERIFIED",
+  "defaultGraphArtifactId": "hwir-preview",
+  "artifacts": [
+    {
+      "id": "hwir-preview",
+      "kind": "hardwareIr",
+      "relativePath": "scalar_addw.structural.hwir.json",
+      "mediaType": "application/json",
+      "sha256": "a0fa18a8e88d61e81b57e9bee12f75da07a0a96d89e3aedaac46101f14b36d53",
+      "byteLength": 797
+    },
+    {
+      "id": "wave-demo",
+      "kind": "vcdWaveform",
+      "relativePath": "scalar_addw.sample.vcd",
+      "mediaType": "text/plain",
+      "sha256": "6a05c4fd9b470ecd35932a7f3176dc7b9c0fe51f9131a452acc0680fb205da0b",
+      "byteLength": 404
+    },
+    {
+      "id": "concept",
+      "kind": "dotGraph",
+      "relativePath": "hybridcpu.concept.graph.json",
+      "mediaType": "application/json",
+      "sha256": "5a6d3309ed635c9d6aaa846453e5e603889569ff082a4cd7623de0ffc8921906",
+      "byteLength": 3378
+    },
+    {
+      "id": "sample-source-inventory",
+      "kind": "sourceInventory",
+      "relativePath": "CSharpSample/sample-source-inventory.json",
+      "mediaType": "application/json",
+      "sha256": "fd297f4c298ba3684c7ca2671d1d874910cd221b22c1225902489d9b7e049c7e",
+      "byteLength": 1467
+    },
+    {
+      "id": "sample-captured-sources",
+      "kind": "capturedSources",
+      "relativePath": "CSharpSample/sample-captured-sources.json",
+      "mediaType": "application/json",
+      "sha256": "b606c721722c4ca724e1180e66c9915b7b39fd4444e89b08ca24d2d5d73d306f",
+      "byteLength": 514
+    },
+    {
+      "id": "scalar_addw.sample.mlir",
+      "kind": "mlir",
+      "relativePath": "scalar_addw.sample.mlir",
+      "mediaType": "text/plain",
+      "sha256": "e1decafdf5975e5a800df877e382fbab9691fdef307ae8e0af9519d358662a54",
+      "byteLength": 365
+    },
+    {
+      "id": "scalar_addw.sample.sv",
+      "kind": "systemVerilog",
+      "relativePath": "scalar_addw.sample.sv",
+      "mediaType": "text/x-systemverilog",
+      "sha256": "dda2da1cf022c84a18c56ba05dbb85dfbcb8372acb9110c3537878133d3f4ed4",
+      "byteLength": 262
+    },
+    {
+      "id": "sample-verification.txt",
+      "kind": "verificationReport",
+      "relativePath": "sample-verification.txt",
+      "mediaType": "text/plain",
+      "sha256": "4030fc2d35e5ca7151442f2c6d6db6befa0c0245077f53af1a3160b7947aee96",
+      "byteLength": 102
+    },
+    {
+      "id": "sample-physical.txt",
+      "kind": "verificationReport",
+      "relativePath": "sample-physical.txt",
+      "mediaType": "opensta/wns-tns-text/v1",
+      "sha256": "641f075a3e21187903a0e90fa48031e70019a117e35a12da802d060312784c11",
+      "byteLength": 122
+    },
+    {
+      "id": "sample-bindings.json",
+      "kind": "hardwareBindings",
+      "relativePath": "sample-bindings.json",
+      "mediaType": "application/json",
+      "sha256": "6b763963798155bb629a02de4a3e0206618ac74e101901ee65f5f1e3d1f25126",
+      "byteLength": 1368
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "schemaVersion": "cwstudio.build-state/v1",
+  "projectId": "csharp-hls-hls-smoke-add",
+  "buildId": "csharp-hls-98d5f1812c66",
+  "status": "blocked",
+  "hwirDigest": "b2280c641eca9c2ef92d639e1942dc5ef14fb1c941a52a7e344b6dc47995fe13",
+  "sourceDigest": "98d5f1812c6670b2c981499e160206c79f7d82d3b3b7722e9ab357c620b3cbcb",
+  "targetName": "generic",
+  "targetFamily": "portable",
+  "backendId": "circt",
+  "toolchainDigest": "bf8e606a0bae8d059a369f4dd3047e490143f0803deb0baf55af08368e6ee8b2",
+  "stages": [
+    {
+      "stage": "BindingAuthorization",
+      "status": "completed",
+      "message": "Explicit request intent; candidate only."
+    },
+    {
+      "stage": "SymbolResolution",
+      "status": "completed",
+      "message": "Exact Roslyn overload resolved from pinned source bytes."
+    },
+    {
+      "stage": "SourceAdmission",
+      "status": "completed",
+      "message": "Bounded scalar frontend admitted source-owned body."
+    },
+    {
+      "stage": "HardwareIrValidation",
+      "status": "completed",
+      "message": "Fail-closed HWIR validation completed."
+    },
+    {
+      "stage": "RtlEmission",
+      "status": "completed",
+      "message": "Pinned firtool emitted candidate RTL for 1 independent roots; source locations are candidate metadata."
+    },
+    {
+      "stage": "IndependentVerification",
+      "status": "notRun",
+      "message": "Not run by the C# HLS candidate producer."
+    },
+    {
+      "stage": "EvidencePromotion",
+      "status": "notRun",
+      "message": "Not run by the C# HLS candidate producer."
+    }
+  ],
+  "notice": "STRUCTURAL ONLY \u2014 an artifact digest or a backend status does not certify C#\u2194RTL."
+}

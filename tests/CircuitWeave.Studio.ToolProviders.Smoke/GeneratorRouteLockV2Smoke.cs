@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.ToolProviders.External;
 
 internal static class GeneratorRouteLockV2Smoke
@@ -81,6 +82,53 @@ internal static class GeneratorRouteLockV2Smoke
             RuntimeFixture v6 = await WriteLockAsync(stage, runtimeV6, runtimeFilesV6, version: 6);
             _ = await CSharpHlsGeneratorRouteRuntimeSnapshot.CaptureAsync(v6.Profile);
             await VerifyProfileSchemaAsync(stage, v6.Profile, version: 6);
+            CSharpHlsGeneratorRouteProfile v7Profile = await RebindLockSchemaAsync(stage, v6.Profile,
+                CSharpHlsGeneratorRouteHost.LockSchemaV7, includePathEncoding: true);
+            _ = await CSharpHlsGeneratorRouteRuntimeSnapshot.CaptureAsync(v7Profile);
+            CSharpHlsGeneratorRouteProfile incompleteV8 = await RebindLockSchemaAsync(stage, v6.Profile,
+                CSharpHlsGeneratorRouteHost.LockSchemaV8, includePathEncoding: true);
+            await RefuseAsync(incompleteV8, "v8 route without the capture-linked buildToolchain/v2 fields");
+            SortedDictionary<string, byte[]> v8Files = new(runtimeFilesV6, StringComparer.Ordinal)
+            {
+                ["capture/dotnet/sdk/11.0.100/Fixture.dll"] = Encoding.UTF8.GetBytes("sdk-fixture")
+            };
+            string runtimeV8Capture = Path.Combine(stage, "runtime-v8-capture");
+            await WriteRuntimeFilesAsync(runtimeV8Capture, v8Files);
+            RuntimeFixture v8Base = await WriteLockAsync(stage, runtimeV8Capture, v8Files, version: 6);
+            CSharpHlsGeneratorRouteProfile v8Profile = await RebindCaptureLinkedV8Async(stage, v8Base.Profile);
+            _ = await CSharpHlsGeneratorRouteRuntimeSnapshot.CaptureAsync(v8Profile);
+            CSharpHlsGeneratorRouteProfile wrongV8Pin = await MutateV8CapturePinAsync(stage, v8Profile);
+            await RefuseAsync(wrongV8Pin, "v8 Core capture-acquisition pin mismatch");
+            CSharpHlsGeneratorRouteProfile wrongV8SdkTree = await MutateV8SdkTreeAsync(stage, v8Profile);
+            await RefuseAsync(wrongV8SdkTree, "v8 SDK subtree mismatch");
+            SortedDictionary<string, byte[]> v9Files = BuildV9HelperRuntimeFiles();
+            v9Files["capture/dotnet/sdk/11.0.100/Fixture.dll"] = Encoding.UTF8.GetBytes("sdk-fixture");
+            string runtimeV9Helper = Path.Combine(stage, "runtime-v9-helper");
+            await WriteRuntimeFilesAsync(runtimeV9Helper, v9Files);
+            RuntimeFixture v9Base = await WriteLockAsync(stage, runtimeV9Helper, v9Files, version: 6);
+            CSharpHlsGeneratorRouteProfile v9Profile = await RebindCaptureLinkedV9Async(stage, v9Base.Profile);
+            _ = await CSharpHlsGeneratorRouteRuntimeSnapshot.CaptureAsync(v9Profile);
+            CSharpHlsGeneratorRouteProfile wrongHelperSha = await MutateV9HelperShaAsync(stage, v9Profile);
+            await RefuseAsync(wrongHelperSha, "v9 helper binary SHA differing from its helper lock and route row");
+            CSharpHlsGeneratorRouteProfile profileV3 = v9Profile with
+            {
+                Schema = CSharpHlsGeneratorRouteHost.ProfileSchemaV3,
+                WslDistributionName = "Ubuntu"
+            };
+            CSharpHlsGeneratorRouteRuntimeSnapshot profileV3Runtime =
+                await CSharpHlsGeneratorRouteRuntimeSnapshot.CaptureAsync(profileV3);
+            if (profileV3Runtime.SystemRelease != "26.04")
+                throw new InvalidDataException("Route profile v3 did not expose the locked Ubuntu release.");
+            CSharpHlsGeneratorRouteProfile legacyAlias = v9Profile with { Distribution = "Ubuntu" };
+            CSharpHlsGeneratorRouteRuntimeSnapshot legacyAliasRuntime =
+                await CSharpHlsGeneratorRouteRuntimeSnapshot.CaptureAsync(legacyAlias);
+            if (legacyAliasRuntime.SystemRelease != "26.04")
+                throw new InvalidDataException("Legacy v2 profile did not preserve its Ubuntu registration alias with the locked release.");
+            await VerifyProfileSchemaAsync(stage, profileV3, version: 3);
+            if (!CSharpHlsProducerLocalProfile.GeneratorRouteDistributionMatches("Ubuntu", profileV3) ||
+                CSharpHlsProducerLocalProfile.GeneratorRouteDistributionMatches("Ubuntu-24.04", profileV3))
+                throw new InvalidDataException("Route profile v3 WSL alias was not bound to the outer host profile distribution.");
+            await VerifyWslTargetDistributionAsync();
             RuntimeFixture missingInventory = await WriteLockAsync(stage, runtimeV6, runtimeFilesV6, version: 6,
                 omitPackageInventoryRow: true);
             await RefuseAsync(missingInventory.Profile, "package-file inventory absent from the v6 runtime inventory");
@@ -93,6 +141,10 @@ internal static class GeneratorRouteLockV2Smoke
             await WriteRuntimeFilesAsync(uncoveredRuntime, uncoveredFiles);
             RuntimeFixture uncoveredSystemRow = await WriteLockAsync(stage, uncoveredRuntime, uncoveredFiles, version: 6);
             await RefuseAsync(uncoveredSystemRow.Profile, "system-lock row not covered by package-file inventory");
+            SortedDictionary<string, byte[]> unsafePackagePath = WithPackageInventoryMutation(runtimeFilesV6,
+                rows => rows[0] = new { path = "../escape", bytes = 0L, sha256 = new string('0', 64), executable = false });
+            RuntimeFixture unsafePackagePathFixture = await WriteLockAsync(stage, runtimeV6, unsafePackagePath, version: 6);
+            await RefuseAsync(unsafePackagePathFixture.Profile, "traversal in system package-file inventory path");
             RuntimeFixture wrongInventoryTree = await WriteLockAsync(stage, runtimeV6, runtimeFilesV6, version: 6,
                 packageInventoryTreeShaOverride: new string('0', 64));
             await RefuseAsync(wrongInventoryTree.Profile, "package-file inventory tree digest mismatch");
@@ -148,7 +200,7 @@ internal static class GeneratorRouteLockV2Smoke
                 throw new InvalidDataException("Legacy v1 generator route lock stopped being compatible.");
             await VerifyProfileSchemaAsync(stage, v1.Profile, version: 1);
 
-            Console.WriteLine("PASS generator route lock v1-v6 compatibility and provenance: v4 admits receipts v1-v8; v5 admits source-bound receipt v9; v6 additionally validates the package-file inventory and refuses missing/mismatched inventory, uncovered system rows, or tree digest mismatch.");
+            Console.WriteLine("PASS generator route lock v1-v7 compatibility and provenance; v8/v9 capture binding and separately pinned cgroup-helper validation.");
         }
         finally
         {
@@ -177,7 +229,8 @@ internal static class GeneratorRouteLockV2Smoke
             ["usr/bin/python3"] = elf,
             ["usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"] = elf
         };
-        var systemRows = files.Where(pair => pair.Key.StartsWith("usr/", StringComparison.Ordinal))
+        var systemRows = files.Where(pair => pair.Key.StartsWith("usr/", StringComparison.Ordinal) &&
+                !(receiptVersion == 9 && pair.Key == "usr/bin/cw-cgroup-dir"))
             .Select(pair => new { path = pair.Key, length = pair.Value.LongLength, sha256 = Sha(pair.Value) }).ToArray();
         byte[] systemLock = JsonSerializer.SerializeToUtf8Bytes(systemRows);
         string acquiredTreeSha = receiptVersion == 9 ? ComputeSystemTreeSha(files) : new string('d', 64);
@@ -244,6 +297,111 @@ internal static class GeneratorRouteLockV2Smoke
         return files;
     }
 
+    private static SortedDictionary<string, byte[]> BuildV9HelperRuntimeFiles()
+    {
+        SortedDictionary<string, byte[]> files = BuildRuntimeFiles(receiptVersion: 9);
+        const string helperPrefix = "provenance/cw-cgroup-dir/";
+        const string binaryPath = "usr/bin/cw-cgroup-dir";
+        byte[] source = Encoding.UTF8.GetBytes("int main(void) { return 0; }\n");
+        byte[] license = Encoding.UTF8.GetBytes("GPL fixture license\n");
+        byte[] binary = Encoding.UTF8.GetBytes("self-consistent-helper-binary-fixture");
+        string sourceCommit = "d4e4684ad6bf6e153600c4cf00f9ed7a316b5388";
+        string sourceSnapshot = new('f', 64);
+        byte[] toolchain = JsonSerializer.SerializeToUtf8Bytes(new { compiler = "gcc-13 fixture" });
+        string toolchainSha = Sha(toolchain.Concat(new byte[] { (byte)'\n' }).ToArray());
+        string sourceSha = Sha(source);
+        string licenseSha = Sha(license);
+        string binarySha = Sha(binary);
+        object buildReceiptValue = new
+        {
+            schema = "circuitweave.csharp-hls-route-cgroup-helper-build-receipt/v1",
+            sourceRepository = "CircuitWeave-Studio", sourceCommit,
+            sourcePath = "samples/HybridCPU/wsl-cgroup-dir.c", sourceSha256 = sourceSha,
+            sourceSnapshotSha256 = sourceSnapshot, licensePath = "LICENSE", licenseSha256 = licenseSha,
+            target = new { distribution = "Ubuntu", release = "24.04", architecture = "x86_64" },
+            toolchain = new { compiler = "gcc-13 fixture" }, toolchainIdentitySha256 = toolchainSha,
+            buildArguments = new[] { "-static-pie", "-O2" },
+            buildCommand = new[] { "/usr/bin/gcc-13", "-static-pie", "-O2", "-o",
+                "<output>/usr/bin/cw-cgroup-dir", "<source>/wsl-cgroup-dir.c" },
+            environment = new { PATH = "/usr/bin:/bin", LC_ALL = "C", LANG = "C" },
+            reproducibility = "two-clean-builds-byte-identical", binaryPath,
+            binaryBytes = binary.LongLength, binarySha256 = binarySha,
+            binaryBuildIdSha1 = "699966887768f64d8fd16c7832a58e0eea885287"
+        };
+        byte[] buildReceipt = JsonSerializer.SerializeToUtf8Bytes(buildReceiptValue);
+        string receiptSha = Sha(buildReceipt);
+        files[helperPrefix + "source.c"] = source;
+        files[helperPrefix + "LICENSE"] = license;
+        files[helperPrefix + "build-receipt.v1.json"] = buildReceipt;
+        files[binaryPath] = binary;
+        var helperRows = new[]
+        {
+            new { path = helperPrefix + "LICENSE", bytes = (long)license.Length, sha256 = licenseSha },
+            new { path = helperPrefix + "build-receipt.v1.json", bytes = (long)buildReceipt.Length, sha256 = receiptSha },
+            new { path = helperPrefix + "source.c", bytes = (long)source.Length, sha256 = sourceSha },
+            new { path = binaryPath, bytes = (long)binary.Length, sha256 = binarySha }
+        };
+        long totalBytes = helperRows.Sum(row => row.bytes);
+        object lockValue = new
+        {
+            schema = "circuitweave.csharp-hls-route-cgroup-helper-runtime-lock/v1",
+            component = "cw-cgroup-dir", sourceRepository = "CircuitWeave-Studio", sourceCommit,
+            sourcePath = "samples/HybridCPU/wsl-cgroup-dir.c", sourceSha256 = sourceSha,
+            sourceSnapshotSha256 = sourceSnapshot, licensePath = "LICENSE", licenseSha256 = licenseSha,
+            buildReceiptPath = helperPrefix + "build-receipt.v1.json", buildReceiptSha256 = receiptSha,
+            toolchainIdentitySha256 = toolchainSha, binaryPath, binaryBytes = binary.LongLength,
+            binarySha256 = binarySha, fileCount = helperRows.Length, totalBytes, files = helperRows
+        };
+        files[helperPrefix + "csharp-hls-cgroup-helper-runtime-lock.v1.json"] =
+            JsonSerializer.SerializeToUtf8Bytes(lockValue);
+        return WithPackageInventory(files);
+    }
+
+    private static async Task<CSharpHlsGeneratorRouteProfile> RebindCaptureLinkedV9Async(string stage,
+        CSharpHlsGeneratorRouteProfile profile)
+    {
+        CSharpHlsGeneratorRouteProfile v8 = await RebindCaptureLinkedV8Async(stage, profile);
+        JsonObject document = JsonNode.Parse(await File.ReadAllBytesAsync(v8.RuntimeLockFilePath))!.AsObject();
+        document["schema"] = CSharpHlsGeneratorRouteHost.LockSchemaV9;
+        JsonObject components = document["components"]!.AsObject();
+        SortedDictionary<string, byte[]> files = BuildV9HelperRuntimeFiles();
+        byte[] lockBytes = files["provenance/cw-cgroup-dir/csharp-hls-cgroup-helper-runtime-lock.v1.json"];
+        using JsonDocument helperLock = JsonDocument.Parse(lockBytes);
+        JsonElement helper = helperLock.RootElement;
+        components["cgroupHelper"] = new JsonObject
+        {
+            ["lockSha256"] = Sha(lockBytes),
+            ["lockPath"] = "provenance/cw-cgroup-dir/csharp-hls-cgroup-helper-runtime-lock.v1.json",
+            ["sourceCommit"] = helper.GetProperty("sourceCommit").GetString(),
+            ["sourceSnapshotSha256"] = helper.GetProperty("sourceSnapshotSha256").GetString(),
+            ["sourceSha256"] = helper.GetProperty("sourceSha256").GetString(),
+            ["licenseSha256"] = helper.GetProperty("licenseSha256").GetString(),
+            ["buildReceiptSha256"] = helper.GetProperty("buildReceiptSha256").GetString(),
+            ["toolchainIdentitySha256"] = helper.GetProperty("toolchainIdentitySha256").GetString(),
+            ["binaryPath"] = helper.GetProperty("binaryPath").GetString(),
+            ["binarySha256"] = helper.GetProperty("binarySha256").GetString(),
+            ["binaryBytes"] = helper.GetProperty("binaryBytes").GetInt64(),
+            ["fileCount"] = helper.GetProperty("fileCount").GetInt32(),
+            ["totalBytes"] = helper.GetProperty("totalBytes").GetInt64()
+        };
+        document["pathEncoding"] = "percent-utf8-upper-hex-v1";
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(document);
+        string path = Path.Combine(stage, "route-v9-" + Guid.NewGuid().ToString("N") + ".json");
+        await File.WriteAllBytesAsync(path, bytes);
+        return v8 with { RuntimeLockFilePath = path, RuntimeLockSha256 = Sha(bytes) };
+    }
+
+    private static async Task<CSharpHlsGeneratorRouteProfile> MutateV9HelperShaAsync(string stage,
+        CSharpHlsGeneratorRouteProfile profile)
+    {
+        JsonObject document = JsonNode.Parse(await File.ReadAllBytesAsync(profile.RuntimeLockFilePath))!.AsObject();
+        document["components"]!["cgroupHelper"]!["binarySha256"] = new string('0', 64);
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(document);
+        string path = Path.Combine(stage, "route-v9-mutated-" + Guid.NewGuid().ToString("N") + ".json");
+        await File.WriteAllBytesAsync(path, bytes);
+        return profile with { RuntimeLockFilePath = path, RuntimeLockSha256 = Sha(bytes) };
+    }
+
     private static SortedDictionary<string, byte[]> WithPackageInventory(SortedDictionary<string, byte[]> files)
     {
         SortedDictionary<string, byte[]> clone = new(files, StringComparer.Ordinal);
@@ -253,7 +411,8 @@ internal static class GeneratorRouteLockV2Smoke
 
     private static byte[] SerializePackageInventory(SortedDictionary<string, byte[]> files, List<object>? selectedRows = null)
     {
-        object[] rows = selectedRows?.ToArray() ?? files.Where(pair => pair.Key.StartsWith("usr/", StringComparison.Ordinal))
+        object[] rows = selectedRows?.ToArray() ?? files.Where(pair => pair.Key.StartsWith("usr/", StringComparison.Ordinal) &&
+                pair.Key != "usr/bin/cw-cgroup-dir")
             .Select(pair => (object)new
             {
                 path = pair.Key, bytes = pair.Value.LongLength, sha256 = Sha(pair.Value),
@@ -269,7 +428,8 @@ internal static class GeneratorRouteLockV2Smoke
 
     private static string ComputeSystemTreeSha(SortedDictionary<string, byte[]> files)
     {
-        object[] rows = files.Where(pair => pair.Key.StartsWith("usr/", StringComparison.Ordinal))
+        object[] rows = files.Where(pair => pair.Key.StartsWith("usr/", StringComparison.Ordinal) &&
+                pair.Key != "usr/bin/cw-cgroup-dir")
             .Select(pair => (object)new
             {
                 path = pair.Key, bytes = pair.Value.LongLength, sha256 = Sha(pair.Value),
@@ -471,7 +631,7 @@ internal static class GeneratorRouteLockV2Smoke
         string profileSchema = version == 1 ? CSharpHlsGeneratorRouteHost.ProfileSchema : CSharpHlsGeneratorRouteHost.ProfileSchemaV2;
         CSharpHlsGeneratorRouteProfile profile = new(profileSchema, version >= 4 ? "Ubuntu-26.04" : "Ubuntu", runtime, lockPath, Sha(lockBytes),
             SourceSnapshot, Path.Combine(stage, "pins.json"), new string('7', 64),
-            Path.Combine(stage, "trusted.pem"), new string('8', 64), "smoke-key", "/sys/fs/cgroup",
+            Path.Combine(stage, "trusted.pem"), new string('8', 64), "smoke-key", "/sys/fs/cgroup/cw.slice/cw-roslyn.slice/service",
             "/root/cw-work", "/etc/cw-budget", "/etc/cw-signing-key")
         {
             SourceHead = version >= 2 ? SourceHead : null,
@@ -503,6 +663,77 @@ internal static class GeneratorRouteLockV2Smoke
         if (!refused) throw new InvalidDataException("Generator route v2 accepted " + subject + ".");
     }
 
+    private static async Task<CSharpHlsGeneratorRouteProfile> RebindLockSchemaAsync(string stage,
+        CSharpHlsGeneratorRouteProfile profile, string schema, bool includePathEncoding)
+    {
+        JsonObject lockDocument = JsonNode.Parse(await File.ReadAllBytesAsync(profile.RuntimeLockFilePath))!.AsObject();
+        lockDocument["schema"] = schema;
+        if (includePathEncoding) lockDocument["pathEncoding"] = "percent-utf8-upper-hex-v1";
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(lockDocument);
+        string path = Path.Combine(stage, "route-rebound-" + Guid.NewGuid().ToString("N") + ".json");
+        await File.WriteAllBytesAsync(path, bytes);
+        return profile with { RuntimeLockFilePath = path, RuntimeLockSha256 = Sha(bytes) };
+    }
+
+    private static async Task<CSharpHlsGeneratorRouteProfile> RebindCaptureLinkedV8Async(string stage,
+        CSharpHlsGeneratorRouteProfile profile)
+    {
+        JsonObject document = JsonNode.Parse(await File.ReadAllBytesAsync(profile.RuntimeLockFilePath))!.AsObject();
+        document["schema"] = CSharpHlsGeneratorRouteHost.LockSchemaV8;
+        document["pathEncoding"] = "percent-utf8-upper-hex-v1";
+        JsonObject components = document["components"]!.AsObject();
+        JsonObject capture = components["capture"]!.AsObject();
+        capture["fileCount"] = 1;
+        capture["totalBytes"] = Encoding.UTF8.GetByteCount("sdk-fixture");
+        JsonObject core = components["core"]!.AsObject();
+        JsonObject toolchain = core["buildToolchain"]!.AsObject();
+        toolchain["schema"] = "circuitweave.csharp-hls-build-toolchain/v2";
+        toolchain["sdkFileCount"] = 1;
+        toolchain["sdkTotalBytes"] = Encoding.UTF8.GetByteCount("sdk-fixture");
+        toolchain["sdkTreeSha256"] = ComputeFixtureSdkTreeSha();
+        toolchain["captureAcquisition"] = new JsonObject
+        {
+            ["lockSha256"] = capture["lockSha256"]!.GetValue<string>(),
+            ["receiptSha256"] = capture["acquisitionReceiptSha256"]!.GetValue<string>(),
+            ["manifestSha256"] = capture["manifestSha256"]!.GetValue<string>(),
+            ["treeSha256"] = capture["treeSha256"]!.GetValue<string>(),
+            ["fileCount"] = 1,
+            ["totalBytes"] = Encoding.UTF8.GetByteCount("sdk-fixture")
+        };
+        return await WriteReboundAsync(stage, profile, document);
+    }
+
+    private static string ComputeFixtureSdkTreeSha()
+    {
+        // SHA-256 of the canonical singleton SDK inventory row used by the v8 fixture.
+        return "a637e92d5a370b1f66c26ad7c72e527274117e62f82f08077790d87e2df95c58";
+    }
+
+    private static async Task<CSharpHlsGeneratorRouteProfile> MutateV8CapturePinAsync(string stage,
+        CSharpHlsGeneratorRouteProfile profile)
+    {
+        JsonObject document = JsonNode.Parse(await File.ReadAllBytesAsync(profile.RuntimeLockFilePath))!.AsObject();
+        document["components"]!["core"]!["buildToolchain"]!["captureAcquisition"]!["treeSha256"] = new string('0', 64);
+        return await WriteReboundAsync(stage, profile, document);
+    }
+
+    private static async Task<CSharpHlsGeneratorRouteProfile> MutateV8SdkTreeAsync(string stage,
+        CSharpHlsGeneratorRouteProfile profile)
+    {
+        JsonObject document = JsonNode.Parse(await File.ReadAllBytesAsync(profile.RuntimeLockFilePath))!.AsObject();
+        document["components"]!["core"]!["buildToolchain"]!["sdkTreeSha256"] = new string('0', 64);
+        return await WriteReboundAsync(stage, profile, document);
+    }
+
+    private static async Task<CSharpHlsGeneratorRouteProfile> WriteReboundAsync(string stage,
+        CSharpHlsGeneratorRouteProfile profile, JsonObject document)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(document);
+        string path = Path.Combine(stage, "route-rebound-" + Guid.NewGuid().ToString("N") + ".json");
+        await File.WriteAllBytesAsync(path, bytes);
+        return profile with { RuntimeLockFilePath = path, RuntimeLockSha256 = Sha(bytes) };
+    }
+
     private static async Task VerifyProfileSchemaAsync(string stage, CSharpHlsGeneratorRouteProfile profile, int version)
     {
         string profilePath = Path.Combine(stage, "profile-v" + version + "-" + Guid.NewGuid().ToString("N") + ".json");
@@ -523,6 +754,15 @@ internal static class GeneratorRouteLockV2Smoke
         await File.WriteAllBytesAsync(profilePath, profileBytes);
         CSharpHlsGeneratorRouteProfile parsed = await CSharpHlsGeneratorRouteHost.ReadProfileAsync(profilePath, Sha(profileBytes));
         if (parsed.Schema != profile.Schema) throw new InvalidDataException("Generator route profile version did not survive strict read.");
+        JsonObject invalidCgroup = JsonNode.Parse(profileBytes)!.AsObject();
+        invalidCgroup["cgroupRootWsl"] = "/cw.slice/cw-roslyn.slice/service";
+        byte[] invalidCgroupBytes = JsonSerializer.SerializeToUtf8Bytes(invalidCgroup);
+        string invalidCgroupPath = Path.Combine(stage, "profile-v" + version + "-cgroup-" + Guid.NewGuid().ToString("N") + ".json");
+        await File.WriteAllBytesAsync(invalidCgroupPath, invalidCgroupBytes);
+        bool cgroupRefused = false;
+        try { _ = await CSharpHlsGeneratorRouteHost.ReadProfileAsync(invalidCgroupPath, Sha(invalidCgroupBytes)); }
+        catch (InvalidDataException) { cgroupRefused = true; }
+        if (!cgroupRefused) throw new InvalidDataException("Generator route profile accepted a cgroup root outside /sys/fs/cgroup.");
         JsonObject oneOverride = JsonNode.Parse(profileBytes)!.AsObject();
         oneOverride["pythonRelativePath"] = "usr/local/bin/python3";
         byte[] overrideBytes = JsonSerializer.SerializeToUtf8Bytes(oneOverride);
@@ -543,6 +783,82 @@ internal static class GeneratorRouteLockV2Smoke
             catch (InvalidDataException) { refused = true; }
             if (!refused) throw new InvalidDataException("Generator route v2 profile accepted an unknown field.");
         }
+        if (profile.Schema == CSharpHlsGeneratorRouteHost.ProfileSchemaV3)
+        {
+            JsonObject missingAlias = JsonNode.Parse(profileBytes)!.AsObject();
+            if (!missingAlias.Remove("wslDistributionName"))
+                throw new InvalidDataException("v3 profile smoke fixture did not serialize its WSL distribution alias: " +
+                    Encoding.UTF8.GetString(profileBytes));
+            await RefuseProfileDocumentAsync(stage, version, missingAlias,
+                "v3 profile with a missing WSL distribution alias");
+            JsonObject reboundAlias = JsonNode.Parse(profileBytes)!.AsObject();
+            reboundAlias["wslDistributionName"] = "Debian";
+            await RefuseProfileDocumentAsync(stage, version, reboundAlias,
+                "v3 profile with an unsupported or rebound WSL distribution alias");
+        }
+    }
+
+    private static async Task RefuseProfileDocumentAsync(string stage, int version, JsonObject document, string subject)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(document);
+        string path = Path.Combine(stage, "profile-v" + version + "-invalid-" + Guid.NewGuid().ToString("N") + ".json");
+        await File.WriteAllBytesAsync(path, bytes);
+        bool refused = false;
+        try { _ = await CSharpHlsGeneratorRouteHost.ReadProfileAsync(path, Sha(bytes)); }
+        catch (InvalidDataException) { refused = true; }
+        if (!refused) throw new InvalidDataException("Generator route profile accepted " + subject + ".");
+    }
+
+    private static async Task VerifyWslTargetDistributionAsync()
+    {
+        string systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ??
+            throw new InvalidDataException("SystemRoot is required for WSL identity smoke.");
+        string wslExe = Path.Combine(systemRoot, "System32", "wsl.exe");
+        Dictionary<string, string> environment = new(StringComparer.OrdinalIgnoreCase)
+        { ["SystemRoot"] = systemRoot, ["WINDIR"] = systemRoot, ["PATH"] = Path.Combine(systemRoot, "System32") };
+        byte[] ubuntu26 = Encoding.UTF8.GetBytes("ID=ubuntu\nVERSION_ID=\"26.04\"\n");
+        StubRunner positive = new((launch, _) =>
+        {
+            if (!launch.Arguments.SequenceEqual(["--distribution", "Ubuntu", "--user", "root", "--exec", "/usr/bin/cat", "--", "/etc/os-release"]))
+                throw new InvalidDataException("WSL release probe did not use the exact registered distro alias and fixed os-release path.");
+            return Task.FromResult(new ToolProcessResult(0, ubuntu26, [], false));
+        });
+        await CSharpHlsGeneratorRouteHost.VerifyWslTargetDistributionAsync(positive, wslExe, "Ubuntu", "26.04",
+            environment, CancellationToken.None);
+        if (positive.Count != 1) throw new InvalidDataException("WSL target-release smoke did not issue exactly one probe.");
+
+        StubRunner wrongRelease = new((_, _) => Task.FromResult(new ToolProcessResult(0,
+            Encoding.UTF8.GetBytes("ID=ubuntu\nVERSION_ID=\"24.04\"\n"), [], false)));
+        bool releaseRefused = false;
+        try
+        {
+            await CSharpHlsGeneratorRouteHost.VerifyWslTargetDistributionAsync(wrongRelease, wslExe, "Ubuntu",
+                "26.04", environment, CancellationToken.None);
+        }
+        catch (InvalidDataException) { releaseRefused = true; }
+        if (!releaseRefused) throw new InvalidDataException("WSL target-release smoke accepted a distro release that differs from the route lock.");
+
+        StubRunner wrongId = new((_, _) => Task.FromResult(new ToolProcessResult(0,
+            Encoding.UTF8.GetBytes("ID=debian\nVERSION_ID=\"26.04\"\n"), [], false)));
+        bool idRefused = false;
+        try
+        {
+            await CSharpHlsGeneratorRouteHost.VerifyWslTargetDistributionAsync(wrongId, wslExe, "Ubuntu",
+                "26.04", environment, CancellationToken.None);
+        }
+        catch (InvalidDataException) { idRefused = true; }
+        if (!idRefused) throw new InvalidDataException("WSL target-release smoke accepted a non-Ubuntu distribution.");
+
+        StubRunner noLaunch = new((_, _) => throw new InvalidDataException("Invalid alias should be rejected before process launch."));
+        bool aliasRefused = false;
+        try
+        {
+            await CSharpHlsGeneratorRouteHost.VerifyWslTargetDistributionAsync(noLaunch, wslExe, "Ubuntu;26.04",
+                "26.04", environment, CancellationToken.None);
+        }
+        catch (InvalidDataException) { aliasRefused = true; }
+        if (!aliasRefused || noLaunch.Count != 0)
+            throw new InvalidDataException("WSL target-release smoke accepted a malformed alias or launched before rejecting it.");
     }
 
     private static string Sha(ReadOnlySpan<byte> bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
