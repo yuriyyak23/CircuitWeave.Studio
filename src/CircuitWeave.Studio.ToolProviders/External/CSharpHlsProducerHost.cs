@@ -1107,12 +1107,21 @@ public static partial class CSharpHlsProducerHost
                     throw new InvalidDataException("Core producer atomicReceipt pointer has duplicate or unsupported fields.");
             if (pointerFields.Count != 3 ||
                 !atomicReceipt.TryGetProperty("schema", out JsonElement atomicSchema) || atomicSchema.ValueKind != JsonValueKind.String ||
-                atomicSchema.GetString() != "circuitweave.csharp-hls-atomic-receipt/v1" ||
+                atomicSchema.GetString() is not ("circuitweave.csharp-hls-atomic-receipt/v1" or
+                    "circuitweave.csharp-hls-atomic-receipt/v2" or
+                    "circuitweave.csharp-hls-atomic-receipt/v3" or
+                    "circuitweave.csharp-hls-atomic-receipt/v4") ||
                 !atomicReceipt.TryGetProperty("artifactId", out JsonElement atomicId) || atomicId.ValueKind != JsonValueKind.String ||
                 atomicId.GetString() != "csharp-hls-atomic-receipt" ||
                 !atomicReceipt.TryGetProperty("sha256", out JsonElement atomicSha) || atomicSha.ValueKind != JsonValueKind.String ||
                 atomicSha.GetString() is not { } digest || !Regex.IsMatch(digest, @"\A[a-fA-F0-9]{64}\z", RegexOptions.CultureInvariant))
-                throw new InvalidDataException("Core producer atomicReceipt pointer schema, artifact ID, or SHA-256 is invalid.");
+                throw new InvalidDataException("Core producer atomicReceipt pointer schema, artifact ID, or SHA-256 is invalid (schema='" +
+                    (atomicReceipt.TryGetProperty("schema", out JsonElement diagnosticSchema) && diagnosticSchema.ValueKind == JsonValueKind.String
+                        ? diagnosticSchema.GetString() : "<missing-or-non-string>") + "', artifactId='" +
+                    (atomicReceipt.TryGetProperty("artifactId", out JsonElement diagnosticId) && diagnosticId.ValueKind == JsonValueKind.String
+                        ? diagnosticId.GetString() : "<missing-or-non-string>") + "', sha256Length=" +
+                    (atomicReceipt.TryGetProperty("sha256", out JsonElement diagnosticSha) && diagnosticSha.ValueKind == JsonValueKind.String
+                        ? diagnosticSha.GetString()!.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) : "<missing-or-non-string>") + ").");
             atomicReceiptSha256 = digest;
         }
         byte[] receiptBytes = Encoding.UTF8.GetBytes(receipt.GetRawText());

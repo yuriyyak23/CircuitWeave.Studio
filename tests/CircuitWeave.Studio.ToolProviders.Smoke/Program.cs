@@ -194,6 +194,345 @@ static void RunProjectCaptureReceiptSmoke()
     Console.WriteLine("PASS project capture receipt binds request capture SHA, TFM/configuration and Core/WSL identities; mismatch refused.");
 }
 
+static void AssertCSharpHlsSourceHwirMappingEvidence(StudioWorkspaceSession session)
+{
+    StudioArtifactInspection mapInspection = session.Artifacts.Single(item =>
+        item.Artifact.Id == CSharpHlsDesignIndexReader.LocationMapArtifactId &&
+        item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance);
+    StudioArtifactInspection indexInspection = session.Artifacts.Single(item =>
+        item.Artifact.Id == CSharpHlsDesignIndexReader.ArtifactId &&
+        item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance);
+    byte[] indexBytes = File.ReadAllBytes(indexInspection.AbsolutePath);
+    byte[] locationMapBytes = File.ReadAllBytes(mapInspection.AbsolutePath);
+    JsonObject original = JsonNode.Parse(indexBytes)!.AsObject();
+    JsonObject? partialRoot = original["roots"]!.AsArray().Select(item => item!.AsObject()).FirstOrDefault(root =>
+        root["sourceHwirMappingStatus"]?.GetValue<string>() == "Partial" &&
+        root["sourceHwirMappings"] is JsonArray mappings && mappings.Count > 0);
+    if (session.CSharpHlsDesignIndex is null || partialRoot is null)
+        throw new InvalidDataException("Studio loader did not admit a publication with a validated Partial source-to-HWIR mapping.");
+
+    void AssertMalformedIndexRefused(string mutation, Action<JsonObject> mutate,
+        bool omitSources = false, bool omitInventory = false, bool omitHwirBytes = false,
+        Action<JsonObject, JsonObject>? mutateHwir = null)
+    {
+        JsonObject document = JsonNode.Parse(indexBytes)!.AsObject();
+        JsonObject selected = document["roots"]!.AsArray().Select(item => item!.AsObject())
+            .Single(root => root["rootId"]?.GetValue<string>() == partialRoot["rootId"]!.GetValue<string>());
+        mutate(selected);
+        string? tempHwirPath = null;
+        StudioArtifactInspection? changedHwirInspection = null;
+        if (mutateHwir is not null)
+        {
+            StudioArtifactInspection hwirInspection = session.Artifacts.Single(item => item.Artifact.Id ==
+                selected["designArtifactId"]!.GetValue<string>() && item.Artifact.Kind == StudioArtifactKind.HardwareIr);
+            JsonObject design = JsonNode.Parse(File.ReadAllBytes(hwirInspection.AbsolutePath))!.AsObject();
+            mutateHwir(selected, design);
+            byte[] changedHwirBytes = Encoding.UTF8.GetBytes(design.ToJsonString());
+            string changedHwirSha = Convert.ToHexString(SHA256.HashData(changedHwirBytes)).ToLowerInvariant();
+            selected["designArtifactSha256"] = changedHwirSha;
+            selected["canonicalHwirSha256"] = changedHwirSha;
+            foreach (JsonObject row in selected["sourceHwirMappings"]!.AsArray().Select(item => item!.AsObject()))
+                row["canonicalHwirSha256"] = changedHwirSha;
+            tempHwirPath = Path.Combine(Path.GetTempPath(), "cw-mutated-hwir-" + Guid.NewGuid().ToString("N") + ".json");
+            File.WriteAllBytes(tempHwirPath, changedHwirBytes);
+            StudioArtifactReference changedReference = hwirInspection.Artifact with
+            { Sha256 = changedHwirSha, ByteLength = changedHwirBytes.Length };
+            changedHwirInspection = hwirInspection with
+            { Artifact = changedReference, AbsolutePath = tempHwirPath, ActualSha256 = changedHwirSha, ActualSize = changedHwirBytes.Length };
+        }
+        byte[] malformedBytes = Encoding.UTF8.GetBytes(document.ToJsonString());
+        string malformedSha = Convert.ToHexString(SHA256.HashData(malformedBytes)).ToLowerInvariant();
+        StudioArtifactReference malformedReference = indexInspection.Artifact with
+        { Sha256 = malformedSha, ByteLength = malformedBytes.Length };
+        StudioArtifactInspection malformedInspection = indexInspection with
+        { Artifact = malformedReference, ActualSha256 = malformedSha, ActualSize = malformedBytes.Length };
+        StudioArtifactInspection[] malformedArtifacts = session.Artifacts.Select(item =>
+        {
+            if (item == indexInspection) return malformedInspection;
+            if (changedHwirInspection is not null && item.Artifact.Id == changedHwirInspection.Artifact.Id &&
+                item.Artifact.Kind == changedHwirInspection.Artifact.Kind) return changedHwirInspection;
+            if (omitHwirBytes && item.Artifact.Kind == StudioArtifactKind.HardwareIr)
+                return item with { AbsolutePath = Path.Combine(Path.GetTempPath(), "cw-missing-hwir-" + Guid.NewGuid().ToString("N")) };
+            return item;
+        }).ToArray();
+        bool refused = false;
+        try
+        {
+            _ = CSharpHlsDesignIndexReader.Read(malformedBytes, malformedArtifacts, locationMapBytes,
+                omitSources ? null : session.CapturedSourceTexts,
+                session.RtlPreviews, omitInventory ? null : session.SourceInventory);
+        }
+        catch (Exception error) when (error is InvalidDataException or JsonException or IOException) { refused = true; }
+        if (!refused)
+            throw new InvalidDataException("Studio admitted source-to-HWIR mapping with " + mutation + ".");
+        if (tempHwirPath is not null && File.Exists(tempHwirPath)) File.Delete(tempHwirPath);
+    }
+
+    AssertMalformedIndexRefused("a changed source span", root =>
+    {
+        JsonObject row = root["sourceHwirMappings"]!.AsArray()[0]!.AsObject();
+        row["sourceSpanStart"] = row["sourceSpanStart"]!.GetValue<int>() + 1;
+    });
+    AssertMalformedIndexRefused("a coordinated unknown source member", root =>
+    {
+        JsonObject row = root["sourceHwirMappings"]!.AsArray()[0]!.AsObject();
+        row["sourceSymbol"] = "emu8080.Core.Utils.DoesNotExist";
+    }, mutateHwir: (root, design) =>
+    {
+        JsonObject row = root["sourceHwirMappings"]!.AsArray()[0]!.AsObject();
+        JsonObject endpoint = FindHwirEndpoint(design, row["hwirElementKind"]!.GetValue<string>(),
+            row["hwirElementId"]!.GetValue<string>());
+        endpoint["origin"]!["member"] = "DoesNotExist";
+    });
+    AssertMalformedIndexRefused("the conservative Studio endpoint work bound", _ => { }, mutateHwir: (_, design) =>
+    {
+        JsonArray modules = design["modules"]!.AsArray();
+        for (int moduleIndex = 0; moduleIndex < 13; moduleIndex++)
+        {
+            JsonArray nodes = new();
+            for (int nodeIndex = 0; nodeIndex < 8192; nodeIndex++)
+                nodes.Add(new JsonObject { ["id"] = $"bound-{moduleIndex:D2}-{nodeIndex:D4}" });
+            modules.Add(new JsonObject { ["id"] = $"bound-module-{moduleIndex:D2}", ["nodes"] = nodes });
+        }
+    });
+    AssertMalformedIndexRefused("Unmapped status with retained mapping rows", root =>
+        root["sourceHwirMappingStatus"] = "Unmapped");
+    AssertMalformedIndexRefused("Partial status with empty mapping rows", root =>
+        root["sourceHwirMappings"]!.AsArray().Clear());
+    AssertMalformedIndexRefused("missing captured source text", _ => { }, omitSources: true);
+    AssertMalformedIndexRefused("missing captured source inventory", _ => { }, omitInventory: true);
+    AssertMalformedIndexRefused("missing canonical HWIR bytes", _ => { }, omitHwirBytes: true);
+
+    AssertSyntheticMethodMapping("SyntheticZeroProbe", "", "namespace emu8080.Core\n{\n    public static class Utils\n    {\n        public static byte SyntheticZeroProbe() => 0;\n    }\n}",
+        expectAdmitted: true);
+    AssertSyntheticMethodMapping("SyntheticPairProbe", "System.Int32,System.Byte",
+        "namespace emu8080.Core\n{\n    public static class Utils\n    {\n        public static byte SyntheticPairProbe(int first, byte second) => 0;\n    }\n}",
+        expectAdmitted: true);
+    AssertSyntheticMethodMapping("SyntheticPairProbe", "System.Int32,System.SByte",
+        "namespace emu8080.Core\n{\n    public static class Utils\n    {\n        public static byte SyntheticPairProbe(int first, byte second) => 0;\n    }\n}",
+        expectAdmitted: false);
+
+    void AssertSyntheticMethodMapping(string memberName, string metadataParameters, string syntheticSource,
+        bool expectAdmitted)
+    {
+        JsonObject document = JsonNode.Parse(indexBytes)!.AsObject();
+        JsonObject selected = document["roots"]!.AsArray().Select(item => item!.AsObject())
+            .Single(root => root["rootId"]?.GetValue<string>() == partialRoot["rootId"]!.GetValue<string>());
+        JsonObject row = selected["sourceHwirMappings"]!.AsArray()[0]!.AsObject().DeepClone().AsObject();
+        JsonObject design = JsonNode.Parse(File.ReadAllBytes(session.Artifacts.Single(item => item.Artifact.Id ==
+            selected["designArtifactId"]!.GetValue<string>() && item.Artifact.Kind == StudioArtifactKind.HardwareIr).AbsolutePath))!.AsObject();
+        JsonObject endpoint = FindHwirEndpoint(design, row["hwirElementKind"]!.GetValue<string>(),
+            row["hwirElementId"]!.GetValue<string>());
+        JsonObject origin = endpoint["origin"]!.AsObject();
+        string sourcePath = row["sourcePath"]!.GetValue<string>();
+        string originType = origin["type"]!.GetValue<string>();
+        string originAssembly = origin["assembly"]!.GetValue<string>();
+        string sourceIdentity = new string('a', 64);
+        byte[] sourceBytes = Encoding.UTF8.GetBytes(syntheticSource);
+        string sourceSha = Convert.ToHexString(SHA256.HashData(sourceBytes)).ToLowerInvariant();
+        int declarationStart = syntheticSource.IndexOf("public static byte " + memberName, StringComparison.Ordinal);
+        int methodEnd = syntheticSource.IndexOf(';', declarationStart);
+        if (declarationStart < 0 || methodEnd < declarationStart)
+            throw new InvalidDataException("Synthetic source mapping fixture has no complete method declaration.");
+        int line = 1, column = 1;
+        for (int i = 0; i < declarationStart; i++)
+            if (syntheticSource[i] == '\n') { line++; column = 1; }
+            else if (syntheticSource[i] != '\r') column++;
+        int spanLength = methodEnd + 1 - declarationStart;
+        string spanSha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            syntheticSource.Substring(declarationStart, spanLength)))).ToLowerInvariant();
+        string memberId = "M:" + originType + "." + memberName + "(" + metadataParameters + ")";
+
+        origin["path"] = sourcePath;
+        origin["member"] = memberName;
+        origin["identityDigest"] = sourceIdentity;
+        origin["role"] = "Primary";
+        origin["spanStart"] = declarationStart;
+        origin["spanLength"] = spanLength;
+        origin["line"] = line;
+        origin["column"] = column;
+        row["sourceSha256"] = sourceSha;
+        row["sourceSpanStart"] = declarationStart;
+        row["sourceSpanLength"] = spanLength;
+        row["sourceSpanSha256"] = spanSha;
+        row["sourceLine"] = line;
+        row["sourceColumn"] = column;
+        row["sourceSymbol"] = originType + "." + memberName;
+        row["sourceIdentitySha256"] = sourceIdentity;
+        row["sourceRole"] = "Primary";
+        selected["sourcePath"] = sourcePath;
+        selected["sourceSha256"] = sourceSha;
+        selected["symbolIdentitySha256"] = sourceIdentity;
+        JsonArray mappings = selected["sourceHwirMappings"]!.AsArray();
+        mappings.Clear();
+        mappings.Add(row);
+
+        byte[] hwirBytes = Encoding.UTF8.GetBytes(design.ToJsonString());
+        string hwirSha = Convert.ToHexString(SHA256.HashData(hwirBytes)).ToLowerInvariant();
+        selected["designArtifactSha256"] = hwirSha;
+        selected["canonicalHwirSha256"] = hwirSha;
+        row["canonicalHwirSha256"] = hwirSha;
+        byte[] syntheticIndexBytes = Encoding.UTF8.GetBytes(document.ToJsonString());
+        string indexSha = Convert.ToHexString(SHA256.HashData(syntheticIndexBytes)).ToLowerInvariant();
+
+        StudioSourceInventory inventory = session.SourceInventory!;
+        StudioSourceInventorySymbol[] sourceTypes = inventory.Symbols.Where(item => item.Assembly == originAssembly &&
+            (item.Symbol == originType || item.Symbol == "global::" + originType)).Take(2).ToArray();
+        if (sourceTypes.Length != 1)
+            throw new InvalidDataException("Synthetic mapping fixture cannot resolve the captured source type.");
+        string sourceFilePath = inventory.CapturedSourceFiles!.Single(file => file.RelativePath == sourcePath).Path;
+        StudioSourceInventorySymbol[] symbols = inventory.Symbols.Select(item => item == sourceTypes[0]
+            ? item with { Members = (item.Members ?? []).Append(new StudioSourceInventoryMember(memberId, "method", 0,
+                [new StudioSourceInventoryMemberLocation(sourceFilePath, line, column)])).ToArray() }
+            : item).ToArray();
+        StudioCapturedSourceFile[] capturedFiles = inventory.CapturedSourceFiles!.Select(file => file.RelativePath == sourcePath
+            ? file with { Sha256 = sourceSha, Length = sourceBytes.Length }
+            : file).ToArray();
+        StudioSourceInventory syntheticInventory = inventory with { Symbols = symbols, CapturedSourceFiles = capturedFiles };
+        Dictionary<string, string> sourceTexts = new(session.CapturedSourceTexts!, StringComparer.Ordinal)
+        { [sourceFilePath] = syntheticSource };
+
+        string hwirTempPath = Path.Combine(Path.GetTempPath(), "cw-hwir-synthetic-signature-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            File.WriteAllBytes(hwirTempPath, hwirBytes);
+            StudioArtifactInspection hwirInspection = session.Artifacts.Single(item => item.Artifact.Id ==
+                selected["designArtifactId"]!.GetValue<string>() && item.Artifact.Kind == StudioArtifactKind.HardwareIr);
+            StudioArtifactInspection indexInspection = session.Artifacts.Single(item => item.Artifact.Id ==
+                CSharpHlsDesignIndexReader.ArtifactId && item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance);
+            StudioArtifactInspection syntheticHwir = hwirInspection with
+            {
+                Artifact = hwirInspection.Artifact with { Sha256 = hwirSha, ByteLength = hwirBytes.Length },
+                AbsolutePath = hwirTempPath, ActualSha256 = hwirSha, ActualSize = hwirBytes.Length
+            };
+            StudioArtifactInspection syntheticIndexInspection = indexInspection with
+            {
+                Artifact = indexInspection.Artifact with { Sha256 = indexSha, ByteLength = syntheticIndexBytes.Length },
+                ActualSha256 = indexSha, ActualSize = syntheticIndexBytes.Length
+            };
+            StudioArtifactInspection[] artifacts = session.Artifacts.Select(item => item == hwirInspection
+                ? syntheticHwir : item == indexInspection ? syntheticIndexInspection : item).ToArray();
+            bool admitted = false;
+            string? refusal = null;
+            try
+            {
+                _ = CSharpHlsDesignIndexReader.Read(syntheticIndexBytes, artifacts, locationMapBytes,
+                    sourceTexts, session.RtlPreviews, syntheticInventory);
+                admitted = true;
+            }
+            catch (Exception error) when (error is InvalidDataException or JsonException or IOException)
+            { refusal = error.Message; }
+            if (admitted != expectAdmitted)
+                throw new InvalidDataException($"Studio {(admitted ? "admitted" : "refused")} synthetic source signature case {memberId}; expected admission={expectAdmitted}. Reader: {refusal}");
+        }
+        finally { if (File.Exists(hwirTempPath)) File.Delete(hwirTempPath); }
+    }
+
+    AssertDuplicateHwirPropertyRefused();
+
+    void AssertDuplicateHwirPropertyRefused()
+    {
+        StudioArtifactInspection hwirInspection = session.Artifacts.Single(item =>
+            item.Artifact.Kind == StudioArtifactKind.HardwareIr && item.Artifact.Id == partialRoot["designArtifactId"]!.GetValue<string>());
+        byte[] sourceHwir = File.ReadAllBytes(hwirInspection.AbsolutePath);
+        byte[] malformedHwir = Encoding.UTF8.GetBytes("{\"domain\":\"CircuitWeave/HWIR/canonical/v1\"," +
+            Encoding.UTF8.GetString(sourceHwir.AsSpan(1)));
+        string malformedHwirSha = Convert.ToHexString(SHA256.HashData(malformedHwir)).ToLowerInvariant();
+        JsonObject document = JsonNode.Parse(indexBytes)!.AsObject();
+        JsonObject selected = document["roots"]!.AsArray().Select(item => item!.AsObject())
+            .Single(root => root["rootId"]?.GetValue<string>() == partialRoot["rootId"]!.GetValue<string>());
+        selected["designArtifactSha256"] = malformedHwirSha;
+        selected["canonicalHwirSha256"] = malformedHwirSha;
+        foreach (JsonObject row in selected["sourceHwirMappings"]!.AsArray().Select(item => item!.AsObject()))
+            row["canonicalHwirSha256"] = malformedHwirSha;
+        byte[] malformedIndex = Encoding.UTF8.GetBytes(document.ToJsonString());
+        string tempPath = Path.Combine(Path.GetTempPath(), "cw-duplicate-hwir-property-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            File.WriteAllBytes(tempPath, malformedHwir);
+            StudioArtifactReference hwirReference = hwirInspection.Artifact with
+            { Sha256 = malformedHwirSha, ByteLength = malformedHwir.Length };
+            StudioArtifactInspection hwirArtifact = hwirInspection with
+            { Artifact = hwirReference, AbsolutePath = tempPath, ActualSha256 = malformedHwirSha, ActualSize = malformedHwir.Length };
+            StudioArtifactInspection[] artifacts = session.Artifacts.Select(item => item == hwirInspection ? hwirArtifact : item).ToArray();
+            bool refused = false;
+            try
+            {
+                _ = CSharpHlsDesignIndexReader.Read(malformedIndex, artifacts, locationMapBytes,
+                    session.CapturedSourceTexts, session.RtlPreviews, session.SourceInventory);
+            }
+            catch (Exception error) when (error is InvalidDataException or JsonException or IOException) { refused = true; }
+            if (!refused) throw new InvalidDataException("Studio admitted canonical HWIR containing a duplicate domain property.");
+        }
+        finally { if (File.Exists(tempPath)) File.Delete(tempPath); }
+    }
+
+    static JsonObject FindHwirEndpoint(JsonObject design, string kind, string id)
+    {
+        foreach (JsonObject module in design["modules"]!.AsArray().Select(item => item!.AsObject()))
+        {
+            if (kind == "module" && module["id"]?.GetValue<string>() == id) return module;
+            if (kind == "node")
+            {
+                string qualified = module["id"]!.GetValue<string>() + ":";
+                foreach (JsonObject node in module["nodes"]!.AsArray().Select(item => item!.AsObject()))
+                    if (qualified + node["id"]!.GetValue<string>() == id) return node;
+            }
+        }
+        throw new InvalidDataException("Smoke fixture could not locate the selected HWIR endpoint.");
+    }
+}
+
+if (args.Length == 1 && args[0] == "--self-test-csharp-hls-producer-response")
+{
+    static byte[] Response(string schema, string artifactId = "csharp-hls-atomic-receipt",
+        string sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", bool extra = false) =>
+        JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            status = "CandidateOnly", publication = "C:\\candidate\\studio.project.json",
+            receipt = new { schema = "circuitweave.csharp-hls-receipt/v1" },
+            atomicReceipt = extra
+                ? (object)new { schema, artifactId, sha256, unexpected = true }
+                : new { schema, artifactId, sha256 }
+        });
+
+    const string atomicV1 = "circuitweave.csharp-hls-atomic-receipt/v1";
+    const string atomicV4 = "circuitweave.csharp-hls-atomic-receipt/v4";
+    foreach (string supported in new[] { atomicV1, "circuitweave.csharp-hls-atomic-receipt/v2",
+        "circuitweave.csharp-hls-atomic-receipt/v3", atomicV4 })
+    {
+        var parsed = CSharpHlsProducerHost.ReadProducerResponse(Response(supported));
+        if (parsed.AtomicReceiptSha256 != new string('a', 64) || parsed.Publication != "C:\\candidate\\studio.project.json")
+            throw new Exception($"Studio producer response parser did not preserve the supported {supported} atomic receipt pointer.");
+    }
+
+    foreach (byte[] invalid in new[]
+    {
+        Response("circuitweave.csharp-hls-atomic-receipt/v5"),
+        Response(atomicV4, artifactId: "wrong-artifact"),
+        Response(atomicV4, sha256: "not-a-sha256"),
+        Response(atomicV4, extra: true)
+    })
+    {
+        bool refused = false;
+        try { _ = CSharpHlsProducerHost.ReadProducerResponse(invalid); }
+        catch (InvalidDataException) { refused = true; }
+        if (!refused) throw new Exception("Studio producer response parser accepted an invalid atomic receipt pointer.");
+    }
+    Console.WriteLine("PASS producer response parser accepts atomic receipt v1-v4 and refuses unsupported/malformed pointers.");
+    return;
+}
+
+if (args.Length == 2 && args[0] == "--csharp-hls-source-hwir-mapping-smoke")
+{
+    StudioLoadResult<StudioWorkspaceSession> opened = await new StudioWorkspaceLoader().OpenAsync(args[1]);
+    if (!opened.Success || opened.Value is null)
+        throw new InvalidDataException("Studio loader rejected the Source-to-HWIR smoke publication: " + opened.Error);
+    AssertCSharpHlsSourceHwirMappingEvidence(opened.Value);
+    Console.WriteLine("PASS ordinary Studio loader admitted Partial Source-to-HWIR rows and refused tampered/incomplete mapping evidence.");
+    return;
+}
+
 if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
 {
     byte[] stdoutBytes = await File.ReadAllBytesAsync(args[2]);
@@ -418,6 +757,8 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
                 item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance);
             byte[] designIndexBytes = await File.ReadAllBytesAsync(indexInspection.AbsolutePath);
             byte[] locationMapBytes = await File.ReadAllBytesAsync(mapInspection.AbsolutePath);
+            AssertCSharpHlsSourceHwirMappingEvidence(opened.Value);
+            mutationSummary += " and validated Partial source-to-HWIR rows while refusing tampered, empty, Unmapped-with-rows and incomplete evidence";
             void AssertMalformedMapRefused(string mutation, Action<JsonObject> mutate)
             {
                 JsonObject mapDocument = JsonNode.Parse(locationMapBytes)!.AsObject();

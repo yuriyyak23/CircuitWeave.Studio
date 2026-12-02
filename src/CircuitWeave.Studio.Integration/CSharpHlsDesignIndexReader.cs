@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using CircuitWeave.Studio.Contracts;
 
 namespace CircuitWeave.Studio.Integration;
@@ -27,6 +28,9 @@ public static class CSharpHlsDesignIndexReader
     public const string LocationMapArtifactId = "csharp-hls-rtl-location-map";
     public const string LocationMapSchema = "circuitweave.csharp-hls-rtl-location-map/v1";
     private const int MaxBytes = 2 * 1024 * 1024;
+    private const int MaxCanonicalHwirBytes = 32 * 1024 * 1024;
+    // Deliberate consumer work bound; keep lower than the parser's per-module ceiling until the Core semantic limits are bound here.
+    private const int MaxHwirEndpoints = 100_000;
     private static readonly JsonSerializerOptions Options = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -103,6 +107,9 @@ public static class CSharpHlsDesignIndexReader
             else if (root.RtlArtifactId is not null || root.RtlArtifactSha256 is not null)
                 throw new InvalidDataException("Root without candidate RTL declares an RTL artifact.");
 
+            if (isV3)
+                ValidateSourceHwirMappings(root, artifacts, capturedSourceTexts, sourceInventory);
+
             StudioCSharpHlsRtlLocation? exactLocation = null;
             if (!isV3)
             {
@@ -126,6 +133,370 @@ public static class CSharpHlsDesignIndexReader
             throw new InvalidDataException("C# HLS default root is not a published HWIR candidate.");
         return new(index.Schema, index.SnapshotSha256, index.CompanionSha256, index.DefaultRootId, Array.AsReadOnly(roots));
     }
+
+    private static void ValidateSourceHwirMappings(RootDto root,
+        IReadOnlyList<StudioArtifactInspection> artifacts, IReadOnlyDictionary<string, string>? sources,
+        StudioSourceInventory? sourceInventory)
+    {
+        IReadOnlyList<JsonElement> rows = root.SourceHwirMappings ?? [];
+        if (rows.Count > 8192 || root.SourceHwirMappingsOmitted is < 0 or > 100_000)
+            throw new InvalidDataException("Source-to-HWIR mapping count exceeds its bound.");
+        if (root.SourceHwirMappingStatus == "Unmapped")
+        {
+            if (rows.Count != 0)
+                throw new InvalidDataException("Unmapped source-to-HWIR status cannot contain mapping rows.");
+            return;
+        }
+        if (root.SourceHwirMappingStatus != "Partial" || root.Status != "CandidateHwirPublished" ||
+            rows.Count == 0 || !Digest(root.CanonicalHwirSha256) ||
+            !EqualDigest(root.CanonicalHwirSha256, root.DesignArtifactSha256))
+            throw new InvalidDataException("Partial source-to-HWIR status requires a published, digest-bound HWIR and at least one row.");
+        if (sources is null || sourceInventory?.CapturedSourceFiles is not { } capturedFiles ||
+            sourceInventory.Symbols is null)
+            throw new InvalidDataException("Partial source-to-HWIR mappings require captured source bytes and inventory.");
+
+        StudioArtifactInspection hwirArtifact = Unique(artifacts, root.DesignArtifactId!, StudioArtifactKind.HardwareIr);
+        byte[] hwirBytes = ReadBoundedArtifact(hwirArtifact, MaxCanonicalHwirBytes, "canonical HWIR");
+        string hwirSha = Sha(hwirBytes);
+        if (!EqualDigest(hwirSha, root.CanonicalHwirSha256) ||
+            !EqualDigest(hwirSha, hwirArtifact.ActualSha256))
+            throw new InvalidDataException("Source-to-HWIR mappings are not bound to the exact canonical HWIR bytes.");
+
+        Dictionary<(string Kind, string Id), List<JsonElement>> endpoints = [];
+        HashSet<string> moduleIds = new(StringComparer.Ordinal);
+        int endpointCount = 0;
+        using (JsonDocument document = JsonDocument.Parse(hwirBytes, new JsonDocumentOptions { MaxDepth = 64 }))
+        {
+            JsonElement design = document.RootElement;
+            if (HasDuplicateProperties(design))
+                throw new InvalidDataException("Canonical HWIR source mapping input contains duplicate JSON properties.");
+            if (design.ValueKind != JsonValueKind.Object ||
+                Text(design, "domain") != "CircuitWeave/HWIR/canonical/v1" || Text(design, "schemaVersion") != "hwir/v0.1" ||
+                !design.TryGetProperty("modules", out JsonElement modules) || modules.ValueKind != JsonValueKind.Array ||
+                modules.GetArrayLength() is < 1 or > 128)
+                throw new InvalidDataException("Canonical HWIR source mapping input has an invalid envelope.");
+            foreach (JsonElement module in modules.EnumerateArray())
+            {
+                string? moduleId = Text(module, "id");
+                if (moduleId is null || moduleId.Length is < 1 or > 512 ||
+                    !moduleIds.Add(moduleId) ||
+                    !module.TryGetProperty("nodes", out JsonElement nodes) || nodes.ValueKind != JsonValueKind.Array ||
+                    nodes.GetArrayLength() > 8192)
+                    throw new InvalidDataException("Canonical HWIR module endpoint inventory is invalid.");
+                AddEndpoint("module", moduleId, module);
+                foreach (JsonElement node in nodes.EnumerateArray())
+                {
+                    string? nodeId = Text(node, "id");
+                    if (nodeId is null || nodeId.Length is < 1 or > 512)
+                        throw new InvalidDataException("Canonical HWIR node endpoint inventory is invalid.");
+                    AddEndpoint("node", moduleId + ":" + nodeId, node);
+                }
+            }
+        }
+
+        HashSet<(string Kind, string Id)> seenRows = [];
+        foreach (JsonElement row in rows)
+        {
+            if (row.ValueKind != JsonValueKind.Object ||
+                !HasExactProperties(row, "sourcePath", "sourceSha256", "sourceSpanStart", "sourceSpanLength",
+                    "sourceSpanSha256", "sourceLine", "sourceColumn", "sourceSymbol", "sourceIdentitySha256",
+                    "sourceRole", "hwirElementKind", "hwirElementId", "canonicalHwirSha256"))
+                throw new InvalidDataException("Source-to-HWIR mapping row has missing or unknown properties.");
+
+            string? path = Text(row, "sourcePath"), kind = Text(row, "hwirElementKind"), id = Text(row, "hwirElementId");
+            string? sourceSha = Text(row, "sourceSha256"), spanSha = Text(row, "sourceSpanSha256");
+            string? symbol = Text(row, "sourceSymbol"), identity = Text(row, "sourceIdentitySha256"), role = Text(row, "sourceRole");
+            int? spanStart = Integer(row, "sourceSpanStart"), spanLength = Integer(row, "sourceSpanLength");
+            int? line = Integer(row, "sourceLine"), column = Integer(row, "sourceColumn");
+            string? canonicalSha = Text(row, "canonicalHwirSha256");
+            if (!SafeRelativeSourcePath(path) || kind is not ("module" or "node") || id is not { Length: > 0 and <= 512 } ||
+                !Digest(sourceSha) || !Digest(spanSha) || !Digest(identity) || !Digest(canonicalSha) ||
+                !EqualDigest(canonicalSha, hwirSha) || spanStart is < 0 || spanLength is < 1 or > 4 * 1024 * 1024 ||
+                line is < 1 || column is < 1 || symbol is not { Length: > 0 and <= 1024 } ||
+                role is not ("Primary" or "DependencyBody") || !seenRows.Add((kind, id)) ||
+                !endpoints.TryGetValue((kind, id), out List<JsonElement>? matches) || matches.Count != 1 ||
+                !matches[0].TryGetProperty("origin", out JsonElement origin) || origin.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Source-to-HWIR mapping row has an invalid or ambiguous HWIR endpoint.");
+
+            StudioCapturedSourceFile[] identities = capturedFiles.Where(file =>
+                string.Equals(file.RelativePath, path, StringComparison.Ordinal)).Take(2).ToArray();
+            string originAssembly = Text(origin, "assembly")!;
+            string originType = Text(origin, "type")!;
+            string originMember = Text(origin, "member")!;
+            string? sourceText = null;
+            bool hasSourceText = identities.Length == 1 && sources.TryGetValue(identities[0].Path, out sourceText);
+            StudioSourceInventorySymbol[] sourceTypes = sourceInventory.Symbols.Where(item =>
+                item.Assembly == originAssembly &&
+                (item.Symbol == originType || item.Symbol == "global::" + originType)).Take(2).ToArray();
+            string originSymbol = originType + "." + originMember;
+            StudioSourceInventoryMember[] sourceMembers = sourceTypes.Length == 1
+                ? (sourceTypes[0].Members ?? []).Where(member =>
+                    member.Id.StartsWith("M:" + originSymbol + "(", StringComparison.Ordinal) &&
+                    hasSourceText && MemberDeclarationMatches(sourceText!, originMember, member.Id, member.Locations,
+                        identities[0].Path, spanStart!.Value, spanLength!.Value))
+                    .Take(2).ToArray()
+                : [];
+            bool capturedIdentityMatches = identities.Length == 1 && EqualDigest(identities[0].Sha256, sourceSha) &&
+                identities[0].Length >= 1 && !string.IsNullOrWhiteSpace(identities[0].Path);
+            bool originMatches = OriginMatches(origin, path!, symbol!, identity!, role!, spanStart!.Value, spanLength!.Value,
+                line!.Value, column!.Value);
+            bool spanMatches = hasSourceText && sourceText is not null &&
+                SourceSpanMatches(sourceText, spanStart!.Value, spanLength!.Value, line!.Value, column!.Value, spanSha!);
+            if (!capturedIdentityMatches || sourceTypes.Length != 1 ||
+                (role == "Primary" && (path != root.SourcePath || !EqualDigest(sourceSha, root.SourceSha256) ||
+                    !EqualDigest(identity, root.SymbolIdentitySha256))) ||
+                !hasSourceText || sourceText is null || sourceMembers.Length != 1 || !originMatches || !spanMatches)
+                throw new InvalidDataException("Source-to-HWIR mapping row does not match captured source bytes, span, coordinates or origin.");
+        }
+
+        void AddEndpoint(string kind, string id, JsonElement endpoint)
+        {
+            if (++endpointCount > MaxHwirEndpoints)
+                throw new InvalidDataException("Canonical HWIR source mapping endpoint inventory exceeds its bound.");
+            if (endpoints.ContainsKey((kind, id)))
+                throw new InvalidDataException("Canonical HWIR source mapping endpoints are not unique.");
+            endpoints.Add((kind, id), [endpoint.Clone()]);
+        }
+    }
+
+    private static bool HasDuplicateProperties(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            HashSet<string> names = new(StringComparer.Ordinal);
+            foreach (JsonProperty property in element.EnumerateObject())
+                if (!names.Add(property.Name) || HasDuplicateProperties(property.Value)) return true;
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in element.EnumerateArray())
+                if (HasDuplicateProperties(item)) return true;
+        }
+        return false;
+    }
+
+    private static bool MemberDeclarationMatches(string sourceText, string memberName, string memberId,
+        IReadOnlyList<StudioSourceInventoryMemberLocation> inventoryLocations, string sourcePath,
+        int spanStart, int spanLength)
+    {
+        // Kept intentionally narrow: ambiguous or unsupported signatures remain unmapped.
+        int openId = memberId.IndexOf('('), closeId = memberId.IndexOf(')', openId + 1);
+        if (openId < 0 || closeId < 0) return false;
+        string signature = memberId[(openId + 1)..closeId];
+        if (!TryParseMetadataParameterTypes(signature, out string[] requestedTypes)) return false;
+        int matchingDeclarations = 0;
+        foreach (Match nameMatch in Regex.Matches(sourceText,
+            @"\b" + Regex.Escape(memberName) + @"\s*\(", RegexOptions.CultureInvariant))
+        {
+            int open = sourceText.IndexOf('(', nameMatch.Index + nameMatch.Length - 1);
+            int close = MatchingDelimiter(sourceText, open, '(', ')');
+            if (close < 0) continue;
+            if (!TryParseSourceParameterTypes(sourceText[(open + 1)..close], out string[] sourceTypes) ||
+                !sourceTypes.SequenceEqual(requestedTypes, StringComparer.Ordinal)) continue;
+            int body = close + 1;
+            while (body < sourceText.Length && char.IsWhiteSpace(sourceText[body])) body++;
+            int bodyEnd;
+            if (body < sourceText.Length && sourceText[body] == '{')
+                bodyEnd = MatchingDelimiter(sourceText, body, '{', '}');
+            else if (body + 1 < sourceText.Length && sourceText.AsSpan(body).StartsWith("=>", StringComparison.Ordinal))
+                bodyEnd = sourceText.IndexOf(';', body + 2);
+            else continue;
+            if (bodyEnd < 0 || spanLength < 1) continue;
+
+            int lineStart = sourceText.LastIndexOf('\n', Math.Max(0, nameMatch.Index - 1));
+            lineStart = lineStart < 0 ? 0 : lineStart + 1;
+            int declarationStart = lineStart;
+            while (declarationStart < sourceText.Length && sourceText[declarationStart] is ' ' or '\t') declarationStart++;
+            if (spanStart < declarationStart || spanStart > bodyEnd + 1 || spanLength > bodyEnd + 1 - spanStart) continue;
+            int declarationLine = 1, declarationColumn = 1;
+            for (int i = 0; i < declarationStart; i++)
+                if (sourceText[i] == '\n') { declarationLine++; declarationColumn = 1; }
+                else if (sourceText[i] != '\r') declarationColumn++;
+            bool inventoriedDeclaration = inventoryLocations.Any(location =>
+                string.Equals(location.File, sourcePath,
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) &&
+                location.Line == declarationLine && location.Column == declarationColumn);
+            if (!inventoriedDeclaration) continue;
+            matchingDeclarations++;
+        }
+        return matchingDeclarations == 1;
+    }
+
+    private static bool TryParseMetadataParameterTypes(string signature, out string[] types)
+    {
+        if (signature.Length == 0)
+        {
+            types = [];
+            return true;
+        }
+        types = signature.Split(',', StringSplitOptions.None);
+        return types.Length <= 64 && types.All(type => type.Length is > 0 and <= 256 &&
+            Regex.IsMatch(type, @"^(?:global::)?[A-Za-z_][A-Za-z0-9_.]*$", RegexOptions.CultureInvariant));
+    }
+
+    private static bool TryParseSourceParameterTypes(string parameters, out string[] types)
+    {
+        List<string> parts = [];
+        int start = 0, parenDepth = 0;
+        bool lineComment = false, blockComment = false, stringLiteral = false, charLiteral = false,
+            verbatim = false, escaped = false;
+        for (int i = 0; i < parameters.Length; i++)
+        {
+            char current = parameters[i], next = i + 1 < parameters.Length ? parameters[i + 1] : '\0';
+            if (lineComment) { if (current == '\n') lineComment = false; continue; }
+            if (blockComment) { if (current == '*' && next == '/') { blockComment = false; i++; } continue; }
+            if (stringLiteral)
+            {
+                if (verbatim && current == '"' && next == '"') { i++; continue; }
+                if (!verbatim && escaped) { escaped = false; continue; }
+                if (!verbatim && current == '\\') { escaped = true; continue; }
+                if (current == '"') stringLiteral = false;
+                continue;
+            }
+            if (charLiteral)
+            {
+                if (escaped) { escaped = false; continue; }
+                if (current == '\\') { escaped = true; continue; }
+                if (current == '\'') charLiteral = false;
+                continue;
+            }
+            if (current == '/' && next == '/') { lineComment = true; i++; continue; }
+            if (current == '/' && next == '*') { blockComment = true; i++; continue; }
+            if (current == '@' && next == '"') { stringLiteral = true; verbatim = true; i++; continue; }
+            if (current == '"') { stringLiteral = true; verbatim = false; continue; }
+            if (current == '\'') { charLiteral = true; continue; }
+            if (current == '(') parenDepth++;
+            else if (current == ')')
+            {
+                if (--parenDepth < 0) { types = []; return false; }
+            }
+            else if (current == ',' && parenDepth == 0)
+            {
+                parts.Add(parameters[start..i]);
+                start = i + 1;
+            }
+        }
+        if (parenDepth != 0 || lineComment || blockComment || stringLiteral || charLiteral)
+        {
+            types = [];
+            return false;
+        }
+        if (parameters.Trim().Length != 0) parts.Add(parameters[start..]);
+        types = new string[parts.Count];
+        for (int i = 0; i < parts.Count; i++)
+        {
+            Match parameter = Regex.Match(parts[i],
+                @"^\s*(?:this\s+)?(?<type>(?:global::)?[A-Za-z_][A-Za-z0-9_.]*)\s+@?[A-Za-z_][A-Za-z0-9_]*\s*(?:=.*)?$",
+                RegexOptions.CultureInvariant);
+            if (!parameter.Success)
+            {
+                types = [];
+                return false;
+            }
+            types[i] = MetadataType(parameter.Groups["type"].Value);
+        }
+        return types.Length <= 64;
+    }
+
+    private static string MetadataType(string type) => type switch
+    {
+        "byte" => "System.Byte", "sbyte" => "System.SByte", "short" => "System.Int16",
+        "ushort" => "System.UInt16", "int" => "System.Int32", "uint" => "System.UInt32",
+        "long" => "System.Int64", "ulong" => "System.UInt64", "char" => "System.Char",
+        "bool" => "System.Boolean", "float" => "System.Single", "double" => "System.Double",
+        "decimal" => "System.Decimal", "string" => "System.String", "object" => "System.Object",
+        _ => type
+    };
+
+    private static int MatchingDelimiter(string source, int open, char opening, char closing)
+    {
+        if (open < 0 || open >= source.Length || source[open] != opening) return -1;
+        int depth = 0;
+        bool lineComment = false, blockComment = false, stringLiteral = false, charLiteral = false, verbatim = false, escaped = false;
+        for (int i = open; i < source.Length; i++)
+        {
+            char current = source[i], next = i + 1 < source.Length ? source[i + 1] : '\0';
+            if (lineComment) { if (current == '\n') lineComment = false; continue; }
+            if (blockComment) { if (current == '*' && next == '/') { blockComment = false; i++; } continue; }
+            if (stringLiteral)
+            {
+                if (verbatim && current == '"' && next == '"') { i++; continue; }
+                if (!verbatim && escaped) { escaped = false; continue; }
+                if (!verbatim && current == '\\') { escaped = true; continue; }
+                if (current == '"') stringLiteral = false;
+                continue;
+            }
+            if (charLiteral)
+            {
+                if (escaped) { escaped = false; continue; }
+                if (current == '\\') { escaped = true; continue; }
+                if (current == '\'') charLiteral = false;
+                continue;
+            }
+            if (current == '/' && next == '/') { lineComment = true; i++; continue; }
+            if (current == '/' && next == '*') { blockComment = true; i++; continue; }
+            if (current == '@' && next == '"') { stringLiteral = true; verbatim = true; i++; continue; }
+            if (current == '"') { stringLiteral = true; verbatim = false; continue; }
+            if (current == '\'') { charLiteral = true; continue; }
+            if (current == opening) depth++;
+            else if (current == closing && --depth == 0) return i;
+        }
+        return -1;
+    }
+
+    private static byte[] ReadBoundedArtifact(StudioArtifactInspection inspection, int maxBytes, string role)
+    {
+        if (!Path.IsPathFullyQualified(inspection.AbsolutePath))
+            throw new InvalidDataException(role + " artifact path is not absolute.");
+        using FileStream stream = new(inspection.AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.Length is < 1 || stream.Length > maxBytes || stream.Length != inspection.ActualSize)
+            throw new InvalidDataException(role + " artifact changed or exceeds its byte bound.");
+        byte[] bytes = new byte[checked((int)stream.Length)];
+        stream.ReadExactly(bytes);
+        if (!EqualDigest(Sha(bytes), inspection.ActualSha256))
+            throw new InvalidDataException(role + " artifact bytes differ from the loaded manifest inspection.");
+        return bytes;
+    }
+
+    private static bool OriginMatches(JsonElement origin, string path, string symbol, string identity, string role,
+        int spanStart, int spanLength, int line, int column) =>
+        Text(origin, "path") == path && Text(origin, "assembly") is { Length: > 0 } assembly &&
+        Text(origin, "type") is { Length: > 0 } type && Text(origin, "member") is { Length: > 0 } member &&
+        Text(origin, "identityDigest") is { } originIdentity && EqualDigest(originIdentity, identity) &&
+        Text(origin, "role") == role && type + "." + member == symbol &&
+        Integer(origin, "spanStart") == spanStart && Integer(origin, "spanLength") == spanLength &&
+        Integer(origin, "line") == line && Integer(origin, "column") == column;
+
+    private static bool SourceSpanMatches(string source, int start, int length, int line, int column, string spanSha)
+    {
+        if (start < 0 || length < 1 || start > source.Length || length > source.Length - start ||
+            !Coordinates(source, start, line, column)) return false;
+        return EqualDigest(Sha(Encoding.UTF8.GetBytes(source.Substring(start, length))), spanSha);
+    }
+
+    private static bool SafeRelativeSourcePath(string? path) => path is { Length: > 0 and <= 4096 } &&
+        !path.StartsWith('/') && !path.Contains('\\') && !path.Contains(':') && !path.Any(char.IsControl) &&
+        path.Split('/').All(part => part.Length > 0 && part is not ("." or ".."));
+
+    private static bool HasExactProperties(JsonElement element, params string[] names)
+    {
+        HashSet<string> expected = names.ToHashSet(StringComparer.Ordinal);
+        int count = 0;
+        foreach (JsonProperty property in element.EnumerateObject())
+        {
+            count++;
+            if (!expected.Remove(property.Name)) return false;
+        }
+        return count == names.Length && expected.Count == 0;
+    }
+
+    private static string? Text(JsonElement element, string property) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out JsonElement value) &&
+        value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static int? Integer(JsonElement element, string property) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out JsonElement value) &&
+        value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int parsed) ? parsed : null;
 
     private static StudioCSharpHlsRtlLocation ValidateExactRow(RootDto root, LocationMapRowDto row,
         IReadOnlyList<StudioArtifactInspection> artifacts, IReadOnlyDictionary<string, string>? sources,
