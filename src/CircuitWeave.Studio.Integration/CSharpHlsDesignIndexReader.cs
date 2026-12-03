@@ -83,7 +83,7 @@ public static class CSharpHlsDesignIndexReader
             if (map.Schema != LocationMapSchema || !EqualDigest(map.SnapshotSha256, index.SnapshotSha256) ||
                 !EqualDigest(map.CompanionSha256, index.CompanionSha256) || map.Roots is null || map.Roots.Count is < 1 or > 60 ||
                 map.Roots.Select(x => x.RootId).Distinct(StringComparer.Ordinal).Count() != map.Roots.Count ||
-                map.Roots.Any(x => x.Status != "Unmapped") ||
+                map.Roots.Any(x => x.Status is not ("Unmapped" or "ExactLocationCandidate")) ||
                 !map.Roots.SequenceEqual(map.Roots.OrderBy(x => x.RootId, StringComparer.Ordinal)) ||
                 !map.Roots.Select(x => x.RootId).ToHashSet(StringComparer.Ordinal).SetEquals(index.Roots.Select(x => x.RootId)))
                 throw new InvalidDataException("RTL location map snapshot, companion or root inventory does not match the design index.");
@@ -117,13 +117,18 @@ public static class CSharpHlsDesignIndexReader
             }
             else
             {
-                if (root.RtlMapping != "Unmapped")
+                if (root.RtlMapping is not ("Unmapped" or "ExactLocationCandidate"))
                     throw new InvalidDataException("Design-index v3 RTL mapping status is invalid.");
                 LocationMapRowDto row = map!.Roots!.Single(x => x.RootId == root.RootId);
-                if (row.Status != "Unmapped")
+                if (row.Status != root.RtlMapping)
                     throw new InvalidDataException("Design-index RTL mapping status differs from its location map.");
-                if (row.Reason is not { Length: > 0 and <= 512 } || HasEndpoint(row))
-                    throw new InvalidDataException("Unmapped RTL row contains malformed or unexpected endpoints.");
+                if (row.Status == "Unmapped")
+                {
+                    if (row.Reason is not { Length: > 0 and <= 512 } || HasEndpoint(row))
+                        throw new InvalidDataException("Unmapped RTL row contains malformed or unexpected endpoints.");
+                }
+                else
+                    exactLocation = ValidateExactRow(root, row, artifacts, capturedSourceTexts, rtlPreviews, sourceInventory);
             }
             return new StudioCSharpHlsRoot(root.RootId, root.Status, root.Code, Bound(root.Message), root.ModuleName,
                 hwirId, root.DesignArtifactSha256, root.CanonicalHwirSha256, root.RtlStatus, root.RtlMapping,

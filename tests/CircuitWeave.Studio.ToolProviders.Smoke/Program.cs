@@ -194,7 +194,7 @@ static void RunProjectCaptureReceiptSmoke()
     Console.WriteLine("PASS project capture receipt binds request capture SHA, TFM/configuration and Core/WSL identities; mismatch refused.");
 }
 
-static void AssertCSharpHlsSourceHwirMappingEvidence(StudioWorkspaceSession session)
+static void AssertCSharpHlsSourceHwirMappingEvidence(StudioWorkspaceSession session, bool exerciseSyntheticFixtures = true)
 {
     StudioArtifactInspection mapInspection = session.Artifacts.Single(item =>
         item.Artifact.Id == CSharpHlsDesignIndexReader.LocationMapArtifactId &&
@@ -303,14 +303,17 @@ static void AssertCSharpHlsSourceHwirMappingEvidence(StudioWorkspaceSession sess
     AssertMalformedIndexRefused("missing captured source inventory", _ => { }, omitInventory: true);
     AssertMalformedIndexRefused("missing canonical HWIR bytes", _ => { }, omitHwirBytes: true);
 
-    AssertSyntheticMethodMapping("SyntheticZeroProbe", "", "namespace emu8080.Core\n{\n    public static class Utils\n    {\n        public static byte SyntheticZeroProbe() => 0;\n    }\n}",
-        expectAdmitted: true);
-    AssertSyntheticMethodMapping("SyntheticPairProbe", "System.Int32,System.Byte",
-        "namespace emu8080.Core\n{\n    public static class Utils\n    {\n        public static byte SyntheticPairProbe(int first, byte second) => 0;\n    }\n}",
-        expectAdmitted: true);
-    AssertSyntheticMethodMapping("SyntheticPairProbe", "System.Int32,System.SByte",
-        "namespace emu8080.Core\n{\n    public static class Utils\n    {\n        public static byte SyntheticPairProbe(int first, byte second) => 0;\n    }\n}",
-        expectAdmitted: false);
+    if (exerciseSyntheticFixtures)
+    {
+        AssertSyntheticMethodMapping("SyntheticZeroProbe", "", "namespace emu8080.Core\n{\n    public static class Utils\n    {\n        public static byte SyntheticZeroProbe() => 0;\n    }\n}",
+            expectAdmitted: true);
+        AssertSyntheticMethodMapping("SyntheticPairProbe", "System.Int32,System.Byte",
+            "namespace emu8080.Core\n{\n    public static class Utils\n    {\n        public static byte SyntheticPairProbe(int first, byte second) => 0;\n    }\n}",
+            expectAdmitted: true);
+        AssertSyntheticMethodMapping("SyntheticPairProbe", "System.Int32,System.SByte",
+            "namespace emu8080.Core\n{\n    public static class Utils\n    {\n        public static byte SyntheticPairProbe(int first, byte second) => 0;\n    }\n}",
+            expectAdmitted: false);
+    }
 
     void AssertSyntheticMethodMapping(string memberName, string metadataParameters, string syntheticSource,
         bool expectAdmitted)
@@ -499,8 +502,9 @@ if (args.Length == 1 && args[0] == "--self-test-csharp-hls-producer-response")
     const string atomicV1 = "circuitweave.csharp-hls-atomic-receipt/v1";
     const string atomicV4 = "circuitweave.csharp-hls-atomic-receipt/v4";
     const string atomicV5 = "circuitweave.csharp-hls-atomic-receipt/v5";
+    const string atomicV6 = "circuitweave.csharp-hls-atomic-receipt/v6";
     foreach (string supported in new[] { atomicV1, "circuitweave.csharp-hls-atomic-receipt/v2",
-        "circuitweave.csharp-hls-atomic-receipt/v3", atomicV4, atomicV5 })
+        "circuitweave.csharp-hls-atomic-receipt/v3", atomicV4, atomicV5, atomicV6 })
     {
         var parsed = CSharpHlsProducerHost.ReadProducerResponse(Response(supported));
         if (parsed.AtomicReceiptSha256 != new string('a', 64) || parsed.Publication != "C:\\candidate\\studio.project.json")
@@ -509,7 +513,7 @@ if (args.Length == 1 && args[0] == "--self-test-csharp-hls-producer-response")
 
     foreach (byte[] invalid in new[]
     {
-        Response("circuitweave.csharp-hls-atomic-receipt/v6"),
+        Response("circuitweave.csharp-hls-atomic-receipt/v7"),
         Response(atomicV4, artifactId: "wrong-artifact"),
         Response(atomicV4, sha256: "not-a-sha256"),
         Response(atomicV4, extra: true)
@@ -520,7 +524,7 @@ if (args.Length == 1 && args[0] == "--self-test-csharp-hls-producer-response")
         catch (InvalidDataException) { refused = true; }
         if (!refused) throw new Exception("Studio producer response parser accepted an invalid atomic receipt pointer.");
     }
-    Console.WriteLine("PASS producer response parser accepts atomic receipt v1-v5 and refuses unsupported/malformed pointers.");
+    Console.WriteLine("PASS producer response parser accepts atomic receipt v1-v6 and refuses unsupported/malformed pointers.");
     return;
 }
 
@@ -531,6 +535,93 @@ if (args.Length == 2 && args[0] == "--csharp-hls-source-hwir-mapping-smoke")
         throw new InvalidDataException("Studio loader rejected the Source-to-HWIR smoke publication: " + opened.Error);
     AssertCSharpHlsSourceHwirMappingEvidence(opened.Value);
     Console.WriteLine("PASS ordinary Studio loader admitted Partial Source-to-HWIR rows and refused tampered/incomplete mapping evidence.");
+    return;
+}
+
+if (args.Length == 2 && args[0] == "--validate-csharp-hls-source-hwir-mapping")
+{
+    StudioLoadResult<StudioWorkspaceSession> opened = await new StudioWorkspaceLoader().OpenAsync(args[1]);
+    if (!opened.Success || opened.Value is null)
+        throw new InvalidDataException("Studio loader rejected the Source-to-HWIR publication: " + opened.Error);
+    AssertCSharpHlsSourceHwirMappingEvidence(opened.Value, exerciseSyntheticFixtures: false);
+    Console.WriteLine("PASS ordinary Studio loader admitted the actual Source-to-HWIR rows and refused tampered/incomplete mapping evidence.");
+    return;
+}
+
+if (args.Length == 6 && args[0] == "--validate-csharp-hls-attachment-response")
+{
+    byte[] responseBytes = await File.ReadAllBytesAsync(args[2]);
+    StudioLoadResult<StudioWorkspaceSession> opened = await new StudioWorkspaceLoader().OpenAsync(args[1]);
+    if (!opened.Success || opened.Value is null)
+        throw new InvalidDataException("Studio loader rejected the attached publication: " + opened.Error);
+    StudioCSharpHlsPublicationAttachmentResponse attachment = CSharpHlsPublicationAttachmentResponseReader.Read(
+        opened.Value, responseBytes, args[3], args[4], args[5]);
+    if (attachment.Evidence.RtlMapping != "ExactLocationCandidate" || attachment.Evidence.RtlStatus != "CandidateOnly")
+        throw new InvalidDataException("Attachment response promoted or weakened the checked candidate lineage state.");
+
+    List<byte[]> mutations = new();
+    JsonObject atomicPin = JsonNode.Parse(responseBytes)!.AsObject();
+    atomicPin["atomicReceipt"]!["sha256"] = new string('0', 64);
+    mutations.Add(Encoding.UTF8.GetBytes(atomicPin.ToJsonString()));
+    JsonObject wrongMapping = JsonNode.Parse(responseBytes)!.AsObject();
+    wrongMapping["rtl"]!["mapping"] = "Unmapped";
+    mutations.Add(Encoding.UTF8.GetBytes(wrongMapping.ToJsonString()));
+    JsonObject missingField = JsonNode.Parse(responseBytes)!.AsObject();
+    missingField["verification"]!.AsObject().Remove("status");
+    mutations.Add(Encoding.UTF8.GetBytes(missingField.ToJsonString()));
+    string duplicateProperty = Encoding.UTF8.GetString(responseBytes).Replace(
+        "\"status\":\"CandidateOnly\"", "\"status\":\"CandidateOnly\",\"status\":\"CandidateOnly\"", StringComparison.Ordinal);
+    mutations.Add(Encoding.UTF8.GetBytes(duplicateProperty));
+    foreach (byte[] mutation in mutations)
+    {
+        bool refused = false;
+        try { _ = CSharpHlsPublicationAttachmentResponseReader.Read(opened.Value, mutation, args[3], args[4], args[5]); }
+        catch (InvalidDataException) { refused = true; }
+        if (!refused) throw new InvalidDataException("Studio accepted a malformed or tampered attach response.");
+    }
+    StudioArtifactInspection atomicInspection = opened.Value.Artifacts.Single(item =>
+        item.Artifact.Id == "csharp-hls-atomic-receipt" && item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance);
+    JsonObject inconsistentReceipt = JsonNode.Parse(await File.ReadAllBytesAsync(atomicInspection.AbsolutePath))!.AsObject();
+    inconsistentReceipt["rootId"] = "response-root-mismatch";
+    byte[] inconsistentBytes = Encoding.UTF8.GetBytes(inconsistentReceipt.ToJsonString());
+    string inconsistentSha = Convert.ToHexString(SHA256.HashData(inconsistentBytes)).ToLowerInvariant();
+    string inconsistentPath = Path.Combine(Path.GetTempPath(), "cw-attach-receipt-mutation-" + Guid.NewGuid().ToString("N") + ".json");
+    try
+    {
+        await File.WriteAllBytesAsync(inconsistentPath, inconsistentBytes);
+        StudioArtifactReference inconsistentArtifact = atomicInspection.Artifact with { Sha256 = inconsistentSha, ByteLength = inconsistentBytes.Length };
+        StudioArtifactInspection inconsistentInspection = atomicInspection with
+        { Artifact = inconsistentArtifact, AbsolutePath = inconsistentPath, ActualSha256 = inconsistentSha, ActualSize = inconsistentBytes.Length };
+        StudioWorkspaceSession inconsistentSession = opened.Value with
+        {
+            Project = opened.Value.Project with
+            {
+                Artifacts = opened.Value.Project.Artifacts.Select(item => item.Id == inconsistentArtifact.Id && item.Kind == inconsistentArtifact.Kind
+                    ? inconsistentArtifact : item).ToArray()
+            },
+            Artifacts = opened.Value.Artifacts.Select(item => item == atomicInspection ? inconsistentInspection : item).ToArray()
+        };
+        JsonObject inconsistentResponse = JsonNode.Parse(responseBytes)!.AsObject();
+        inconsistentResponse["atomicReceipt"]!["sha256"] = inconsistentSha;
+        bool mismatchRefused = false;
+        try
+        {
+            _ = CSharpHlsPublicationAttachmentResponseReader.Read(inconsistentSession,
+                Encoding.UTF8.GetBytes(inconsistentResponse.ToJsonString()), args[3], args[4], args[5]);
+        }
+        catch (InvalidDataException) { mismatchRefused = true; }
+        if (!mismatchRefused) throw new InvalidDataException("Studio accepted an atomic receipt whose root binding disagrees with publication evidence.");
+    }
+    finally { if (File.Exists(inconsistentPath)) File.Delete(inconsistentPath); }
+    bool oversizedRefused = false;
+    try { _ = CSharpHlsPublicationAttachmentResponseReader.Read(opened.Value, new byte[CSharpHlsPublicationAttachmentResponseReader.MaximumResponseBytes + 1], args[3], args[4], args[5]); }
+    catch (InvalidDataException) { oversizedRefused = true; }
+    if (!oversizedRefused) throw new InvalidDataException("Studio accepted an oversized attach response.");
+    bool producerReceiptRefused = false;
+    try { _ = CSharpHlsProducerReceiptReader.Read(responseBytes, args[3], opened.Value, args[4], args[5], attachment.AtomicReceiptSha256); }
+    catch (InvalidDataException) { producerReceiptRefused = true; }
+    if (!producerReceiptRefused) throw new InvalidDataException("Post-attach response was incorrectly accepted as a producer execution receipt.");
+    Console.WriteLine("PASS post-attach response loader gate; atomic-pin, root/evidence mismatch, mapping, missing, duplicate and oversized mutations refused; producer-receipt reader refused this non-producer response.");
     return;
 }
 
@@ -546,10 +637,10 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
     if (responseRoot.GetProperty("status").GetString() != "CandidateOnly" ||
         pointerSchema is not ("circuitweave.csharp-hls-atomic-receipt/v1" or "circuitweave.csharp-hls-atomic-receipt/v2" or
             "circuitweave.csharp-hls-atomic-receipt/v3" or "circuitweave.csharp-hls-atomic-receipt/v4" or
-            "circuitweave.csharp-hls-atomic-receipt/v5") ||
+            "circuitweave.csharp-hls-atomic-receipt/v5" or "circuitweave.csharp-hls-atomic-receipt/v6") ||
         pointerArtifactId != "csharp-hls-atomic-receipt" ||
         !string.Equals(pointerSha, args[6], StringComparison.OrdinalIgnoreCase))
-        throw new InvalidDataException("Core stdout atomicReceipt pointer differs from the expected v1-v5 contract.");
+        throw new InvalidDataException("Core stdout atomicReceipt pointer differs from the expected v1-v6 contract.");
 
     StudioLoadResult<StudioWorkspaceSession> opened = await new StudioWorkspaceLoader().OpenAsync(args[1]);
     if (!opened.Success || opened.Value is null)
@@ -564,7 +655,14 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
          opened.Value.CSharpHlsDesignIndex?.Roots.SingleOrDefault(root =>
              root.RootId == opened.Value.CSharpHlsDesignIndex.DefaultRootId) is not { RtlMapping: "Unmapped", ExactRtlLocation: null }))
         throw new InvalidDataException("Atomic receipt v4 did not admit CandidateOnly RTL with Unmapped source linkage.");
-    if (pointerSchema == "circuitweave.csharp-hls-atomic-receipt/v5" &&
+    if (pointerSchema == "circuitweave.csharp-hls-atomic-receipt/v6" &&
+        (receipt.PublicationEvidence is not { Schema: CSharpHlsPublicationEvidenceReader.SchemaV4,
+            RtlMapping: "ExactLocationCandidate", SourceHwirRtlEvidence: not null } ||
+         opened.Value.CSharpHlsDesignIndex?.Roots.SingleOrDefault(root =>
+             root.RootId == opened.Value.CSharpHlsDesignIndex.DefaultRootId) is not
+             { RtlMapping: "ExactLocationCandidate", ExactRtlLocation: not null }))
+        throw new InvalidDataException("Atomic receipt v6 did not admit proof-bound ExactLocationCandidate source linkage.");
+    if ((pointerSchema is "circuitweave.csharp-hls-atomic-receipt/v5" or "circuitweave.csharp-hls-atomic-receipt/v6") &&
         responseRoot.GetProperty("receipt").GetProperty("rtl").GetProperty("status").GetString() == "NotRun")
         await BackendEmissionPositivePathSmoke.AssertSyntheticBackendEmissionPositivePath(responseRoot, opened.Value, args[3], args[4], args[5]);
     bool mismatchedPointerRejected = false;
@@ -578,7 +676,8 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
         throw new InvalidDataException("Studio receipt reader accepted a stdout pointer that differs from the manifest artifact SHA.");
     string mutationSummary = "";
     if (pointerSchema is "circuitweave.csharp-hls-atomic-receipt/v2" or "circuitweave.csharp-hls-atomic-receipt/v3" or
-        "circuitweave.csharp-hls-atomic-receipt/v4" or "circuitweave.csharp-hls-atomic-receipt/v5")
+        "circuitweave.csharp-hls-atomic-receipt/v4" or "circuitweave.csharp-hls-atomic-receipt/v5" or
+        "circuitweave.csharp-hls-atomic-receipt/v6")
     {
         StudioArtifactInspection atomicInspection = opened.Value.Artifacts.Single(item =>
             item.Artifact.Id == "csharp-hls-atomic-receipt" &&
@@ -591,7 +690,7 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
         try
         {
             if (pointerSchema is "circuitweave.csharp-hls-atomic-receipt/v3" or "circuitweave.csharp-hls-atomic-receipt/v4" or
-                "circuitweave.csharp-hls-atomic-receipt/v5")
+        "circuitweave.csharp-hls-atomic-receipt/v5" or "circuitweave.csharp-hls-atomic-receipt/v6")
             {
                 JsonObject v2Mutation = JsonNode.Parse(await File.ReadAllBytesAsync(atomicInspection.AbsolutePath))!.AsObject();
                 v2Mutation["schema"] = "circuitweave.csharp-hls-atomic-receipt/v2";
@@ -681,7 +780,8 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
                 throw new InvalidDataException("Studio receipt reader accepted an atomic RTL location-map pin that differs from the manifest artifact.");
             mutationSummary += " and refused a mutated RTL location-map pin";
 
-            if (pointerSchema is "circuitweave.csharp-hls-atomic-receipt/v4" or "circuitweave.csharp-hls-atomic-receipt/v5")
+            if (pointerSchema is "circuitweave.csharp-hls-atomic-receipt/v4" or "circuitweave.csharp-hls-atomic-receipt/v5" or
+                "circuitweave.csharp-hls-atomic-receipt/v6")
             {
                 JsonObject missingMapPin = JsonNode.Parse(await File.ReadAllBytesAsync(atomicInspection.AbsolutePath))!.AsObject();
                 missingMapPin.Remove("rtlLocationMap");
@@ -755,7 +855,7 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
                 mutationSummary += " and refused missing/mismatched publication-evidence v3 map pins";
             }
 
-            if (pointerSchema == "circuitweave.csharp-hls-atomic-receipt/v5")
+            if (pointerSchema is "circuitweave.csharp-hls-atomic-receipt/v5" or "circuitweave.csharp-hls-atomic-receipt/v6")
             {
                 JsonObject atomicDocument = JsonNode.Parse(await File.ReadAllBytesAsync(atomicInspection.AbsolutePath))!.AsObject();
                 JsonNode? emissionPinNode = atomicDocument["backendEmission"];
@@ -768,6 +868,9 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
                 }
                 else
                 {
+                    bool sourceLinkValid = pointerSchema == "circuitweave.csharp-hls-atomic-receipt/v6"
+                        ? receipt.PublicationEvidence is { RtlMapping: "ExactLocationCandidate", SourceHwirRtlEvidence: not null }
+                        : receipt.PublicationEvidence is { RtlMapping: "Unmapped" };
                     if (emissionPinNode is not JsonObject emissionPin ||
                         emissionPin["artifactId"]?.GetValue<string>() != "csharp-hls-backend-emission-evidence")
                         throw new InvalidDataException("Atomic receipt v5 is missing its backend-emission artifact pin.");
@@ -779,8 +882,8 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
                         emissionDocument["status"]?.GetValue<string>() != "CandidateOnly" ||
                         emissionDocument["rootId"]?.GetValue<string>() != atomicDocument["rootId"]?.GetValue<string>() ||
                         emissionDocument["rtl"]?["sha256"]?.GetValue<string>() != atomicDocument["rtl"]?["sha256"]?.GetValue<string>() ||
-                        receipt.PublicationEvidence is not { RtlMapping: "Unmapped" })
-                        throw new InvalidDataException("Studio admitted backend-emission evidence with an incomplete HWIR→RTL handoff or promoted Source→RTL mapping.");
+                        !sourceLinkValid)
+                        throw new InvalidDataException("Studio admitted backend-emission evidence with an incomplete HWIR→RTL handoff or a source mapping unsupported by the receipt version.");
 
                     string emissionTempPath = Path.Combine(Path.GetTempPath(), "cw-backend-emission-mutation-" + Guid.NewGuid().ToString("N") + ".json");
                     string atomicTempPath = Path.Combine(Path.GetTempPath(), "cw-backend-emission-receipt-mutation-" + Guid.NewGuid().ToString("N") + ".json");
@@ -903,11 +1006,18 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
             byte[] designIndexBytes = await File.ReadAllBytesAsync(indexInspection.AbsolutePath);
             byte[] locationMapBytes = await File.ReadAllBytesAsync(mapInspection.AbsolutePath);
             AssertCSharpHlsSourceHwirMappingEvidence(opened.Value);
-            if (pointerSchema == "circuitweave.csharp-hls-atomic-receipt/v5" && opened.Value.SourceInventory is { } sourceInventory)
+            if (pointerSchema == "circuitweave.csharp-hls-atomic-receipt/v5" &&
+                opened.Value.SourceInventory is { } sourceInventory)
             {
-                StudioSourceInventoryMember helper = sourceInventory.Symbols.SelectMany(symbol => symbol.Members ?? [])
-                    .Single(member => member.Id.Contains("Helper.Add(", StringComparison.Ordinal) &&
+                StudioSourceInventoryMember? helper = sourceInventory.Symbols.SelectMany(symbol => symbol.Members ?? [])
+                    .SingleOrDefault(member => member.Id.Contains("Helper.Add(", StringComparison.Ordinal) &&
                         member.Locations.Any(location => location.File.EndsWith("helper.cs", StringComparison.OrdinalIgnoreCase)));
+                if (helper is null)
+                {
+                    mutationSummary += "; helper location mutation is fixture-specific and absent from this captured source inventory";
+                }
+                else
+                {
                 StudioSourceInventory WithHelper(StudioSourceInventoryMember replacement) => sourceInventory with
                 {
                     Symbols = sourceInventory.Symbols.Select(symbol => symbol with
@@ -937,6 +1047,7 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
                 if (!HelperMutationRefused(WithHelper(wrongSignature)))
                     throw new InvalidDataException("Studio accepted a helper inventory location with a mismatched member signature.");
                 mutationSummary += " and admitted a body-expression inventory point while refusing outside-declaration and wrong-signature locations";
+                }
             }
             mutationSummary += " and validated Partial source-to-HWIR rows while refusing tampered, empty, Unmapped-with-rows and incomplete evidence";
             void AssertMalformedMapRefused(string mutation, Action<JsonObject> mutate)
@@ -1344,7 +1455,7 @@ if (args.Length == 4 && args[0] == "--validate-csharp-hls-capture-runtime")
     Console.WriteLine($"PASS locked capture runtime v2/v3 · SDK {snapshot.SdkVersion} · {snapshot.FileCount} files · {snapshot.TotalBytes} bytes · identity {snapshot.IdentitySha256}");
     return;
 }
-if (args.Length == 4 && args[0] == "--csharp-hls-generator-capture-live-host")
+if (args.Length is 4 or 5 && args[0] == "--csharp-hls-generator-capture-live-host")
 {
     CSharpHlsProducerLocalProfile local = await CSharpHlsProducerLocalProfile.ReadAsync(args[1]);
     if (local.GeneratorRouteProfile is null)
@@ -1356,6 +1467,7 @@ if (args.Length == 4 && args[0] == "--csharp-hls-generator-capture-live-host")
     byte[] capture = await File.ReadAllBytesAsync(args[2]);
     byte[] context = await File.ReadAllBytesAsync(args[3]);
     string captureSha = Convert.ToHexString(SHA256.HashData(capture)).ToLowerInvariant();
+    string contextSha = Convert.ToHexString(SHA256.HashData(context)).ToLowerInvariant();
     CSharpHlsGeneratorRouteRun? route = await CSharpHlsGeneratorRouteHost.RunApprovedAsync(
         local.GeneratorRouteProfile, local.ToRuntimeProfile(), capture, context,
         preview => Task.FromResult<CSharpHlsGeneratorRouteApproval?>(preview.ApproveOnce()));
@@ -1381,11 +1493,193 @@ if (args.Length == 4 && args[0] == "--csharp-hls-generator-capture-live-host")
         !string.Equals(run.HostReceipt.GeneratorRouteReceiptSha256,
             Convert.ToHexString(SHA256.HashData(route.ReceiptBytes)).ToLowerInvariant(), StringComparison.OrdinalIgnoreCase))
         throw new InvalidDataException("Producer receipt did not bind the exact attached capture, request and route receipt.");
-    run.KeepPublication();
+    string retainedBundle = "NotRetained";
+    if (args.Length == 5)
+    {
+        string destination = SafeToolPaths.RequireCanonicalAbsolute(args[4]);
+        DirectoryInfo? ancestor = new DirectoryInfo(destination);
+        bool underCoreArtifacts = false;
+        for (DirectoryInfo? current = ancestor; current is not null; current = current.Parent)
+            if (string.Equals(current.Name, "artifacts", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(current.Parent?.Name, "CircuitWeave-main", StringComparison.OrdinalIgnoreCase))
+                underCoreArtifacts = true;
+        if (!underCoreArtifacts) throw new InvalidDataException("Retained live-route output must be placed under Core artifacts.");
+        if (Directory.Exists(destination) || File.Exists(destination)) throw new IOException("Retained output destination already exists.");
+        string parent = Path.GetDirectoryName(destination)!;
+        SafeToolPaths.CheckComponentsNoLinks(parent, directory: true);
+        string staging = destination + ".staging-" + Guid.NewGuid().ToString("N");
+        Directory.CreateDirectory(staging);
+        try
+        {
+            string sourceRoot = Path.GetDirectoryName(run.PublicationPath)!;
+            string copiedRoot = Path.Combine(staging, "publication");
+            Directory.CreateDirectory(copiedRoot);
+            foreach (CSharpHlsHostOutputFile item in run.HostReceipt.OutputFiles)
+            {
+                if (Path.IsPathRooted(item.RelativePath) || item.RelativePath.Contains('\\') ||
+                    item.RelativePath.Split('/').Any(part => part is "" or "." or ".."))
+                    throw new InvalidDataException("Host receipt contains an unsafe publication-relative path.");
+                string sourcePath = Path.GetFullPath(Path.Combine(sourceRoot, item.RelativePath.Replace('/', Path.DirectorySeparatorChar)));
+                string copyPath = Path.GetFullPath(Path.Combine(copiedRoot, item.RelativePath.Replace('/', Path.DirectorySeparatorChar)));
+                if (!sourcePath.StartsWith(Path.GetFullPath(sourceRoot) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                    !copyPath.StartsWith(Path.GetFullPath(copiedRoot) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Publication copy escaped its bounded root.");
+                SafeToolPaths.CheckComponentsNoLinks(sourcePath, directory: false);
+                if ((File.GetAttributes(sourcePath) & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException("Publication copy source became a reparse point after host inspection.");
+                Directory.CreateDirectory(Path.GetDirectoryName(copyPath)!);
+                await using FileStream input = new(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (input.Length != item.Bytes || input.Length > CSharpHlsProducerHost.MaximumPublicationBytes)
+                    throw new InvalidDataException("Publication output changed or exceeded its pinned byte count during retention.");
+                await using (FileStream output = new(copyPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    await input.CopyToAsync(output);
+                    await output.FlushAsync();
+                }
+                await using FileStream verify = new(copyPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (!Convert.ToHexString(await SHA256.HashDataAsync(verify)).Equals(item.Sha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Retained publication file SHA differs from the host receipt.");
+            }
+            byte[] hostReceiptBytes = JsonSerializer.SerializeToUtf8Bytes(run.HostReceipt);
+            byte[] producerReceiptBytes = run.ProducerReceipt.ToArray();
+            byte[] producerResponseBytes = run.ProducerResponse.ToArray();
+            byte[] routeReceiptBytes = route.ReceiptBytes.ToArray();
+            string stdoutSha = Convert.ToHexString(SHA256.HashData(producerResponseBytes)).ToLowerInvariant();
+            if (!stdoutSha.Equals(run.HostReceipt.StandardOutputSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Retained producer response bytes differ from the host-observed stdout SHA.");
+
+            string sourceCapturePath = Path.GetFullPath(args[2]);
+            string sourceContextPath = Path.GetFullPath(args[3]);
+            byte[] currentSourceCapture = await File.ReadAllBytesAsync(sourceCapturePath);
+            byte[] currentSourceContext = await File.ReadAllBytesAsync(sourceContextPath);
+            if (currentSourceCapture.LongLength != capture.LongLength ||
+                !CryptographicOperations.FixedTimeEquals(SHA256.HashData(currentSourceCapture), SHA256.HashData(capture)) ||
+                currentSourceContext.LongLength != context.LongLength ||
+                !CryptographicOperations.FixedTimeEquals(SHA256.HashData(currentSourceContext), SHA256.HashData(context)))
+                throw new InvalidDataException("Retained generator-route source inputs changed after the route consumed their pinned bytes.");
+
+            string attachedCaptureSha = Convert.ToHexString(SHA256.HashData(route.AttachedCaptureBytes)).ToLowerInvariant();
+            string finalRequestSha = Convert.ToHexString(SHA256.HashData(route.FinalRequestBytes)).ToLowerInvariant();
+            string routeReceiptSha = Convert.ToHexString(SHA256.HashData(routeReceiptBytes)).ToLowerInvariant();
+            CSharpHlsGeneratorRouteReceipt hostRouteReceipt = run.HostReceipt.GeneratorRouteReceipt ??
+                throw new InvalidDataException("Producer host receipt is missing the validated generator-route receipt.");
+            byte[] hostRouteReceiptBytes = run.HostReceipt.GeneratorRouteReceiptBytes ??
+                throw new InvalidDataException("Producer host receipt is missing the exact generator-route receipt bytes.");
+            if (!attachedCaptureSha.Equals(route.AttachedCaptureSha256, StringComparison.OrdinalIgnoreCase) ||
+                !attachedCaptureSha.Equals(route.Receipt.AttachedCaptureSha256, StringComparison.OrdinalIgnoreCase) ||
+                !attachedCaptureSha.Equals(hostRouteReceipt.AttachedCaptureSha256, StringComparison.OrdinalIgnoreCase) ||
+                !attachedCaptureSha.Equals(receipt.CaptureSha256, StringComparison.OrdinalIgnoreCase) ||
+                !finalRequestSha.Equals(route.FinalRequestSha256, StringComparison.OrdinalIgnoreCase) ||
+                !finalRequestSha.Equals(route.Receipt.FinalHlsRequestSha256, StringComparison.OrdinalIgnoreCase) ||
+                !finalRequestSha.Equals(hostRouteReceipt.FinalHlsRequestSha256, StringComparison.OrdinalIgnoreCase) ||
+                !finalRequestSha.Equals(run.HostReceipt.RequestSha256, StringComparison.OrdinalIgnoreCase) ||
+                !finalRequestSha.Equals(receipt.RequestSha256, StringComparison.OrdinalIgnoreCase) ||
+                !routeReceiptSha.Equals(route.ReceiptSha256, StringComparison.OrdinalIgnoreCase) ||
+                !routeReceiptSha.Equals(run.HostReceipt.GeneratorRouteReceiptSha256, StringComparison.OrdinalIgnoreCase) ||
+                !routeReceiptSha.Equals(Convert.ToHexString(SHA256.HashData(hostRouteReceiptBytes)), StringComparison.OrdinalIgnoreCase) ||
+                !hostRouteReceiptBytes.AsSpan().SequenceEqual(routeReceiptBytes) ||
+                !route.Receipt.ProducerImageSha256.Equals(run.HostReceipt.ProducerImageSha256, StringComparison.OrdinalIgnoreCase) ||
+                !route.Receipt.ProducerImageSha256.Equals(receipt.ProducerImageSha256, StringComparison.OrdinalIgnoreCase) ||
+                !route.Receipt.ProducerSourceSnapshotSha256.Equals(run.HostReceipt.ProducerSourceSnapshotSha256, StringComparison.OrdinalIgnoreCase) ||
+                !route.Receipt.ProducerSourceSnapshotSha256.Equals(receipt.ProducerSourceSnapshotSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Fresh generator-route input digests do not match the validated route receipt, producer receipt and host receipt.");
+
+            static async Task<(long ByteLength, string Sha256)> WriteAndVerifyExactAsync(string path, byte[] bytes)
+            {
+                await using (FileStream output = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                    65536, FileOptions.WriteThrough))
+                {
+                    await output.WriteAsync(bytes);
+                    await output.FlushAsync();
+                    output.Flush(flushToDisk: true);
+                }
+                byte[] written = await File.ReadAllBytesAsync(path);
+                if (written.LongLength != bytes.LongLength || !written.AsSpan().SequenceEqual(bytes))
+                    throw new InvalidDataException("Staged generator-route evidence bytes differ from the validated in-memory bytes.");
+                return (written.LongLength, Convert.ToHexString(SHA256.HashData(written)).ToLowerInvariant());
+            }
+
+            const string attachedCaptureRelativePath = "generator-route-inputs/attached-capture.json";
+            const string finalRequestRelativePath = "generator-route-inputs/final-request.json";
+            string routeInputsRoot = Path.Combine(staging, "generator-route-inputs");
+            Directory.CreateDirectory(routeInputsRoot);
+            (long attachedCaptureBytes, string attachedCaptureFileSha) = await WriteAndVerifyExactAsync(
+                Path.Combine(routeInputsRoot, "attached-capture.json"), route.AttachedCaptureBytes);
+            (long finalRequestBytes, string finalRequestFileSha) = await WriteAndVerifyExactAsync(
+                Path.Combine(routeInputsRoot, "final-request.json"), route.FinalRequestBytes);
+            if (!attachedCaptureFileSha.Equals(attachedCaptureSha, StringComparison.OrdinalIgnoreCase) ||
+                !attachedCaptureFileSha.Equals(route.Receipt.AttachedCaptureSha256, StringComparison.OrdinalIgnoreCase) ||
+                !attachedCaptureFileSha.Equals(hostRouteReceipt.AttachedCaptureSha256, StringComparison.OrdinalIgnoreCase) ||
+                !finalRequestFileSha.Equals(finalRequestSha, StringComparison.OrdinalIgnoreCase) ||
+                !finalRequestFileSha.Equals(run.HostReceipt.RequestSha256, StringComparison.OrdinalIgnoreCase) ||
+                !finalRequestFileSha.Equals(hostRouteReceipt.FinalHlsRequestSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Staged generator-route evidence digests differ from the validated route and producer receipts.");
+            byte[] routeInputEvidence = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                schema = "circuitweave.studio.generator-route-input-evidence/v1",
+                sourceInputs = new
+                {
+                    capture = new { path = sourceCapturePath, byteLength = capture.LongLength, sha256 = captureSha },
+                    semanticContext = new { path = sourceContextPath, byteLength = context.LongLength, sha256 = contextSha }
+                },
+                attachedCapture = new { path = attachedCaptureRelativePath, byteLength = attachedCaptureBytes, sha256 = attachedCaptureFileSha },
+                finalRequest = new { path = finalRequestRelativePath, byteLength = finalRequestBytes, sha256 = finalRequestFileSha },
+                routeReceipt = new { path = "generator-route-receipt.json", byteLength = routeReceiptBytes.LongLength, sha256 = routeReceiptSha },
+                producerRequestSha256 = run.HostReceipt.RequestSha256,
+                producerImageSha256 = run.HostReceipt.ProducerImageSha256,
+                producerSourceSnapshotSha256 = run.HostReceipt.ProducerSourceSnapshotSha256
+            }, new JsonSerializerOptions { WriteIndented = true });
+            await WriteAndVerifyExactAsync(Path.Combine(staging, "generator-route-input-evidence.v1.json"), routeInputEvidence);
+
+            await File.WriteAllBytesAsync(Path.Combine(staging, "producer-response.stdout.json"), producerResponseBytes);
+            await File.WriteAllBytesAsync(Path.Combine(staging, "producer-receipt.json"), producerReceiptBytes);
+            await File.WriteAllBytesAsync(Path.Combine(staging, "host-receipt.json"), hostReceiptBytes);
+            await File.WriteAllBytesAsync(Path.Combine(staging, "generator-route-receipt.json"), routeReceiptBytes);
+            string copiedManifest = Path.Combine(copiedRoot, "studio.project.json");
+            string copiedManifestSha = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(copiedManifest))).ToLowerInvariant();
+            byte[] retainedEvidence = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                schema = "circuitweave.studio.csharp-hls-retained-live-handoff/v1",
+                status = "CandidateOnly", requestSha256 = receipt.RequestSha256,
+                captureSha256 = receipt.CaptureSha256, producerImageSha256 = receipt.ProducerImageSha256,
+                producerSourceSnapshotSha256 = receipt.ProducerSourceSnapshotSha256,
+                producerResponse = new { path = "producer-response.stdout.json", byteLength = producerResponseBytes.LongLength, sha256 = stdoutSha },
+                producerReceipt = new { path = "producer-receipt.json", byteLength = producerReceiptBytes.LongLength, sha256 = Convert.ToHexString(SHA256.HashData(producerReceiptBytes)).ToLowerInvariant() },
+                hostReceipt = new { path = "host-receipt.json", byteLength = hostReceiptBytes.LongLength, sha256 = Convert.ToHexString(SHA256.HashData(hostReceiptBytes)).ToLowerInvariant() },
+                generatorRouteReceipt = new { path = "generator-route-receipt.json", byteLength = routeReceiptBytes.LongLength, sha256 = Convert.ToHexString(SHA256.HashData(routeReceiptBytes)).ToLowerInvariant() },
+                publication = new { manifestPath = "publication/studio.project.json", manifestSha256 = copiedManifestSha, snapshotSha256 = receipt.SnapshotSha256,
+                    fileCount = run.HostReceipt.OutputFiles.Count, totalBytes = run.HostReceipt.OutputFiles.Sum(file => file.Bytes),
+                    files = run.HostReceipt.OutputFiles.Select(file => new { path = "publication/" + file.RelativePath, file.Bytes, sha256 = file.Sha256 }).ToArray() },
+                routeReceiptSha256 = run.HostReceipt.GeneratorRouteReceiptSha256,
+                atomicReceiptSha256 = run.AtomicReceiptSha256,
+                rtlStatus = receipt.PublicationEvidence!.RtlStatus, rtlMapping = receipt.PublicationEvidence.RtlMapping,
+                verification = "NotRun", qualification = "CandidateOnly"
+            }, new JsonSerializerOptions { WriteIndented = true });
+            await File.WriteAllBytesAsync(Path.Combine(staging, "retained-handoff.json"), retainedEvidence);
+            Directory.Move(staging, destination);
+            retainedBundle = destination;
+            StudioLoadResult<StudioWorkspaceSession> copiedOpen = await new StudioWorkspaceLoader().OpenAsync(
+                Path.Combine(destination, "publication", "studio.project.json"));
+            if (!copiedOpen.Success || copiedOpen.Value is null)
+                throw new InvalidDataException("Studio loader refused the retained copied publication: " + copiedOpen.Error);
+            StudioCSharpHlsProducerReceipt copiedReceipt = CSharpHlsProducerReceiptReader.Read(
+                producerReceiptBytes, run.HostReceipt.RequestSha256, copiedOpen.Value,
+                run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256,
+                run.AtomicReceiptSha256);
+            if (!copiedReceipt.ManifestSha256.Equals(copiedManifestSha, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Copied publication manifest does not match the retained producer receipt.");
+        }
+        catch
+        {
+            if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+            throw;
+        }
+    }
+    else run.KeepPublication();
     Console.WriteLine("PASS exact capture SHA -> Core v2 generator route -> request/factory -> producer -> Studio loader · capture " +
         captureSha + " · attached " + route.Receipt.AttachedCaptureSha256 + " · request " + receipt.RequestSha256 +
         " · route receipt " + run.HostReceipt.GeneratorRouteReceiptSha256 + " · manifest " + receipt.ManifestSha256 +
-        " · snapshot " + receipt.SnapshotSha256);
+        " · snapshot " + receipt.SnapshotSha256 + " · retained " + retainedBundle);
     return;
 }
 if (args.Length is 5 or 7 && args[0] == "--validate-csharp-hls-generator-route-runtime")

@@ -40,6 +40,10 @@ public static class CSharpHlsProducerReceiptReader
     {
         "backendEmission"
     };
+    private static readonly HashSet<string> AtomicReceiptV6Fields = new(AtomicReceiptV5Fields, StringComparer.Ordinal)
+    {
+        "sourceHwirRtlEvidence"
+    };
 
     public static StudioCSharpHlsProducerReceipt Read(ReadOnlyMemory<byte> bytes,
         string expectedRequestSha256, StudioWorkspaceSession session,
@@ -135,7 +139,7 @@ public static class CSharpHlsProducerReceiptReader
         StudioCSharpHlsRoot admittedDefaultRoot = loadedIndex.Roots.SingleOrDefault(item => item.RootId == defaultRoot) ??
             throw new InvalidDataException("Core receipt default root is absent from the loaded design index.");
         if (rtlStatus is not ("CandidateOnly" or "NotRun" or "Refused") ||
-            rtlMapping != "Unmapped" || rtlMapping != admittedDefaultRoot.RtlMapping ||
+            rtlMapping is not ("Unmapped" or "ExactLocationCandidate") || rtlMapping != admittedDefaultRoot.RtlMapping ||
             (defaultRtlId is null) != (defaultRtlSha is null))
             throw new InvalidDataException("Core receipt RTL status or artifact identity is invalid.");
         if (defaultRtlId is not null)
@@ -197,9 +201,14 @@ public static class CSharpHlsProducerReceiptReader
                 publicationEvidence.RootId != defaultRoot)
                 throw new InvalidDataException("Atomic C# HLS publication evidence differs from the post-publication receipt snapshot, companion, capture, or root.");
         }
+        if (rtlMapping == "ExactLocationCandidate" && publicationEvidence is not
+            { Schema: CSharpHlsPublicationEvidenceReader.SchemaV4, SourceHwirRtlEvidence: not null })
+            throw new InvalidDataException("ExactLocationCandidate requires publication evidence v4 with independent source/HWIR/RTL proof.");
         string? atomicReceiptSha256 = ValidateAtomicReceipt(session, expectedAtomicReceiptSha256,
             requestSha, captureSha, producerImageSha256, producerSourceSnapshotSha256,
             snapshotSha, studioSnapshotSha, companionSha, defaultRoot, publicationEvidence, rtl, toolchain);
+        if (rtlMapping == "ExactLocationCandidate" && atomicReceiptSha256 is null)
+            throw new InvalidDataException("ExactLocationCandidate requires an atomic receipt v6 artifact.");
         _ = indexArtifact;
         return new(requestSha, captureSha, snapshotSha, manifestSha, studioSnapshotSha, profile, configuration,
             targetFramework, producerVersion, producerImageSha256, producerSourceSnapshotSha256,
@@ -254,14 +263,16 @@ public static class CSharpHlsProducerReceiptReader
         bool atomicV3 = atomicSchema == "circuitweave.csharp-hls-atomic-receipt/v3";
         bool atomicV4 = atomicSchema == "circuitweave.csharp-hls-atomic-receipt/v4";
         bool atomicV5 = atomicSchema == "circuitweave.csharp-hls-atomic-receipt/v5";
-        HashSet<string> expectedAtomicFields = atomicV5 ? AtomicReceiptV5Fields :
+        bool atomicV6 = atomicSchema == "circuitweave.csharp-hls-atomic-receipt/v6";
+        HashSet<string> expectedAtomicFields = atomicV6 ? AtomicReceiptV6Fields : atomicV5 ? AtomicReceiptV5Fields :
             atomicV2 || atomicV3 || atomicV4 ? AtomicReceiptV2Fields : AtomicReceiptFields;
         if (root.ValueKind != JsonValueKind.Object ||
             root.EnumerateObject().Any(property => !expectedAtomicFields.Contains(property.Name)) ||
             expectedAtomicFields.Any(name => !root.TryGetProperty(name, out _)) ||
             atomicSchema is not ("circuitweave.csharp-hls-atomic-receipt/v1" or
                 "circuitweave.csharp-hls-atomic-receipt/v2" or "circuitweave.csharp-hls-atomic-receipt/v3" or
-                "circuitweave.csharp-hls-atomic-receipt/v4" or "circuitweave.csharp-hls-atomic-receipt/v5") ||
+                "circuitweave.csharp-hls-atomic-receipt/v4" or "circuitweave.csharp-hls-atomic-receipt/v5" or
+                "circuitweave.csharp-hls-atomic-receipt/v6") ||
             String(root, "status", 64) != "CandidateOnly" || String(root, "verificationStatus", 64) != "NotRun")
             throw new InvalidDataException("Atomic producer receipt schema, fields, or qualification status is invalid.");
 
@@ -293,18 +304,30 @@ public static class CSharpHlsProducerReceiptReader
             if (String(root, "rtlMapping", 64) != "Unmapped")
                 throw new InvalidDataException("Atomic producer receipt v2 must retain Unmapped RTL mapping status.");
         }
-        if (atomicV2 || atomicV3 || atomicV4 || atomicV5)
+        if (atomicV2 || atomicV3 || atomicV4 || atomicV5 || atomicV6)
         {
+            if (!atomicV6 && evidence.RtlMapping != "Unmapped")
+                throw new InvalidDataException("Only atomic receipt v6 may admit ExactLocationCandidate mapping.");
             if ((atomicV3 || atomicV4 || atomicV5) && evidence.RtlMapping != "Unmapped")
                 throw new InvalidDataException("Atomic producer receipts v3-v5 must retain Unmapped RTL mapping status until source-to-RTL location evidence is established.");
             StudioCSharpHlsPublicationArtifactPin mapPin = AtomicPin(root, "rtlLocationMap");
             if ((atomicV4 || atomicV5) && (evidence.RtlLocationMap is null || !PinEquals(mapPin, evidence.RtlLocationMap)))
                 throw new InvalidDataException("Atomic producer receipt v4/v5 RTL location-map pin differs from publication evidence v3.");
+            if (atomicV6)
+            {
+                StudioCSharpHlsPublicationArtifactPin proofPin = AtomicPin(root, "sourceHwirRtlEvidence");
+                if (evidence.Schema != CSharpHlsPublicationEvidenceReader.SchemaV4 ||
+                    evidence.RtlMapping != "ExactLocationCandidate" || evidence.SourceHwirRtlEvidence is null ||
+                    !PinEquals(proofPin, evidence.SourceHwirRtlEvidence) || String(root, "rtlMapping", 64) != "ExactLocationCandidate")
+                    throw new InvalidDataException("Atomic receipt v6 source/HWIR/RTL evidence pin or exact mapping differs from publication evidence v4.");
+            }
+            else if (evidence.RtlMapping != "Unmapped")
+                throw new InvalidDataException("Atomic receipts v1-v5 must retain Unmapped RTL mapping status.");
             StudioCSharpHlsDesignIndex loadedIndex = session.CSharpHlsDesignIndex ??
                 throw new InvalidDataException("Loaded publication has no admitted C# HLS design index for its RTL location map.");
             ValidateAtomicRtlLocationMap(session, mapPin, atomicSnapshot, studioSnapshotSha, atomicCompanion,
-                loadedIndex, allowExact: false);
-            if (atomicV5)
+                loadedIndex, allowExact: atomicV6);
+            if (atomicV5 || atomicV6)
                 ValidateBackendEmissionEvidence(session, root, producerRtl, producerToolchain, atomicRoot, studioSnapshotSha,
                     loadedIndex, evidence.RtlStatus, evidence.Rtl);
         }
@@ -471,7 +494,7 @@ public static class CSharpHlsProducerReceiptReader
             string rootId = String(row, "rootId", 128);
             string status = String(row, "status", 64);
             if (!seen.Add(rootId) || StringComparer.Ordinal.Compare(previous, rootId) >= 0 ||
-                status != "Unmapped")
+                (status != "Unmapped" && !(allowExact && status == "ExactLocationCandidate")))
                 throw new InvalidDataException("Atomic producer RTL location-map roots are duplicated, unordered, or invalid.");
             previous = rootId;
             StudioCSharpHlsRoot admitted = index.Roots.SingleOrDefault(item => item.RootId == rootId) ??

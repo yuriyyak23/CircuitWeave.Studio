@@ -308,12 +308,14 @@ public sealed class CSharpHlsProducerRun : IAsyncDisposable
     private int _kept;
     private int _disposed;
     internal CSharpHlsProducerRun(string stageRoot, string publicationPath, byte[] producerReceipt,
-        string? atomicReceiptSha256, CSharpHlsHostReceipt hostReceipt)
+        byte[] producerResponse, string? atomicReceiptSha256, CSharpHlsHostReceipt hostReceipt)
     { StageRoot = stageRoot; PublicationPath = publicationPath; ProducerReceipt = producerReceipt;
-        AtomicReceiptSha256 = atomicReceiptSha256; HostReceipt = hostReceipt; }
+        ProducerResponse = producerResponse; AtomicReceiptSha256 = atomicReceiptSha256; HostReceipt = hostReceipt; }
     private string StageRoot { get; }
     public string PublicationPath { get; }
     public ReadOnlyMemory<byte> ProducerReceipt { get; }
+    /// <summary>Exact bounded stdout bytes from Core, including the response envelope and embedded receipt.</summary>
+    public ReadOnlyMemory<byte> ProducerResponse { get; }
     public string? AtomicReceiptSha256 { get; }
     public CSharpHlsHostReceipt HostReceipt { get; }
 
@@ -985,7 +987,8 @@ public static partial class CSharpHlsProducerHost
             Directory.Delete(inputRoot, recursive: true);
             preview.TransferPublication();
             success = true;
-            return new CSharpHlsProducerRun(stageRoot, manifestPath, receiptBytes, atomicReceiptSha256, hostReceipt);
+            return new CSharpHlsProducerRun(stageRoot, manifestPath, receiptBytes, process.StandardOutput,
+                atomicReceiptSha256, hostReceipt);
         }
         finally
         {
@@ -1111,7 +1114,8 @@ public static partial class CSharpHlsProducerHost
                     "circuitweave.csharp-hls-atomic-receipt/v2" or
                     "circuitweave.csharp-hls-atomic-receipt/v3" or
                     "circuitweave.csharp-hls-atomic-receipt/v4" or
-                    "circuitweave.csharp-hls-atomic-receipt/v5") ||
+                    "circuitweave.csharp-hls-atomic-receipt/v5" or
+                    "circuitweave.csharp-hls-atomic-receipt/v6") ||
                 !atomicReceipt.TryGetProperty("artifactId", out JsonElement atomicId) || atomicId.ValueKind != JsonValueKind.String ||
                 atomicId.GetString() != "csharp-hls-atomic-receipt" ||
                 !atomicReceipt.TryGetProperty("sha256", out JsonElement atomicSha) || atomicSha.ValueKind != JsonValueKind.String ||
