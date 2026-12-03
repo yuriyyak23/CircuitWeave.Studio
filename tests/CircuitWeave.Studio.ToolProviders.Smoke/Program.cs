@@ -498,8 +498,9 @@ if (args.Length == 1 && args[0] == "--self-test-csharp-hls-producer-response")
 
     const string atomicV1 = "circuitweave.csharp-hls-atomic-receipt/v1";
     const string atomicV4 = "circuitweave.csharp-hls-atomic-receipt/v4";
+    const string atomicV5 = "circuitweave.csharp-hls-atomic-receipt/v5";
     foreach (string supported in new[] { atomicV1, "circuitweave.csharp-hls-atomic-receipt/v2",
-        "circuitweave.csharp-hls-atomic-receipt/v3", atomicV4 })
+        "circuitweave.csharp-hls-atomic-receipt/v3", atomicV4, atomicV5 })
     {
         var parsed = CSharpHlsProducerHost.ReadProducerResponse(Response(supported));
         if (parsed.AtomicReceiptSha256 != new string('a', 64) || parsed.Publication != "C:\\candidate\\studio.project.json")
@@ -508,7 +509,7 @@ if (args.Length == 1 && args[0] == "--self-test-csharp-hls-producer-response")
 
     foreach (byte[] invalid in new[]
     {
-        Response("circuitweave.csharp-hls-atomic-receipt/v5"),
+        Response("circuitweave.csharp-hls-atomic-receipt/v6"),
         Response(atomicV4, artifactId: "wrong-artifact"),
         Response(atomicV4, sha256: "not-a-sha256"),
         Response(atomicV4, extra: true)
@@ -519,7 +520,7 @@ if (args.Length == 1 && args[0] == "--self-test-csharp-hls-producer-response")
         catch (InvalidDataException) { refused = true; }
         if (!refused) throw new Exception("Studio producer response parser accepted an invalid atomic receipt pointer.");
     }
-    Console.WriteLine("PASS producer response parser accepts atomic receipt v1-v4 and refuses unsupported/malformed pointers.");
+    Console.WriteLine("PASS producer response parser accepts atomic receipt v1-v5 and refuses unsupported/malformed pointers.");
     return;
 }
 
@@ -544,10 +545,11 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
     string pointerSha = atomicPointer.GetProperty("sha256").GetString() ?? "";
     if (responseRoot.GetProperty("status").GetString() != "CandidateOnly" ||
         pointerSchema is not ("circuitweave.csharp-hls-atomic-receipt/v1" or "circuitweave.csharp-hls-atomic-receipt/v2" or
-            "circuitweave.csharp-hls-atomic-receipt/v3" or "circuitweave.csharp-hls-atomic-receipt/v4") ||
+            "circuitweave.csharp-hls-atomic-receipt/v3" or "circuitweave.csharp-hls-atomic-receipt/v4" or
+            "circuitweave.csharp-hls-atomic-receipt/v5") ||
         pointerArtifactId != "csharp-hls-atomic-receipt" ||
         !string.Equals(pointerSha, args[6], StringComparison.OrdinalIgnoreCase))
-        throw new InvalidDataException("Core stdout atomicReceipt pointer differs from the expected v1/v4 contract.");
+        throw new InvalidDataException("Core stdout atomicReceipt pointer differs from the expected v1-v5 contract.");
 
     StudioLoadResult<StudioWorkspaceSession> opened = await new StudioWorkspaceLoader().OpenAsync(args[1]);
     if (!opened.Success || opened.Value is null)
@@ -557,11 +559,14 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
         args[3], opened.Value, args[4], args[5], pointerSha);
     if (!string.Equals(receipt.AtomicReceiptSha256, pointerSha, StringComparison.OrdinalIgnoreCase))
         throw new InvalidDataException("Studio receipt reader did not preserve the manifest-verified atomic-receipt SHA.");
-    if (pointerSchema == "circuitweave.csharp-hls-atomic-receipt/v4" &&
-        (receipt.PublicationEvidence is not { RtlMapping: "Unmapped", Rtl: not null, RtlLocationMap: not null } ||
+    if ((pointerSchema is "circuitweave.csharp-hls-atomic-receipt/v4" or "circuitweave.csharp-hls-atomic-receipt/v5") &&
+        (receipt.PublicationEvidence is not { RtlMapping: "Unmapped", RtlLocationMap: not null } ||
          opened.Value.CSharpHlsDesignIndex?.Roots.SingleOrDefault(root =>
              root.RootId == opened.Value.CSharpHlsDesignIndex.DefaultRootId) is not { RtlMapping: "Unmapped", ExactRtlLocation: null }))
         throw new InvalidDataException("Atomic receipt v4 did not admit CandidateOnly RTL with Unmapped source linkage.");
+    if (pointerSchema == "circuitweave.csharp-hls-atomic-receipt/v5" &&
+        responseRoot.GetProperty("receipt").GetProperty("rtl").GetProperty("status").GetString() == "NotRun")
+        await BackendEmissionPositivePathSmoke.AssertSyntheticBackendEmissionPositivePath(responseRoot, opened.Value, args[3], args[4], args[5]);
     bool mismatchedPointerRejected = false;
     try
     {
@@ -573,7 +578,7 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
         throw new InvalidDataException("Studio receipt reader accepted a stdout pointer that differs from the manifest artifact SHA.");
     string mutationSummary = "";
     if (pointerSchema is "circuitweave.csharp-hls-atomic-receipt/v2" or "circuitweave.csharp-hls-atomic-receipt/v3" or
-        "circuitweave.csharp-hls-atomic-receipt/v4")
+        "circuitweave.csharp-hls-atomic-receipt/v4" or "circuitweave.csharp-hls-atomic-receipt/v5")
     {
         StudioArtifactInspection atomicInspection = opened.Value.Artifacts.Single(item =>
             item.Artifact.Id == "csharp-hls-atomic-receipt" &&
@@ -585,7 +590,8 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
         string tamperedPath = Path.Combine(Path.GetTempPath(), "cw-atomic-receipt-mutation-" + Guid.NewGuid().ToString("N") + ".json");
         try
         {
-            if (pointerSchema is "circuitweave.csharp-hls-atomic-receipt/v3" or "circuitweave.csharp-hls-atomic-receipt/v4")
+            if (pointerSchema is "circuitweave.csharp-hls-atomic-receipt/v3" or "circuitweave.csharp-hls-atomic-receipt/v4" or
+                "circuitweave.csharp-hls-atomic-receipt/v5")
             {
                 JsonObject v2Mutation = JsonNode.Parse(await File.ReadAllBytesAsync(atomicInspection.AbsolutePath))!.AsObject();
                 v2Mutation["schema"] = "circuitweave.csharp-hls-atomic-receipt/v2";
@@ -675,7 +681,7 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
                 throw new InvalidDataException("Studio receipt reader accepted an atomic RTL location-map pin that differs from the manifest artifact.");
             mutationSummary += " and refused a mutated RTL location-map pin";
 
-            if (pointerSchema == "circuitweave.csharp-hls-atomic-receipt/v4")
+            if (pointerSchema is "circuitweave.csharp-hls-atomic-receipt/v4" or "circuitweave.csharp-hls-atomic-receipt/v5")
             {
                 JsonObject missingMapPin = JsonNode.Parse(await File.ReadAllBytesAsync(atomicInspection.AbsolutePath))!.AsObject();
                 missingMapPin.Remove("rtlLocationMap");
@@ -749,6 +755,145 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
                 mutationSummary += " and refused missing/mismatched publication-evidence v3 map pins";
             }
 
+            if (pointerSchema == "circuitweave.csharp-hls-atomic-receipt/v5")
+            {
+                JsonObject atomicDocument = JsonNode.Parse(await File.ReadAllBytesAsync(atomicInspection.AbsolutePath))!.AsObject();
+                JsonNode? emissionPinNode = atomicDocument["backendEmission"];
+                bool candidateEmission = responseRoot.GetProperty("receipt").GetProperty("rtl").GetProperty("status").GetString() == "CandidateOnly";
+                if (!candidateEmission)
+                {
+                    if (emissionPinNode is not null)
+                        throw new InvalidDataException("Atomic receipt v5 must leave backendEmission null when RTL was not emitted.");
+                    mutationSummary += " and preserved null backend-emission evidence for non-emitted RTL";
+                }
+                else
+                {
+                    if (emissionPinNode is not JsonObject emissionPin ||
+                        emissionPin["artifactId"]?.GetValue<string>() != "csharp-hls-backend-emission-evidence")
+                        throw new InvalidDataException("Atomic receipt v5 is missing its backend-emission artifact pin.");
+                    StudioArtifactInspection emissionInspection = opened.Value.Artifacts.Single(item =>
+                        item.Artifact.Id == "csharp-hls-backend-emission-evidence" &&
+                        item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance);
+                    JsonObject emissionDocument = JsonNode.Parse(await File.ReadAllBytesAsync(emissionInspection.AbsolutePath))!.AsObject();
+                    if (emissionDocument["schema"]?.GetValue<string>() != "circuitweave.csharp-hls-backend-emission-evidence/v1" ||
+                        emissionDocument["status"]?.GetValue<string>() != "CandidateOnly" ||
+                        emissionDocument["rootId"]?.GetValue<string>() != atomicDocument["rootId"]?.GetValue<string>() ||
+                        emissionDocument["rtl"]?["sha256"]?.GetValue<string>() != atomicDocument["rtl"]?["sha256"]?.GetValue<string>() ||
+                        receipt.PublicationEvidence is not { RtlMapping: "Unmapped" })
+                        throw new InvalidDataException("Studio admitted backend-emission evidence with an incomplete HWIR→RTL handoff or promoted Source→RTL mapping.");
+
+                    string emissionTempPath = Path.Combine(Path.GetTempPath(), "cw-backend-emission-mutation-" + Guid.NewGuid().ToString("N") + ".json");
+                    string atomicTempPath = Path.Combine(Path.GetTempPath(), "cw-backend-emission-receipt-mutation-" + Guid.NewGuid().ToString("N") + ".json");
+                    async Task AssertEmissionMutationRefused(string label, Action<JsonObject> mutate)
+                    {
+                        JsonObject changedEmission = (JsonObject)emissionDocument.DeepClone();
+                        mutate(changedEmission);
+                        byte[] changedEmissionBytes = Encoding.UTF8.GetBytes(changedEmission.ToJsonString());
+                        string changedEmissionSha = Convert.ToHexString(SHA256.HashData(changedEmissionBytes)).ToLowerInvariant();
+                        JsonObject changedAtomic = (JsonObject)atomicDocument.DeepClone();
+                        changedAtomic["backendEmission"]!["sha256"] = changedEmissionSha;
+                        byte[] changedAtomicBytes = Encoding.UTF8.GetBytes(changedAtomic.ToJsonString());
+                        string changedAtomicSha = Convert.ToHexString(SHA256.HashData(changedAtomicBytes)).ToLowerInvariant();
+                        await File.WriteAllBytesAsync(emissionTempPath, changedEmissionBytes);
+                        await File.WriteAllBytesAsync(atomicTempPath, changedAtomicBytes);
+
+                        StudioArtifactReference changedEmissionArtifact = emissionInspection.Artifact with
+                        { Sha256 = changedEmissionSha, ByteLength = changedEmissionBytes.Length };
+                        StudioArtifactInspection changedEmissionInspection = emissionInspection with
+                        { Artifact = changedEmissionArtifact, AbsolutePath = emissionTempPath,
+                            ActualSha256 = changedEmissionSha, ActualSize = changedEmissionBytes.Length };
+                        StudioArtifactReference changedAtomicArtifact = atomicInspection.Artifact with
+                        { Sha256 = changedAtomicSha, ByteLength = changedAtomicBytes.Length };
+                        StudioArtifactInspection changedAtomicInspection = atomicInspection with
+                        { Artifact = changedAtomicArtifact, AbsolutePath = atomicTempPath,
+                            ActualSha256 = changedAtomicSha, ActualSize = changedAtomicBytes.Length };
+                        StudioWorkspaceSession changedSession = opened.Value with
+                        {
+                            Project = opened.Value.Project with
+                            {
+                                Artifacts = opened.Value.Project.Artifacts.Select(item =>
+                                    item.Id == changedEmissionArtifact.Id && item.Kind == changedEmissionArtifact.Kind
+                                        ? changedEmissionArtifact
+                                        : item.Id == changedAtomicArtifact.Id && item.Kind == changedAtomicArtifact.Kind
+                                            ? changedAtomicArtifact : item).ToArray()
+                            },
+                            Artifacts = opened.Value.Artifacts.Select(item => item == emissionInspection
+                                ? changedEmissionInspection : item == atomicInspection ? changedAtomicInspection : item).ToArray()
+                        };
+                        bool refused = false;
+                        try
+                        {
+                            _ = CSharpHlsProducerReceiptReader.Read(receiptBytes, args[3], changedSession,
+                                args[4], args[5], changedAtomicSha);
+                        }
+                        catch (InvalidDataException) { refused = true; }
+                        finally
+                        {
+                            if (File.Exists(emissionTempPath)) File.Delete(emissionTempPath);
+                            if (File.Exists(atomicTempPath)) File.Delete(atomicTempPath);
+                        }
+                        if (!refused)
+                            throw new InvalidDataException("Studio accepted backend-emission evidence with " + label + ".");
+                    }
+
+                    await AssertEmissionMutationRefused("a different root identity", value => value["rootId"] = "other-root");
+                    await AssertEmissionMutationRefused("a different canonical HWIR digest", value => value["hwir"]!["sha256"] = new string('0', 64));
+                    await AssertEmissionMutationRefused("a different RTL artifact digest", value => value["rtl"]!["sha256"] = new string('0', 64));
+                    await AssertEmissionMutationRefused("a different firtool executable digest", value => value["firtoolSha256"] = new string('0', 64));
+                    await AssertEmissionMutationRefused("an unknown field", value => value["unexpected"] = true);
+
+                    JsonObject missingEmissionPinDocument = (JsonObject)atomicDocument.DeepClone();
+                    missingEmissionPinDocument.Remove("backendEmission");
+                    byte[] missingEmissionPinBytes = Encoding.UTF8.GetBytes(missingEmissionPinDocument.ToJsonString());
+                    string missingEmissionPinSha = Convert.ToHexString(SHA256.HashData(missingEmissionPinBytes)).ToLowerInvariant();
+                    await File.WriteAllBytesAsync(atomicTempPath, missingEmissionPinBytes);
+                    StudioArtifactReference missingEmissionPinArtifact = atomicInspection.Artifact with
+                    { Sha256 = missingEmissionPinSha, ByteLength = missingEmissionPinBytes.Length };
+                    StudioArtifactInspection missingEmissionPinInspection = atomicInspection with
+                    { Artifact = missingEmissionPinArtifact, AbsolutePath = atomicTempPath,
+                        ActualSha256 = missingEmissionPinSha, ActualSize = missingEmissionPinBytes.Length };
+                    StudioWorkspaceSession missingEmissionPinSession = opened.Value with
+                    {
+                        Project = opened.Value.Project with
+                        {
+                            Artifacts = opened.Value.Project.Artifacts.Select(item =>
+                                item.Id == missingEmissionPinArtifact.Id && item.Kind == missingEmissionPinArtifact.Kind
+                                    ? missingEmissionPinArtifact : item).ToArray()
+                        },
+                        Artifacts = opened.Value.Artifacts.Select(item => item == atomicInspection
+                            ? missingEmissionPinInspection : item).ToArray()
+                    };
+                    bool missingEmissionPinRefused = false;
+                    try
+                    {
+                        _ = CSharpHlsProducerReceiptReader.Read(receiptBytes, args[3], missingEmissionPinSession,
+                            args[4], args[5], missingEmissionPinSha);
+                    }
+                    catch (InvalidDataException) { missingEmissionPinRefused = true; }
+                    finally { if (File.Exists(atomicTempPath)) File.Delete(atomicTempPath); }
+                    if (!missingEmissionPinRefused)
+                        throw new InvalidDataException("Studio accepted atomic receipt v5 without its required backend-emission pin.");
+
+                    StudioArtifactReference[] withoutEmissionReferences = opened.Value.Project.Artifacts
+                        .Where(item => item.Id != emissionInspection.Artifact.Id || item.Kind != emissionInspection.Artifact.Kind).ToArray();
+                    StudioWorkspaceSession missingEmissionSession = opened.Value with
+                    {
+                        Project = opened.Value.Project with { Artifacts = withoutEmissionReferences },
+                        Artifacts = opened.Value.Artifacts.Where(item => item != emissionInspection).ToArray()
+                    };
+                    bool missingEmissionRefused = false;
+                    try
+                    {
+                        _ = CSharpHlsProducerReceiptReader.Read(receiptBytes, args[3], missingEmissionSession,
+                            args[4], args[5], pointerSha);
+                    }
+                    catch (InvalidDataException) { missingEmissionRefused = true; }
+                    if (!missingEmissionRefused)
+                        throw new InvalidDataException("Studio accepted v5 backend-emission evidence missing from the loaded manifest.");
+                    mutationSummary += " and refused mismatched root/HWIR/RTL/firtool evidence, unknown fields, and a missing manifest artifact";
+                }
+            }
+
             StudioArtifactInspection mapInspection = opened.Value.Artifacts.Single(item =>
                 item.Artifact.Id == CSharpHlsDesignIndexReader.LocationMapArtifactId &&
                 item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance);
@@ -758,6 +903,41 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
             byte[] designIndexBytes = await File.ReadAllBytesAsync(indexInspection.AbsolutePath);
             byte[] locationMapBytes = await File.ReadAllBytesAsync(mapInspection.AbsolutePath);
             AssertCSharpHlsSourceHwirMappingEvidence(opened.Value);
+            if (pointerSchema == "circuitweave.csharp-hls-atomic-receipt/v5" && opened.Value.SourceInventory is { } sourceInventory)
+            {
+                StudioSourceInventoryMember helper = sourceInventory.Symbols.SelectMany(symbol => symbol.Members ?? [])
+                    .Single(member => member.Id.Contains("Helper.Add(", StringComparison.Ordinal) &&
+                        member.Locations.Any(location => location.File.EndsWith("helper.cs", StringComparison.OrdinalIgnoreCase)));
+                StudioSourceInventory WithHelper(StudioSourceInventoryMember replacement) => sourceInventory with
+                {
+                    Symbols = sourceInventory.Symbols.Select(symbol => symbol with
+                    {
+                        Members = symbol.Members?.Select(member => member == helper ? replacement : member).ToArray()
+                    }).ToArray()
+                };
+                bool HelperMutationRefused(StudioSourceInventory changed)
+                {
+                    try
+                    {
+                        _ = CSharpHlsDesignIndexReader.Read(designIndexBytes, opened.Value.Artifacts,
+                            locationMapBytes, opened.Value.CapturedSourceTexts, opened.Value.RtlPreviews, changed);
+                        return false;
+                    }
+                    catch (Exception error) when (error is InvalidDataException or JsonException) { return true; }
+                }
+                if (HelperMutationRefused(sourceInventory))
+                    throw new InvalidDataException("Studio rejected the valid body-expression inventory point inside a matched helper declaration.");
+                StudioSourceInventoryMember outsideDeclaration = helper with
+                { Locations = helper.Locations.Select(location => location.File.EndsWith("helper.cs", StringComparison.OrdinalIgnoreCase)
+                    ? location with { Line = 4, Column = 1 } : location).ToArray() };
+                if (!HelperMutationRefused(WithHelper(outsideDeclaration)))
+                    throw new InvalidDataException("Studio accepted a helper inventory location outside its matched declaration/body.");
+                StudioSourceInventoryMember wrongSignature = helper with
+                { Id = helper.Id.Replace("System.UInt32,System.UInt32", "System.UInt32", StringComparison.Ordinal) };
+                if (!HelperMutationRefused(WithHelper(wrongSignature)))
+                    throw new InvalidDataException("Studio accepted a helper inventory location with a mismatched member signature.");
+                mutationSummary += " and admitted a body-expression inventory point while refusing outside-declaration and wrong-signature locations";
+            }
             mutationSummary += " and validated Partial source-to-HWIR rows while refusing tampered, empty, Unmapped-with-rows and incomplete evidence";
             void AssertMalformedMapRefused(string mutation, Action<JsonObject> mutate)
             {
@@ -788,7 +968,7 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
             AssertMalformedMapRefused("ExactLocationCandidate without independent source-to-RTL proof", row => row["status"] = "ExactLocationCandidate");
             AssertMalformedMapRefused("a missing required nullable field", row => row.Remove("reason"));
             AssertMalformedMapRefused("a wrong-typed endpoint", row => row["sourceLine"] = "not-an-integer");
-            if (pointerSchema == "circuitweave.csharp-hls-atomic-receipt/v4")
+            if (pointerSchema is "circuitweave.csharp-hls-atomic-receipt/v4" or "circuitweave.csharp-hls-atomic-receipt/v5")
                 AssertMalformedMapRefused("an unmapped row carrying exact endpoints", row => { row["status"] = "Unmapped"; row["sourceLine"] = 1; row["rtlLine"] = 1; });
             mutationSummary += " and refused unknown/missing/wrong-type RTL location-map row fields";
             JsonObject duplicateRootMap = JsonNode.Parse(locationMapBytes)!.AsObject();
@@ -6888,6 +7068,202 @@ sealed class IcarusNoProcessRunner : IToolProcessRunner
         Calls++;
         throw new Exception("Unexpected process launch in Icarus no-launch probe: " + launch.ExecutablePath);
     }
+}
+
+static class BackendEmissionPositivePathSmoke
+{
+public static async Task AssertSyntheticBackendEmissionPositivePath(JsonElement responseRoot,
+    StudioWorkspaceSession session, string expectedRequestSha, string expectedProducerImageSha,
+    string expectedProducerSourceSha)
+{
+    string tempDirectory = Path.Combine(Path.GetTempPath(), "cw-backend-emission-positive-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(tempDirectory);
+    try
+    {
+        string Sha(byte[] value) => Convert.ToHexString(SHA256.HashData(value)).ToLowerInvariant();
+        byte[] ReadArtifact(string id, StudioArtifactKind kind)
+        {
+            StudioArtifactInspection artifact = session.Artifacts.Single(item => item.Artifact.Id == id && item.Artifact.Kind == kind);
+            return File.ReadAllBytes(artifact.AbsolutePath);
+        }
+        StudioArtifactInspection Existing(string id, StudioArtifactKind kind) =>
+            session.Artifacts.Single(item => item.Artifact.Id == id && item.Artifact.Kind == kind);
+        StudioArtifactInspection WriteSynthetic(string id, StudioArtifactKind kind, string fileName, byte[] bytes,
+            StudioArtifactInspection? prior = null)
+        {
+            string path = Path.Combine(tempDirectory, fileName);
+            File.WriteAllBytes(path, bytes);
+            StudioArtifactReference reference = prior is null
+                ? new StudioArtifactReference(id, kind,
+                    "snapshots/" + responseRoot.GetProperty("receipt").GetProperty("studioSnapshotSha256").GetString() + "/synthetic/" + fileName,
+                    Sha(bytes), bytes.Length, kind == StudioArtifactKind.SystemVerilog ? "text/x-systemverilog" : "application/json")
+                : prior.Artifact with { Sha256 = Sha(bytes), ByteLength = bytes.Length };
+            return new(reference, path, Sha(bytes), true, bytes.Length);
+        }
+        StudioArtifactReference[] ReplaceProjectArtifact(StudioArtifactReference[] references, StudioArtifactReference replacement) =>
+            references.Select(item => item.Id == replacement.Id && item.Kind == replacement.Kind ? replacement : item)
+                .Concat(references.Any(item => item.Id == replacement.Id && item.Kind == replacement.Kind)
+                    ? [] : [replacement]).ToArray();
+        StudioArtifactInspection[] ReplaceInspection(StudioArtifactInspection[] inspections, StudioArtifactInspection replacement) =>
+            inspections.Select(item => item.Artifact.Id == replacement.Artifact.Id && item.Artifact.Kind == replacement.Artifact.Kind
+                    ? replacement : item)
+                .Concat(inspections.Any(item => item.Artifact.Id == replacement.Artifact.Id && item.Artifact.Kind == replacement.Artifact.Kind)
+                    ? [] : [replacement]).ToArray();
+
+        JsonObject response = JsonNode.Parse(JsonSerializer.SerializeToUtf8Bytes(responseRoot))!.AsObject();
+        JsonObject receipt = response["receipt"]!.AsObject();
+        JsonObject root = receipt["root"]!.AsObject();
+        JsonObject receiptRtl = receipt["rtl"]!.AsObject();
+        JsonObject toolchain = receipt["toolchain"]!.AsObject();
+        JsonObject atomic = JsonNode.Parse(ReadArtifact("csharp-hls-atomic-receipt", StudioArtifactKind.CandidateRunProvenance))!.AsObject();
+        JsonObject publicationEvidence = JsonNode.Parse(ReadArtifact("csharp-hls-publication-evidence", StudioArtifactKind.CandidateRunProvenance))!.AsObject();
+        JsonObject designIndex = JsonNode.Parse(ReadArtifact(CSharpHlsDesignIndexReader.ArtifactId,
+            StudioArtifactKind.CandidateRunProvenance))!.AsObject();
+
+        const string rtlId = "synthetic-candidate-rtl";
+        const string emissionId = "csharp-hls-backend-emission-evidence";
+        byte[] rtlBytes = Encoding.UTF8.GetBytes("module synthetic_candidate; endmodule\n");
+        string rtlSha = Sha(rtlBytes);
+        string scalarAdmissionSha = new('1', 64);
+        string mlirSha = new('2', 64);
+        string firtoolSha = new('3', 64);
+        string fileListSha = new('4', 64);
+        string versionAuditSha = new('5', 64);
+        string exportAuditSha = new('6', 64);
+        string loweringDigest = new('7', 64);
+        string moduleName = root["module"]!.GetValue<string>();
+        string hwirId = atomic["hwir"]!["artifactId"]!.GetValue<string>();
+        string canonicalHwirSha = atomic["canonicalHwirSha256"]!.GetValue<string>();
+
+        JsonObject selectedIndexRoot = designIndex["roots"]!.AsArray().Select(item => item!.AsObject())
+            .Single(item => item["rootId"]!.GetValue<string>() == atomic["rootId"]!.GetValue<string>());
+        selectedIndexRoot["rtlStatus"] = "CandidateOnly";
+        selectedIndexRoot["rtlArtifactId"] = rtlId;
+        selectedIndexRoot["rtlArtifactSha256"] = rtlSha;
+        byte[] designIndexBytes = Encoding.UTF8.GetBytes(designIndex.ToJsonString());
+        string designIndexSha = Sha(designIndexBytes);
+
+        JsonObject rtlPin = new() { ["artifactId"] = rtlId, ["sha256"] = rtlSha };
+        JsonObject emission = new()
+        {
+            ["schema"] = "circuitweave.csharp-hls-backend-emission-evidence/v1",
+            ["status"] = "CandidateOnly",
+            ["rootId"] = atomic["rootId"]!.GetValue<string>(),
+            ["contractVersion"] = "cw-int08-scalar-files/v2",
+            ["moduleName"] = moduleName,
+            ["hwir"] = new JsonObject { ["artifactId"] = hwirId, ["sha256"] = canonicalHwirSha },
+            ["scalarAdmissionSha256"] = scalarAdmissionSha,
+            ["mlirSha256"] = mlirSha,
+            ["firtoolVersion"] = "1.160.0",
+            ["firtoolSha256"] = firtoolSha,
+            ["fileListPath"] = moduleName + ".f",
+            ["fileListSha256"] = fileListSha,
+            ["versionAuditSha256"] = versionAuditSha,
+            ["exportAuditSha256"] = exportAuditSha,
+            ["loweringDigest"] = loweringDigest,
+            ["rtl"] = rtlPin.DeepClone()
+        };
+        byte[] emissionBytes = Encoding.UTF8.GetBytes(emission.ToJsonString());
+        string emissionSha = Sha(emissionBytes);
+
+        receipt["designIndex"]!["sha256"] = designIndexSha;
+        receiptRtl["status"] = "CandidateOnly";
+        receiptRtl["code"] = "CWHLS0000";
+        receiptRtl["message"] = "Synthetic candidate fixture exercises the bounded backend-emission consumer path.";
+        receiptRtl["mapping"] = "Unmapped";
+        receiptRtl["artifactId"] = rtlId;
+        receiptRtl["sha256"] = rtlSha;
+        receiptRtl["firtoolSha256"] = firtoolSha;
+        receiptRtl["mlirSha256"] = mlirSha;
+        receiptRtl["fileListSha256"] = fileListSha;
+        receiptRtl["versionAuditSha256"] = versionAuditSha;
+        receiptRtl["exportAuditSha256"] = exportAuditSha;
+        receiptRtl["scalarAdmissionSha256"] = scalarAdmissionSha;
+        receiptRtl["loweringDigest"] = loweringDigest;
+        toolchain["firtoolVersion"] = "1.160.0";
+        toolchain["firtoolSha256"] = firtoolSha;
+        atomic["designIndex"]!["sha256"] = designIndexSha;
+        atomic["rtlStatus"] = "CandidateOnly";
+        atomic["rtlMapping"] = "Unmapped";
+        atomic["rtl"] = rtlPin.DeepClone();
+        atomic["backendEmission"] = new JsonObject { ["artifactId"] = emissionId, ["sha256"] = emissionSha };
+        publicationEvidence["designIndex"]!["sha256"] = designIndexSha;
+        publicationEvidence["rtlStatus"] = "CandidateOnly";
+        publicationEvidence["rtlMapping"] = "Unmapped";
+        publicationEvidence["rtl"] = rtlPin.DeepClone();
+        foreach (JsonObject receiptRoot in receipt["designIndex"]!["roots"]!.AsArray().Select(item => item!.AsObject()))
+        {
+            if (receiptRoot["rootId"]!.GetValue<string>() != atomic["rootId"]!.GetValue<string>()) continue;
+            receiptRoot["rtlStatus"] = "CandidateOnly";
+            receiptRoot["rtlArtifactId"] = rtlId;
+            receiptRoot["rtlArtifactSha256"] = rtlSha;
+        }
+
+        StudioArtifactInspection indexInspection = WriteSynthetic(CSharpHlsDesignIndexReader.ArtifactId,
+            StudioArtifactKind.CandidateRunProvenance, "candidate-design-index.json", designIndexBytes,
+            Existing(CSharpHlsDesignIndexReader.ArtifactId, StudioArtifactKind.CandidateRunProvenance));
+        StudioArtifactInspection atomicInspection = WriteSynthetic("csharp-hls-atomic-receipt",
+            StudioArtifactKind.CandidateRunProvenance, "candidate-atomic-receipt.json",
+            Encoding.UTF8.GetBytes(atomic.ToJsonString()), Existing("csharp-hls-atomic-receipt", StudioArtifactKind.CandidateRunProvenance));
+        StudioArtifactInspection evidenceInspection = WriteSynthetic("csharp-hls-publication-evidence",
+            StudioArtifactKind.CandidateRunProvenance, "candidate-publication-evidence.json",
+            Encoding.UTF8.GetBytes(publicationEvidence.ToJsonString()), Existing("csharp-hls-publication-evidence", StudioArtifactKind.CandidateRunProvenance));
+        StudioArtifactInspection rtlInspection = WriteSynthetic(rtlId, StudioArtifactKind.SystemVerilog,
+            "candidate.sv", rtlBytes);
+        StudioArtifactInspection emissionInspection = WriteSynthetic(emissionId, StudioArtifactKind.CandidateRunProvenance,
+            "backend-emission-evidence.json", emissionBytes);
+        StudioArtifactInspection[] artifacts = ReplaceInspection(session.Artifacts.ToArray(), indexInspection);
+        artifacts = ReplaceInspection(artifacts, atomicInspection);
+        artifacts = ReplaceInspection(artifacts, evidenceInspection);
+        artifacts = ReplaceInspection(artifacts, rtlInspection);
+        artifacts = ReplaceInspection(artifacts, emissionInspection);
+        byte[] locationMapBytes = ReadArtifact(CSharpHlsDesignIndexReader.LocationMapArtifactId,
+            StudioArtifactKind.CandidateRunProvenance);
+        StudioCSharpHlsDesignIndex parsedIndex = CSharpHlsDesignIndexReader.Read(designIndexBytes, artifacts,
+            locationMapBytes, session.CapturedSourceTexts, session.RtlPreviews, session.SourceInventory);
+        StudioArtifactReference[] projectArtifacts = session.Project.Artifacts.ToArray();
+        projectArtifacts = ReplaceProjectArtifact(projectArtifacts, indexInspection.Artifact);
+        projectArtifacts = ReplaceProjectArtifact(projectArtifacts, atomicInspection.Artifact);
+        projectArtifacts = ReplaceProjectArtifact(projectArtifacts, evidenceInspection.Artifact);
+        projectArtifacts = ReplaceProjectArtifact(projectArtifacts, rtlInspection.Artifact);
+        projectArtifacts = ReplaceProjectArtifact(projectArtifacts, emissionInspection.Artifact);
+        StudioWorkspaceSession candidateSession = session with
+        {
+            Project = session.Project with { Artifacts = projectArtifacts },
+            Artifacts = artifacts,
+            CSharpHlsDesignIndex = parsedIndex
+        };
+        JsonObject pointer = response["atomicReceipt"]!.AsObject();
+        pointer["sha256"] = atomicInspection.ActualSha256;
+        byte[] candidateReceiptBytes = Encoding.UTF8.GetBytes(receipt.ToJsonString());
+        StudioCSharpHlsProducerReceipt admitted = CSharpHlsProducerReceiptReader.Read(candidateReceiptBytes,
+            expectedRequestSha, candidateSession, expectedProducerImageSha, expectedProducerSourceSha,
+            atomicInspection.ActualSha256);
+        if (admitted.PublicationEvidence is not { RtlStatus: "CandidateOnly", RtlMapping: "Unmapped" } ||
+            parsedIndex.Roots.Single(item => item.RootId == parsedIndex.DefaultRootId).RtlStatus != "CandidateOnly")
+            throw new InvalidDataException("Synthetic candidate backend-emission fixture did not preserve candidate-only/unmapped status.");
+        foreach (string field in new[] { "scalarAdmissionSha256", "loweringDigest" })
+        {
+            JsonObject mutatedReceipt = JsonNode.Parse(candidateReceiptBytes)!.AsObject();
+            mutatedReceipt["rtl"]![field] = new string('0', 64);
+            bool refused = false;
+            try
+            {
+                _ = CSharpHlsProducerReceiptReader.Read(Encoding.UTF8.GetBytes(mutatedReceipt.ToJsonString()),
+                    expectedRequestSha, candidateSession, expectedProducerImageSha, expectedProducerSourceSha,
+                    atomicInspection.ActualSha256);
+            }
+            catch (InvalidDataException) { refused = true; }
+            if (!refused)
+                throw new InvalidDataException("Studio accepted synthetic candidate RTL with mismatched " + field + ".");
+        }
+        Console.WriteLine("PASS synthetic atomic receipt v5 CandidateOnly fixture traversed Studio backend-emission validation with matching HWIR/RTL/toolchain pins; mapping remained Unmapped and verification NotRun; scalar-admission and lowering-digest mismatches refused.");
+    }
+    finally
+    {
+        if (Directory.Exists(tempDirectory)) Directory.Delete(tempDirectory, recursive: true);
+    }
+}
 }
 
 sealed class IcarusCancellationRunner(CancellationTokenSource cancellation) : IToolProcessRunner

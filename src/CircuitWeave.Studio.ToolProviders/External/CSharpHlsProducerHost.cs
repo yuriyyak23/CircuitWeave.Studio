@@ -1110,7 +1110,8 @@ public static partial class CSharpHlsProducerHost
                 atomicSchema.GetString() is not ("circuitweave.csharp-hls-atomic-receipt/v1" or
                     "circuitweave.csharp-hls-atomic-receipt/v2" or
                     "circuitweave.csharp-hls-atomic-receipt/v3" or
-                    "circuitweave.csharp-hls-atomic-receipt/v4") ||
+                    "circuitweave.csharp-hls-atomic-receipt/v4" or
+                    "circuitweave.csharp-hls-atomic-receipt/v5") ||
                 !atomicReceipt.TryGetProperty("artifactId", out JsonElement atomicId) || atomicId.ValueKind != JsonValueKind.String ||
                 atomicId.GetString() != "csharp-hls-atomic-receipt" ||
                 !atomicReceipt.TryGetProperty("sha256", out JsonElement atomicSha) || atomicSha.ValueKind != JsonValueKind.String ||

@@ -36,6 +36,10 @@ public static class CSharpHlsProducerReceiptReader
     {
         "rtlLocationMap"
     };
+    private static readonly HashSet<string> AtomicReceiptV5Fields = new(AtomicReceiptV2Fields, StringComparer.Ordinal)
+    {
+        "backendEmission"
+    };
 
     public static StudioCSharpHlsProducerReceipt Read(ReadOnlyMemory<byte> bytes,
         string expectedRequestSha256, StudioWorkspaceSession session,
@@ -123,6 +127,7 @@ public static class CSharpHlsProducerReceiptReader
             DigestString(classification, "sha256"), studioSnapshotSha);
 
         JsonElement rtl = Object(root, "rtl");
+        JsonElement toolchain = Object(root, "toolchain");
         string rtlStatus = String(rtl, "status", 64);
         string rtlMapping = String(rtl, "mapping", 64);
         string? defaultRtlId = NullableString(rtl, "artifactId", 128);
@@ -194,7 +199,7 @@ public static class CSharpHlsProducerReceiptReader
         }
         string? atomicReceiptSha256 = ValidateAtomicReceipt(session, expectedAtomicReceiptSha256,
             requestSha, captureSha, producerImageSha256, producerSourceSnapshotSha256,
-            snapshotSha, studioSnapshotSha, companionSha, defaultRoot, publicationEvidence);
+            snapshotSha, studioSnapshotSha, companionSha, defaultRoot, publicationEvidence, rtl, toolchain);
         _ = indexArtifact;
         return new(requestSha, captureSha, snapshotSha, manifestSha, studioSnapshotSha, profile, configuration,
             targetFramework, producerVersion, producerImageSha256, producerSourceSnapshotSha256,
@@ -205,7 +210,7 @@ public static class CSharpHlsProducerReceiptReader
     private static string? ValidateAtomicReceipt(StudioWorkspaceSession session, string? expectedSha,
         string requestSha, string? captureSha, string? producerImageSha, string? producerSourceSha,
         string snapshotSha, string studioSnapshotSha, string companionSha, string defaultRoot,
-        StudioCSharpHlsPublicationEvidence? evidence)
+        StudioCSharpHlsPublicationEvidence? evidence, JsonElement producerRtl, JsonElement producerToolchain)
     {
         StudioArtifactInspection[] inspected = session.Artifacts.Where(item =>
             item.Artifact.Id == "csharp-hls-atomic-receipt" &&
@@ -248,13 +253,15 @@ public static class CSharpHlsProducerReceiptReader
         bool atomicV2 = atomicSchema == "circuitweave.csharp-hls-atomic-receipt/v2";
         bool atomicV3 = atomicSchema == "circuitweave.csharp-hls-atomic-receipt/v3";
         bool atomicV4 = atomicSchema == "circuitweave.csharp-hls-atomic-receipt/v4";
-        HashSet<string> expectedAtomicFields = atomicV2 || atomicV3 || atomicV4 ? AtomicReceiptV2Fields : AtomicReceiptFields;
+        bool atomicV5 = atomicSchema == "circuitweave.csharp-hls-atomic-receipt/v5";
+        HashSet<string> expectedAtomicFields = atomicV5 ? AtomicReceiptV5Fields :
+            atomicV2 || atomicV3 || atomicV4 ? AtomicReceiptV2Fields : AtomicReceiptFields;
         if (root.ValueKind != JsonValueKind.Object ||
             root.EnumerateObject().Any(property => !expectedAtomicFields.Contains(property.Name)) ||
             expectedAtomicFields.Any(name => !root.TryGetProperty(name, out _)) ||
             atomicSchema is not ("circuitweave.csharp-hls-atomic-receipt/v1" or
                 "circuitweave.csharp-hls-atomic-receipt/v2" or "circuitweave.csharp-hls-atomic-receipt/v3" or
-                "circuitweave.csharp-hls-atomic-receipt/v4") ||
+                "circuitweave.csharp-hls-atomic-receipt/v4" or "circuitweave.csharp-hls-atomic-receipt/v5") ||
             String(root, "status", 64) != "CandidateOnly" || String(root, "verificationStatus", 64) != "NotRun")
             throw new InvalidDataException("Atomic producer receipt schema, fields, or qualification status is invalid.");
 
@@ -286,21 +293,136 @@ public static class CSharpHlsProducerReceiptReader
             if (String(root, "rtlMapping", 64) != "Unmapped")
                 throw new InvalidDataException("Atomic producer receipt v2 must retain Unmapped RTL mapping status.");
         }
-        if (atomicV2 || atomicV3 || atomicV4)
+        if (atomicV2 || atomicV3 || atomicV4 || atomicV5)
         {
-            if ((atomicV3 || atomicV4) && evidence.RtlMapping != "Unmapped")
-                throw new InvalidDataException("Atomic producer receipts v3/v4 must retain Unmapped RTL mapping status until independent source-to-RTL evidence has a versioned receipt contract.");
+            if ((atomicV3 || atomicV4 || atomicV5) && evidence.RtlMapping != "Unmapped")
+                throw new InvalidDataException("Atomic producer receipts v3-v5 must retain Unmapped RTL mapping status until source-to-RTL location evidence is established.");
             StudioCSharpHlsPublicationArtifactPin mapPin = AtomicPin(root, "rtlLocationMap");
-            if (atomicV4 && (evidence.RtlLocationMap is null || !PinEquals(mapPin, evidence.RtlLocationMap)))
-                throw new InvalidDataException("Atomic producer receipt v4 RTL location-map pin differs from publication evidence v3.");
+            if ((atomicV4 || atomicV5) && (evidence.RtlLocationMap is null || !PinEquals(mapPin, evidence.RtlLocationMap)))
+                throw new InvalidDataException("Atomic producer receipt v4/v5 RTL location-map pin differs from publication evidence v3.");
             StudioCSharpHlsDesignIndex loadedIndex = session.CSharpHlsDesignIndex ??
                 throw new InvalidDataException("Loaded publication has no admitted C# HLS design index for its RTL location map.");
             ValidateAtomicRtlLocationMap(session, mapPin, atomicSnapshot, studioSnapshotSha, atomicCompanion,
                 loadedIndex, allowExact: false);
+            if (atomicV5)
+                ValidateBackendEmissionEvidence(session, root, producerRtl, producerToolchain, atomicRoot, studioSnapshotSha,
+                    loadedIndex, evidence.RtlStatus, evidence.Rtl);
         }
 
         return actualSha;
     }
+
+    private static void ValidateBackendEmissionEvidence(StudioWorkspaceSession session, JsonElement atomicReceipt,
+        JsonElement producerRtl, JsonElement producerToolchain, string rootId, string studioSnapshotSha,
+        StudioCSharpHlsDesignIndex index, string rtlStatus, StudioCSharpHlsPublicationArtifactPin? rtlPin)
+    {
+        JsonElement emissionPinValue = Property(atomicReceipt, "backendEmission");
+        if (String(producerRtl, "status", 64) != rtlStatus)
+            throw new InvalidDataException("Atomic backend-emission evidence RTL status differs from the producer response.");
+        if (rtlStatus != "CandidateOnly")
+        {
+            if (emissionPinValue.ValueKind != JsonValueKind.Null || rtlPin is not null ||
+                NullableString(producerRtl, "artifactId", 160) is not null || NullableDigest(producerRtl, "sha256") is not null ||
+                producerRtl.TryGetProperty("scalarAdmissionSha256", out _) && NullableDigest(producerRtl, "scalarAdmissionSha256") is not null ||
+                producerRtl.TryGetProperty("loweringDigest", out _) && NullableDigest(producerRtl, "loweringDigest") is not null)
+                throw new InvalidDataException("Atomic producer receipt v5 must omit backend emission evidence when RTL was not emitted.");
+            return;
+        }
+
+        if (emissionPinValue.ValueKind != JsonValueKind.Object || rtlPin is null)
+            throw new InvalidDataException("Atomic producer receipt v5 requires backend emission evidence for CandidateOnly RTL.");
+        StudioCSharpHlsPublicationArtifactPin emissionPin = AtomicPinValue(emissionPinValue);
+        if (emissionPin.ArtifactId != "csharp-hls-backend-emission-evidence" ||
+            emissionPin.Sha256 != emissionPin.Sha256.ToLowerInvariant())
+            throw new InvalidDataException("Atomic producer backend-emission pin identity or lowercase digest is invalid.");
+
+        StudioArtifactInspection inspected = ExactArtifact(session, emissionPin.ArtifactId,
+            StudioArtifactKind.CandidateRunProvenance, emissionPin.Sha256, studioSnapshotSha);
+        if (inspected.ActualSize is < 1 or > 64 * 1024)
+            throw new InvalidDataException("Backend-emission evidence exceeds its 64 KiB bound.");
+        byte[] bytes;
+        using (FileStream stream = new(inspected.AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            if (stream.Length is < 1 or > 64 * 1024 || stream.Length != inspected.ActualSize)
+                throw new InvalidDataException("Backend-emission evidence changed or exceeds its 64 KiB bound.");
+            bytes = new byte[checked((int)stream.Length)];
+            stream.ReadExactly(bytes);
+        }
+        if (!EqualDigest(Convert.ToHexString(SHA256.HashData(bytes)), emissionPin.Sha256))
+            throw new InvalidDataException("Backend-emission evidence bytes differ from the atomic receipt pin.");
+
+        using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions
+        { AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow, MaxDepth = 8 });
+        JsonElement evidence = document.RootElement;
+        CheckUniqueObjects(evidence, 0);
+        HashSet<string> fields = new(StringComparer.Ordinal)
+        {
+            "schema", "status", "rootId", "contractVersion", "moduleName", "hwir",
+            "scalarAdmissionSha256", "mlirSha256", "firtoolVersion", "firtoolSha256",
+            "fileListPath", "fileListSha256", "versionAuditSha256", "exportAuditSha256",
+            "loweringDigest", "rtl"
+        };
+        if (evidence.ValueKind != JsonValueKind.Object || evidence.EnumerateObject().Any(item => !fields.Contains(item.Name)) ||
+            fields.Any(name => !evidence.TryGetProperty(name, out _)))
+            throw new InvalidDataException("Backend-emission evidence has unknown or missing fields.");
+
+        string moduleName = String(evidence, "moduleName", 128);
+        StudioCSharpHlsRoot root = index.Roots.SingleOrDefault(item => item.RootId == rootId) ??
+            throw new InvalidDataException("Backend-emission evidence root is absent from the loaded design index.");
+        StudioCSharpHlsPublicationArtifactPin hwirPin = AtomicPinValue(Property(evidence, "hwir"));
+        StudioCSharpHlsPublicationArtifactPin emittedRtlPin = AtomicPinValue(Property(evidence, "rtl"));
+        string firtoolSha = LowerDigestString(evidence, "firtoolSha256");
+        string mlirSha = LowerDigestString(evidence, "mlirSha256");
+        string scalarAdmissionSha = LowerDigestString(evidence, "scalarAdmissionSha256");
+        string fileListSha = LowerDigestString(evidence, "fileListSha256");
+        string versionAuditSha = LowerDigestString(evidence, "versionAuditSha256");
+        string exportAuditSha = LowerDigestString(evidence, "exportAuditSha256");
+        string loweringDigest = LowerDigestString(evidence, "loweringDigest");
+        string firtoolVersion = String(evidence, "firtoolVersion", 64);
+        string fileListPath = String(evidence, "fileListPath", 160);
+
+        StudioCSharpHlsPublicationArtifactPin receiptHwirPin = AtomicPin(atomicReceipt, "hwir");
+        StudioCSharpHlsPublicationArtifactPin receiptRtlPin = AtomicPinValue(Property(atomicReceipt, "rtl"));
+        string canonicalHwirSha = LowerDigestString(atomicReceipt, "canonicalHwirSha256");
+        string responseFirtoolSha = LowerDigestString(producerRtl, "firtoolSha256");
+        string responseMlirSha = LowerDigestString(producerRtl, "mlirSha256");
+        string responseFileListSha = LowerDigestString(producerRtl, "fileListSha256");
+        string responseVersionAuditSha = LowerDigestString(producerRtl, "versionAuditSha256");
+        string responseExportAuditSha = LowerDigestString(producerRtl, "exportAuditSha256");
+        string responseScalarAdmissionSha = LowerDigestString(producerRtl, "scalarAdmissionSha256");
+        string responseLoweringDigest = LowerDigestString(producerRtl, "loweringDigest");
+        string responseFirtoolVersion = String(producerToolchain, "firtoolVersion", 64);
+
+        if (String(evidence, "schema", 128) != "circuitweave.csharp-hls-backend-emission-evidence/v1" ||
+            String(evidence, "status", 64) != "CandidateOnly" || String(evidence, "rootId", 128) != rootId ||
+            String(evidence, "contractVersion", 64) != "cw-int08-scalar-files/v2" ||
+            !SafeModuleName(moduleName) || moduleName != root.ModuleName ||
+            hwirPin.ArtifactId != receiptHwirPin.ArtifactId || !EqualDigest(hwirPin.Sha256, canonicalHwirSha) ||
+            !EqualDigest(hwirPin.Sha256, receiptHwirPin.Sha256) ||
+            emittedRtlPin.ArtifactId != receiptRtlPin.ArtifactId || !EqualDigest(emittedRtlPin.Sha256, receiptRtlPin.Sha256) ||
+            !PinEquals(receiptRtlPin, rtlPin) ||
+            String(producerRtl, "artifactId", 160) != rtlPin.ArtifactId ||
+            !EqualDigest(LowerDigestString(producerRtl, "sha256"), rtlPin.Sha256) ||
+            !EqualDigest(firtoolSha, responseFirtoolSha) || !EqualDigest(mlirSha, responseMlirSha) ||
+            !EqualDigest(fileListSha, responseFileListSha) || !EqualDigest(versionAuditSha, responseVersionAuditSha) ||
+            !EqualDigest(exportAuditSha, responseExportAuditSha) || firtoolVersion != responseFirtoolVersion ||
+            !EqualDigest(scalarAdmissionSha, responseScalarAdmissionSha) ||
+            !EqualDigest(loweringDigest, responseLoweringDigest) ||
+            fileListPath != moduleName + ".f")
+            throw new InvalidDataException("Backend-emission evidence does not match the atomic receipt, producer observations, root, HWIR, or RTL.");
+    }
+
+    private static string LowerDigestString(JsonElement parent, string name)
+    {
+        string value = DigestString(parent, name);
+        if (value != value.ToLowerInvariant())
+            throw new InvalidDataException("Backend-emission digest must use lowercase hexadecimal: " + name);
+        return value;
+    }
+
+    private static bool SafeModuleName(string value) => value.Length is > 0 and <= 128 &&
+        (char.IsAsciiLetter(value[0]) || value[0] == '_') &&
+        value.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '$');
 
     private static void ValidateAtomicRtlLocationMap(StudioWorkspaceSession session,
         StudioCSharpHlsPublicationArtifactPin pin, string snapshotSha, string studioSnapshotSha, string companionSha,

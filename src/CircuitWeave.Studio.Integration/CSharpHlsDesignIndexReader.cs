@@ -308,18 +308,22 @@ public static class CSharpHlsDesignIndexReader
             int declarationStart = lineStart;
             while (declarationStart < sourceText.Length && sourceText[declarationStart] is ' ' or '\t') declarationStart++;
             if (spanStart < declarationStart || spanStart > bodyEnd + 1 || spanLength > bodyEnd + 1 - spanStart) continue;
-            int declarationLine = 1, declarationColumn = 1;
-            for (int i = 0; i < declarationStart; i++)
-                if (sourceText[i] == '\n') { declarationLine++; declarationColumn = 1; }
-                else if (sourceText[i] != '\r') declarationColumn++;
             bool inventoriedDeclaration = inventoryLocations.Any(location =>
                 string.Equals(location.File, sourcePath,
                     OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) &&
-                location.Line == declarationLine && location.Column == declarationColumn);
+                InventoryLocationInsideDeclaration(sourceText, location, declarationStart, bodyEnd + 1));
             if (!inventoriedDeclaration) continue;
             matchingDeclarations++;
         }
         return matchingDeclarations == 1;
+    }
+
+    private static bool InventoryLocationInsideDeclaration(string sourceText,
+        StudioSourceInventoryMemberLocation location, int declarationStart, int declarationEnd)
+    {
+        int offset = OffsetAt(sourceText, location.Line, location.Column);
+        return offset >= declarationStart && offset < declarationEnd &&
+            Coordinates(sourceText, offset, location.Line, location.Column);
     }
 
     private static bool TryParseMetadataParameterTypes(string signature, out string[] types)
