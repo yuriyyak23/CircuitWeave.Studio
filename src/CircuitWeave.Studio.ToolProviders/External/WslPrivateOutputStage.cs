@@ -52,7 +52,7 @@ internal sealed class WslPrivateOutputStage : IAsyncDisposable
     public async Task<byte[]> ReadFileAsync(string leafName, int maximumBytes, CancellationToken cancellationToken)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(WslPrivateOutputStage));
-        if (!LeafPattern.IsMatch(leafName) || maximumBytes is < 1 or > 384 * 1024 * 1024)
+        if (!LeafPattern.IsMatch(leafName) || maximumBytes is < 1 or > 1024 * 1024 * 1024)
             throw new InvalidDataException("WSL output filename or byte bound is invalid.");
         string path = DirectoryWsl + "/" + leafName;
         await RunRootCommandAsync(["/usr/bin/test", "!", "-L", path], 4096, cancellationToken)

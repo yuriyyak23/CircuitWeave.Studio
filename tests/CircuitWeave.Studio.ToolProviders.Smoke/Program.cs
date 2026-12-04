@@ -7291,7 +7291,13 @@ else if (args.Length == 1 && args[0] == "--wsl-root-generator-route-probe")
     await RootGeneratorRouteSmoke.RunAsync();
     return;
 }
+else if (args.Length == 1 && args[0] == "--wsl-private-output-stage-smoke")
+{
+    _ = await WslPrivateOutputStageSmoke.RunAsync();
+    return;
+}
 else if (args.Length != 0) throw new ArgumentException("Use --installation-report <path>, --python-inventory <base> <venv>, --python-eda-report <report> <venv>, --probe-circt <profile>, --probe-circt-firtool <profile>, --probe-yosys <profile>, --probe-vvp <profile>, --probe-slang-version <profile>, or --wsl-root-generator-route-probe.");
+assertions += await WslPrivateOutputStageSmoke.RunAsync();
 await VerilatorRuntimeSmoke.RunAsync();
 Console.WriteLine($"S17 positive/negative smoke complete: {assertions} assertions. No EDA binaries required.");
 
