@@ -250,8 +250,10 @@ public static class CSharpHlsPublicationEvidenceReader
         StudioCSharpHlsPublicationArtifactPin designIndex, StudioCSharpHlsPublicationArtifactPin rtlLocationMap,
         StudioCSharpHlsRoot selected, string expectedSnapshotDirectory)
     {
-        const string evidenceId = "csharp-hls-source-hwir-rtl-evidence";
-        if (pin.ArtifactId != evidenceId || pin.Sha256 != pin.Sha256.ToLowerInvariant())
+        const string evidenceIdV1 = "csharp-hls-source-hwir-rtl-evidence";
+        const string evidenceIdV2 = "csharp-hls-source-hwir-rtl-evidence-v2";
+        bool isV2 = pin.ArtifactId == evidenceIdV2;
+        if ((!isV2 && pin.ArtifactId != evidenceIdV1) || pin.Sha256 != pin.Sha256.ToLowerInvariant())
             throw new InvalidDataException("Publication evidence v4 source/HWIR/RTL proof pin has an unsupported identity.");
         StudioArtifactInspection proofArtifact = FindUniqueArtifact(session.Artifacts, pin.ArtifactId, StudioArtifactKind.CandidateRunProvenance);
         if (!string.Equals(SnapshotDirectory(proofArtifact.Artifact.RelativePath), expectedSnapshotDirectory, StringComparison.Ordinal))
@@ -263,6 +265,13 @@ public static class CSharpHlsPublicationEvidenceReader
         { AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow, MaxDepth = 16 });
         JsonElement proof = document.RootElement;
         CheckUnique(proof);
+        if (isV2)
+        {
+            ValidateFiniteUInt16SourceHwirRtlEvidenceV2(session, proof, requestSha, captureSha,
+                producerImageSha, producerSourceSha, snapshotSha, companionSha, rootId,
+                sourceInventory, capturedSources, hwir, designIndex, rtlLocationMap, selected, proofDirectory!);
+            return;
+        }
         CheckExactObject(proof, "schema", "status", "qualification", "requestSha256", "captureSha256",
             "producerImageSha256", "producerSourceSnapshotSha256", "snapshotSha256", "companionSha256",
             "rootId", "source", "hwir", "rtl", "verifier", "equivalence", "artifactPins");
@@ -453,6 +462,201 @@ public static class CSharpHlsPublicationEvidenceReader
             proofFileIndex++;
         }
         ValidateProofSupportRoles(support, supportBytes, proof, selected, hwirPin);
+    }
+
+    private static void ValidateFiniteUInt16SourceHwirRtlEvidenceV2(StudioWorkspaceSession session,
+        JsonElement proof, string requestSha, string? captureSha, string producerImageSha, string producerSourceSha,
+        string snapshotSha, string companionSha, string rootId,
+        StudioCSharpHlsPublicationArtifactPin sourceInventory, StudioCSharpHlsPublicationArtifactPin capturedSources,
+        StudioCSharpHlsPublicationArtifactPin hwirPin, StudioCSharpHlsPublicationArtifactPin designIndexPin,
+        StudioCSharpHlsPublicationArtifactPin rtlLocationMapPin, StudioCSharpHlsRoot selected, string proofDirectory)
+    {
+        CheckExactObject(proof, "schema", "status", "qualification", "requestSha256", "captureSha256",
+            "producerImageSha256", "producerSourceSnapshotSha256", "snapshotSha256", "companionSha256",
+            "rootId", "source", "hwir", "rtl", "verifier", "equivalence", "artifactPins");
+        if (Text(proof, "schema", 96) != "circuitweave.csharp-hls-source-hwir-rtl-evidence/v2" ||
+            Text(proof, "status", 32) != "Verified" || Text(proof, "qualification", 32) != "CandidateOnly" ||
+            !DigestEquals(DigestField(proof, "requestSha256"), requestSha) ||
+            !DigestEquals(DigestField(proof, "captureSha256"), captureSha) ||
+            !DigestEquals(DigestField(proof, "producerImageSha256"), producerImageSha) ||
+            !DigestEquals(DigestField(proof, "producerSourceSnapshotSha256"), producerSourceSha) ||
+            !DigestEquals(DigestField(proof, "snapshotSha256"), snapshotSha) ||
+            !DigestEquals(DigestField(proof, "companionSha256"), companionSha) || Text(proof, "rootId", 160) != rootId ||
+            selected.RtlStatus != "CandidateOnly" || selected.RtlMapping != "ExactLocationCandidate" || selected.RtlSha256 is null)
+            throw new InvalidDataException("Finite UInt16 source/HWIR/RTL evidence is stale, unqualified, or differs from publication pins.");
+
+        JsonElement source = proof.GetProperty("source"), proofHwir = proof.GetProperty("hwir"),
+            proofRtl = proof.GetProperty("rtl"), verifier = proof.GetProperty("verifier"),
+            equivalence = proof.GetProperty("equivalence");
+        CheckExactObject(source, "artifactId", "artifactSha256", "path", "sha256", "declarationStart", "declarationLength",
+            "declarationSha256", "symbolIdentitySha256", "symbol", "parameters", "returnType", "hwirOutputPort", "rtlOutputPort");
+        CheckExactObject(proofHwir, "artifactId", "artifactSha256", "validatorDigest", "module", "outputDriverId",
+            "outputValueNodeId", "sourceMappingArtifactId", "sourceMappingSha256", "inputPorts", "outputPort");
+        CheckExactObject(proofRtl, "artifactId", "artifactSha256", "module", "inputs", "output");
+        CheckExactObject(verifier, "name", "version", "scriptSha256", "powershellVersion", "dotnetSdk", "iverilog", "vvpSha256");
+        CheckExactObject(equivalence, "relation", "status", "inputDomain", "vectors", "sourceToHwir", "hwirToRtl", "mutant", "files");
+        if (Text(source, "artifactId", 128) != capturedSources.ArtifactId ||
+            !DigestEquals(DigestField(source, "artifactSha256"), capturedSources.Sha256) ||
+            Text(proofHwir, "artifactId", 128) != hwirPin.ArtifactId ||
+            !DigestEquals(DigestField(proofHwir, "artifactSha256"), hwirPin.Sha256) ||
+            !Digest(DigestField(proofHwir, "validatorDigest")) ||
+            Text(proofHwir, "sourceMappingArtifactId", 128) != designIndexPin.ArtifactId ||
+            Text(proofRtl, "artifactId", 128) != selected.RtlArtifactId ||
+            !DigestEquals(DigestField(proofRtl, "artifactSha256"), selected.RtlSha256) ||
+            Text(proofHwir, "module", 128) != selected.ModuleName || Text(proofRtl, "module", 128) != selected.ModuleName)
+            throw new InvalidDataException("Finite UInt16 source/HWIR/RTL evidence artifact identities differ from the loaded publication.");
+        if (sourceInventory.ArtifactId != "csharp-hls-source-inventory" ||
+            rtlLocationMapPin.ArtifactId != CSharpHlsDesignIndexReader.LocationMapArtifactId)
+            throw new InvalidDataException("Finite UInt16 evidence source-inventory or RTL-location-map pin is unsupported.");
+
+        // v2 deliberately admits only the pinned unsigned UInt16 -> UInt8 GetLow shape.
+        JsonElement parameters = source.GetProperty("parameters"), inputPorts = proofHwir.GetProperty("inputPorts"),
+            outputPort = proofHwir.GetProperty("outputPort"), rtlInputs = proofRtl.GetProperty("inputs"),
+            rtlOutput = proofRtl.GetProperty("output");
+        if (!Text(source, "symbol", 1024).EndsWith(".GetLow", StringComparison.Ordinal) ||
+            Text(source, "returnType", 64) != "System.Byte" || Text(source, "hwirOutputPort", 32) != "result" ||
+            Text(source, "rtlOutputPort", 32) != "result" || parameters.ValueKind != JsonValueKind.Array || parameters.GetArrayLength() != 1 ||
+            inputPorts.ValueKind != JsonValueKind.Array || inputPorts.GetArrayLength() != 1 ||
+            rtlInputs.ValueKind != JsonValueKind.Array || rtlInputs.GetArrayLength() != 1)
+            throw new InvalidDataException("Finite UInt16 evidence does not describe the admitted one-input GetLow shape.");
+        JsonElement parameter = parameters[0], hwirInput = inputPorts[0], rtlInput = rtlInputs[0];
+        CheckExactObject(parameter, "name", "type", "hwirPort", "rtlPort");
+        CheckExactObject(hwirInput, "name", "width", "signedness");
+        CheckExactObject(rtlInput, "sourceName", "port", "width", "signedness", "line", "column");
+        CheckExactObject(outputPort, "name", "width", "signedness");
+        CheckExactObject(rtlOutput, "sourceName", "port", "width", "signedness", "line", "column");
+        if (Text(parameter, "name", 32) != "value" || Text(parameter, "type", 64) != "System.UInt16" ||
+            Text(parameter, "hwirPort", 32) != "value" || Text(parameter, "rtlPort", 32) != "value" ||
+            Text(hwirInput, "name", 32) != "value" || Integer(hwirInput, "width") != 16 || Text(hwirInput, "signedness", 16) != "unsigned" ||
+            Text(rtlInput, "sourceName", 32) != "value" || Text(rtlInput, "port", 32) != "value" ||
+            Integer(rtlInput, "width") != 16 || Text(rtlInput, "signedness", 16) != "unsigned" ||
+            Text(outputPort, "name", 32) != "result" || Integer(outputPort, "width") != 8 || Text(outputPort, "signedness", 16) != "unsigned" ||
+            Text(rtlOutput, "sourceName", 32) != "return" || Text(rtlOutput, "port", 32) != "result" ||
+            Integer(rtlOutput, "width") != 8 || Text(rtlOutput, "signedness", 16) != "unsigned")
+            throw new InvalidDataException("Finite UInt16 evidence input/output type does not match the admitted unsigned 16-to-8 relation.");
+
+        StudioArtifactInspection sourceMapIndex = FindUniqueArtifact(session.Artifacts,
+            "csharp-hls-source-hwir-design-index", StudioArtifactKind.CandidateRunProvenance);
+        if (!string.Equals(SnapshotDirectory(sourceMapIndex.Artifact.RelativePath), proofDirectory, StringComparison.Ordinal) ||
+            !DigestEquals(DigestField(proofHwir, "sourceMappingSha256"), sourceMapIndex.ActualSha256))
+            throw new InvalidDataException("Finite UInt16 evidence does not bind the preserved pre-attach source design index.");
+        string? preservedIndexDirectory = proofDirectory;
+        CheckArtifact(session, new("csharp-hls-source-hwir-design-index", sourceMapIndex.ActualSha256),
+            StudioArtifactKind.CandidateRunProvenance, ref preservedIndexDirectory);
+        byte[] oldIndexBytes = ReadInspectionBytes(sourceMapIndex, 2 * 1024 * 1024, "preserved source design index");
+        using JsonDocument oldIndexDoc = JsonDocument.Parse(oldIndexBytes, new JsonDocumentOptions { MaxDepth = 16 });
+        JsonElement oldRoot = oldIndexDoc.RootElement.GetProperty("roots").EnumerateArray()
+            .SingleOrDefault(item => Text(item, "rootId", 128) == rootId);
+        if (oldRoot.ValueKind != JsonValueKind.Object || Text(oldRoot, "sourceHwirMappingStatus", 32) != "Partial" ||
+            !oldRoot.TryGetProperty("sourceHwirMappings", out JsonElement oldRows) || oldRows.ValueKind != JsonValueKind.Array ||
+            !oldRows.EnumerateArray().Any(row => Text(row, "sourcePath", 512) == Text(source, "path", 512) &&
+                DigestEquals(DigestField(row, "sourceSha256"), DigestField(source, "sha256")) &&
+                DigestEquals(DigestField(row, "sourceIdentitySha256"), DigestField(source, "symbolIdentitySha256")) &&
+                Text(row, "sourceRole", 32) == "Primary" && Text(row, "hwirElementId", 512) == Text(proofHwir, "outputDriverId", 512)))
+            throw new InvalidDataException("Finite UInt16 evidence source identity is not present in the preserved source-to-HWIR mapping.");
+        string[] oldRowTexts = oldRows.EnumerateArray().Select(row => row.GetRawText()).Order(StringComparer.Ordinal).ToArray();
+        if (!oldRowTexts.SequenceEqual(FindRootMappingRows(session, designIndexPin, rootId), StringComparer.Ordinal))
+            throw new InvalidDataException("Finite UInt16 attachment changed the preserved source-to-HWIR mapping rows.");
+
+        string sourcePath = Text(source, "path", 512), sourceSha = DigestField(source, "sha256");
+        IReadOnlyDictionary<string, string> capturedTexts = session.CapturedSourceTexts ??
+            throw new InvalidDataException("Loaded publication has no captured source text for finite UInt16 proof validation.");
+        StudioCapturedSourceFile[] sourceFiles = (session.SourceInventory?.CapturedSourceFiles ?? [])
+            .Where(item => item.RelativePath == sourcePath && DigestEquals(item.Sha256, sourceSha)).Take(2).ToArray();
+        StudioArtifactInspection sourceInventoryArtifact = session.Artifacts.Single(item =>
+            item.Artifact.Id == sourceInventory.ArtifactId && item.Artifact.Kind == StudioArtifactKind.SourceInventory);
+        if (!DigestEquals(sourceInventoryArtifact.ActualSha256, sourceInventory.Sha256) ||
+            sourceFiles.Length != 1 || !capturedTexts.TryGetValue(sourceFiles[0].Path, out string? sourceText) || sourceText is null)
+            throw new InvalidDataException("Finite UInt16 proof source path or captured bytes are stale.");
+        int declarationStart = Integer(source, "declarationStart"), declarationLength = Integer(source, "declarationLength");
+        if (declarationStart < 0 || declarationLength < 1 || declarationStart + declarationLength > sourceText.Length ||
+            !DigestEquals(Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(sourceText.Substring(declarationStart, declarationLength)))),
+                DigestField(source, "declarationSha256")) || !Digest(DigestField(source, "symbolIdentitySha256")))
+            throw new InvalidDataException("Finite UInt16 proof declaration span or source identity is invalid.");
+
+        ValidateCanonicalHwirOutputTrace(session, hwirPin, proofHwir, source, selected.CanonicalHwirSha256);
+        StudioCSharpHlsRtlLocation? location = selected.ExactRtlLocation;
+        if (location is null || location.SourcePath != sourcePath || location.HwirOutputNodeId != Text(proofHwir, "outputDriverId", 512) ||
+            location.RtlModule != Text(proofRtl, "module", 128) || location.RtlSignal != Text(rtlOutput, "port", 32) ||
+            location.RtlLine != Integer(rtlOutput, "line") || location.RtlColumn != Integer(rtlOutput, "column"))
+            throw new InvalidDataException("Finite UInt16 proof endpoints differ from the validated RTL location map.");
+
+        if (Text(verifier, "name", 64) != "verify-exhaustive.ps1" || Text(verifier, "version", 64) != "finite-u16-hwir-rtl-v1" ||
+            Text(verifier, "dotnetSdk", 32) != "11.0.100" || Text(verifier, "iverilog", 32) != "12.0" ||
+            !Digest(DigestField(verifier, "scriptSha256")) || !Digest(DigestField(verifier, "vvpSha256")) ||
+            Text(equivalence, "relation", 128) != "captured-source-to-canonical-HWIR-to-selected-RTL-output" ||
+            Text(equivalence, "status", 16) != "PASS" || Text(equivalence, "inputDomain", 64) != "All UInt16 input values 0x0000–0xffff" ||
+            Integer(equivalence, "vectors") != 65536)
+            throw new InvalidDataException("Finite UInt16 proof verifier identity or exhaustive relation is unsupported.");
+        JsonElement sourceToHwir = equivalence.GetProperty("sourceToHwir"), hwirToRtl = equivalence.GetProperty("hwirToRtl"),
+            mutant = equivalence.GetProperty("mutant");
+        CheckExactObject(sourceToHwir, "status", "logSha256"); CheckExactObject(hwirToRtl, "status", "logSha256");
+        CheckExactObject(mutant, "status", "detectedAt", "negativeLogSha256");
+        if (Text(sourceToHwir, "status", 16) != "PASS" || Text(hwirToRtl, "status", 16) != "PASS" ||
+            Text(mutant, "status", 16) != "DETECTED" || Text(mutant, "detectedAt", 32) != "0x0080" ||
+            !Digest(DigestField(sourceToHwir, "logSha256")) || !Digest(DigestField(hwirToRtl, "logSha256")) ||
+            !Digest(DigestField(mutant, "negativeLogSha256")))
+            throw new InvalidDataException("Finite UInt16 proof positive or width-mutant evidence is incomplete.");
+
+        string[] requiredFiles = ["candidate-rtl.sv", "canonical-hwir.json", "source-expected.mem", "hwir-expected.mem",
+            "tb.sv", "source-hwir.log", "hwir-rtl.log", "rtl-mutant.sv", "rtl-mutant.log", "verify-exhaustive.ps1"];
+        JsonElement files = equivalence.GetProperty("files");
+        if (files.ValueKind != JsonValueKind.Array || files.GetArrayLength() != requiredFiles.Length)
+            throw new InvalidDataException("Finite UInt16 proof file inventory is incomplete or oversized.");
+        Dictionary<string, byte[]> payloads = new(StringComparer.Ordinal);
+        string? attachedProofDirectory = proofDirectory;
+        for (int i = 0; i < requiredFiles.Length; i++)
+        {
+            JsonElement file = files[i]; CheckExactObject(file, "path", "sha256");
+            string path = Text(file, "path", 128);
+            if (path != requiredFiles[i]) throw new InvalidDataException("Finite UInt16 proof support-file order or name is unsupported.");
+            StudioCSharpHlsPublicationArtifactPin filePin = new("csharp-hls-source-hwir-rtl-proof-" + i.ToString("D2", System.Globalization.CultureInfo.InvariantCulture),
+                DigestField(file, "sha256"));
+            CheckArtifact(session, filePin, StudioArtifactKind.CandidateRunProvenance, ref attachedProofDirectory);
+            byte[] content = ReadArtifactBytes(session, filePin, StudioArtifactKind.CandidateRunProvenance);
+            if (content.Length > 16 * 1024 * 1024 || !DigestEquals(Convert.ToHexString(SHA256.HashData(content)), filePin.Sha256))
+                throw new InvalidDataException("Finite UInt16 support file is corrupt or exceeds its bound: " + path);
+            payloads.Add(path, content);
+        }
+        if (payloads["source-expected.mem"].Length != 262144 || payloads["hwir-expected.mem"].Length != 262144 ||
+            !payloads["source-expected.mem"].AsSpan().SequenceEqual(payloads["hwir-expected.mem"]) ||
+            !DigestEquals(DigestField(files[0], "sha256"), selected.RtlSha256) ||
+            !DigestEquals(DigestField(files[1], "sha256"), hwirPin.Sha256) ||
+            !DigestEquals(DigestField(files[5], "sha256"), DigestField(sourceToHwir, "logSha256")) ||
+            !DigestEquals(DigestField(files[6], "sha256"), DigestField(hwirToRtl, "logSha256")) ||
+            !DigestEquals(DigestField(files[8], "sha256"), DigestField(mutant, "negativeLogSha256")) ||
+            !DigestEquals(DigestField(files[9], "sha256"), DigestField(verifier, "scriptSha256")))
+            throw new InvalidDataException("Finite UInt16 vectors or semantic support-file pins do not match the evidence roles.");
+        string sourceLog = new System.Text.UTF8Encoding(false, true).GetString(payloads["source-hwir.log"]);
+        string rtlLog = new System.Text.UTF8Encoding(false, true).GetString(payloads["hwir-rtl.log"]);
+        string mutantLog = new System.Text.UTF8Encoding(false, true).GetString(payloads["rtl-mutant.log"]);
+        if (!sourceLog.Contains("PASS 65536/65536 values", StringComparison.Ordinal) ||
+            !rtlLog.Contains("PASS 65536/65536 values", StringComparison.Ordinal) ||
+            !mutantLog.Contains("DETECTED at 0x0080", StringComparison.Ordinal))
+            throw new InvalidDataException("Finite UInt16 proof logs do not establish exhaustive comparisons and the declared width-mutant detection.");
+        string candidateRtl = new System.Text.UTF8Encoding(false, true).GetString(payloads["candidate-rtl.sv"]);
+        string mutantRtl = new System.Text.UTF8Encoding(false, true).GetString(payloads["rtl-mutant.sv"]);
+        const string expectedSlice = "value[7:0]";
+        if (System.Text.RegularExpressions.Regex.Matches(candidateRtl, System.Text.RegularExpressions.Regex.Escape(expectedSlice)).Count != 1 ||
+            mutantRtl != candidateRtl.Replace(expectedSlice, "value[6:0]", StringComparison.Ordinal))
+            throw new InvalidDataException("Finite UInt16 negative proof is not the declared low-byte width mutant.");
+
+        JsonElement pins = proof.GetProperty("artifactPins");
+        string[] names = ["request", "capture", "producer-image", "producer-source-snapshot", "snapshot", "companion",
+            "source", "canonical-hwir", "rtl", "source-mapping-index", "verifier-script"];
+        string?[] digests = [requestSha, captureSha, producerImageSha, producerSourceSha, snapshotSha, companionSha,
+            DigestField(source, "sha256"), hwirPin.Sha256, selected.RtlSha256, DigestField(proofHwir, "sourceMappingSha256"), DigestField(verifier, "scriptSha256")];
+        if (pins.ValueKind != JsonValueKind.Array || pins.GetArrayLength() != names.Length)
+            throw new InvalidDataException("Finite UInt16 evidence artifact pin inventory has an unsupported size.");
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (JsonElement pin in pins.EnumerateArray())
+        {
+            CheckExactObject(pin, "name", "sha256");
+            string name = Text(pin, "name", 64);
+            int index = Array.IndexOf(names, name);
+            if (index < 0 || !seen.Add(name) || digests[index] is null || !DigestEquals(DigestField(pin, "sha256"), digests[index]))
+                throw new InvalidDataException("Finite UInt16 evidence artifact pin is absent, duplicated, or stale: " + name);
+        }
     }
 
     private static void ValidatePortArray(JsonElement ports, bool rtl)

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -135,11 +136,14 @@ public sealed class CSharpHlsGeneratorRouteRun
 {
     internal CSharpHlsGeneratorRouteRun(byte[] attachedCaptureBytes, string attachedCaptureSha256,
         byte[] finalRequestBytes, string finalRequestSha256, byte[] receiptBytes, string receiptSha256,
+        byte[] observationBundleBytes, string observationBundleSha256,
         CSharpHlsGeneratorRouteReceipt receipt)
     {
         AttachedCaptureBytes = attachedCaptureBytes; AttachedCaptureSha256 = attachedCaptureSha256;
         FinalRequestBytes = finalRequestBytes; FinalRequestSha256 = finalRequestSha256;
-        ReceiptBytes = receiptBytes; ReceiptSha256 = receiptSha256; Receipt = receipt;
+        ReceiptBytes = receiptBytes; ReceiptSha256 = receiptSha256;
+        ObservationBundleBytes = observationBundleBytes; ObservationBundleSha256 = observationBundleSha256;
+        Receipt = receipt;
     }
     public byte[] AttachedCaptureBytes { get; }
     public string AttachedCaptureSha256 { get; }
@@ -147,6 +151,8 @@ public sealed class CSharpHlsGeneratorRouteRun
     public string FinalRequestSha256 { get; }
     public byte[] ReceiptBytes { get; }
     public string ReceiptSha256 { get; }
+    public byte[] ObservationBundleBytes { get; }
+    public string ObservationBundleSha256 { get; }
     public CSharpHlsGeneratorRouteReceipt Receipt { get; }
 }
 
@@ -179,6 +185,11 @@ public static class CSharpHlsGeneratorRouteHost
     public const int MaximumPublicKeyBytes = 64 * 1024;
     public const int MaximumReceiptBytes = 128 * 1024;
     public const int MaximumOutputBytes = 1024 * 1024;
+    public const int MaximumObservationBundleBytes = 1024 * 1024 * 1024;
+    public const int MaximumObservationRequestBytes = 768 * 1024 * 1024;
+    public const int MaximumObservationManifestBytes = 24 * 1024 * 1024;
+    public const int MaximumObservationAttestationBytes = 1024 * 1024;
+    private const string ObservationBundleSchema = "circuitweave.csharp-hls-generator-observation-bundle/v1";
     private static readonly JsonSerializerOptions ProfileJson = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -338,6 +349,7 @@ public static class CSharpHlsGeneratorRouteHost
             string attachedPath = Path.Combine(outputRoot, "attached-capture.json");
             string requestPath = Path.Combine(outputRoot, "request.json");
             string receiptPath = Path.Combine(outputRoot, "route-receipt.json");
+            string observationBundlePath = Path.Combine(outputRoot, "observation-bundle.zip");
 
             Dictionary<string, string> runtimePins = runtime.Files.ToDictionary(row => row.Key,
                 row => row.Value.Sha256, StringComparer.Ordinal);
@@ -380,7 +392,8 @@ public static class CSharpHlsGeneratorRouteHost
                 "--producer-source-snapshot-sha256", producer.SourceSnapshotSha256,
                 "--attached-capture-output", outputWsl + "/attached-capture.json",
                 "--request-output", outputWsl + "/request.json",
-                "--receipt-output", outputWsl + "/route-receipt.json"
+                "--receipt-output", outputWsl + "/route-receipt.json",
+                "--observation-bundle-output", outputWsl + "/observation-bundle.zip"
             ];
             ToolProcessResult process = await WslCgroupProcessRunner.RunRootGeneratorRouteAsync(
                 runner, wslExe, profile.WslDistributionName ?? profile.Distribution, runtimeWsl, guestPath(profile.LoaderRelativePath),
@@ -404,12 +417,15 @@ public static class CSharpHlsGeneratorRouteHost
             byte[] attached = await privateOutput.ReadFileAsync("attached-capture.json", MaximumCaptureBytes, cancellationToken).ConfigureAwait(false);
             byte[] request = await privateOutput.ReadFileAsync("request.json", MaximumCaptureBytes, cancellationToken).ConfigureAwait(false);
             byte[] receiptBytes = await privateOutput.ReadFileAsync("route-receipt.json", MaximumReceiptBytes, cancellationToken).ConfigureAwait(false);
+            byte[] observationBundle = await privateOutput.ReadFileAsync("observation-bundle.zip", MaximumObservationBundleBytes, cancellationToken).ConfigureAwait(false);
             string attachedSha = Sha(attached);
             string requestSha = Sha(request);
             string receiptSha = Sha(receiptBytes);
             CSharpHlsGeneratorRouteReceipt receipt = ParseAndValidateReceipt(receiptBytes, captureSha,
                 expectedProjectIds, profile, producer.ImageIdentitySha256, producer.SourceSnapshotSha256,
                 attachedSha, requestSha);
+            string observationBundleSha = Sha(observationBundle);
+            ValidateObservationBundle(observationBundle, receiptBytes, observationBundleSha, receipt);
             using JsonDocument response = JsonDocument.Parse(process.StandardOutput,
                 new JsonDocumentOptions { MaxDepth = 8 });
             JsonElement responseRoot = response.RootElement;
@@ -418,10 +434,13 @@ public static class CSharpHlsGeneratorRouteHost
                 !EqualDigest(Text(responseRoot, "attachedCaptureSha256"), attachedSha) ||
                 !EqualDigest(Text(responseRoot, "finalHlsRequestSha256"), requestSha) ||
                 !EqualDigest(Text(responseRoot, "receiptSha256"), receiptSha) ||
+                !EqualDigest(Text(responseRoot, "observationBundleSha256"), observationBundleSha) ||
+                Number(responseRoot, "observationBundleBytes") != observationBundle.LongLength ||
                 Number(responseRoot, "generatedSourceCount") != receipt.GeneratedSourceCount ||
                 Boolean(responseRoot, "zeroOutputObserved") != receipt.ZeroOutputObserved)
                 throw new InvalidDataException("Core generator route stdout does not bind its receipt and output bytes.");
-            return new(attached, attachedSha, request, requestSha, receiptBytes, receiptSha, receipt);
+            return new(attached, attachedSha, request, requestSha, receiptBytes, receiptSha,
+                observationBundle, observationBundleSha, receipt);
         }
         finally
         {
@@ -541,6 +560,188 @@ public static class CSharpHlsGeneratorRouteHost
             throw new InvalidDataException("Generator route receipt does not bind approved inputs, output bytes, trust identity, or bounded evidence.");
         return receipt;
     }
+
+    internal static void ValidateObservationBundle(ReadOnlySpan<byte> bundleBytes,
+        ReadOnlySpan<byte> routeReceiptBytes, string expectedBundleSha256,
+        CSharpHlsGeneratorRouteReceipt receipt)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        if (bundleBytes.Length is < 22 or > MaximumObservationBundleBytes ||
+            !IsSha(expectedBundleSha256) || !EqualDigest(Sha(bundleBytes), expectedBundleSha256))
+            throw new InvalidDataException("Generator observation bundle is empty, oversized, or differs from its pinned SHA-256.");
+        string routeReceiptSha = Sha(routeReceiptBytes);
+        using MemoryStream archiveStream = new(bundleBytes.ToArray(), writable: false);
+        using ZipArchive archive = new(archiveStream, ZipArchiveMode.Read, leaveOpen: false);
+        int expectedEntryCount = checked(1 + receipt.Steps.Count * 3);
+        if (archive.Entries.Count != expectedEntryCount || expectedEntryCount > 196)
+            throw new InvalidDataException("Generator observation bundle entry count does not match the route steps.");
+
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        long totalUncompressedBytes = 0;
+        foreach (ZipArchiveEntry entry in archive.Entries)
+        {
+            string name = entry.FullName;
+            if (string.IsNullOrEmpty(name) || name.Contains('\\') || name.Contains('\0') || name.StartsWith('/') ||
+                name.Split('/').Any(part => part is "" or "." or "..") || name.EndsWith('/') ||
+                !seen.Add(name) || entry.CompressedLength != entry.Length || entry.Length < 1 ||
+                entry.Length > MaximumObservationRequestBytes ||
+                (totalUncompressedBytes = checked(totalUncompressedBytes + entry.Length)) > MaximumObservationBundleBytes)
+                throw new InvalidDataException("Generator observation bundle has an unsafe, duplicate, compressed, or over-limit entry.");
+            int unixMode = (entry.ExternalAttributes >> 16) & 0xF000;
+            if (unixMode == 0xA000 || (entry.ExternalAttributes & (int)FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Generator observation bundle contains a link entry.");
+        }
+
+        ZipArchiveEntry bundleMetadataEntry = archive.GetEntry("bundle.json") ??
+            throw new InvalidDataException("Generator observation bundle has no bundle.json.");
+        byte[] bundleMetadataBytes = ReadZipEntry(bundleMetadataEntry, 4 * 1024 * 1024);
+        using JsonDocument metadataDocument = JsonDocument.Parse(bundleMetadataBytes, new JsonDocumentOptions { MaxDepth = 16 });
+        JsonElement metadata = metadataDocument.RootElement;
+        RequireUniqueProperties(metadata);
+        RequireExactFields(metadata, ["schema", "routeReceiptSha256", "steps"], "Generator observation bundle metadata");
+        if (Text(metadata, "schema") != ObservationBundleSchema ||
+            !EqualDigest(Text(metadata, "routeReceiptSha256"), routeReceiptSha) ||
+            !metadata.TryGetProperty("steps", out JsonElement bundleSteps) ||
+            bundleSteps.ValueKind != JsonValueKind.Array || bundleSteps.GetArrayLength() != receipt.Steps.Count)
+            throw new InvalidDataException("Generator observation bundle metadata does not bind the exact route receipt and steps.");
+
+        string[] bundleFields = ["index", "projectId", "inputCaptureSha256", "generatorRequestSha256", "requestDigest",
+            "inputSnapshotSha256", "manifestSha256", "attestationSha256", "generatedSourceCount", "zeroOutputObserved",
+            "attachedCaptureSha256", "files"];
+        string[] fileFields = ["path", "byteLength", "sha256"];
+        string[] fileKinds = ["generatorRequest", "manifest", "attestation"];
+        string[] suffixes = ["generator-request.json", "manifest.json", "attestation.json"];
+        JsonElement[] bundleStepRows = bundleSteps.EnumerateArray().ToArray();
+        HashSet<string> expectedNames = new(StringComparer.Ordinal) { "bundle.json" };
+        for (int index = 0; index < receipt.Steps.Count; index++)
+        {
+            CSharpHlsGeneratorRouteStepReceipt step = receipt.Steps[index];
+            JsonElement row = bundleStepRows[index];
+            RequireUniqueProperties(row);
+            RequireExactFields(row, bundleFields, "Generator observation bundle step");
+            if (!row.TryGetProperty("projectId", out JsonElement projectNode))
+                throw new InvalidDataException("Generator observation bundle projectId is missing.");
+            string? projectId = projectNode.ValueKind switch
+            {
+                JsonValueKind.Null => null,
+                JsonValueKind.String => projectNode.GetString(),
+                _ => throw new InvalidDataException("Generator observation bundle projectId is invalid.")
+            };
+            if (Number(row, "index") != index || !string.Equals(projectId, step.ProjectId, StringComparison.Ordinal) ||
+                !EqualDigest(Text(row, "inputCaptureSha256"), step.InputCaptureSha256) ||
+                !EqualDigest(Text(row, "generatorRequestSha256"), step.GeneratorRequestSha256) ||
+                !EqualDigest(Text(row, "requestDigest"), step.RequestDigest) ||
+                !EqualDigest(Text(row, "inputSnapshotSha256"), step.InputSnapshotSha256) ||
+                !EqualDigest(Text(row, "manifestSha256"), step.ManifestSha256) ||
+                !EqualDigest(Text(row, "attestationSha256"), step.AttestationSha256) ||
+                Number(row, "generatedSourceCount") != step.GeneratedSourceCount ||
+                Boolean(row, "zeroOutputObserved") != step.ZeroOutputObserved ||
+                !EqualDigest(Text(row, "attachedCaptureSha256"), step.AttachedCaptureSha256))
+                throw new InvalidDataException("Generator observation bundle step differs from the validated route receipt.");
+
+            JsonElement files = row.GetProperty("files");
+            RequireUniqueProperties(files);
+            RequireExactFields(files, fileKinds, "Generator observation bundle files");
+            byte[][] content = new byte[3][];
+            for (int fileIndex = 0; fileIndex < fileKinds.Length; fileIndex++)
+            {
+                string kind = fileKinds[fileIndex];
+                JsonElement descriptor = files.GetProperty(kind);
+                RequireUniqueProperties(descriptor);
+                RequireExactFields(descriptor, fileFields, "Generator observation bundle file descriptor");
+                string expectedPath = $"nodes/{index:00}/{suffixes[fileIndex]}";
+                string path = Text(descriptor, "path");
+                if (path != expectedPath || !expectedNames.Add(path))
+                    throw new InvalidDataException("Generator observation bundle file path is non-canonical or duplicated.");
+                ZipArchiveEntry evidenceEntry = archive.GetEntry(path) ??
+                    throw new InvalidDataException("Generator observation bundle is missing a receipt-pinned entry: " + path);
+                long maximumLength = fileIndex switch
+                {
+                    0 => MaximumObservationRequestBytes,
+                    1 => MaximumObservationManifestBytes,
+                    _ => MaximumObservationAttestationBytes
+                };
+                long declaredLength = LongNumber(descriptor, "byteLength");
+                string declaredSha = Text(descriptor, "sha256");
+                if (declaredLength != evidenceEntry.Length || declaredLength > maximumLength ||
+                    !IsSha(declaredSha))
+                    throw new InvalidDataException("Generator observation bundle file length or SHA declaration is invalid.");
+                content[fileIndex] = ReadZipEntry(evidenceEntry, checked((int)maximumLength));
+                if (!EqualDigest(Sha(content[fileIndex]), declaredSha))
+                    throw new InvalidDataException("Generator observation bundle entry differs from its bundle metadata pin.");
+                string receiptSha = fileIndex switch
+                {
+                    0 => step.GeneratorRequestSha256,
+                    1 => step.ManifestSha256,
+                    _ => step.AttestationSha256
+                };
+                if (!EqualDigest(declaredSha, receiptSha))
+                    throw new InvalidDataException("Generator observation bundle entry differs from its route receipt pin.");
+            }
+            ValidateObservationDocuments(content[0], content[1], content[2], step, receipt.AttestationKeyId);
+        }
+        if (!seen.SetEquals(expectedNames))
+            throw new InvalidDataException("Generator observation bundle contains unexpected or unreferenced entries.");
+    }
+
+    private static void ValidateObservationDocuments(byte[] requestBytes, byte[] manifestBytes,
+        byte[] attestationBytes, CSharpHlsGeneratorRouteStepReceipt step, string expectedKeyId)
+    {
+        using JsonDocument requestDoc = JsonDocument.Parse(requestBytes, new JsonDocumentOptions { MaxDepth = 16 });
+        using JsonDocument manifestDoc = JsonDocument.Parse(manifestBytes, new JsonDocumentOptions { MaxDepth = 16 });
+        using JsonDocument attestationDoc = JsonDocument.Parse(attestationBytes, new JsonDocumentOptions { MaxDepth = 16 });
+        JsonElement request = requestDoc.RootElement;
+        JsonElement manifest = manifestDoc.RootElement;
+        JsonElement attestation = attestationDoc.RootElement;
+        RequireUniqueProperties(request); RequireUniqueProperties(manifest); RequireUniqueProperties(attestation);
+        if (request.ValueKind != JsonValueKind.Object ||
+            Text(request, "schema") is not ("circuitweave.roslyn-generator-sandbox-request-document/v1" or
+                "circuitweave.roslyn-generator-sandbox-request-document/v2") ||
+            !EqualDigest(Text(request, "requestDigest"), step.RequestDigest))
+            throw new InvalidDataException("Frozen generator request does not match its route step digest.");
+        if (manifest.ValueKind != JsonValueKind.Object ||
+            Text(manifest, "schema") != "circuitweave.csharp-hls-generated-source-manifest/v1" ||
+            !EqualDigest(Text(manifest, "inputSnapshotSha256"), step.InputSnapshotSha256) ||
+            !EqualDigest(Text(manifest, "sandboxRequestSha256"), step.RequestDigest) ||
+            Text(manifest, "evidence") != step.Evidence || Text(manifest, "execution") != step.Execution ||
+            !manifest.TryGetProperty("sources", out JsonElement sources) || sources.ValueKind != JsonValueKind.Array ||
+            sources.GetArrayLength() != step.GeneratedSourceCount)
+            throw new InvalidDataException("Generator manifest contents differ from its route step claims.");
+        if (attestation.ValueKind != JsonValueKind.Object ||
+            Text(attestation, "schema") != "circuitweave.roslyn-generator-execution-attestation/v1" ||
+            !EqualDigest(Text(attestation, "requestDocumentSha256"), step.GeneratorRequestSha256) ||
+            !EqualDigest(Text(attestation, "requestDigest"), step.RequestDigest) ||
+            !EqualDigest(Text(attestation, "inputSnapshotSha256"), step.InputSnapshotSha256) ||
+            !EqualDigest(Text(attestation, "manifestSha256"), step.ManifestSha256) ||
+            !EqualDigest(Text(attestation, "hostBudgetAttestationSha256"), step.HostBudgetAttestationSha256) ||
+            !EqualDigest(Text(attestation, "isolationReceiptSha256"), step.IsolationReceiptSha256) ||
+            Text(attestation, "keyId") != expectedKeyId ||
+            Number(attestation, "generatedSourceCount") != step.GeneratedSourceCount)
+            throw new InvalidDataException("Signed generator attestation contents differ from its route step claims.");
+    }
+
+    private static byte[] ReadZipEntry(ZipArchiveEntry entry, int maximumBytes)
+    {
+        if (entry.Length is < 1 || entry.Length > maximumBytes)
+            throw new InvalidDataException("Generator observation bundle entry is outside its size bound.");
+        using Stream source = entry.Open();
+        using MemoryStream output = new();
+        byte[] buffer = new byte[64 * 1024];
+        int read;
+        while ((read = source.Read(buffer, 0, buffer.Length)) != 0)
+        {
+            if (output.Length + read > maximumBytes || output.Length + read > entry.Length)
+                throw new InvalidDataException("Generator observation bundle entry expanded beyond its declared length.");
+            output.Write(buffer, 0, read);
+        }
+        if (output.Length != entry.Length)
+            throw new InvalidDataException("Generator observation bundle entry is truncated.");
+        return output.ToArray();
+    }
+
+    private static long LongNumber(JsonElement owner, string name) => owner.ValueKind == JsonValueKind.Object &&
+        owner.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long number)
+            ? number : throw new InvalidDataException("Generator observation bundle numeric field is invalid: " + name);
 
     internal static void RequireExactFields(JsonElement value, IReadOnlyCollection<string> expected, string subject)
     {
