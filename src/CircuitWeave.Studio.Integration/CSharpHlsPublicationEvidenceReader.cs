@@ -27,7 +27,7 @@ public sealed record StudioCSharpHlsPublicationEvidence(
     StudioCSharpHlsPublicationArtifactPin? SourceHwirRtlEvidence = null,
     string Schema = "");
 
-/// <summary>Reads Core's bounded v1/v2 publication evidence against one admitted Studio session and host pins.</summary>
+/// <summary>Reads Core's bounded v1-v4 publication evidence against one admitted Studio session and host pins.</summary>
 public static class CSharpHlsPublicationEvidenceReader
 {
     public const string Schema = "circuitweave.csharp-hls-publication-evidence/v1";
@@ -104,7 +104,7 @@ public static class CSharpHlsPublicationEvidenceReader
             throw new InvalidDataException("C# HLS publication-evidence fields are incomplete or unsupported.");
         if (schema is not (Schema or SchemaV2 or SchemaV3 or SchemaV4) || Text(root, "status", 64) != "CandidateOnly" ||
             Text(root, "verificationStatus", 64) != "NotRun")
-            throw new InvalidDataException("C# HLS publication-evidence schema or status is not candidate-only v1/v3.");
+            throw new InvalidDataException("C# HLS publication-evidence schema or status is unsupported or not candidate-only.");
 
         string requestSha = DigestField(root, "requestSha256");
         string? captureSha = root.GetProperty("captureSha256").ValueKind == JsonValueKind.Null
@@ -252,8 +252,10 @@ public static class CSharpHlsPublicationEvidenceReader
     {
         const string evidenceIdV1 = "csharp-hls-source-hwir-rtl-evidence";
         const string evidenceIdV2 = "csharp-hls-source-hwir-rtl-evidence-v2";
+        const string evidenceIdV3 = "csharp-hls-source-hwir-rtl-evidence-v3";
         bool isV2 = pin.ArtifactId == evidenceIdV2;
-        if ((!isV2 && pin.ArtifactId != evidenceIdV1) || pin.Sha256 != pin.Sha256.ToLowerInvariant())
+        bool isV3 = pin.ArtifactId == evidenceIdV3;
+        if ((!isV2 && !isV3 && pin.ArtifactId != evidenceIdV1) || pin.Sha256 != pin.Sha256.ToLowerInvariant())
             throw new InvalidDataException("Publication evidence v4 source/HWIR/RTL proof pin has an unsupported identity.");
         StudioArtifactInspection proofArtifact = FindUniqueArtifact(session.Artifacts, pin.ArtifactId, StudioArtifactKind.CandidateRunProvenance);
         if (!string.Equals(SnapshotDirectory(proofArtifact.Artifact.RelativePath), expectedSnapshotDirectory, StringComparison.Ordinal))
@@ -265,10 +267,10 @@ public static class CSharpHlsPublicationEvidenceReader
         { AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow, MaxDepth = 16 });
         JsonElement proof = document.RootElement;
         CheckUnique(proof);
-        if (isV2)
+        if (isV2 || isV3)
         {
             ValidateFiniteUInt16SourceHwirRtlEvidenceV2(session, proof, requestSha, captureSha,
-                producerImageSha, producerSourceSha, snapshotSha, companionSha, rootId,
+                producerImageSha, producerSourceSha, snapshotSha, companionSha, rootId, isV3,
                 sourceInventory, capturedSources, hwir, designIndex, rtlLocationMap, selected, proofDirectory!);
             return;
         }
@@ -466,15 +468,17 @@ public static class CSharpHlsPublicationEvidenceReader
 
     private static void ValidateFiniteUInt16SourceHwirRtlEvidenceV2(StudioWorkspaceSession session,
         JsonElement proof, string requestSha, string? captureSha, string producerImageSha, string producerSourceSha,
-        string snapshotSha, string companionSha, string rootId,
+        string snapshotSha, string companionSha, string rootId, bool isV3,
         StudioCSharpHlsPublicationArtifactPin sourceInventory, StudioCSharpHlsPublicationArtifactPin capturedSources,
         StudioCSharpHlsPublicationArtifactPin hwirPin, StudioCSharpHlsPublicationArtifactPin designIndexPin,
         StudioCSharpHlsPublicationArtifactPin rtlLocationMapPin, StudioCSharpHlsRoot selected, string proofDirectory)
     {
-        CheckExactObject(proof, "schema", "status", "qualification", "requestSha256", "captureSha256",
+        string[] proofFields = ["schema", "status", "qualification", "requestSha256", "captureSha256",
             "producerImageSha256", "producerSourceSnapshotSha256", "snapshotSha256", "companionSha256",
-            "rootId", "source", "hwir", "rtl", "verifier", "equivalence", "artifactPins");
-        if (Text(proof, "schema", 96) != "circuitweave.csharp-hls-source-hwir-rtl-evidence/v2" ||
+            "rootId", "source", "hwir", "rtl", "verifier", "equivalence", "artifactPins"];
+        if (isV3) proofFields = [.. proofFields, "verifierAttestationBase64"];
+        CheckExactObject(proof, proofFields);
+        if (Text(proof, "schema", 96) != (isV3 ? "circuitweave.csharp-hls-source-hwir-rtl-evidence/v3" : "circuitweave.csharp-hls-source-hwir-rtl-evidence/v2") ||
             Text(proof, "status", 32) != "Verified" || Text(proof, "qualification", 32) != "CandidateOnly" ||
             !DigestEquals(DigestField(proof, "requestSha256"), requestSha) ||
             !DigestEquals(DigestField(proof, "captureSha256"), captureSha) ||
@@ -495,6 +499,9 @@ public static class CSharpHlsPublicationEvidenceReader
         CheckExactObject(proofRtl, "artifactId", "artifactSha256", "module", "inputs", "output");
         CheckExactObject(verifier, "name", "version", "scriptSha256", "powershellVersion", "dotnetSdk", "iverilog", "vvpSha256");
         CheckExactObject(equivalence, "relation", "status", "inputDomain", "vectors", "sourceToHwir", "hwirToRtl", "mutant", "files");
+        if (isV3)
+            ValidateVerifierAttestationEnvelope(proof, source, proofHwir, proofRtl, verifier, equivalence,
+                requestSha, captureSha, producerImageSha, producerSourceSha);
         if (Text(source, "artifactId", 128) != capturedSources.ArtifactId ||
             !DigestEquals(DigestField(source, "artifactSha256"), capturedSources.Sha256) ||
             Text(proofHwir, "artifactId", 128) != hwirPin.ArtifactId ||
@@ -509,7 +516,7 @@ public static class CSharpHlsPublicationEvidenceReader
             rtlLocationMapPin.ArtifactId != CSharpHlsDesignIndexReader.LocationMapArtifactId)
             throw new InvalidDataException("Finite UInt16 evidence source-inventory or RTL-location-map pin is unsupported.");
 
-        // v2 deliberately admits only the pinned unsigned UInt16 -> UInt8 GetLow shape.
+        // v2/v3 deliberately admit only the pinned UInt16 -> UInt8 GetLow shape.
         JsonElement parameters = source.GetProperty("parameters"), inputPorts = proofHwir.GetProperty("inputPorts"),
             outputPort = proofHwir.GetProperty("outputPort"), rtlInputs = proofRtl.GetProperty("inputs"),
             rtlOutput = proofRtl.GetProperty("output");
@@ -664,6 +671,56 @@ public static class CSharpHlsPublicationEvidenceReader
         if (ports.ValueKind != JsonValueKind.Array || ports.GetArrayLength() > 64)
             throw new InvalidDataException("Source/HWIR/RTL proof port array is malformed.");
         foreach (JsonElement port in ports.EnumerateArray()) ValidatePortObject(port, rtl);
+    }
+
+    // Studio validates the bounded envelope and its claim bindings here. Cryptographic
+    // authentication is performed by Core at attach time against its explicitly pinned key.
+    private static void ValidateVerifierAttestationEnvelope(JsonElement proof, JsonElement source,
+        JsonElement hwir, JsonElement rtl, JsonElement verifier, JsonElement equivalence,
+        string requestSha, string? captureSha, string producerImageSha, string producerSourceSha)
+    {
+        string encoded = Text(proof, "verifierAttestationBase64", 24 * 1024);
+        byte[] bytes;
+        try { bytes = Convert.FromBase64String(encoded); }
+        catch (FormatException ex) { throw new InvalidDataException("Verifier attestation envelope is not valid base64.", ex); }
+        if (bytes.Length is < 128 or > 16 * 1024)
+            throw new InvalidDataException("Verifier attestation envelope exceeds its byte bound.");
+        using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions
+        { AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow, MaxDepth = 4 });
+        JsonElement attestation = document.RootElement;
+        CheckUnique(attestation);
+        CheckExactObject(attestation, "schema", "keyId", "requestSha256", "captureSha256", "producerImageSha256",
+            "producerSourceSnapshotSha256", "sourceSha256", "canonicalHwirSha256", "validatorDigest", "rtlSha256",
+            "verifierScriptSha256", "toolIdentitySha256", "positiveSourceToHwirLogSha256", "positiveHwirToRtlLogSha256",
+            "negativeMutantLogSha256", "vectorCount", "result", "issuedUtc", "signatureBase64");
+        JsonElement sourceToHwir = equivalence.GetProperty("sourceToHwir");
+        JsonElement hwirToRtl = equivalence.GetProperty("hwirToRtl");
+        if (Text(attestation, "schema", 96) != "circuitweave.csharp-hls-independent-verifier-attestation/v1" ||
+            Text(attestation, "keyId", 128).Length == 0 || Text(attestation, "result", 16) != "PASS" ||
+            !DigestEquals(DigestField(attestation, "requestSha256"), requestSha) ||
+            !DigestEquals(DigestField(attestation, "captureSha256"), captureSha) ||
+            !DigestEquals(DigestField(attestation, "producerImageSha256"), producerImageSha) ||
+            !DigestEquals(DigestField(attestation, "producerSourceSnapshotSha256"), producerSourceSha) ||
+            !DigestEquals(DigestField(attestation, "sourceSha256"), DigestField(source, "sha256")) ||
+            !DigestEquals(DigestField(attestation, "canonicalHwirSha256"), DigestField(hwir, "artifactSha256")) ||
+            !DigestEquals(DigestField(attestation, "validatorDigest"), DigestField(hwir, "validatorDigest")) ||
+            !DigestEquals(DigestField(attestation, "rtlSha256"), DigestField(rtl, "artifactSha256")) ||
+            !DigestEquals(DigestField(attestation, "verifierScriptSha256"), DigestField(verifier, "scriptSha256")) ||
+            !Digest(DigestField(attestation, "toolIdentitySha256")) ||
+            !DigestEquals(DigestField(attestation, "positiveSourceToHwirLogSha256"), DigestField(sourceToHwir, "logSha256")) ||
+            !DigestEquals(DigestField(attestation, "positiveHwirToRtlLogSha256"), DigestField(hwirToRtl, "logSha256")) ||
+            !DigestEquals(DigestField(attestation, "negativeMutantLogSha256"), DigestField(equivalence.GetProperty("mutant"), "negativeLogSha256")) ||
+            !attestation.GetProperty("vectorCount").TryGetInt32(out int vectors) || vectors != 65536 ||
+            !DateTimeOffset.TryParse(Text(attestation, "issuedUtc", 64), System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.RoundtripKind, out _) ||
+            !ValidSignatureEnvelope(Text(attestation, "signatureBase64", 512)))
+            throw new InvalidDataException("Verifier attestation envelope claims do not match the bounded proof evidence.");
+    }
+
+    private static bool ValidSignatureEnvelope(string value)
+    {
+        try { byte[] signature = Convert.FromBase64String(value); return signature.Length is >= 64 and <= 80; }
+        catch (FormatException) { return false; }
     }
 
     private static void ValidatePortObject(JsonElement port, bool rtl)

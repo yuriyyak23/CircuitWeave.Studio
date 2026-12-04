@@ -39,7 +39,17 @@ public static class CSharpHlsPublicationAttachmentResponseReader
         using JsonDocument document = JsonDocument.Parse(responseBytes.ToArray(), new JsonDocumentOptions { MaxDepth = 8 });
         JsonElement root = document.RootElement;
         EnsureUniqueProperties(root, "attach response");
-        ExactFields(root, "status", "code", "publication", "studioSnapshot", "publicationEvidence", "atomicReceipt", "rtl", "verification");
+        string[] baseFields = ["status", "code", "publication", "studioSnapshot", "publicationEvidence", "atomicReceipt", "rtl", "verification"];
+        bool hasVerifierAttestation = root.TryGetProperty("externalVerifierAttestation", out JsonElement verifierAttestation);
+        if (hasVerifierAttestation) ExactFields(root, [.. baseFields, "externalVerifierAttestation"]);
+        else ExactFields(root, baseFields);
+        if (hasVerifierAttestation)
+        {
+            ExactFields(verifierAttestation, "validated", "artifactId");
+            if (verifierAttestation.GetProperty("validated").ValueKind != JsonValueKind.True ||
+                verifierAttestation.GetProperty("artifactId").GetString() != "csharp-hls-independent-verifier-attestation")
+                throw new InvalidDataException("Attach response external verifier attestation pin is malformed.");
+        }
         RequireText(root, "status", "CandidateOnly");
         RequireText(root, "code", "CWHLS0000");
         string publication = GetText(root, "publication");

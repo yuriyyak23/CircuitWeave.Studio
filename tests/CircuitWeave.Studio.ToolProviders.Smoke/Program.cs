@@ -582,9 +582,10 @@ if (args.Length == 6 && args[0] == "--validate-csharp-hls-attachment-response")
 
     StudioArtifactInspection publicationEvidenceInspection = opened.Value.Artifacts.Single(item =>
         item.Artifact.Id == CSharpHlsPublicationEvidenceReader.ArtifactId && item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance);
-    StudioArtifactInspection v2ProofInspection = opened.Value.Artifacts.Single(item =>
-        item.Artifact.Id == "csharp-hls-source-hwir-rtl-evidence-v2" && item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance);
     JsonObject publicationEvidenceJson = JsonNode.Parse(await File.ReadAllBytesAsync(publicationEvidenceInspection.AbsolutePath))!.AsObject();
+    string proofArtifactId = publicationEvidenceJson["sourceHwirRtlEvidence"]!["artifactId"]!.GetValue<string>();
+    StudioArtifactInspection proofInspection = opened.Value.Artifacts.Single(item =>
+        item.Artifact.Id == proofArtifactId && item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance);
     string mutationTag = Guid.NewGuid().ToString("N");
     string wrongPinPath = Path.Combine(Path.GetTempPath(), "cw-attach-v2-wrong-pin-" + mutationTag + ".json");
     string wrongHashPath = Path.Combine(Path.GetTempPath(), "cw-attach-v2-wrong-hash-" + mutationTag + ".json");
@@ -593,14 +594,14 @@ if (args.Length == 6 && args[0] == "--validate-csharp-hls-attachment-response")
     try
     {
         JsonObject wrongIdEvidence = (JsonObject)publicationEvidenceJson.DeepClone();
-        wrongIdEvidence["sourceHwirRtlEvidence"]!["artifactId"] = "csharp-hls-source-hwir-rtl-evidence-v3";
+        wrongIdEvidence["sourceHwirRtlEvidence"]!["artifactId"] = "csharp-hls-source-hwir-rtl-evidence-unknown";
         StudioWorkspaceSession wrongIdSession = ReplaceInspectionBytes(opened.Value,
             CSharpHlsPublicationEvidenceReader.ArtifactId, StudioArtifactKind.CandidateRunProvenance,
             Encoding.UTF8.GetBytes(wrongIdEvidence.ToJsonString()), wrongPinPath);
         bool wrongIdRefused = false;
         try { _ = CSharpHlsPublicationEvidenceReader.Read(wrongIdSession, args[3], args[4], args[5]); }
         catch (InvalidDataException) { wrongIdRefused = true; }
-        if (!wrongIdRefused) throw new InvalidDataException("Studio accepted an unknown v2 evidence artifact identity.");
+        if (!wrongIdRefused) throw new InvalidDataException("Studio accepted an unknown source/HWIR/RTL evidence artifact identity.");
 
         JsonObject wrongHashEvidence = (JsonObject)publicationEvidenceJson.DeepClone();
         wrongHashEvidence["sourceHwirRtlEvidence"]!["sha256"] = new string('0', 64);
@@ -610,9 +611,9 @@ if (args.Length == 6 && args[0] == "--validate-csharp-hls-attachment-response")
         bool wrongHashRefused = false;
         try { _ = CSharpHlsPublicationEvidenceReader.Read(wrongHashSession, args[3], args[4], args[5]); }
         catch (InvalidDataException) { wrongHashRefused = true; }
-        if (!wrongHashRefused) throw new InvalidDataException("Studio accepted a mismatched v2 evidence artifact SHA.");
+        if (!wrongHashRefused) throw new InvalidDataException("Studio accepted a mismatched source/HWIR/RTL evidence artifact SHA.");
 
-        JsonObject invalidProof = JsonNode.Parse(await File.ReadAllBytesAsync(v2ProofInspection.AbsolutePath))!.AsObject();
+        JsonObject invalidProof = JsonNode.Parse(await File.ReadAllBytesAsync(proofInspection.AbsolutePath))!.AsObject();
         invalidProof["qualification"] = "TargetQualified";
         byte[] invalidProofBytes = Encoding.UTF8.GetBytes(invalidProof.ToJsonString());
         string invalidProofSha = Convert.ToHexString(SHA256.HashData(invalidProofBytes)).ToLowerInvariant();
@@ -620,13 +621,13 @@ if (args.Length == 6 && args[0] == "--validate-csharp-hls-attachment-response")
         statusEvidence["sourceHwirRtlEvidence"]!["sha256"] = invalidProofSha;
         byte[] statusEvidenceBytes = Encoding.UTF8.GetBytes(statusEvidence.ToJsonString());
         StudioWorkspaceSession invalidStatusSession = ReplaceInspectionBytes(opened.Value,
-            "csharp-hls-source-hwir-rtl-evidence-v2", StudioArtifactKind.CandidateRunProvenance, invalidProofBytes, badStatusProofPath);
+            proofArtifactId, StudioArtifactKind.CandidateRunProvenance, invalidProofBytes, badStatusProofPath);
         invalidStatusSession = ReplaceInspectionBytes(invalidStatusSession,
             CSharpHlsPublicationEvidenceReader.ArtifactId, StudioArtifactKind.CandidateRunProvenance, statusEvidenceBytes, badStatusEvidencePath);
         bool invalidStatusRefused = false;
         try { _ = CSharpHlsPublicationEvidenceReader.Read(invalidStatusSession, args[3], args[4], args[5]); }
         catch (InvalidDataException) { invalidStatusRefused = true; }
-        if (!invalidStatusRefused) throw new InvalidDataException("Studio accepted v2 evidence that claims target qualification.");
+        if (!invalidStatusRefused) throw new InvalidDataException("Studio accepted proof evidence that claims target qualification.");
     }
     finally
     {
@@ -696,7 +697,7 @@ if (args.Length == 6 && args[0] == "--validate-csharp-hls-attachment-response")
     try { _ = CSharpHlsProducerReceiptReader.Read(responseBytes, args[3], opened.Value, args[4], args[5], attachment.AtomicReceiptSha256); }
     catch (InvalidDataException) { producerReceiptRefused = true; }
     if (!producerReceiptRefused) throw new InvalidDataException("Post-attach response was incorrectly accepted as a producer execution receipt.");
-    Console.WriteLine("PASS post-attach response loader gate; v2 unknown-ID, wrong-SHA and promoted-qualification mutations plus atomic-pin, root/evidence mismatch, mapping, missing, duplicate and oversized mutations refused; producer-receipt reader refused this non-producer response.");
+    Console.WriteLine("PASS post-attach response loader gate; v3 unknown-ID, wrong-SHA and promoted-qualification mutations plus atomic-pin, root/evidence mismatch, mapping, missing, duplicate and oversized mutations refused; producer-receipt reader refused this non-producer response.");
     return;
 }
 
