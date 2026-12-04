@@ -1744,10 +1744,25 @@ if (args.Length is 4 or 5 && args[0] == "--csharp-hls-generator-capture-live-hos
             await File.WriteAllBytesAsync(Path.Combine(staging, "host-receipt.json"), hostReceiptBytes);
             await File.WriteAllBytesAsync(Path.Combine(staging, "generator-route-receipt.json"), routeReceiptBytes);
             string copiedManifest = Path.Combine(copiedRoot, "studio.project.json");
+            StudioLoadResult<StudioWorkspaceSession> copiedOpen = await new StudioWorkspaceLoader().OpenAsync(copiedManifest);
+            if (!copiedOpen.Success || copiedOpen.Value is null)
+                throw new InvalidDataException("Studio loader refused the retained copied publication: " + copiedOpen.Error);
+            _ = CSharpHlsProducerReceiptReader.Read(
+                producerReceiptBytes, run.HostReceipt.RequestSha256, copiedOpen.Value,
+                run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256,
+                run.AtomicReceiptSha256);
+            string loaderReceiptPath = Path.Combine(staging, "loader-acceptance.v1.json");
+            await LoaderAcceptanceReceiptSmoke.WriteAsync(
+                loaderReceiptPath, copiedManifest,
+                producerReceiptBytes, run.HostReceipt.RequestSha256, copiedOpen.Value,
+                run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256,
+                run.AtomicReceiptSha256, run.HostReceipt.OutputFiles);
+            byte[] loaderReceiptBytes = await File.ReadAllBytesAsync(loaderReceiptPath);
+            string loaderReceiptSha256 = Convert.ToHexString(SHA256.HashData(loaderReceiptBytes)).ToLowerInvariant();
             string copiedManifestSha = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(copiedManifest))).ToLowerInvariant();
             byte[] retainedEvidence = JsonSerializer.SerializeToUtf8Bytes(new
             {
-                schema = "circuitweave.studio.csharp-hls-retained-live-handoff/v2",
+                schema = "circuitweave.studio.csharp-hls-retained-live-handoff/v3",
                 status = "CandidateOnly", requestSha256 = receipt.RequestSha256,
                 captureSha256 = receipt.CaptureSha256, producerImageSha256 = receipt.ProducerImageSha256,
                 producerSourceSnapshotSha256 = receipt.ProducerSourceSnapshotSha256,
@@ -1760,24 +1775,15 @@ if (args.Length is 4 or 5 && args[0] == "--csharp-hls-generator-capture-live-hos
                 publication = new { manifestPath = "publication/studio.project.json", manifestSha256 = copiedManifestSha, snapshotSha256 = receipt.SnapshotSha256,
                     fileCount = run.HostReceipt.OutputFiles.Count, totalBytes = run.HostReceipt.OutputFiles.Sum(file => file.Bytes),
                     files = run.HostReceipt.OutputFiles.Select(file => new { path = "publication/" + file.RelativePath, file.Bytes, sha256 = file.Sha256 }).ToArray() },
+                loaderReceipt = new { path = "loader-acceptance.v1.json", byteLength = loaderReceiptBytes.LongLength, sha256 = loaderReceiptSha256 },
                 routeReceiptSha256 = run.HostReceipt.GeneratorRouteReceiptSha256,
                 atomicReceiptSha256 = run.AtomicReceiptSha256,
                 rtlStatus = receipt.PublicationEvidence!.RtlStatus, rtlMapping = receipt.PublicationEvidence.RtlMapping,
                 verification = "NotRun", qualification = "CandidateOnly"
             }, new JsonSerializerOptions { WriteIndented = true });
-            await File.WriteAllBytesAsync(Path.Combine(staging, "retained-handoff.json"), retainedEvidence);
+            await WriteAndVerifyExactAsync(Path.Combine(staging, "retained-handoff.json"), retainedEvidence);
             Directory.Move(staging, destination);
             retainedBundle = destination;
-            StudioLoadResult<StudioWorkspaceSession> copiedOpen = await new StudioWorkspaceLoader().OpenAsync(
-                Path.Combine(destination, "publication", "studio.project.json"));
-            if (!copiedOpen.Success || copiedOpen.Value is null)
-                throw new InvalidDataException("Studio loader refused the retained copied publication: " + copiedOpen.Error);
-            StudioCSharpHlsProducerReceipt copiedReceipt = CSharpHlsProducerReceiptReader.Read(
-                producerReceiptBytes, run.HostReceipt.RequestSha256, copiedOpen.Value,
-                run.HostReceipt.ProducerImageSha256, run.HostReceipt.ProducerSourceSnapshotSha256,
-                run.AtomicReceiptSha256);
-            if (!copiedReceipt.ManifestSha256.Equals(copiedManifestSha, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Copied publication manifest does not match the retained producer receipt.");
         }
         catch
         {

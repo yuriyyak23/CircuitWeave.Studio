@@ -1,6 +1,6 @@
 # Publisher / consumer milestone
 
-[Run history](../current/STATUS.md#revision-baseline) · [Compatibility matrix](FORMATS_AND_EVIDENCE.md) · [Owner tasks](../current/BLOCKERS.md)
+[Run history](../current/STATUS.md) · [Compatibility matrix](FORMATS_AND_EVIDENCE.md) · [Owner tasks](../current/BLOCKERS.md)
 
 The file contract joins Core's [Studio snapshot publisher](https://github.com/yuriyyak23/CircuitWeave/blob/db75bd383d49b40db9400fb2c1dbf12271893929/src/CircuitWeave.Visualization.Publishing/StudioSnapshotPublisher.cs) with Studio's [workspace loader](../../src/CircuitWeave.Studio.Integration/WorkspaceReload/StudioWorkspaceLoader.cs). Core has [publisher smoke](https://github.com/yuriyyak23/CircuitWeave/blob/db75bd383d49b40db9400fb2c1dbf12271893929/tests/CircuitWeave.StudioPublication.Smoke/Program.cs) and [consumer interop](https://github.com/yuriyyak23/CircuitWeave/blob/db75bd383d49b40db9400fb2c1dbf12271893929/tests/CircuitWeave.StudioConsumer.Interop/Program.cs) drivers. Studio's [ConsumerE2E](../../tests/CircuitWeave.Studio.UIv2.ConsumerE2E.Smoke/Program.cs) supports the checked-in sample, explicit producer candidates, generic exact-path publications and deliberate refusal. The test modes are different evidence scopes.
 

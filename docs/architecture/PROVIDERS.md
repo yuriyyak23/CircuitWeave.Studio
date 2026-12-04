@@ -22,7 +22,7 @@ Budgets below are for each registered action. Capture limits are per stream unle
 | Magic, KLayout, Netgen | Independent offline diagnostics for the exported sample route. | See the [tracked ASIC replay summary](../../samples/HybridCPU/physical-experiment/asic/README.md). |
 | netlistsvg, Surfer, WebView2, wellen and other adapters | Proposed or separately prototyped. Current UIv2 fallback is built-in layout, bounded data readers or the approved GTKWave path. | Target work. A library, archive, catalog label or proof of concept does not establish a connected capability. |
 
-Exact argument definitions are in [ToolProviders](../../src/CircuitWeave.Studio.ToolProviders/External/) and the [no-EDA smoke driver](../../tests/CircuitWeave.Studio.ToolProviders.Smoke/Program.cs). Test references describe coverage visible in source. See [run history](../current/STATUS.md#verification) for recorded executions and their revision scopes.
+Exact argument definitions are in [ToolProviders](../../src/CircuitWeave.Studio.ToolProviders/External/) and the [no-EDA smoke driver](../../tests/CircuitWeave.Studio.ToolProviders.Smoke/Program.cs). Test references describe coverage visible in source. See [run history](../current/STATUS.md) for recorded executions and their revision scopes.
 
 ## Stage 8 WSL experiments
 

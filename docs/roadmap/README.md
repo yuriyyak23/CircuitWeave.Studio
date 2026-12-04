@@ -4,6 +4,8 @@
 
 Начните с [плана рефакторинга Studio и Core](STUDIO_CORE_REFACTORING_ROADMAP.md). В нём приоритеты, зависимости, критерии приёмки и карта предложений двух внешних обзоров. Реестр задач фиксирует открытые условия приёмки владельцев. Текущие правила допуска описаны в [архитектуре публикации](../architecture/FILE_PUBLICATION_AND_LAUNCH.md), [матрице совместимости](../architecture/FORMATS_AND_EVIDENCE.md) и [матрице инструментов](../architecture/PROVIDERS.md).
 
+- [Общий импорт C# HLS](general-csharp-hls-import/README.md) — текущая граница M0/M6, владение и acceptance criteria; live evidence находится в [Studio STATUS](../current/STATUS.md).
+
 - [Модернизация UIv2](Studio_Refactoring_Plan.md) и [стратегия миграции](../../src/CircuitWeave.Studio.UIv2/docs/strategy/README.md) сохраняют контекст планирования.
 - [Очередь внешних инструментов](External_Tools_Integration_Queue.md) и [план рефакторинга](External_Tools_Refactor_Plan.md) сохраняют порядок работ и результаты локальных прогонов.
 - [Условия квалификации изоляции](external-tools-isolation-evidence/THREAT_MODEL.md) и [журнал экспериментов](external-tools-isolation-evidence/README.md) описывают целевой gate и отдельные результаты.

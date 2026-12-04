@@ -1,12 +1,10 @@
 # Фаза 3. Общий Core frontend и обработка выбранного проекта
 
-## Текущее состояние кода
+## Текущая граница frontend
 
-В CircuitWeave на HEAD `8022bce4a6cfe89dda807630070c73094d893958` основной повторно используемый API — `IHardwareFrontend.Extract(HardwareSourceRequest, HardwareBindingEntry, CancellationToken)` в `CircuitWeave.Frontend.Abstractions/HardwareFrontend.cs`. Результат уже дает `HardwareAdmissionReport`, optional `HwDesign` и `HwSourceOrigin` maps. `PinnedRoslynCandidateInputs` в `BoundedRoslynHardwareFrontend.cs` принимает immutable compiler/source inputs; `RoslynHardwareSymbolResolver` разрешает точный symbol; `RoslynOwnedBodyClosureAnalyzer` ограничивает owned call closure (текущий предел 16 методов); `RoslynHardwareBodyInspector` проверяет Roslyn `IOperation`; `BoundedScalarOperationLowerer` строит candidate HWIR; `FailClosedHardwareIrValidator` проверяет его перед возвратом.
+Core's producer remains a bounded, fail-closed language profile, not a general C# or solution importer. Exact current syntax, diagnostics, HWIR and refusal behavior belong to the [Core producer contract](../../../../CircuitWeave-main/docs/csharp-hls-producer.md), [language matrix](../../../../CircuitWeave-main/docs/implementation/CW_HLS_language_and_architecture_matrix_2026-12-01.md), and [current status](../../../../CircuitWeave-main/docs/current/STATUS.md).
 
-Это хороший scalar vertical slice, но не generic solution importer. `BoundedRoslynHardwareFrontend` требует `hwp-scalar-v1`, language version `15.0`, точные pinned inputs/toolchain/request/binding selectors; один `Extract` получает один binding, выбирает exact root, учитывает конкретный source/assembly identity и возвращает один combinational module. Он не открывает project path, не выполняет MSBuild, не читает companions и не вызывает HardwareBridge. Связка всех проектов/roots, классификация каждого выбранного файла и сборка единого многомодульного design — orchestration работы Core, которой этот класс сам по себе не дает.
-
-`RoslynHardwareFrontend` в `RoslynAdmission.cs` также проверяет ограниченный scalar candidate и не равен универсальному frontend. Binding lock/resolution поддерживают ограниченную multi-binding manifest форму, но это само по себе не означает, что compiler/frontend/elaborator покрывают любой набор символов. Заметка в `docs/current/STATUS.md` — двухсостоянийный combinational acyclic hierarchy и один rising-edge synchronous state в HWIR semantic validator — описывает границу валидатора/IR, а не обещание, что текущий C# lowerer уже может выводить любое такое состояние или inferred RAM.
+The API/symbol inventory previously recorded at Core HEAD `8022bce4a6cfe89dda807630070c73094d893958` remains available in the [fa9c8aa Git snapshot](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/fa9c8aaa02bc3b0d52ebbc2e17d24c0ed65c56a4/docs/roadmap/general-csharp-hls-import/03-frontend.md). Treat that code inventory as historical; preserve the design constraints below: exact captured bytes, explicit roots, bounded lowering, and fail-closed unsupported constructs.
 
 ## Переиспользовать без дублирования
 
