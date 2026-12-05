@@ -35,6 +35,39 @@ void Check(bool ok, string name)
     if (!ok) throw new InvalidOperationException("UIv2 smoke failed: " + name);
 }
 
+// UI-STATE / UI-LIFE: exact per-gate ticket ownership and shutdown.
+using (var owner = new ProjectLoadGate())
+using (var other = new ProjectLoadGate())
+{
+    Check(!owner.IsCurrent(0, CancellationToken.None), "unstarted gate has no current ticket");
+    var first = owner.Begin();
+    var foreign = other.Begin();
+    Check(first.Epoch == foreign.Epoch && owner.IsCurrent(first.Epoch, first.Token) &&
+          other.IsCurrent(foreign.Epoch, foreign.Token), "independent gates can have equal epochs");
+    Check(!owner.IsCurrent(first.Epoch, foreign.Token) &&
+          !owner.IsCurrent(first.Epoch, CancellationToken.None) &&
+          !other.IsCurrent(foreign.Epoch, first.Token), "foreign or default token cannot own a gate");
+    var replacementTicket = owner.Begin();
+    Check(first.Token.IsCancellationRequested &&
+          !owner.IsCurrent(replacementTicket.Epoch, first.Token) &&
+          !owner.IsCurrent(first.Epoch, replacementTicket.Token) &&
+          owner.IsCurrent(replacementTicket.Epoch, replacementTicket.Token) &&
+          other.IsCurrent(foreign.Epoch, foreign.Token), "replacement cancels only its own previous ticket");
+    owner.Cancel();
+    Check(replacementTicket.Token.IsCancellationRequested && !owner.IsCurrent(replacementTicket.Epoch, replacementTicket.Token),
+        "cancel invalidates exact ticket");
+    var final = owner.Begin();
+    Check(owner.IsCurrent(final.Epoch, final.Token), "a new operation can start after cancellation");
+    owner.Dispose();
+    owner.Dispose();
+    Check(final.Token.IsCancellationRequested && !owner.IsCurrent(final.Epoch, final.Token) &&
+          other.IsCurrent(foreign.Epoch, foreign.Token), "shutdown cancels current ticket and leaves other gate alone");
+    bool refusedAfterDispose = false;
+    try { owner.Begin(); }
+    catch (ObjectDisposedException) { refusedAfterDispose = true; }
+    Check(refusedAfterDispose, "disposed gate refuses new operation");
+}
+
 int handoffKeepCalls = 0;
 int handoffOpenCalls = 0;
 bool handoffAccepted = await CSharpHlsPublicationHandoff.OpenAndKeepAsync(

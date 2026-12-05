@@ -1,8 +1,8 @@
 namespace CircuitWeave.Studio.UIv2.Services;
 
 /// <summary>
-/// Latest-request-wins ownership for manual open/refresh; no watcher in this scaffold.
-/// A cancelled or obsolete completion may never replace a validated session.
+/// Latest-request-wins ownership for UI operations, confined to the owning UI thread.
+/// Only the exact active ticket can apply a completion; cancellation is not a process-drain guarantee.
 /// </summary>
 internal sealed class ProjectLoadGate : IDisposable
 {
@@ -20,7 +20,8 @@ internal sealed class ProjectLoadGate : IDisposable
     }
 
     public bool IsCurrent(int epoch, CancellationToken token) =>
-        !_disposed && epoch == _epoch && !token.IsCancellationRequested;
+        !_disposed && _current is not null && epoch == _epoch &&
+        token == _current.Token && !token.IsCancellationRequested;
 
     public void Cancel()
     {

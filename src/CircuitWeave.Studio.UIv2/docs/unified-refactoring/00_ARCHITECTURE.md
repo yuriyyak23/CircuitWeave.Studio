@@ -43,6 +43,15 @@
 
 ADR для изменений cross-repo contracts или отступлений D-001–D-010; старый stable WinUI не заменять до отдельной Windows acceptance. Не вводить собственный parser/loader/registry, interpreter, compiler, simulator или verifier, если роль уже принадлежит Core/provider. UI может формировать bounded projections и отображать UI-derived counts с честным ярлыком, не делать выводы об аппаратной семантике.
 
+## U0/U1 — начальный срез UI-AUD / UI-STATE (2026-12-06)
+
+Remote baseline: Studio `655141e69df7b2a86ea590e54eccb8f39463f55c`, Core `8292c0664369d351c3c26be2097440f3ab47f00b`, HB `c0c790b0e35c8f17a4c54abc553f94db71ddba06`. Local dirty state/host not inspected. PR #116 merged at the Studio baseline; open PR/issue lists were empty. [Windows CI baseline](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47578274504): Release x64 build succeeded; Pure contract smoke failed because a HybridCPU sample artifact byte length differs from its manifest. Remaining downstream smoke steps were skipped. Do not repair by repinning or weakening admission.
+
+- **UI-AUD InProgress:** targeted inventory of the 17 StudioRoot operation gates; Icarus was missing from the startup effect's disposal list. No assertion about full process-tree cleanup.
+- **UI-STATE InProgress:** exact epoch + originating token ownership in the existing ProjectLoadGate, preserving per-operation concurrency boundaries and the ordinary loader. A default or foreign token must never pass even when epoch matches.
+- **UI-LIFE InProgress:** dispose the Icarus gate on root shutdown; actual provider termination/cleanup and native shutdown are separate gates, NotRun here.
+- Positive/negative pure smoke added to the existing UIv2.Smoke entry point; execution on changed revision NotRun until CI evidence. No change to Core/HB contracts or accepted publication state.
+
 ## Выход и тесты
 
 Architecture review, small extraction PR, same behavior for legacy publication/open/cancel, stale callback/duplicate command/close/dispose, no implicit process from navigation or Render, tests of identity and pure projections. Dependency graph no cycle, no changes to legacy contract bytes. Feature off rollback; preserve old workspace. См. [07](07_EXECUTION_AND_ACCEPTANCE.md).
