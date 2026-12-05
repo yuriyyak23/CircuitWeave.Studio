@@ -13,7 +13,6 @@
     <Project Path="src/CircuitWeave.Studio.UIv2/CircuitWeave.Studio.UIv2.csproj">
       <Platform Project="x64" />
     </Project>
-    <Project Path="src/CircuitWeave.Studio.WinUI/CircuitWeave.Studio.WinUI.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/CircuitWeave.Studio.Smoke/CircuitWeave.Studio.Smoke.csproj" />
