@@ -18,13 +18,22 @@ internal static class CSharpHlsRunPolicySmoke
         byte[] resultBytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures",
             "csharp-hls-run-policy-v1-result-prototype.json"));
         StudioCSharpHlsRunPolicyResult result = CSharpHlsRunPolicyReader.ReadResult(resultBytes, session, "Prototype");
-        IReadOnlyList<string> optInArguments = CSharpHlsRunPolicyTransportV1.BuildArguments("Prototype");
-        Check(optInArguments.SequenceEqual(["--validation-mode", "Prototype"]),
-            "opt-in host transport emits an exact separate option/value pair");
-        Check(CSharpHlsRunPolicyTransportV1.ReadResult(resultBytes, session, "Prototype") == result,
+        IReadOnlyList<string> optInArguments = CSharpHlsRunPolicyTransportV1.BuildArguments("Prototype",
+            "run-policy-session.json", "run-policy-result.json");
+        Check(optInArguments.SequenceEqual(["--validation-mode", "Prototype", "--run-policy-session",
+                "run-policy-session.json", "--run-policy-result", "run-policy-result.json"]),
+            "opt-in host transport emits the exact mode and sidecar option/value pairs");
+        StudioCSharpHlsRunPolicyResult transportedResult = CSharpHlsRunPolicyTransportV1.ReadResult(
+            resultBytes, session, "Prototype");
+        Check(transportedResult.Session == result.Session && transportedResult.EffectiveMode == result.EffectiveMode &&
+              transportedResult.Disposition == result.Disposition,
             "opt-in transport accepts only the reader-validated effective mode echo");
-        RefuseModeArguments("prototype", "mode argument construction is exact and case-sensitive");
-        RefuseModeArguments("", "mode argument construction rejects implicit/empty mode");
+        RefuseModeArguments("prototype", "run-policy-session.json", "run-policy-result.json",
+            "mode argument construction is exact and case-sensitive");
+        RefuseModeArguments("", "run-policy-session.json", "run-policy-result.json",
+            "mode argument construction rejects implicit/empty mode");
+        RefuseModeArguments("Prototype", " ", "run-policy-result.json",
+            "run-policy-session path must be explicit");
         Check(result.Session == session && result.EffectiveMode == "Prototype" &&
               result.Disposition == "CandidateOnly" && result.Checks.Single().Outcome == "Warning" &&
               result.StageResults.Single().Outcome == "NotRun",
@@ -77,7 +86,7 @@ internal static class CSharpHlsRunPolicySmoke
             Checks = [new("origin", "Provenance", "Warning")]
         }), qualification, "Qualification cannot accept a warning");
 
-        Console.WriteLine("PASS proposed C# HLS opt-in mode transport and handshake: exact argv pair, positive result, and 16 refusal checks.");
+        Console.WriteLine("PASS proposed C# HLS opt-in mode transport and handshake: exact argv pairs, positive result, and 17 refusal checks.");
     }
 
     private static StudioCSharpHlsRunPolicySession Session() => new("run-1", "Prototype", SnapshotSha,
@@ -117,10 +126,10 @@ internal static class CSharpHlsRunPolicySmoke
         if (!refused) throw new InvalidOperationException("Accepted invalid policy result: " + message);
     }
 
-    private static void RefuseModeArguments(string mode, string message)
+    private static void RefuseModeArguments(string mode, string sessionPath, string resultPath, string message)
     {
         bool refused = false;
-        try { _ = CSharpHlsRunPolicyTransportV1.BuildArguments(mode); }
+        try { _ = CSharpHlsRunPolicyTransportV1.BuildArguments(mode, sessionPath, resultPath); }
         catch (ArgumentException) { refused = true; }
         if (!refused) throw new InvalidOperationException("Accepted invalid C# HLS mode argument: " + message);
     }
