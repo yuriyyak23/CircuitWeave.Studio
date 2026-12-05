@@ -1523,7 +1523,7 @@ internal sealed class StudioRoot : Component
 
             if (!PublicationToolCurrent() || !_toolOperations.CanStart(ToolOperationKind.Graphviz))
                 return Blocked("Blocked: tool operation is pending, obsolete, or cleanup is unconfirmed.");
-            var delivery = await RunToolAsync<GraphvizLayoutResult>(ToolOperationKind.Graphviz, graph.ProjectId, async token =>
+            var delivery = await RunToolAsync<GraphvizLayoutResult>(ToolOperationKind.Graphviz, graph.SnapshotId, async token =>
             {
                 // This path is reachable only from the explicit “Run Graphviz once” button.
                 ExternalToolHostSession host = ExternalToolHostSession.Create(
