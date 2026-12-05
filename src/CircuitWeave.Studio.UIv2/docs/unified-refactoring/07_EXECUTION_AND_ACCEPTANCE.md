@@ -35,6 +35,8 @@ UI-STATE-02 implemented as a reviewable slice: typed tickets, accepted reference
 
 UI-STATE-03: Implemented (review/CI pending) — single accepted state commit, stale/cancel guards and independent state smoke `dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke/CircuitWeave.Studio.UIv2.Smoke.csproj -c Release -- --accepted-workspace-state`. No claim of full U1 or native acceptance.
 
+UI-STATE-04: Implemented (review/CI pending) — typed preparation result, coordinator orchestration and UI-thread delivery guard. Isolated smoke: `dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --workspace-load-coordinator`. Dedicated UI-STATE-03/04 steps before the unchanged full Windows smoke; synthetic delegates prove orchestration, not producer admission. Actual Windows/native/producer gates remain separate.
+
 ## Test strategy — distinct gates
 
 Tracked projects (actual commands/parameters to confirm from current repo before execution):

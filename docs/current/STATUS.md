@@ -1,5 +1,9 @@
 # Current Studio status
 
+## Remote UIv2 UI-STATE-04 — 2026-12-06
+
+Remote baseline `177afda39cc5b07c90357909138251f65fcf0a07` includes merged #119. [PR #119 Windows CI](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47580584256) built Release x64, export smoke passed; full pure smoke executed past UI-STATE-03 and failed on existing sample byte length; [merged master CI](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47580683913) reproduced it. Final PR base `ccc555d12c599a315c3092ad8fb9484271b731dc` preserves the concurrent ToolProviders run-policy smoke fixture update. WorkspaceLoadCoordinator now separates typed preparation and UI delivery/commit; independent state/coordinator CI steps added ahead of unchanged full smoke. See [unified architecture](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring/00_ARCHITECTURE.md). Changed-head build/tests/native NotRun until observed. No sample repinning, loader, schema, Core/HB or qualification changes.
+
 ## Remote UIv2 UI-STATE-03 — 2026-12-06
 
 Remote baseline `57f09a7f15c554b960c51815c9ce44252ae4b00b` includes merged #118. [Windows CI](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47580029556) built Release x64; Pure contract smoke failed to compile (CS1501, ComparisonSmoke.cs lines 85/87); migrated in this slice. Downstream skipped. The [unified architecture](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring/00_ARCHITECTURE.md) records the atomic accepted UI state slice: session, bindings, documents/revision, path and freshness, guarded replacement and isolated smoke. No change to loader, Golden, sample or producer contracts. Changed-head build, tests and native acceptance NotRun until observed. No prior local evidence is transferred.
