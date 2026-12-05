@@ -207,3 +207,7 @@ as a confirmed product defect.
 ### Unified U1 follow-up — UI-STATE-02 (2026-12-06)
 
 Typed operation tickets and accepted session/revision identity, dispatch-time rejection of obsolete physical completions, shared invalidation on publication/root/profile changes. See [unified architecture](../../unified-refactoring/00_ARCHITECTURE.md). Pure regressions added; changed-revision execution and native acceptance remain NotRun until observed.
+
+### Unified U1 follow-up — UI-STATE-03 (2026-12-06)
+
+Accepted workspace, bindings, document revision and freshness now share a single immutable UI commit; path derived from accepted session. Guarded replacement and document mutations retain the prior data on refusal/cancel. See [unified architecture](../../unified-refactoring/00_ARCHITECTURE.md). Isolated state smoke added; changed-head and native acceptance NotRun until observed.

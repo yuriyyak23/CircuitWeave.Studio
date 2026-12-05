@@ -21,11 +21,12 @@ using CircuitWeave.Studio.UIv2.Traceability;
 using CircuitWeave.Studio.UIv2.Qa;
 using CircuitWeave.Studio.UIv2.Import;
 
+bool acceptedWorkspaceStateOnly = args.Length == 1 && args[0] == "--accepted-workspace-state";
 bool traceabilityPublication = args.Length == 2 && args[0] == "--traceability-publication";
 bool csharpHlsPublicationHandoff = args.Length == 1 && args[0] == "--csharp-hls-publication-handoff";
-if (args.Length != 0 && !traceabilityPublication && !csharpHlsPublicationHandoff)
+if (args.Length != 0 && !traceabilityPublication && !csharpHlsPublicationHandoff && !acceptedWorkspaceStateOnly)
 {
-    throw new ArgumentException("Usage: run without arguments for contract fixtures, --csharp-hls-publication-handoff for project-open handoff checks, or --traceability-publication <studio.project.json> to inspect a real publication through StudioWorkspaceLoader and TraceabilityProjector.");
+    throw new ArgumentException("Usage: run without arguments for contract fixtures, --accepted-workspace-state for isolated UI-STATE-03 checks, --csharp-hls-publication-handoff for project-open handoff checks, or --traceability-publication <studio.project.json> to inspect a real publication through StudioWorkspaceLoader and TraceabilityProjector.");
 }
 
 int checks = 0;
@@ -33,6 +34,13 @@ void Check(bool ok, string name)
 {
     checks++;
     if (!ok) throw new InvalidOperationException("UIv2 smoke failed: " + name);
+}
+
+checks += AcceptedWorkspaceStateSmoke.Run();
+if (acceptedWorkspaceStateOnly)
+{
+    Console.WriteLine($"UI-STATE-03 smoke passed: {checks} checks.");
+    return;
 }
 
 // UI-STATE / UI-LIFE: exact per-gate ticket ownership and shutdown.

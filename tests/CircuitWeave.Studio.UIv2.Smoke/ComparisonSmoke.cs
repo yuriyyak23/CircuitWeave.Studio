@@ -82,9 +82,9 @@ internal static class ComparisonSmoke
         {
             var ticket = gate.Begin();
             gate.Cancel();
-            ComparisonPair afterCanceledAdmission = gate.IsCurrent(ticket.Epoch, ticket.Token)
+            ComparisonPair afterCanceledAdmission = gate.IsCurrent(ticket)
                 ? pinned.AcceptSecondary(b, 1) : pinned;
-            ComparisonPair afterCanceledReload = gate.IsCurrent(ticket.Epoch, ticket.Token)
+            ComparisonPair afterCanceledReload = gate.IsCurrent(ticket)
                 ? accepted.AcceptSecondary(a, 2) : accepted;
             Check(ReferenceEquals(afterCanceledAdmission.Primary?.Session, a) &&
                   afterCanceledAdmission.Secondary is null &&

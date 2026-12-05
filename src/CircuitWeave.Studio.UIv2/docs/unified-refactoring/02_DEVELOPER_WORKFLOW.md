@@ -20,6 +20,10 @@
 
 Успех Build — только после ordinary loader commit принятой публикации. При отказе/отмене/corrupt bundle/late stale result предыдущее рабочее пространство остаётся; после commit поздняя отмена не удаляет опубликованные данные. При HWIR-only отображать доступные данные и причину RTL NotRun/Refused; не объявлять полный U3. Exact Design Set/top для перехода S05→S08. Stage view открыт независимо от отсутствующих optional proofs. Список поддержанных/отвергнутых roots только от Core.
 
+### UI-STATE-03 — commit boundary
+
+Open stages the admitted session, binding projection and next document revision before publishing one AcceptedWorkspaceState. The exact current ticket, old identity and linked cancellation are checked at commit; refusal/cancel retains the preceding data. The accepted path is derived from the session. Ancillary UI/Recent failures after commit are reported separately and cannot return a failed handoff that would discard the accepted publication. Root selection uses the same commit model with unchanged publication identity/revision.
+
 ## Первый сквозной проход
 
 - M0-P: свежий реальный 8080 snapshot/request (Core U2-HB1/HB2/CW1), не synthetic fixture и не старый retained capture. GetLow/GetHigh/GetValue — выбрать фактически поддержанный exact root. GetParity и stateful операции не разрешать по имени или режиму.
