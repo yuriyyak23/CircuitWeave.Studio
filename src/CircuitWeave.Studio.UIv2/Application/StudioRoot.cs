@@ -2119,6 +2119,7 @@ internal sealed class StudioRoot : Component
                 _graphvizGate.Dispose();
                 _gtkWaveGate.Dispose();
                 _veribleGate.Dispose();
+                _iverilogGate.Dispose();
                 _toolInspectionGate.Dispose();
                 _physicalYosysGate.Dispose();
                 _physicalNextpnrGate.Dispose();

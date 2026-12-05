@@ -27,6 +27,10 @@
 
 U4–U6 viewers can be developed on existing validated data independently of U2. No native run without UI-TOOL/UI-LIFE prerequisites. Q scoped scalar need not wait for all U4–U7. Optional cache/DSE or new memory profile must not delay first supported 8080 P. If blocked by Core/HB, publish dependency with exact schema/owner/refusal and continue safe independent UI work. No fake producer, mock only explicit test fixture.
 
+### Текущий срез U1
+
+UI-AUD / UI-STATE / UI-LIFE: InProgress — exact per-gate ticket ownership and Icarus shutdown cancellation, see [00](00_ARCHITECTURE.md) and [06](06_TOOLS_AND_LIFECYCLE.md). New smoke execution NotRun on the changed revision until CI. UI-MODE/UI-COMPAT remain dependent on Core U0-B/U1-CW1; no new runtime policy is asserted.
+
 ## Test strategy — distinct gates
 
 Tracked projects (actual commands/parameters to confirm from current repo before execution):

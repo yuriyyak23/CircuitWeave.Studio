@@ -14,6 +14,10 @@ Refactor repeated handlers/ProjectLoadGate use only after baseline tests; preser
 
 Apply from first U2/U3 capture/generator/producer/native action, not postpone until U7. Staged lifecycle across all actions: load, restore/capture, generator, produce, simulation/formal, Graphviz/Verible/Icarus/GTKWave, synthesis/P&R/STA. Separate user refusal from process failure and unavailability; expose reason, owner, retry conditions and actual exit, not exception dump as only UX. Keep previous valid workspace on failed/cancelled/stale publication. Logging sanitize secrets and paths when exporting; keep immutable receipt identities.
 
+### Начальный срез UI-LIFE (U1)
+
+The existing ProjectLoadGate now requires the exact originating cancellation token and epoch, not just an equal epoch. StudioRoot disposes the Icarus gate on unmount alongside the other 16 gates. This is UI-thread operation ownership and a cancellation request, not evidence that the external process has drained; provider isolation/cleanup and operation lifetime gates remain unchanged. Smoke covers default/foreign tickets, supersession, cancellation, restart, disposal and independence of gates. Native shutdown and actual process cleanup: NotRun.
+
 ## Security / integrity tests
 
 - All modes: approved action digest, verified bytes/path/roles, bounded size/time/CPU/RSS/disk/output, protected read-only inputs/Golden, safe staging, OS isolation (WSL alone not sandbox), process-tree/network/filesystem restrictions per threat model, TOCTOU and dependency checks, no arbitrary assembly load or shell.
