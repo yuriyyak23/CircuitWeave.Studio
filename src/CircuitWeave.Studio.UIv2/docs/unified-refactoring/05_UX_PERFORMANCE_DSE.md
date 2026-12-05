@@ -1,0 +1,26 @@
+# 05 — UX, производительность и исследование вариантов (U1–U7)
+
+[SHARED-UX](../strategy/SHARED-UX.md) · [UX requirements](../UX_REQUIREMENTS.md) · [ACCEPTANCE](../strategy/ACCEPTANCE.md). Сохранить existing native IDE; не строить набор декоративных демонстрационных экранов.
+
+## UI-UX1 — рабочее пространство
+
+- Existing [MainMenuBar](../../Shell/MainMenuBar.cs), [MainToolbar](../../Shell/MainToolbar.cs), [DocumentTabHost](../../Shell/DocumentTabHost.cs), [WorkspaceLayout](../../Shell/WorkspaceLayout.cs), [StatusBar](../../Shell/StatusBar.cs), [CommandPaletteIndex](../../Commands/CommandPaletteIndex.cs), [WorkspaceShortcutIndex](../../Commands/WorkspaceShortcutIndex.cs). Native File/Edit/View/Project/Stages/Tools/Window/Help, TabView documents, Explorer / central editor/graph/waveform / Inspector, bottom Problems/Output/Evidence/Tool Log. Project Overview компактный, основной контент занимает большую часть окна.
+- Контекстный toolbar с 2–4 основными действиями; остальные в menu/palette. Не повторять status/SHA в каждом panel. В одном месте current project/run/revision/mode и scope, подробности on demand. NoProject, NoArtifact, NotRun, Blocked, Refused, Unmapped, Stale and cancelled distinct, clear next step.
+- Exact tabs by (project, revision, artifactId, digest, viewKind), MRU/split/focus/back/forward, review/bookmarks, comparison independent sides, close/tab restore. F12 only typed exact mapping; no cross-probe by same names. Keep prior accepted workspace on failed load. No process from view change.
+- [DesignSystem](../../DesignSystem), [Localization](../../Localization), [Accessibility](../../Accessibility): reuse UiTokens, VisualDensity, theme observer, existing strings and accessible labels. Consistent light/dark/high contrast, icons, spacing, typography, compact density, keyboard, UIA/Narrator. Test 1366×768 / 1440×900, DPI 100/125/150/200%, focus order, shortcut conflict, resize/minimal widths. Preserve native menu/tab behavior; accessibility alternative table for graph and waveform.
+
+## UI-UX2 — интерактивность и большие данные
+
+- [ViewportBudget](../../Performance/ViewportBudget.cs), [Graph](../../Graph), [Waveforms](../../Waveforms), [Source](../../Source), [Analytics](../../Analytics): audit bounded paging/window navigation, virtualization, indexed read, graph viewport, waveform raster/window, lazy projections; no unbounded Render or repeated whole-manifest rehash on tab switch. Preserve integrity at load/use boundaries; reuse only frozen verified bytes.
+- UI thread only presentation/commit, async actual I/O and bounded work, cancellation plus revision guard, release/dispose subscriptions on close. No unnecessary parallel process launches or stale callbacks. Separate caches for projection by immutable IDs, modes and schema; not trust evidence; byte/entry limits, eviction, concurrency, corrupted cache and old revision tests. Do not invent Core cache.
+- Measure on same fixture/host cold/warm: startup/open/reload, capture/build/load, tab switch, search/selection, graph layout/zoom, waveform scroll, memory peak/CPU, UI response latency, cancellation/cleanup, manual steps/approval count. Use repeated samples and report size, actual host, variance; establish targets after baseline, no fabricated speedup. Large project benchmark actual data + explicitly synthetic stress fixture.
+
+## UI-DSE — исследование архитектурных вариантов
+
+[Core S5/S8](https://github.com/yuriyyak23/CircuitWeave/blob/8292c0664369d351c3c26be2097440f3ab47f00b/docs/roadmap/unified-refactoring/08_SEMANTIC_SLICES.md) · [Comparison](../../Comparison) · [Optimization](../../Optimization) · [Analytics](../../Analytics).
+- Freeze Golden/semantic contract/root and exact inputs. Variant draft changes legal constraints/objectives/preferences/resources/target, creates new Core request and publication. Reuse comparison workspace with independent pinned sides and explicit relation; no shared mutable data or false lineage.
+- Schedule Explorer (S04) shows actual dependency/operation assignments, resource occupancy, port/bank conflicts, latency/II/throughput; infeasible alternatives show reasons. Memory/clock constraints from Core, not heuristic UI. If producer projections absent, keep existing comparison and show unavailable.
+- Table/plots of actual comparable metrics: latency, II, throughput, regs, ALU/DSP, ports/banks, mux/area, critical path, power if provided. Units, target, tool/cost model, assumptions, estimate vs measured, uncertainty and evidence scope visible. Unknown not zero; no Fmax from model alone. Pareto only same contract/domain/units, validated metrics; UI may display a comparable ranking with documented non-authoritative calculation, not claim feasibility/qualification.
+- Per-variant action launch explicit, bounded parallelism, cancel/cleanup, partial results and invalidation. Core owns search/feasibility/optimization and cache; UI shows actual results and reason, not a local solver.
+
+Acceptance: compact layout and native keyboard/Narrator, stale tab & invalid focus regression, large-data bounds, cancellation, same snapshot cold/warm parity, compare wrong profile/target/units/missing metric refused as comparable, no fabricated schedule/PPA. See [07](07_EXECUTION_AND_ACCEPTANCE.md).
