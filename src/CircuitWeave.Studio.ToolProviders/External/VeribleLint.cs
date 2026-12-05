@@ -248,7 +248,8 @@ public sealed class VeribleLint
                     staging.Delete();
                 }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or System.Security.SecurityException)
+                { throw new ToolCleanupUnconfirmedException("Private tool staging cleanup unconfirmed.", ex); }
         }
     }
 

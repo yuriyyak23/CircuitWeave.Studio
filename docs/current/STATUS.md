@@ -1,5 +1,9 @@
 # Current Studio status
 
+## Remote UIv2 UI-STATE-06 — 2026-12-06
+
+Baseline `881ca14d61e56248fb5d57216860d7c0d0c6a48b` includes merged #121. [Windows CI](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47582447476) passed Release x64, state 21/coordinator 27/physical 31 checks and draft export smoke; full pure smoke still refused the sample byte-length mismatch. [External tools CI](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47582447530) passed build, fake/negative and EXT11, failed EXT15 CS2001 missing eng/packaging/ReleasePackage.cs. UI-STATE-06 generalizes the operation lane, migrates Graphviz/GTKWave/Verible/Icarus/inspection, preserves provider cleanup refusal and committed viewer handoff, adds native close drain for migrated tasks. See [unified architecture](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring/00_ARCHITECTURE.md). Changed-head tests/native/actual OS cleanup NotRun; no global UI-LIFE closure, no sample or policy contract changes.
+
 ## Remote UIv2 UI-STATE-05 — 2026-12-06
 
 Remote baseline `2f7c0e1b71ff955c956a12f7911af64e1be99e0c` includes merged #120 and run-policy reader follow-up. [Windows CI](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47581555975) passed Release x64, isolated state (21) and coordinator (27) checks and draft export smoke; full pure smoke still refused the sample byte-length mismatch. UI-STATE-05 consolidates five physical operation flags/gates into one UI-thread lifecycle lane; cancellation retains ownership until provider return and UI finalization; typed cleanup refusal quarantines further physical runs. See [unified architecture](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring/00_ARCHITECTURE.md). Changed-head tests/native/live WSL cleanup NotRun; not full UI-LIFE closure, no sample or policy contract changes.

@@ -39,6 +39,8 @@ UI-STATE-04: Implemented (review/CI pending) — typed preparation result, coord
 
 UI-STATE-05: Implemented (review/CI pending) — physical lane transitions, idempotent cancel, no overlapping start before task return/finalization, exact ticket and cleanup-unconfirmed quarantine. Isolated `dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --physical-operation-state`; dedicated Windows CI step before full smoke. Existing fake cgroup refusal probe now requires the typed exception; real WSL and native cleanup, other tool lifecycles and app-close drain remain separate NotRun gates.
 
+UI-STATE-06: Implemented (review/CI pending) — shared physical/instrument lane machine; 27 isolated coordinator checks, physical smoke now 34 checks, provider fake cleanup/late handoff and viewer adapter committed handoff regression. `dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --tool-operation-state`; dedicated Windows instrument and viewer smoke steps before unchanged full smoke. Native AppWindow close/dispatcher drain, actual Windows jobs/WSL/custody and handed-off viewer exit evidence remain NotRun. Existing HybridCPU byte mismatch and EXT15 missing ReleasePackage.cs are not bypassed.
+
 ## Test strategy — distinct gates
 
 Tracked projects (actual commands/parameters to confirm from current repo before execution):

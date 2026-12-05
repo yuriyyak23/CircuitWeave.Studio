@@ -51,13 +51,11 @@ internal sealed class StudioRoot : Component
     private readonly ProjectLoadGate _comparisonGate = new();
     private readonly ProjectLoadGate _templateGate = new();
     private readonly ProjectLoadGate _toolSettingsGate = new();
-    private readonly ProjectLoadGate _toolInspectionGate = new();
+    private readonly ToolOperationCoordinator _toolOperations = new();
+    private long _toolProfileEpoch;
+    private bool _closing;
     private readonly PhysicalOperationLane _physicalLane = new();
     private long _physicalContextEpoch;
-    private readonly ProjectLoadGate _graphvizGate = new();
-    private readonly ProjectLoadGate _gtkWaveGate = new();
-    private readonly ProjectLoadGate _veribleGate = new();
-    private readonly ProjectLoadGate _iverilogGate = new();
     private readonly ProjectLoadGate _setupInspectionGate = new();
     private readonly ProjectLoadGate _setupPathGate = new();
     private StudioProjectWatcher? _manifestWatcher;
@@ -80,9 +78,12 @@ internal sealed class StudioRoot : Component
         string? path = renderedWorkspace.Path;
         (ToolProfileSnapshot tools, Action<ToolProfileSnapshot>? setTools) = UseState(ToolProfileSnapshot.NotLoaded);
         (bool toolsLoading, Action<bool>? setToolsLoading) = UseState(false);
-        (bool toolInspecting, Action<bool>? setToolInspecting) = UseState(false);
+        (ToolOperationSnapshot toolOperations, Action<ToolOperationSnapshot>? setToolOperations) =
+            UseState(_toolOperations.Snapshot);
+        bool toolInspecting = toolOperations.Inspection.IsActive;
+        long toolProfileEpoch = _toolProfileEpoch;
         long physicalContextEpoch = _physicalContextEpoch;
-        (PhysicalOperationState physicalOperation, Action<PhysicalOperationState>? setPhysicalOperation) =
+        (OperationState<PhysicalOperationKind> physicalOperation, Action<OperationState<PhysicalOperationKind>>? setPhysicalOperation) =
             UseState(_physicalLane.State);
         bool physicalYosysRunning = physicalOperation.IsRunning(PhysicalOperationKind.Yosys);
         bool physicalNextpnrRunning = physicalOperation.IsRunning(PhysicalOperationKind.Nextpnr);
@@ -176,7 +177,7 @@ internal sealed class StudioRoot : Component
         // A TabView/menu callback from the old accepted revision may run after
         // a new publication was admitted. Guard every document mutation.
         bool DocumentsCurrent() =>
-            _acceptedWorkspace.Identity.Matches(workspace, docs.Revision) &&
+            !_closing && _acceptedWorkspace.Identity.Matches(workspace, docs.Revision) &&
             (workspace is null || docs.ProjectId == workspace.Project.ProjectId);
 
         // Invalidate only publication/tool-bound UI state; no process launch or admission.
@@ -184,16 +185,14 @@ internal sealed class StudioRoot : Component
         {
             _rtlEndpointGate.Cancel();
             _physicalContextEpoch++;
-            CancelPhysicalOperation(PhysicalCancelReason.ContextChanged);
+            CancelPhysicalOperation(OperationCancelReason.ContextChanged);
             setPhysicalYosysResult(null);
             setPhysicalNextpnrResult(null);
             setPhysicalOpenRoadResult(null);
             setPhysicalPowerResult(null);
             setPhysicalOpenStaResult(null);
-            _graphvizGate.Cancel();
-            _gtkWaveGate.Cancel();
-            _veribleGate.Cancel();
-            _iverilogGate.Cancel();
+            _toolOperations.CancelPublication();
+            PublishToolOperations();
         }
 
         void DisposeManifestWatcher()
@@ -1071,10 +1070,12 @@ internal sealed class StudioRoot : Component
         // Reads are cancellable and cannot publish a superseded profile or inspected pin.
         async Task LoadToolsAsync(string? selectedProfile)
         {
+            if (_closing) return;
             InvalidatePublicationToolState();
             _selectedToolProfile = selectedProfile;
-            _toolInspectionGate.Cancel();
-            setToolInspecting(false);
+            _toolProfileEpoch++;
+            _toolOperations.Cancel(ToolOperationKind.InspectPin, OperationCancelReason.ContextChanged);
+            PublishToolOperations();
             OperationTicket ticket;
             try { ticket = _toolSettingsGate.Begin(); }
             catch (ObjectDisposedException) { return; }
@@ -1117,7 +1118,7 @@ internal sealed class StudioRoot : Component
 
         void PublishPhysicalOperation() => setPhysicalOperation(_physicalLane.State);
 
-        void CancelPhysicalOperation(PhysicalCancelReason reason, PhysicalOperationKind? kind = null)
+        void CancelPhysicalOperation(OperationCancelReason reason, PhysicalOperationKind? kind = null)
         {
             if (_physicalLane.RequestCancel(reason, kind))
                 PublishPhysicalOperation();
@@ -1170,7 +1171,7 @@ internal sealed class StudioRoot : Component
                         PublishPhysicalOperation();
                         bool current = DocumentsCurrent() && !_acceptedWorkspace.IsStale &&
                             physicalContextEpoch == _physicalContextEpoch &&
-                            _physicalLane.State.CancelReason != PhysicalCancelReason.ContextChanged;
+                            _physicalLane.State.CancelReason != OperationCancelReason.ContextChanged;
                         if (!_physicalLane.TryComplete(ticket, outcome)) return;
                         PublishPhysicalOperation();
                         ToolRunStatus terminal = _physicalLane.State.Outcome!.Value;
@@ -1208,7 +1209,8 @@ internal sealed class StudioRoot : Component
             ExternalToolProfile? profile = expectedTools.CurrentSettings?.Profile;
             StudioArtifactInspection? inspection = expectedWorkspace?.Artifacts.SingleOrDefault(x =>
                 string.Equals(x.Artifact.Id, artifactId, StringComparison.Ordinal));
-            if (!DocumentsCurrent() || physicalContextEpoch != _physicalContextEpoch || !_physicalLane.State.CanStart) return;
+            if (!DocumentsCurrent() || physicalContextEpoch != _physicalContextEpoch || !_physicalLane.CanStart ||
+                physicalOperation.RunId != _physicalLane.State.RunId) return;
             if (expectedWorkspace is null || stale || busy || toolsLoading || input is null || input.ArtifactId != artifactId || inspection is null ||
                 !string.Equals(input.Sha256, inspection.ActualSha256, StringComparison.OrdinalIgnoreCase) ||
                 (input.ProducerRootId is not null && analysisMode != YosysWslAnalysisMode.GenericStructure) ||
@@ -1244,7 +1246,7 @@ internal sealed class StudioRoot : Component
         void CancelPhysicalYosys()
         {
             if (_physicalLane.State.RunId == physicalOperation.RunId)
-                CancelPhysicalOperation(PhysicalCancelReason.User, PhysicalOperationKind.Yosys);
+                CancelPhysicalOperation(OperationCancelReason.User, PhysicalOperationKind.Yosys);
         }
 
         async Task RunPhysicalNextpnrAsync(string artifactId, string top)
@@ -1256,7 +1258,8 @@ internal sealed class StudioRoot : Component
                 expectedWorkspace, stale);
             NextpnrWslRuntimeProfile? nextpnrProfile = expectedTools.CurrentSettings?.Profile?.NextpnrWslRuntime;
             YosysWslRuntimeProfile? sandboxProfile = expectedTools.CurrentSettings?.Profile?.YosysWslRuntime;
-            if (!DocumentsCurrent() || physicalContextEpoch != _physicalContextEpoch || !_physicalLane.State.CanStart) return;
+            if (!DocumentsCurrent() || physicalContextEpoch != _physicalContextEpoch || !_physicalLane.CanStart ||
+                physicalOperation.RunId != _physicalLane.State.RunId) return;
             if (expectedWorkspace is null || stale || busy || toolsLoading || yosysResult is not { Status: ToolRunStatus.CompletedUnqualified,
                     AnalysisMode: YosysWslAnalysisMode.Ice40HxSynthesis, Json: not null, JsonSha256: not null,
                     SourceSha256: not null, Top: not null } ||
@@ -1284,7 +1287,7 @@ internal sealed class StudioRoot : Component
         void CancelPhysicalNextpnr()
         {
             if (_physicalLane.State.RunId == physicalOperation.RunId)
-                CancelPhysicalOperation(PhysicalCancelReason.User, PhysicalOperationKind.Nextpnr);
+                CancelPhysicalOperation(OperationCancelReason.User, PhysicalOperationKind.Nextpnr);
         }
 
         async Task RunPhysicalOpenRoadAsync(string artifactId, string top)
@@ -1296,7 +1299,8 @@ internal sealed class StudioRoot : Component
             ExternalToolProfile? profile = expectedTools.CurrentSettings?.Profile;
             StudioArtifactInspection? inspection = expectedWorkspace?.Artifacts.SingleOrDefault(x =>
                 string.Equals(x.Artifact.Id, artifactId, StringComparison.Ordinal));
-            if (!DocumentsCurrent() || physicalContextEpoch != _physicalContextEpoch || !_physicalLane.State.CanStart) return;
+            if (!DocumentsCurrent() || physicalContextEpoch != _physicalContextEpoch || !_physicalLane.CanStart ||
+                physicalOperation.RunId != _physicalLane.State.RunId) return;
             if (expectedWorkspace is null || stale || busy || toolsLoading || input is null || input.ArtifactId != artifactId ||
                 input.ProducerRootId is not null ||
                 inspection is null || !string.Equals(input.Sha256, inspection.ActualSha256, StringComparison.OrdinalIgnoreCase) ||
@@ -1327,7 +1331,7 @@ internal sealed class StudioRoot : Component
         void CancelPhysicalOpenRoad()
         {
             if (_physicalLane.State.RunId == physicalOperation.RunId)
-                CancelPhysicalOperation(PhysicalCancelReason.User, PhysicalOperationKind.OpenRoad);
+                CancelPhysicalOperation(OperationCancelReason.User, PhysicalOperationKind.OpenRoad);
         }
 
         async Task RunPhysicalPowerAsync(string artifactId, string top)
@@ -1338,7 +1342,8 @@ internal sealed class StudioRoot : Component
             OpenRoadPowerActivityProfile? activity = profile?.OpenRoadPowerActivity;
             PhysicalRtlExperimentInput? input = PhysicalWorkspaceProjection.FindRtlExperimentInput(expectedWorkspace, stale);
             StudioArtifactInspection? inspection = expectedWorkspace?.Artifacts.SingleOrDefault(x => x.Artifact.Id == artifactId);
-            if (!DocumentsCurrent() || physicalContextEpoch != _physicalContextEpoch || !_physicalLane.State.CanStart) return;
+            if (!DocumentsCurrent() || physicalContextEpoch != _physicalContextEpoch || !_physicalLane.CanStart ||
+                physicalOperation.RunId != _physicalLane.State.RunId) return;
             if (expectedWorkspace is null || stale || busy || toolsLoading || input is null || input.ProducerRootId is not null || inspection is null || activity is null ||
                 activity.ArtifactId != artifactId || input.ArtifactId != artifactId || activity.Top != top ||
                 !string.Equals(input.Sha256, activity.SourceSha256, StringComparison.OrdinalIgnoreCase) ||
@@ -1370,7 +1375,7 @@ internal sealed class StudioRoot : Component
         void CancelPhysicalPower()
         {
             if (_physicalLane.State.RunId == physicalOperation.RunId)
-                CancelPhysicalOperation(PhysicalCancelReason.User, PhysicalOperationKind.Power);
+                CancelPhysicalOperation(OperationCancelReason.User, PhysicalOperationKind.Power);
         }
 
         async Task RunPhysicalOpenStaAsync(string artifactId, string top)
@@ -1382,7 +1387,8 @@ internal sealed class StudioRoot : Component
             OpenStaSampleExperimentProfile? experiment = profile?.OpenStaSampleExperiment;
             StudioArtifactInspection? inspection = expectedWorkspace?.Artifacts.SingleOrDefault(x =>
                 string.Equals(x.Artifact.Id, artifactId, StringComparison.Ordinal));
-            if (!DocumentsCurrent() || physicalContextEpoch != _physicalContextEpoch || !_physicalLane.State.CanStart) return;
+            if (!DocumentsCurrent() || physicalContextEpoch != _physicalContextEpoch || !_physicalLane.CanStart ||
+                physicalOperation.RunId != _physicalLane.State.RunId) return;
             if (expectedWorkspace is null || stale || busy || toolsLoading || input is null || input.ProducerRootId is not null || inspection is null || experiment is null || profile?.OpenStaWslRuntime is null ||
                 profile.YosysWslRuntime is null ||
                 profile.OpenRoadWslRuntime is null || artifactId != experiment.ArtifactId || top != experiment.Top ||
@@ -1414,85 +1420,84 @@ internal sealed class StudioRoot : Component
         void CancelPhysicalOpenSta()
         {
             if (_physicalLane.State.RunId == physicalOperation.RunId)
-                CancelPhysicalOperation(PhysicalCancelReason.User, PhysicalOperationKind.OpenSta);
+                CancelPhysicalOperation(OperationCancelReason.User, PhysicalOperationKind.OpenSta);
+        }
+
+        void PublishToolOperations() => setToolOperations(_toolOperations.Snapshot);
+
+        void DispatchToolCancellation(Action callback) =>
+            ReactorApp.UIDispatcher?.TryEnqueue(() => callback());
+
+        bool PublicationToolCurrent() => DocumentsCurrent() &&
+            !_acceptedWorkspace.IsStale && physicalContextEpoch == _physicalContextEpoch &&
+            toolProfileEpoch == _toolProfileEpoch;
+
+        bool InspectionCurrent() => !_closing && toolProfileEpoch == _toolProfileEpoch;
+
+        async Task<ToolOperationDelivery<TResult>> RunToolAsync<TResult>(
+            ToolOperationKind kind, string subject, Func<CancellationToken, Task<TResult>> run,
+            Func<TResult, ToolRunStatus> status, Func<bool> current, CancellationToken token = default,
+            Func<TResult, bool>? handedOff = null) where TResult : class
+        {
+            if (!_toolOperations.MatchesRenderedRun(kind, toolOperations)) return new(ToolRunStatus.Blocked);
+            ToolOperationDelivery<TResult> delivery = await _toolOperations.RunAsync(
+                kind, subject, ct => Task.Run(() => run(ct), ct), status, current, PublishToolOperations,
+                DispatchToolCancellation, token, handedOff);
+            if (!_closing && delivery.Outcome == ToolRunStatus.CleanupUnconfirmed)
+                setMessage("Tool cleanup unconfirmed · further runs in this tool lane are blocked for this Studio session.");
+            // A viewer may already be running even when its old page was replaced.
+            if (!_closing && delivery.HandedOff)
+                setMessage("GTKWave handed off to provider-owned viewer job · viewer exit/cleanup not observed by Studio.");
+            return delivery;
         }
 
         async Task InspectToolAsync(string id)
         {
-            if (toolsLoading || toolInspecting ||
+            if (toolsLoading || !InspectionCurrent() || !_toolOperations.CanStart(ToolOperationKind.InspectPin) ||
+                !_toolOperations.MatchesRenderedRun(ToolOperationKind.InspectPin, toolOperations) ||
                 tools.Readiness != ToolReadiness.Configured) return;
-            _veribleGate.Cancel();
-            _iverilogGate.Cancel();
             ToolProfileSnapshot expected = tools;
             ToolProfileRow? pin = expected.Pins.SingleOrDefault(row =>
                 string.Equals(row.Id, id, StringComparison.OrdinalIgnoreCase));
             if (pin is null) return;
-            OperationTicket ticket;
-            try { ticket = _toolInspectionGate.Begin(); }
-            catch (ObjectDisposedException) { return; }
-            setToolInspecting(true);
-            try
-            {
-                // This checks pinned executable bytes/PE only; no version probe or host session.
-                var binary = await DeclaredExecutableInspector.InspectPinnedAsync(
-                    pin.ExecutablePath, pin.ExecutableSha256, ticket.Token);
-                if (_toolInspectionGate.IsCurrent(ticket) &&
-                    ReferenceEquals(tools, expected) && !toolsLoading)
-                    setTools(PassiveToolProfile.RecordInspection(expected, id, binary));
-            }
-            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
-                System.Security.SecurityException or ArgumentException or InvalidDataException or
-                NotSupportedException or System.Security.Cryptography.CryptographicException)
-            {
-                if (_toolInspectionGate.IsCurrent(ticket) &&
-                    ReferenceEquals(tools, expected))
-                    setTools(PassiveToolProfile.RefuseInspection(expected, id,
-                        ex is InvalidDataException ? "TOOL_SHA_MISMATCH_OR_INVALID" :
-                        "TOOL_EXECUTABLE_UNAVAILABLE_OR_REFUSED"));
-            }
-            finally
-            {
-                if (_toolInspectionGate.IsCurrent(ticket)) setToolInspecting(false);
-            }
+            // Keep the existing pin-inspection invalidation of RTL actions.
+            _toolOperations.Cancel(ToolOperationKind.VeribleLint, OperationCancelReason.ContextChanged);
+            _toolOperations.Cancel(ToolOperationKind.Iverilog, OperationCancelReason.ContextChanged);
+            PublishToolOperations();
+            var delivery = await RunToolAsync(ToolOperationKind.InspectPin, id,
+                token => DeclaredExecutableInspector.InspectPinnedAsync(pin.ExecutablePath, pin.ExecutableSha256, token),
+                _ => ToolRunStatus.CompletedUnqualified, InspectionCurrent);
+            if (!delivery.Current) return;
+            if (delivery.Result is { } binary && delivery.Outcome == ToolRunStatus.CompletedUnqualified)
+                setTools(PassiveToolProfile.RecordInspection(expected, id, binary));
+            else if (delivery.Outcome != ToolRunStatus.Cancelled)
+                setTools(PassiveToolProfile.RefuseInspection(expected, id,
+                    delivery.Error is InvalidDataException ? "TOOL_SHA_MISMATCH_OR_INVALID" :
+                    "TOOL_EXECUTABLE_UNAVAILABLE_OR_REFUSED"));
         }
 
         async Task InspectNextpnrVersionAsync(string id)
         {
-            if (toolsLoading || toolInspecting || tools.Readiness != ToolReadiness.Configured ||
+            if (toolsLoading || !InspectionCurrent() || !_toolOperations.CanStart(ToolOperationKind.InspectVersion) ||
+                tools.Readiness != ToolReadiness.Configured ||
                 !string.Equals(id, NextpnrIce40VersionProbe.ProviderId, StringComparison.OrdinalIgnoreCase) ||
                 tools.CurrentSettings?.Profile is not { NextpnrIce40Runtime: not null } profile)
                 return;
-            ToolProfileSnapshot expected = tools;
-            OperationTicket ticket;
-            try { ticket = _toolInspectionGate.Begin(); }
-            catch (ObjectDisposedException) { return; }
-            setToolInspecting(true);
-            try
+            var delivery = await RunToolAsync(ToolOperationKind.InspectVersion, id, async token =>
             {
                 ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
                     Path.GetFullPath(AppContext.BaseDirectory));
-                NextpnrIce40VersionProbeReceipt result = await new NextpnrIce40VersionProbe(host)
-                    .RunAsync(userApproved: true, ticket.Token);
-                if (_toolInspectionGate.IsCurrent(ticket) &&
-                    ReferenceEquals(tools, expected) && !toolsLoading)
-                    setMessage(UiSafetyPolicy.Preview(result.Diagnostic +
-                        (result.RuntimeIdentitySha256 is null ? "" :
-                            "\nPinned runtime identity SHA-256: " + result.RuntimeIdentitySha256) +
-                        (result.CapturedOutput.Length == 0 ? "" : "\n" + result.CapturedOutput), 900));
-            }
-            catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
-                System.Security.SecurityException or InvalidDataException or ArgumentException or InvalidOperationException)
-            {
-                if (_toolInspectionGate.IsCurrent(ticket) &&
-                    ReferenceEquals(tools, expected))
-                    setMessage("Blocked: nextpnr-ice40 version host failed (" + ex.GetType().Name + ").");
-            }
-            finally
-            {
-                if (_toolInspectionGate.IsCurrent(ticket)) setToolInspecting(false);
-            }
+                return await new NextpnrIce40VersionProbe(host).RunAsync(userApproved: true, token);
+            }, result => result.Status, InspectionCurrent);
+            if (!delivery.Current || delivery.Outcome == ToolRunStatus.Cancelled ||
+                delivery.Outcome == ToolRunStatus.CleanupUnconfirmed) return;
+            if (delivery.Result is { } result)
+                setMessage(UiSafetyPolicy.Preview(result.Diagnostic +
+                    (result.RuntimeIdentitySha256 is null ? "" :
+                        "\nPinned runtime identity SHA-256: " + result.RuntimeIdentitySha256) +
+                    (result.CapturedOutput.Length == 0 ? "" : "\n" + result.CapturedOutput), 900));
+            else
+                setMessage("Blocked: nextpnr-ice40 version host failed.");
         }
 
         async Task<GraphvizLayoutResult> RunGraphvizAsync(
@@ -1516,32 +1521,21 @@ internal sealed class StudioRoot : Component
             if (graphviz is null)
                 return Blocked("Blocked: the trusted local profile has no unique Graphviz pin.");
 
-            OperationTicket ticket;
-            try { ticket = _graphvizGate.Begin(); }
-            catch (ObjectDisposedException) { return Blocked("Blocked: the Graphviz host is shutting down."); }
-            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
-                ticket.Token, userActionToken);
-            try
+            if (!PublicationToolCurrent() || !_toolOperations.CanStart(ToolOperationKind.Graphviz))
+                return Blocked("Blocked: tool operation is pending, obsolete, or cleanup is unconfirmed.");
+            var delivery = await RunToolAsync<GraphvizLayoutResult>(ToolOperationKind.Graphviz, graph.ProjectId, async token =>
             {
                 // This path is reachable only from the explicit “Run Graphviz once” button.
                 ExternalToolHostSession host = ExternalToolHostSession.Create(
                     profile, Path.GetFullPath(AppContext.BaseDirectory));
-                GraphvizLayoutResult result = await new GraphvizApprovedHost(host).RenderAsync(
+                return await new GraphvizApprovedHost(host).RenderAsync(
                     graph, "dot - graphviz version " + graphviz.Version,
-                    userApproved: true, linked.Token);
-                bool current = _graphvizGate.IsCurrent(ticket) &&
-                    ReferenceEquals(workspace, expectedWorkspace) && !stale &&
-                    docs.Revision == expectedRevision && ReferenceEquals(tools, expectedTools);
-                return current ? result : Blocked(
-                    "Blocked: publication or tool profile changed while Graphviz was running.");
-            }
-            catch (OperationCanceledException) when (linked.IsCancellationRequested) { throw; }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
-                System.Security.SecurityException or InvalidDataException or ArgumentException or
-                InvalidOperationException or System.Text.Json.JsonException)
-            {
-                return Blocked("Blocked: Graphviz host setup failed (" + ex.GetType().Name + ").");
-            }
+                    userApproved: true, token);
+            }, result => result.Outcome switch { GraphvizLayoutOutcome.CandidateReady => ToolRunStatus.CompletedUnqualified, GraphvizLayoutOutcome.CleanupUnconfirmed => ToolRunStatus.CleanupUnconfirmed, _ => ToolRunStatus.Blocked }, PublicationToolCurrent, userActionToken);
+            if (delivery.Outcome == ToolRunStatus.CleanupUnconfirmed) return new(GraphvizLayoutOutcome.CleanupUnconfirmed, null, null, null, null, "Cleanup unconfirmed; Graphviz lane blocked for this Studio session.");
+            if (delivery.Outcome == ToolRunStatus.Cancelled) throw new OperationCanceledException(userActionToken);
+            return delivery.Current && delivery.Result is { } result ? result :
+                Blocked("Blocked: tool action refused, cancelled, or context changed before delivery.");
         }
 
         async Task<ViewerOpenResult> PrepareGtkWaveAsync(StudioWorkspaceSession expectedWorkspace,
@@ -1554,26 +1548,19 @@ internal sealed class StudioRoot : Component
                 !GtkWaveActionPolicy.CanPrepare(expectedTools, toolsLoading, true, false) ||
                 expectedTools.CurrentSettings?.Profile is not { } profile)
                 return Blocked("Blocked: current publication and inspected GTKWave pin are required.");
-            OperationTicket ticket;
-            try { ticket = _gtkWaveGate.Begin(); }
-            catch (ObjectDisposedException) { return Blocked("Blocked: GTKWave host is shutting down."); }
-            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, userToken);
-            try
+            if (!PublicationToolCurrent() || !_toolOperations.CanStart(ToolOperationKind.GtkWavePreview))
+                return Blocked("Blocked: tool operation is pending, obsolete, or cleanup is unconfirmed.");
+            var delivery = await RunToolAsync<ViewerOpenResult>(ToolOperationKind.GtkWavePreview, expectedSha, async token =>
             {
                 ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
                     Path.GetFullPath(AppContext.BaseDirectory));
-                ViewerOpenResult result = await new GtkWaveApprovedHandoff().PreviewAsync(
-                    host, waveformPath, expectedSha, linked.Token);
-                bool current = _gtkWaveGate.IsCurrent(ticket) &&
-                    ReferenceEquals(workspace, expectedWorkspace) && !stale &&
-                    docs.Revision == expectedRevision && ReferenceEquals(tools, expectedTools);
-                return current ? result : Blocked("Blocked: publication or tool profile changed during preview.");
-            }
-            catch (OperationCanceledException) when (linked.IsCancellationRequested)
-            { return new(ViewerStatus.Cancelled, "Cancelled."); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
-                System.Security.SecurityException or InvalidDataException or ArgumentException or InvalidOperationException)
-            { return Blocked("Blocked: GTKWave host setup failed (" + ex.GetType().Name + ")."); }
+                return await new GtkWaveApprovedHandoff().PreviewAsync(
+                    host, waveformPath, expectedSha, token);
+            }, result => result.Status == ViewerStatus.CleanupUnconfirmed ? ToolRunStatus.CleanupUnconfirmed : result.Status == ViewerStatus.Cancelled ? ToolRunStatus.Cancelled : result.Preview is not null ? ToolRunStatus.CompletedUnqualified : ToolRunStatus.Blocked, PublicationToolCurrent, userToken);
+            if (delivery.Outcome == ToolRunStatus.CleanupUnconfirmed) return new(ViewerStatus.CleanupUnconfirmed, "Cleanup unconfirmed; GTKWave lane blocked for this Studio session.");
+            if (delivery.Outcome == ToolRunStatus.Cancelled) return new(ViewerStatus.Cancelled, "Cancelled.");
+            return delivery.Current && delivery.Result is { } result ? result :
+                Blocked("Blocked: tool action refused, cancelled, or context changed before delivery.");
         }
 
         async Task<ViewerOpenResult> OpenGtkWaveAsync(StudioWorkspaceSession expectedWorkspace,
@@ -1592,27 +1579,21 @@ internal sealed class StudioRoot : Component
                 !string.Equals(preview.WaveformSha256, artifact.ActualSha256, StringComparison.OrdinalIgnoreCase) ||
                 !GtkWaveActionPolicy.CanPrepare(expectedTools, toolsLoading, true, false))
                 return Blocked("Blocked: the preview no longer matches the current publication and inspected GTKWave pin.");
-            OperationTicket ticket;
-            try { ticket = _gtkWaveGate.Begin(); }
-            catch (ObjectDisposedException) { return Blocked("Blocked: GTKWave host is shutting down."); }
-            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, userToken);
-            try
+            if (!PublicationToolCurrent() || !_toolOperations.CanStart(ToolOperationKind.GtkWaveOpen))
+                return Blocked("Blocked: tool operation is pending, obsolete, or cleanup is unconfirmed.");
+            var delivery = await RunToolAsync<ViewerOpenResult>(ToolOperationKind.GtkWaveOpen, preview.WaveformSha256, async token =>
             {
                 ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
                     Path.GetFullPath(AppContext.BaseDirectory));
                 // This callback is reachable only from the separate explicit “Open in GTKWave” action.
-                ViewerOpenResult result = await new GtkWaveApprovedHandoff().OpenAsync(
-                    host, preview, userApproved: true, linked.Token);
-                bool current = _gtkWaveGate.IsCurrent(ticket) &&
-                    ReferenceEquals(workspace, expectedWorkspace) && !stale &&
-                    docs.Revision == expectedRevision && ReferenceEquals(tools, expectedTools);
-                return current ? result : Blocked("Blocked: publication or tool profile changed during launch.");
-            }
-            catch (OperationCanceledException) when (linked.IsCancellationRequested)
-            { return new(ViewerStatus.Cancelled, "Cancelled."); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
-                System.Security.SecurityException or InvalidDataException or ArgumentException or InvalidOperationException)
-            { return Blocked("Blocked: GTKWave host setup failed (" + ex.GetType().Name + ")."); }
+                return await new GtkWaveApprovedHandoff().OpenAsync(
+                    host, preview, userApproved: true, token);
+            }, result => result.Status switch { ViewerStatus.Launched => ToolRunStatus.CompletedUnqualified, ViewerStatus.Cancelled => ToolRunStatus.Cancelled, ViewerStatus.Failed => ToolRunStatus.ProcessFailed, ViewerStatus.CleanupUnconfirmed => ToolRunStatus.CleanupUnconfirmed, _ => ToolRunStatus.Blocked }, PublicationToolCurrent, userToken, result => result.StartedAndRunning);
+            if (delivery.Outcome == ToolRunStatus.CleanupUnconfirmed) return new(ViewerStatus.CleanupUnconfirmed, "Cleanup unconfirmed; GTKWave lane blocked for this Studio session.");
+            if (delivery.HandedOff && delivery.Result is { } handedOff) return handedOff;
+            if (delivery.Outcome == ToolRunStatus.Cancelled) return new(ViewerStatus.Cancelled, "Cancelled.");
+            return delivery.Current && delivery.Result is { } result ? result :
+                Blocked("Blocked: tool action refused, cancelled, or context changed before delivery.");
         }
 
         async Task<VeribleLintResult> RunVeribleLintAsync(StudioWorkspaceSession expectedWorkspace,
@@ -1636,30 +1617,20 @@ internal sealed class StudioRoot : Component
             ExternalToolProfile? profile = expectedTools.CurrentSettings?.Profile;
             if (profile is null)
                 return Blocked("Blocked: local Verible profile is no longer current.");
-            OperationTicket ticket;
-            try { ticket = _veribleGate.Begin(); }
-            catch (ObjectDisposedException) { return Blocked("Blocked: Verible host is shutting down."); }
-            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
-                ticket.Token, userToken);
-            try
+            if (!PublicationToolCurrent() || !_toolOperations.CanStart(ToolOperationKind.VeribleLint))
+                return Blocked("Blocked: tool operation is pending, obsolete, or cleanup is unconfirmed.");
+            var delivery = await RunToolAsync<VeribleLintResult>(ToolOperationKind.VeribleLint, input.ArtifactSha256, async token =>
             {
                 ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
                     Path.GetFullPath(AppContext.BaseDirectory));
                 // Reachable only from the explicit one-use "Run Verible lint" button.
-                VeribleLintResult result = await VeribleLint.CreateForHostSession(host).RunCapturedAsync(
-                    input.Pin, input.Bytes, input.ArtifactSha256, userApproved: true, linked.Token);
-                bool current = _veribleGate.IsCurrent(ticket) &&
-                    ReferenceEquals(workspace, expectedWorkspace) && !stale && !busy &&
-                    docs.Revision == expectedRevision && ReferenceEquals(tools, expectedTools) &&
-                    string.Equals(VeribleActionPolicy.ProfileIdentity(tools), input.ToolIdentity,
-                        StringComparison.Ordinal);
-                return current ? result : Blocked("Blocked: publication or Verible pin changed during lint.");
-            }
-            catch (OperationCanceledException) when (linked.IsCancellationRequested)
-            { return new(ToolRunStatus.Cancelled, "Cancelled: Verible lint stopped."); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
-                System.Security.SecurityException or InvalidDataException or ArgumentException or InvalidOperationException)
-            { return Blocked("Blocked: Verible host setup failed (" + ex.GetType().Name + ")."); }
+                return await VeribleLint.CreateForHostSession(host).RunCapturedAsync(
+                    input.Pin, input.Bytes, input.ArtifactSha256, userApproved: true, token);
+            }, result => result.Status, PublicationToolCurrent, userToken);
+            if (delivery.Outcome == ToolRunStatus.CleanupUnconfirmed) return new(ToolRunStatus.CleanupUnconfirmed, "Cleanup unconfirmed; tool lane blocked for this Studio session.");
+            if (delivery.Outcome == ToolRunStatus.Cancelled) return new(ToolRunStatus.Cancelled, "Cancelled: Verible lint stopped.");
+            return delivery.Current && delivery.Result is { } result ? result :
+                Blocked("Blocked: tool action refused, cancelled, or context changed before delivery.");
         }
 
         async Task<VeribleFormatResult> RunVeribleFormatAsync(StudioWorkspaceSession expectedWorkspace,
@@ -1683,30 +1654,20 @@ internal sealed class StudioRoot : Component
             ExternalToolProfile? profile = expectedTools.CurrentSettings?.Profile;
             if (profile is null)
                 return Blocked("Blocked: local Verible profile is no longer current.");
-            OperationTicket ticket;
-            try { ticket = _veribleGate.Begin(); }
-            catch (ObjectDisposedException) { return Blocked("Blocked: Verible host is shutting down."); }
-            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
-                ticket.Token, userToken);
-            try
+            if (!PublicationToolCurrent() || !_toolOperations.CanStart(ToolOperationKind.VeribleFormat))
+                return Blocked("Blocked: tool operation is pending, obsolete, or cleanup is unconfirmed.");
+            var delivery = await RunToolAsync<VeribleFormatResult>(ToolOperationKind.VeribleFormat, input.ArtifactSha256, async token =>
             {
                 ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
                     Path.GetFullPath(AppContext.BaseDirectory));
                 // Reachable only from the explicit one-use formatting-preview button.
-                VeribleFormatResult result = await VeribleFormat.CreateForHostSession(host).RunCapturedAsync(
-                    input.Pin, input.Bytes, input.ArtifactSha256, userApproved: true, linked.Token);
-                bool current = _veribleGate.IsCurrent(ticket) &&
-                    ReferenceEquals(workspace, expectedWorkspace) && !stale && !busy &&
-                    docs.Revision == expectedRevision && ReferenceEquals(tools, expectedTools) &&
-                    string.Equals(VeribleActionPolicy.FormatProfileIdentity(tools), expectedIdentity,
-                        StringComparison.Ordinal);
-                return current ? result : Blocked("Blocked: publication or Verible pins changed during formatting.");
-            }
-            catch (OperationCanceledException) when (linked.IsCancellationRequested)
-            { return new(ToolRunStatus.Cancelled, "Cancelled: Verible formatter stopped."); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
-                System.Security.SecurityException or InvalidDataException or ArgumentException or InvalidOperationException)
-            { return Blocked("Blocked: Verible formatter setup failed (" + ex.GetType().Name + ")."); }
+                return await VeribleFormat.CreateForHostSession(host).RunCapturedAsync(
+                    input.Pin, input.Bytes, input.ArtifactSha256, userApproved: true, token);
+            }, result => result.Status, PublicationToolCurrent, userToken);
+            if (delivery.Outcome == ToolRunStatus.CleanupUnconfirmed) return new(ToolRunStatus.CleanupUnconfirmed, "Cleanup unconfirmed; tool lane blocked for this Studio session.");
+            if (delivery.Outcome == ToolRunStatus.Cancelled) return new(ToolRunStatus.Cancelled, "Cancelled: Verible formatter stopped.");
+            return delivery.Current && delivery.Result is { } result ? result :
+                Blocked("Blocked: tool action refused, cancelled, or context changed before delivery.");
         }
 
         async Task<IverilogSyntaxCheckResult> RunIverilogCompileCheckAsync(
@@ -1728,30 +1689,20 @@ internal sealed class StudioRoot : Component
                 return Blocked(reason);
             ExternalToolProfile? profile = expectedTools.CurrentSettings?.Profile;
             if (profile is null) return Blocked("Blocked: local Icarus profile is no longer current.");
-            OperationTicket ticket;
-            try { ticket = _iverilogGate.Begin(); }
-            catch (ObjectDisposedException) { return Blocked("Blocked: Icarus host is shutting down."); }
-            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
-                ticket.Token, userToken);
-            try
+            if (!PublicationToolCurrent() || !_toolOperations.CanStart(ToolOperationKind.Iverilog))
+                return Blocked("Blocked: tool operation is pending, obsolete, or cleanup is unconfirmed.");
+            var delivery = await RunToolAsync<IverilogSyntaxCheckResult>(ToolOperationKind.Iverilog, input.ArtifactSha256, async token =>
             {
                 ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
                     Path.GetFullPath(AppContext.BaseDirectory));
-                IverilogSyntaxCheckResult result = await new IverilogSyntaxCheck(host)
+                return await new IverilogSyntaxCheck(host)
                     .RunCapturedAsync(input.Pin, input.Bytes, input.ArtifactSha256,
-                        userApproved: true, linked.Token);
-                bool current = _iverilogGate.IsCurrent(ticket) &&
-                    ReferenceEquals(workspace, expectedWorkspace) && !stale && !busy &&
-                    docs.Revision == expectedRevision && ReferenceEquals(tools, expectedTools) &&
-                    string.Equals(IverilogActionPolicy.ProfileIdentity(tools), input.ToolIdentity,
-                        StringComparison.Ordinal);
-                return current ? result : Blocked("Blocked: publication or Icarus pin changed during compile check.");
-            }
-            catch (OperationCanceledException) when (linked.IsCancellationRequested)
-            { return new(ToolRunStatus.Cancelled, "Cancelled: Icarus compile-only check stopped."); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
-                System.Security.SecurityException or InvalidDataException or ArgumentException or InvalidOperationException)
-            { return Blocked("Blocked: Icarus host setup failed (" + ex.GetType().Name + ")."); }
+                        userApproved: true, token);
+            }, result => result.Status, PublicationToolCurrent, userToken);
+            if (delivery.Outcome == ToolRunStatus.CleanupUnconfirmed) return new(ToolRunStatus.CleanupUnconfirmed, "Cleanup unconfirmed; tool lane blocked for this Studio session.");
+            if (delivery.Outcome == ToolRunStatus.Cancelled) return new(ToolRunStatus.Cancelled, "Cancelled: Icarus compile-only check stopped.");
+            return delivery.Current && delivery.Result is { } result ? result :
+                Blocked("Blocked: tool action refused, cancelled, or context changed before delivery.");
         }
 
         async Task<string?> SaveGraphvizSvgAsync(string svgMarkup,
@@ -1817,9 +1768,9 @@ internal sealed class StudioRoot : Component
 
         void CancelToolInspection()
         {
-            _toolInspectionGate.Cancel();
-            setToolInspecting(false);
-            // Approval remains NotRun. No host action or process was started.
+            if (_toolOperations.Snapshot.Inspection.RunId != toolOperations.Inspection.RunId) return;
+            _toolOperations.Cancel(ToolOperationKind.InspectPin, OperationCancelReason.User);
+            PublishToolOperations();
         }
 
         async Task BrowseAsync()
@@ -1865,7 +1816,9 @@ internal sealed class StudioRoot : Component
         {
             _loadGate.Cancel();
             _rtlEndpointGate.Cancel();
-            CancelPhysicalOperation(PhysicalCancelReason.User);
+            CancelPhysicalOperation(OperationCancelReason.User);
+            _toolOperations.CancelAll(OperationCancelReason.User);
+            PublishToolOperations();
             _bindingChoiceGate.Cancel();
             setBindingChoiceBusy(false);
             _suspendSelection = _acceptedWorkspace.IsStale;
@@ -1932,21 +1885,63 @@ internal sealed class StudioRoot : Component
 
         UseEffect(() =>
         {
+            // AppWindow close is cancellable: keep the UI dispatcher alive while
+            // migrated bounded tool tasks return. Viewer jobs already handed off
+            // are provider-owned; this wait is not their exit attestation.
+            var nativeWindow = ReactorApp.PrimaryWindow?.NativeWindow;
+            var appWindow = nativeWindow?.AppWindow;
+            bool allowClose = false;
+            async void OnClosing(Microsoft.UI.Windowing.AppWindow sender,
+                Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
+            {
+                if (allowClose) return;
+                args.Cancel = true;
+                if (_closing) return;
+                _closing = true;
+                setMessage("Closing · waiting for active instrument operations to return.");
+                try
+                {
+                    DisposeManifestWatcher();
+                    _loadGate.Cancel();
+                    _rtlEndpointGate.Cancel();
+                    _bindingChoiceGate.Cancel();
+                    _comparisonGate.Cancel();
+                    _templateGate.Cancel();
+                    _toolSettingsGate.Cancel();
+                    _setupInspectionGate.Cancel();
+                    _setupPathGate.Cancel();
+                    Task physicalDrain = _physicalLane.StopAsync();
+                    Task toolsDrain = _toolOperations.StopAsync();
+                    PublishPhysicalOperation();
+                    PublishToolOperations();
+                    await Task.WhenAll(physicalDrain, toolsDrain);
+                    allowClose = true;
+                    if (_physicalLane.State.Outcome == ToolRunStatus.CleanupUnconfirmed ||
+                        _toolOperations.Snapshot.HasUnconfirmedCleanup)
+                    {
+                        setMessage("Cleanup unconfirmed · host inspection required. Close again to exit without a cleanup claim.");
+                        return;
+                    }
+                    ReactorApp.UIDispatcher?.TryEnqueue(() => nativeWindow?.Close());
+                }
+                catch (Exception ex)
+                {
+                    setMessage("Close drain failed (" + ex.GetType().Name + ") · host inspection required.");
+                }
+            }
+            if (appWindow is not null) appWindow.Closing += OnClosing;
             _ = LoadToolsAsync(StartupOptions.InitialToolProfile ?? preferences.ProfilePath);
             if (StartupOptions.InitialProject is { } initial)
                 _ = OpenAsync(new(initial, StudioSolutionFile.HasSolutionExtension(initial)
                     ? WorkspaceOpenKind.Solution : WorkspaceOpenKind.Publication));
             return () =>
             {
+                if (appWindow is not null) appWindow.Closing -= OnClosing;
                 DisposeManifestWatcher();
                 _bindingChoiceGate.Dispose();
                 _comparisonGate.Dispose();
                 _templateGate.Dispose();
-                _graphvizGate.Dispose();
-                _gtkWaveGate.Dispose();
-                _veribleGate.Dispose();
-                _iverilogGate.Dispose();
-                _toolInspectionGate.Dispose();
+                _toolOperations.Dispose();
                 _physicalLane.Dispose();
                 _toolSettingsGate.Dispose();
                 _setupInspectionGate.Dispose();
@@ -2173,15 +2168,15 @@ internal sealed class StudioRoot : Component
             () => _ = LoadToolsAsync(_selectedToolProfile),
             id => _ = InspectToolAsync(id), CancelToolInspection,
             id => _ = InspectNextpnrVersionAsync(id),
-            physicalOperation.CanStart ? (artifactId, top, analysisMode) => _ = RunPhysicalYosysAsync(artifactId, top, analysisMode) : null,
+            physicalOperation.CanStart && !_closing ? (artifactId, top, analysisMode) => _ = RunPhysicalYosysAsync(artifactId, top, analysisMode) : null,
             physicalYosysRunning, physicalYosysResult, CancelPhysicalYosys,
-            physicalOperation.CanStart ? (artifactId, top) => _ = RunPhysicalNextpnrAsync(artifactId, top) : null,
+            physicalOperation.CanStart && !_closing ? (artifactId, top) => _ = RunPhysicalNextpnrAsync(artifactId, top) : null,
             physicalNextpnrRunning, physicalNextpnrResult, CancelPhysicalNextpnr,
-            physicalOperation.CanStart ? (artifactId, top) => _ = RunPhysicalOpenRoadAsync(artifactId, top) : null,
+            physicalOperation.CanStart && !_closing ? (artifactId, top) => _ = RunPhysicalOpenRoadAsync(artifactId, top) : null,
             physicalOpenRoadRunning, physicalOpenRoadResult, CancelPhysicalOpenRoad,
-            physicalOperation.CanStart ? (artifactId, top) => _ = RunPhysicalPowerAsync(artifactId, top) : null,
+            physicalOperation.CanStart && !_closing ? (artifactId, top) => _ = RunPhysicalPowerAsync(artifactId, top) : null,
             physicalPowerRunning, physicalPowerResult, CancelPhysicalPower,
-            physicalOperation.CanStart ? (artifactId, top) => _ = RunPhysicalOpenStaAsync(artifactId, top) : null,
+            physicalOperation.CanStart && !_closing ? (artifactId, top) => _ = RunPhysicalOpenStaAsync(artifactId, top) : null,
             physicalOpenStaRunning, physicalOpenStaResult, CancelPhysicalOpenSta,
             definitionTarget, traceBaseline, pinTraceBaseline, OpenArtifact, compareProps,
             RepositorySamplePath, sample => _ = OpenAsync(new(sample,
@@ -2196,16 +2191,16 @@ internal sealed class StudioRoot : Component
             BeginSettings, wizardDraft?.Language ?? preferences.Language,
             graphvizReady: GraphvizActionPolicy.CanRun(tools, toolsLoading,
                 currentWorkspace: workspace is not null && !stale && !busy && DocumentsCurrent(),
-                running: false),
-            runGraphviz: RunGraphvizAsync,
+                running: !toolOperations.Graphviz.CanStart || _closing),
+            runGraphviz: toolOperations.Graphviz.CanStart && !_closing ? RunGraphvizAsync : null,
             saveGraphvizSvg: markup => workspace is null
                 ? Task.FromResult<string?>("Save refused: no current publication.")
                 : SaveGraphvizSvgAsync(markup, workspace, docs.Revision),
-            prepareGtkWave: PrepareGtkWaveAsync,
-            openGtkWave: OpenGtkWaveAsync,
-            runVeribleLint: RunVeribleLintAsync,
-            runVeribleFormat: RunVeribleFormatAsync,
-            runIverilogCompileCheck: RunIverilogCompileCheckAsync,
+            prepareGtkWave: toolOperations.GtkWave.CanStart && !_closing ? PrepareGtkWaveAsync : null,
+            openGtkWave: toolOperations.GtkWave.CanStart && !_closing ? OpenGtkWaveAsync : null,
+            runVeribleLint: toolOperations.Verible.CanStart && !_closing && !toolOperations.Iverilog.IsActive && !toolInspecting ? RunVeribleLintAsync : null,
+            runVeribleFormat: toolOperations.Verible.CanStart && !_closing && !toolOperations.Iverilog.IsActive && !toolInspecting ? RunVeribleFormatAsync : null,
+            runIverilogCompileCheck: toolOperations.Iverilog.CanStart && !_closing && !toolOperations.Verible.IsActive && !toolInspecting ? RunIverilogCompileCheckAsync : null,
             physicalHint: physicalHint,
             physicalOperation: physicalOperation,
             selectCSharpHlsRoot: rootId => _ = SelectCSharpHlsRootAsync(rootId),
@@ -2270,12 +2265,19 @@ internal sealed class StudioRoot : Component
                 wizardDraft?.Language ?? preferences.Language))
                 .WithKey("palette:" + palette + ":" + docs.Revision);
 
+        string toolLifecycleNotice = string.Join(" · ", new[] { toolOperations.Graphviz,
+            toolOperations.GtkWave, toolOperations.Verible, toolOperations.Iverilog, toolOperations.Inspection }
+            .Where(state => state.IsActive || state.Outcome == ToolRunStatus.CleanupUnconfirmed)
+            .Select(state => state.Kind + ": " + (state.IsActive ? state.Phase.ToString() : "CleanupUnconfirmed")));
+        string? statusMessage = stale ? "STALE · previous accepted snapshot" : message;
+        if (_closing) statusMessage = message;
+        if (toolLifecycleNotice.Length > 0) statusMessage = string.Join(" · ",
+            new[] { statusMessage, toolLifecycleNotice }.Where(value => !string.IsNullOrEmpty(value)));
         Element output = Component<OutputPanel, OutputProps>(new(workspace,
-            setupMessage.Length == 0 ? message : setupMessage));
+            setupMessage.Length == 0 ? statusMessage : setupMessage));
         Element status = Component<StatusBar, StatusBarProps>(new(
             workspace?.Project.Title ?? "No project", docs.Revision,
-            workspace is not null, busy,
-            stale ? "STALE · previous accepted snapshot" : message));
+            workspace is not null, busy, statusMessage));
 
         return Component<WorkspaceLayout, WorkspaceLayoutProps>(new(
             menu, explorer, documents, inspector, output, status,

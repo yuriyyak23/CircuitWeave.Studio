@@ -46,6 +46,8 @@ public sealed class GraphvizApprovedHost(ExternalToolHostSession session)
             return await new PinnedGraphvizLayoutProvider(runner)
                 .RenderAsync(graph, approval, cancellationToken);
         }
+        catch (ToolCleanupUnconfirmedException)
+        { return new(GraphvizLayoutOutcome.CleanupUnconfirmed, null, null, null, null, "Graphviz cleanup unconfirmed."); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or FormatException or
             UnauthorizedAccessException or InvalidOperationException)
@@ -77,6 +79,8 @@ public sealed class GraphvizApprovedHost(ExternalToolHostSession session)
             session.Bridge.ApprovalGate.ApproveOnce(toolRequest, action.Id, action.Permission);
             ToolExecutionReceipt receipt = await session.Bridge.Executor.RunDetailedAsync(toolRequest,
                 cancellationToken);
+            if (receipt.Status == ToolRunStatus.CleanupUnconfirmed)
+                throw new ToolCleanupUnconfirmedException("Graphviz cleanup unconfirmed.");
             await RequireRuntimeCurrentAsync(provider.AbsoluteExecutablePath, runtime, cancellationToken);
             if (receipt.Status == ToolRunStatus.Cancelled && cancellationToken.IsCancellationRequested)
                 throw new OperationCanceledException(cancellationToken);

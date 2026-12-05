@@ -1,0 +1,163 @@
+using CircuitWeave.Studio.ToolProviders;
+using CircuitWeave.Studio.UIv2.Services;
+
+namespace CircuitWeave.Studio.UIv2.State;
+
+internal enum ToolOperationKind
+{
+    Graphviz, GtkWavePreview, GtkWaveOpen, VeribleLint, VeribleFormat, Iverilog, InspectPin, InspectVersion
+}
+
+internal sealed record ToolOperationSnapshot(
+    OperationState<ToolOperationKind> Graphviz, OperationState<ToolOperationKind> GtkWave,
+    OperationState<ToolOperationKind> Verible, OperationState<ToolOperationKind> Iverilog,
+    OperationState<ToolOperationKind> Inspection)
+{
+    public bool HasUnconfirmedCleanup => new[] { Graphviz, GtkWave, Verible, Iverilog, Inspection }
+        .Any(x => x.Outcome == ToolRunStatus.CleanupUnconfirmed);
+}
+
+internal sealed record ToolOperationDelivery<TResult>(ToolRunStatus Outcome,
+    TResult? Result = null, bool Current = false, bool HandedOff = false, Exception? Error = null)
+    where TResult : class;
+
+/// <summary>UI-thread ownership of existing tool requests, not another host/runner.
+/// Each lane excludes only operations sharing its resource; actual isolation and
+/// external viewer job lifetime remain provider responsibilities.
+/// </summary>
+internal sealed class ToolOperationCoordinator : IDisposable
+{
+    private readonly OperationLane<ToolOperationKind> _graphviz = new();
+    private readonly OperationLane<ToolOperationKind> _gtkWave = new();
+    private readonly OperationLane<ToolOperationKind> _verible = new();
+    private readonly OperationLane<ToolOperationKind> _iverilog = new();
+    private readonly OperationLane<ToolOperationKind> _inspection = new();
+    private bool _stopping;
+    private bool _disposed;
+
+    private OperationLane<ToolOperationKind>[] Lanes => [_graphviz, _gtkWave, _verible, _iverilog, _inspection];
+    public ToolOperationSnapshot Snapshot => new(_graphviz.State, _gtkWave.State,
+        _verible.State, _iverilog.State, _inspection.State);
+
+    private OperationLane<ToolOperationKind> Lane(ToolOperationKind kind) => kind switch
+    {
+        ToolOperationKind.Graphviz => _graphviz,
+        ToolOperationKind.GtkWavePreview or ToolOperationKind.GtkWaveOpen => _gtkWave,
+        ToolOperationKind.VeribleLint or ToolOperationKind.VeribleFormat => _verible,
+        ToolOperationKind.Iverilog => _iverilog,
+        ToolOperationKind.InspectPin or ToolOperationKind.InspectVersion => _inspection,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+
+    private static bool IsVerible(ToolOperationKind kind) =>
+        kind is ToolOperationKind.VeribleLint or ToolOperationKind.VeribleFormat;
+
+    public bool CanStart(ToolOperationKind kind) => !_stopping && !_disposed && Lane(kind).CanStart &&
+        // Preserve the RTL page's existing single diagnostic action policy even
+        // across replacement views; unrelated Graphviz/viewer/physical lanes are independent.
+        (!IsVerible(kind) || (!_iverilog.State.IsActive && !_inspection.State.IsActive)) &&
+        (kind != ToolOperationKind.Iverilog || (!_verible.State.IsActive && !_inspection.State.IsActive));
+
+    public bool MatchesRenderedRun(ToolOperationKind kind, ToolOperationSnapshot rendered)
+    {
+        OperationState<ToolOperationKind> before = kind switch
+        {
+            ToolOperationKind.Graphviz => rendered.Graphviz,
+            ToolOperationKind.GtkWavePreview or ToolOperationKind.GtkWaveOpen => rendered.GtkWave,
+            ToolOperationKind.VeribleLint or ToolOperationKind.VeribleFormat => rendered.Verible,
+            ToolOperationKind.Iverilog => rendered.Iverilog,
+            ToolOperationKind.InspectPin or ToolOperationKind.InspectVersion => rendered.Inspection,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+        return before.CanStart && before.RunId == Lane(kind).State.RunId;
+    }
+
+    // Cancel the lane, regardless of which of its shared actions currently owns it.
+    public void Cancel(ToolOperationKind kind, OperationCancelReason reason) => Lane(kind).RequestCancel(reason);
+    public void CancelPublication()
+    {
+        foreach (var lane in new[] { _graphviz, _gtkWave, _verible, _iverilog })
+            lane.RequestCancel(OperationCancelReason.ContextChanged);
+    }
+    public void CancelAll(OperationCancelReason reason)
+    {
+        foreach (var lane in Lanes) lane.RequestCancel(reason);
+    }
+
+    /// <summary>Caller and continuations own UI thread. The dispatch seam only
+    /// marshals external token cancellation to that thread; exact tickets reject
+    /// callbacks queued before a replacement. No token callback publishes results.
+    /// </summary>
+    public async Task<ToolOperationDelivery<TResult>> RunAsync<TResult>(
+        ToolOperationKind kind, string subject, Func<CancellationToken, Task<TResult>> run,
+        Func<TResult, ToolRunStatus> status, Func<bool> isCurrent, Action changed,
+        Action<Action> dispatch, CancellationToken external = default,
+        Func<TResult, bool>? handedOff = null) where TResult : class
+    {
+        if (external.IsCancellationRequested) return new(ToolRunStatus.Cancelled);
+        if (!CanStart(kind) || !isCurrent()) return new(ToolRunStatus.Blocked);
+        var lane = Lane(kind);
+        if (!lane.TryBegin(kind, subject, "", out OperationTicket ticket)) return new(ToolRunStatus.Blocked);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, external);
+        using var registration = external.Register(() => dispatch(() =>
+        {
+            if (lane.RequestCancel(ticket, OperationCancelReason.User) && !_disposed) changed();
+        }));
+        TResult? result = null;
+        Exception? error = null;
+        ToolRunStatus outcome = ToolRunStatus.ProcessFailed;
+        bool transferred = false;
+        try
+        {
+            changed();
+            if (lane.TryMarkRunning(ticket)) changed();
+            linked.Token.ThrowIfCancellationRequested();
+            result = await run(linked.Token);
+            outcome = status(result);
+            if (!Enum.IsDefined(outcome)) outcome = ToolRunStatus.ProcessFailed;
+            transferred = kind == ToolOperationKind.GtkWaveOpen && outcome == ToolRunStatus.CompletedUnqualified &&
+                handedOff?.Invoke(result) == true;
+        }
+        catch (ToolCleanupUnconfirmedException ex) { outcome = ToolRunStatus.CleanupUnconfirmed; error = ex; }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested) { outcome = ToolRunStatus.Cancelled; }
+        catch (Exception ex) { outcome = ToolRunStatus.ProcessFailed; error = ex; }
+        finally
+        {
+            // External cancellation may arrive after provider return but before
+            // its posted callback. Classify it here while the exact owner is held.
+            if (external.IsCancellationRequested) lane.RequestCancel(ticket, OperationCancelReason.User);
+        }
+
+        if (!lane.TryBeginCleanup(ticket))
+            return new(outcome == ToolRunStatus.CleanupUnconfirmed ? outcome : ToolRunStatus.Cancelled,
+                transferred ? result : null, HandedOff: transferred, Error: error);
+        bool current = false;
+        // Keep the lane owned through terminal commit even if presentation
+        // or current-context projection fails. No OS cleanup claim is inferred.
+        try
+        {
+            current = !_disposed && !_stopping && isCurrent() &&
+                lane.State.CancelReason is not (OperationCancelReason.ContextChanged or OperationCancelReason.Shutdown);
+            changed();
+        }
+        finally { lane.TryComplete(ticket, outcome, transferred); }
+        changed();
+        ToolRunStatus terminal = lane.State.Outcome!.Value;
+        return new(terminal, transferred || (current && terminal == outcome) ? result : null,
+            current, transferred, error);
+    }
+
+    public Task StopAsync()
+    {
+        _stopping = true;
+        return Task.WhenAll(Lanes.Select(lane => lane.StopAsync()));
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _stopping = true;
+        foreach (var lane in Lanes) lane.Dispose();
+    }
+}

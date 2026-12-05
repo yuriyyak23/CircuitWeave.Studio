@@ -258,7 +258,9 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             try
             {
                 ViewerOpenResult result = await open(session, revision, selection.Preview, operation.Token);
-                if (!operation.IsCancellationRequested && ReferenceEquals(Props.Session, session) &&
+                if (ReferenceEquals(_gtkWaveOperation, operation) &&
+                    (!operation.IsCancellationRequested || result.StartedAndRunning) &&
+                    ReferenceEquals(Props.Session, session) &&
                     Props.Revision == revision && ReferenceEquals(Props.ToolProfile, toolProfile))
                 {
                     setGtkWaveSelection(null);
@@ -942,13 +944,13 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                     .AutomationName("Prepare exact GTKWave preview without launching"),
                                                 gtkWavePreviewCurrent
                                                     ? Button("Open in GTKWave…", () => _ = OpenGtkWaveAsync())
-                                                        .IsEnabled(!gtkWaveBusy)
+                                                        .IsEnabled(!gtkWaveBusy && Props.OpenGtkWave is not null)
                                                         .AutomationName("Explicitly open the reviewed VCD in pinned GTKWave")
                                                     : Empty(),
                                                 gtkWaveBusy
                                                     ? Button("Cancel", () =>
                                                     {
-                                                        setGtkWaveDiagnostic("Cancelled · no GTKWave window was opened.");
+                                                        setGtkWaveDiagnostic("Cancellation requested · waiting for launch task; viewer handoff may already have occurred.");
                                                         _gtkWaveOperation?.Cancel();
                                                     })
                                                         .AutomationName("Cancel GTKWave preview or launch")

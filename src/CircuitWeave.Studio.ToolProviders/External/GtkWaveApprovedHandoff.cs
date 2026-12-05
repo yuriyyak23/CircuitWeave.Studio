@@ -69,6 +69,8 @@ public sealed class GtkWaveApprovedHandoff
         {
             ToolExecutionReceipt versionReceipt = await ExecuteAsync(versionAction,
                 versionAction.ExactArguments, token);
+            if (versionReceipt.Status == ToolRunStatus.CleanupUnconfirmed)
+                return new(ViewerStatus.CleanupUnconfirmed, "GTKWave version cleanup unconfirmed.");
             if (versionReceipt.Status == ToolRunStatus.Cancelled && token.IsCancellationRequested)
                 return new(ViewerStatus.Cancelled, "Cancelled.");
             if (versionReceipt.Status != ToolRunStatus.CompletedUnqualified)
@@ -103,6 +105,8 @@ public sealed class GtkWaveApprovedHandoff
         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or
                                    UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
         { return new(ViewerStatus.Blocked, "Blocked: " + ex.Message); }
+        catch (ToolCleanupUnconfirmedException)
+        { return new(ViewerStatus.CleanupUnconfirmed, "GTKWave launch cleanup unconfirmed."); }
         finally
         {
             if (tokenId is not null) hostSession.GtkWavePreviewTokens.Revoke(tokenId);
@@ -142,9 +146,11 @@ public sealed class GtkWaveApprovedHandoff
         public async Task<ViewerProcessOutcome> RunAsync(ViewerProcessInvocation invocation, CancellationToken token)
         {
             ToolExecutionReceipt receipt = await execute(token);
+            if (receipt.Status == ToolRunStatus.CleanupUnconfirmed)
+                throw new ToolCleanupUnconfirmedException("GTKWave launch cleanup unconfirmed.");
             if (receipt.Status == ToolRunStatus.Cancelled) throw new OperationCanceledException(token);
             return receipt.Status == ToolRunStatus.CompletedUnqualified && receipt.StartedAndRunning
-                ? new ViewerProcessOutcome(null, receipt.Diagnostic)
+                ? new ViewerProcessOutcome(null, receipt.Diagnostic) { OwnershipTransferred = true }
                 : new ViewerProcessOutcome(-1, receipt.Diagnostic);
         }
     }
@@ -239,7 +245,11 @@ public sealed class GtkWaveApprovedHandoff
                         }
                         process?.Dispose();
                     }
-                    if (safeToClean) { process?.Dispose(); GtkWaveInvocationCleanup.Delete(home, staged); }
+                    if (!safeToClean)
+                        throw new ToolCleanupUnconfirmedException("GTKWave startup job cleanup unconfirmed.");
+                    process?.Dispose();
+                    if (!GtkWaveInvocationCleanup.Delete(home, staged))
+                        throw new ToolCleanupUnconfirmedException("GTKWave startup staging cleanup unconfirmed.");
                 }
             }
         }

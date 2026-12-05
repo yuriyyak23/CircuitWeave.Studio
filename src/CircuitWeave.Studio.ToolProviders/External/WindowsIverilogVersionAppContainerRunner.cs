@@ -105,7 +105,8 @@ public sealed class WindowsIverilogVersionAppContainerRunner(
         finally
         {
             if (sid != IntPtr.Zero) WindowsSlangAppContainerRunner.Native.FreeSid(sid);
-            journal.CleanupAndComplete();
+            try { journal.CleanupAndComplete(); }
+            catch (Exception ex) { throw new ToolCleanupUnconfirmedException("AppContainer journal cleanup unconfirmed.", ex); }
         }
     }
 

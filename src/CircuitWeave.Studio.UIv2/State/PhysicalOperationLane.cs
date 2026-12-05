@@ -4,42 +4,47 @@ using CircuitWeave.Studio.UIv2.Services;
 namespace CircuitWeave.Studio.UIv2.State;
 
 internal enum PhysicalOperationKind { Yosys, Nextpnr, OpenRoad, Power, OpenSta }
-internal enum PhysicalOperationPhase { Idle, Starting, Running, Cancelling, CleaningUp, Terminal }
-internal enum PhysicalCancelReason { None, User, ContextChanged, Shutdown }
+internal enum OperationPhase { Idle, Starting, Running, Cancelling, CleaningUp, Terminal }
+internal enum OperationCancelReason { None, User, ContextChanged, Shutdown }
 
 /// <summary>UI operation state; no process telemetry or qualification claim.</summary>
-internal sealed record PhysicalOperationState(
-    PhysicalOperationPhase Phase = PhysicalOperationPhase.Idle,
-    PhysicalOperationKind? Kind = null, string? ArtifactId = null, string? Top = null,
-    PhysicalCancelReason CancelReason = PhysicalCancelReason.None, ToolRunStatus? Outcome = null,
-    int RunId = 0)
+internal sealed record OperationState<TKind>(
+    OperationPhase Phase = OperationPhase.Idle,
+    TKind? Kind = null, string? ArtifactId = null, string? Top = null,
+    OperationCancelReason CancelReason = OperationCancelReason.None, ToolRunStatus? Outcome = null,
+    int RunId = 0, bool HandedOff = false) where TKind : struct, Enum
 {
-    public bool IsActive => Phase is PhysicalOperationPhase.Starting or PhysicalOperationPhase.Running
-        or PhysicalOperationPhase.Cancelling or PhysicalOperationPhase.CleaningUp;
+    public bool IsActive => Phase is OperationPhase.Starting or OperationPhase.Running
+        or OperationPhase.Cancelling or OperationPhase.CleaningUp;
     public bool CanStart => !IsActive && Outcome != ToolRunStatus.CleanupUnconfirmed;
-    public bool CanCancel => IsActive && CancelReason == PhysicalCancelReason.None;
-    public bool IsRunning(PhysicalOperationKind kind) => IsActive && Kind == kind;
+    public bool CanCancel => IsActive && CancelReason == OperationCancelReason.None;
+    public bool IsRunning(TKind kind) => IsActive && Kind is TKind value && EqualityComparer<TKind>.Default.Equals(value, kind);
 }
 
-/// <summary>One UI-thread lane for the mutually exclusive physical experiments.
+/// <summary>One UI-thread lane for operations sharing a concurrency boundary.
 /// Cancellation retains ownership until the provider returns and UI finalizes.
 /// CleanupUnconfirmed quarantines this lane for the lifetime of the owner.
 /// No automatic rerun, provider launch, process registry or recovery authority.
 /// </summary>
-internal sealed class PhysicalOperationLane : IDisposable
+internal class OperationLane<TKind> : IDisposable where TKind : struct, Enum
 {
     private CancellationTokenSource? _source;
     private int _epoch;
     private bool _disposed;
-    public PhysicalOperationState State { get; private set; } = new();
+    private bool _stopping;
+    private TaskCompletionSource? _idle;
+    public bool CanStart => !_disposed && !_stopping && State.CanStart;
+    public Task WhenIdle => _idle?.Task ?? Task.CompletedTask;
+    public OperationState<TKind> State { get; private set; } = new();
 
-    public bool TryBegin(PhysicalOperationKind kind, string artifactId, string top, out OperationTicket ticket)
+    public bool TryBegin(TKind kind, string artifactId, string top, out OperationTicket ticket)
     {
         ticket = default;
-        if (_disposed || !State.CanStart || !Enum.IsDefined(kind)) return false;
+        if (!CanStart || !Enum.IsDefined(kind)) return false;
         _source = new();
+        _idle = new(TaskCreationOptions.RunContinuationsAsynchronously);
         ticket = new(++_epoch, _source.Token);
-        State = new(PhysicalOperationPhase.Starting, kind, artifactId, top, RunId: ticket.Epoch);
+        State = new(OperationPhase.Starting, kind, artifactId, top, RunId: ticket.Epoch);
         return true;
     }
 
@@ -48,49 +53,61 @@ internal sealed class PhysicalOperationLane : IDisposable
 
     public bool TryMarkRunning(OperationTicket ticket)
     {
-        if (!Owns(ticket) || State.Phase != PhysicalOperationPhase.Starting) return false;
-        State = State with { Phase = PhysicalOperationPhase.Running };
+        if (!Owns(ticket) || State.Phase != OperationPhase.Starting) return false;
+        State = State with { Phase = OperationPhase.Running };
         return true;
     }
 
-    public bool RequestCancel(PhysicalCancelReason reason, PhysicalOperationKind? kind = null)
+    public bool RequestCancel(OperationCancelReason reason, TKind? kind = null)
     {
-        if (_disposed || !State.IsActive || reason == PhysicalCancelReason.None ||
-            (kind is not null && State.Kind != kind) || !Enum.IsDefined(reason) || (int)reason <= (int)State.CancelReason) return false;
+        if (_disposed || !State.IsActive || reason == OperationCancelReason.None ||
+            (kind is TKind expected && !State.IsRunning(expected)) || !Enum.IsDefined(reason) || (int)reason <= (int)State.CancelReason) return false;
         State = State with
         {
             CancelReason = reason,
-            Phase = State.Phase == PhysicalOperationPhase.CleaningUp
-                ? PhysicalOperationPhase.CleaningUp : PhysicalOperationPhase.Cancelling
+            Phase = State.Phase == OperationPhase.CleaningUp
+                ? OperationPhase.CleaningUp : OperationPhase.Cancelling
         };
         _source!.Cancel();
         return true;
+    }
+
+    public bool RequestCancel(OperationTicket ticket, OperationCancelReason reason) =>
+        Owns(ticket) && RequestCancel(reason);
+
+    public Task StopAsync()
+    {
+        _stopping = true;
+        RequestCancel(OperationCancelReason.Shutdown);
+        return WhenIdle;
     }
 
     // Called after the provider Task returns, including its awaited finally;
     // this phase is UI finalization, not a claim that OS cleanup succeeded.
     public bool TryBeginCleanup(OperationTicket ticket)
     {
-        if (!Owns(ticket) || State.Phase == PhysicalOperationPhase.CleaningUp) return false;
-        State = State with { Phase = PhysicalOperationPhase.CleaningUp };
+        if (!Owns(ticket) || State.Phase == OperationPhase.CleaningUp) return false;
+        State = State with { Phase = OperationPhase.CleaningUp };
         return true;
     }
 
-    public bool TryComplete(OperationTicket ticket, ToolRunStatus outcome)
+    public bool TryComplete(OperationTicket ticket, ToolRunStatus outcome, bool handedOff = false)
     {
-        if (!Owns(ticket) || State.Phase != PhysicalOperationPhase.CleaningUp || !Enum.IsDefined(outcome)) return false;
-        if (outcome != ToolRunStatus.CleanupUnconfirmed && State.CancelReason != PhysicalCancelReason.None)
+        if (!Owns(ticket) || State.Phase != OperationPhase.CleaningUp || !Enum.IsDefined(outcome)) return false;
+        handedOff = handedOff && outcome == ToolRunStatus.CompletedUnqualified;
+        if (!handedOff && outcome != ToolRunStatus.CleanupUnconfirmed && State.CancelReason != OperationCancelReason.None)
             outcome = ToolRunStatus.Cancelled;
-        State = State with { Phase = PhysicalOperationPhase.Terminal, Outcome = outcome };
+        State = State with { Phase = OperationPhase.Terminal, Outcome = outcome, HandedOff = handedOff };
         _source!.Dispose();
         _source = null;
+        _idle?.TrySetResult();
         return true;
     }
 
     public void Dispose()
     {
         if (_disposed) return;
-        try { RequestCancel(PhysicalCancelReason.Shutdown); }
+        try { RequestCancel(OperationCancelReason.Shutdown); }
         finally
         {
             _disposed = true;
@@ -99,3 +116,5 @@ internal sealed class PhysicalOperationLane : IDisposable
         }
     }
 }
+
+internal sealed class PhysicalOperationLane : OperationLane<PhysicalOperationKind> { }
