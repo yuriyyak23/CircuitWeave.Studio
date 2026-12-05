@@ -1,3 +1,4 @@
+using CircuitWeave.Studio.UIv2.State;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -17,6 +18,7 @@ internal sealed class PhysicalProgressDialog
     private bool _cancelRequested;
     private bool _russian;
     private bool _multiple;
+    private PhysicalOperationPhase? _phase;
     private Action? _cancel;
     private string _operationText = "";
     private string _inputText = "";
@@ -38,12 +40,13 @@ internal sealed class PhysicalProgressDialog
     private void OnLoaded(object? sender, RoutedEventArgs args) => ShowIfNeeded();
 
     internal void Update(bool active, string operation, string artifact, string top,
-        Action? cancel, bool russian, bool multiple)
+        Action? cancel, bool russian, bool multiple, PhysicalOperationPhase? phase = null)
     {
         bool wasActive = _active;
         _active = active;
         _russian = russian;
         _multiple = multiple;
+        _phase = phase;
         _operationText = operation;
         _inputText = russian ? $"Выбранный артефакт: {artifact}\nВыбранный top: {top}" :
             $"Selected artifact: {artifact}\nSelected top: {top}";
@@ -63,9 +66,11 @@ internal sealed class PhysicalProgressDialog
     {
         if (_operation is not null) _operation.Text = _operationText;
         if (_input is not null) _input.Text = _inputText;
-        if (_status is not null) _status.Text = _cancelRequested
-            ? (_russian ? "Отмена запрошена; очистка может продолжиться в фоне." : "Cancellation requested; cleanup may continue in the background.")
-            : (_russian ? "Выполняется. Точный прогресс недоступен." : "Running. Exact progress is unavailable.");
+        if (_status is not null) _status.Text = _phase == PhysicalOperationPhase.CleaningUp
+            ? (_russian ? "Завершение обработки результата." : "Finalizing the returned operation.")
+            : _cancelRequested || _phase == PhysicalOperationPhase.Cancelling
+                ? (_russian ? "Отмена запрошена. Ожидание завершения задачи и очистки провайдера." : "Cancellation requested. Waiting for provider task and cleanup to return.")
+                : (_russian ? "Выполняется. Точный прогресс недоступен." : "Running. Exact progress is unavailable.");
         if (_dialog is not null) _dialog.CloseButtonText = _cancel is null ? "" :
             (_cancelRequested ? (_russian ? "Отмена запрошена" : "Cancellation requested") :
                 (_multiple ? (_russian ? "Отменить все" : "Cancel all") : (_russian ? "Отменить" : "Cancel")));

@@ -448,6 +448,8 @@ public sealed class OpenRoadWslPhysicalRun
                 TapCellSpecialNetDefReferenceCount: explicitTapInstancePinReferences,
                 TapCellSpecialNetDefWildcardMappingCount: wildcardTapPinMappings);
         }
+        catch (WslCleanupUnconfirmedException)
+        { return new(ToolRunStatus.CleanupUnconfirmed, "OpenROAD cgroup cleanup could not be confirmed."); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         { return new(ToolRunStatus.Cancelled, "OpenROAD experiment cancelled."); }
         catch (TimeoutException)
@@ -464,12 +466,15 @@ public sealed class OpenRoadWslPhysicalRun
         finally
         {
             try { foreach (PinnedRuntimeLease lease in runtimeLeases) await lease.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception ex)
+            { throw new WslCleanupUnconfirmedException("Physical runtime lease cleanup could not be confirmed.", ex); }
             finally
             {
                 if (stageRoot is not null)
                 {
                     try { SafeToolPaths.CheckComponentsNoLinks(stageRoot, directory: true); Directory.Delete(stageRoot, recursive: true); }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.Security.SecurityException or InvalidOperationException)
+                    { throw new WslCleanupUnconfirmedException("OpenROAD private stage cleanup could not be confirmed.", ex); }
                 }
             }
         }

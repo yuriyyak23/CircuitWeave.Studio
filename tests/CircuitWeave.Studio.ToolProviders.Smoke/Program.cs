@@ -2668,16 +2668,20 @@ if (args.Length == 4 && args[0] == "--opensta-wsl-experiment")
                 ancestorSwapped = true;
             }
         }
-        OpenStaWslTimingResult ancestorResult = await new OpenStaWslTimingRun(ancestorRunner,
-            enforceGuestCgroup: true, testOnlyStageFactory: CreateRaceStage,
-            testOnlyAfterPathCheck: SwapStageAncestorAfterCheck).RunAsync(
-                runtime, cgroup, sandbox, experiment, experiment.ArtifactId, experiment.Top,
-                source, sourceSha, userApproved: true);
-        if (!ancestorSwapped || ancestorResult.Status != ToolRunStatus.Blocked || ancestorRunner.Launches.Count != 0)
-            throw new Exception("OpenSTA accepted a stage-ancestor junction swap or launched WSL: " +
-                ancestorResult.Status + " " + ancestorResult.Message + " swapped=" + ancestorSwapped +
-                " launches=" + ancestorRunner.Launches.Count);
-        Console.WriteLine("PASS OpenSTA ancestor above private stage base swapped after path-check; no-follow open refused before WSL launch.");
+        bool cleanupRefused = false;
+        try
+        {
+            _ = await new OpenStaWslTimingRun(ancestorRunner,
+                enforceGuestCgroup: true, testOnlyStageFactory: CreateRaceStage,
+                testOnlyAfterPathCheck: SwapStageAncestorAfterCheck).RunAsync(
+                    runtime, cgroup, sandbox, experiment, experiment.ArtifactId, experiment.Top,
+                    source, sourceSha, userApproved: true);
+        }
+        catch (WslCleanupUnconfirmedException) { cleanupRefused = true; }
+        if (!ancestorSwapped || !cleanupRefused || ancestorRunner.Launches.Count != 0 ||
+            !Directory.Exists(outsideStagePath))
+            throw new Exception("OpenSTA stage-ancestor junction swap was not refused with typed cleanup failure, or WSL launched, or outside stage was removed.");
+        Console.WriteLine("PASS OpenSTA ancestor above private stage base swapped after path-check; no WSL launch, unsafe cleanup refused and outside stage retained.");
     }
     finally
     {
@@ -3625,7 +3629,7 @@ if (args.Length == 2 && args[0] == "--wsl-cgroup-live-cleanup-failure-probe")
                 [loaderWsl, "--library-path", libraryWsl, dashWsl, "-c", "printf 'guest-success\\n'"],
                 stage.FullName, environment, 1024, TimeSpan.FromSeconds(15), CancellationToken.None);
         }
-        catch (InvalidOperationException ex) when (ex.Message.Contains(
+        catch (WslCleanupUnconfirmedException ex) when (ex.Message.Contains(
             "cleanup could not be confirmed", StringComparison.Ordinal))
         { refusedAfterGuestSuccess = true; }
         finally { await runner.RecoverInjectedCgroupAsync(CancellationToken.None); }
@@ -3671,11 +3675,11 @@ if (args.Length == 1 && args[0] == "--wsl-cgroup-cleanup-failure-probe")
             "/runtime/loader", "/runtime/lib", "/runtime/dash", ["/runtime/tool"], ".",
             new Dictionary<string, string>(), 1024, TimeSpan.FromSeconds(5), CancellationToken.None);
     }
-    catch (InvalidOperationException ex) when (ex.Message.Contains("cleanup could not be confirmed", StringComparison.Ordinal))
+    catch (WslCleanupUnconfirmedException ex) when (ex.Message.Contains("cleanup could not be confirmed", StringComparison.Ordinal))
     {
         if (cleanupRunner.Calls != 2)
             throw new Exception("Cleanup failure did not follow a guest invocation and cleanup attempt.");
-        Console.WriteLine("PASS cgroup cleanup failure returns Blocked/refuses result after success-shaped guest output");
+        Console.WriteLine("PASS cgroup cleanup failure raises typed WslCleanupUnconfirmedException after success-shaped guest output");
         return;
     }
     throw new Exception("Cgroup supervisor accepted a run when root cleanup failed.");

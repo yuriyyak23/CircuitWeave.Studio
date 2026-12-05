@@ -1,3 +1,4 @@
+using CircuitWeave.Studio.UIv2.State;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -38,7 +39,7 @@ internal sealed record PhysicalPageProps(StudioWorkspaceSession? Session, bool S
     OpenRoadWslPhysicalResult? PowerResult = null, Action? CancelPower = null,
     Action<string, string>? RunOpenSta = null, bool OpenStaRunning = false,
     OpenStaWslTimingResult? OpenStaResult = null, Action? CancelOpenSta = null,
-    RtlPhysicalHandoff? Handoff = null);
+    RtlPhysicalHandoff? Handoff = null, PhysicalOperationState? Operation = null);
 
 internal enum PhysicalPane { Overview, Timing, Area, Power, Placement, Routing, DrcLvs, Reports }
 
@@ -386,17 +387,19 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         AddRunning(Props.OpenRoadRunning, "OpenROAD routing", Props.CancelOpenRoad);
         AddRunning(Props.PowerRunning, "OpenROAD power", Props.CancelPower);
         AddRunning(Props.OpenStaRunning, "OpenSTA", Props.CancelOpenSta);
-        Action? cancelRunning = runningOperations.Count > 0 && cancellationActions.Count == runningOperations.Count
+        Action? cancelRunning = Props.Operation?.CanCancel != false && runningOperations.Count > 0 && cancellationActions.Count == runningOperations.Count
             ? () => { foreach (Action cancel in cancellationActions) cancel(); } : null;
         UseEffect(() =>
         {
             _progressDialog.Update(runningOperations.Count > 0, string.Join(" · ", runningOperations),
-                experimentInput?.ArtifactId ?? "—", experimentTop.Length > 0 ? experimentTop : "—",
-                cancelRunning, Props.Language == UiLanguage.Russian, runningOperations.Count > 1);
+                Props.Operation?.ArtifactId ?? experimentInput?.ArtifactId ?? "—",
+                Props.Operation?.Top ?? (experimentTop.Length > 0 ? experimentTop : "—"),
+                cancelRunning, Props.Language == UiLanguage.Russian, runningOperations.Count > 1,
+                Props.Operation?.Phase);
             return static () => { };
         }, Props.YosysRunning, Props.NextpnrRunning, Props.OpenRoadRunning, Props.PowerRunning,
             Props.OpenStaRunning, Props.CancelYosys, Props.CancelNextpnr, Props.CancelOpenRoad,
-            Props.CancelPower, Props.CancelOpenSta, experimentInput?.ArtifactId, experimentTop, Props.Language);
+            Props.CancelPower, Props.CancelOpenSta, experimentInput?.ArtifactId, experimentTop, Props.Language, Props.Operation);
         ToolProfileRow? yosysPin = Props.ToolsLoading || Props.ToolProfile?.CurrentSettings is null
             ? null : Props.ToolProfile.Pins.FirstOrDefault(p => p.Id == "oss-cad-suite");
         PhysicalToolIdentityDisplay yosysIdentity = PhysicalToolIdentityDisplay.From(yosysPin);
@@ -580,7 +583,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 : Empty(),
             !fpga && hasOpenStaExperiment && Props.OpenStaRunning
                 ? Button(L("Cancel standalone OpenSTA experiment"), () => Props.CancelOpenSta?.Invoke())
-                    .IsEnabled(Props.CancelOpenSta is not null)
+                    .IsEnabled(Props.CancelOpenSta is not null && Props.Operation?.CanCancel != false)
                     .AutomationName(L("Cancel the active isolated standalone OpenSTA experiment"))
                 : !fpga && hasOpenStaExperiment
                     ? Button(L("Run independent OpenSTA on exact sample candidate"), () => Props.RunOpenSta?.Invoke(experimentInput!.ArtifactId, experimentTop))
@@ -610,7 +613,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 : null) : Empty())),
             Props.YosysRunning
                 ? Button(L("Cancel Yosys experiment"), () => Props.CancelYosys?.Invoke())
-                    .IsEnabled(Props.CancelYosys is not null)
+                    .IsEnabled(Props.CancelYosys is not null && Props.Operation?.CanCancel != false)
                     .AutomationName(L("Cancel the active isolated Yosys experiment"))
                 : VStack(3,
                     Button(L("Run generic Yosys analysis"), () =>
@@ -636,7 +639,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                         .AutomationName(L("Explicitly map the accepted RTL to the pinned SKY130 HD Liberty library for a pre-placement area estimate")) : Empty()),
             fpga && currentHxNetlist && hasNextpnrWslRuntime && Props.NextpnrRunning
                 ? Button(L("Cancel nextpnr placement/routing"), () => Props.CancelNextpnr?.Invoke())
-                    .IsEnabled(Props.CancelNextpnr is not null)
+                    .IsEnabled(Props.CancelNextpnr is not null && Props.Operation?.CanCancel != false)
                     .AutomationName(L("Cancel the active isolated nextpnr experiment"))
                 : fpga && currentHxNetlist && hasNextpnrWslRuntime
                     ? Button(L("Run boardless nextpnr HX8K experiment"), () =>
@@ -647,7 +650,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                     : Empty(),
             !fpga && hasOpenRoadWslRuntime && Props.OpenRoadRunning
                 ? Button(L("Cancel OpenROAD routing experiment"), () => Props.CancelOpenRoad?.Invoke())
-                    .IsEnabled(Props.CancelOpenRoad is not null)
+                    .IsEnabled(Props.CancelOpenRoad is not null && Props.Operation?.CanCancel != false)
                     .AutomationName(L("Cancel the active isolated OpenROAD experiment"))
                 : !fpga && hasOpenRoadWslRuntime
                     ? Button(L("Run SKY130 HD OpenROAD routing experiment"), () =>
@@ -675,7 +678,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                     TextBlock(L("Synthetic activity power experiment: fixed Core rtl-000 only; 263 directed/LFSR vectors at 10 ns cadence; SKY130 HD TT model; not a project workload or signoff result.")).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                     Props.PowerRunning
                         ? Button(L("Cancel power experiment"), () => Props.CancelPower?.Invoke())
-                            .IsEnabled(Props.CancelPower is not null)
+                            .IsEnabled(Props.CancelPower is not null && Props.Operation?.CanCancel != false)
                         : Button(L("Run synthetic activity power experiment"), () => Props.RunPower?.Invoke(experimentInput!.ArtifactId, experimentTop))
                             .IsEnabled(!Props.Stale && !Props.ToolsLoading && !Props.YosysRunning && !Props.NextpnrRunning && !Props.OpenRoadRunning && hasPowerRuntimes && Props.RunPower is not null)
                             .AutomationName(L("Explicitly run the pinned synthetic activity power experiment")),
@@ -705,6 +708,12 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                     .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                 Table((L("Bound reports"), observed.Reports.Count.ToString(CultureInfo.InvariantCulture), L("Observed / Unqualified")),
                     (L("Report candidates"), data.TotalReportCandidates.ToString(CultureInfo.InvariantCulture), L("Shared inventory")))),
+            Props.Operation?.Outcome == ToolRunStatus.CleanupUnconfirmed
+                ? TextBlock(Props.Language == UiLanguage.Russian
+                    ? "Очистка не подтверждена. Новые физические эксперименты заблокированы в этой сессии Studio. Проверьте очистку хоста."
+                    : "Cleanup unconfirmed. Further physical experiments are blocked in this Studio session. Inspect host cleanup.")
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                : Empty(),
             experimentPanel, experimentResult, nextpnrResult, openRoadResult,
             evidence || experimentInput is null
                 ? Section("≡", L("Publication prerequisites"), prerequisiteTable, netlistSummary) : Empty(),

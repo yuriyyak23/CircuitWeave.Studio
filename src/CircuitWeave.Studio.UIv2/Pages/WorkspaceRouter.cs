@@ -39,15 +39,15 @@ internal static class WorkspaceRouter
         ToolProfileSnapshot toolProfile, bool toolsLoading, bool toolInspecting,
         Action browseToolProfile, Action refreshTools, Action<string> inspectTool,
         Action cancelToolInspection, Action<string> inspectNextpnrVersion,
-        Action<string, string, YosysWslAnalysisMode> runPhysicalYosys, bool physicalYosysRunning,
+        Action<string, string, YosysWslAnalysisMode>? runPhysicalYosys, bool physicalYosysRunning,
         YosysWslStructuralResult? physicalYosysResult, Action cancelPhysicalYosys,
-        Action<string, string> runPhysicalNextpnr, bool physicalNextpnrRunning,
+        Action<string, string>? runPhysicalNextpnr, bool physicalNextpnrRunning,
         NextpnrWslPhysicalResult? physicalNextpnrResult, Action cancelPhysicalNextpnr,
-        Action<string, string> runPhysicalOpenRoad, bool physicalOpenRoadRunning,
+        Action<string, string>? runPhysicalOpenRoad, bool physicalOpenRoadRunning,
         OpenRoadWslPhysicalResult? physicalOpenRoadResult, Action cancelPhysicalOpenRoad,
-        Action<string, string> runPhysicalPower, bool physicalPowerRunning,
+        Action<string, string>? runPhysicalPower, bool physicalPowerRunning,
         OpenRoadWslPhysicalResult? physicalPowerResult, Action cancelPhysicalPower,
-        Action<string, string> runPhysicalOpenSta, bool physicalOpenStaRunning,
+        Action<string, string>? runPhysicalOpenSta, bool physicalOpenStaRunning,
         OpenStaWslTimingResult? physicalOpenStaResult, Action cancelPhysicalOpenSta,
         ExactSourceTarget? definitionTarget,
         TraceabilitySnapshot? traceBaseline, Action<TraceabilitySnapshot?> pinTraceBaseline,
@@ -67,7 +67,8 @@ internal static class WorkspaceRouter
         Action<string>? selectCSharpHlsRoot = null,
         Action<StudioCSharpHlsRoot>? openCSharpHlsSource = null,
         Action<StudioCSharpHlsRoot>? openCSharpHlsHwirEndpoint = null,
-        Action<StudioCSharpHlsRoot>? openCSharpHlsRtlEndpoint = null) => view switch
+        Action<StudioCSharpHlsRoot>? openCSharpHlsRtlEndpoint = null,
+        PhysicalOperationState? physicalOperation = null) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision,
@@ -128,7 +129,7 @@ internal static class WorkspaceRouter
                 RunPower: runPhysicalPower, PowerRunning: physicalPowerRunning,
                 PowerResult: physicalPowerResult, CancelPower: cancelPhysicalPower,
                 RunOpenSta: runPhysicalOpenSta, OpenStaRunning: physicalOpenStaRunning,
-                OpenStaResult: physicalOpenStaResult, CancelOpenSta: cancelPhysicalOpenSta, Handoff: physicalHint))
+                OpenStaResult: physicalOpenStaResult, CancelOpenSta: cancelPhysicalOpenSta, Handoff: physicalHint, Operation: physicalOperation))
             .WithKey("s08:" + (session?.Project.ProjectId ?? "no-project") + ":" + revision),
         WorkbenchView.Tools => Microsoft.UI.Reactor.Factories.Component<
             ToolCenterWorkspacePage, ToolCenterPageProps>(new(toolProfile, toolsLoading,
