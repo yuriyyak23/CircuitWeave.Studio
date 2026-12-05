@@ -181,6 +181,8 @@ public sealed class NextpnrWslPhysicalRun
                 nextpnrSnapshot.IdentitySha256, Convert.ToHexString(pcfDigest), ascSha, reportSha,
                 Encoding.UTF8.GetString(report), asc);
         }
+        catch (WslCleanupUnconfirmedException)
+        { return new(ToolRunStatus.CleanupUnconfirmed, "nextpnr cgroup cleanup could not be confirmed."); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         { return new(ToolRunStatus.Cancelled, "nextpnr experiment cancelled."); }
         catch (TimeoutException)
@@ -197,6 +199,8 @@ public sealed class NextpnrWslPhysicalRun
                 foreach (PinnedRuntimeLease runtimeLease in runtimeLeases)
                     await runtimeLease.DisposeAsync().ConfigureAwait(false);
             }
+            catch (Exception ex)
+            { throw new WslCleanupUnconfirmedException("Physical runtime lease cleanup could not be confirmed.", ex); }
             finally
             {
                 if (stageRoot is not null)
@@ -206,7 +210,8 @@ public sealed class NextpnrWslPhysicalRun
                         SafeToolPaths.CheckComponentsNoLinks(stageRoot, directory: true);
                         Directory.Delete(stageRoot, recursive: true);
                     }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.Security.SecurityException or InvalidOperationException)
+                    { throw new WslCleanupUnconfirmedException("nextpnr private stage cleanup could not be confirmed.", ex); }
                 }
             }
         }

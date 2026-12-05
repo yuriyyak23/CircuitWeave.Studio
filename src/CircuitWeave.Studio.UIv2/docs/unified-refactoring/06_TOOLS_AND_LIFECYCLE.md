@@ -22,6 +22,10 @@ The existing ProjectLoadGate now requires the exact originating cancellation tok
 
 Physical OpenROAD/OpenSTA/power/nextpnr callbacks (including catch/finally) apply only for the current typed ticket at UI dispatcher delivery. Cancellation callers already own the immediate UI reset; obsolete completions cannot clear a replacement's Running flag or publish a stale result. OpenROAD completion no longer clears OpenSTA's flag. Shared invalidation includes OpenSTA result and root switches. RTL endpoint validation uses a separate cancellable ticket so a superseded navigation cannot mutate documents. Actual process-tree drain and no-overlap until cleanup remain separate open UI-LIFE work; no native proof here.
 
+### UI-STATE-05 — physical experiment lane
+
+All five physical experiments share one lane and one operation snapshot, not five independent running flags. It is separate from accepted workspace and presentation. User cancellation is idempotent and keeps the modal/busy ownership until the provider returns; context invalidation cancels and suppresses stale results. CleaningUp is UI finalization after provider task return (the provider's awaited cleanup runs before return, not observable live telemetry). Typed CleanupUnconfirmed takes precedence over cancellation and prevents any further physical run in this Studio session; inspect host cleanup independently. WslCgroupProcessRunner throws a typed refusal when its existing cleanup confirmation fails; the four physical providers preserve it as a non-success status, and private stage/lease cleanup exceptions are not swallowed. Existing approved paths, pins, limits and process isolation remain unchanged. Other provider routes and close/exit drain are not yet migrated; no actual OS isolation/cleanup claim.
+
 ## Security / integrity tests
 
 - All modes: approved action digest, verified bytes/path/roles, bounded size/time/CPU/RSS/disk/output, protected read-only inputs/Golden, safe staging, OS isolation (WSL alone not sandbox), process-tree/network/filesystem restrictions per threat model, TOCTOU and dependency checks, no arbitrary assembly load or shell.

@@ -37,6 +37,8 @@ jobs:
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --accepted-workspace-state
       - name: Workspace load coordinator smoke
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --workspace-load-coordinator
+      - name: Physical operation lifecycle smoke
+        run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --physical-operation-state
       - name: Hardware source export draft smoke
         run: dotnet run --project tests/CircuitWeave.Studio.SourceExport.Tests -c Release
       - name: Pure contract smoke

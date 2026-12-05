@@ -215,3 +215,7 @@ Accepted workspace, bindings, document revision and freshness now share a single
 ### Unified U1 follow-up — UI-STATE-04 (2026-12-06)
 
 Typed workspace open preparation extracted into WorkspaceLoadCoordinator with existing gateway and binding reader; UI owns delivery classification and atomic commit. Dedicated isolated coordinator and accepted-state smoke in Windows CI before full smoke. See [unified architecture](../../unified-refactoring/00_ARCHITECTURE.md). Changed-head and native acceptance remain NotRun until observed.
+
+### Unified U1 follow-up — UI-STATE-05 (2026-12-06)
+
+Physical experiments share a typed operation lane separate from accepted workspace. Cancellation retains ownership through provider return/UI finalization; cleanup-unconfirmed quarantines further physical starts. Isolated lifecycle smoke and dedicated Windows CI step; remaining native shutdown and other tool lifecycles remain open. See [unified architecture](../../unified-refactoring/00_ARCHITECTURE.md).

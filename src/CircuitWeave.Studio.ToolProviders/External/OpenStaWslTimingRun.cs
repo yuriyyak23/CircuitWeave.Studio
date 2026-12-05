@@ -162,6 +162,8 @@ public sealed class OpenStaWslTimingRun
                 pathMatch.Success ? pathMatch.Groups["start"].Value.Trim() : null,
                 pathMatch.Success ? pathMatch.Groups["end"].Value.Trim() : null);
         }
+        catch (WslCleanupUnconfirmedException)
+        { return new(ToolRunStatus.CleanupUnconfirmed, "OpenSTA cgroup cleanup could not be confirmed."); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return new(ToolRunStatus.Cancelled, "OpenSTA experiment cancelled."); }
         catch (TimeoutException) { return new(ToolRunStatus.Blocked, "OpenSTA experiment exceeded its " + _wallBudget.TotalSeconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "-second host wall limit."); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or
@@ -175,7 +177,10 @@ public sealed class OpenStaWslTimingRun
         finally
         {
             try { foreach (PinnedRuntimeLease lease in leases) await lease.DisposeAsync().ConfigureAwait(false); }
-            finally { if (stageRoot is not null) try { SafeToolPaths.CheckComponentsNoLinks(stageRoot, directory: true); Directory.Delete(stageRoot, true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { } }
+            catch (Exception ex)
+            { throw new WslCleanupUnconfirmedException("Physical runtime lease cleanup could not be confirmed.", ex); }
+            finally { if (stageRoot is not null) try { SafeToolPaths.CheckComponentsNoLinks(stageRoot, directory: true); Directory.Delete(stageRoot, true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.Security.SecurityException or InvalidOperationException)
+                    { throw new WslCleanupUnconfirmedException("OpenSTA private stage cleanup could not be confirmed.", ex); } }
         }
     }
 

@@ -21,13 +21,14 @@ using CircuitWeave.Studio.UIv2.Traceability;
 using CircuitWeave.Studio.UIv2.Qa;
 using CircuitWeave.Studio.UIv2.Import;
 
+bool physicalOperationStateOnly = args.Length == 1 && args[0] == "--physical-operation-state";
 bool workspaceLoadCoordinatorOnly = args.Length == 1 && args[0] == "--workspace-load-coordinator";
 bool acceptedWorkspaceStateOnly = args.Length == 1 && args[0] == "--accepted-workspace-state";
 bool traceabilityPublication = args.Length == 2 && args[0] == "--traceability-publication";
 bool csharpHlsPublicationHandoff = args.Length == 1 && args[0] == "--csharp-hls-publication-handoff";
-if (args.Length != 0 && !traceabilityPublication && !csharpHlsPublicationHandoff && !acceptedWorkspaceStateOnly && !workspaceLoadCoordinatorOnly)
+if (args.Length != 0 && !traceabilityPublication && !csharpHlsPublicationHandoff && !acceptedWorkspaceStateOnly && !workspaceLoadCoordinatorOnly && !physicalOperationStateOnly)
 {
-    throw new ArgumentException("Usage: run without arguments for contract fixtures, --accepted-workspace-state for isolated UI-STATE-03 checks, --workspace-load-coordinator for isolated UI-STATE-04 checks, --csharp-hls-publication-handoff for project-open handoff checks, or --traceability-publication <studio.project.json> to inspect a real publication through StudioWorkspaceLoader and TraceabilityProjector.");
+    throw new ArgumentException("Usage: run without arguments for contract fixtures, --accepted-workspace-state for isolated UI-STATE-03 checks, --workspace-load-coordinator for isolated UI-STATE-04 checks, --physical-operation-state for isolated UI-STATE-05 checks, --csharp-hls-publication-handoff for project-open handoff checks, or --traceability-publication <studio.project.json> to inspect a real publication through StudioWorkspaceLoader and TraceabilityProjector.");
 }
 
 int checks = 0;
@@ -35,6 +36,12 @@ void Check(bool ok, string name)
 {
     checks++;
     if (!ok) throw new InvalidOperationException("UIv2 smoke failed: " + name);
+}
+
+if (physicalOperationStateOnly)
+{
+    Console.WriteLine($"UI-STATE-05 smoke passed: {await PhysicalOperationStateSmoke.RunAsync()} checks.");
+    return;
 }
 
 if (workspaceLoadCoordinatorOnly)
@@ -52,6 +59,7 @@ if (acceptedWorkspaceStateOnly)
 }
 
 checks += await WorkspaceLoadCoordinatorSmoke.RunAsync();
+checks += await PhysicalOperationStateSmoke.RunAsync();
 
 // UI-STATE / UI-LIFE: exact per-gate ticket ownership and shutdown.
 using (var owner = new ProjectLoadGate())

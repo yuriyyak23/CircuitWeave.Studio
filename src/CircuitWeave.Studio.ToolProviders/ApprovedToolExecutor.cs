@@ -22,7 +22,8 @@ public enum ToolRunStatus
     ProcessFailed,
     Cancelled,
     TimedOut,
-    OutputLimitExceeded
+    OutputLimitExceeded,
+    CleanupUnconfirmed
 }
 
 /// <summary>No hardware-verification, trace-equivalence, or VerifiedEvidence semantics.</summary>

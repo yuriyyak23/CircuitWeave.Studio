@@ -37,6 +37,8 @@ UI-STATE-03: Implemented (review/CI pending) — single accepted state commit, s
 
 UI-STATE-04: Implemented (review/CI pending) — typed preparation result, coordinator orchestration and UI-thread delivery guard. Isolated smoke: `dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --workspace-load-coordinator`. Dedicated UI-STATE-03/04 steps before the unchanged full Windows smoke; synthetic delegates prove orchestration, not producer admission. Actual Windows/native/producer gates remain separate.
 
+UI-STATE-05: Implemented (review/CI pending) — physical lane transitions, idempotent cancel, no overlapping start before task return/finalization, exact ticket and cleanup-unconfirmed quarantine. Isolated `dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --physical-operation-state`; dedicated Windows CI step before full smoke. Existing fake cgroup refusal probe now requires the typed exception; real WSL and native cleanup, other tool lifecycles and app-close drain remain separate NotRun gates.
+
 ## Test strategy — distinct gates
 
 Tracked projects (actual commands/parameters to confirm from current repo before execution):

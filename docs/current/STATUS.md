@@ -1,5 +1,9 @@
 # Current Studio status
 
+## Remote UIv2 UI-STATE-05 — 2026-12-06
+
+Remote baseline `2f7c0e1b71ff955c956a12f7911af64e1be99e0c` includes merged #120 and run-policy reader follow-up. [Windows CI](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47581555975) passed Release x64, isolated state (21) and coordinator (27) checks and draft export smoke; full pure smoke still refused the sample byte-length mismatch. UI-STATE-05 consolidates five physical operation flags/gates into one UI-thread lifecycle lane; cancellation retains ownership until provider return and UI finalization; typed cleanup refusal quarantines further physical runs. See [unified architecture](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring/00_ARCHITECTURE.md). Changed-head tests/native/live WSL cleanup NotRun; not full UI-LIFE closure, no sample or policy contract changes.
+
 ## Remote UIv2 UI-STATE-04 — 2026-12-06
 
 Remote baseline `177afda39cc5b07c90357909138251f65fcf0a07` includes merged #119. [PR #119 Windows CI](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47580584256) built Release x64, export smoke passed; full pure smoke executed past UI-STATE-03 and failed on existing sample byte length; [merged master CI](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47580683913) reproduced it. Final PR base `ccc555d12c599a315c3092ad8fb9484271b731dc` preserves the concurrent ToolProviders run-policy smoke fixture update. WorkspaceLoadCoordinator now separates typed preparation and UI delivery/commit; independent state/coordinator CI steps added ahead of unchanged full smoke. See [unified architecture](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring/00_ARCHITECTURE.md). Changed-head build/tests/native NotRun until observed. No sample repinning, loader, schema, Core/HB or qualification changes.

@@ -253,13 +253,15 @@ internal static class WslCgroupProcessRunner
         ToolProcessResult result;
         try { result = await runner.RunAsync(launch, timeout.Token).ConfigureAwait(false); }
         catch (Exception ex)
-        { throw new InvalidOperationException("WSL cgroup cleanup could not be confirmed.", ex); }
+        { throw new WslCleanupUnconfirmedException("WSL cgroup cleanup could not be confirmed.", ex); }
+        if (timeout.IsCancellationRequested)
+            throw new WslCleanupUnconfirmedException("WSL cgroup cleanup could not be confirmed before its wall limit.");
         if (result.OutputTruncated || result.ExitCode != 0 || result.StandardError.Length != 0)
         {
             string diagnostic = (DecodeDiagnostic(result.StandardError) + " " +
                 DecodeDiagnostic(result.StandardOutput)).Trim();
             if (diagnostic.Length > 512) diagnostic = diagnostic[..512];
-            throw new InvalidOperationException("WSL cgroup cleanup could not be confirmed (exit=" +
+            throw new WslCleanupUnconfirmedException("WSL cgroup cleanup could not be confirmed (exit=" +
                 result.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) +
                 ", truncated=" + result.OutputTruncated.ToString() + ", output=" + diagnostic + ").");
         }
