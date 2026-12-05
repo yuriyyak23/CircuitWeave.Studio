@@ -1,0 +1,24 @@
+# 06 — Инструменты, операции и безопасность (U1–U8)
+
+[SECURITY](../SECURITY.md) · [Core policy](https://github.com/yuriyyak23/CircuitWeave/blob/8292c0664369d351c3c26be2097440f3ab47f00b/docs/roadmap/unified-refactoring/01_POLICY.md) · [threat model](../../../../docs/roadmap/external-tools-isolation-evidence/THREAT_MODEL.md) · [Tool Center passive](../implementation/UXV2_TOOLS_PASSIVE_PROFILE.md).
+
+## UI-TOOL — reuse providers
+
+UIv2 [ToolRouteCatalog](../../Integrations/ToolRouteCatalog.cs), [ToolCenterWorkspacePage](../../Views/ToolCenterWorkspacePage.cs), [ToolReadiness](../../Tooling/ToolReadiness.cs), [PassiveSetupInspection](../../Settings/PassiveSetupInspection.cs), existing [ToolProviders](../../../CircuitWeave.Studio.ToolProviders), [Integration](../../../CircuitWeave.Studio.Integration). Single inventory/route authority. Existing Graphviz layout, Verible preview/lint, Icarus compile-only and GTKWave handoff do not establish proof; report-only physical and actual WSL experiments separated. Discover supported capability/tool version, actual dependency identity, execution scope, missing prerequisites. Do not equate discovered tool, installed file, descriptor or UI display with verified capability.
+
+Separate read-only inspect from execution. Opening a tab, picker, menu, preview, Render, watcher or recent project starts zero external EDA. Explicit user action through approved revision-bound one-use preview/host grant, actual argv and inputs, exact scope and limits; no arbitrary shell script from publication. P automated actual pins reduce administrative repeats, not security consent. E lock before run; Q independently approved profile/attestation. ToolProviders own launch/isolation, UI only requests and renders facts. Missing safe route = Blocked/NotRun action. No unapproved installer, arbitrary project assembly, untrusted script execution, silent software fallback.
+
+## UI-LIFE — common operation model
+
+Refactor repeated handlers/ProjectLoadGate use only after baseline tests; preserve tool-specific gates and concurrency policy. Logical states Starting → Running → Cancelling → CleaningUp → terminal (Succeeded/Refused/Failed/Cancelled/Timeout/Blocked as appropriate). Pending approval may be separate pre-run state. Terminal success = actual scoped action completion, not qualification. Real progress telemetry, otherwise indeterminate; duration and logs, bounded output/truncation visible. Cancellation idempotent, stop process tree and retain operation gate until cleanup is confirmed. Cleanup failure visible, no success or overlapping unsafe rerun. Reject stale callback by run/revision identity, dispatch UI commit once; after loader commit late cancellation cannot delete accepted publication. Close/exit/unload cancels and safely drains operations, no orphan callbacks.
+
+Apply from first U2/U3 capture/generator/producer/native action, not postpone until U7. Staged lifecycle across all actions: load, restore/capture, generator, produce, simulation/formal, Graphviz/Verible/Icarus/GTKWave, synthesis/P&R/STA. Separate user refusal from process failure and unavailability; expose reason, owner, retry conditions and actual exit, not exception dump as only UX. Keep previous valid workspace on failed/cancelled/stale publication. Logging sanitize secrets and paths when exporting; keep immutable receipt identities.
+
+## Security / integrity tests
+
+- All modes: approved action digest, verified bytes/path/roles, bounded size/time/CPU/RSS/disk/output, protected read-only inputs/Golden, safe staging, OS isolation (WSL alone not sandbox), process-tree/network/filesystem restrictions per threat model, TOCTOU and dependency checks, no arbitrary assembly load or shell.
+- Host absence, denied permission, unsafe path/symlink, changed inputs after preview, malicious manifest/script, invalid one-use grant/replay, output flood, cancellation, timeout, child process, cleanup failure and stale result. Preserve current host/security tests and external tool action policy. Actual native hostile tests required before enabling route.
+- UI tests: opening project/stage/tab/tool center launches zero processes; permission dialog cancel; double click duplicate action; progress unknown; cleanup lock stays; no false terminal result; target scope exact. Non-WinUI tests do not establish OS isolation or native UI.
+- Portable clean-host deployment, WSL/cgroup/custody and Q signed runtime provenance are separate U8 prerequisites; P does not grant unsafe launch if missing. Current historical retained replay is not fresh capture. Document unavailable capabilities and do independent UI work.
+
+See [07](07_EXECUTION_AND_ACCEPTANCE.md) for phase tests and release.

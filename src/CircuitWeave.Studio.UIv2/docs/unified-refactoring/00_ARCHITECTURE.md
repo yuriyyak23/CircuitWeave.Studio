@@ -1,0 +1,48 @@
+# 00 — Аудит и целевая архитектура (U0–U1)
+
+[Общий план](README.md) · [существующая архитектура](../ARCHITECTURE.md) · [решения D-001–D-010](../../DECISIONS.md).
+
+## Проверенная исходная точка
+
+| Узел | Наблюдение / дальнейшая задача |
+|---|---|
+| [StudioRoot](../../Application/StudioRoot.cs) | 2428 строк на исходном SHA, отдельные ProjectLoadGate для загрузки, настройки, physical, lint, waveform и других операций. Проверить связанность, повторение lifecycle и stale callbacks; не утверждать дефект только по размеру класса. |
+| [CSharpHlsBuildCoordinator](../../Import/CSharpHlsBuildCoordinator.cs) | Уже вызывает штатные capture/generator/producer hosts с one-use approval; не вводить второй runner. |
+| [CSharpHlsPublicationHandoff](../../Import/CSharpHlsPublicationHandoff.cs) | Сохраняет публикацию только после принятого открытия, поздняя отмена не удаляет committed результат; regression обязательна. |
+| [ReadOnlyProjectGateway](../../Services/ReadOnlyProjectGateway.cs), [ProjectLoadGate](../../Services/ProjectLoadGate.cs) | Делегировать допуск существующему Integration loader; проверить все пути открытия, отказ/отмена, ограниченные ресурсы. |
+| [StageCatalog](../../Navigation/StageCatalog.cs), [WorkspaceRouter](../../Pages/WorkspaceRouter.cs), [DocumentWorkspace](../../Navigation/DocumentWorkspace.cs) | Существующие восемь стадий, вкладки и маршрутизация — развивать, не заменять. |
+| [PHASE_PROGRESS](../strategy/PHASE_PROGRESS.md) и [STATUS](../../../../docs/current/STATUS.md) | Уже есть shell, графы, исходники, VCD, comparison, evidence, tool center и report-only physical/отдельные experiments; сроки и текущая доступность проверяются по exact SHA, не по исторической матрице. |
+
+## U0-AUD — инвентарь
+
+- [ ] Сохранить пользовательские изменения, SHA/dirty всех трёх проектов; SDK/WinAppSDK/Reactor из tracked project, .NET и resolved dependencies; каталог source/commands/pages/views/state/services/providers; build/test/CI и host capabilities. Записать команды и причины NotRun.
+- [ ] Проследить от каждого пользовательского действия до typed command, coordinator, loader/provider и результата; инвентарь дублирования, неиспользуемого кода, общего состояния, отмены, безопасных границ и текущих UIv2 regression tests. Удалять только доказанно неиспользуемое после review.
+- [ ] Разделить технический долг Studio, зависимость Core/HB и Q-only evidence. Не путать отсутствие подписанного provenance с отсутствующими compile inputs. Fresh 8080 и native UI пока не подтверждены этим аудитом.
+- Выход: краткий baseline с рисками, prioritized backlog и матрицей фактических функций. U0 не означает чистый production CI и не блокирует независимые работы.
+
+## U1-STATE — единый контекст без второго источника истины
+
+Целевые логические роли, не обязательные имена новых классов:
+
+- **Draft проекта:** редактируемые input choices, semantic intent, requestedMode, optional checks, host profile. Не меняет принятый снимок и не является proof.
+- **Run context:** immutable run ID, captured inputs/lock, actual producer identity, requested/effective mode, policy version, stage outcomes и operation token. Результат host или Core, не вычисление UI.
+- **Accepted workspace:** только StudioWorkspaceLoader создаёт validated session; commit новой ревизии атомарный. Документы и выбор привязаны к project/revision/artifact/digest/viewKind/typed object ID. Comparison — два независимых pinned contexts.
+- **Presentation state:** layout, MRU, theme, search, scroll, selection; не входит в source identity и evidence. Draft/watcher отмечает устаревание, не мутирует артефакты.
+
+[State](../../State), [Navigation](../../Navigation), [Pages](../../Pages), [Shell](../../Shell), [Commands](../../Commands), [Settings](../../Settings) — точки расширения. Сначала извлечь проверяемые pure projections и orchestration seams из StudioRoot, затем уменьшить повторение handler/operation lifecycle, сохранить existing ProjectLoadGate boundaries и особенности отдельных инструментов. Не заменять Reactor state другим framework; не запускать side effects из Render. Один root composition; команды не вызывают произвольные shell strings; отмена и revision guard до применения результата; поздний cancel после commit не удаляет принятый workspace.
+
+## Владение
+
+| Компонент | Ответственность |
+|---|---|
+| HardwareBridge | Capture и факты проекта, не аппаратная семантика |
+| Core | Semantic admission, profiles, lowering, scheduling, HWIR/RTL, policy resolver, producer artifacts и publication |
+| Independent verification / target owners | Проверка заявленного scope и полномочия приёмки |
+| Studio Integration / ToolProviders | Existing contracts, loader, validated receipts, approved isolated execution, реальные capability/host facts |
+| UIv2 | Draft intent, запросы, видимые состояния, управление операциями, exact navigation, read-only presentation |
+
+ADR для изменений cross-repo contracts или отступлений D-001–D-010; старый stable WinUI не заменять до отдельной Windows acceptance. Не вводить собственный parser/loader/registry, interpreter, compiler, simulator или verifier, если роль уже принадлежит Core/provider. UI может формировать bounded projections и отображать UI-derived counts с честным ярлыком, не делать выводы об аппаратной семантике.
+
+## Выход и тесты
+
+Architecture review, small extraction PR, same behavior for legacy publication/open/cancel, stale callback/duplicate command/close/dispose, no implicit process from navigation or Render, tests of identity and pure projections. Dependency graph no cycle, no changes to legacy contract bytes. Feature off rollback; preserve old workspace. См. [07](07_EXECUTION_AND_ACCEPTANCE.md).

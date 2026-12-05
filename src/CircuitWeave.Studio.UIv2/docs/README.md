@@ -5,3 +5,4 @@
 - [Состояние master и Windows QA](strategy/PHASE_PROGRESS.md).
 - [Открытые задачи](strategy/migration/OPEN_ITERATION_REGISTER_2026-11-18.md), [планы фаз](strategy/migration/README.md) и [правила исполнения](strategy/migration/EXECUTION_RULES.md).
 - [Критерии приёмки](strategy/ACCEPTANCE.md).
+- [Объединённый план рефакторинга UIv2](unified-refactoring/README.md) — Prototype / Engineering / Qualification, восемь стадий, HLS-архитектура и пакеты U0–U8; дополняет существующую стратегию.
