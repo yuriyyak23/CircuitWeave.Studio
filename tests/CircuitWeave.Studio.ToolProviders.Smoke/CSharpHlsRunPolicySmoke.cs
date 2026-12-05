@@ -12,9 +12,11 @@ internal static class CSharpHlsRunPolicySmoke
 
     public static void Run()
     {
-        byte[] sessionBytes = Serialize(Session());
+        byte[] sessionBytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures",
+            "csharp-hls-run-policy-v1-session-prototype.json"));
         StudioCSharpHlsRunPolicySession session = CSharpHlsRunPolicyReader.ReadSession(sessionBytes, "Prototype");
-        byte[] resultBytes = Serialize(Result());
+        byte[] resultBytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures",
+            "csharp-hls-run-policy-v1-result-prototype.json"));
         StudioCSharpHlsRunPolicyResult result = CSharpHlsRunPolicyReader.ReadResult(resultBytes, session);
         Check(result.Session == session && result.EffectiveMode == "Prototype" &&
               result.Disposition == "CandidateOnly" && result.Checks.Single().Outcome == "Warning" &&
@@ -67,6 +69,11 @@ internal static class CSharpHlsRunPolicySmoke
     private static ResultDto Result() => new("run-1", "Prototype", "Prototype", SnapshotSha,
         "core-dev", "pure-scalar-v1", "CandidateOnly",
         [new("sdk-origin", "Provenance", "Warning")], [new("rtl", "NotRun")]);
+
+    private static void Check(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException("C# HLS run-policy smoke failed: " + message);
+    }
 
     private static byte[] Serialize(StudioCSharpHlsRunPolicySession session) => JsonSerializer.SerializeToUtf8Bytes(
         new SessionDto(Schema, session.RunId, session.RequestedMode, session.SnapshotSha256,

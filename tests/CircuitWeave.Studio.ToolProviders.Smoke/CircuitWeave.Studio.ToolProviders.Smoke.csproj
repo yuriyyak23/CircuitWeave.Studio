@@ -6,5 +6,6 @@
     <ProjectReference Include="../../src/CircuitWeave.Studio.ToolProviders/CircuitWeave.Studio.ToolProviders.csproj" />
     <ProjectReference Include="../../src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
     <None Include="../../config/external-tools.example.json" Link="external-tools.example.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures/csharp-hls-run-policy-v1-*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
