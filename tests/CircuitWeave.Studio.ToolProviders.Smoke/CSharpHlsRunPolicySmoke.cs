@@ -18,6 +18,13 @@ internal static class CSharpHlsRunPolicySmoke
         byte[] resultBytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures",
             "csharp-hls-run-policy-v1-result-prototype.json"));
         StudioCSharpHlsRunPolicyResult result = CSharpHlsRunPolicyReader.ReadResult(resultBytes, session, "Prototype");
+        IReadOnlyList<string> optInArguments = CSharpHlsRunPolicyTransportV1.BuildArguments("Prototype");
+        Check(optInArguments.SequenceEqual(["--validation-mode", "Prototype"]),
+            "opt-in host transport emits an exact separate option/value pair");
+        Check(CSharpHlsRunPolicyTransportV1.ReadResult(resultBytes, session, "Prototype") == result,
+            "opt-in transport accepts only the reader-validated effective mode echo");
+        RefuseModeArguments("prototype", "mode argument construction is exact and case-sensitive");
+        RefuseModeArguments("", "mode argument construction rejects implicit/empty mode");
         Check(result.Session == session && result.EffectiveMode == "Prototype" &&
               result.Disposition == "CandidateOnly" && result.Checks.Single().Outcome == "Warning" &&
               result.StageResults.Single().Outcome == "NotRun",
@@ -70,7 +77,7 @@ internal static class CSharpHlsRunPolicySmoke
             Checks = [new("origin", "Provenance", "Warning")]
         }), qualification, "Qualification cannot accept a warning");
 
-        Console.WriteLine("PASS proposed C# HLS mode handshake reader: positive pair and 14 refusal checks.");
+        Console.WriteLine("PASS proposed C# HLS opt-in mode transport and handshake: exact argv pair, positive result, and 16 refusal checks.");
     }
 
     private static StudioCSharpHlsRunPolicySession Session() => new("run-1", "Prototype", SnapshotSha,
@@ -108,6 +115,14 @@ internal static class CSharpHlsRunPolicySmoke
         try { _ = CSharpHlsRunPolicyReader.ReadResult(bytes, session); }
         catch (InvalidDataException) { refused = true; }
         if (!refused) throw new InvalidOperationException("Accepted invalid policy result: " + message);
+    }
+
+    private static void RefuseModeArguments(string mode, string message)
+    {
+        bool refused = false;
+        try { _ = CSharpHlsRunPolicyTransportV1.BuildArguments(mode); }
+        catch (ArgumentException) { refused = true; }
+        if (!refused) throw new InvalidOperationException("Accepted invalid C# HLS mode argument: " + message);
     }
 
     private static byte[] Encoding(string value) => System.Text.Encoding.UTF8.GetBytes(value);
