@@ -199,64 +199,68 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
             return () => stop.Cancel();
         }, findRequest, capture, index);
 
-        // Reset per-graph navigation state; the document key includes project,
-        // revision, inspected artifact and SHA. No stale query may cross to B.
+        // A change in the admitted graph retires its UI request. Readiness
+        // changes during a run must not cancel the very operation that owns it.
         UseEffect(() =>
         {
+            setGraphvizRunning(false);
             return () =>
             {
-                try { _graphvizStop?.Cancel(); } catch (ObjectDisposedException) { }
-                _graphvizStop?.Dispose();
+                var old = _graphvizStop;
                 _graphvizStop = null;
+                old?.Cancel();
             };
-        }, capture, Props.GraphvizReady);
+        }, capture, Props.Stale);
 
-        void RunGraphviz()
+        void RunGraphviz() => _ = RunGraphvizOnUiAsync();
+
+        async Task RunGraphvizOnUiAsync()
         {
             if (!Props.GraphvizReady || Props.Stale || capture is null ||
-                Props.RunGraphviz is null || graphvizRunning ||
+                Props.RunGraphviz is not { } run || _graphvizStop is not null ||
                 !capture.IsCurrent(Props.Session, Props.Revision)) return;
             CancellationTokenSource stop = new();
             _graphvizStop = stop;
             setGraphvizRunning(true);
             setGraphvizResult(null);
-            _ = Task.Run(async () =>
+            try
             {
-                GraphvizLayoutResult result;
-                try { result = await Props.RunGraphviz(capture.Graph, stop.Token); }
-                catch (OperationCanceledException)
+                // UI owns admission and lifecycle; the existing provider owns
+                // asynchronous process work. Do not start the UI callback in Task.Run.
+                GraphvizLayoutResult result = await run(capture.Graph, stop.Token);
+                if (!ReferenceEquals(_graphvizStop, stop) || stop.IsCancellationRequested ||
+                    Props.Stale || !capture.IsCurrent(Props.Session, Props.Revision)) return;
+                setGraphvizResult(result);
+                setNotice(result.Outcome == GraphvizLayoutOutcome.CandidateReady
+                    ? "Sanitized Graphviz layout ready · visualization only · not evidence."
+                    : "Graphviz blocked: " + result.Diagnostic);
+            }
+            catch (OperationCanceledException)
+            {
+                if (ReferenceEquals(_graphvizStop, stop))
+                    setNotice("Graphviz action cancelled; provider task returned.");
+            }
+            catch (Exception ex)
+            {
+                if (ReferenceEquals(_graphvizStop, stop))
+                    setNotice("Graphviz action failed: " + ex.GetType().Name);
+            }
+            finally
+            {
+                if (ReferenceEquals(_graphvizStop, stop))
                 {
-                    result = new(GraphvizLayoutOutcome.Blocked, null, null, null, null,
-                        "Graphviz action cancelled.");
-                }
-                catch (Exception ex)
-                {
-                    result = new(GraphvizLayoutOutcome.Blocked, null, null, null, null,
-                        "Graphviz action failed: " + ex.GetType().Name);
-                }
-                if (stop.IsCancellationRequested) return;
-                ReactorApp.UIDispatcher?.TryEnqueue(() =>
-                {
-                    if (stop.IsCancellationRequested || Props.Stale ||
-                        !capture.IsCurrent(Props.Session, Props.Revision)) return;
-                    setGraphvizResult(result);
-                    setGraphvizRunning(false);
                     _graphvizStop = null;
-                    stop.Dispose();
-                    setNotice(result.Outcome == GraphvizLayoutOutcome.CandidateReady
-                        ? "Sanitized Graphviz layout ready · visualization only · not evidence."
-                        : "Graphviz blocked: " + result.Diagnostic);
-                });
-            }, stop.Token);
+                    setGraphvizRunning(false);
+                }
+                stop.Dispose();
+            }
         }
 
         void CancelGraphviz()
         {
-            try { _graphvizStop?.Cancel(); } catch (ObjectDisposedException) { }
-            try { _graphvizStop?.Dispose(); } catch (ObjectDisposedException) { }
-            setGraphvizRunning(false);
-            _graphvizStop = null;
-            setNotice("Graphviz action cancelled.");
+            if (_graphvizStop is not { } stop || stop.IsCancellationRequested) return;
+            stop.Cancel();
+            setNotice("Graphviz cancellation requested; waiting for provider return.");
         }
 
         async Task SaveGraphvizSvgAsync()

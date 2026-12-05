@@ -40,6 +40,9 @@ public sealed class NextpnrIce40VersionProbe(ExternalToolHostSession? session)
             session.Bridge.ApprovalGate.ApproveOnce(request, action.Id, action.Permission);
             ToolExecutionReceipt result = await session.Bridge.Executor.RunDetailedAsync(request, token);
             string output = result.CapturedStdout + result.CapturedStderr;
+            if (result.Status == ToolRunStatus.CleanupUnconfirmed)
+                return new(result.Status, output, result.Diagnostic, result.ExecutableSha256,
+                    result.InvocationSha256, runtime.IdentitySha256);
             if (token.IsCancellationRequested || result.Status == ToolRunStatus.Cancelled)
                 return new(ToolRunStatus.Cancelled, output, "nextpnr-ice40 version inspection cancelled.",
                     result.ExecutableSha256, result.InvocationSha256, runtime.IdentitySha256);

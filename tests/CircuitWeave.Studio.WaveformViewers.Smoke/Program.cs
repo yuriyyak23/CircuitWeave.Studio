@@ -294,6 +294,18 @@ internal static class Program
             var result = await h.Adapter.OpenAfterUserActionAsync(h.Request(), token.Token);
             Require(result.Status == ViewerStatus.Cancelled && !result.Launched, "runner ignored token");
         });
+        await Check("committed GTKWave handoff survives late cancellation", async () =>
+        {
+            using var h = new Harness();
+            using var token = new CancellationTokenSource();
+            h.Profiles.Profile = h.ValidProfile with { Viewer = ViewerKind.GtkWave };
+            h.Runner.CancelSource = token;
+            h.Runner.ReturnAfterCancel = true;
+            h.Runner.Outcome = new(null, "test-only transferred job") { OwnershipTransferred = true };
+            var result = await h.Adapter.OpenAfterUserActionAsync(h.Request(ViewerKind.GtkWave), token.Token);
+            Require(result.Launched && result.StartedAndRunning && h.Runner.Calls == 1,
+                "explicit committed handoff is not an exit or a cancellation claim");
+        });
         await Check("cancel during process handoff never claims launched", async () =>
         {
             using var h = new Harness();

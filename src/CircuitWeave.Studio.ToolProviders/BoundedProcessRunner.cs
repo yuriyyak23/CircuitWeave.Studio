@@ -131,7 +131,11 @@ public sealed class BoundedProcessRunner : IToolProcessRunner
                     await Task.WhenAll(tasks.Append(process.WaitForExitAsync(CancellationToken.None)))
                         .WaitAsync(TimeSpan.FromSeconds(2));
                 }
-                catch (Exception) { /* bounded best-effort cleanup; no output is qualified */ }
+                catch (Exception) { /* Pump tasks can legitimately finish as cancelled/faulted. */ }
+                // Root exit and completion of the bounded pumps are observable;
+                // detached descendants still require OS containment, not this check.
+                if (!process.HasExited || tasks.Any(task => !task.IsCompleted))
+                    throw new ToolCleanupUnconfirmedException("Bounded process root or pipe cleanup unconfirmed.");
             }
         }
         return new ToolProcessResult(process.HasExited ? process.ExitCode : -1,

@@ -15,7 +15,7 @@ public sealed record GraphvizToolApproval(
     string AbsoluteExecutablePath, string ExecutableSha256,
     string ExactVersionOutput, TimeSpan Timeout);
 
-public enum GraphvizLayoutOutcome { CandidateReady, Blocked }
+public enum GraphvizLayoutOutcome { CandidateReady, Blocked, CleanupUnconfirmed }
 
 public sealed record GraphvizLayoutResult(
     GraphvizLayoutOutcome Outcome,

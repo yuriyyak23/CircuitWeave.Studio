@@ -6,7 +6,7 @@ namespace CircuitWeave.Studio.WaveformViewers;
 
 /// <summary>Viewer selection is UI-owned; never deserialize a viewer command from project metadata.</summary>
 public enum ViewerKind { Surfer, GtkWave }
-public enum ViewerStatus { Blocked, Cancelled, Launched, Failed }
+public enum ViewerStatus { Blocked, Cancelled, Launched, Failed, CleanupUnconfirmed }
 
 public sealed record ViewerOpenRequest(
     ViewerKind Viewer,
@@ -47,7 +47,10 @@ public sealed record ViewerProcessInvocation(
     string ExecutablePath, IReadOnlyList<string> Arguments, TimeSpan StartupObservation);
 
 /// <param name="ExitCode">Null when still running after the bounded startup observation.</param>
-public sealed record ViewerProcessOutcome(int? ExitCode, string? Diagnostic = null);
+public sealed record ViewerProcessOutcome(int? ExitCode, string? Diagnostic = null)
+{
+    public bool OwnershipTransferred { get; init; }
+}
 
 public interface IViewerProcessRunner
 {
@@ -57,6 +60,8 @@ public interface IViewerProcessRunner
 public sealed record ViewerOpenResult(ViewerStatus Status, string Diagnostic, ViewerLaunchPreview? Preview = null)
 {
     public bool Launched => Status == ViewerStatus.Launched;
+    // True records a completed handoff, not an observed viewer exit.
+    public bool StartedAndRunning { get; init; }
 }
 
 /// <summary>
@@ -117,7 +122,10 @@ public sealed class WaveformViewerAdapter(
             var invocation = new ViewerProcessInvocation(
                 after.ExecutablePath, Array.AsReadOnly(new[] { after.WaveformPath }), StartupObservation);
             var outcome = await runner.RunAsync(invocation, cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
+            // Only a trusted runner's explicit committed handoff, not a generic
+            // success-shaped result from a non-cooperative runner, wins late cancellation.
+            bool transferred = outcome is { ExitCode: null, OwnershipTransferred: true };
+            if (!transferred) cancellationToken.ThrowIfCancellationRequested();
             if (outcome is null)
                 return new(ViewerStatus.Failed, "Viewer runner returned no outcome.", after);
             var diagnostic = Bound(outcome.Diagnostic);
@@ -125,7 +133,8 @@ public sealed class WaveformViewerAdapter(
                 return new(ViewerStatus.Failed,
                     "Viewer exited nonzero (" + code + "). " + diagnostic, after);
             return new(ViewerStatus.Launched,
-                "Viewer handoff started; hardware verification NOT RUN. " + diagnostic, after);
+                "Viewer handoff started; hardware verification NOT RUN. " + diagnostic, after)
+                { StartedAndRunning = transferred };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

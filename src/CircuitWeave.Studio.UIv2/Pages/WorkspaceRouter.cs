@@ -68,7 +68,7 @@ internal static class WorkspaceRouter
         Action<StudioCSharpHlsRoot>? openCSharpHlsSource = null,
         Action<StudioCSharpHlsRoot>? openCSharpHlsHwirEndpoint = null,
         Action<StudioCSharpHlsRoot>? openCSharpHlsRtlEndpoint = null,
-        PhysicalOperationState? physicalOperation = null) => view switch
+        OperationState<PhysicalOperationKind>? physicalOperation = null) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision,

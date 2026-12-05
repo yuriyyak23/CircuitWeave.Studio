@@ -219,3 +219,7 @@ Typed workspace open preparation extracted into WorkspaceLoadCoordinator with ex
 ### Unified U1 follow-up — UI-STATE-05 (2026-12-06)
 
 Physical experiments share a typed operation lane separate from accepted workspace. Cancellation retains ownership through provider return/UI finalization; cleanup-unconfirmed quarantines further physical starts. Isolated lifecycle smoke and dedicated Windows CI step; remaining native shutdown and other tool lifecycles remain open. See [unified architecture](../../unified-refactoring/00_ARCHITECTURE.md).
+
+### Unified U1 follow-up — UI-STATE-06 (2026-12-06)
+
+Shared typed lifecycle across physical and remaining instrument lanes; cancel retains ownership, independent lane cleanup uncertainty preserved, committed viewer handoff distinct from viewer exit. AppWindow close waits for migrated provider tasks; forced unmount and already handed-off jobs/import dialog owners remain separate acceptance work. Isolated coordinator/viewer smoke and provider regressions added; changed-head and native acceptance NotRun. See [unified architecture](../../unified-refactoring/00_ARCHITECTURE.md).

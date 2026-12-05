@@ -39,7 +39,7 @@ internal sealed record PhysicalPageProps(StudioWorkspaceSession? Session, bool S
     OpenRoadWslPhysicalResult? PowerResult = null, Action? CancelPower = null,
     Action<string, string>? RunOpenSta = null, bool OpenStaRunning = false,
     OpenStaWslTimingResult? OpenStaResult = null, Action? CancelOpenSta = null,
-    RtlPhysicalHandoff? Handoff = null, PhysicalOperationState? Operation = null);
+    RtlPhysicalHandoff? Handoff = null, OperationState<PhysicalOperationKind>? Operation = null);
 
 internal enum PhysicalPane { Overview, Timing, Area, Power, Placement, Routing, DrcLvs, Reports }
 

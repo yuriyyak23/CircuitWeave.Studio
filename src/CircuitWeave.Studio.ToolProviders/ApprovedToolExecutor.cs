@@ -231,7 +231,10 @@ public sealed class ApprovedStudioToolExecutor : IStudioToolExecutor
                 watchStop.Cancel();
                 await watch;
             }
-            token.ThrowIfCancellationRequested();
+            // A trusted GTKWave open may have already transferred job ownership.
+            // A late cancellation must not misreport that handoff as never started.
+            bool handedOff = id == "gtkwave" && actionId == "open" && result.StartedAndRunning && outputPath is null;
+            if (!handedOff) token.ThrowIfCancellationRequested();
             if (artifactExceeded.IsCancellationRequested)
                 return new(id, actionId, ToolRunStatus.OutputLimitExceeded, -1, hash, invocationHash,
                     null, null, null, false, "Blocked: unsafe or oversized output artifact");
@@ -263,13 +266,18 @@ public sealed class ApprovedStudioToolExecutor : IStudioToolExecutor
                     return Denied(id, actionId, "Blocked: produced artifact exceeds size limit");
                 artifactDigest = Convert.ToHexString(await SHA256.HashDataAsync(output, token));
             }
-            token.ThrowIfCancellationRequested();
+            if (!handedOff) token.ThrowIfCancellationRequested();
             return new(id, actionId, ToolRunStatus.CompletedUnqualified, 0, hash, invocationHash,
                 result.CapturedStdoutSha256, result.CapturedStderrSha256, artifactDigest, false,
                 result.StartedAndRunning
                     ? "UNQUALIFIED: interactive viewer started and remains running; hardware verification NOT RUN"
                     : "UNQUALIFIED: external command exited 0; output byte integrity only; hardware verification NOT RUN",
                 result.StdoutText, result.StderrText, result.StartedAndRunning);
+        }
+        catch (ToolCleanupUnconfirmedException)
+        {
+            return new(id, actionId, ToolRunStatus.CleanupUnconfirmed, -1, null, null, null, null, null, false,
+                "Blocked: tool cleanup could not be confirmed");
         }
         catch (OperationCanceledException)
         {

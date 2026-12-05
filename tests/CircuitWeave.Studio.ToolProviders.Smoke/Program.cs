@@ -5395,6 +5395,34 @@ Reject(() => new ApprovedToolProvider("not-gtkwave", "4.0.0", fixture.FileSha,
     fixture.InstallRoot, fixture.Executable, fixture.WorkRoot, [gtkTokenAction]),
     "GTKWave token argument policy cannot be assigned to another provider");
 
+using (var handoffCancel = new CancellationTokenSource())
+{
+    var handedOffRunner = new StubRunner((_, _) =>
+    {
+        handoffCancel.Cancel();
+        return Task.FromResult(new ToolProcessResult(0, Encoding.UTF8.GetBytes("viewer started"), [], false,
+            StartedAndRunning: true));
+    });
+    var handoffBridge = new ApprovedToolBridge(new ApprovedToolRegistry([gtkTokenProvider]), handedOffRunner);
+    handoffBridge.ApprovalGate.ApproveOnce(gtkTokenRequest, "open", "waveform-open");
+    var handedOffReceipt = await handoffBridge.Executor.RunDetailedAsync(gtkTokenRequest, handoffCancel.Token);
+    Check(handedOffReceipt.Status == ToolRunStatus.CompletedUnqualified && handedOffReceipt.StartedAndRunning,
+        "committed GTKWave handoff survives late cancellation");
+}
+using (var cleanupCancel = new CancellationTokenSource())
+{
+    var cleanupRunner = new StubRunner((_, _) =>
+    {
+        cleanupCancel.Cancel();
+        return Task.FromException<ToolProcessResult>(new ToolCleanupUnconfirmedException("test-only cleanup"));
+    });
+    var cleanupBridge = new ApprovedToolBridge(registry, cleanupRunner);
+    cleanupBridge.ApprovalGate.ApproveOnce(req, "render", "studio.tools.execute");
+    var cleanupReceipt = await cleanupBridge.Executor.RunDetailedAsync(req, cleanupCancel.Token);
+    Check(cleanupReceipt.Status == ToolRunStatus.CleanupUnconfirmed && cleanupReceipt.ArtifactSha256 is null,
+        "provider cleanup refusal survives cancellation without admitted artifact");
+}
+
 var evilPath = Path.Combine(fixture.Root, "malicious-path");
 Directory.CreateDirectory(evilPath);
 var oldPath = Environment.GetEnvironmentVariable("PATH");
