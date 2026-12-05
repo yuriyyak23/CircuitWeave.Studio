@@ -33,6 +33,10 @@ jobs:
         run: dotnet restore CircuitWeave.Studio.UIv2.slnx
       - name: Build UIv2 Release x64
         run: dotnet build CircuitWeave.Studio.UIv2.slnx -c Release -p:Platform=x64 --no-restore
+      - name: Accepted workspace state smoke
+        run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --accepted-workspace-state
+      - name: Workspace load coordinator smoke
+        run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --workspace-load-coordinator
       - name: Hardware source export draft smoke
         run: dotnet run --project tests/CircuitWeave.Studio.SourceExport.Tests -c Release
       - name: Pure contract smoke

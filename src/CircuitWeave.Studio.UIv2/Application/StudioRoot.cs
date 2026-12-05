@@ -952,95 +952,73 @@ internal sealed class StudioRoot : Component
             }
         }
 
-        async Task<bool> OpenAsync(string candidate, bool solutionFile = false, bool reloadCurrent = false,
-            string? expectedProjectId = null, bool openSources = false, bool openHwir = false,
-            string? producerRequestSha256 = null, byte[]? producerReceiptBytes = null,
+        async Task<bool> OpenAsync(WorkspaceLoadRequest request,
             CancellationToken externalCancellationToken = default)
         {
             if (externalCancellationToken.IsCancellationRequested || !DocumentsCurrent()) return false;
             bool staleBeforeOpen = _acceptedWorkspace.IsStale;
-            InvalidatePublicationToolState();
-            DisposeManifestWatcher();
-            setManifestWatchEnabled(false);
-            setManifestWatchNotice("Monitoring is off until you enable it for an accepted publication.");
-            _templateGate.Cancel();
-            setImport(ImportTemplateUiState.Initial);
-            _bindingChoiceGate.Cancel();
-            setBindingChoiceBusy(false);
             OperationTicket ticket;
             try { ticket = _loadGate.Begin(); }
             catch (ObjectDisposedException) { return false; }
             using CancellationTokenSource loadCancellation =
                 CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, externalCancellationToken);
             CancellationToken loadToken = loadCancellation.Token;
-            bool CanContinue()
+            bool OwnsLoad() => _loadGate.IsCurrent(ticket) && DocumentsCurrent();
+
+            // Only the owning UI thread classifies delivery. The coordinator never
+            // reads the gate or publishes accepted state from a worker thread.
+            bool ReportUnprepared(WorkspaceLoadResult outcome)
             {
-                if (!_loadGate.IsCurrent(ticket) || !DocumentsCurrent()) return false;
-                if (!loadToken.IsCancellationRequested) return true;
-                _suspendSelection = false;
-                SetStale(staleBeforeOpen);
-                setMessage("Open cancelled; current workspace retained.");
+                if (outcome.Status == WorkspaceLoadStatus.Superseded || !OwnsLoad()) return false;
+                if (outcome.Status == WorkspaceLoadStatus.Cancelled)
+                {
+                    _suspendSelection = staleBeforeOpen;
+                    SetStale(staleBeforeOpen);
+                    setMessage("Open cancelled; current workspace retained.");
+                }
+                else
+                {
+                    _suspendSelection = false;
+                    SetStale(workspace is not null);
+                    setMessage("REFUSED: " + (outcome.Error ?? "Publication not accepted"));
+                }
                 return false;
             }
-            if (loadToken.IsCancellationRequested) return false;
-            _suspendSelection = true;
-            setBusy(true);
-            setMessage("Inspecting publication and validating artifact bytes…");
+
             bool committed = false;
             try
             {
-                if ((producerReceiptBytes is null) != (producerRequestSha256 is null))
-                    throw new InvalidDataException("Core C# HLS request digest and receipt must be supplied together.");
-                StudioSolutionFile? solution = solutionFile
-                    ? await Task.Run(() => StudioSolutionFile.Read(candidate), loadToken)
-                    : reloadCurrent ? StudioSolutionFile.Create(candidate, sourceEditor?.LocalCSharpInputs ?? [], docs) : null;
-                if (!CanContinue()) return false;
-                StudioLoadResult<StudioWorkspaceSession> response = producerReceiptBytes is not null &&
-                    producerRequestSha256 is not null
-                    ? await _gateway.OpenCSharpHlsAsync(solution?.Publication ?? candidate,
-                        producerRequestSha256, producerReceiptBytes, loadToken)
-                    : await _gateway.OpenAsync(solution?.Publication ?? candidate, loadToken);
-                if (!CanContinue()) return false;
-                if (!response.Success || response.Value is null)
-                {
-                    _suspendSelection = false;
-                    SetStale(workspace is not null);
-                    setMessage("REFUSED: " + (response.Error ?? "Publication not accepted"));
-                    return false;
-                }
+                _suspendSelection = true;
+                setBusy(true);
+                setMessage("Inspecting publication and validating artifact bytes…");
+                InvalidatePublicationToolState();
+                DisposeManifestWatcher();
+                setManifestWatchEnabled(false);
+                setManifestWatchNotice("Monitoring is off until you enable it for an accepted publication.");
+                _templateGate.Cancel();
+                setImport(ImportTemplateUiState.Initial);
+                _bindingChoiceGate.Cancel();
+                setBindingChoiceBusy(false);
 
-                if (expectedProjectId is not null &&
-                    !string.Equals(response.Value.Project.ProjectId, expectedProjectId, StringComparison.Ordinal))
-                {
-                    _suspendSelection = false;
-                    SetStale(workspace is not null);
-                    setMessage("REFUSED: repository sample identity changed · accepted snapshot retained.");
-                    return false;
-                }
+                var coordinator = new WorkspaceLoadCoordinator(
+                    _gateway.OpenAsync, _gateway.OpenCSharpHlsAsync, _bindingReader.ReadAsync);
+                WorkspaceLoadResult outcome = await coordinator.PrepareAsync(request,
+                    _acceptedWorkspace.Documents, sourceEditor?.LocalCSharpInputs ?? [], loadToken);
+                outcome = outcome.AtDelivery(OwnsLoad(), loadToken);
+                if (outcome.Status != WorkspaceLoadStatus.Prepared || outcome.Prepared is not { } prepared)
+                    return ReportUnprepared(outcome);
 
-                StudioWorkspaceSession accepted = response.Value;
-                // Read only typed binding artifacts in the already admitted session.
-                // Existing load gate rejects cancelled/superseded reader results.
-                BindingMatrixSnapshot projection =
-                    await _bindingReader.ReadAsync(accepted, loadToken);
-                if (!CanContinue()) return false;
-                DocumentWorkspace nextDocuments = _acceptedWorkspace.Documents.NewSnapshot(accepted.Project.ProjectId);
-                if (solution is not null) nextDocuments = solution.RestoreTabs(nextDocuments);
-                if (openSources) nextDocuments = nextDocuments.Open(WorkbenchView.Sources);
-                if (openHwir) nextDocuments = nextDocuments.Open(WorkbenchView.Hwir);
+                StudioWorkspaceSession accepted = prepared.Session;
+                BindingMatrixSnapshot projection = prepared.Bindings;
+                DocumentWorkspace nextDocuments = prepared.CreateDocuments(_acceptedWorkspace.Documents);
                 SourceEditorUiState nextEditor = SourceEditorUiState.Initial(accepted.Project.ProjectId, nextDocuments.Revision)
-                    with { LocalCSharpInputs = solution?.CSharpInputs ?? [] };
+                    with { LocalCSharpInputs = prepared.Solution?.CSharpInputs ?? [] };
                 AcceptedWorkspaceState? nextAccepted = _acceptedWorkspace.TryAccept(
                     renderedWorkspace.Identity, _loadGate, ticket, loadToken, accepted, projection, nextDocuments);
                 if (nextAccepted is null)
-                {
-                    if (CanContinue())
-                    {
-                        _suspendSelection = false;
-                        setMessage("REFUSED: accepted workspace projection does not match the current operation.");
-                    }
-                    return false;
-                }
+                    return ReportUnprepared(WorkspaceLoadResult.Refused(
+                        "Accepted workspace projection does not match the current operation.")
+                        .AtDelivery(OwnsLoad(), loadToken));
 
                 // Commit before ancillary UI/preferences. A late cancellation or a
                 // failure in presentation must not discard the accepted publication.
@@ -1065,7 +1043,7 @@ internal sealed class StudioRoot : Component
                 setWizardDraft(null);
                 setMessage(accepted.SourceInventory?.IsLocalDraft == true
                     ? "Local C# draft loaded · compiler not run · dependencies incomplete · no HWIR"
-                    : (solutionFile ? "Studio solution loaded · " : "") +
+                    : (request.Kind == WorkspaceOpenKind.Solution ? "Studio solution loaded · " : "") +
                     "Validated publication bytes · Structural only · NOT VERIFIED · S02 " +
                     projection.Availability + (recentPersisted ? "" : " · Recent not saved"));
                 return true;
@@ -1073,14 +1051,8 @@ internal sealed class StudioRoot : Component
             catch (OperationCanceledException) when (loadToken.IsCancellationRequested)
             {
                 if (committed) return true;
-                // Cancel or superseding request won. No old result may overwrite a snapshot.
-                if (_loadGate.IsCurrent(ticket))
-                {
-                    _suspendSelection = false;
-                    SetStale(staleBeforeOpen);
-                    setMessage("Open cancelled; current workspace retained.");
-                }
-                return false;
+                return ReportUnprepared(WorkspaceLoadResult.Cancelled()
+                    .AtDelivery(OwnsLoad(), loadToken));
             }
             catch (Exception ex)
             {
@@ -1093,13 +1065,8 @@ internal sealed class StudioRoot : Component
                     }
                     return true;
                 }
-                if (_loadGate.IsCurrent(ticket))
-                {
-                    _suspendSelection = false;
-                    SetStale(workspace is not null);
-                    setMessage("REFUSED: " + ex.GetType().Name + " · " + ex.Message);
-                }
-                return false;
+                return ReportUnprepared(WorkspaceLoadResult.Refused(ex.GetType().Name + " · " + ex.Message)
+                    .AtDelivery(OwnsLoad(), loadToken));
             }
             finally
             {
@@ -2019,7 +1986,7 @@ internal sealed class StudioRoot : Component
             try
             {
                 string? chosen = await ProjectPicker.PickAsync();
-                if (chosen is not null) await OpenAsync(chosen);
+                if (chosen is not null) await OpenAsync(new(chosen));
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidDataException or
                 UnauthorizedAccessException or InvalidOperationException or System.Runtime.InteropServices.COMException)
@@ -2038,7 +2005,7 @@ internal sealed class StudioRoot : Component
                 string? chosen = await ProjectPicker.PickStudioSolutionAsync(save,
                     save ? "Studio solution" : "Studio");
                 if (chosen is null) return;
-                if (solution is null) await OpenAsync(chosen, solutionFile: true);
+                if (solution is null) await OpenAsync(new(chosen, WorkspaceOpenKind.Solution));
                 else
                 {
                     await Task.Run(() => solution.Write(chosen));
@@ -2076,7 +2043,7 @@ internal sealed class StudioRoot : Component
 
         void Refresh()
         {
-            if (path is not null && !busy) _ = OpenAsync(path, reloadCurrent: true);
+            if (path is not null && !busy) _ = OpenAsync(new(path, WorkspaceOpenKind.Reload));
         }
 
         void CloseActive()
@@ -2135,7 +2102,8 @@ internal sealed class StudioRoot : Component
         {
             _ = LoadToolsAsync(StartupOptions.InitialToolProfile ?? preferences.ProfilePath);
             if (StartupOptions.InitialProject is { } initial)
-                _ = OpenAsync(initial, solutionFile: StudioSolutionFile.HasSolutionExtension(initial));
+                _ = OpenAsync(new(initial, StudioSolutionFile.HasSolutionExtension(initial)
+                    ? WorkspaceOpenKind.Solution : WorkspaceOpenKind.Publication));
             return () =>
             {
                 DisposeManifestWatcher();
@@ -2388,12 +2356,12 @@ internal sealed class StudioRoot : Component
             (artifactId, top) => _ = RunPhysicalOpenStaAsync(artifactId, top),
             physicalOpenStaRunning, physicalOpenStaResult, CancelPhysicalOpenSta,
             definitionTarget, traceBaseline, pinTraceBaseline, OpenArtifact, compareProps,
-            RepositorySamplePath, sample => _ = OpenAsync(sample,
-                expectedProjectId: RepositorySampleLocator.ExpectedProjectId),
+            RepositorySamplePath, sample => _ = OpenAsync(new(sample,
+                ExpectedProjectId: RepositorySampleLocator.ExpectedProjectId)),
             manifestWatchEnabled, manifestWatchNotice, ToggleManifestWatch,
             new SettingsSetupProps(wizardDraft ?? preferences, wizardStep, path, setupMessage, inspection,
                 preferences.Recent, step => setWizardStep(step), ChangeDraft,
-                () => _ = BrowseAsync(), recent => _ = OpenAsync(recent),
+                () => _ = BrowseAsync(), recent => _ = OpenAsync(new(recent)),
                 kind => _ = PickSetupPathAsync(kind), () => _ = InspectSetupAsync(),
                 CopyPinCommand, () => _ = OpenSetupInstructionsAsync(),
                 () => ExitSettings(true), () => ExitSettings(false)),
@@ -2446,10 +2414,9 @@ internal sealed class StudioRoot : Component
             BeginSettings, wizardDraft?.Language ?? preferences.Language,
             () => _ = BrowseSolutionAsync(false), () => _ = BrowseSolutionAsync(true),
             () => _ = HardwareSourceExportDialog.ShowAsync(ImportOwner(), () => _acceptedWorkspace.Identity.Session?.ProjectPath,
-                path => OpenAsync(path, openSources: true), path => OpenAsync(path, openHwir: true),
-                (path, requestSha, receipt, openToken) => OpenAsync(path, openSources: true,
-                    producerRequestSha256: requestSha, producerReceiptBytes: receipt,
-                    externalCancellationToken: openToken),
+                path => OpenAsync(new(path, OpenSources: true)), path => OpenAsync(new(path, OpenHwir: true)),
+                (path, requestSha, receipt, openToken) => OpenAsync(new(path, OpenSources: true,
+                    ProducerRequestSha256: requestSha, ProducerReceiptBytes: receipt), openToken),
                 RepositorySamplePath is null ? null : Path.GetDirectoryName(RepositorySamplePath))));
 
         Element documents = Component<DocumentTabHost, DocumentTabProps>(new(

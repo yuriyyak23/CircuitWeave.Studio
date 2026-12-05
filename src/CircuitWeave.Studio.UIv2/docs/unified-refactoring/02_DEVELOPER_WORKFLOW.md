@@ -24,6 +24,10 @@
 
 Open stages the admitted session, binding projection and next document revision before publishing one AcceptedWorkspaceState. The exact current ticket, old identity and linked cancellation are checked at commit; refusal/cancel retains the preceding data. The accepted path is derived from the session. Ancillary UI/Recent failures after commit are reported separately and cannot return a failed handoff that would discard the accepted publication. Root selection uses the same commit model with unchanged publication identity/revision.
 
+### UI-STATE-04 — preparation vs delivery
+
+All main open routes (manual, startup, recent, sample, reload, solution, source/HWIR export and receipt-bound C# HLS handoff) send a typed WorkspaceLoadRequest to the existing loader gateway through WorkspaceLoadCoordinator. Preparation validates the route and receipt pair, delegates admission and bindings, returns a staged result; no accepted state or tool is mutated. UI classifies supersession/cancellation at delivery and commits with AcceptedWorkspaceState.TryAccept. Reload preserves local input hints and tab restoration; a refused or cancelled candidate never replaces the accepted data. Comparison remains an independent pin/admission context.
+
 ## Первый сквозной проход
 
 - M0-P: свежий реальный 8080 snapshot/request (Core U2-HB1/HB2/CW1), не synthetic fixture и не старый retained capture. GetLow/GetHigh/GetValue — выбрать фактически поддержанный exact root. GetParity и stateful операции не разрешать по имени или режиму.
