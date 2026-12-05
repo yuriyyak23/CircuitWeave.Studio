@@ -31,6 +31,8 @@ U4–U6 viewers can be developed on existing validated data independently of U2.
 
 UI-AUD / UI-STATE / UI-LIFE: InProgress — exact per-gate ticket ownership and Icarus shutdown cancellation, see [00](00_ARCHITECTURE.md) and [06](06_TOOLS_AND_LIFECYCLE.md). New smoke execution NotRun on the changed revision until CI. UI-MODE/UI-COMPAT remain dependent on Core U0-B/U1-CW1; no new runtime policy is asserted.
 
+UI-STATE-02 implemented as a reviewable slice: typed tickets, accepted reference/revision identity, guarded physical dispatcher delivery and shared invalidation; new smoke checks queued completion/finally and replacement. UI-STATE and UI-LIFE overall remain InProgress; build/tests/native on changed HEAD NotRun until observed. See [00](00_ARCHITECTURE.md) and [06](06_TOOLS_AND_LIFECYCLE.md).
+
 ## Test strategy — distinct gates
 
 Tracked projects (actual commands/parameters to confirm from current repo before execution):

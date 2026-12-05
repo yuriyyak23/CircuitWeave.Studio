@@ -203,3 +203,7 @@ focus, DPI scaling, Narrator, High Contrast, resizing and minimum-size
 acceptance remain NotRun. A first capture was black, but a later capture
 rendered the window; the initial black frame is inconclusive and is not treated
 as a confirmed product defect.
+
+### Unified U1 follow-up — UI-STATE-02 (2026-12-06)
+
+Typed operation tickets and accepted session/revision identity, dispatch-time rejection of obsolete physical completions, shared invalidation on publication/root/profile changes. See [unified architecture](../../unified-refactoring/00_ARCHITECTURE.md). Pure regressions added; changed-revision execution and native acceptance remain NotRun until observed.

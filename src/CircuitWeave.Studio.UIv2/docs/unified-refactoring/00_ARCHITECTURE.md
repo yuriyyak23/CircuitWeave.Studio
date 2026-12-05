@@ -52,6 +52,12 @@ Remote baseline: Studio `655141e69df7b2a86ea590e54eccb8f39463f55c`, Core `8292c0
 - **UI-LIFE InProgress:** dispose the Icarus gate on root shutdown; actual provider termination/cleanup and native shutdown are separate gates, NotRun here.
 - Positive/negative pure smoke added to the existing UIv2.Smoke entry point; execution on changed revision NotRun until CI evidence. No change to Core/HB contracts or accepted publication state.
 
+## UI-STATE-02 — typed operations and accepted-view identity
+
+Base Studio `e95b4a67627263c2f63d82b31b109f773a3c19a1` (merged #117); Core `8292c0664369d351c3c26be2097440f3ab47f00b`; HB `c0c790b0e35c8f17a4c54abc553f94db71ddba06`. Owner reports successful compilation and application launch after #117; exact local logs/environment not inspected. [Master Windows CI](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47578984138) built Release x64, Pure contract smoke failed on sample byte length. Git tree: sample-source-inventory.json 1496 vs manifest 1537 bytes; sample-captured-sources.json 513 vs 522. Preserve manifest and bytes; sample owner must resolve exact origin/checkout normalization. No integrity bypass.
+
+**Implemented (pending review/CI):** typed OperationTicket replaces tuple at gate call sites; pure AcceptedWorkspaceIdentity captures session reference and revision together; physical UI dispatch rechecks ticket at delivery for success/error/finally. Shared invalidation resets all physical results including OpenSTA and cancels publication-bound tools on open, profile change, manifest stale and selected HLS root change. Root switch also retires old watcher and binding selection. RTL endpoint validation has its own latest-request gate; stale watch cancels in-flight root and binding reads. No second accepted workspace, runner or loader. Pure smoke covers queued stale success/finally, explicit cancel, shutdown, reference/revision/root replacement and cleared identity. Real Windows close/reopen, provider drain and full U1 acceptance remain NotRun.
+
 ## Выход и тесты
 
 Architecture review, small extraction PR, same behavior for legacy publication/open/cancel, stale callback/duplicate command/close/dispose, no implicit process from navigation or Render, tests of identity and pure projections. Dependency graph no cycle, no changes to legacy contract bytes. Feature off rollback; preserve old workspace. См. [07](07_EXECUTION_AND_ACCEPTANCE.md).
