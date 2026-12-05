@@ -1,0 +1,112 @@
+using System.Text.Json;
+using CircuitWeave.Studio.Integration;
+
+internal static class CSharpHlsRunPolicySmoke
+{
+    private const string Schema = CSharpHlsRunPolicyReader.Schema;
+    private const string SnapshotSha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
+    public static void Run()
+    {
+        byte[] sessionBytes = Serialize(Session());
+        StudioCSharpHlsRunPolicySession session = CSharpHlsRunPolicyReader.ReadSession(sessionBytes, "Prototype");
+        byte[] resultBytes = Serialize(Result());
+        StudioCSharpHlsRunPolicyResult result = CSharpHlsRunPolicyReader.ReadResult(resultBytes, session);
+        Check(result.Session == session && result.EffectiveMode == "Prototype" &&
+              result.Disposition == "CandidateOnly" && result.Checks.Single().Outcome == "Warning" &&
+              result.StageResults.Single().Outcome == "NotRun",
+            "proposed host request/producer result pair round-trips with scoped warning and NotRun state");
+
+        RefuseSession(Serialize(Session() with { RequestedMode = "Engineering" }), "Prototype",
+            "requested mode mismatch is refused");
+        RefuseSession(Serialize(Session() with { RequestedMode = "Prototype;Qualification" }), "Prototype",
+            "unknown requested mode is refused");
+        RefuseSession(Serialize(Session() with { SnapshotSha256 = SnapshotSha.ToUpperInvariant() }), "Prototype",
+            "uppercase snapshot digest is refused");
+        RefuseSession(Encoding("""{"schemaVersion":"circuitweave.csharp-hls-run-policy/v1","runId":"a","runId":"b","requestedMode":"Prototype","snapshotSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","producerId":"core","semanticProfile":"pure-scalar-v1"}"""), "Prototype",
+            "duplicate session member is refused");
+
+        RefuseResult(Serialize(Result() with { EffectiveMode = "Qualification" }), session,
+            "effective mode mismatch is refused");
+        RefuseResult(Serialize(Result() with { RunId = "other-run" }), session,
+            "result from another run is refused");
+        RefuseResult(Serialize(Result() with { Disposition = "Verified" }), session,
+            "producer cannot promote the candidate disposition");
+        RefuseResult(Serialize(Result() with
+        {
+            Checks = [new("compile-inputs", "Integrity", "Warning")]
+        }), session, "integrity warning is refused");
+        RefuseResult(Serialize(Result() with
+        {
+            Checks = [new("compile-inputs", "Provenance", "Passed"), new("compile-inputs", "Provenance", "Warning")]
+        }), session, "duplicate check ID is refused");
+        RefuseResult(Serialize(Result() with
+        {
+            StageResults = [new("rtl", "NotRun"), new("rtl", "Passed")]
+        }), session, "duplicate stage ID is refused");
+
+        StudioCSharpHlsRunPolicySession qualification = CSharpHlsRunPolicyReader.ReadSession(
+            Serialize(Session() with { RequestedMode = "Qualification" }), "Qualification");
+        RefuseResult(Serialize(Result() with
+        {
+            RequestedMode = "Qualification",
+            EffectiveMode = "Qualification",
+            Checks = [new("origin", "Provenance", "Warning")]
+        }), qualification, "Qualification cannot accept a warning");
+
+        Console.WriteLine("PASS proposed C# HLS mode handshake reader: positive pair and 11 refusal checks.");
+    }
+
+    private static StudioCSharpHlsRunPolicySession Session() => new("run-1", "Prototype", SnapshotSha,
+        "core-dev", "pure-scalar-v1");
+
+    private static ResultDto Result() => new("run-1", "Prototype", "Prototype", SnapshotSha,
+        "core-dev", "pure-scalar-v1", "CandidateOnly",
+        [new("sdk-origin", "Provenance", "Warning")], [new("rtl", "NotRun")]);
+
+    private static byte[] Serialize(StudioCSharpHlsRunPolicySession session) => JsonSerializer.SerializeToUtf8Bytes(
+        new SessionDto(Schema, session.RunId, session.RequestedMode, session.SnapshotSha256,
+            session.ProducerId, session.SemanticProfile), JsonOptions);
+
+    private static byte[] Serialize(ResultDto result) => JsonSerializer.SerializeToUtf8Bytes(
+        new ResultEnvelopeDto(Schema, result.RunId, result.RequestedMode, result.EffectiveMode,
+            result.SnapshotSha256, result.ProducerId, result.SemanticProfile, result.Disposition,
+            result.Checks, result.StageResults), JsonOptions);
+
+    private static void RefuseSession(byte[] bytes, string mode, string message)
+    {
+        bool refused = false;
+        try { _ = CSharpHlsRunPolicyReader.ReadSession(bytes, mode); }
+        catch (InvalidDataException) { refused = true; }
+        if (!refused) throw new InvalidOperationException("Accepted invalid policy session: " + message);
+    }
+
+    private static void RefuseResult(byte[] bytes, StudioCSharpHlsRunPolicySession session, string message)
+    {
+        bool refused = false;
+        try { _ = CSharpHlsRunPolicyReader.ReadResult(bytes, session); }
+        catch (InvalidDataException) { refused = true; }
+        if (!refused) throw new InvalidOperationException("Accepted invalid policy result: " + message);
+    }
+
+    private static byte[] Encoding(string value) => System.Text.Encoding.UTF8.GetBytes(value);
+
+    private sealed record SessionDto(string SchemaVersion, string RunId, string RequestedMode,
+        string SnapshotSha256, string ProducerId, string SemanticProfile);
+
+    private sealed record CheckDto(string Id, string Reason, string Outcome);
+
+    private sealed record StageDto(string Id, string Outcome);
+
+    private sealed record ResultDto(string RunId, string RequestedMode, string EffectiveMode,
+        string SnapshotSha256, string ProducerId, string SemanticProfile, string Disposition,
+        CheckDto[] Checks, StageDto[] StageResults);
+
+    private sealed record ResultEnvelopeDto(string SchemaVersion, string RunId, string RequestedMode,
+        string EffectiveMode, string SnapshotSha256, string ProducerId, string SemanticProfile,
+        string Disposition, CheckDto[] Checks, StageDto[] StageResults);
+}

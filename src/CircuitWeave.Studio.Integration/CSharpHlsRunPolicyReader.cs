@@ -1,0 +1,199 @@
+using System.Text.Json;
+
+namespace CircuitWeave.Studio.Integration;
+
+public sealed record StudioCSharpHlsRunPolicySession(string RunId, string RequestedMode,
+    string SnapshotSha256, string ProducerId, string SemanticProfile);
+
+public sealed record StudioCSharpHlsRunPolicyCheck(string Id, string Reason, string Outcome);
+
+public sealed record StudioCSharpHlsRunPolicyStage(string Id, string Outcome);
+
+public sealed record StudioCSharpHlsRunPolicyResult(StudioCSharpHlsRunPolicySession Session,
+    string EffectiveMode, string Disposition, IReadOnlyList<StudioCSharpHlsRunPolicyCheck> Checks,
+    IReadOnlyList<StudioCSharpHlsRunPolicyStage> StageResults);
+
+/// <summary>Reads the proposed ADR-0023 policy fixture without enabling a production host route.</summary>
+public static class CSharpHlsRunPolicyReader
+{
+    public const string Schema = "circuitweave.csharp-hls-run-policy/v1";
+    public const int MaximumBytes = 64 * 1024;
+
+    private static readonly HashSet<string> Modes = new(StringComparer.Ordinal)
+    {
+        "Prototype", "Engineering", "Qualification"
+    };
+
+    private static readonly HashSet<string> Reasons = new(StringComparer.Ordinal)
+    {
+        "RequiredInput", "Semantic", "Integrity", "Schema", "Isolation", "Provenance", "Qualification"
+    };
+
+    private static readonly HashSet<string> CheckOutcomes = new(StringComparer.Ordinal)
+    {
+        "Passed", "Warning", "Refused", "NotRun"
+    };
+
+    private static readonly HashSet<string> StageOutcomes = new(StringComparer.Ordinal)
+    {
+        "NotRun", "Passed", "Refused", "Failed", "Cancelled", "Timeout"
+    };
+
+    public static StudioCSharpHlsRunPolicySession ReadSession(ReadOnlySpan<byte> bytes,
+        string explicitRequestedMode)
+    {
+        if (!Modes.Contains(explicitRequestedMode))
+            throw new InvalidDataException("Caller requested an unsupported C# HLS validation mode.");
+
+        using JsonDocument document = Parse(bytes);
+        JsonElement root = document.RootElement;
+        RequireObject(root, ["schemaVersion", "runId", "requestedMode", "snapshotSha256", "producerId", "semanticProfile"]);
+        if (Text(root, "schemaVersion") != Schema)
+            throw new InvalidDataException("C# HLS run-policy session schema is unsupported.");
+
+        string requestedMode = Text(root, "requestedMode");
+        string snapshotSha256 = Text(root, "snapshotSha256");
+        if (!Modes.Contains(requestedMode) || requestedMode != explicitRequestedMode)
+            throw new InvalidDataException("C# HLS requested mode differs from the explicit host request.");
+        if (!IsLowerSha256(snapshotSha256))
+            throw new InvalidDataException("C# HLS run-policy snapshot SHA-256 must be lowercase hexadecimal.");
+
+        return new StudioCSharpHlsRunPolicySession(Text(root, "runId"), requestedMode,
+            snapshotSha256, Text(root, "producerId"), Text(root, "semanticProfile"));
+    }
+
+    public static StudioCSharpHlsRunPolicyResult ReadResult(ReadOnlySpan<byte> bytes,
+        StudioCSharpHlsRunPolicySession expectedSession)
+    {
+        ArgumentNullException.ThrowIfNull(expectedSession);
+        using JsonDocument document = Parse(bytes);
+        JsonElement root = document.RootElement;
+        RequireObject(root, ["schemaVersion", "runId", "requestedMode", "effectiveMode", "snapshotSha256",
+            "producerId", "semanticProfile", "disposition", "checks", "stageResults"]);
+        if (Text(root, "schemaVersion") != Schema)
+            throw new InvalidDataException("C# HLS run-policy result schema is unsupported.");
+
+        StudioCSharpHlsRunPolicySession session = new(Text(root, "runId"), Text(root, "requestedMode"),
+            Text(root, "snapshotSha256"), Text(root, "producerId"), Text(root, "semanticProfile"));
+        string effectiveMode = Text(root, "effectiveMode");
+        if (session != expectedSession || !Modes.Contains(effectiveMode) || effectiveMode != expectedSession.RequestedMode)
+            throw new InvalidDataException("C# HLS run-policy result session or effective mode does not match the host request.");
+        if (Text(root, "disposition") != "CandidateOnly")
+            throw new InvalidDataException("C# HLS run-policy result cannot promote candidate disposition.");
+
+        StudioCSharpHlsRunPolicyCheck[] checks = ReadChecks(root.GetProperty("checks"), effectiveMode);
+        StudioCSharpHlsRunPolicyStage[] stages = ReadStages(root.GetProperty("stageResults"));
+        return new StudioCSharpHlsRunPolicyResult(session, effectiveMode, "CandidateOnly",
+            Array.AsReadOnly(checks), Array.AsReadOnly(stages));
+    }
+
+    private static JsonDocument Parse(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length is < 1 or > MaximumBytes)
+            throw new InvalidDataException("C# HLS run-policy payload is empty or exceeds 64 KiB.");
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions
+            {
+                AllowTrailingCommas = false,
+                CommentHandling = JsonCommentHandling.Disallow,
+                MaxDepth = 8
+            });
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException("C# HLS run-policy payload is malformed JSON.", exception);
+        }
+
+        try
+        {
+            CheckUniqueMembers(document.RootElement);
+            return document;
+        }
+        catch
+        {
+            document.Dispose();
+            throw;
+        }
+    }
+
+    private static void CheckUniqueMembers(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            HashSet<string> names = new(StringComparer.Ordinal);
+            foreach (JsonProperty property in element.EnumerateObject())
+            {
+                if (!names.Add(property.Name))
+                    throw new InvalidDataException("C# HLS run-policy payload contains a duplicate member.");
+                CheckUniqueMembers(property.Value);
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in element.EnumerateArray()) CheckUniqueMembers(item);
+        }
+    }
+
+    private static void RequireObject(JsonElement element, string[] members)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("C# HLS run-policy object is invalid.");
+        HashSet<string> expected = new(members, StringComparer.Ordinal);
+        HashSet<string> actual = new(StringComparer.Ordinal);
+        foreach (JsonProperty property in element.EnumerateObject()) actual.Add(property.Name);
+        if (!actual.SetEquals(expected))
+            throw new InvalidDataException("C# HLS run-policy object has missing or unknown members.");
+    }
+
+    private static string Text(JsonElement element, string name)
+    {
+        JsonElement value = element.GetProperty(name);
+        if (value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: > 0 } text ||
+            text != text.Trim() || text.Length > 256)
+            throw new InvalidDataException("C# HLS run-policy member is not a bounded nonempty string: " + name);
+        return text;
+    }
+
+    private static StudioCSharpHlsRunPolicyCheck[] ReadChecks(JsonElement element, string effectiveMode)
+    {
+        if (element.ValueKind != JsonValueKind.Array || element.GetArrayLength() > 128)
+            throw new InvalidDataException("C# HLS run-policy checks must be a bounded array.");
+        List<StudioCSharpHlsRunPolicyCheck> checks = [];
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        foreach (JsonElement item in element.EnumerateArray())
+        {
+            RequireObject(item, ["id", "reason", "outcome"]);
+            string id = Text(item, "id");
+            string reason = Text(item, "reason");
+            string outcome = Text(item, "outcome");
+            if (!ids.Add(id) || !Reasons.Contains(reason) || !CheckOutcomes.Contains(outcome) ||
+                outcome == "Warning" && (reason is not ("Provenance" or "Qualification") || effectiveMode == "Qualification"))
+                throw new InvalidDataException("C# HLS run-policy check is duplicated or has an invalid reason/outcome.");
+            checks.Add(new(id, reason, outcome));
+        }
+        return checks.ToArray();
+    }
+
+    private static StudioCSharpHlsRunPolicyStage[] ReadStages(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Array || element.GetArrayLength() > 128)
+            throw new InvalidDataException("C# HLS run-policy stage results must be a bounded array.");
+        List<StudioCSharpHlsRunPolicyStage> stages = [];
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        foreach (JsonElement item in element.EnumerateArray())
+        {
+            RequireObject(item, ["id", "outcome"]);
+            string id = Text(item, "id");
+            string outcome = Text(item, "outcome");
+            if (!ids.Add(id) || !StageOutcomes.Contains(outcome))
+                throw new InvalidDataException("C# HLS run-policy stage is duplicated or has an invalid outcome.");
+            stages.Add(new(id, outcome));
+        }
+        return stages.ToArray();
+    }
+
+    private static bool IsLowerSha256(string value) => value.Length == 64 &&
+        value.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
+}

@@ -1185,6 +1185,12 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
     return;
 }
 
+if (args.Length == 1 && args[0] == "--csharp-hls-run-policy-smoke")
+{
+    CSharpHlsRunPolicySmoke.Run();
+    return;
+}
+
 if (args.Length == 1 && args[0] == "--csharp-hls-project-capture-receipt-smoke")
 {
     RunProjectCaptureReceiptSmoke();
