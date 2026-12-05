@@ -1,5 +1,9 @@
 # Current Studio status
 
+## Remote UIv2 UI-STATE-02 — 2026-12-06
+
+Base `e95b4a67627263c2f63d82b31b109f773a3c19a1` includes merged #117; owner reports compilation and launch successful (local exact evidence not inspected). [Master Windows CI](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47578984138) build passed, sample smoke failed. Git tree lengths differ from manifest for CSharpSample/sample-source-inventory.json (1496/1537) and sample-captured-sources.json (513/522); no repinning or artifact editing. Typed operation tickets, atomic UI accepted-view identity and dispatch-time physical callback guards implemented in this slice. See [00](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring/00_ARCHITECTURE.md). Changed-HEAD CI, real native interaction and provider cleanup not yet observed; no new policy or qualification claim.
+
 ## Remote UIv2 U1 operation ownership — 2026-12-06
 
 Remote baseline `655141e69df7b2a86ea590e54eccb8f39463f55c` (merged PR #116): [Windows CI](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47578274504) built UIv2 Release x64 but Pure contract smoke failed on a HybridCPU sample artifact byte-length mismatch; downstream smoke steps skipped. The [unified roadmap](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring/00_ARCHITECTURE.md) records the first UI-STATE/UI-LIFE slice: gate ownership checks exact token + epoch and root shutdown requests Icarus cancellation. No loader, schema, producer, Golden or artifact changes. Changed-revision build/smoke, Windows UI and actual process cleanup are NotRun until observed. UI-MODE/UI-COMPAT depend on Core policy/envelope U0-B/U1-CW1. Local runtime evidence below refers to earlier exact revisions and is not transferred.

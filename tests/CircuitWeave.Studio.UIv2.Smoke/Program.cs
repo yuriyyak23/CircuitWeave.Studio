@@ -39,33 +39,72 @@ void Check(bool ok, string name)
 using (var owner = new ProjectLoadGate())
 using (var other = new ProjectLoadGate())
 {
-    Check(!owner.IsCurrent(0, CancellationToken.None), "unstarted gate has no current ticket");
+    Check(!owner.IsCurrent(new OperationTicket(0, CancellationToken.None)), "unstarted gate has no current ticket");
     var first = owner.Begin();
     var foreign = other.Begin();
-    Check(first.Epoch == foreign.Epoch && owner.IsCurrent(first.Epoch, first.Token) &&
-          other.IsCurrent(foreign.Epoch, foreign.Token), "independent gates can have equal epochs");
-    Check(!owner.IsCurrent(first.Epoch, foreign.Token) &&
-          !owner.IsCurrent(first.Epoch, CancellationToken.None) &&
-          !other.IsCurrent(foreign.Epoch, first.Token), "foreign or default token cannot own a gate");
+    Check(first.Epoch == foreign.Epoch && owner.IsCurrent(first) &&
+          other.IsCurrent(foreign), "independent gates can have equal epochs");
+    Check(!owner.IsCurrent(new OperationTicket(first.Epoch, foreign.Token)) &&
+          !owner.IsCurrent(new OperationTicket(first.Epoch, CancellationToken.None)) &&
+          !other.IsCurrent(new OperationTicket(foreign.Epoch, first.Token)), "foreign or default token cannot own a gate");
     var replacementTicket = owner.Begin();
     Check(first.Token.IsCancellationRequested &&
-          !owner.IsCurrent(replacementTicket.Epoch, first.Token) &&
-          !owner.IsCurrent(first.Epoch, replacementTicket.Token) &&
-          owner.IsCurrent(replacementTicket.Epoch, replacementTicket.Token) &&
-          other.IsCurrent(foreign.Epoch, foreign.Token), "replacement cancels only its own previous ticket");
+          !owner.IsCurrent(new OperationTicket(replacementTicket.Epoch, first.Token)) &&
+          !owner.IsCurrent(new OperationTicket(first.Epoch, replacementTicket.Token)) &&
+          owner.IsCurrent(replacementTicket) &&
+          other.IsCurrent(foreign), "replacement cancels only its own previous ticket");
     owner.Cancel();
-    Check(replacementTicket.Token.IsCancellationRequested && !owner.IsCurrent(replacementTicket.Epoch, replacementTicket.Token),
+    Check(replacementTicket.Token.IsCancellationRequested && !owner.IsCurrent(replacementTicket),
         "cancel invalidates exact ticket");
     var final = owner.Begin();
-    Check(owner.IsCurrent(final.Epoch, final.Token), "a new operation can start after cancellation");
+    Check(owner.IsCurrent(final), "a new operation can start after cancellation");
     owner.Dispose();
     owner.Dispose();
-    Check(final.Token.IsCancellationRequested && !owner.IsCurrent(final.Epoch, final.Token) &&
-          other.IsCurrent(foreign.Epoch, foreign.Token), "shutdown cancels current ticket and leaves other gate alone");
+    Check(final.Token.IsCancellationRequested && !owner.IsCurrent(final) &&
+          other.IsCurrent(foreign), "shutdown cancels current ticket and leaves other gate alone");
     bool refusedAfterDispose = false;
     try { owner.Begin(); }
     catch (ObjectDisposedException) { refusedAfterDispose = true; }
     Check(refusedAfterDispose, "disposed gate refuses new operation");
+}
+
+// UI-STATE-02: simulate dispatcher delivery after replacement, cancellation and shutdown.
+using (var deliveryGate = new ProjectLoadGate())
+{
+    var callbacks = new Queue<Action>();
+    int resultWrites = 0;
+    bool running = true;
+    var obsoleteTicket = deliveryGate.Begin();
+    callbacks.Enqueue(() => deliveryGate.TryApply(obsoleteTicket, () => resultWrites++));
+    callbacks.Enqueue(() => deliveryGate.TryApply(obsoleteTicket, () => running = false));
+    var activeTicket = deliveryGate.Begin();
+    while (callbacks.Count > 0) callbacks.Dequeue()();
+    Check(resultWrites == 0 && running, "superseded result and finally cannot alter replacement operation");
+    Check(deliveryGate.TryApply(activeTicket, () => resultWrites++) && resultWrites == 1,
+        "current result applies on delivery");
+    deliveryGate.Cancel();
+    Check(!deliveryGate.TryApply(activeTicket, () => running = false) && running,
+        "late cancel callback cannot overwrite explicit cancellation UI");
+    var shutdownTicket = deliveryGate.Begin();
+    deliveryGate.Dispose();
+    Check(!deliveryGate.TryApply(shutdownTicket, () => resultWrites++) && resultWrites == 1,
+        "queued shutdown callback cannot mutate UI");
+}
+{
+    object acceptedView = new();
+    object otherView = new();
+    AcceptedWorkspaceIdentity<object> initialIdentity = default;
+    Check(initialIdentity.Matches(null, 0), "initial no-project identity");
+    AcceptedWorkspaceIdentity<object> acceptedIdentity = new(acceptedView, 1);
+    Check(acceptedIdentity.Matches(acceptedView, 1) &&
+          !acceptedIdentity.Matches(acceptedView, 2) &&
+          !acceptedIdentity.Matches(otherView, 1), "accepted identity requires reference and revision");
+    AcceptedWorkspaceIdentity<object> changedRoot = new(otherView, 1);
+    Check(!changedRoot.Matches(acceptedView, 1) && changedRoot.Matches(otherView, 1),
+        "root switch at same revision invalidates old callbacks");
+    AcceptedWorkspaceIdentity<object> closedIdentity = new(null, 2);
+    Check(!closedIdentity.Matches(otherView, 1) && closedIdentity.Matches(null, 2),
+        "cleared workspace cannot match previous accepted callback");
 }
 
 int handoffKeepCalls = 0;
@@ -321,16 +360,16 @@ using (var setupPickerGate = new ProjectLoadGate())
     var firstSetupPick = setupPickerGate.Begin();
     var latestSetupPick = setupPickerGate.Begin();
     Check(UiPreferenceStore.StagePickedPath(defaults, "profile", pickedSetupProfile,
-              setupPickerGate.IsCurrent(firstSetupPick.Epoch, firstSetupPick.Token)) is null &&
+              setupPickerGate.IsCurrent(firstSetupPick)) is null &&
           UiPreferenceStore.StagePickedPath(defaults, "profile", null,
-              setupPickerGate.IsCurrent(latestSetupPick.Epoch, latestSetupPick.Token)) is null &&
+              setupPickerGate.IsCurrent(latestSetupPick)) is null &&
           UiPreferenceStore.StagePickedPath(defaults, "profile", pickedSetupProfile,
-              setupPickerGate.IsCurrent(latestSetupPick.Epoch, latestSetupPick.Token)) ==
+              setupPickerGate.IsCurrent(latestSetupPick)) ==
               (defaults with { ProfilePath = pickedSetupProfile }),
         "SET: only a current non-cancelled picker stages a path hint");
     setupPickerGate.Cancel();
     Check(UiPreferenceStore.StagePickedPath(defaults, "profile", pickedSetupProfile,
-              setupPickerGate.IsCurrent(latestSetupPick.Epoch, latestSetupPick.Token)) is null &&
+              setupPickerGate.IsCurrent(latestSetupPick)) is null &&
           UiPreferenceStore.StagePickedPath(defaults, "profile", "wrong.json", true) is null,
         "SET: invalidated setup picker and invalid profile hint leave preferences unchanged");
 }
@@ -518,12 +557,12 @@ Check(refusedWrongShaRestore.Artifacts.Tabs.Count == 0 &&
 
 using var gate = new ProjectLoadGate();
 var t1 = gate.Begin();
-Check(gate.IsCurrent(t1.Epoch, t1.Token), "active load");
+Check(gate.IsCurrent(t1), "active load");
 var t2 = gate.Begin();
-Check(!gate.IsCurrent(t1.Epoch, t1.Token) && gate.IsCurrent(t2.Epoch, t2.Token),
+Check(!gate.IsCurrent(t1) && gate.IsCurrent(t2),
     "superseded load");
 gate.Cancel();
-Check(!gate.IsCurrent(t2.Epoch, t2.Token), "cancelled load");
+Check(!gate.IsCurrent(t2), "cancelled load");
 
 
 // S01 pure/contract negative smoke. These are TEST-ONLY DTOs, not producer evidence.
