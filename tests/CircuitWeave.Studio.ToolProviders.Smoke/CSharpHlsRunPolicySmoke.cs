@@ -35,6 +35,12 @@ internal static class CSharpHlsRunPolicySmoke
             "uppercase snapshot digest is refused");
         RefuseSession(Encoding("""{"schemaVersion":"circuitweave.csharp-hls-run-policy/v1","runId":"a","runId":"b","requestedMode":"Prototype","snapshotSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","producerId":"core","semanticProfile":"pure-scalar-v1"}"""), "Prototype",
             "duplicate session member is refused");
+        RefuseSession(Encoding("""{"schemaVersion":"circuitweave.csharp-hls-run-policy/v1","runId":"a","requestedMode":"Prototype","snapshotSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","producerId":"core","semanticProfile":"pure-scalar-v1","fallbackMode":"Engineering"}"""), "Prototype",
+            "unknown session member that could imply fallback is refused");
+        RefuseSession(new byte[CSharpHlsRunPolicyReader.MaximumBytes + 1], "Prototype",
+            "oversized session payload is refused");
+        RefuseSession(sessionBytes, "prototype",
+            "host mode spelling is exact and case-sensitive");
 
         RefuseResult(Serialize(Result() with { EffectiveMode = "Qualification" }), session,
             "effective mode mismatch is refused");
@@ -64,7 +70,7 @@ internal static class CSharpHlsRunPolicySmoke
             Checks = [new("origin", "Provenance", "Warning")]
         }), qualification, "Qualification cannot accept a warning");
 
-        Console.WriteLine("PASS proposed C# HLS mode handshake reader: positive pair and 11 refusal checks.");
+        Console.WriteLine("PASS proposed C# HLS mode handshake reader: positive pair and 14 refusal checks.");
     }
 
     private static StudioCSharpHlsRunPolicySession Session() => new("run-1", "Prototype", SnapshotSha,
