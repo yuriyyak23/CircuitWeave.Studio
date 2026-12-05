@@ -17,11 +17,15 @@ internal static class CSharpHlsRunPolicySmoke
         StudioCSharpHlsRunPolicySession session = CSharpHlsRunPolicyReader.ReadSession(sessionBytes, "Prototype");
         byte[] resultBytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures",
             "csharp-hls-run-policy-v1-result-prototype.json"));
-        StudioCSharpHlsRunPolicyResult result = CSharpHlsRunPolicyReader.ReadResult(resultBytes, session);
+        StudioCSharpHlsRunPolicyResult result = CSharpHlsRunPolicyReader.ReadResult(resultBytes, session, "Prototype");
         Check(result.Session == session && result.EffectiveMode == "Prototype" &&
               result.Disposition == "CandidateOnly" && result.Checks.Single().Outcome == "Warning" &&
               result.StageResults.Single().Outcome == "NotRun",
             "proposed host request/producer result pair round-trips with scoped warning and NotRun state");
+        bool hostMismatchRefused = false;
+        try { _ = CSharpHlsRunPolicyReader.ReadResult(resultBytes, session, "Engineering"); }
+        catch (InvalidDataException) { hostMismatchRefused = true; }
+        Check(hostMismatchRefused, "host mode mismatch is refused");
 
         RefuseSession(Serialize(Session() with { RequestedMode = "Engineering" }), "Prototype",
             "requested mode mismatch is refused");

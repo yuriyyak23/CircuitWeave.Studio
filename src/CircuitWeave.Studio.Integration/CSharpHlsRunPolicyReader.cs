@@ -87,6 +87,21 @@ public static class CSharpHlsRunPolicyReader
             Array.AsReadOnly(checks), Array.AsReadOnly(stages));
     }
 
+    /// <summary>Checks that a result echoes the explicit mode requested by the host.</summary>
+    public static StudioCSharpHlsRunPolicyResult ReadResult(ReadOnlySpan<byte> bytes,
+        StudioCSharpHlsRunPolicySession expectedSession, string explicitRequestedMode)
+    {
+        ArgumentNullException.ThrowIfNull(expectedSession);
+        if (!Modes.Contains(explicitRequestedMode) ||
+            !string.Equals(expectedSession.RequestedMode, explicitRequestedMode, StringComparison.Ordinal))
+            throw new InvalidDataException("C# HLS session differs from the explicit host mode request.");
+
+        StudioCSharpHlsRunPolicyResult result = ReadResult(bytes, expectedSession);
+        if (!string.Equals(result.EffectiveMode, explicitRequestedMode, StringComparison.Ordinal))
+            throw new InvalidDataException("C# HLS producer effective mode differs from the explicit host request.");
+        return result;
+    }
+
     private static JsonDocument Parse(ReadOnlySpan<byte> bytes)
     {
         if (bytes.Length is < 1 or > MaximumBytes)
