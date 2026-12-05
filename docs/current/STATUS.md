@@ -1,5 +1,9 @@
 # Current Studio status
 
+## Remote UIv2 UI-STATE-03 — 2026-12-06
+
+Remote baseline `57f09a7f15c554b960c51815c9ce44252ae4b00b` includes merged #118. [Windows CI](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47580029556) built Release x64; Pure contract smoke failed to compile (CS1501, ComparisonSmoke.cs lines 85/87); migrated in this slice. Downstream skipped. The [unified architecture](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring/00_ARCHITECTURE.md) records the atomic accepted UI state slice: session, bindings, documents/revision, path and freshness, guarded replacement and isolated smoke. No change to loader, Golden, sample or producer contracts. Changed-head build, tests and native acceptance NotRun until observed. No prior local evidence is transferred.
+
 ## Remote UIv2 UI-STATE-02 — 2026-12-06
 
 Base `e95b4a67627263c2f63d82b31b109f773a3c19a1` includes merged #117; owner reports compilation and launch successful (local exact evidence not inspected). [Master Windows CI](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47578984138) build passed, sample smoke failed. Git tree lengths differ from manifest for CSharpSample/sample-source-inventory.json (1496/1537) and sample-captured-sources.json (513/522); no repinning or artifact editing. Typed operation tickets, atomic UI accepted-view identity and dispatch-time physical callback guards implemented in this slice. See [00](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring/00_ARCHITECTURE.md). Changed-HEAD CI, real native interaction and provider cleanup not yet observed; no new policy or qualification claim.

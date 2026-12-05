@@ -33,6 +33,8 @@ UI-AUD / UI-STATE / UI-LIFE: InProgress — exact per-gate ticket ownership and 
 
 UI-STATE-02 implemented as a reviewable slice: typed tickets, accepted reference/revision identity, guarded physical dispatcher delivery and shared invalidation; new smoke checks queued completion/finally and replacement. UI-STATE and UI-LIFE overall remain InProgress; build/tests/native on changed HEAD NotRun until observed. See [00](00_ARCHITECTURE.md) and [06](06_TOOLS_AND_LIFECYCLE.md).
 
+UI-STATE-03: Implemented (review/CI pending) — single accepted state commit, stale/cancel guards and independent state smoke `dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke/CircuitWeave.Studio.UIv2.Smoke.csproj -c Release -- --accepted-workspace-state`. No claim of full U1 or native acceptance.
+
 ## Test strategy — distinct gates
 
 Tracked projects (actual commands/parameters to confirm from current repo before execution):

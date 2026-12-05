@@ -68,13 +68,19 @@ internal sealed class StudioRoot : Component
     private long _manifestWatchGeneration;
     private bool _setupPathViewActive;
     private string? _selectedToolProfile;
-    private AcceptedWorkspaceIdentity<StudioWorkspaceSession> _acceptedIdentity;
+    private AcceptedWorkspaceState _acceptedWorkspace = AcceptedWorkspaceState.Initial;
     private bool _suspendSelection;
 
     public override Element Render()
     {
-        (StudioWorkspaceSession? workspace, Action<StudioWorkspaceSession?>? setWorkspace) = UseState<StudioWorkspaceSession?>(null);
-        (BindingMatrixSnapshot? bindings, Action<BindingMatrixSnapshot?>? setBindings) = UseState<BindingMatrixSnapshot?>(null);
+        // The field is the latest UI-thread commit; the hook renders that same immutable value.
+        (AcceptedWorkspaceState renderedWorkspace, Action<AcceptedWorkspaceState>? setAcceptedWorkspace) =
+            UseState(_acceptedWorkspace);
+        StudioWorkspaceSession? workspace = renderedWorkspace.Session;
+        BindingMatrixSnapshot? bindings = renderedWorkspace.Bindings;
+        DocumentWorkspace docs = renderedWorkspace.Documents;
+        bool stale = renderedWorkspace.IsStale;
+        string? path = renderedWorkspace.Path;
         (ToolProfileSnapshot tools, Action<ToolProfileSnapshot>? setTools) = UseState(ToolProfileSnapshot.NotLoaded);
         (bool toolsLoading, Action<bool>? setToolsLoading) = UseState(false);
         (bool toolInspecting, Action<bool>? setToolInspecting) = UseState(false);
@@ -94,7 +100,6 @@ internal sealed class StudioRoot : Component
         (OpenStaWslTimingResult? physicalOpenStaResult, Action<OpenStaWslTimingResult?>? setPhysicalOpenStaResult) =
             UseState<OpenStaWslTimingResult?>(null);
         (BindingRowSelection? selectedBinding, Action<BindingRowSelection?>? setSelectedBinding) = UseState<BindingRowSelection?>(null);
-        (DocumentWorkspace? docs, Action<DocumentWorkspace>? setDocs) = UseState(DocumentWorkspace.Initial);
         (string? selectedNode, Action<string?>? setSelectedNode) = UseState<string?>(null);
         (ExactSourceTarget? definitionTarget, Action<ExactSourceTarget?>? setDefinitionTarget) =
             UseState<ExactSourceTarget?>(null);
@@ -111,11 +116,9 @@ internal sealed class StudioRoot : Component
         (UiLayoutState layout, Action<UiLayoutState>? setLayout) = UseState(new UiLayoutState());
         (bool busy, Action<bool>? setBusy) = UseState(false);
         (bool bindingChoiceBusy, Action<bool>? setBindingChoiceBusy) = UseState(false);
-        (bool stale, Action<bool>? setStale) = UseState(false);
         (bool manifestWatchEnabled, Action<bool>? setManifestWatchEnabled) = UseState(false);
         (string manifestWatchNotice, Action<string>? setManifestWatchNotice) = UseState("Monitoring is off.");
         (string? message, Action<string>? setMessage) = UseState(StartupOptions.Error ?? "Choose a publication to begin.");
-        (string? path, Action<string?>? setPath) = UseState<string?>(null);
         (ShellPaletteMode palette, Action<ShellPaletteMode>? setPalette) =
             UseState(ShellPaletteMode.Closed);
         (string paletteQuery, Action<string>? setPaletteQuery) = UseState("");
@@ -147,10 +150,33 @@ internal sealed class StudioRoot : Component
             setPaletteQuery("");
             setPalette(mode);
         }
+        void PublishAccepted(AcceptedWorkspaceState next)
+        {
+            if (ReferenceEquals(next, _acceptedWorkspace)) return;
+            _acceptedWorkspace = next;
+            setAcceptedWorkspace(next);
+        }
+
+        // Binding reads and freshness changes merge into the latest accepted value,
+        // never a captured render's documents or other presentation choices.
+        void SetBindings(BindingMatrixSnapshot? next)
+        {
+            AcceptedWorkspaceState? updated = _acceptedWorkspace.TryWithBindings(
+                renderedWorkspace.Identity, next);
+            if (updated is not null) PublishAccepted(updated);
+        }
+
+        void SetStale(bool value)
+        {
+            AcceptedWorkspaceState? updated = _acceptedWorkspace.TryWithStale(
+                renderedWorkspace.Identity, value);
+            if (updated is not null) PublishAccepted(updated);
+        }
+
         // A TabView/menu callback from the old accepted revision may run after
         // a new publication was admitted. Guard every document mutation.
         bool DocumentsCurrent() =>
-            _acceptedIdentity.Matches(workspace, docs.Revision) &&
+            _acceptedWorkspace.Identity.Matches(workspace, docs.Revision) &&
             (workspace is null || docs.ProjectId == workspace.Project.ProjectId);
 
         // Invalidate only publication/tool-bound UI state; no process launch or admission.
@@ -194,8 +220,8 @@ internal sealed class StudioRoot : Component
                 enqueue: action => { ReactorApp.UIDispatcher?.TryEnqueue(() => action()); },
                 readCurrent: () => new ManifestWatchContext(
                     _manifestWatcher is not null, _manifestWatchIdentity, _manifestWatchGeneration,
-                    _acceptedIdentity.Session, _acceptedIdentity.Session?.Project.ProjectId,
-                    _acceptedIdentity.Revision, _acceptedIdentity.Session?.ProjectPath),
+                    _acceptedWorkspace.Identity.Session, _acceptedWorkspace.Identity.Session?.Project.ProjectId,
+                    _acceptedWorkspace.Identity.Revision, _acceptedWorkspace.Identity.Session?.ProjectPath),
                 apply: (outcome, isFault) =>
             {
                 if (outcome.StopMonitoring) DisposeManifestWatcher();
@@ -208,7 +234,7 @@ internal sealed class StudioRoot : Component
                     setBindingChoiceBusy(false);
                     setBusy(false);
                     _suspendSelection = true;
-                    setStale(true);
+                    SetStale(true);
                 }
                 string notice = isFault
                     ? "Manifest monitoring failed; the accepted capture is retained as stale. Re-open it explicitly to revalidate."
@@ -253,10 +279,9 @@ internal sealed class StudioRoot : Component
 
         void CommitDocuments(DocumentWorkspace next)
         {
-            if (next.StageSecondary is { } secondaryStage &&
-                (!next.Tabs.Contains(secondaryStage) || next.Active == secondaryStage))
-                next = next with { StageSecondary = null };
-            setDocs(next);
+            AcceptedWorkspaceState? updated = _acceptedWorkspace.TryWithDocuments(
+                renderedWorkspace.Identity, docs, next);
+            if (updated is not null) PublishAccepted(updated);
         }
 
         void Open(WorkbenchView view)
@@ -539,7 +564,7 @@ internal sealed class StudioRoot : Component
         {
             // Reject graph callbacks from stale accepted sessions/revisions.
             if (!_suspendSelection && !stale &&
-                _acceptedIdentity.Matches(workspace, docs.Revision) &&
+                _acceptedWorkspace.Identity.Matches(workspace, docs.Revision) &&
                 workspace is not null && workspace.Graph.Nodes.Count(n => n.Id == id) == 1)
                 setSelectedNode(id);
         }
@@ -568,7 +593,7 @@ internal sealed class StudioRoot : Component
         void SelectBinding(BindingRowSelection selection)
         {
             if (!_suspendSelection && !stale && !bindingChoiceBusy &&
-                _acceptedIdentity.Matches(workspace, docs.Revision) &&
+                _acceptedWorkspace.Identity.Matches(workspace, docs.Revision) &&
                 selection.Resolve(bindings, docs.Revision) is not null &&
                 workspace is not null && workspace.Project.ProjectId == selection.Document.ProjectId)
             {
@@ -580,7 +605,7 @@ internal sealed class StudioRoot : Component
         void SaveSourceEditor(SourceEditorUiState next)
         {
             // Old callbacks from a discarded page/revision cannot change the active editor.
-            if (workspace is not null && _acceptedIdentity.Matches(workspace, docs.Revision) &&
+            if (workspace is not null && _acceptedWorkspace.Identity.Matches(workspace, docs.Revision) &&
                 next.IsCurrent(workspace.Project.ProjectId, docs.Revision))
             {
                 if (docs.ActiveArtifact is null && docs.Active == WorkbenchView.Sources &&
@@ -607,11 +632,11 @@ internal sealed class StudioRoot : Component
             // Picking a different accepted ID invalidates the previous pair and
             // its Inspector immediately, even before the explicit re-read starts.
             if (workspace is null || stale || _suspendSelection ||
-                !_acceptedIdentity.Matches(workspace, docs.Revision)) return;
+                !_acceptedWorkspace.Identity.Matches(workspace, docs.Revision)) return;
             _bindingChoiceGate.Cancel();
             setBindingChoiceBusy(false);
             setSelectedBinding(null);
-            setBindings(BindingMatrixSnapshot.Empty(workspace.Project.ProjectId,
+            SetBindings(BindingMatrixSnapshot.Empty(workspace.Project.ProjectId,
                 BindingMatrixAvailability.Blocked,
                 "S02_PAIR_PENDING: selection changed; inspect the exact chosen pair."));
             setMessage("S02 pair changed · previous matrix/Inspector invalidated · NotRun.");
@@ -619,11 +644,11 @@ internal sealed class StudioRoot : Component
 
         void CancelBindingArtifacts()
         {
-            if (!bindingChoiceBusy || workspace is null) return;
+            if (!bindingChoiceBusy || workspace is null || !DocumentsCurrent()) return;
             _bindingChoiceGate.Cancel();
             setBindingChoiceBusy(false);
             setSelectedBinding(null);
-            setBindings(BindingMatrixSnapshot.Empty(workspace.Project.ProjectId,
+            SetBindings(BindingMatrixSnapshot.Empty(workspace.Project.ProjectId,
                 BindingMatrixAvailability.Blocked,
                 "S02_CHOICE_CANCELED: explicit artifact read canceled; no matrix admitted."));
             setMessage("S02 explicit artifact inspection canceled · no binding qualification.");
@@ -635,16 +660,16 @@ internal sealed class StudioRoot : Component
         {
             if (stale || busy || _suspendSelection || bindingChoiceBusy ||
                 !ReferenceEquals(workspace, expectedSession) ||
-                !ReferenceEquals(_acceptedIdentity.Session, expectedSession) ||
+                !ReferenceEquals(_acceptedWorkspace.Identity.Session, expectedSession) ||
                 docs.Revision != expectedRevision ||
-                _acceptedIdentity.Revision != expectedRevision)
+                _acceptedWorkspace.Identity.Revision != expectedRevision)
                 return;
             OperationTicket ticket;
             try { ticket = _bindingChoiceGate.Begin(); }
             catch (ObjectDisposedException) { return; }
             setBindingChoiceBusy(true);
             setSelectedBinding(null);
-            setBindings(null);
+            SetBindings(null);
             setMessage("S02: inspecting explicitly selected accepted artifact bytes…");
             try
             {
@@ -652,12 +677,12 @@ internal sealed class StudioRoot : Component
                     expectedSession, manifestId, lockId, ticket.Token);
                 if (!_bindingChoiceGate.IsCurrent(ticket) ||
                     !ReferenceEquals(workspace, expectedSession) ||
-                    !ReferenceEquals(_acceptedIdentity.Session, expectedSession) ||
+                    !ReferenceEquals(_acceptedWorkspace.Identity.Session, expectedSession) ||
                     docs.Revision != expectedRevision ||
-                    _acceptedIdentity.Revision != expectedRevision || stale ||
+                    _acceptedWorkspace.Identity.Revision != expectedRevision || stale ||
                     _suspendSelection)
                     return;
-                setBindings(projection);
+                SetBindings(projection);
                 setMessage("S02 explicit artifact selection · " + projection.Availability +
                     " · independent qualification NOT RUN");
             }
@@ -665,10 +690,9 @@ internal sealed class StudioRoot : Component
             catch (Exception ex)
             {
                 if (_bindingChoiceGate.IsCurrent(ticket) &&
-                    ReferenceEquals(workspace, expectedSession) &&
-                    docs.Revision == expectedRevision)
+                    _acceptedWorkspace.Identity.Matches(expectedSession, expectedRevision))
                 {
-                    setBindings(BindingMatrixSnapshot.Empty(expectedSession.Project.ProjectId,
+                    SetBindings(BindingMatrixSnapshot.Empty(expectedSession.Project.ProjectId,
                         BindingMatrixAvailability.Blocked,
                         "S02_CHOICE_REFUSED: " + ex.GetType().Name));
                     setMessage("S02 explicit artifact selection refused: " + ex.GetType().Name);
@@ -795,7 +819,7 @@ internal sealed class StudioRoot : Component
                 ImportTemplateWriteResult result = await ImportTemplateWorkflow.CreateAsync(
                     scan, plan, expectedSession?.ProjectPath, ticket.Token);
                 if (!_templateGate.IsCurrent(ticket) ||
-                    !ReferenceEquals(expectedSession, _acceptedIdentity.Session) ||
+                    !ReferenceEquals(expectedSession, _acceptedWorkspace.Identity.Session) ||
                     docs.Revision != expectedRevision) return;
                 setImport(import with { Busy = false, Step = ImportTemplateStep.Result,
                     Result = result, Notice = "Accepted hardware publication is unchanged." });
@@ -814,7 +838,7 @@ internal sealed class StudioRoot : Component
         void PinComparisonPrimary()
         {
             if (workspace is null || stale || busy || _suspendSelection || !DocumentsCurrent() ||
-                !ReferenceEquals(workspace, _acceptedIdentity.Session)) return;
+                !ReferenceEquals(workspace, _acceptedWorkspace.Identity.Session)) return;
             _comparisonGate.Cancel();
             setComparisonBusy(false);
             setComparePair(pair.PinPrimary(workspace, docs.Revision));
@@ -934,7 +958,7 @@ internal sealed class StudioRoot : Component
             CancellationToken externalCancellationToken = default)
         {
             if (externalCancellationToken.IsCancellationRequested || !DocumentsCurrent()) return false;
-            bool staleBeforeOpen = stale;
+            bool staleBeforeOpen = _acceptedWorkspace.IsStale;
             InvalidatePublicationToolState();
             DisposeManifestWatcher();
             setManifestWatchEnabled(false);
@@ -951,10 +975,10 @@ internal sealed class StudioRoot : Component
             CancellationToken loadToken = loadCancellation.Token;
             bool CanContinue()
             {
-                if (!_loadGate.IsCurrent(ticket)) return false;
+                if (!_loadGate.IsCurrent(ticket) || !DocumentsCurrent()) return false;
                 if (!loadToken.IsCancellationRequested) return true;
                 _suspendSelection = false;
-                setStale(staleBeforeOpen);
+                SetStale(staleBeforeOpen);
                 setMessage("Open cancelled; current workspace retained.");
                 return false;
             }
@@ -962,6 +986,7 @@ internal sealed class StudioRoot : Component
             _suspendSelection = true;
             setBusy(true);
             setMessage("Inspecting publication and validating artifact bytes…");
+            bool committed = false;
             try
             {
                 if ((producerReceiptBytes is null) != (producerRequestSha256 is null))
@@ -979,7 +1004,7 @@ internal sealed class StudioRoot : Component
                 if (!response.Success || response.Value is null)
                 {
                     _suspendSelection = false;
-                    setStale(workspace is not null);
+                    SetStale(workspace is not null);
                     setMessage("REFUSED: " + (response.Error ?? "Publication not accepted"));
                     return false;
                 }
@@ -988,7 +1013,7 @@ internal sealed class StudioRoot : Component
                     !string.Equals(response.Value.Project.ProjectId, expectedProjectId, StringComparison.Ordinal))
                 {
                     _suspendSelection = false;
-                    setStale(workspace is not null);
+                    SetStale(workspace is not null);
                     setMessage("REFUSED: repository sample identity changed · accepted snapshot retained.");
                     return false;
                 }
@@ -999,27 +1024,39 @@ internal sealed class StudioRoot : Component
                 BindingMatrixSnapshot projection =
                     await _bindingReader.ReadAsync(accepted, loadToken);
                 if (!CanContinue()) return false;
-                DocumentWorkspace nextDocuments = docs.NewSnapshot(accepted.Project.ProjectId);
+                DocumentWorkspace nextDocuments = _acceptedWorkspace.Documents.NewSnapshot(accepted.Project.ProjectId);
                 if (solution is not null) nextDocuments = solution.RestoreTabs(nextDocuments);
                 if (openSources) nextDocuments = nextDocuments.Open(WorkbenchView.Sources);
                 if (openHwir) nextDocuments = nextDocuments.Open(WorkbenchView.Hwir);
-                _acceptedIdentity = new(accepted, nextDocuments.Revision);
+                SourceEditorUiState nextEditor = SourceEditorUiState.Initial(accepted.Project.ProjectId, nextDocuments.Revision)
+                    with { LocalCSharpInputs = solution?.CSharpInputs ?? [] };
+                AcceptedWorkspaceState? nextAccepted = _acceptedWorkspace.TryAccept(
+                    renderedWorkspace.Identity, _loadGate, ticket, loadToken, accepted, projection, nextDocuments);
+                if (nextAccepted is null)
+                {
+                    if (CanContinue())
+                    {
+                        _suspendSelection = false;
+                        setMessage("REFUSED: accepted workspace projection does not match the current operation.");
+                    }
+                    return false;
+                }
+
+                // Commit before ancillary UI/preferences. A late cancellation or a
+                // failure in presentation must not discard the accepted publication.
+                committed = true;
+                PublishAccepted(nextAccepted);
                 _suspendSelection = false;
                 if (pinnedSource is not null &&
                     pinnedSource.Identity.ProjectId != accepted.Project.ProjectId)
                     pinSource(null);
-                setSourceEditor(SourceEditorUiState.Initial(accepted.Project.ProjectId, nextDocuments.Revision)
-                    with { LocalCSharpInputs = solution?.CSharpInputs ?? [] });
-                setWorkspace(accepted);
-                setBindings(projection);
-                setPath(accepted.ProjectPath);
-                CommitDocuments(nextDocuments);
+                setSourceEditor(nextEditor);
+                setPhysicalHint(null);
                 ClosePalette();
                 setSelectedNode(null);
                 setDefinitionTarget(null);
                 setSelectedSource(null);
                 setSelectedBinding(null);
-                setStale(false);
                 UiUserPreferences remembered = UiPreferenceStore.RememberAccepted(preferences, accepted.ProjectPath);
                 setPreferences(remembered);
                 bool recentPersisted = UiPreferenceStore.TrySave(remembered, out _);
@@ -1035,21 +1072,31 @@ internal sealed class StudioRoot : Component
             }
             catch (OperationCanceledException) when (loadToken.IsCancellationRequested)
             {
+                if (committed) return true;
                 // Cancel or superseding request won. No old result may overwrite a snapshot.
                 if (_loadGate.IsCurrent(ticket))
                 {
                     _suspendSelection = false;
-                    setStale(staleBeforeOpen);
+                    SetStale(staleBeforeOpen);
                     setMessage("Open cancelled; current workspace retained.");
                 }
                 return false;
             }
             catch (Exception ex)
             {
+                if (committed)
+                {
+                    if (_loadGate.IsCurrent(ticket))
+                    {
+                        _suspendSelection = false;
+                        setMessage("Publication accepted · ancillary UI update failed: " + ex.GetType().Name);
+                    }
+                    return true;
+                }
                 if (_loadGate.IsCurrent(ticket))
                 {
                     _suspendSelection = false;
-                    setStale(workspace is not null);
+                    SetStale(workspace is not null);
                     setMessage("REFUSED: " + ex.GetType().Name + " · " + ex.Message);
                 }
                 return false;
@@ -2022,7 +2069,7 @@ internal sealed class StudioRoot : Component
             setPhysicalPowerRunning(false);
             _bindingChoiceGate.Cancel();
             setBindingChoiceBusy(false);
-            _suspendSelection = stale;
+            _suspendSelection = _acceptedWorkspace.IsStale;
             setBusy(false);
             setMessage("Load cancelled · previous accepted snapshot retained.");
         }
@@ -2133,6 +2180,7 @@ internal sealed class StudioRoot : Component
             setBusy(true);
             _rtlEndpointGate.Cancel();
             setMessage("Validating selected Core C# HLS root artifacts…");
+            bool committed = false;
             try
             {
                 StudioLoadResult<StudioWorkspaceSession> selected =
@@ -2150,6 +2198,12 @@ internal sealed class StudioRoot : Component
                 }
                 BindingMatrixSnapshot projection = await _bindingReader.ReadAsync(selected.Value, ticket.Token);
                 if (!_loadGate.IsCurrent(ticket) || !DocumentsCurrent()) return;
+                DocumentWorkspace rootDocuments = _acceptedWorkspace.Documents;
+                if (mappedNodeId is not null) rootDocuments = rootDocuments.Open(WorkbenchView.Hwir);
+                AcceptedWorkspaceState? nextAccepted = _acceptedWorkspace.TryAccept(
+                    renderedWorkspace.Identity, _loadGate, ticket, ticket.Token,
+                    selected.Value, projection, rootDocuments, rootSelection: true);
+                if (nextAccepted is null) return;
                 // A root switch replaces the accepted view even at the same document revision.
                 // Invalidate operations tied to the previous session before publishing it.
                 InvalidatePublicationToolState();
@@ -2159,11 +2213,17 @@ internal sealed class StudioRoot : Component
                 DisposeManifestWatcher();
                 setManifestWatchEnabled(false);
                 setManifestWatchNotice("Monitoring is off until you enable it for an accepted publication.");
-                _acceptedIdentity = new(selected.Value, docs.Revision);
-                setWorkspace(selected.Value);
-                setBindings(projection);
+                // Recheck at the commit boundary after invalidating the old operations.
+                nextAccepted = _acceptedWorkspace.TryAccept(
+                    renderedWorkspace.Identity, _loadGate, ticket, ticket.Token,
+                    selected.Value, projection, rootDocuments, rootSelection: true);
+                if (nextAccepted is null) return;
+                committed = true;
+                PublishAccepted(nextAccepted);
                 setSelectedNode(mappedNodeId);
-                if (mappedNodeId is not null) CommitDocuments(docs.Open(WorkbenchView.Hwir));
+                setDefinitionTarget(null);
+                setSelectedSource(null);
+                setPhysicalHint(null);
                 StudioCSharpHlsRoot? selectedRoot = selected.Value.CSharpHlsDesignIndex?.Roots
                     .SingleOrDefault(root => root.RootId == rootId);
                 setMessage("Core HLS root selected · " + rootId + " · " +
@@ -2175,7 +2235,9 @@ internal sealed class StudioRoot : Component
             catch (Exception ex)
             {
                 if (_loadGate.IsCurrent(ticket))
-                    setMessage("REFUSED: " + ex.GetType().Name + " · " + ex.Message + " · previous snapshot retained.");
+                    setMessage(committed
+                        ? "Core HLS root accepted · ancillary UI update failed: " + ex.GetType().Name
+                        : "REFUSED: " + ex.GetType().Name + " · " + ex.Message + " · previous snapshot retained.");
             }
             finally { if (_loadGate.IsCurrent(ticket)) setBusy(false); }
         }
@@ -2285,9 +2347,13 @@ internal sealed class StudioRoot : Component
                 setMessage("REFUSED: mapped RTL line is outside the bounded code view.");
                 return;
             }
-            DocumentWorkspace next = docs.OpenArtifact(current, key)
+            DocumentWorkspace currentDocuments = _acceptedWorkspace.Documents;
+            DocumentWorkspace next = currentDocuments.OpenArtifact(current, key)
                 .SelectArtifactLine(key, location.RtlLine, lineCount);
-            CommitDocuments(next);
+            AcceptedWorkspaceState? updated = _acceptedWorkspace.TryWithDocuments(
+                renderedWorkspace.Identity, currentDocuments, next);
+            if (updated is null) return;
+            PublishAccepted(updated);
             setMessage("Opened exact mapped RTL location · " + location.RtlModule + "." +
                 location.RtlSignal + " @ " + location.RtlLine + ":" + location.RtlColumn +
                 " · CandidateOnly; verification NotRun.");
@@ -2379,7 +2445,7 @@ internal sealed class StudioRoot : Component
             SaveUiLayout, RestoreUiLayout, ResetUiLayout, ToggleSplit, ReopenClosedArtifact,
             BeginSettings, wizardDraft?.Language ?? preferences.Language,
             () => _ = BrowseSolutionAsync(false), () => _ = BrowseSolutionAsync(true),
-            () => _ = HardwareSourceExportDialog.ShowAsync(ImportOwner(), () => _acceptedIdentity.Session?.ProjectPath,
+            () => _ = HardwareSourceExportDialog.ShowAsync(ImportOwner(), () => _acceptedWorkspace.Identity.Session?.ProjectPath,
                 path => OpenAsync(path, openSources: true), path => OpenAsync(path, openHwir: true),
                 (path, requestSha, receipt, openToken) => OpenAsync(path, openSources: true,
                     producerRequestSha256: requestSha, producerReceiptBytes: receipt,
