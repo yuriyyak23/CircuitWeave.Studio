@@ -19,6 +19,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Qa/CiEvidenceGate.cs" Link="CiEvidenceGate.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Import/CSharpHlsPublicationHandoff.cs" Link="CSharpHlsPublicationHandoff.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Import/ImportTemplateWorkflow.cs" Link="ImportTemplateWorkflow.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceDocumentModel.cs" Link="SourceDocumentModel.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/StudioSolutionFile.cs" Link="StudioSolutionFile.cs" />

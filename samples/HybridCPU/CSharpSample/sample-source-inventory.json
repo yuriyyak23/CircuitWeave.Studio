@@ -1,0 +1,42 @@
+{
+  "schema": "circuitweave.source-coverage-index/v1",
+  "disposition": "incomplete-unqualified",
+  "project": "HybridCpu.Sample.csproj (synthetic sample)",
+  "configuration": "Sample",
+  "semanticReportSha256": "d3100286a0fb3bc422fb4ed83853d14c2b78e59f6b989d5e98b26ef379b75cff",
+  "captureVerification": {
+    "schema": "circuitweave.source-capture-check/v1",
+    "status": "producer-reported-listed-inputs-match",
+    "semanticReportSha256": "d3100286a0fb3bc422fb4ed83853d14c2b78e59f6b989d5e98b26ef379b75cff",
+    "sourceCaptureSha256": "36e63fc403fb1b3d5e73eee5579d5af56278d0e3feb235d41592481c93f39884",
+    "projectGraphSha256": "5abcb000d2c948b5d417d6abc79e265e72c3f15ca91d295b1645d4ba5751bf31",
+    "scope": "Synthetic Studio sample with one checked input. No compilation or hardware mapping.",
+    "checkedFiles": 1,
+    "rootProject": "matched"
+  },
+  "capturedSourceFiles": [
+    {
+      "path": "C:\\StudioSample\\HybridCpu.Sample\\AddWordSample.cs",
+      "sha256": "36e63fc403fb1b3d5e73eee5579d5af56278d0e3feb235d41592481c93f39884",
+      "length": 191
+    }
+  ],
+  "symbols": [
+    {
+      "symbol": "global::HybridCpu.Sample.AddWordSample",
+      "assembly": "HybridCpu.Sample",
+      "kind": "class",
+      "declarations": [
+        {
+          "location": {
+            "file": "C:\\StudioSample\\HybridCpu.Sample\\AddWordSample.cs",
+            "startLine": 4,
+            "startColumn": 1
+          },
+          "memberIds": []
+        }
+      ],
+      "members": []
+    }
+  ]
+}

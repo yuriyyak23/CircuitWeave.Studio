@@ -19,11 +19,13 @@ using CircuitWeave.Studio.UIv2.Localization;
 using System.Text;
 using CircuitWeave.Studio.UIv2.Traceability;
 using CircuitWeave.Studio.UIv2.Qa;
+using CircuitWeave.Studio.UIv2.Import;
 
 bool traceabilityPublication = args.Length == 2 && args[0] == "--traceability-publication";
-if (args.Length != 0 && !traceabilityPublication)
+bool csharpHlsPublicationHandoff = args.Length == 1 && args[0] == "--csharp-hls-publication-handoff";
+if (args.Length != 0 && !traceabilityPublication && !csharpHlsPublicationHandoff)
 {
-    throw new ArgumentException("Usage: run without arguments for contract fixtures, or --traceability-publication <studio.project.json> to inspect a real publication through StudioWorkspaceLoader and TraceabilityProjector.");
+    throw new ArgumentException("Usage: run without arguments for contract fixtures, --csharp-hls-publication-handoff for project-open handoff checks, or --traceability-publication <studio.project.json> to inspect a real publication through StudioWorkspaceLoader and TraceabilityProjector.");
 }
 
 int checks = 0;
@@ -32,6 +34,77 @@ void Check(bool ok, string name)
     checks++;
     if (!ok) throw new InvalidOperationException("UIv2 smoke failed: " + name);
 }
+
+int handoffKeepCalls = 0;
+int handoffOpenCalls = 0;
+bool handoffAccepted = await CSharpHlsPublicationHandoff.OpenAndKeepAsync(
+    _ =>
+    {
+        handoffOpenCalls++;
+        return Task.FromResult(true);
+    },
+    CancellationToken.None,
+    () => handoffKeepCalls++);
+Check(handoffAccepted && handoffOpenCalls == 1 && handoffKeepCalls == 1,
+    "C# HLS publication is retained only after accepted open");
+
+handoffKeepCalls = 0;
+bool handoffRefused = await CSharpHlsPublicationHandoff.OpenAndKeepAsync(
+    _ => Task.FromResult(false),
+    CancellationToken.None,
+    () => handoffKeepCalls++);
+Check(!handoffRefused && handoffKeepCalls == 0,
+    "refused C# HLS publication is not retained as opened");
+
+using (var handoffCancelled = new CancellationTokenSource())
+{
+    var handoffStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    handoffKeepCalls = 0;
+    Task<bool> opening = CSharpHlsPublicationHandoff.OpenAndKeepAsync(async token =>
+    {
+        handoffStarted.TrySetResult(true);
+        await Task.Delay(Timeout.InfiniteTimeSpan, token);
+        return true;
+    }, handoffCancelled.Token, () => handoffKeepCalls++);
+    await handoffStarted.Task;
+    handoffCancelled.Cancel();
+    bool canceledOutcome = await opening;
+    Check(!canceledOutcome && handoffKeepCalls == 0,
+        "cancellation during C# HLS open keeps prior session and does not retain candidate");
+}
+
+using (var lateCancel = new CancellationTokenSource())
+{
+    handoffKeepCalls = 0;
+    bool committedBeforeCancel = await CSharpHlsPublicationHandoff.OpenAndKeepAsync(_ =>
+    {
+        lateCancel.Cancel();
+        return Task.FromResult(true);
+    }, lateCancel.Token, () => handoffKeepCalls++);
+    Check(committedBeforeCancel && handoffKeepCalls == 1,
+        "late cancellation cannot discard already accepted C# HLS publication");
+}
+
+using (var preCancelled = new CancellationTokenSource())
+{
+    preCancelled.Cancel();
+    handoffOpenCalls = 0;
+    handoffKeepCalls = 0;
+    bool preCancelledOutcome = await CSharpHlsPublicationHandoff.OpenAndKeepAsync(_ =>
+    {
+        handoffOpenCalls++;
+        return Task.FromResult(true);
+    }, preCancelled.Token, () => handoffKeepCalls++);
+    Check(!preCancelledOutcome && handoffOpenCalls == 0 && handoffKeepCalls == 0,
+        "pre-cancelled C# HLS open does not start or retain a candidate");
+}
+
+if (csharpHlsPublicationHandoff)
+{
+    Console.WriteLine("UIv2 C# HLS publication handoff smoke PASS (accepted/refused/cancelled, no native UI).");
+    return;
+}
+
 checks += ComparisonSmoke.Run();
 checks += SourceEditorS01Checks.Run();
 checks += SourceLocalizationSmoke.Run();

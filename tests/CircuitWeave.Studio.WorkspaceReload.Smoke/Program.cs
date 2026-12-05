@@ -721,15 +721,26 @@ try
 
     var delayed = new TaskCompletionSource<StudioLoadResult<StudioWorkspaceSession>>(
         TaskCreationOptions.RunContinuationsAsynchronously);
+    var cancellationCall = 0;
     using (var canceled = new StudioWorkspaceReloadCoordinator(
-               manifestPath, (_, _) => delayed.Task, TimeSpan.FromSeconds(1)))
+               manifestPath,
+               (_, _) => Interlocked.Increment(ref cancellationCall) == 1
+                   ? Task.FromResult(new StudioLoadResult<StudioWorkspaceSession>(firstSession, null))
+                   : delayed.Task,
+               TimeSpan.FromSeconds(1)))
     {
+        await canceled.ReloadAsync();
+        var acceptedBeforeCancel = canceled.CurrentSession;
+        Check(acceptedBeforeCancel?.Project.ProjectId == "first",
+            "cancellation fixture establishes last-good session");
         using var cancellation = new CancellationTokenSource();
         var task = canceled.ReloadAsync(cancellation.Token);
         cancellation.Cancel();
         delayed.SetResult(new(firstSession, null));
         await task;
-        Check(canceled.CurrentSession is null, "external cancellation drops successful late load");
+        Check(ReferenceEquals(canceled.CurrentSession, acceptedBeforeCancel) &&
+              canceled.CurrentSession?.Project.ProjectId == "first",
+            "external cancellation drops late load and preserves last-good accepted session");
     }
 
     // A reentrant observer that starts a new load cannot cause later observers to

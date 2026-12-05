@@ -33,16 +33,16 @@
       "kind": "sourceInventory",
       "relativePath": "CSharpSample/sample-source-inventory.json",
       "mediaType": "application/json",
-      "sha256": "fd297f4c298ba3684c7ca2671d1d874910cd221b22c1225902489d9b7e049c7e",
-      "byteLength": 1467
+      "sha256": "6c4be691d565cde16d4f07c4d1c19cf7da239fad4870a3e9a27e3bc90a0a6300",
+      "byteLength": 1537
     },
     {
       "id": "sample-captured-sources",
       "kind": "capturedSources",
       "relativePath": "CSharpSample/sample-captured-sources.json",
       "mediaType": "application/json",
-      "sha256": "b606c721722c4ca724e1180e66c9915b7b39fd4444e89b08ca24d2d5d73d306f",
-      "byteLength": 514
+      "sha256": "e5fbb6a24d41af7515577c6a9eb53711c964d14e7a2e15ae07d45297717f3f86",
+      "byteLength": 522
     },
     {
       "id": "scalar_addw.sample.mlir",

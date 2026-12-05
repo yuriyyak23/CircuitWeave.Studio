@@ -90,6 +90,14 @@ artifacts/
 .artifacts/
 /samples/*
 !/samples/CSharpSample/
+!/samples/HybridCPU/
+/samples/HybridCPU/*
+!/samples/HybridCPU/CSharpSample/
+/samples/HybridCPU/CSharpSample/*
+!/samples/HybridCPU/CSharpSample/AddWordSample.cs
+!/samples/HybridCPU/CSharpSample/HybridCpu.Sample.csproj
+!/samples/HybridCPU/CSharpSample/sample-captured-sources.json
+!/samples/HybridCPU/CSharpSample/sample-source-inventory.json
 /TempEnv/
 
 # ASP.NET Scaffolding

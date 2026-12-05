@@ -20,7 +20,8 @@ internal static class HardwareSourceExportDialog
     private static int _active;
 
     public static async Task ShowAsync(Window owner, Func<string?> acceptedPath, Func<string, Task> openDraft,
-        Func<string, Task> openCandidate, Func<string, string, byte[], Task> openCSharpHls,
+        Func<string, Task> openCandidate,
+        Func<string, string, byte[], CancellationToken, Task<bool>> openCSharpHls,
         string? sampleDirectory)
     {
         if (Interlocked.Exchange(ref _active, 1) != 0) return;
@@ -48,7 +49,8 @@ internal static class HardwareSourceExportDialog
     }
 
     private static async Task ShowWorkspaceAsync(Window owner, string input, Func<string?> acceptedPath, Func<string, Task> openDraft,
-        Func<string, Task> openCandidate, Func<string, string, byte[], Task> openCSharpHls,
+        Func<string, Task> openCandidate,
+        Func<string, string, byte[], CancellationToken, Task<bool>> openCSharpHls,
         string? sampleDirectory)
     {
         Window window = new Window { Title = "C# source import — CircuitWeave Studio" };
@@ -568,9 +570,17 @@ internal static class HardwareSourceExportDialog
                         await receiptStream.WriteAsync(run.ProducerReceipt, actionToken);
                         await receiptStream.FlushAsync(actionToken);
                     }
-                    await openCSharpHls(run.PublicationPath, receipt.RequestSha256,
-                        run.ProducerReceipt.ToArray());
-                    run.KeepPublication();
+                    bool opened = await CSharpHlsPublicationHandoff.OpenAndKeepAsync(
+                        openToken => openCSharpHls(run.PublicationPath, receipt.RequestSha256,
+                            run.ProducerReceipt.ToArray(), openToken),
+                        actionToken, run.KeepPublication);
+                    if (!opened)
+                    {
+                        status.Text = actionToken.IsCancellationRequested
+                            ? "Core C# HLS open cancelled; the current workspace was not changed."
+                            : "Studio refused the Core publication; the current workspace was not changed.";
+                        return;
+                    }
                     resultPath = run.PublicationPath;
                     resultText.Text = "Core publication opened · Sources " + session.CapturedSourceTexts.Count +
                         " · HWIR " + session.Artifacts.Count(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) +
@@ -850,8 +860,17 @@ internal static class HardwareSourceExportDialog
                     }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
                     await WriteReceiptAsync(Path.Combine(publicationDirectory, "capture-host-receipt.json"),
                         captureReceiptEnvelope, actionToken);
-                    await openCSharpHls(run.PublicationPath, receipt.RequestSha256, run.ProducerReceipt.ToArray());
-                    run.KeepPublication();
+                    bool opened = await CSharpHlsPublicationHandoff.OpenAndKeepAsync(
+                        openToken => openCSharpHls(run.PublicationPath, receipt.RequestSha256,
+                            run.ProducerReceipt.ToArray(), openToken),
+                        actionToken, run.KeepPublication);
+                    if (!opened)
+                    {
+                        status.Text = actionToken.IsCancellationRequested
+                            ? "Core project open cancelled; the current workspace was not changed."
+                            : "Studio refused the Core project publication; the current workspace was not changed.";
+                        return;
+                    }
                     resultPath = run.PublicationPath;
                     resultText.Text = "Core project publication opened · Sources " + session.CapturedSourceTexts.Count +
                         " · HWIR " + session.Artifacts.Count(item => item.Artifact.Kind == StudioArtifactKind.HardwareIr) +
