@@ -42,30 +42,37 @@ jobs:
         run: dotnet restore CircuitWeave.Studio.UIv2.slnx
 
       - name: Build main UIv2 Release x64
+        id: uiv2_build
         shell: pwsh
         run: dotnet build CircuitWeave.Studio.UIv2.slnx -c Release -p:Platform=x64 --no-restore
 
       - name: Run ToolProviders fake-runner and negative suite
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         shell: pwsh
         run: dotnet run --project tests/CircuitWeave.Studio.ToolProviders.Smoke/CircuitWeave.Studio.ToolProviders.Smoke.csproj -c Release
 
       - name: Run EXT11 bounded regression suite
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         shell: pwsh
         run: dotnet run --project tests/CircuitWeave.Studio.EXT11.Performance/CircuitWeave.Studio.EXT11.Performance.csproj -c Release -- --test
 
       - name: Run EXT15 release-package security selftest
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         shell: pwsh
         run: dotnet run --project tests/CircuitWeave.Studio.EXT15.Release/CircuitWeave.Studio.EXT15.Release.csproj -c Release -- selftest
 
       - name: Run UIv2 pure contract smoke without starting the UI
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         shell: pwsh
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release
 
       - name: Run UIv2 consumer publication smoke without starting the UI
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         shell: pwsh
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.ConsumerE2E.Smoke -c Release
 
       - name: State untested boundaries
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         shell: pwsh
         run: |
           Write-Output 'No EDA tools run in this workflow; SDK setup and NuGet restore may use network access.'

@@ -563,31 +563,40 @@ try
         Check(updates.Count(e => e.Phase == StudioWorkspaceReloadPhase.Published) ==
               publishedBefore, "artifact notifications do not cause a reload cycle");
 
+        // A manual ReloadAsync awaits its own generation, not a later watcher
+        // generation that supersedes it. Wait for a terminal rejection from a
+        // generation started for this pointer before asserting retained identity.
+        async Task ReloadRejected(string what, Func<StudioWorkspaceReloadEventArgs, bool>? detail = null)
+        {
+            long before = coordinator.Generation;
+            await coordinator.ReloadAsync();
+            await Eventually(() => updates.Any(e => e.Generation > before &&
+                e.Phase == StudioWorkspaceReloadPhase.Rejected &&
+                (detail is null || detail(e))), what + ": terminal rejection");
+            Check(ReferenceEquals(coordinator.CurrentSession, stable), what + ": retained exact session");
+        }
+
         // Bad byte digest: preserve the previously validated session.
         var tampered = await Bundle("tampered", '6');
         await File.AppendAllTextAsync(tampered.RtlPath, "// modified after digest\n");
         await Publish(tampered.Manifest);
-        await coordinator.ReloadAsync();
-        Check(ReferenceEquals(coordinator.CurrentSession, stable) &&
-              updates.Any(e => e.Phase == StudioWorkspaceReloadPhase.Rejected &&
-                  (e.Diagnostic?.Contains("SHA-256", StringComparison.Ordinal) == true ||
-                   e.Diagnostic?.Contains("digest", StringComparison.OrdinalIgnoreCase) == true ||
-                   e.Diagnostic?.Contains("byte length differs", StringComparison.OrdinalIgnoreCase) == true)),
-            "hash mismatch rejects without partial replacement");
+        await ReloadRejected("hash mismatch rejects without partial replacement", e =>
+            e.Diagnostic?.Contains("SHA-256", StringComparison.Ordinal) == true ||
+            e.Diagnostic?.Contains("digest", StringComparison.OrdinalIgnoreCase) == true ||
+            e.Diagnostic?.Contains("byte length differs", StringComparison.OrdinalIgnoreCase) == true);
 
         // Incomplete folder and old manifest do not replace the snapshot.
         var missing = await Bundle("missing", '7');
         File.Delete(missing.HwirPath);
         await Publish(missing.Manifest);
-        await coordinator.ReloadAsync();
-        Check(ReferenceEquals(coordinator.CurrentSession, stable),
-            "manifest referencing incomplete folder rejected");
+        await ReloadRejected("manifest referencing incomplete folder rejected");
         var stale = await Bundle("stale", '8');
-        await Publish(stale.Manifest);
+        // Make the pointer invalid before it becomes observable. Publishing a
+        // valid snapshot and deleting its RTL afterward can legitimately race
+        // with a watcher that already captured all valid immutable bytes.
         File.Delete(stale.RtlPath);
-        await coordinator.ReloadAsync();
-        Check(ReferenceEquals(coordinator.CurrentSession, stable),
-            "deleted referenced artifact rejected");
+        await Publish(stale.Manifest);
+        await ReloadRejected("deleted referenced artifact rejected");
 
         // Directory link even when it resolves to an otherwise-valid inside snapshot.
         var link = Path.Combine(workspace, "snapshots", new string('f', 64));
@@ -609,9 +618,7 @@ try
                     a.Id == "hwir" ? a with { RelativePath = path } : a).ToArray()
             };
             await Publish(evil);
-            await coordinator.ReloadAsync();
-            Check(ReferenceEquals(coordinator.CurrentSession, stable),
-                "reparse link rejected before reading");
+            await ReloadRejected("reparse link rejected before reading");
         }
 
         // Scan succeeded, then an artifact was unlinked before the next Read.
@@ -621,9 +628,7 @@ try
         Check(File.Exists(checkedPath), "pre-read scan located artifact");
         File.Delete(checkedPath);
         await Publish(raced.Manifest);
-        await coordinator.ReloadAsync();
-        Check(ReferenceEquals(coordinator.CurrentSession, stable),
-            "file disappearing between scan and read never replaces snapshot");
+        await ReloadRejected("file disappearing between scan and read never replaces snapshot");
 
         // Two different artifact IDs naming one path must be rejected before capture,
     // even when both digests and lengths are individually correct.
@@ -638,16 +643,24 @@ try
     Check(!aliasImport.Success &&
           aliasImport.Error?.Contains("collid", StringComparison.OrdinalIgnoreCase) == true,
         "manifest artifact path alias rejected before snapshot capture");
-    await coordinator.ReloadAsync();
-    Check(ReferenceEquals(coordinator.CurrentSession, stable),
-        "path alias rejection retains previous session");
+    await ReloadRejected("path alias rejection retains previous session", e =>
+        e.Diagnostic?.Contains("collid", StringComparison.OrdinalIgnoreCase) == true);
 
     // Recovery from all failures: no sticky rejected state.
         var recovered = await Bundle("recovered", '0');
         await Publish(recovered.Manifest);
+        var recoveredImport = await loader.OpenAsync(manifestPath);
+        Check(recoveredImport.Success && recoveredImport.Value?.Project.ProjectId == "recovered" &&
+            recoveredImport.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly,
+            "recovery fixture directly admits through ordinary loader: " + recoveredImport.Error);
+        long recoveryBefore = coordinator.Generation;
         await coordinator.ReloadAsync();
-        Check(coordinator.CurrentSession?.Project.ProjectId == "recovered",
+        await Eventually(() => coordinator.CurrentSession?.Project.ProjectId == "recovered" &&
+            updates.Any(e => e.Generation > recoveryBefore && e.Phase == StudioWorkspaceReloadPhase.Published &&
+                e.CurrentSession?.Project.ProjectId == "recovered"),
             "valid snapshot replaces prior one after rejections");
+        Check(!ReferenceEquals(coordinator.CurrentSession, stable),
+            "recovery commits a new complete accepted session");
         Check(updates.Where(e => e.Phase == StudioWorkspaceReloadPhase.Published)
               .All(e => e.CurrentSession!.Graph.Trust == StudioDocumentTrust.StructuralOnly),
             "no publish promotes proof");

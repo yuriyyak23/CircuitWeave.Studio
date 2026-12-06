@@ -281,7 +281,7 @@ static void SelfTest()
         SignSidecar(traverse);
         Reject(() => ReleasePackage.Verify(traverse), "zip-slip entry rejected");
 
-        foreach (var (name, entryPath, attributes) in new[]
+        foreach (var (name, hostileEntryPath, attributes) in new[]
         {
             ("duplicate", "app/sample.js", 0),
             ("case-alias", "APP/SAMPLE.JS", 0),
@@ -295,7 +295,7 @@ static void SelfTest()
             File.Copy(package, hostile);
             using (var zip = ZipFile.Open(hostile, ZipArchiveMode.Update))
             {
-                var added = zip.CreateEntry(entryPath);
+                var added = zip.CreateEntry(hostileEntryPath);
                 added.ExternalAttributes = attributes;
                 using var output = added.Open();
                 output.Write("hostile"u8);

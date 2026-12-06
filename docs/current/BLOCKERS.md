@@ -37,3 +37,10 @@ See [A-01–16 crosswalk](../../src/CircuitWeave.Studio.UIv2/docs/unified-refact
 | Owner | Gate |
 |---|---|
 | P0 Studio release | Exact UIv2 managed entry correction implemented; prior real candidate failed, changed-head expanded selftest and actual publish/pack/verify NotRun at commit. Confirm actual PE/CLR facts and archive pins; no extension-only exemption or automatic fallback. Historical wire compatibility, signing, licenses, native clean host remain unestablished. |
+
+## V2-CI-03 correction after #129
+
+| Owner | Current gate and retry |
+|---|---|
+| P0 Studio QA/release | #129 EXT15 build failed CS0136; test variable corrected, actual package and expanded selftest pending exact-head execution. |
+| P0 Studio QA | Integration fixture corrected for mandatory rootProject/capture digest; negative and structural-only checks preserved. Reload recovery now waits for actual generation publication; historical race cause not independently reproduced. Both workflows retain failure while executing independent steps. Full gate remains open until exact-head success. |
