@@ -76,7 +76,7 @@ internal sealed record PreparedWorkspaceLoad(
 /// </summary>
 internal sealed class WorkspaceLoadCoordinator(
     Func<string, CancellationToken, Task<StudioLoadResult<StudioWorkspaceSession>>> openPublication,
-    Func<string, string, ReadOnlyMemory<byte>, CancellationToken, Task<StudioLoadResult<StudioWorkspaceSession>>> openProducerPublication,
+    Func<string, string, ReadOnlyMemory<byte>, CancellationToken, Task<ProducerPublicationLoad>> openProducerPublication,
     Func<StudioWorkspaceSession, CancellationToken, Task<BindingMatrixSnapshot>> readBindings,
     Func<string, CancellationToken, Task<StudioSolutionFile>>? readSolution = null)
 {
@@ -106,7 +106,11 @@ internal sealed class WorkspaceLoadCoordinator(
             string publication = solution?.Publication ?? request.Candidate;
             StudioLoadResult<StudioWorkspaceSession> response;
             if (request.ProducerReceiptBytes is { } receipt && request.ProducerRequestSha256 is { } digest)
-                response = await openProducerPublication(publication, digest, receipt, token).ConfigureAwait(false);
+            {
+                ProducerPublicationLoad producer = await openProducerPublication(publication, digest, receipt, token).ConfigureAwait(false);
+                response = producer.Result;
+                observed = producer.ObservedPublication;
+            }
             else
             {
                 ordinaryValidation = publication;
@@ -116,7 +120,7 @@ internal sealed class WorkspaceLoadCoordinator(
             if (response.Success) observed = response.Value;
             token.ThrowIfCancellationRequested();
             if (!response.Success || response.Value is null)
-                return WorkspaceLoadResult.Refused(response.Error ?? "Publication not accepted", ordinaryValidation);
+                return WorkspaceLoadResult.Refused(response.Error ?? "Publication not accepted", ordinaryValidation, observed);
             ordinaryValidation = null; // later projection failures are not byte revalidation failures
             StudioWorkspaceSession session = response.Value;
             if (request.ExpectedProjectId is not null &&

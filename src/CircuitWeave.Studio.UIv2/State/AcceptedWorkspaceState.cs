@@ -91,8 +91,9 @@ internal sealed class AcceptedWorkspaceState
         AcceptedWorkspaceIdentity<StudioWorkspaceSession> expected, ProjectLoadGate gate,
         OperationTicket ticket, WorkspaceLoadResult outcome)
     {
-        if (!Identity.Matches(expected.Session, expected.Revision) || !gate.IsCurrent(ticket) ||
-            outcome.Status is not (WorkspaceLoadStatus.Refused or WorkspaceLoadStatus.Cancelled))
+        if (!Identity.Matches(expected.Session, expected.Revision) || !gate.Owns(ticket) ||
+            outcome.Status is not (WorkspaceLoadStatus.Refused or WorkspaceLoadStatus.Cancelled) ||
+            (!gate.IsCurrent(ticket) && outcome.Status != WorkspaceLoadStatus.Cancelled))
             return null;
         bool revalidationRefused = outcome.Status == WorkspaceLoadStatus.Refused &&
             Path is { } current && outcome.RevalidationPath is { } attempted && SamePath(current, attempted);
