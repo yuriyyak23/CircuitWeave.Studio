@@ -1,8 +1,10 @@
-# 10 — Верификация внешнего аудита от 2026-12-06
+# 10 — Историческая верификация внешнего аудита от 2026-12-06
 
 [Реестр v2](08_EXECUTION_AND_ACCEPTANCE.md) · [traceability](09_TRACEABILITY.md). Это приложение с доказательствами и уточнениями **существующих** пакетов, не отдельная дорожная карта. A-01–A-16 ниже — идентификаторы внешнего отчёта, не новые acceptance gates A0–A8 и не замена AUD-01–07.
 
 ## Метод и границы
+
+Все SHA, CI facts и статусы ниже относятся только к проверенному срезу 2026-12-06 и не описывают текущее дерево. Текущий режимный intent-срез UIv2 от 2026-12-07 записан в [03](03_POLICY_AND_PROTOTYPE.md), [08](08_EXECUTION_AND_ACCEPTANCE.md) и [09](09_TRACEABILITY.md).
 
 Вход: предоставленный владельцем Markdown «ChatGPT_#Комплексныйархитек_20261206-0413.md», SHA-256 исходного файла `08a2cf7bd36ddedd795afe7190958175fde694a6d791709f37ea5ac00acb39ca`, 1961 строка; разделы I–X и реестр A-01–16. Исходный отчёт привязан к Studio 716b64b, до merge #126/127. Повторно проверенная база: [Studio 8d828553487904c20ab521fdb3ae7433d69d20dc](https://github.com/yuriyyak23/CircuitWeave.Studio/commit/8d828553487904c20ab521fdb3ae7433d69d20dc), [Core 2e8ad11](https://github.com/yuriyyak23/CircuitWeave/commit/2e8ad11dd5da64380ad74dac7f3bc09433c13fcf), [HB 93c0f6b](https://github.com/yuriyyak23/HybridCPU-Compilers/commit/93c0f6b5a3aa0f0f685e56fc1ecd2817b73b261e). Studio #126/#127 merged; no open PR/issues in Studio/Core; HB open [#38](https://github.com/yuriyyak23/HybridCPU-Compilers/issues/38), [#40](https://github.com/yuriyyak23/HybridCPU-Compilers/issues/40).
 
@@ -29,7 +31,7 @@
 | A-15 P2 | Confirmed bounded direct scalar lowering [frontend](https://github.com/yuriyyak23/CircuitWeave/blob/2e8ad11dd5da64380ad74dac7f3bc09433c13fcf/src/CircuitWeave.Frontend.Roslyn/BoundedRoslynHardwareFrontend.cs#L1042-L1417) with 64-node budget; [sequential preflight](https://github.com/yuriyyak23/CircuitWeave/blob/2e8ad11dd5da64380ad74dac7f3bc09433c13fcf/src/CircuitWeave.HWIR/SequentialIntentPreflight.cs#L335-L336) returns Blocked. General CFG/SSA/temporal support not established; expansion risk is design judgement. | V2-S01/02/03/04 external S1–S7: incremental Core typed behavior/schedule/structure with independent oracle, preserve current scalar/Canonical HWIR; no semantic inference in UI, no speculative mandatory rewrite. |
 | A-16 P2 | Confirmed [Core request](https://github.com/yuriyyak23/CircuitWeave/blob/2e8ad11dd5da64380ad74dac7f3bc09433c13fcf/src/CircuitWeave.Cli/CSharpHlsRequestV2.cs#L88-L110) versions v2–v17, 384 MiB ceiling; [HB adapter](https://github.com/yuriyyak23/HybridCPU-Compilers/blob/93c0f6b5a3aa0f0f685e56fc1ecd2817b73b261e/Compilers/HybridCPU_Compiler/HardwareBridge/SourceSnapshot/CoreHlsSdkProjectCaptureAdapterV1.cs#L8-L24) capture v1–v11, explicitly no MSBuild evaluation/raw Csc reinterpretation. Version count alone not a defect. | V2-COMPAT-02/PUBLISH-01/ENG-01: record producer/consumer version matrix, digest domains and required vs optional capabilities; consider additive attachment profiles only after owner contract/paired migration evidence; no removal of old readers. |
 
-## 2. Updated CI facts (do not transfer PASS across revisions)
+## 2. Historical CI facts bound to audited revisions (do not transfer PASS across revisions)
 
 - Core exact HEAD: 3 success / 6 failure workflows observed. [CW-INT-01](https://github.com/yuriyyak23/CircuitWeave/actions/runs/47587324501), [P04](https://github.com/yuriyyak23/CircuitWeave/actions/runs/47587324500), [P06](https://github.com/yuriyyak23/CircuitWeave/actions/runs/47587324560) successful; net11-scaffold, CW-INT-03, P14, P15 fail as above. [EXT-CW03](https://github.com/yuriyyak23/CircuitWeave/actions/runs/47587322323), [EXT-CW10](https://github.com/yuriyyak23/CircuitWeave/actions/runs/47587323272) failure with empty job arrays; cause EvidenceUnavailable; Core owner investigate workflow diagnostics. Counts are not maturity percentages.
 - HB exact HEAD: both workflows failed; see A-03/A-09. Independent acceptance remains blocked for that scope.

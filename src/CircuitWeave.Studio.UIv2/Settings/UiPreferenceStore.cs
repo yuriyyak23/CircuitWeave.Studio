@@ -6,6 +6,7 @@ using CircuitWeave.Studio.UIv2.Localization;
 namespace CircuitWeave.Studio.UIv2.Settings;
 
 public enum UiThemeChoice { System, Light, Dark }
+public enum UiCSharpHlsModePreference { LegacyStrict, Prototype, Engineering, Qualification, Invalid }
 
 /// <summary>Only UI preferences and untrusted path hints. No tool pins or approval.</summary>
 public sealed record UiUserPreferences(
@@ -13,6 +14,7 @@ public sealed record UiUserPreferences(
     string? ProfilePath = null, string? ReportPath = null, string? InstallRoot = null)
 {
     public IReadOnlyList<string> Recent { get; init; } = [];
+    public UiCSharpHlsModePreference CSharpHlsRequestedMode { get; init; } = UiCSharpHlsModePreference.LegacyStrict;
     public static UiUserPreferences Default { get; } =
         new(UiLanguage.English, UiThemeChoice.System, VisualDensity.Balanced, true);
 }
@@ -27,7 +29,7 @@ public static class UiPreferenceStore
     public const int MaxBytes = 16 * 1024;
     private sealed record Payload(int Version, string Language, string Theme, string Density,
         bool ReducedMotion, string? ProfilePath, string? ReportPath, string? InstallRoot,
-        string[]? Recent);
+        string[]? Recent, string? CSharpHlsRequestedMode = null);
 
     public static string LocalPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -35,11 +37,14 @@ public static class UiPreferenceStore
 
     public static UiUserPreferences Parse(string? json)
     {
-        if (string.IsNullOrWhiteSpace(json) || json.Length > MaxBytes) return UiUserPreferences.Default;
+        if (string.IsNullOrWhiteSpace(json)) return UiUserPreferences.Default with
+            { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Invalid };
+        if (json.Length > MaxBytes) return UiUserPreferences.Default with
+            { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Invalid };
         try
         {
             Payload? p = JsonSerializer.Deserialize<Payload>(json);
-            if (p is null || p.Version != 1 ||
+            if (p is null || p.Version is not (1 or 2) ||
                 !Enum.TryParse(p.Language, false, out UiLanguage language) ||
                 !Enum.IsDefined(language) ||
                 !Enum.TryParse(p.Theme, false, out UiThemeChoice theme) ||
@@ -51,15 +56,25 @@ public static class UiPreferenceStore
                 !ValidHint(p.ReportPath, "installation-report.json") ||
                 !ValidHint(p.InstallRoot, null) ||
                 p.Recent.Any(r => string.IsNullOrWhiteSpace(r) || !ValidHint(r, "studio.project.json")))
-                return UiUserPreferences.Default;
+                return UiUserPreferences.Default with
+                    { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Invalid };
+            UiCSharpHlsModePreference requestedMode = p.Version == 1 && p.CSharpHlsRequestedMode is null
+                ? UiCSharpHlsModePreference.LegacyStrict
+                : p.Version == 1
+                    ? UiCSharpHlsModePreference.Invalid
+                : Enum.TryParse(p.CSharpHlsRequestedMode, false,
+                    out UiCSharpHlsModePreference parsedMode) && Enum.IsDefined(parsedMode)
+                    ? parsedMode
+                    : UiCSharpHlsModePreference.Invalid;
             return new UiUserPreferences(language, theme, density, p.ReducedMotion,
                 p.ProfilePath, p.ReportPath, p.InstallRoot)
             {
+                CSharpHlsRequestedMode = requestedMode,
                 Recent = p.Recent.Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxRecent).ToArray()
             };
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException or ArgumentException)
-        { return UiUserPreferences.Default; }
+        { return UiUserPreferences.Default with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Invalid }; }
     }
 
     internal static UiUserPreferences? StagePickedPath(
@@ -99,11 +114,47 @@ public static class UiPreferenceStore
             StringSplitOptions.RemoveEmptyEntries))
         {
             current = Path.Combine(current, part);
-            if ((File.Exists(current) || Directory.Exists(current)) &&
-                (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+            if (!TryGetReparsePoint(current, out bool isReparsePoint) || isReparsePoint)
                 return false;
         }
         return true;
+    }
+
+    private static bool TryGetReparsePoint(string path, out bool isReparsePoint)
+    {
+        try
+        {
+            isReparsePoint = (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+            return true;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // ResolveLinkTarget(false) inspects the link itself and returns it even when
+            // its target is absent; File.Exists/Directory.Exists do not provide that fact.
+            try
+            {
+                isReparsePoint = new FileInfo(path).ResolveLinkTarget(returnFinalTarget: false) is not null ||
+                    new DirectoryInfo(path).ResolveLinkTarget(returnFinalTarget: false) is not null;
+                return true;
+            }
+            catch (Exception linkEx) when (linkEx is FileNotFoundException or DirectoryNotFoundException)
+            {
+                isReparsePoint = false;
+                return true;
+            }
+            catch (Exception linkEx) when (linkEx is IOException or UnauthorizedAccessException or
+                ArgumentException or NotSupportedException)
+            {
+                isReparsePoint = false;
+                return false;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            ArgumentException or NotSupportedException)
+        {
+            isReparsePoint = false;
+            return false;
+        }
     }
 
     public static UiUserPreferences Load(string? file = null)
@@ -111,19 +162,23 @@ public static class UiPreferenceStore
         try
         {
             string path = file ?? LocalPath;
-            if (!Path.IsPathFullyQualified(path) || !NoLinksInExistingComponents(path) ||
-                !File.Exists(path)) return UiUserPreferences.Default;
+            if (!Path.IsPathFullyQualified(path)) return RefusedPreference();
+            if (!NoLinksInExistingComponents(path)) return RefusedPreference();
+            if (!File.Exists(path)) return UiUserPreferences.Default;
             using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (stream.Length is <= 0 or > MaxBytes) return UiUserPreferences.Default;
+            if (stream.Length is <= 0 or > MaxBytes) return RefusedPreference();
             byte[] bytes = new byte[(int)stream.Length];
             stream.ReadExactly(bytes);
-            if (stream.ReadByte() != -1) return UiUserPreferences.Default;
+            if (stream.ReadByte() != -1) return RefusedPreference();
             return Parse(System.Text.Encoding.UTF8.GetString(bytes));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException
             or ArgumentException or NotSupportedException)
-        { return UiUserPreferences.Default; }
+        { return RefusedPreference(); }
     }
+
+    private static UiUserPreferences RefusedPreference() => UiUserPreferences.Default with
+        { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Invalid };
 
     public static UiUserPreferences RememberAccepted(UiUserPreferences current, string path)
     {
@@ -145,6 +200,7 @@ public static class UiPreferenceStore
                 throw new InvalidDataException("Missing Recent list.");
             if (!Enum.IsDefined(value.Language) || !Enum.IsDefined(value.Theme) ||
                 !Enum.IsDefined(value.Density) ||
+                !Enum.IsDefined(value.CSharpHlsRequestedMode) ||
                 recent.Length > MaxRecent ||
                 !ValidHint(value.ProfilePath, "external-tools.local.json") ||
                 !ValidHint(value.ReportPath, "installation-report.json") ||
@@ -156,10 +212,10 @@ public static class UiPreferenceStore
             if (!NoLinksInExistingComponents(directory)) throw new InvalidDataException();
             Directory.CreateDirectory(directory);
             if (!NoLinksInExistingComponents(path)) throw new InvalidDataException();
-            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new Payload(1,
+            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new Payload(2,
                 value.Language.ToString(), value.Theme.ToString(), value.Density.ToString(),
                 value.ReducedMotion, value.ProfilePath, value.ReportPath, value.InstallRoot,
-                recent));
+                recent, value.CSharpHlsRequestedMode.ToString()));
             if (bytes.Length > MaxBytes) throw new InvalidDataException();
             temporary = Path.Combine(directory, ".uiv2-" + Guid.NewGuid().ToString("N") + ".tmp");
             using (FileStream stream = new(temporary, FileMode.CreateNew, FileAccess.Write,

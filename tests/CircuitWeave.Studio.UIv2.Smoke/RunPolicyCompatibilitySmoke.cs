@@ -5,6 +5,7 @@ using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Import;
 using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.UIv2.Safety;
+using CircuitWeave.Studio.UIv2.Settings;
 
 internal static class RunPolicyCompatibilitySmoke
 {
@@ -26,6 +27,14 @@ internal static class RunPolicyCompatibilitySmoke
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute(null) == StudioRunPolicyRouteStatus.LegacyStrictRouteSupported,
             "absence selects the existing strict route, not Qualification");
         CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(null);
+        Check(RunPolicyPresentation.ToCoordinatorMode(UiCSharpHlsModePreference.LegacyStrict) is null &&
+              RunPolicyPresentation.ToCoordinatorMode(UiCSharpHlsModePreference.Prototype) == StudioCSharpHlsValidationMode.Prototype &&
+              RunPolicyPresentation.ToCoordinatorMode(UiCSharpHlsModePreference.Engineering) == StudioCSharpHlsValidationMode.Engineering &&
+              RunPolicyPresentation.ToCoordinatorMode(UiCSharpHlsModePreference.Qualification) == StudioCSharpHlsValidationMode.Qualification &&
+              CSharpHlsRunPolicyCompatibility.AssessRoute(
+                  RunPolicyPresentation.ToCoordinatorMode(UiCSharpHlsModePreference.Invalid)) ==
+                  StudioRunPolicyRouteStatus.InvalidRequestedMode,
+            "preference maps explicit modes without fallback; unknown stays invalid");
         Check(RunPolicyPresentation.Modes.SequenceEqual(Enum.GetValues<StudioCSharpHlsValidationMode>()),
             "three validation modes");
         Check(RunPolicyPresentation.ExecutionModels.Select(x => x.ToString()).SequenceEqual(

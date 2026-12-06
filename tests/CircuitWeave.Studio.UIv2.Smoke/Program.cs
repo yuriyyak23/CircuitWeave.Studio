@@ -504,12 +504,53 @@ Check(WorkspaceShortcutIndex.Resolve("F", true, false, false) ==
 
 // UXV2-SETTINGS: three focused, TEST-ONLY checks. No published bytes or EDA execution.
 var defaults = UiUserPreferences.Default;
-Check(UiPreferenceStore.Parse("{\"Version\":2,\"Language\":\"Russian\"}") == defaults &&
-      UiPreferenceStore.Parse("{bad-json") == defaults &&
+var malformedModePreferences = UiPreferenceStore.Parse("{bad-json");
+var unknownModePreferences = UiPreferenceStore.Parse(
+    "{\"Version\":2,\"Language\":\"English\",\"Theme\":\"System\",\"Density\":\"Balanced\",\"ReducedMotion\":true," +
+    "\"ProfilePath\":null,\"ReportPath\":null,\"InstallRoot\":null,\"Recent\":[],\"CSharpHlsRequestedMode\":\"Unknown\"}");
+var structurallyInvalidV1Preferences = UiPreferenceStore.Parse(
+    "{\"Version\":1,\"Language\":\"English\",\"Theme\":\"Unknown\",\"Density\":\"Balanced\",\"ReducedMotion\":true,\"Recent\":[]}");
+Check(UiPreferenceStore.Parse("{\"Version\":1,\"Language\":\"Russian\",\"Theme\":\"Dark\",\"Density\":\"Compact\",\"ReducedMotion\":true,\"Recent\":[]}")
+          .CSharpHlsRequestedMode == UiCSharpHlsModePreference.LegacyStrict &&
+      defaults.CSharpHlsRequestedMode == UiCSharpHlsModePreference.LegacyStrict &&
+      structurallyInvalidV1Preferences.CSharpHlsRequestedMode == UiCSharpHlsModePreference.Invalid &&
+      malformedModePreferences.CSharpHlsRequestedMode == UiCSharpHlsModePreference.Invalid &&
+      unknownModePreferences.CSharpHlsRequestedMode == UiCSharpHlsModePreference.Invalid &&
       UiPreferenceStore.Load(Path.Combine(Path.GetTempPath(), "nonexistent-uiv2-settings-" +
           Guid.NewGuid().ToString("N"), "settings.json")) == defaults &&
       !PassiveSetupInspection.NotRun.Approved,
-    "SET: malformed/missing local setting falls back; no approval is granted");
+    "SET: v1/missing settings retain legacy strict; malformed or unknown mode refuses without approval");
+
+string danglingLinkRoot = Path.Combine(Path.GetTempPath(), "cwstudio-dangling-mode-link-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(danglingLinkRoot);
+string danglingLinkPath = Path.Combine(danglingLinkRoot, "preferences.json");
+bool danglingLinkCreated = false;
+try
+{
+    File.CreateSymbolicLink(danglingLinkPath, Path.Combine(danglingLinkRoot, "missing-target.json"));
+    danglingLinkCreated = true;
+}
+catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or NotSupportedException)
+{
+    Console.WriteLine("SKIP dangling preference symlink check: this Windows account cannot create the temporary link.");
+}
+if (danglingLinkCreated)
+{
+    try
+    {
+        Check(UiPreferenceStore.Load(danglingLinkPath).CSharpHlsRequestedMode == UiCSharpHlsModePreference.Invalid,
+            "SET: dangling preference symlink refuses instead of selecting LegacyStrict");
+    }
+    finally
+    {
+        File.Delete(danglingLinkPath);
+        Directory.Delete(danglingLinkRoot);
+    }
+}
+else
+{
+    Directory.Delete(danglingLinkRoot);
+}
 
 string pickedSetupProfile = Path.Combine(Path.GetTempPath(), "external-tools.local.json");
 using (var setupPickerGate = new ProjectLoadGate())
@@ -546,6 +587,7 @@ var persistDraft = defaults with
 {
     Language = UiLanguage.Russian, Theme = UiThemeChoice.Dark,
     Density = VisualDensity.Compact, ReducedMotion = false,
+    CSharpHlsRequestedMode = UiCSharpHlsModePreference.Engineering,
     ProfilePath = pickedSetupProfile,
     Recent = [Path.Combine(Path.GetTempPath(), "fixture", "studio.project.json")]
 };
@@ -553,10 +595,14 @@ try
 {
     bool saved = UiPreferenceStore.TrySave(persistDraft, out _, settingsFile);
     var reopened = UiPreferenceStore.Load(settingsFile);
+    string serializedSettings = Encoding.UTF8.GetString(File.ReadAllBytes(settingsFile));
     Check(saved && reopened.Language == persistDraft.Language && reopened.Theme == persistDraft.Theme &&
           reopened.Density == persistDraft.Density && reopened.ReducedMotion == persistDraft.ReducedMotion &&
-          reopened.ProfilePath == persistDraft.ProfilePath && reopened.Recent.SequenceEqual(persistDraft.Recent),
-        "SET: saved theme, language, density, motion and tool profile hint survive reopening the local settings file");
+          reopened.CSharpHlsRequestedMode == persistDraft.CSharpHlsRequestedMode &&
+          reopened.ProfilePath == persistDraft.ProfilePath && reopened.Recent.SequenceEqual(persistDraft.Recent) &&
+          serializedSettings.Contains("\"Version\":2", StringComparison.Ordinal) &&
+          serializedSettings.Contains("\"CSharpHlsRequestedMode\":\"Engineering\"", StringComparison.Ordinal),
+        "SET: versioned requested mode and UI preferences survive reopening the local settings file");
     byte[] validSettings = File.ReadAllBytes(settingsFile);
     bool rejectedNullRecent = !UiPreferenceStore.TrySave(persistDraft with { Recent = null! }, out _, settingsFile);
     Check(rejectedNullRecent && File.ReadAllBytes(settingsFile).SequenceEqual(validSettings) &&

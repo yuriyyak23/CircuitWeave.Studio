@@ -29,7 +29,7 @@ U4–U6 viewers can be developed on existing validated data independently of U2.
 
 ### Текущий срез U1
 
-UI-AUD / UI-STATE / UI-LIFE: InProgress — exact per-gate ticket ownership and Icarus shutdown cancellation, see [00](00_ARCHITECTURE.md) and [06](06_TOOLS_AND_LIFECYCLE.md). New smoke execution NotRun on the changed revision until CI. UI-MODE/UI-COMPAT remain dependent on Core U0-B/U1-CW1; no new runtime policy is asserted.
+UI-AUD / UI-STATE / UI-LIFE: consult the current v2 execution register; this paragraph is the earlier implementation snapshot. UI-MODE/UI-COMPAT also have a 2026-12-07 preference-intent slice: preference v2 persists requested mode and coordinator forwarding/refusal passed 1,446 focused pure-contract checks. This does not activate a runtime policy; P/E/Q remain Blocked/NotRun pending approved Core/HB contract and atomic publication binding. See [01](01_MODES_AND_CONTRACTS.md) and [v2 traceability](../unified-refactoring-v2/09_TRACEABILITY.md).
 
 UI-STATE-02 implemented as a reviewable slice: typed tickets, accepted reference/revision identity, guarded physical dispatcher delivery and shared invalidation; new smoke checks queued completion/finally and replacement. UI-STATE and UI-LIFE overall remain InProgress; build/tests/native on changed HEAD NotRun until observed. See [00](00_ARCHITECTURE.md) and [06](06_TOOLS_AND_LIFECYCLE.md).
 
@@ -43,7 +43,7 @@ UI-STATE-06: Implemented (review/CI pending) — shared physical/instrument lane
 
 UI-STATE-07: Implemented (CI/native pending) — owned root and dialog operations, exact approval cancellation, provider viewer lifetime, owner Graphviz fix preserved. Dedicated `--owned-operation-state` smoke (17 checks) before full suite; eight fake viewer lifetime checks in ToolProviders smoke. Native close during pending picker, approval, capture, generator, producer, publication commit and viewer job cleanup still required; no global UI-LIFE acceptance claim.
 
-UI-MODE-01 / UI-COMPAT-01: Implemented (CI pending), consumer-first only. Typed pair check against explicit mode and independent expected session; raw sidecar digest observation; all explicit P/E/Q launch requests refused in the actual coordinator before host/approval. Legacy strict remains, no policy result binding or selector. Dedicated `--run-policy-compatibility` smoke (48 checks), shared Studio fixture, Core ADR-0023 proposed, actual production CLI CWHLS2010. Broader UI-MODE/UI-COMPAT remain blocked on owner/atomic binding/paired capability. See [01](01_MODES_AND_CONTRACTS.md).
+UI-MODE-01 / UI-COMPAT-01: earlier consumer-first reader/refusal evidence is revision-scoped. Current preference v2 is persisted and forwarded; 1,446 focused pure-contract checks passed (log/hash in [v2 traceability](../unified-refactoring-v2/09_TRACEABILITY.md)). Coordinator still refuses explicit P/E/Q before host/profile/approval with `PolicyPublicationUnavailable`; effective mode is NotEstablished. Core ADR-0023 remains Proposed, and the producer route, paired capability contract and atomic policy-result binding remain Blocked/NotRun. Legacy omission remains strict, not Qualification; no downgrade or promotion.
 
 ## Test strategy — distinct gates
 

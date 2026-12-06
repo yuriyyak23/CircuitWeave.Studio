@@ -6,7 +6,7 @@
 |---|---|---|---|
 | UI-AUD | PR #117 targeted inventory; v1 00 | CI-01/02/03, AUD-01, ACCEPT-01; A0/all inventory | Partial |
 | UI-STATE | #117–123; 126 isolated STATE checks PASS | STATE-01/02, LIFE-01/02, NATIVE-01; A3/A6 | Advanced |
-| UI-MODE | #124, 48 compatibility checks shared with UI-COMPAT | MODE-02, STATE-02, PUBLISH-01, ENG-01, QUAL-01; A1 | Blocked |
+| UI-MODE | #124 reader/refusal baseline; 2026-12-07 preference v2 persisted and forwarded; 1,446 focused pure-contract checks passed | MODE-02, STATE-02, PUBLISH-01, ENG-01, QUAL-01; A1 | Blocked; request intent works, producer route NotRun |
 | UI-COMPAT | typed reader/refusal #124; seven shared result refusals, five shared session refusals and six byte-identical session/result boundary vectors pass in Core/HB/Studio readers | COMPAT-02, MODE-02, negotiated reader/writer contract, actual paired P/E/Q; A1 | Blocked (reader-only prep passed; full version/capability matrix and activation open) |
 | UI-PROJECT | legacy import/draft export | PROJECT-01, X-CAPTURE, NATIVE-P; A2 | Partial |
 | UI-TOOL | existing providers; fake/negative PASS | LIFE-03, NATIVE-01; A5 | Advanced |
@@ -28,6 +28,10 @@
 | UI-QUAL | existing evidence/experiments not new qualification | QUAL-01, S07/S08; A8 | Blocked |
 
 All short names above refer to V2- prefix in register. 3 Advanced, 13 Partial, 6 Blocked; no full v1 acceptance inferred. Existing old feature historical evidence retained on original scope.
+
+## Current UIv2 mode-intent evidence (2026-12-07)
+
+Settings persists an explicit requested mode (preference payload v2; v1 without mode means LegacyStrict; malformed/unknown remains Invalid) and forwards it to the existing coordinator. Focused non-GUI smoke: 1,446 pure contract checks passed, exit 0. Log: [`TempEnv/uiv2-mode-preference-smoke-20261207.log`](../../../../TempEnv/uiv2-mode-preference-smoke-20261207.log), 7,694 bytes, SHA-256 `74010bd89b5d70b9b25ba14e95da30cd690d307770111a1dd688d481db867c5d`. P/E/Q remain refused with `PolicyPublicationUnavailable` before host/profile/approval; effective mode is `NotEstablished`. This does not close V2-MODE-02, COMPAT-02, PUBLISH-01, or native acceptance. Core ADR-0023 is Proposed; legacy omission remains strict, with no automatic downgrade or promotion.
 
 ## Audit findings closure matrix
 

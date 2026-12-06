@@ -26,7 +26,8 @@ internal static class HardwareSourceExportDialog
     public static async Task ShowAsync(Window owner, Func<string?> acceptedPath, Func<string, CancellationToken, Task<bool>> openDraft,
         Func<string, CancellationToken, Task<bool>> openCandidate,
         Func<string, string, byte[], CancellationToken, Task<bool>> openCSharpHls,
-        string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed)
+        string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed,
+        StudioCSharpHlsValidationMode? requestedMode = null)
     {
         if (Interlocked.Exchange(ref _active, 1) != 0) return;
         try
@@ -35,7 +36,7 @@ internal static class HardwareSourceExportDialog
             string? input = await PickInputAsync(owner);
             if (input is null || ownerToken.IsCancellationRequested) return;
             await ShowWorkspaceAsync(owner, input, acceptedPath, openDraft, openCandidate,
-                openCSharpHls, sampleDirectory, ownerToken, reportCleanupUnconfirmed);
+                openCSharpHls, sampleDirectory, ownerToken, reportCleanupUnconfirmed, requestedMode);
         }
         catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
         {
@@ -71,7 +72,8 @@ internal static class HardwareSourceExportDialog
     private static async Task ShowWorkspaceAsync(Window owner, string input, Func<string?> acceptedPath, Func<string, CancellationToken, Task<bool>> openDraft,
         Func<string, CancellationToken, Task<bool>> openCandidate,
         Func<string, string, byte[], CancellationToken, Task<bool>> openCSharpHls,
-        string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed)
+        string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed,
+        StudioCSharpHlsValidationMode? requestedMode)
     {
         Window window = new Window { Title = "C# source import — CircuitWeave Studio" };
         var dispatcher = window.DispatcherQueue;
@@ -595,7 +597,9 @@ internal static class HardwareSourceExportDialog
                         ContentDialog approval = new()
                         {
                             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
-                            Title = "Run pinned Core C# HLS producer (legacy strict route)?",
+                            Title = requestedMode is null
+                                ? "Run pinned Core C# HLS producer (legacy strict route)?"
+                                : "Run pinned Core C# HLS producer (" + requestedMode + ")?",
                             Content = new TextBlock
                             {
                                 TextWrapping = TextWrapping.Wrap,
@@ -611,7 +615,7 @@ internal static class HardwareSourceExportDialog
                             CloseButtonText = "Cancel"
                         };
                         return await ConfirmAsync(approval, actionToken);
-                    }), actionToken);
+                    }), actionToken, requestedMode: requestedMode);
                 if (run is null)
                 {
                     if (!Retired()) status.Text = "Core C# HLS run cancelled before execution; current publication is unchanged.";
@@ -828,7 +832,9 @@ internal static class HardwareSourceExportDialog
                         ContentDialog producerApproval = new()
                         {
                             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
-                            Title = "Run pinned Core C# HLS producer (legacy strict route)?",
+                            Title = requestedMode is null
+                                ? "Run pinned Core C# HLS producer (legacy strict route)?"
+                                : "Run pinned Core C# HLS producer (" + requestedMode + ")?",
                             Content = new TextBlock
                             {
                                 TextWrapping = TextWrapping.Wrap,
@@ -874,7 +880,7 @@ internal static class HardwareSourceExportDialog
                         };
                         return await ConfirmAsync(routeApproval, actionToken)
                             ? routePreview.ApproveOnce() : null;
-                    }));
+                    }), requestedMode: requestedMode);
                 if (run is null)
                 {
                     if (!Retired()) status.Text = "Core project capture, generator route or producer cancelled; current publication is unchanged.";
@@ -1044,6 +1050,15 @@ internal static class HardwareSourceExportDialog
 
         StackPanel header = new StackPanel { Spacing = 6 };
         header.Children.Add(inputText); header.Children.Add(scopeText);
+        string requestedModeLabel = requestedMode?.ToString() ?? "LegacyStrict";
+        string effectiveModeLabel = "NotEstablished until a run receipt is admitted";
+        header.Children.Add(new TextBlock
+        {
+            Text = "Requested validation mode: " + requestedModeLabel +
+                " · effective mode: " + effectiveModeLabel +
+                (requestedMode is null ? string.Empty : " · route Blocked / NotRun; no automatic fallback"),
+            TextWrapping = TextWrapping.Wrap
+        });
         header.Children.Add(new TextBlock { Text = "Analyze approves the displayed folders for reading. Passive inventory is incomplete; no MSBuild, restore or compiler is run.", TextWrapping = TextWrapping.Wrap });
         header.Children.Add(new TextBlock { Text = "Draft coverage: ExplicitFilesOnly. Full project evaluation is unavailable on this passive route; compile items, conditions, ProjectReference closure, defines, generated sources and package references are not admitted.", TextWrapping = TextWrapping.Wrap });
         header.Children.Add(new TextBlock { Text = "Draft export remains passive and does not capture the evaluated compilation. Build from Core request runs a frozen versioned request. Capture project and build Core C# HLS evaluates a selected .csproj from the approved read root only when a separate hash-pinned Linux SDK/MSBuild/reference-pack runtime is configured; semantic root, intent, target, toolchain and companion bytes come from the selected versioned context. Both actions use explicit one-use approvals and the ordinary publication loader. The Intel 8080 action remains a specialized candidate route.", TextWrapping = TextWrapping.Wrap });

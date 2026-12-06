@@ -1,5 +1,6 @@
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Localization;
+using CircuitWeave.Studio.UIv2.Settings;
 
 namespace CircuitWeave.Studio.UIv2.Safety;
 
@@ -12,6 +13,35 @@ internal static class RunPolicyPresentation
         Array.AsReadOnly(Enum.GetValues<StudioCSharpHlsValidationMode>());
     public static IReadOnlyList<HlsExecutionModel> ExecutionModels { get; } =
         Array.AsReadOnly(Enum.GetValues<HlsExecutionModel>());
+
+    public static StudioCSharpHlsValidationMode? ToCoordinatorMode(UiCSharpHlsModePreference preference) => preference switch
+    {
+        UiCSharpHlsModePreference.LegacyStrict => null,
+        UiCSharpHlsModePreference.Prototype => StudioCSharpHlsValidationMode.Prototype,
+        UiCSharpHlsModePreference.Engineering => StudioCSharpHlsValidationMode.Engineering,
+        UiCSharpHlsModePreference.Qualification => StudioCSharpHlsValidationMode.Qualification,
+        // Preserve an unknown persisted request as an invalid explicit request. The
+        // coordinator rejects it before opening a host or invoking approval.
+        _ => (StudioCSharpHlsValidationMode)99
+    };
+
+    public static string RequestedAvailability(UiCSharpHlsModePreference preference, UiLanguage language) => preference switch
+    {
+        UiCSharpHlsModePreference.LegacyStrict => LegacyRoute(language),
+        UiCSharpHlsModePreference.Prototype => Availability(StudioCSharpHlsValidationMode.Prototype, language),
+        UiCSharpHlsModePreference.Engineering => Availability(StudioCSharpHlsValidationMode.Engineering, language),
+        UiCSharpHlsModePreference.Qualification => Availability(StudioCSharpHlsValidationMode.Qualification, language),
+        _ => UiStrings.Label("Refused · unknown persisted mode", "Отказ · неизвестный сохранённый режим", language)
+    };
+
+    public static string RequestedMode(UiCSharpHlsModePreference preference, UiLanguage language) => preference switch
+    {
+        UiCSharpHlsModePreference.LegacyStrict => UiStrings.Label("Legacy strict", "Старый строгий маршрут", language),
+        UiCSharpHlsModePreference.Prototype => "Prototype",
+        UiCSharpHlsModePreference.Engineering => "Engineering",
+        UiCSharpHlsModePreference.Qualification => "Qualification",
+        _ => UiStrings.Label("Invalid persisted mode · explicit choice required", "Недопустимый сохранённый режим · выберите явно", language)
+    };
 
     public static bool HasCSharpHls(StudioWorkspaceSession? session) =>
         session?.CSharpHlsDesignIndex is not null || session?.CSharpHlsProducerReceipt is not null;

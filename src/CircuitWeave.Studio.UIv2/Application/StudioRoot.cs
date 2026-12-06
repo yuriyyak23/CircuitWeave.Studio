@@ -14,6 +14,7 @@ using CircuitWeave.Studio.UIv2.Rtl;
 using CircuitWeave.Studio.UIv2.Traceability;
 using CircuitWeave.Studio.UIv2.Shell;
 using CircuitWeave.Studio.UIv2.Settings;
+using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.UIv2.Views;
 using Microsoft.UI.Xaml;
@@ -776,7 +777,7 @@ internal sealed class StudioRoot : Component
                     {
                         _rootOperations.ReportCleanupUnconfirmed();
                         if (!_closing) setMessage("Import cleanup unconfirmed · host inspection required.");
-                    });
+                    }, RunPolicyPresentation.ToCoordinatorMode(preferences.CSharpHlsRequestedMode));
             }
             catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
             {

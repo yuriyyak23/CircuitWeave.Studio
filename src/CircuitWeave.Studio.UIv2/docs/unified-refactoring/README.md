@@ -1,6 +1,6 @@
 # UIv2 — объединённый план рефакторинга
 
-**Дата:** 2026-12-06. **Статус:** Planned; документ для исполнения, не подтверждение реализации. Цель: интерактивная инженерная среда C# → HWIR → RTL → моделирование → проверка → физическая реализация. Все три направления — Developer Experience, HLS Architecture, Qualification — составляют один рабочий процесс, а не три приложения.
+**Актуальность:** исходный обзор и удалённые ревизии ниже являются историческим baseline от 2026-12-06, не описанием текущего дерева. Текущий порядок исполнения и статус UIv2 см. в [плане v2](../unified-refactoring-v2/README.md), его [реестре](../unified-refactoring-v2/08_EXECUTION_AND_ACCEPTANCE.md) и [матрице](../unified-refactoring-v2/09_TRACEABILITY.md). Цель: интерактивная инженерная среда C# → HWIR → RTL → моделирование → проверка → физическая реализация.
 
 ## Основания
 
@@ -9,7 +9,7 @@
 - [Studio roadmap](../../../../docs/roadmap/STUDIO_CORE_REFACTORING_ROADMAP.md), [общий импорт C#](../../../../docs/roadmap/general-csharp-hls-import/README.md), [текущий STATUS](../../../../docs/current/STATUS.md), [блокеры](../../../../docs/current/BLOCKERS.md).
 - [HardwareBridge](https://github.com/yuriyyak23/HybridCPU-Compilers/tree/c0c790b0e35c8f17a4c54abc553f94db71ddba06/Compilers/HybridCPU_Compiler/HardwareBridge).
 
-Срез удалённых master: Studio [11a8d967](https://github.com/yuriyyak23/CircuitWeave.Studio/commit/11a8d96772a7df53e84d81747cf1e70b5b226685), Core [8292c066](https://github.com/yuriyyak23/CircuitWeave/commit/8292c0664369d351c3c26be2097440f3ab47f00b) (PR #41 и #42 приняты), HB [c0c790b0](https://github.com/yuriyyak23/HybridCPU-Compilers/commit/c0c790b0e35c8f17a4c54abc553f94db71ddba06). Сверка исходников и документации статическая; локальный Windows, runtime, fresh 8080 и сборки не выполнялись. STATUS описывает также другие локальные и retained revisions: не переносить их PASS на этот срез.
+Исторический удалённый срез: Studio [11a8d967](https://github.com/yuriyyak23/CircuitWeave.Studio/commit/11a8d96772a7df53e84d81747cf1e70b5b226685), Core [8292c066](https://github.com/yuriyyak23/CircuitWeave/commit/8292c0664369d351c3c26be2097440f3ab47f00b), HB [c0c790b0](https://github.com/yuriyyak23/HybridCPU-Compilers/commit/c0c790b0e35c8f17a4c54abc553f94db71ddba06). Его статический аудит и отсутствие локального запуска относятся только к этим входам.
 
 ## Состав плана
 
@@ -43,10 +43,10 @@
 
 ## Принципы выполнения
 
-Работать небольшими законченными PR: существующая реализация → обоснованное изменение → положительные/отрицательные тесты → наблюдение → актуализация STATUS. Не заменять работающие подсистемы архитектурой с нуля. Сохранять текущий WinUI 3/Reactor/.NET 11 и stable Studio по D-001–D-010. Новые поля/контракты только после согласования владельцев; неподдерживаемые возможности явно недоступны, не подменены заглушками. Изменения этого документа не утверждают ADR, wire schema или qualification. Все пункты нового плана пока Planned/NotRun; существующие исторические результаты сохраняют свою область.
+Работать небольшими проверяемыми срезами; статус каждого задаётся свежим evidence в v2 traceability. UIv2 preference v2 сохраняет только requested mode и передаёт его coordinator; smoke 2026-12-07 прошёл 1,446 pure contract checks. Это не включает producer route: P/E/Q остаются Blocked/NotRun до одобренной Core/HB связки и атомарной привязки результата к публикации. ADR-0023 остаётся Proposed; legacy omission сохраняет strict semantics и не означает Qualification. Изменения этого документа сами по себе не утверждают wire contract или acceptance.
 
 Старые strategy/migration, P0–P10, EXT и общие планы сохраняются; этот каталог уточняет очередность и UIv2 implementation slices. При конфликте о допуске кандидата руководствоваться принятыми решениями политики Core после их реализации; неизменные semantic/security/independent acceptance gates имеют приоритет. Не менять Golden, производственные артефакты, чужие репозитории и branch protections без отдельного согласованного PR.
 
-## Продолжение после PR #117–124
+## Историческая точка продолжения после PR #117–124
 
-[План v2](../unified-refactoring-v2/README.md) предложен для исполнения оставшихся требований и приёмки. Архитектурная серия UI-STATE-01–07 и consumer-first UI-MODE-01/UI-COMPAT-01 принята; это не завершение всего U0–U8. После утверждения v2 его реестр определяет порядок оставшихся работ, этот каталог сохраняет исходные требования и историю.
+[План v2](../unified-refactoring-v2/README.md) теперь ведёт текущую очередь и evidence map. Архитектурная серия UI-STATE-01–07 и consumer-first policy reader остаются историческими реализациями на своих ревизиях; текущие продолжения и ограничения указаны в v2, этот каталог сохраняет исходные требования.

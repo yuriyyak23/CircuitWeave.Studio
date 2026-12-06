@@ -72,6 +72,22 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
                     T("Reduced motion: OFF", "Уменьшение анимации: ВЫКЛ"),
                     () => Change(d with { ReducedMotion = !d.ReducedMotion }))
                     .AutomationName(SettingsUiStrings.AutomationName("Toggle reduced motion preference", d.Language)),
+                TextBlock(T("C# HLS requested route · local preference only", "Запрашиваемый маршрут C# HLS · только локальная настройка")).Bold(),
+                TextBlock(T("A preference is not evidence or approval. P/E/Q remain blocked until a compatible Core/HardwareBridge route is published; no automatic fallback.",
+                    "Настройка не является доказательством или разрешением. P/E/Q заблокированы до совместимого маршрута Core/HardwareBridge; автоматического перехода нет.")).FontSize(12),
+                HStack(6,
+                    Choice(T("Legacy strict", "Старый строгий маршрут"),
+                        d.CSharpHlsRequestedMode == UiCSharpHlsModePreference.LegacyStrict,
+                        () => Change(d with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.LegacyStrict })),
+                    Choice("Prototype", d.CSharpHlsRequestedMode == UiCSharpHlsModePreference.Prototype,
+                        () => Change(d with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Prototype })),
+                    Choice("Engineering", d.CSharpHlsRequestedMode == UiCSharpHlsModePreference.Engineering,
+                        () => Change(d with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Engineering })),
+                    Choice("Qualification", d.CSharpHlsRequestedMode == UiCSharpHlsModePreference.Qualification,
+                        () => Change(d with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Qualification }))),
+                TextBlock(T("Selected request: ", "Выбранный запрос: ") +
+                    RunPolicyPresentation.RequestedMode(d.CSharpHlsRequestedMode, d.Language) +
+                    " · " + RunPolicyPresentation.RequestedAvailability(d.CSharpHlsRequestedMode, d.Language)),
                 TextBlock(T("Only shell labels and presentation change. C#, SystemVerilog and tool receipts remain verbatim.",
                     "Меняются только подписи и отображение. C#, SystemVerilog и отчёты инструментов неизменны."))
                     .FontSize(12)),
@@ -135,6 +151,9 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
                     " · " + T("Density: ", "Плотность: ") + SettingsUiStrings.DensityValue(d.Density, d.Language) +
                     " · " + T("Reduced motion: ", "Уменьшение анимации: ") +
                     SettingsUiStrings.BooleanValue(d.ReducedMotion, d.Language)),
+                TextBlock(T("Requested C# HLS route: ", "Запрошенный маршрут C# HLS: ") +
+                    RunPolicyPresentation.RequestedMode(d.CSharpHlsRequestedMode, d.Language) +
+                    " · " + RunPolicyPresentation.RequestedAvailability(d.CSharpHlsRequestedMode, d.Language)),
                 TextBlock(T("Selected installation root: ", "Выбранный корень установки: ") +
                     (d.InstallRoot ?? SettingsUiStrings.EmptyPathValue("Not selected", d.Language))),
                 TextBlock(T("Local profile: ", "Локальный профиль: ") +
