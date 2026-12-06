@@ -310,6 +310,57 @@ if (OperatingSystem.IsWindows())
             Check((await loader.OpenAsync(copiedManifest)).Success,
                 "V2-CI-01 original bytes restored in disposable copy: " + relative);
         }
+        // A manifest hash is necessary but not sufficient: a payload in the
+        // wrong role or from a different inventory must not be joined even when
+        // the disposable manifest's outer byte pins are all self-consistent.
+        const string inventoryRelative = "CSharpSample/sample-source-inventory.json";
+        const string capturedRelative = "CSharpSample/sample-captured-sources.json";
+        string inventoryPath = Path.Combine(integrityDirectory.FullName, inventoryRelative);
+        string capturedPath = Path.Combine(integrityDirectory.FullName, capturedRelative);
+        byte[] manifestBytes = File.ReadAllBytes(copiedManifest);
+        byte[] inventoryBytes = File.ReadAllBytes(inventoryPath);
+        byte[] capturedBytes = File.ReadAllBytes(capturedPath);
+        async Task<StudioLoadResult<StudioWorkspaceSession>> LoadRepinnedSample(string relative, byte[] payload)
+        {
+            File.WriteAllBytes(Path.Combine(integrityDirectory.FullName, relative), payload);
+            var modified = System.Text.Json.Nodes.JsonNode.Parse(manifestBytes)!.AsObject();
+            var pin = modified["artifacts"]!.AsArray().Single(a =>
+                a?["relativePath"]?.GetValue<string>() == relative)!;
+            pin["sha256"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)).ToLowerInvariant();
+            pin["byteLength"] = payload.LongLength;
+            File.WriteAllText(copiedManifest, modified.ToJsonString());
+            return await loader.OpenAsync(copiedManifest);
+        }
+        try
+        {
+            // The inventory is itself valid JSON with correct pins, but is not
+            // a captured-sources payload. The manifest assigns the wrong role.
+            var wrongRole = await LoadRepinnedSample(capturedRelative, inventoryBytes);
+            Check(!wrongRole.Success &&
+                wrongRole.Error?.Contains("Captured sources inventory identity differs", StringComparison.Ordinal) == true,
+                "V2-CI-01 repinned wrong-role payload rejected: " + wrongRole.Error);
+            File.WriteAllBytes(capturedPath, capturedBytes);
+            // Change only a valid metadata field in a separate synthetic copy
+            // of the inventory. Captured bytes still reference the original
+            // inventory hash. No old publication or historical pin is changed.
+            var anotherInventory = System.Text.Json.Nodes.JsonNode.Parse(inventoryBytes)!.AsObject();
+            anotherInventory["configuration"] = "DifferentSample";
+            var mixed = await LoadRepinnedSample(inventoryRelative,
+                Encoding.UTF8.GetBytes(anotherInventory.ToJsonString()));
+            Check(!mixed.Success &&
+                mixed.Error?.Contains("Captured sources inventory identity differs", StringComparison.Ordinal) == true,
+                "V2-CI-01 mixed inventory/captured publication rejected with correct outer pins: " + mixed.Error);
+        }
+        finally
+        {
+            File.WriteAllBytes(inventoryPath, inventoryBytes);
+            File.WriteAllBytes(capturedPath, capturedBytes);
+            File.WriteAllBytes(copiedManifest, manifestBytes);
+        }
+        var restoredSample = await loader.OpenAsync(copiedManifest);
+        Check(restoredSample.Success && restoredSample.Value?.Graph.Trust == StudioDocumentTrust.StructuralOnly &&
+            restoredSample.Value.CapturedSourceTexts?.Count == 1,
+            "V2-CI-01 original publication restored with unqualified captured text");
     }
     finally
     {

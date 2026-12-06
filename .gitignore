@@ -330,6 +330,8 @@ node_modules/
 /eng/packaging/*
 !/eng/packaging/ReleasePackage.cs
 !/eng/packaging/Build-EXT15.ps1
+!/eng/packaging/Select-EXT15UiV2Payload.ps1
+!/eng/packaging/Test-EXT15UiV2Payload.ps1
 !/eng/external-tools/
 /eng/external-tools/*
 !/eng/external-tools/New-ExternalToolProfile.ps1

@@ -44,3 +44,10 @@ See [A-01–16 crosswalk](../../src/CircuitWeave.Studio.UIv2/docs/unified-refact
 |---|---|
 | P0 Studio QA/release | #129 EXT15 build failed CS0136; test variable corrected, actual package and expanded selftest pending exact-head execution. |
 | P0 Studio QA | Integration fixture corrected for mandatory rootProject/capture digest; negative and structural-only checks preserved. Reload recovery now waits for actual generation publication; historical race cause not independently reproduced. Both workflows retain failure while executing independent steps. Full gate remains open until exact-head success. |
+
+## V2-CI-03 first-head gate evidence
+
+| Owner | Current gate |
+|---|---|
+| P0 Studio QA | First #130 Windows workflow Passed all 13 smoke suites. Follow-up cross-OS byte/role and repinned mixed-source cases pending. |
+| P0 Studio release | First #130 actual managed entry classification Passed; RestartAgent.exe refused, real archive not published. Candidate-only exact restored asset omission implemented; selector tests and actual pack pending new-head execution. Restart feature unsupported, native/complete runtime closure remains open. |

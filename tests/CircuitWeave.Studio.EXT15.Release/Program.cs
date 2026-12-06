@@ -315,7 +315,7 @@ static void SelfTest()
         Assert(!File.Exists(badVersion) && !File.Exists(badVersion + ".sha256"), "failed pack publishes no output");
 
         foreach (var tool in new[] { "yosys.exe", "circt-opt.exe", "slang-server.exe",
-                     "firtool.exe", "verible-verilog-format.exe", "renamed-worker.exe" })
+                     "firtool.exe", "verible-verilog-format.exe", "renamed-worker.exe", "RestartAgent.exe" })
         {
             var toolPath = Path.Combine(src, tool);
             File.Copy(pe, toolPath);
