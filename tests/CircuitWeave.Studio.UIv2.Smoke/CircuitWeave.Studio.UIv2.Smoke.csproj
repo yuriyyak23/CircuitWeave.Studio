@@ -69,6 +69,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/AcceptedWorkspaceState.cs" Link="AcceptedWorkspaceState.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/PhysicalOperationLane.cs" Link="PhysicalOperationLane.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ToolOperationCoordinator.cs" Link="ToolOperationCoordinator.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/OwnedOperationGroup.cs" Link="OwnedOperationGroup.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ArtifactDocumentIdentity.cs" Link="ArtifactDocumentIdentity.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ArtifactTextPreviewProjection.cs" Link="ArtifactTextPreviewProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ManifestWatchIdentity.cs" Link="ManifestWatchIdentity.cs" />

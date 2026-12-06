@@ -5423,6 +5423,32 @@ using (var cleanupCancel = new CancellationTokenSource())
         "provider cleanup refusal survives cancellation without admitted artifact");
 }
 
+// Provider-owned GTKWave monitor lifecycle: synthetic tasks, no native launch.
+var viewerLifetime = new GtkWaveJobLifetime();
+var monitorStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+var monitorCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+var monitorRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+Check(viewerLifetime.TryTrack(async stop =>
+{
+    using var registration = stop.Register(() => monitorCancelled.TrySetResult());
+    monitorStarted.TrySetResult();
+    return await monitorRelease.Task;
+}), "viewer monitor registered");
+await monitorStarted.Task;
+Task<bool> viewerDrain = viewerLifetime.StopAsync();
+await monitorCancelled.Task;
+Check(!viewerDrain.IsCompleted && !viewerLifetime.TryTrack(_ => Task.FromResult(true)),
+    "viewer shutdown rejects handoff and waits for monitor return");
+monitorRelease.SetResult(false);
+Check(!await viewerDrain && viewerLifetime.CleanupUnconfirmed, "viewer cleanup refusal persists");
+Check(!await viewerLifetime.StopAsync(), "repeat drain preserves refusal");
+var cleanViewerLifetime = new GtkWaveJobLifetime();
+Check(cleanViewerLifetime.TryTrack(_ => Task.FromResult(true)), "clean viewer monitor registered");
+Check(await cleanViewerLifetime.StopAsync() && !cleanViewerLifetime.CleanupUnconfirmed, "clean monitor receipt");
+var faultedViewerLifetime = new GtkWaveJobLifetime();
+Check(faultedViewerLifetime.TryTrack(_ => Task.FromException<bool>(new IOException("fixture"))), "faulted monitor registered");
+Check(!await faultedViewerLifetime.StopAsync() && faultedViewerLifetime.CleanupUnconfirmed, "monitor fault fails closed");
+
 var evilPath = Path.Combine(fixture.Root, "malicious-path");
 Directory.CreateDirectory(evilPath);
 var oldPath = Environment.GetEnvironmentVariable("PATH");

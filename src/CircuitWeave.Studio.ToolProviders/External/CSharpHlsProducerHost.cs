@@ -1426,11 +1426,16 @@ public static partial class CSharpHlsProducerHost
 
     internal static void RemoveStage(string root)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Private staging cleanup requires Windows ACLs.");
-        if (!Directory.Exists(root)) return;
-        SafeToolPaths.CheckComponentsNoLinks(root, directory: true);
-        Directory.Delete(root, recursive: true);
-        if (Directory.Exists(root)) throw new IOException("Core C# HLS staging cleanup could not be confirmed.");
+        try
+        {
+            if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Private staging cleanup requires Windows ACLs.");
+            if (!Directory.Exists(root)) return;
+            SafeToolPaths.CheckComponentsNoLinks(root, directory: true);
+            Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root)) throw new IOException("Core C# HLS staging cleanup could not be confirmed.");
+        }
+        catch (Exception ex)
+        { throw new ToolCleanupUnconfirmedException("Core C# HLS staging cleanup unconfirmed.", ex); }
     }
 
     private sealed record OutputFile(string RelativePath, long Bytes, string Sha256);

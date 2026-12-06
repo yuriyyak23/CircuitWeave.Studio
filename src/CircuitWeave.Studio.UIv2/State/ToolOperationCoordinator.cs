@@ -118,7 +118,8 @@ internal sealed class ToolOperationCoordinator : IDisposable
             transferred = kind == ToolOperationKind.GtkWaveOpen && outcome == ToolRunStatus.CompletedUnqualified &&
                 handedOff?.Invoke(result) == true;
         }
-        catch (ToolCleanupUnconfirmedException ex) { outcome = ToolRunStatus.CleanupUnconfirmed; error = ex; }
+        catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or CircuitWeave.Studio.ToolProviders.External.WslCleanupUnconfirmedException)
+        { outcome = ToolRunStatus.CleanupUnconfirmed; error = ex; }
         catch (OperationCanceledException) when (linked.IsCancellationRequested) { outcome = ToolRunStatus.Cancelled; }
         catch (Exception ex) { outcome = ToolRunStatus.ProcessFailed; error = ex; }
         finally

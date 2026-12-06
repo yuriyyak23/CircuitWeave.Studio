@@ -54,6 +54,8 @@ internal sealed class StudioRoot : Component
     private readonly ToolOperationCoordinator _toolOperations = new();
     private long _toolProfileEpoch;
     private bool _closing;
+    private readonly OwnedOperationGroup _rootOperations = new();
+    private readonly GtkWaveJobLifetime _viewerJobs = new();
     private readonly PhysicalOperationLane _physicalLane = new();
     private long _physicalContextEpoch;
     private readonly ProjectLoadGate _setupInspectionGate = new();
@@ -341,6 +343,8 @@ internal sealed class StudioRoot : Component
         }
         async Task PickSetupPathAsync(string kind)
         {
+            using var owned = _rootOperations.TryEnter("PickSetupPathAsync", exclusive: true);
+            if (owned is null) return;
             UiUserPreferences? expected = wizardDraft;
             if (expected is null || !DocumentsCurrent() || !_setupPathViewActive) return;
             OperationTicket ticket;
@@ -371,6 +375,8 @@ internal sealed class StudioRoot : Component
 
         async Task InspectSetupAsync()
         {
+            using var owned = _rootOperations.TryEnter("InspectSetupAsync");
+            if (owned is null) return;
             if (wizardDraft is not { } selected || !DocumentsCurrent() || !_setupPathViewActive)
                 return;
             OperationTicket ticket;
@@ -388,6 +394,8 @@ internal sealed class StudioRoot : Component
         }
         async Task OpenSetupInstructionsAsync()
         {
+            using var owned = _rootOperations.TryEnter("OpenSetupInstructionsAsync");
+            if (owned is null) return;
             try
             {
                 // Explicit external browser navigation; no installer or EDA invocation.
@@ -649,6 +657,8 @@ internal sealed class StudioRoot : Component
             StudioWorkspaceSession expectedSession, long expectedRevision,
             string manifestId, string? lockId)
         {
+            using var owned = _rootOperations.TryEnter("SelectBindingArtifactsAsync");
+            if (owned is null) return;
             if (stale || busy || _suspendSelection || bindingChoiceBusy ||
                 !ReferenceEquals(workspace, expectedSession) ||
                 !ReferenceEquals(_acceptedWorkspace.Identity.Session, expectedSession) ||
@@ -701,7 +711,7 @@ internal sealed class StudioRoot : Component
         // independent of the accepted publication and has its own cancel gate.
         void StartImportTemplate()
         {
-            if (!DocumentsCurrent()) return;
+            if (!DocumentsCurrent() || _rootOperations.IsActive("template") || _rootOperations.CleanupUnconfirmed) return;
             _templateGate.Cancel();
             setImport(ImportTemplateUiState.Initial);
             Open(WorkbenchView.ImportTemplate);
@@ -716,9 +726,35 @@ internal sealed class StudioRoot : Component
 
         void SaveImportTemplate(ImportTemplateUiState next)
         {
-            if (DocumentsCurrent() && docs.Active == WorkbenchView.ImportTemplate &&
+            if (!_rootOperations.IsActive("template") && DocumentsCurrent() && docs.Active == WorkbenchView.ImportTemplate &&
                 !import.Busy && next.Step != ImportTemplateStep.Result)
                 setImport(next);
+        }
+
+        async Task ShowHardwareImportAsync()
+        {
+            using var owned = _rootOperations.TryEnter("hardware-import", exclusive: true);
+            if (owned is null || !DocumentsCurrent() || _rootOperations.CleanupUnconfirmed) return;
+            try
+            {
+                await HardwareSourceExportDialog.ShowAsync(ImportOwner(),
+                    () => _acceptedWorkspace.Identity.Session?.ProjectPath,
+                    (path, token) => OpenAsync(new(path, OpenSources: true), token),
+                    (path, token) => OpenAsync(new(path, OpenHwir: true), token),
+                    (path, requestSha, receipt, openToken) => OpenAsync(new(path, OpenSources: true,
+                        ProducerRequestSha256: requestSha, ProducerReceiptBytes: receipt), openToken),
+                    RepositorySamplePath is null ? null : Path.GetDirectoryName(RepositorySamplePath),
+                    owned.Token, () =>
+                    {
+                        _rootOperations.ReportCleanupUnconfirmed();
+                        if (!_closing) setMessage("Import cleanup unconfirmed · host inspection required.");
+                    });
+            }
+            catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
+            {
+                _rootOperations.ReportCleanupUnconfirmed();
+                if (!_closing) setMessage("Import cleanup unconfirmed · host inspection required.");
+            }
         }
 
         Microsoft.UI.Xaml.Window ImportOwner() =>
@@ -727,6 +763,8 @@ internal sealed class StudioRoot : Component
 
         async Task BrowseTemplateSourceAsync()
         {
+            using var owned = _rootOperations.TryEnter("template", exclusive: true);
+            if (owned is null || _rootOperations.CleanupUnconfirmed || !DocumentsCurrent()) return;
             if (docs.Active != WorkbenchView.ImportTemplate || import.Busy) return;
             OperationTicket ticket;
             try { ticket = _templateGate.Begin(); }
@@ -758,6 +796,8 @@ internal sealed class StudioRoot : Component
 
         async Task BrowseTemplateDestinationAsync()
         {
+            using var owned = _rootOperations.TryEnter("template", exclusive: true);
+            if (owned is null || _rootOperations.CleanupUnconfirmed || !DocumentsCurrent()) return;
             if (docs.Active != WorkbenchView.ImportTemplate || import.Busy ||
                 !import.ManuallyReady || import.Scan is null ||
                 import.Step is not (ImportTemplateStep.Preview or ImportTemplateStep.Destination))
@@ -793,6 +833,8 @@ internal sealed class StudioRoot : Component
 
         async Task CreateTemplateAsync()
         {
+            using var owned = _rootOperations.TryEnter("template", exclusive: true);
+            if (owned is null || _rootOperations.CleanupUnconfirmed || !DocumentsCurrent()) return;
             if (docs.Active != WorkbenchView.ImportTemplate ||
                 import.Busy || import.Step != ImportTemplateStep.Destination ||
                 !import.ManuallyReady || import.Scan is null || import.Plan is null)
@@ -814,6 +856,14 @@ internal sealed class StudioRoot : Component
                     docs.Revision != expectedRevision) return;
                 setImport(import with { Busy = false, Step = ImportTemplateStep.Result,
                     Result = result, Notice = "Accepted hardware publication is unchanged." });
+            }
+            catch (ToolCleanupUnconfirmedException)
+            {
+                _rootOperations.ReportCleanupUnconfirmed();
+                if (_templateGate.IsCurrent(ticket))
+                    setImport(import with { Busy = false, Step = ImportTemplateStep.Result,
+                        Result = new ImportTemplateWriteResult("Blocked", "Template cleanup unconfirmed; inspect output path.") });
+                if (!_closing) setMessage("Template cleanup unconfirmed · inspect explicit output path.");
             }
             catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
             catch (Exception ex)
@@ -840,7 +890,9 @@ internal sealed class StudioRoot : Component
 
         async Task OpenComparisonAsync(string candidate)
         {
-            if (pair.Primary is null || comparisonBusy) return;
+            using var owned = _rootOperations.TryEnter("OpenComparisonAsync");
+            if (owned is null) return;
+            if (pair.Primary is null || comparisonBusy || !DocumentsCurrent()) return;
             OperationTicket ticket;
             try { ticket = _comparisonGate.Begin(); }
             catch (ObjectDisposedException) { return; }
@@ -883,11 +935,13 @@ internal sealed class StudioRoot : Component
 
         async Task BrowseComparisonAsync()
         {
+            using var owned = _rootOperations.TryEnter("BrowseComparisonAsync", exclusive: true);
+            if (owned is null) return;
             if (pair.Primary is null || comparisonBusy) return;
             try
             {
                 string? chosen = await ProjectPicker.PickAsync();
-                if (chosen is not null) await OpenComparisonAsync(chosen);
+                if (chosen is not null && !owned.Token.IsCancellationRequested && DocumentsCurrent()) await OpenComparisonAsync(chosen);
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidDataException or
                 UnauthorizedAccessException or InvalidOperationException or System.Runtime.InteropServices.COMException)
@@ -946,6 +1000,8 @@ internal sealed class StudioRoot : Component
         async Task<bool> OpenAsync(WorkspaceLoadRequest request,
             CancellationToken externalCancellationToken = default)
         {
+            using var owned = _rootOperations.TryEnter("OpenAsync");
+            if (owned is null) return false;
             if (externalCancellationToken.IsCancellationRequested || !DocumentsCurrent()) return false;
             bool staleBeforeOpen = _acceptedWorkspace.IsStale;
             OperationTicket ticket;
@@ -1070,7 +1126,8 @@ internal sealed class StudioRoot : Component
         // Reads are cancellable and cannot publish a superseded profile or inspected pin.
         async Task LoadToolsAsync(string? selectedProfile)
         {
-            if (_closing) return;
+            using var owned = _rootOperations.TryEnter("LoadToolsAsync");
+            if (owned is null || _closing) return;
             InvalidatePublicationToolState();
             _selectedToolProfile = selectedProfile;
             _toolProfileEpoch++;
@@ -1579,12 +1636,12 @@ internal sealed class StudioRoot : Component
                 !string.Equals(preview.WaveformSha256, artifact.ActualSha256, StringComparison.OrdinalIgnoreCase) ||
                 !GtkWaveActionPolicy.CanPrepare(expectedTools, toolsLoading, true, false))
                 return Blocked("Blocked: the preview no longer matches the current publication and inspected GTKWave pin.");
-            if (!PublicationToolCurrent() || !_toolOperations.CanStart(ToolOperationKind.GtkWaveOpen))
+            if (_viewerJobs.CleanupUnconfirmed || !PublicationToolCurrent() || !_toolOperations.CanStart(ToolOperationKind.GtkWaveOpen))
                 return Blocked("Blocked: tool operation is pending, obsolete, or cleanup is unconfirmed.");
             var delivery = await RunToolAsync<ViewerOpenResult>(ToolOperationKind.GtkWaveOpen, preview.WaveformSha256, async token =>
             {
                 ExternalToolHostSession host = ExternalToolHostSession.Create(profile,
-                    Path.GetFullPath(AppContext.BaseDirectory));
+                    Path.GetFullPath(AppContext.BaseDirectory), viewerJobs: _viewerJobs);
                 // This callback is reachable only from the separate explicit “Open in GTKWave” action.
                 return await new GtkWaveApprovedHandoff().OpenAsync(
                     host, preview, userApproved: true, token);
@@ -1708,6 +1765,8 @@ internal sealed class StudioRoot : Component
         async Task<string?> SaveGraphvizSvgAsync(string svgMarkup,
             StudioWorkspaceSession expectedWorkspace, long expectedRevision)
         {
+            using var owned = _rootOperations.TryEnter("SaveGraphvizSvgAsync", exclusive: true);
+            if (owned is null) return "Save refused: Studio is closing or a save is pending.";
             if (stale || !ReferenceEquals(workspace, expectedWorkspace) ||
                 docs.Revision != expectedRevision)
                 return "Save refused: the accepted publication changed.";
@@ -1717,11 +1776,12 @@ internal sealed class StudioRoot : Component
             try
             {
                 string? path = await ProjectPicker.PickGraphvizSvgOutputAsync();
-                if (path is null) return null;
-                if (stale || !ReferenceEquals(workspace, expectedWorkspace) ||
-                    docs.Revision != expectedRevision)
+                if (path is null || owned.Token.IsCancellationRequested) return null;
+                if (!DocumentsCurrent() || _acceptedWorkspace.IsStale ||
+                    !_acceptedWorkspace.Identity.Matches(expectedWorkspace, expectedRevision))
                     return "Save refused: the accepted publication changed.";
                 await File.WriteAllTextAsync(path, safe.Markup, new System.Text.UTF8Encoding(false));
+                if (_closing) return "SVG write returned during shutdown; inspect the explicit output path.";
                 setMessage("Sanitized Graphviz SVG saved · visualization candidate only; no hardware evidence.");
                 return "Saved sanitized SVG candidate · no hardware evidence.";
             }
@@ -1734,10 +1794,12 @@ internal sealed class StudioRoot : Component
 
         async Task BrowseToolsAsync()
         {
+            using var owned = _rootOperations.TryEnter("BrowseToolsAsync", exclusive: true);
+            if (owned is null) return;
             try
             {
                 string? chosen = await ProjectPicker.PickToolProfileAsync();
-                if (chosen is null) return;
+                if (chosen is null || owned.Token.IsCancellationRequested || !DocumentsCurrent()) return;
                 UiUserPreferences? staged = UiPreferenceStore.StagePickedPath(
                     preferences, "profile", chosen, isCurrent: true);
                 if (staged is null)
@@ -1775,10 +1837,13 @@ internal sealed class StudioRoot : Component
 
         async Task BrowseAsync()
         {
+            using var owned = _rootOperations.TryEnter("BrowseAsync", exclusive: true);
+            if (owned is null) return;
             try
             {
                 string? chosen = await ProjectPicker.PickAsync();
-                if (chosen is not null) await OpenAsync(new(chosen));
+                if (chosen is not null && !owned.Token.IsCancellationRequested && DocumentsCurrent())
+                    await OpenAsync(new(chosen));
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidDataException or
                 UnauthorizedAccessException or InvalidOperationException or System.Runtime.InteropServices.COMException)
@@ -1789,6 +1854,8 @@ internal sealed class StudioRoot : Component
 
         async Task BrowseSolutionAsync(bool save)
         {
+            using var owned = _rootOperations.TryEnter("BrowseSolutionAsync", exclusive: true);
+            if (owned is null) return;
             try
             {
                 if (save && (workspace is null || busy || stale)) return;
@@ -1796,7 +1863,7 @@ internal sealed class StudioRoot : Component
                     sourceEditor?.LocalCSharpInputs ?? [], docs) : null;
                 string? chosen = await ProjectPicker.PickStudioSolutionAsync(save,
                     save ? "Studio solution" : "Studio");
-                if (chosen is null) return;
+                if (chosen is null || owned.Token.IsCancellationRequested || !DocumentsCurrent()) return;
                 if (solution is null) await OpenAsync(new(chosen, WorkspaceOpenKind.Solution));
                 else
                 {
@@ -1886,8 +1953,8 @@ internal sealed class StudioRoot : Component
         UseEffect(() =>
         {
             // AppWindow close is cancellable: keep the UI dispatcher alive while
-            // migrated bounded tool tasks return. Viewer jobs already handed off
-            // are provider-owned; this wait is not their exit attestation.
+            // tracked root/dialog/tool tasks return and the provider-owned viewer
+            // monitor reports its scoped cleanup outcome.
             var nativeWindow = ReactorApp.PrimaryWindow?.NativeWindow;
             var appWindow = nativeWindow?.AppWindow;
             bool allowClose = false;
@@ -1898,7 +1965,7 @@ internal sealed class StudioRoot : Component
                 args.Cancel = true;
                 if (_closing) return;
                 _closing = true;
-                setMessage("Closing · waiting for active instrument operations to return.");
+                setMessage("Closing · waiting for owned operations and viewer jobs to return. Dismiss any open native file picker.");
                 try
                 {
                     DisposeManifestWatcher();
@@ -1910,14 +1977,18 @@ internal sealed class StudioRoot : Component
                     _toolSettingsGate.Cancel();
                     _setupInspectionGate.Cancel();
                     _setupPathGate.Cancel();
+                    Task rootDrain = _rootOperations.StopAsync();
                     Task physicalDrain = _physicalLane.StopAsync();
                     Task toolsDrain = _toolOperations.StopAsync();
                     PublishPhysicalOperation();
                     PublishToolOperations();
-                    await Task.WhenAll(physicalDrain, toolsDrain);
+                    // Prevent new handoff before awaiting any provider or viewer job.
+                    Task<bool> viewerDrain = _viewerJobs.StopAsync();
+                    await Task.WhenAll(rootDrain, physicalDrain, toolsDrain, viewerDrain);
+                    bool viewersCleaned = await viewerDrain;
                     allowClose = true;
                     if (_physicalLane.State.Outcome == ToolRunStatus.CleanupUnconfirmed ||
-                        _toolOperations.Snapshot.HasUnconfirmedCleanup)
+                        _toolOperations.Snapshot.HasUnconfirmedCleanup || _rootOperations.CleanupUnconfirmed || !viewersCleaned)
                     {
                         setMessage("Cleanup unconfirmed · host inspection required. Close again to exit without a cleanup claim.");
                         return;
@@ -1926,7 +1997,8 @@ internal sealed class StudioRoot : Component
                 }
                 catch (Exception ex)
                 {
-                    setMessage("Close drain failed (" + ex.GetType().Name + ") · host inspection required.");
+                    allowClose = true;
+                    setMessage("Close drain failed (" + ex.GetType().Name + ") · host inspection required. Close again to exit without a cleanup claim.");
                 }
             }
             if (appWindow is not null) appWindow.Closing += OnClosing;
@@ -1941,6 +2013,8 @@ internal sealed class StudioRoot : Component
                 _bindingChoiceGate.Dispose();
                 _comparisonGate.Dispose();
                 _templateGate.Dispose();
+                _rootOperations.RequestStop();
+                _viewerJobs.RequestStop();
                 _toolOperations.Dispose();
                 _physicalLane.Dispose();
                 _toolSettingsGate.Dispose();
@@ -1963,6 +2037,8 @@ internal sealed class StudioRoot : Component
 
         async Task SelectCSharpHlsRootAsync(string rootId, string? mappedNodeId = null)
         {
+            using var owned = _rootOperations.TryEnter("SelectCSharpHlsRootAsync");
+            if (owned is null) return;
             StudioWorkspaceSession? current = workspace;
             if (current?.CSharpHlsDesignIndex is null || stale || busy || !DocumentsCurrent()) return;
             OperationTicket ticket;
@@ -2097,6 +2173,8 @@ internal sealed class StudioRoot : Component
 
         async Task OpenCSharpHlsRtlEndpointAsync(StudioCSharpHlsRoot requestedRoot)
         {
+            using var owned = _rootOperations.TryEnter("OpenCSharpHlsRtlEndpointAsync");
+            if (owned is null) return;
             StudioWorkspaceSession? current = workspace;
             long revision = docs.Revision;
             if (current?.CSharpHlsDesignIndex is null || stale || busy || !DocumentsCurrent() ||
@@ -2197,7 +2275,7 @@ internal sealed class StudioRoot : Component
                 ? Task.FromResult<string?>("Save refused: no current publication.")
                 : SaveGraphvizSvgAsync(markup, workspace, docs.Revision),
             prepareGtkWave: toolOperations.GtkWave.CanStart && !_closing ? PrepareGtkWaveAsync : null,
-            openGtkWave: toolOperations.GtkWave.CanStart && !_closing ? OpenGtkWaveAsync : null,
+            openGtkWave: toolOperations.GtkWave.CanStart && !_closing && !_viewerJobs.CleanupUnconfirmed ? OpenGtkWaveAsync : null,
             runVeribleLint: toolOperations.Verible.CanStart && !_closing && !toolOperations.Iverilog.IsActive && !toolInspecting ? RunVeribleLintAsync : null,
             runVeribleFormat: toolOperations.Verible.CanStart && !_closing && !toolOperations.Iverilog.IsActive && !toolInspecting ? RunVeribleFormatAsync : null,
             runIverilogCompileCheck: toolOperations.Iverilog.CanStart && !_closing && !toolOperations.Verible.IsActive && !toolInspecting ? RunIverilogCompileCheckAsync : null,
@@ -2237,11 +2315,7 @@ internal sealed class StudioRoot : Component
             SaveUiLayout, RestoreUiLayout, ResetUiLayout, ToggleSplit, ReopenClosedArtifact,
             BeginSettings, wizardDraft?.Language ?? preferences.Language,
             () => _ = BrowseSolutionAsync(false), () => _ = BrowseSolutionAsync(true),
-            () => _ = HardwareSourceExportDialog.ShowAsync(ImportOwner(), () => _acceptedWorkspace.Identity.Session?.ProjectPath,
-                path => OpenAsync(new(path, OpenSources: true)), path => OpenAsync(new(path, OpenHwir: true)),
-                (path, requestSha, receipt, openToken) => OpenAsync(new(path, OpenSources: true,
-                    ProducerRequestSha256: requestSha, ProducerReceiptBytes: receipt), openToken),
-                RepositorySamplePath is null ? null : Path.GetDirectoryName(RepositorySamplePath))));
+            () => _ = ShowHardwareImportAsync()));
 
         Element documents = Component<DocumentTabHost, DocumentTabProps>(new(
             docs, active, secondary, ActivateDocument, CloseDocument,
@@ -2271,6 +2345,8 @@ internal sealed class StudioRoot : Component
             .Select(state => state.Kind + ": " + (state.IsActive ? state.Phase.ToString() : "CleanupUnconfirmed")));
         string? statusMessage = stale ? "STALE · previous accepted snapshot" : message;
         if (_closing) statusMessage = message;
+        else if (_rootOperations.CleanupUnconfirmed || _viewerJobs.CleanupUnconfirmed)
+            statusMessage = "Cleanup unconfirmed · host inspection required · " + statusMessage;
         if (toolLifecycleNotice.Length > 0) statusMessage = string.Join(" · ",
             new[] { statusMessage, toolLifecycleNotice }.Where(value => !string.IsNullOrEmpty(value)));
         Element output = Component<OutputPanel, OutputProps>(new(workspace,

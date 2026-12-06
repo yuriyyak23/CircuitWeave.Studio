@@ -41,6 +41,8 @@ UI-STATE-05: Implemented (review/CI pending) — physical lane transitions, idem
 
 UI-STATE-06: Implemented (review/CI pending) — shared physical/instrument lane machine; 27 isolated coordinator checks, physical smoke now 34 checks, provider fake cleanup/late handoff and viewer adapter committed handoff regression. `dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --tool-operation-state`; dedicated Windows instrument and viewer smoke steps before unchanged full smoke. Native AppWindow close/dispatcher drain, actual Windows jobs/WSL/custody and handed-off viewer exit evidence remain NotRun. Existing HybridCPU byte mismatch and EXT15 missing ReleasePackage.cs are not bypassed.
 
+UI-STATE-07: Implemented (CI/native pending) — owned root and dialog operations, exact approval cancellation, provider viewer lifetime, owner Graphviz fix preserved. Dedicated `--owned-operation-state` smoke (17 checks) before full suite; eight fake viewer lifetime checks in ToolProviders smoke. Native close during pending picker, approval, capture, generator, producer, publication commit and viewer job cleanup still required; no global UI-LIFE acceptance claim.
+
 ## Test strategy — distinct gates
 
 Tracked projects (actual commands/parameters to confirm from current repo before execution):

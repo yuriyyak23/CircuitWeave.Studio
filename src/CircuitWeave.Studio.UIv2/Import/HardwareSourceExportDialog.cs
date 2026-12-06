@@ -5,6 +5,8 @@ using CircuitWeave.Studio.SourceExport;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.UIv2.Services;
+using CircuitWeave.Studio.UIv2.State;
+using CircuitWeave.Studio.ToolProviders;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -19,24 +21,40 @@ internal static class HardwareSourceExportDialog
 {
     private static int _active;
 
-    public static async Task ShowAsync(Window owner, Func<string?> acceptedPath, Func<string, Task> openDraft,
-        Func<string, Task> openCandidate,
+    public static async Task ShowAsync(Window owner, Func<string?> acceptedPath, Func<string, CancellationToken, Task<bool>> openDraft,
+        Func<string, CancellationToken, Task<bool>> openCandidate,
         Func<string, string, byte[], CancellationToken, Task<bool>> openCSharpHls,
-        string? sampleDirectory)
+        string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed)
     {
         if (Interlocked.Exchange(ref _active, 1) != 0) return;
         try
         {
             if (owner.Content is not FrameworkElement root || root.XamlRoot is null) return;
             string? input = await PickInputAsync(owner);
-            if (input is null) return;
+            if (input is null || ownerToken.IsCancellationRequested) return;
             await ShowWorkspaceAsync(owner, input, acceptedPath, openDraft, openCandidate,
-                openCSharpHls, sampleDirectory);
+                openCSharpHls, sampleDirectory, ownerToken, reportCleanupUnconfirmed);
         }
+        catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
+        {
+            reportCleanupUnconfirmed();
+            throw;
+        }
+        catch (OperationCanceledException) when (ownerToken.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            if (owner.Content is FrameworkElement root && root.XamlRoot is not null)
-                await new ContentDialog { XamlRoot = root.XamlRoot, Title = "Import unavailable", Content = ex.Message, CloseButtonText = "Close" }.ShowAsync();
+            if (!ownerToken.IsCancellationRequested && owner.Content is FrameworkElement root && root.XamlRoot is not null)
+            {
+                var error = new ContentDialog { XamlRoot = root.XamlRoot, Title = "Import unavailable", Content = ex.Message, CloseButtonText = "Close" };
+                bool showing = true;
+                var ownerDispatcher = owner.DispatcherQueue;
+                using var registration = ownerToken.Register(() => ownerDispatcher.TryEnqueue(() =>
+                {
+                    if (showing) error.Hide();
+                }));
+                try { await error.ShowAsync(); }
+                finally { showing = false; }
+            }
         }
         finally { Interlocked.Exchange(ref _active, 0); }
     }
@@ -48,12 +66,14 @@ internal static class HardwareSourceExportDialog
         return (await picker.PickSingleFileAsync())?.Path;
     }
 
-    private static async Task ShowWorkspaceAsync(Window owner, string input, Func<string?> acceptedPath, Func<string, Task> openDraft,
-        Func<string, Task> openCandidate,
+    private static async Task ShowWorkspaceAsync(Window owner, string input, Func<string?> acceptedPath, Func<string, CancellationToken, Task<bool>> openDraft,
+        Func<string, CancellationToken, Task<bool>> openCandidate,
         Func<string, string, byte[], CancellationToken, Task<bool>> openCSharpHls,
-        string? sampleDirectory)
+        string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed)
     {
         Window window = new Window { Title = "C# source import — CircuitWeave Studio" };
+        var dispatcher = window.DispatcherQueue;
+        var appWindow = window.AppWindow;
         window.AppWindow.Resize(new SizeInt32(1000, 800));
         string workspaceRoot = Path.GetDirectoryName(Path.GetFullPath(input))!;
         List<string> additionalRoots = new List<string>();
@@ -62,14 +82,18 @@ internal static class HardwareSourceExportDialog
         ExportPlan? plan = null;
         string? destination = null;
         string? destinationError = null;
-        bool busy = false, updating = false, closed = false;
+        bool busy = false, updating = false, closed = false, closing = false, closeAfterAction = false;
+        bool allowClose = false;
+        var actions = new OwnedOperationGroup();
+        ContentDialog? activeApproval = null;
+        bool Retired() => closed || closing || ownerToken.IsCancellationRequested;
         CancellationTokenSource? bridgeCancellation = null;
         CancellationTokenSource? producerCancellation = null;
         int page = 0;
         const int PageSize = 80;
-        using CancellationTokenSource cancellation = new CancellationTokenSource();
+        using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(ownerToken);
         CancellationToken token = cancellation.Token;
-        TaskCompletionSource<object?> completion = new TaskCompletionSource<object?>();
+        TaskCompletionSource<object?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         List<string> diagnosticLines = new List<string>();
         List<string> operationHistory = new List<string>();
         string? resultPath = null;
@@ -122,8 +146,8 @@ internal static class HardwareSourceExportDialog
         {
             export.IsEnabled = !busy && plan is not null && destination is not null && destinationError is null;
             exportAndRun.IsEnabled = export.IsEnabled && plan is not null && PassiveSourceExport.InspectIntel8080Add(plan).Eligible;
-            cancelBridge.IsEnabled = busy && bridgeCancellation is not null;
-            cancelCoreHls.IsEnabled = busy && producerCancellation is not null;
+            cancelBridge.IsEnabled = busy && bridgeCancellation is { IsCancellationRequested: false } && !closing;
+            cancelCoreHls.IsEnabled = busy && producerCancellation is { IsCancellationRequested: false } && !closing;
             runCoreHls.IsEnabled = !busy && coreHlsProfileFilesPresent;
             runCoreProjectHls.IsEnabled = !busy && coreProjectCaptureAvailable;
             coreHlsAvailability.Text = coreHlsProfileFilesPresent
@@ -163,7 +187,8 @@ internal static class HardwareSourceExportDialog
         }
         void SetBusy(bool value)
         {
-            busy = value;
+            busy = value || closing;
+            value = busy;
             foreach (var button in buttons) button.IsEnabled = !value;
             rows.IsEnabled = !value;
             UpdateExportState();
@@ -281,81 +306,133 @@ internal static class HardwareSourceExportDialog
                 resultText.Text = "Cannot determine output path: " + ex.Message;
             }
         }
+        // All event bodies are tracked before the first picker/approval await.
+        // Do not release ownership merely because the window is no longer visible.
+        async Task RunActionAsync(Func<Task> action)
+        {
+            if (Retired() || actions.CleanupUnconfirmed) return;
+            using var lease = actions.TryEnter("import-action", exclusive: true);
+            if (lease is null) return;
+            try { SetBusy(true); await action(); }
+            catch (ToolCleanupUnconfirmedException ex) { ReportCleanup(ex); }
+            catch (WslCleanupUnconfirmedException ex) { ReportCleanup(ex); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception ex) { if (!Retired()) ShowError(ex); }
+            finally
+            {
+                lease.Dispose();
+                if (!Retired())
+                {
+                    SetBusy(false);
+                    if (actions.CleanupUnconfirmed) SetBusy(true);
+                    if (closeAfterAction && !actions.CleanupUnconfirmed)
+                        _ = RequestCloseAsync();
+                }
+            }
+        }
+
+        void ReportCleanup(Exception ex)
+        {
+            actions.ReportCleanupUnconfirmed();
+            reportCleanupUnconfirmed();
+            if (!closed) status.Text = "Cleanup unconfirmed · inspect host/staging before retry · " + ex.GetType().Name;
+        }
+
+        async Task<T> OnUiAsync<T>(Func<Task<T>> callback)
+        {
+            if (dispatcher.HasThreadAccess) return await callback();
+            var delivery = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!dispatcher.TryEnqueue(async () =>
+            {
+                try { delivery.TrySetResult(await callback()); }
+                catch (Exception ex) { delivery.TrySetException(ex); }
+            }))
+                throw new InvalidOperationException("Import approval dispatcher unavailable.");
+            return await delivery.Task.ConfigureAwait(false);
+        }
+
+        async Task<bool> ConfirmAsync(ContentDialog dialog, CancellationToken actionToken)
+        {
+            if (Retired() || actionToken.IsCancellationRequested) return false;
+            activeApproval = dialog;
+            using var registration = actionToken.Register(() =>
+                dispatcher.TryEnqueue(() =>
+                {
+                    if (ReferenceEquals(activeApproval, dialog)) dialog.Hide();
+                }));
+            try
+            {
+                var decision = await dialog.ShowAsync();
+                return decision == ContentDialogResult.Primary && !Retired() && !actionToken.IsCancellationRequested;
+            }
+            finally { if (ReferenceEquals(activeApproval, dialog)) activeApproval = null; }
+        }
+
         async Task<string?> PickFolder()
         {
-            SetBusy(true);
             try { return await ImportTemplatePicker.PickDestinationAsync(window); }
-            catch (Exception ex) { if (!closed) ShowError(ex); return null; }
-            finally { if (!closed) SetBusy(false); }
+            catch (Exception ex) when (ex is not (ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)) { if (!Retired()) ShowError(ex); return null; }
         }
         RefreshScope();
-        chooseInput.Click += async (_, _) =>
+        chooseInput.Click += (_, _) => _ = RunActionAsync(async () =>
         {
-            if (busy) return;
             string? picked;
-            SetBusy(true);
+            UpdateExportState();
             try { picked = await PickInputAsync(window); }
-            catch (Exception ex) { if (!closed) ShowError(ex); return; }
-            finally { if (!closed) SetBusy(false); }
-            if (picked is null || closed) return;
+            catch (Exception ex) when (ex is not (ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)) { if (!Retired()) ShowError(ex); return; }
+            if (picked is null || Retired()) return;
             input = picked; workspaceRoot = Path.GetDirectoryName(Path.GetFullPath(input))!; additionalRoots.Clear();
             InvalidateInventory(); RefreshScope(); ValidateDestination(); status.Text = "Confirm the displayed read root by selecting Analyze projects.";
-        };
-        chooseRoot.Click += async (_, _) =>
+        });
+        chooseRoot.Click += (_, _) => _ = RunActionAsync(async () =>
         {
-            if (busy) return;
             string? picked = await PickFolder();
-            if (picked is null || closed) return;
+            if (picked is null || Retired()) return;
             workspaceRoot = picked; InvalidateInventory(); RefreshScope(); ValidateDestination();
             status.Text = "Read root changed. Select Analyze projects to approve and scan it.";
-        };
-        addRoot.Click += async (_, _) =>
+        });
+        addRoot.Click += (_, _) => _ = RunActionAsync(async () =>
         {
-            if (busy) return;
             string? picked = await PickFolder();
-            if (picked is null || closed) return;
+            if (picked is null || Retired()) return;
             if (!additionalRoots.Contains(picked, StringComparer.OrdinalIgnoreCase)) additionalRoots.Add(picked);
             InvalidateInventory(); RefreshScope(); ValidateDestination(); status.Text = "Read roots changed. Select Analyze projects to approve and scan them.";
-        };
-        chooseDestination.Click += async (_, _) =>
+        });
+        chooseDestination.Click += (_, _) => _ = RunActionAsync(async () =>
         {
-            if (busy) return;
             string? picked = await PickFolder();
-            if (picked is null || closed) return;
+            if (picked is null || Retired()) return;
             resultPath = null; resultText.Text = ""; copyResult.IsEnabled = false; openResult.IsEnabled = false;
             exportOutcome = "Export has not been attempted for the selected destination.";
             destination = picked; destinationText.Text = "Export folder: " + destination;
             ValidateDestination();
             RefreshPlannedOutput();
-        };
-        analyze.Click += async (_, _) =>
+        });
+        analyze.Click += (_, _) => _ = RunActionAsync(async () =>
         {
-            if (busy) return;
-            SetBusy(true); InvalidateInventory();
+            InvalidateInventory();
             try
             {
                 WorkspaceScope scope = new WorkspaceScope(workspaceRoot, additionalRoots);
                 status.Text = "Discovering projects and files without executing MSBuild…";
                 var found = await Task.Run(() => WorkspaceInventoryReader.Discover(input, scope, token), token);
-                if (closed) return;
+                if (Retired()) return;
                 inventory = found; Populate(); ShowIssues(found.Issues);
                 status.Text = $"Found {found.Projects.Length} projects and {found.Issues.Length} issues. Select projects or files. Read roots are distinct from the export folder.";
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { if (!closed) ShowError(ex); }
-            finally { if (!closed) SetBusy(false); }
-        };
+            catch (Exception ex) when (ex is not (ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)) { if (!Retired()) ShowError(ex); }
+        });
         selectAll.Click += (_, _) => { if (busy || inventory is null) return; foreach (var project in inventory.Projects) foreach (var file in project.SourceFiles) selected.Add((project.Path, file)); Populate(); };
         clear.Click += (_, _) => { if (busy) return; selected.Clear(); Populate(); };
         previousPage.Click += (_, _) => { if (!busy) { page--; Populate(false); } };
         nextPage.Click += (_, _) => { if (!busy) { page++; Populate(false); } };
-        prepare.Click += async (_, _) =>
+        prepare.Click += (_, _) => _ = RunActionAsync(async () =>
         {
-            if (busy) return;
             if (inventory is null || selected.Count == 0) { status.Text = "Analyze first, then select at least one source file."; return; }
             if (inventory.Issues.Any(i => i.Code != "CWSE2004")) { status.Text = "Draft preparation is blocked by inventory issues. Review the diagnostics below."; return; }
             resultPath = null; resultText.Text = ""; copyResult.IsEnabled = false; openResult.IsEnabled = false;
-            SetBusy(true); plan = null;
+            plan = null;
             try
             {
                 WorkspaceScope scope = new WorkspaceScope(workspaceRoot, additionalRoots);
@@ -367,7 +444,7 @@ internal static class HardwareSourceExportDialog
                     var ids = SourceSelection.GetTypeIdsForFiles(scan, selection);
                     return (Plan: PassiveSourceExport.Plan(scan, ids, token), Diagnostics: scan.Diagnostics);
                 }, token);
-                if (closed) return;
+                if (Retired()) return;
                 plan = prepared.Plan; results.Items.Clear(); diagnosticLines.Clear();
                 foreach (var warning in inventory.Issues)
                     diagnosticLines.Add($"Advisory {warning.Code}: {warning.Message} {warning.ReferringProject} → {warning.OriginalReference} ({warning.ResolvedPath})");
@@ -395,17 +472,17 @@ internal static class HardwareSourceExportDialog
                 RefreshPlannedOutput();
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { if (!closed) ShowError(ex); }
-            finally { if (!closed) { SetBusy(false); RefreshPlannedOutput(); } }
-        };
+            catch (Exception ex) when (ex is not (ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)) { if (!Retired()) ShowError(ex); }
+            finally { if (!Retired()) RefreshPlannedOutput(); }
+        });
         async Task ExportAsync(bool runBridge)
         {
-            if (busy || plan is null || destination is null) return;
+            if (plan is null || destination is null) return;
             ValidateDestination();
             if (destinationError is not null) { exportOutcome = "Export blocked: " + destinationError; return; }
             bridgeCancellation = runBridge ? CancellationTokenSource.CreateLinkedTokenSource(token) : null;
             CancellationToken actionToken = bridgeCancellation?.Token ?? token;
-            SetBusy(true);
+            UpdateExportState();
             try
             {
                 var currentPlan = plan; string currentDestination = destination; string? publication = acceptedPath();
@@ -428,7 +505,7 @@ internal static class HardwareSourceExportDialog
                 status.Text = "Exporting draft files…";
                 resultText.Text = exportOutcome;
                 string output = await Task.Run(() => PassiveSourceExport.WriteDraft(currentPlan, currentDestination, publication, actionToken), actionToken);
-                if (!closed)
+                if (!Retired())
                 {
                     resultPath = output; copyResult.IsEnabled = true; openResult.IsEnabled = true;
                     resultText.Text = "Draft source export saved to: " + output;
@@ -447,42 +524,46 @@ internal static class HardwareSourceExportDialog
                         {
                             var files = await staged.RunStagedAddAsync(inputTree, bridgeProfile.ProjectionSha256,
                                 preflight.DraftManifestSha256!, true, actionToken);
+                            actionToken.ThrowIfCancellationRequested();
                             ValidateDestination();
                             if (destinationError is not null) throw new InvalidDataException(destinationError);
                             candidate = await Intel8080BridgeCandidateWriter.WriteAsync(currentDestination, inputTree, files,
                                 staged.ProducerAssemblySha256, actionToken);
                         }
+                        if (Retired()) return;
                         operationHistory.Add("Intel 8080 ADD candidate saved: " + candidate);
                         resultText.Text = "Unqualified ADD sum candidate saved: " + candidate;
                         plan = null;
-                        await openCandidate(candidate);
+                        actionToken.ThrowIfCancellationRequested();
+                        if (!await openCandidate(candidate, actionToken)) return;
                     }
                     else
                     {
                         plan = null;
-                        await openDraft(Path.Combine(output, "studio.project.json"));
+                        actionToken.ThrowIfCancellationRequested();
+                        if (!await openDraft(Path.Combine(output, "studio.project.json"), actionToken)) return;
                     }
-                    if (!closed) window.Close();
+                    if (!Retired()) closeAfterAction = true;
                 }
             }
-            catch (OperationCanceledException ex) { if (!closed) { exportOutcome = "Export cancelled: " + ex.Message; operationHistory.Add(exportOutcome); resultText.Text = exportOutcome; status.Text = "Export cancelled."; } }
-            catch (Exception ex) { if (!closed) { exportOutcome = "Export failed: " + ex; operationHistory.Add(exportOutcome); resultText.Text = exportOutcome; ShowError(ex); } }
-            finally { bridgeCancellation?.Dispose(); bridgeCancellation = null; if (!closed) SetBusy(false); }
+            catch (OperationCanceledException ex) { if (!Retired()) { exportOutcome = "Export cancelled: " + ex.Message; operationHistory.Add(exportOutcome); resultText.Text = exportOutcome; status.Text = "Export cancelled."; } }
+            catch (Exception ex) when (ex is not (ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)) { if (!Retired()) { exportOutcome = "Export failed: " + ex; operationHistory.Add(exportOutcome); resultText.Text = exportOutcome; ShowError(ex); } }
+            finally { bridgeCancellation?.Dispose(); bridgeCancellation = null; if (!Retired()) UpdateExportState(); }
         }
-        runCoreHls.Click += async (_, _) =>
+        runCoreHls.Click += (_, _) => _ = RunActionAsync(async () =>
         {
-            if (busy || sampleDirectory is null) return;
+            if (sampleDirectory is null) return;
             FileOpenPicker capturePicker = new FileOpenPicker(window.AppWindow.Id);
             capturePicker.FileTypeFilter.Add(".json");
             string? capturePath = (await capturePicker.PickSingleFileAsync())?.Path;
-            if (capturePath is null) return;
+            if (capturePath is null || Retired()) return;
             FileOpenPicker contextPicker = new FileOpenPicker(window.AppWindow.Id);
             contextPicker.FileTypeFilter.Add(".json");
             string? contextPath = (await contextPicker.PickSingleFileAsync())?.Path;
-            if (contextPath is null) return;
+            if (contextPath is null || Retired()) return;
             producerCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
             CancellationToken actionToken = producerCancellation.Token;
-            SetBusy(true);
+            UpdateExportState();
             try
             {
                 status.Text = "Loading the machine-local Core host profile, exact capture and typed semantic context…";
@@ -505,9 +586,9 @@ internal static class HardwareSourceExportDialog
                 string captureSha256 = Convert.ToHexString(SHA256.HashData(captureBytes)).ToLowerInvariant();
                 status.Text = "Core is creating and validating a canonical request from this pinned capture…";
                 CSharpHlsProducerRun? run = await CSharpHlsBuildCoordinator.RunApprovedFromCaptureAsync(
-                    producerProfile, hostProfile, captureBytes, captureSha256, contextBytes, async preview =>
+                    producerProfile, hostProfile, captureBytes, captureSha256, contextBytes, preview => OnUiAsync<bool>(async () =>
                     {
-                        if (closed || actionToken.IsCancellationRequested) return false;
+                        if (Retired() || actionToken.IsCancellationRequested) return false;
                         string requestSummary = SummarizeCaptureAndContext(captureBytes, contextBytes);
                         ContentDialog approval = new()
                         {
@@ -527,15 +608,16 @@ internal static class HardwareSourceExportDialog
                             PrimaryButtonText = "Run once",
                             CloseButtonText = "Cancel"
                         };
-                        return await approval.ShowAsync() == ContentDialogResult.Primary;
-                    }, actionToken);
+                        return await ConfirmAsync(approval, actionToken);
+                    }), actionToken);
                 if (run is null)
                 {
-                    if (!closed) status.Text = "Core C# HLS run cancelled before execution; current publication is unchanged.";
+                    if (!Retired()) status.Text = "Core C# HLS run cancelled before execution; current publication is unchanged.";
                     return;
                 }
                 await using (run)
                 {
+                    actionToken.ThrowIfCancellationRequested();
                     status.Text = "Validating the bounded receipt and one loader snapshot…";
                     StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader()
                         .OpenAsync(run.PublicationPath, actionToken);
@@ -588,25 +670,25 @@ internal static class HardwareSourceExportDialog
                         " · Candidate only · " + receipt.RequestSha256;
                     status.Text = "Core producer publication accepted through StudioWorkspaceLoader.";
                     operationHistory.Add(status.Text + " " + resultPath);
-                    if (!closed) window.Close();
+                    if (!Retired()) closeAfterAction = true;
                 }
             }
             catch (OperationCanceledException) when (actionToken.IsCancellationRequested)
-            { if (!closed) status.Text = "Core C# HLS run cancelled; current publication is unchanged."; }
-            catch (Exception ex) { if (!closed) ShowError(ex); }
+            { if (!Retired()) status.Text = "Core C# HLS run cancelled; current publication is unchanged."; }
+            catch (Exception ex) when (ex is not (ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)) { if (!Retired()) ShowError(ex); }
             finally
             {
                 producerCancellation?.Dispose(); producerCancellation = null;
-                if (!closed) SetBusy(false);
+                if (!Retired()) UpdateExportState();
             }
-        };
-        runCoreProjectHls.Click += async (_, _) =>
+        });
+        runCoreProjectHls.Click += (_, _) => _ = RunActionAsync(async () =>
         {
             if (busy || sampleDirectory is null || !coreProjectCaptureAvailable) return;
             FileOpenPicker projectPicker = new(window.AppWindow.Id);
             projectPicker.FileTypeFilter.Add(".csproj");
             string? selectedProject = (await projectPicker.PickSingleFileAsync())?.Path;
-            if (selectedProject is null) return;
+            if (selectedProject is null || Retired()) return;
             string fullProject = Path.GetFullPath(selectedProject);
             string relativeProject = Path.GetRelativePath(workspaceRoot, fullProject).Replace('\\', '/');
             if (relativeProject == ".." || relativeProject.StartsWith("../", StringComparison.Ordinal) ||
@@ -619,7 +701,7 @@ internal static class HardwareSourceExportDialog
             FileOpenPicker contextPicker = new(window.AppWindow.Id);
             contextPicker.FileTypeFilter.Add(".json");
             string? contextPath = (await contextPicker.PickSingleFileAsync())?.Path;
-            if (contextPath is null) return;
+            if (contextPath is null || Retired()) return;
             FileInfo contextInfo = new(contextPath);
             if (contextInfo.Length is < 1 or > CSharpHlsProducerHost.MaximumSemanticContextBytes)
             {
@@ -670,13 +752,13 @@ internal static class HardwareSourceExportDialog
                 PrimaryButtonText = "Review capture",
                 CloseButtonText = "Cancel"
             };
-            if (await targetDialog.ShowAsync() != ContentDialogResult.Primary) return;
+            if (!await ConfirmAsync(targetDialog, token)) return;
             string targetFramework = (targetFrameworkPicker.SelectedItem as ComboBoxItem)?.Content?.ToString() ??
                 throw new InvalidDataException("Select a supported Core capture target framework.");
 
             producerCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
             CancellationToken actionToken = producerCancellation.Token;
-            SetBusy(true);
+            UpdateExportState();
             try
             {
                 status.Text = "Validating the pinned Core producer, capture SDK, WSL runtime and project input…";
@@ -700,9 +782,9 @@ internal static class HardwareSourceExportDialog
                 CSharpHlsProducerRun? run = await CSharpHlsBuildCoordinator.RunApprovedProjectCaptureAndProduceAsync(
                     producerProfile, hostProfile, local.ToCaptureRuntimeProfile(), workspaceRoot,
                     relativeProject, targetFramework, configuration, contextBytes,
-                    async capturePreview =>
+                    capturePreview => OnUiAsync<CSharpHlsProjectCaptureApproval?>(async () =>
                     {
-                        if (closed || actionToken.IsCancellationRequested) return null;
+                        if (Retired() || actionToken.IsCancellationRequested) return null;
                         ContentDialog captureApproval = new()
                         {
                             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
@@ -725,12 +807,12 @@ internal static class HardwareSourceExportDialog
                             PrimaryButtonText = "Capture once",
                             CloseButtonText = "Cancel"
                         };
-                        return await captureApproval.ShowAsync() == ContentDialogResult.Primary
+                        return await ConfirmAsync(captureApproval, actionToken)
                             ? capturePreview.ApproveOnce() : null;
-                    },
-                    async preview =>
+                    }),
+                    preview => OnUiAsync<bool>(async () =>
                     {
-                        if (closed || actionToken.IsCancellationRequested) return false;
+                        if (Retired() || actionToken.IsCancellationRequested) return false;
                         string requestSummary = preview.ProjectCaptureReceipt is { } projectCaptureReceipt
                             ? "Core project capture · " + projectCaptureReceipt.ProjectRelativePath +
                                 " · " + projectCaptureReceipt.TargetFramework + " / " + projectCaptureReceipt.Configuration +
@@ -761,11 +843,11 @@ internal static class HardwareSourceExportDialog
                             PrimaryButtonText = "Run once",
                             CloseButtonText = "Cancel"
                         };
-                        return await producerApproval.ShowAsync() == ContentDialogResult.Primary;
-                    }, actionToken, local.GeneratorRouteProfile,
-                    local.GeneratorRouteProfile is null ? null : async routePreview =>
+                        return await ConfirmAsync(producerApproval, actionToken);
+                    }), actionToken, local.GeneratorRouteProfile,
+                    local.GeneratorRouteProfile is null ? null : routePreview => OnUiAsync<CSharpHlsGeneratorRouteApproval?>(async () =>
                     {
-                        if (closed || actionToken.IsCancellationRequested) return null;
+                        if (Retired() || actionToken.IsCancellationRequested) return null;
                         ContentDialog routeApproval = new()
                         {
                             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
@@ -788,16 +870,17 @@ internal static class HardwareSourceExportDialog
                             PrimaryButtonText = "Observe once",
                             CloseButtonText = "Cancel"
                         };
-                        return await routeApproval.ShowAsync() == ContentDialogResult.Primary
+                        return await ConfirmAsync(routeApproval, actionToken)
                             ? routePreview.ApproveOnce() : null;
-                    });
+                    }));
                 if (run is null)
                 {
-                    if (!closed) status.Text = "Core project capture, generator route or producer cancelled; current publication is unchanged.";
+                    if (!Retired()) status.Text = "Core project capture, generator route or producer cancelled; current publication is unchanged.";
                     return;
                 }
                 await using (run)
                 {
+                    actionToken.ThrowIfCancellationRequested();
                     status.Text = "Validating the Core receipt and one loader snapshot…";
                     StudioLoadResult<StudioWorkspaceSession> loaded = await new StudioWorkspaceLoader()
                         .OpenAsync(run.PublicationPath, actionToken);
@@ -884,22 +967,30 @@ internal static class HardwareSourceExportDialog
                         ? "Core project capture, signed generator observation (StructuralOnly / NotEstablished) and producer publication accepted through StudioWorkspaceLoader."
                         : "Core project capture and producer publication accepted through StudioWorkspaceLoader.";
                     operationHistory.Add(status.Text + " " + resultPath);
-                    if (!closed) window.Close();
+                    if (!Retired()) closeAfterAction = true;
                 }
             }
             catch (OperationCanceledException) when (actionToken.IsCancellationRequested)
-            { if (!closed) status.Text = "Core project capture/run cancelled; current publication is unchanged."; }
-            catch (Exception ex) { if (!closed) ShowError(ex); }
+            { if (!Retired()) status.Text = "Core project capture/run cancelled; current publication is unchanged."; }
+            catch (Exception ex) when (ex is not (ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)) { if (!Retired()) ShowError(ex); }
             finally
             {
                 producerCancellation?.Dispose(); producerCancellation = null;
-                if (!closed) SetBusy(false);
+                if (!Retired()) UpdateExportState();
             }
-        };
-        cancelCoreHls.Click += (_, _) => producerCancellation?.Cancel();
-        export.Click += async (_, _) => await ExportAsync(false);
-        exportAndRun.Click += async (_, _) => await ExportAsync(true);
-        cancelBridge.Click += (_, _) => bridgeCancellation?.Cancel();
+        });
+        cancelCoreHls.Click += (_, _) => RequestActionCancel(producerCancellation);
+        export.Click += (_, _) => _ = RunActionAsync(() => ExportAsync(false));
+        exportAndRun.Click += (_, _) => _ = RunActionAsync(() => ExportAsync(true));
+        cancelBridge.Click += (_, _) => RequestActionCancel(bridgeCancellation);
+        void RequestActionCancel(CancellationTokenSource? source)
+        {
+            if (Retired() || source is null || source.IsCancellationRequested) return;
+            status.Text = "Cancellation requested · waiting for the owned action and cleanup to return.";
+            try { source.Cancel(); }
+            catch (AggregateException ex) { ReportCleanup(ex); }
+            UpdateExportState();
+        }
         static Grid TwoButtons(Button first, Button second)
         {
             Grid grid = new Grid { ColumnSpacing = 6 };
@@ -931,7 +1022,7 @@ internal static class HardwareSourceExportDialog
             try { DataPackage data = new DataPackage(); data.SetText(resultPath); Clipboard.SetContent(data); status.Text = "Export path copied to clipboard."; }
             catch (Exception ex) { ShowError(ex); }
         };
-        openResult.Click += async (_, _) =>
+        openResult.Click += (_, _) => _ = RunActionAsync(async () =>
         {
             if (resultPath is null || destination is null) return;
             try
@@ -941,12 +1032,13 @@ internal static class HardwareSourceExportDialog
                     (File.GetAttributes(resultPath) & FileAttributes.ReparsePoint) != 0)
                     throw new IOException("The export folder is no longer the expected local directory.");
                 var folder = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(resultPath);
+                if (Retired()) return;
                 if (!await Windows.System.Launcher.LaunchFolderAsync(folder))
                     throw new IOException("Windows could not open the export folder.");
             }
-            catch (Exception ex) { if (!closed) ShowError(ex); }
-        };
-        close.Click += (_, _) => window.Close();
+            catch (Exception ex) { if (!Retired()) ShowError(ex); }
+        });
+        close.Click += (_, _) => _ = RequestCloseAsync();
 
         StackPanel header = new StackPanel { Spacing = 6 };
         header.Children.Add(inputText); header.Children.Add(scopeText);
@@ -1004,13 +1096,62 @@ internal static class HardwareSourceExportDialog
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
             { coreProjectCaptureUnavailableReason = "Project capture unavailable: local runtime profile refused · " + ex.Message; }
         }
+        if (ownerToken.IsCancellationRequested)
+        {
+            window.Close();
+            actions.RequestStop();
+            return;
+        }
         window.Content = body;
         UpdateExportState();
-        void OnOwnerClosed(object sender, WindowEventArgs e) { if (!closed) window.Close(); }
+        async Task RequestCloseAsync()
+        {
+            if (closing || closed) return;
+            closing = true;
+            SetBusy(true);
+            status.Text = "Closing · cancellation requested; waiting for import action and cleanup. Dismiss any native picker.";
+            try { cancellation.Cancel(); }
+            catch (AggregateException ex) { ReportCleanup(ex); }
+            // ConfirmAsync registers an exact-dialog hide; do not hide twice.
+            await actions.StopAsync();
+            if (closed) return;
+            allowClose = true;
+            dispatcher.TryEnqueue(() => window.Close());
+        }
+
+        void OnClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
+        {
+            if (allowClose) return;
+            args.Cancel = true;
+            _ = RequestCloseAsync();
+        }
+        void OnOwnerClosed(object sender, WindowEventArgs e) { if (!closed) _ = RequestCloseAsync(); }
+        void OnClosed(object sender, WindowEventArgs e)
+        {
+            closed = true;
+            try { cancellation.Cancel(); }
+            catch (AggregateException ex) { ReportCleanup(ex); }
+            actions.RequestStop();
+            completion.TrySetResult(null);
+        }
         owner.Closed += OnOwnerClosed;
-        window.Closed += (_, _) => { closed = true; cancellation.Cancel(); producerCancellation?.Cancel(); completion.TrySetResult(null); };
-        try { window.Activate(); await completion.Task; }
-        finally { owner.Closed -= OnOwnerClosed; }
+        appWindow.Closing += OnClosing;
+        window.Closed += OnClosed;
+        using var ownerRegistration = ownerToken.Register(() =>
+            dispatcher.TryEnqueue(() => _ = RequestCloseAsync()));
+        try
+        {
+            window.Activate();
+            if (ownerToken.IsCancellationRequested) _ = RequestCloseAsync();
+            await completion.Task;
+            await actions.StopAsync();
+        }
+        finally
+        {
+            owner.Closed -= OnOwnerClosed;
+            appWindow.Closing -= OnClosing;
+            window.Closed -= OnClosed;
+        }
     }
 
     private static string SummarizeRequest(ReadOnlyMemory<byte> requestBytes)

@@ -217,8 +217,9 @@ internal static class ImportTemplateWorkflow
             if (created && !committed)
             {
                 try { File.Delete(plan.OutputPath); }
-                catch (IOException) { /* retained partial file must be reported by caller / manual cleanup */ }
-                catch (UnauthorizedAccessException) { /* explicit output location remains inspectable */ }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                { throw new CircuitWeave.Studio.ToolProviders.ToolCleanupUnconfirmedException(
+                    "Template partial output cleanup unconfirmed; inspect explicit output path.", ex); }
             }
         }
     }
