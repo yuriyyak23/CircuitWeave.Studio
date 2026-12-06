@@ -259,6 +259,62 @@ if (OperatingSystem.IsWindows())
         sampleEntry is not null && sampleSourceIndex.OpenText(sampleEntry)?.Lines.Any(l => l.Text.Contains("unchecked(")) == true,
         "HybridCPU sample admits and displays hash-bound C# source: " + admission.Error);
     var sampleSession = admission.Value!;
+    // V2-CI-01: use a disposable copy of the exact repository sample, never mutate its publication.
+    var integrityDirectory = Directory.CreateTempSubdirectory("cw-hybridcpu-integrity-");
+    try
+    {
+        string sampleRoot = Path.GetDirectoryName(sample.Publication)!;
+        string[] payloadPaths =
+        [
+            "scalar_addw.structural.hwir.json", "scalar_addw.sample.vcd",
+            "hybridcpu.concept.graph.json", "CSharpSample/sample-source-inventory.json",
+            "CSharpSample/sample-captured-sources.json", "scalar_addw.sample.mlir",
+            "scalar_addw.sample.sv", "sample-verification.txt", "sample-physical.txt",
+            "sample-bindings.json"
+        ];
+        foreach (string relative in payloadPaths.Append("studio.project.json"))
+        {
+            string target = Path.Combine(integrityDirectory.FullName, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(Path.Combine(sampleRoot, relative), target);
+        }
+        string copiedManifest = Path.Combine(integrityDirectory.FullName, "studio.project.json");
+        var loader = new StudioWorkspaceLoader();
+        Check((await loader.OpenAsync(copiedManifest)).Success,
+            "V2-CI-01 unchanged sample copy admits through ordinary loader");
+        foreach (string relative in payloadPaths.Where(p => p.StartsWith("CSharpSample/", StringComparison.Ordinal)))
+        {
+            string target = Path.Combine(integrityDirectory.FullName, relative);
+            byte[] original = File.ReadAllBytes(target);
+            byte[] sameSize = (byte[])original.Clone();
+            // Alter one ASCII space to a tab: valid JSON whitespace, different digest, same length.
+            int space = Array.IndexOf(sameSize, (byte)' ');
+            Check(space >= 0, "V2-CI-01 sample contains JSON whitespace");
+            sameSize[space] = (byte)'\t';
+            File.WriteAllBytes(target, sameSize);
+            Check(!(await loader.OpenAsync(copiedManifest)).Success,
+                "V2-CI-01 same-size mutation refused: " + relative);
+            File.WriteAllBytes(target, original.Append((byte)' ').ToArray());
+            Check(!(await loader.OpenAsync(copiedManifest)).Success,
+                "V2-CI-01 wrong length refused: " + relative);
+            string normalized = Encoding.UTF8.GetString(original).Replace("\r\n", "\n", StringComparison.Ordinal);
+            Check(Encoding.UTF8.GetByteCount(normalized) < original.Length,
+                "V2-CI-01 fixture contains manifest-bound CRLF bytes");
+            File.WriteAllBytes(target, Encoding.UTF8.GetBytes(normalized));
+            Check(!(await loader.OpenAsync(copiedManifest)).Success,
+                "V2-CI-01 normalized payload refused: " + relative);
+            File.Delete(target);
+            Check(!(await loader.OpenAsync(copiedManifest)).Success,
+                "V2-CI-01 missing payload refused: " + relative);
+            File.WriteAllBytes(target, original);
+            Check((await loader.OpenAsync(copiedManifest)).Success,
+                "V2-CI-01 original bytes restored in disposable copy: " + relative);
+        }
+    }
+    finally
+    {
+        integrityDirectory.Delete(recursive: true);
+    }
     var sampleEvidence = EvidenceMatrixProjector.Build(sampleSession, 1, false);
     Check(sampleEvidence.Rows.Count == 1 &&
         sampleEvidence.Rows[0].Identity?.ArtifactId == "sample-verification.txt" &&
