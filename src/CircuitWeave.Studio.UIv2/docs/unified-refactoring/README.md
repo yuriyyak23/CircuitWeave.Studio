@@ -43,7 +43,7 @@
 
 ## Принципы выполнения
 
-Работать небольшими проверяемыми срезами; статус каждого задаётся свежим evidence в v2 traceability. UIv2 preference v2 сохраняет только requested mode и передаёт его coordinator; smoke 2026-12-07 прошёл 1,446 pure contract checks. Это не включает producer route: P/E/Q остаются Blocked/NotRun до одобренной Core/HB связки и атомарной привязки результата к публикации. ADR-0023 остаётся Proposed; legacy omission сохраняет strict semantics и не означает Qualification. Изменения этого документа сами по себе не утверждают wire contract или acceptance.
+Работать небольшими проверяемыми срезами; статус каждого задаётся свежим evidence в v2 traceability. UIv2 preference v2 сохраняет только requested mode и передаёт его coordinator; smoke 2026-12-07 прошёл 1,446 checks, exit 0 (актуальные log/hash — в v2 traceability). Валидная v1 preference без mode остаётся LegacyStrict, структурно некорректная v1 отказывает как Invalid. Это не включает producer route: P/E/Q остаются Blocked/NotRun до одобренной Core/HB связки и атомарной привязки результата к публикации. ADR-0023 остаётся Proposed; legacy omission сохраняет strict semantics и не означает Qualification. Изменения этого документа сами по себе не утверждают wire contract или acceptance.
 
 Старые strategy/migration, P0–P10, EXT и общие планы сохраняются; этот каталог уточняет очередность и UIv2 implementation slices. При конфликте о допуске кандидата руководствоваться принятыми решениями политики Core после их реализации; неизменные semantic/security/independent acceptance gates имеют приоритет. Не менять Golden, производственные артефакты, чужие репозитории и branch protections без отдельного согласованного PR.
 
