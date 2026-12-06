@@ -2,6 +2,9 @@
 
 ## Build and package
 
+**V2-CI-02:** the original packaging sources were absent from tracked history; this is a contract reimplementation, not a byte-for-byte recovery. The legacy WinUI project was removed in `a05a091196af21a69510dfdf1f1b87f15a571f12`. The default target remains WinUI and refuses if missing. UIv2 is an explicitly selected unsigned candidate only, not a D-008 release/default migration.
+
+
 [Build-EXT15.ps1](../../eng/packaging/Build-EXT15.ps1) publishes the current
 `CircuitWeave.Studio.WinUI` target as unpackaged, self-contained `win-x64`.
 It requires an absolute path to `dotnet.exe`, SDK `11.0.100`, restored
@@ -12,6 +15,14 @@ repository root, with `$dotnet` set to the selected SDK executable:
 & $dotnet restore src/CircuitWeave.Studio.WinUI/CircuitWeave.Studio.WinUI.csproj -r win-x64 -p:Platform=x64 -p:PlatformTarget=x64 -p:SelfContained=true
 & $dotnet build tests/CircuitWeave.Studio.EXT15.Release -c Release
 pwsh -File eng/packaging/Build-EXT15.ps1 -DotnetPath $dotnet -Version 0.1.0 -OutputDirectory artifacts/EXT15
+~~~
+
+For the current UIv2 tree, explicitly select the candidate target (Windows x64, pinned SDK):
+
+~~~powershell
+& $dotnet restore src/CircuitWeave.Studio.UIv2/CircuitWeave.Studio.UIv2.csproj -r win-x64 -p:Platform=x64 -p:PlatformTarget=x64 -p:SelfContained=true
+& $dotnet build tests/CircuitWeave.Studio.EXT15.Release -c Release
+pwsh -File eng/packaging/Build-EXT15.ps1 -DotnetPath $dotnet -Version 0.1.0 -OutputDirectory artifacts/EXT15 -Target UIv2
 ~~~
 
 The script publishes with `--no-restore`, then packs and verifies the
@@ -58,3 +69,7 @@ defines the selftest and static apphost checks. SDK setup and NuGet restore
 can use the network. Hosted execution is unconfirmed. Open release checks
 include signing, runtime dependency closure, SBOM and license review,
 clean-image first launch, ARM64 and native accessibility.
+
+## Restored contract and limitations
+
+The ZIP uses `app/`, `LICENSE`, `NOTICE.txt`, `sbom.spdx.json`, and `release-manifest.json` (`cwstudio.release/v1`). Every non-manifest asset is pinned by exact size and SHA-256; the SPDX file inventory covers the other payloads (not itself or the manifest), with `NOASSERTION` license fields. The adjacent archive sidecar covers the full ZIP; install records a separate `release-manifest.sha256`. Neither pin authenticates the publisher. Existing legacy archives have not been compared for wire compatibility because no original ZIP or source was recovered; do not silently repin them. Installation and packaging stage in new sibling directories, refuse pre-existing output and verify before committing. Uninstall validates exact file/directory sets and pins before removing only named payloads; on an I/O failure, remaining material is retained and failure is reported. The design assumes a trusted local parent directory and no hostile same-user concurrent modifications; path/reparse checks do not prove OS isolation or race-free deletion. Install/uninstall and launch remain explicit actions; no GUI is launched by CI. A real package publish job validates only an unsigned UIv2 candidate; complete licensing, dependency provenance, signing, native clean-host installation and D-008 remain owner gates.
