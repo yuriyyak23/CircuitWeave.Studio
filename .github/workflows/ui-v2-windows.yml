@@ -41,6 +41,8 @@ jobs:
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --physical-operation-state
       - name: Instrument operation lifecycle smoke
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --tool-operation-state
+      - name: Owned operation shutdown smoke
+        run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --owned-operation-state
       - name: Viewer handoff lifecycle smoke
         run: dotnet run --project tests/CircuitWeave.Studio.WaveformViewers.Smoke -c Release
       - name: Hardware source export draft smoke

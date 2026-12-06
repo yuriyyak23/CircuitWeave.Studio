@@ -15,6 +15,7 @@ internal sealed class PinnedExternalToolProcessRunner : IToolProcessRunner
     private readonly YosysRuntimeProfile? _yosysRuntime;
     private readonly GtkWaveRuntimeProfile? _gtkWaveRuntime;
     private readonly GtkWavePreviewTokenStore? _gtkWaveTokens;
+    private readonly GtkWaveJobLifetime? _viewerJobs;
     private readonly string? _slangPath;
     private readonly VvpRuntimeProfile? _vvpRuntime;
     private readonly string? _vvpPath;
@@ -31,13 +32,14 @@ internal sealed class PinnedExternalToolProcessRunner : IToolProcessRunner
         GtkWavePreviewTokenStore? gtkWaveTokens = null, string? slangPath = null,
         VvpRuntimeProfile? vvpRuntime = null, VerilatorRuntimeProfile? verilatorRuntime = null,
         IverilogRuntimeProfile? iverilogRuntime = null,
-        NextpnrIce40RuntimeProfile? nextpnrIce40Runtime = null)
+        NextpnrIce40RuntimeProfile? nextpnrIce40Runtime = null, GtkWaveJobLifetime? viewerJobs = null)
     {
         _lintPath = CanonicalOptional(lintPath);
         _formatPath = CanonicalOptional(formatPath);
         _yosysRuntime = yosysRuntime;
         _gtkWaveRuntime = gtkWaveRuntime;
         _gtkWaveTokens = gtkWaveTokens;
+        _viewerJobs = viewerJobs;
         _slangPath = CanonicalOptional(slangPath);
         _vvpRuntime = vvpRuntime;
         _vvpPath = vvpRuntime is null ? null : SafeToolPaths.RequireCanonicalAbsolute(
@@ -159,7 +161,7 @@ internal sealed class PinnedExternalToolProcessRunner : IToolProcessRunner
             !_gtkWaveRuntime.FileSha256.TryGetValue("bin/gtkwave.exe", out string? exePin) ||
             !string.Equals(exePin, launch.ExecutableSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("STALE: GTKWave runtime differs from the trusted profile.");
-        return await new GtkWaveApprovedHandoff.GtkWaveBridgeRunner(snapshot, _gtkWaveTokens!)
+        return await new GtkWaveApprovedHandoff.GtkWaveBridgeRunner(snapshot, _gtkWaveTokens!, _viewerJobs)
             .RunAsync(launch, token);
     }
 

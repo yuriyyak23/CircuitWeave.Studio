@@ -255,8 +255,13 @@ public sealed class Intel8080BridgeStagedRuntime : IAsyncDisposable
 
     private static void Remove(string root)
     {
-        SafeToolPaths.CheckComponentsNoLinks(root, directory: true);
-        Directory.Delete(root, recursive: true);
-        if (Directory.Exists(root)) throw new IOException("Bridge staging cleanup could not be confirmed.");
+        try
+        {
+            SafeToolPaths.CheckComponentsNoLinks(root, directory: true);
+            Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root)) throw new IOException("Bridge staging cleanup could not be confirmed.");
+        }
+        catch (Exception ex)
+        { throw new ToolCleanupUnconfirmedException("Bridge staging cleanup unconfirmed.", ex); }
     }
 }

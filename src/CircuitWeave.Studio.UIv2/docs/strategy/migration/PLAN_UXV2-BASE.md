@@ -223,3 +223,7 @@ Physical experiments share a typed operation lane separate from accepted workspa
 ### Unified U1 follow-up — UI-STATE-06 (2026-12-06)
 
 Shared typed lifecycle across physical and remaining instrument lanes; cancel retains ownership, independent lane cleanup uncertainty preserved, committed viewer handoff distinct from viewer exit. AppWindow close waits for migrated provider tasks; forced unmount and already handed-off jobs/import dialog owners remain separate acceptance work. Isolated coordinator/viewer smoke and provider regressions added; changed-head and native acceptance NotRun. See [unified architecture](../../unified-refactoring/00_ARCHITECTURE.md).
+
+### Unified U1 follow-up — UI-STATE-07 (2026-12-06)
+
+Root and native import operation ownership through actual return and disposal; explicit UI-thread approvals, provider-owned viewer shutdown. Preserve owner's Graphviz SnapshotId correction from updated master; new isolated smoke and fake provider drain regression. See [unified architecture](../../unified-refactoring/00_ARCHITECTURE.md). Native acceptance remains NotRun.

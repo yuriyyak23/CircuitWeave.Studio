@@ -77,7 +77,8 @@ public sealed class ExternalToolHostSession
     /// download metadata are not accepted. Construction is passive; it does not launch tools.
     /// </summary>
     public static ExternalToolHostSession Create(ExternalToolProfile profile,
-        string trustedWorkingDirectory, IToolProcessRunner? processRunner = null)
+        string trustedWorkingDirectory, IToolProcessRunner? processRunner = null,
+        GtkWaveJobLifetime? viewerJobs = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         string workRoot = SafeToolPaths.RequireCanonicalAbsolute(trustedWorkingDirectory);
@@ -335,7 +336,7 @@ public sealed class ExternalToolHostSession
             slang?.ExecutablePath, vvp is not null && vvpRuntime is not null ? vvpRuntime : null,
             verilator is not null && verilatorRuntime is not null ? verilatorRuntime : null,
             iverilog is not null && iverilogRuntime is not null ? iverilogRuntime : null,
-            nextpnrIce40 is not null && nextpnrRuntime is not null ? nextpnrRuntime : null);
+            nextpnrIce40 is not null && nextpnrRuntime is not null ? nextpnrRuntime : null, viewerJobs);
         ApprovedToolBridge bridge = new ApprovedToolBridge(registry, runner,
             executionLimits: profile.ExecutionLimits ?? ExternalToolExecutionLimitDefaults.Create());
         return new ExternalToolHostSession(registry, bridge, workRoot, graphvizProblem, gtkWaveRuntime, gtkWaveProblem, graphvizRuntime,

@@ -155,7 +155,8 @@ public sealed class GtkWaveApprovedHandoff
         }
     }
 
-    internal sealed class GtkWaveBridgeRunner(GtkWaveRuntimeSnapshot runtime, GtkWavePreviewTokenStore tokens) : IToolProcessRunner
+    internal sealed class GtkWaveBridgeRunner(GtkWaveRuntimeSnapshot runtime, GtkWavePreviewTokenStore tokens,
+        GtkWaveJobLifetime? viewerJobs = null) : IToolProcessRunner
     {
         public async Task<ToolProcessResult> RunAsync(ToolLaunchSpec launch, CancellationToken token)
         {
@@ -208,8 +209,14 @@ public sealed class GtkWaveApprovedHandoff
                     if (!await process.IsQuiescentAsync())
                     {
                         token.ThrowIfCancellationRequested();
+                        WindowsGtkWaveJobProcess ownedProcess = process;
+                        if (viewerJobs is not null)
+                        {
+                            if (!viewerJobs.TryTrack(stop => MonitorAndCleanupAsync(ownedProcess, stdout, stderr, home, staged, stop)))
+                                throw new OperationCanceledException("Viewer owner is shutting down.", token);
+                        }
+                        else _ = MonitorAndCleanupAsync(ownedProcess, stdout, stderr, home, staged, CancellationToken.None);
                         handedOff = true;
-                        _ = MonitorAndCleanupAsync(process, stdout, stderr, home, staged);
                         process = null;
                         return new ToolProcessResult(0, Encoding.UTF8.GetBytes("viewer started"), [], false, StartedAndRunning: true);
                     }
@@ -322,18 +329,33 @@ public sealed class GtkWaveApprovedHandoff
             catch (ObjectDisposedException) { }
         }
 
-        private static async Task MonitorAndCleanupAsync(WindowsGtkWaveJobProcess process, Task<byte[]> stdout,
-            Task<byte[]> stderr, DirectoryInfo home, string? staged)
+        private static async Task<bool> MonitorAndCleanupAsync(WindowsGtkWaveJobProcess process,
+            Task<byte[]> stdout, Task<byte[]> stderr, DirectoryInfo home, string? staged,
+            CancellationToken stop)
         {
             bool quiescent = false;
-            try { await FinishAsync(process, stdout, stderr); quiescent = true; }
+            try
+            {
+                await FinishAsync(process, stdout, stderr, stop);
+                quiescent = true;
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                // FinishAsync requested job termination and awaited zero active
+                // processes. Recheck rather than inferring quiescence from cancellation.
+                try { quiescent = await process.IsQuiescentAsync(); }
+                catch (Exception) { }
+                if (quiescent)
+                {
+                    process.CloseOutputPipes();
+                    try { await Task.WhenAll(stdout, stderr).WaitAsync(TimeSpan.FromSeconds(2)); }
+                    catch (Exception) { }
+                }
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or
                                        System.ComponentModel.Win32Exception or TimeoutException) { }
-            finally
-            {
-                process.Dispose();
-                if (quiescent) GtkWaveInvocationCleanup.Delete(home, staged);
-            }
+            finally { process.Dispose(); }
+            return quiescent && stdout.IsCompleted && stderr.IsCompleted && GtkWaveInvocationCleanup.Delete(home, staged);
         }
     }
 
