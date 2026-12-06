@@ -2353,7 +2353,8 @@ internal sealed class StudioRoot : Component
             setupMessage.Length == 0 ? statusMessage : setupMessage));
         Element status = Component<StatusBar, StatusBarProps>(new(
             workspace?.Project.Title ?? "No project", docs.Revision,
-            workspace is not null, busy, statusMessage));
+            workspace is not null, busy, statusMessage,
+            RunPolicyPresentation.HasCSharpHls(workspace) ? RunPolicyPresentation.CompactAcceptedPolicy(preferences.Language) : null));
 
         return Component<WorkspaceLayout, WorkspaceLayoutProps>(new(
             menu, explorer, documents, inspector, output, status,

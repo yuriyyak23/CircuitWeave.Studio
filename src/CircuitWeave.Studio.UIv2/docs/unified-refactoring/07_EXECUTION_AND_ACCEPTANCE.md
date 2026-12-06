@@ -43,6 +43,8 @@ UI-STATE-06: Implemented (review/CI pending) — shared physical/instrument lane
 
 UI-STATE-07: Implemented (CI/native pending) — owned root and dialog operations, exact approval cancellation, provider viewer lifetime, owner Graphviz fix preserved. Dedicated `--owned-operation-state` smoke (17 checks) before full suite; eight fake viewer lifetime checks in ToolProviders smoke. Native close during pending picker, approval, capture, generator, producer, publication commit and viewer job cleanup still required; no global UI-LIFE acceptance claim.
 
+UI-MODE-01 / UI-COMPAT-01: Implemented (CI pending), consumer-first only. Typed pair check against explicit mode and independent expected session; raw sidecar digest observation; all explicit P/E/Q launch requests refused in the actual coordinator before host/approval. Legacy strict remains, no policy result binding or selector. Dedicated `--run-policy-compatibility` smoke (48 checks), shared Studio fixture, Core ADR-0023 proposed, actual production CLI CWHLS2010. Broader UI-MODE/UI-COMPAT remain blocked on owner/atomic binding/paired capability. See [01](01_MODES_AND_CONTRACTS.md).
+
 ## Test strategy — distinct gates
 
 Tracked projects (actual commands/parameters to confirm from current repo before execution):
