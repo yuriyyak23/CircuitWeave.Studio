@@ -4,9 +4,9 @@
 
 | ID | Phase / priority | Owner | Dependencies / output | Start |
 |---|---|---|---|---|
-| V2-CI-01 | U0 / P0 | Studio + sample owner | trusted sample bytes, clean checkout integrity | Implemented (byte repair; checkout/loader CI NotRun) |
-| V2-CI-02 | U0 / P0 | release owner | recover actual EXT15 packaging | Implemented (contract reimplementation; CI NotRun, legacy source missing) |
-| V2-CI-03 | U0 / P0 | Studio QA | CI-01/02 for full gate; run all suites | Planned |
+| V2-CI-01 | U0 / P0 | Studio + sample owner | trusted sample bytes, clean checkout integrity, full downstream regression | Implemented / Tested (Windows pure); Linux/mixed roles NotRun |
+| V2-CI-02 | U0 / P0 | release owner | real candidate packaging; exact managed entry PE/CLR classifier regression | Implemented / Tested (PR selftest); actual package Failed |
+| V2-CI-03 | U0 / P0 | Studio QA | diagnose integration/reload assertions, CI-01/02 for full gate; run all suites | Planned / Failed baseline |
 | V2-AUD-01 | U0 / P1 | Studio architecture | complete inventory, action trace | Planned |
 | V2-STATE-01 | U1 / P1 | UIv2 | retained workspace refusal/cancel semantics | Planned |
 | V2-STATE-02 | U1 / P1 | UIv2+Core | draft independent now; final run context MODE-02/PUBLISH-01 | Planned |
@@ -14,9 +14,9 @@
 | V2-LIFE-02 | U1 / P1 | UIv2+providers | LIFE-01; dispatch/close/ownership | Planned |
 | V2-LIFE-03 | U1–U3 / P1 | provider+host owner | LIFE-01/02; actual scoped isolation/drain | Planned |
 | V2-NATIVE-01 | U1–U3 / P1 | Windows QA | STATE/LIFE, valid fixture; native foundation | Planned |
-| V2-MODE-02 | U1 / P1 | Core+HB+Studio | ADR approval, atomic policy binding | Blocked |
-| V2-COMPAT-02 | U1 / P1 | Integration+Core+HB | MODE-02, negotiated paired contract | Blocked |
-| V2-X-CAPTURE | U2 / P1 | HB+Core+host | approved actual inputs, confined restore/capture | Blocked |
+| V2-MODE-02 | U1 / P1 (P0 P critical path) | Core+HB+Studio | ADR approval, atomic policy binding and digest domains | Blocked |
+| V2-COMPAT-02 | U1 / P1 (P0 P critical path) | Integration+Core+HB | MODE-02, negotiated paired contract and limit corpus, authorized paired CI | Blocked |
+| V2-X-CAPTURE | U2 / P1 (P0 P critical path) | HB+Core+host | approved actual inputs, evaluated effects, confined restore/capture; assess companion dependency | Blocked |
 | V2-PROJECT-01 | U2 / P1 | UIv2+HB/Core | independent wizard now; actual capture X-CAPTURE+COMPAT | Planned |
 | V2-PUBLISH-01 | U3 / P1 | Integration+Core | MODE/COMPAT+X-CAPTURE+PROJECT+applicable LIFE; real P publication | Blocked |
 | V2-NATIVE-P | U3 / P1 | Windows QA+Studio | PUBLISH+applicable NATIVE-01; fresh 8080 UI | Blocked |
@@ -36,6 +36,10 @@
 | V2-ACCEPT-01 | U0–U8 | architecture+QA | continuous traceability; final closure only all applicable gates | Planned |
 
 Details: CI/AUD [01](01_STABILIZATION.md); STATE/LIFE/NATIVE [02](02_STATE_AND_LIFECYCLE.md); MODE/COMPAT/CAPTURE/PROJECT/PUBLISH/NATIVE-P [03](03_POLICY_AND_PROTOTYPE.md); S01–04 [04](04_HLS_STAGES_01_04.md); S05–08 [05](05_HLS_STAGES_05_08.md); UX [06](06_UX_PERFORMANCE.md); ENG/DSE/QUAL [07](07_ENGINEERING_DSE_QUALIFICATION.md).
+
+## External audit reconciliation
+
+[10_EXTERNAL_AUDIT_REVIEW](10_EXTERNAL_AUDIT_REVIEW.md) records A-01–16 against exact current SHAs and maps all recommendations to the existing packages. A-04/05 historical defects changed after #126/#127; new actual failures in CI-02/03 require remediation. A-03/06/07/08/09/11/12 are external owner dependencies, not authorization to modify Core/HB. A-13/14 remain static risks with existing STATE/LIFE tasks. No new duplicate IDs, no change to A0–A8. P0 critical path means the first actual P route; does not downgrade mandatory safety or require independent release/qualification before unrelated P work.
 
 ## Execution order and parallelism
 
