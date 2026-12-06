@@ -31,3 +31,9 @@ See [A-01–16 crosswalk](../../src/CircuitWeave.Studio.UIv2/docs/unified-refact
 | P0 HB/Core | A-03 companion CS0246, issue #38; A-09 CURRENT_SOURCE_SIZE_DRIFT, UnprotectedMasterRef and absent authorized read token. Restore genuine contracts, inventory and authorized paired execution; establish whether generic SDK capture actually depends on companion. No change to credentials or branch protections in this PR. |
 | P1 Core | A-06 atomic state assertion Failed (actual state not retrieved), A-07 P14 tracked RTL guard failure, A-08 stale P15/masked negatives. Owner resolves with exact scoped evidence; not local Studio tasks. |
 | P0 Core/HB/Integration | A-01/02/10/12 explicit mode refused, import shape mismatch, reader bounds differ, conditional local paths. Approved bounded policy, exact evaluated graph/host and shared paired corpus; fresh P remains Blocked/NotRun. |
+
+## V2-CI-02 managed entry follow-up
+
+| Owner | Gate |
+|---|---|
+| P0 Studio release | Exact UIv2 managed entry correction implemented; prior real candidate failed, changed-head expanded selftest and actual publish/pack/verify NotRun at commit. Confirm actual PE/CLR facts and archive pins; no extension-only exemption or automatic fallback. Historical wire compatibility, signing, licenses, native clean host remain unestablished. |

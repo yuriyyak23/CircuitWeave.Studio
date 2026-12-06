@@ -35,11 +35,22 @@ publish tree. License fields marked `NOASSERTION` require review.
 
 - The manifest requires explicit launch and reports
   `OptionalTools=UnavailableNotBundled` and `NetworkUpdatesEnabled=false`.
-- Pack and Verify reject additional `.exe` files under `app/` and reject PE
-  executable images without the DLL flag based on their headers, regardless
-  of extension. The required Studio apphost must be an x64 PE executable.
-  DLLs may pass this check. Their provenance, transitive dependencies and
-  licensing require separate validation.
+- Pack, Verify and installed verification require the selected root apphost
+  to be a native x64 PE executable. Additional `.exe` files and other non-DLL
+  PE executables are refused regardless of extension. CLR entry points in
+  other PE images are also refused even if the DLL flag is set.
+- For the explicit UIv2 candidate only, the root
+  `app/CircuitWeave.Studio.UIv2.dll` is mandatory. The exact assembly simple
+  name and static IL `CircuitWeave.Studio.UIv2.Program.Main` entry point,
+  x64 PE32+, Windows GUI subsystem, IL-only CLR flags and bounded metadata
+  are checked with PEReader without loading or running code. A 64 MiB image
+  and 16 MiB metadata ceiling applies to this entry. No blanket extension
+  exception or legacy target fallback. The ZIP verifier spools only PE
+  entries one at a time to delete-on-close temporary files under the existing
+  1 GiB entry/4 GiB aggregate bounds; adequate local temporary disk space
+  is required. This is classification, not binary authenticity or malware
+  analysis. Other libraries' provenance, dependencies and licensing remain
+  separate review gates.
 - Verify checks safe ZIP paths, duplicates, symlinks, size limits and hashes.
   It bounds sidecar reads at 4 KiB, the release manifest at 16 MiB, individual
   ZIP entries at 1 GiB and aggregate expanded entries at 4 GiB.
@@ -73,3 +84,7 @@ clean-image first launch, ARM64 and native accessibility.
 ## Restored contract and limitations
 
 The ZIP uses `app/`, `LICENSE`, `NOTICE.txt`, `sbom.spdx.json`, and `release-manifest.json` (`cwstudio.release/v1`). Every non-manifest asset is pinned by exact size and SHA-256; the SPDX file inventory covers the other payloads (not itself or the manifest), with `NOASSERTION` license fields. The adjacent archive sidecar covers the full ZIP; install records a separate `release-manifest.sha256`. Neither pin authenticates the publisher. Existing legacy archives have not been compared for wire compatibility because no original ZIP or source was recovered; do not silently repin them. Installation and packaging stage in new sibling directories, refuse pre-existing output and verify before committing. Uninstall validates exact file/directory sets and pins before removing only named payloads; on an I/O failure, remaining material is retained and failure is reported. The design assumes a trusted local parent directory and no hostile same-user concurrent modifications; path/reparse checks do not prove OS isolation or race-free deletion. Install/uninstall and launch remain explicit actions; no GUI is launched by CI. A real package publish job validates only an unsigned UIv2 candidate; complete licensing, dependency provenance, signing, native clean-host installation and D-008 remain owner gates.
+
+## Managed entry regression (V2-CI-02 / A-05)
+
+The observed [master candidate job](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47591690061/job/145899312595) refused `app/CircuitWeave.Studio.UIv2.dll` as an EDA executable. The repaired classifier distinguishes the native apphost from its exact managed entry assembly. Selftest builds a minimal x64 WinExe PE fixture with the expected assembly/entry identity (never executes it), checks mandatory presence, pack/verify/install/uninstall and refusal of native substitution, other managed executables, DLL-bit mutation, wrong assembly identity, missing entry, corrupt metadata, truncated/non-PE input and repinned hostile archives/installed files. The real publish job separately prints observed entry PE/CLR facts and exact SHA/size, plus verified archive SHA/size. Fixture acceptance is not evidence of actual publish success. No changes to archive schema, D-008, legacy release availability, signing or native QA. Changed-head results NotRun at commit.

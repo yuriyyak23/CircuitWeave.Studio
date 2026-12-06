@@ -1,6 +1,10 @@
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.IO.Compression;
+using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -19,6 +23,9 @@ public static class ReleasePackage
     private const string Schema = "cwstudio.release/v1";
     private const string LegacyHost = "CircuitWeave.Studio.WinUI.exe";
     private const string UiV2Host = "CircuitWeave.Studio.UIv2.exe";
+    private const string UiV2EntryName = "CircuitWeave.Studio.UIv2";
+    private const string UiV2EntryPath = "app/" + UiV2EntryName + ".dll";
+    private const int UiV2EntryLimit = 64 * 1024 * 1024;
     private const string ManifestName = "release-manifest.json";
     private const string InstalledPin = "release-manifest.sha256";
     private const string LicenseName = "LICENSE";
@@ -81,9 +88,12 @@ public static class ReleasePackage
                     AddPath(paths, name);
                     CheckRegularFile(file.Full);
                     using var input = File.OpenRead(file.Full);
-                    CheckAppImage(name, input, host, packing: true);
+                    CheckAppImage(name, input, input.Length, host, packing: true);
                     input.Position = 0;
-                    pins.Add(WriteEntry(zip, name, input, "app-payload", ref total));
+                    var pin = WriteEntry(zip, name, input, "app-payload", ref total);
+                    pins.Add(pin);
+                    if (host == UiV2Host && name == UiV2EntryPath)
+                        Console.WriteLine($"EXT15_ENTRY_PIN: {pin.Path}; bytes={pin.Size}; sha256={pin.Sha256}");
                 }
                 CheckRegularFile(Path.Combine(repo, LicenseName));
                 using (var license = File.OpenRead(Path.Combine(repo, LicenseName)))
@@ -262,7 +272,7 @@ public static class ReleasePackage
             if (pin.Path.StartsWith("app/", StringComparison.Ordinal))
             {
                 using var input = entry.Open();
-                CheckAppImage(pin.Path, input, manifest.AppHost, packing: false);
+                CheckAppImage(pin.Path, input, pin.Size, manifest.AppHost, packing: false);
             }
         }
         using (var sbom = entries[SbomName].Open())
@@ -304,7 +314,7 @@ public static class ReleasePackage
             if (pin.Path.StartsWith("app/", StringComparison.Ordinal))
             {
                 input.Position = 0;
-                CheckAppImage(pin.Path, input, manifest.AppHost, packing: false);
+                CheckAppImage(pin.Path, input, pin.Size, manifest.AppHost, packing: false);
             }
         }
         using (var input = File.OpenRead(SafeChild(root, SbomName)))
@@ -364,6 +374,9 @@ public static class ReleasePackage
                 pin.Path is LicenseName or NoticeName or SbomName, "Unexpected manifest path");
         }
         ValidateTreePaths(paths);
+        if (manifest.AppHost == UiV2Host)
+            Require(manifest.Files!.Any(p => p.Path == UiV2EntryPath && p.Size is > 0 and <= UiV2EntryLimit),
+                "Required UIv2 managed entry assembly missing or oversized");
         string stem = Path.GetFileNameWithoutExtension(manifest.AppHost);
         foreach (string required in new[] { "app/" + manifest.AppHost, "app/" + stem + ".deps.json",
             "app/" + stem + ".runtimeconfig.json", LicenseName, NoticeName, SbomName })
@@ -459,40 +472,114 @@ public static class ReleasePackage
         }
     }
 
-    private static void CheckAppImage(string path, Stream stream, string host, bool packing)
+    private static void CheckAppImage(string path, Stream stream, long size, string host, bool packing)
     {
         bool required = path == "app/" + host;
-        string forbidden = packing ? "External EDA executable must not be bundled" : "EDA executable bundled";
-        Require(required || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase), forbidden + ": " + path);
+        bool managedEntry = host == UiV2Host && path == UiV2EntryPath;
+        string forbidden = (packing ? "External EDA executable must not be bundled" : "EDA executable bundled") + ": " + path;
+        Require(required || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase), forbidden);
+        Require(size >= 0 && size <= EntryLimit, "PE input exceeds size limit");
+        if (managedEntry)
+            Require(size is > 0 and <= UiV2EntryLimit, "UIv2 managed entry exceeds size limit");
+
         Span<byte> dos = stackalloc byte[64];
         int length = stream.ReadAtLeast(dos, dos.Length, throwOnEndOfStream: false);
         if (length < 2 || dos[0] != (byte)'M' || dos[1] != (byte)'Z')
         {
             Require(!required, "Required apphost is not PE");
+            Require(!managedEntry, "Required UIv2 managed entry is not PE");
             return;
         }
-        Require(length == 64, "Truncated PE header");
+        Require(length == 64 && size >= 64, "Truncated PE header");
         int offset = BinaryPrimitives.ReadInt32LittleEndian(dos[60..]);
-        Require(offset >= 64 && offset <= 1024 * 1024, "Invalid PE header offset");
-        Span<byte> skip = stackalloc byte[4096];
-        for (int remaining = offset - 64; remaining > 0;)
+        Require(offset >= 64 && offset <= 1024 * 1024 && offset <= size - 26, "Invalid PE header offset");
+
+        // PEReader requires a seekable stream. A ZIP entry is usually forward-only.
+        // Spool only a PE image (not arbitrary data), one entry at a time, using the
+        // existing declared-length/1 GiB bound and a private delete-on-close file.
+        // This avoids allocating a whole potentially large PE image on the heap.
+        if (stream.CanSeek)
         {
-            int count = Math.Min(remaining, skip.Length);
-            Require(stream.ReadAtLeast(skip[..count], count, false) == count, "Truncated PE header");
-            remaining -= count;
+            Require(stream.Length == size, "PE input length changed");
+            stream.Position = 0;
+            CheckPe(path, stream, required, managedEntry, forbidden, packing);
         }
-        Span<byte> coff = stackalloc byte[26];
-        Require(stream.ReadAtLeast(coff, coff.Length, false) == coff.Length &&
-            BinaryPrimitives.ReadUInt32LittleEndian(coff) == 0x00004550, "Invalid PE signature");
-        ushort machine = BinaryPrimitives.ReadUInt16LittleEndian(coff[4..]);
-        ushort optionalSize = BinaryPrimitives.ReadUInt16LittleEndian(coff[20..]);
-        ushort flags = BinaryPrimitives.ReadUInt16LittleEndian(coff[22..]);
-        ushort magic = BinaryPrimitives.ReadUInt16LittleEndian(coff[24..]);
-        Require(optionalSize >= 2 && (magic == 0x10b || magic == 0x20b) && (flags & 0x0002) != 0,
-            "Invalid PE image header");
-        bool dll = (flags & 0x2000) != 0;
-        Require(required ? !dll && machine == 0x8664 && magic == 0x20b : dll,
-            required ? "Required apphost must be x64 PE executable" : forbidden + ": " + path);
+        else
+        {
+            string temp = Path.Combine(Path.GetTempPath(), "cw-ext15-pe-" + Guid.NewGuid().ToString("N"));
+            CheckDirectory(Path.GetDirectoryName(temp)!);
+            using var spool = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite,
+                FileShare.None, 65536, FileOptions.DeleteOnClose);
+            spool.Write(dos);
+            var copied = CopyHash(stream, spool, size - dos.Length);
+            Require(copied.Size == size - dos.Length, "PE input length mismatch");
+            spool.Position = 0;
+            CheckPe(path, spool, required, managedEntry, forbidden, packing);
+        }
+    }
+
+    private static void CheckPe(string path, Stream image, bool required, bool managedEntry,
+        string forbidden, bool packing)
+    {
+        try
+        {
+            using var pe = new PEReader(image, PEStreamOptions.LeaveOpen);
+            PEHeaders headers = pe.PEHeaders;
+            var optional = headers.PEHeader;
+            var coff = headers.CoffHeader;
+            Require(optional is not null && (optional.Magic is PEMagic.PE32 or PEMagic.PE32Plus) &&
+                (coff.Characteristics & Characteristics.ExecutableImage) != 0, "Invalid PE image header");
+            bool dll = (coff.Characteristics & Characteristics.Dll) != 0;
+            var cor = headers.CorHeader;
+            Require(cor is not null || (optional.CorHeaderTableDirectory.RelativeVirtualAddress == 0 &&
+                optional.CorHeaderTableDirectory.Size == 0), "Invalid CLR header directory");
+            if (required)
+            {
+                Require(!dll && coff.Machine == Machine.Amd64 && optional.Magic == PEMagic.PE32Plus &&
+                    cor is null, "Required apphost must be x64 native PE executable");
+                return;
+            }
+
+            // An entry point in a CLR image is executable even if the PE DLL bit
+            // has been set. Do not let a renamed worker become an ordinary library.
+            if (!managedEntry)
+            {
+                Require(dll && (cor is null || cor.EntryPointTokenOrRelativeVirtualAddress == 0), forbidden);
+                return;
+            }
+
+            // This exception is not based on filename alone. Only the exact UIv2
+            // target and its root entry path may reach it. No assembly is loaded.
+            Require(cor is not null && pe.HasMetadata && headers.MetadataSize is > 0 and <= ManifestLimit,
+                forbidden + " (required bounded CLR metadata)");
+            MetadataReader metadata = pe.GetMetadataReader(MetadataReaderOptions.None);
+            Require(metadata.IsAssembly, "UIv2 managed entry must be an assembly");
+            Require(metadata.GetString(metadata.GetAssemblyDefinition().Name) == UiV2EntryName,
+                "UIv2 managed entry assembly identity mismatch");
+            Require(coff.Machine == Machine.Amd64 && optional.Magic == PEMagic.PE32Plus &&
+                optional.Subsystem == Subsystem.WindowsGui &&
+                (cor.Flags & CorFlags.ILOnly) != 0 &&
+                (cor.Flags & (CorFlags.NativeEntryPoint | CorFlags.Requires32Bit)) == 0 &&
+                cor.ManagedNativeHeaderDirectory.Size == 0,
+                "UIv2 managed entry must be x64 IL-only Windows GUI PE");
+            var entry = MetadataTokens.EntityHandle(cor.EntryPointTokenOrRelativeVirtualAddress);
+            Require(!entry.IsNil && entry.Kind == HandleKind.MethodDefinition,
+                "UIv2 managed entry must have a CLR method entry point");
+            var method = metadata.GetMethodDefinition((MethodDefinitionHandle)entry);
+            var type = metadata.GetTypeDefinition(method.GetDeclaringType());
+            Require(metadata.GetString(type.Namespace) == UiV2EntryName &&
+                metadata.GetString(type.Name) == "Program" && metadata.GetString(method.Name) == "Main" &&
+                (method.Attributes & MethodAttributes.Static) != 0 && method.RelativeVirtualAddress > 0 &&
+                pe.GetMethodBody(method.RelativeVirtualAddress).GetILContent().Length > 0,
+                "UIv2 managed entry must be the static Program.Main method with an IL body");
+            if (packing)
+                Console.WriteLine($"EXT15_MANAGED_ENTRY: {path}; machine={coff.Machine}; magic={optional.Magic}; " +
+                    $"characteristics={coff.Characteristics}; clrFlags={cor.Flags}; entry=0x{cor.EntryPointTokenOrRelativeVirtualAddress:X8}");
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or ArgumentException or InvalidOperationException)
+        {
+            throw new InvalidDataException("Malformed PE/CLR image: " + path, ex);
+        }
     }
 
     private static void Walk(string root, string relative, List<(string Relative, string Full)> files,

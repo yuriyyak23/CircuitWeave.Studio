@@ -1,4 +1,7 @@
+using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using CircuitWeave.Studio.EXT15;
@@ -109,10 +112,132 @@ static void SelfTest()
         foreach (var file in Directory.EnumerateFiles(src))
             File.Copy(file, Path.Combine(uiV2Source, Path.GetFileName(file).Replace(
                 "CircuitWeave.Studio.WinUI", "CircuitWeave.Studio.UIv2", StringComparison.Ordinal)));
+        const string entryName = "CircuitWeave.Studio.UIv2.dll";
+        string entryPath = Path.Combine(uiV2Source, entryName);
+        RejectContaining(() => ReleasePackage.Pack(uiV2Source, repo, Path.Combine(baseDir, "no-entry.zip"),
+            version, "11.0.100", "UIv2"), "Required UIv2 managed entry", "UIv2 entry assembly mandatory");
+        string fixture = Path.Combine(AppContext.BaseDirectory, "fixtures", entryName);
+        byte[] managed = File.ReadAllBytes(fixture);
+        int coffOffset;
+        int clrOffset;
+        int metadataOffset;
+        using (var image = new PEReader(new MemoryStream(managed)))
+        {
+            var headers = image.PEHeaders;
+            Assert(headers.CoffHeader.Machine == Machine.Amd64 &&
+                headers.PEHeader?.Magic == PEMagic.PE32Plus &&
+                (headers.CoffHeader.Characteristics & Characteristics.Dll) == 0 &&
+                headers.CorHeader is { EntryPointTokenOrRelativeVirtualAddress: not 0 },
+                "fixture is genuine x64 managed executable without PE DLL flag");
+            Assert(image.GetMetadataReader().GetString(image.GetMetadataReader().GetAssemblyDefinition().Name) ==
+                "CircuitWeave.Studio.UIv2", "fixture has expected assembly identity");
+            coffOffset = headers.CoffHeaderStartOffset;
+            clrOffset = headers.CorHeaderStartOffset;
+            metadataOffset = headers.MetadataStartOffset;
+            Assert(coffOffset > 0 && clrOffset > 0 && metadataOffset > 0, "fixture header offsets available");
+        }
+        File.WriteAllBytes(entryPath, managed);
         var uiV2Package = ReleasePackage.Pack(uiV2Source, repo, Path.Combine(baseDir, "uiv2.zip"),
             version, "11.0.100", "UIv2");
         Assert(ReleasePackage.Verify(uiV2Package).AppHost == "CircuitWeave.Studio.UIv2.exe",
             "explicit UIv2 candidate has exact apphost");
+        Assert(ReleasePackage.Verify(uiV2Package).Files.Any(f => f.Path == "app/" + entryName &&
+            f.Sha256 == Hash(entryPath) && f.Size == managed.LongLength), "managed entry exact bytes pinned");
+
+        // Test the same admission policy at pack, ZIP verify and installation. All
+        // hostile archives have updated file and archive pins; the specific
+        // classifier refusal must occur before an unrelated SPDX mismatch.
+        void RefuseManaged(string label, string relative, byte[] payload, string packReason, string verifyReason)
+        {
+            string target = Path.Combine(uiV2Source, relative);
+            bool replacing = relative == entryName;
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.WriteAllBytes(target, payload);
+            string refusedZip = Path.Combine(baseDir, label + "-pack.zip");
+            try
+            {
+                RejectContaining(() => ReleasePackage.Pack(uiV2Source, repo, refusedZip, version, "11.0.100", "UIv2"),
+                    packReason, label + " at pack");
+                Assert(!File.Exists(refusedZip) && !File.Exists(refusedZip + ".sha256"),
+                    label + " failed pack publishes no output");
+            }
+            finally
+            {
+                if (replacing) File.WriteAllBytes(target, managed);
+                else File.Delete(target);
+            }
+            string forged = Path.Combine(baseDir, label + "-forged.zip");
+            File.Copy(uiV2Package, forged);
+            ForgePinnedExecutable(forged, "app/" + relative.Replace('\\', '/'), payload);
+            RejectContaining(() => ReleasePackage.Verify(forged), verifyReason, label + " at verify");
+            RejectContaining(() => ReleasePackage.Install(forged), verifyReason, label + " at install");
+            Assert(!Directory.Exists(expectedInstall), label + " refused before installation");
+        }
+
+        const string packDenied = "External EDA executable must not be bundled";
+        const string verifyDenied = "EDA executable bundled";
+        RefuseManaged("renamed-native-dll", entryName, File.ReadAllBytes(pe), packDenied, verifyDenied);
+        RefuseManaged("ordinary-native-dll-as-entry", entryName, File.ReadAllBytes(dll), packDenied, verifyDenied);
+        RefuseManaged("unexpected-managed", "worker.dll", managed, packDenied, verifyDenied);
+        RefuseManaged("nested-managed", "nested/" + entryName, managed, packDenied, verifyDenied);
+        RefuseManaged("extensionless-managed", "worker", managed, packDenied, verifyDenied);
+        RefuseManaged("wrong-managed-identity", entryName, File.ReadAllBytes(typeof(ReleasePackage).Assembly.Location),
+            "UIv2 managed entry assembly identity mismatch", "UIv2 managed entry assembly identity mismatch");
+
+        byte[] markedDll = (byte[])managed.Clone();
+        var characteristics = markedDll.AsSpan(coffOffset + 18, 2);
+        BinaryPrimitives.WriteUInt16LittleEndian(characteristics,
+            (ushort)(BinaryPrimitives.ReadUInt16LittleEndian(characteristics) | (ushort)Characteristics.Dll));
+        RefuseManaged("managed-worker-with-dll-bit", "marked-worker.dll", markedDll, packDenied, verifyDenied);
+        byte[] noEntry = (byte[])managed.Clone();
+        // IMAGE_COR20_HEADER.EntryPointToken / EntryPointRVA at offset 20.
+        BinaryPrimitives.WriteInt32LittleEndian(noEntry.AsSpan(clrOffset + 20, 4), 0);
+        RefuseManaged("missing-clr-entry", entryName, noEntry,
+            "UIv2 managed entry must have a CLR method entry point", "UIv2 managed entry must have a CLR method entry point");
+        byte[] brokenMetadata = (byte[])managed.Clone();
+        BinaryPrimitives.WriteInt32LittleEndian(brokenMetadata.AsSpan(metadataOffset, 4), 0);
+        RefuseManaged("corrupt-clr-metadata", entryName, brokenMetadata, "Malformed PE/CLR image", "Malformed PE/CLR image");
+        RefuseManaged("truncated-pe", entryName, managed[..64], "Invalid PE header offset", "Invalid PE header offset");
+        RefuseManaged("text-as-entry", entryName, "not a PE"u8.ToArray(),
+            "Required UIv2 managed entry is not PE", "Required UIv2 managed entry is not PE");
+
+        Assert(!Directory.Exists(expectedInstall), "UIv2 fixture installation absent before install");
+        string uiV2Installed = ReleasePackage.Install(uiV2Package);
+        Assert(uiV2Installed == expectedInstall &&
+            ReleasePackage.VerifyInstallation(version).AppHost == "CircuitWeave.Studio.UIv2.exe",
+            "installed UIv2 managed entry revalidates without launching");
+        string installedEntry = Path.Combine(uiV2Installed, "app", entryName);
+        string uiV2ManifestPath = Path.Combine(uiV2Installed, "release-manifest.json");
+        string uiV2PinPath = Path.Combine(uiV2Installed, "release-manifest.sha256");
+        byte[] manifestBefore = File.ReadAllBytes(uiV2ManifestPath);
+        byte[] pinBefore = File.ReadAllBytes(uiV2PinPath);
+        try
+        {
+            // Even rewriting the local manifest and its pin cannot bypass
+            // classification. Restore fixture bytes after the refusal.
+            byte[] worker = File.ReadAllBytes(pe);
+            File.WriteAllBytes(installedEntry, worker);
+            var edited = JsonNode.Parse(manifestBefore)!.AsObject();
+            var entryPin = edited["files"]!.AsArray().Single(p => p?["path"]?.GetValue<string>() == "app/" + entryName)!;
+            entryPin["sha256"] = Convert.ToHexString(SHA256.HashData(worker));
+            entryPin["size"] = worker.LongLength;
+            File.WriteAllText(uiV2ManifestPath, edited.ToJsonString());
+            File.WriteAllText(uiV2PinPath, Hash(uiV2ManifestPath) + "\n");
+            RejectContaining(() => ReleasePackage.VerifyInstallation(version), verifyDenied,
+                "installed entry classifier refuses native replacement despite repinned manifest");
+            RejectContaining(() => ReleasePackage.Uninstall(version), verifyDenied,
+                "uninstall refuses repinned invalid managed entry");
+            Assert(File.Exists(installedEntry), "refused uninstall retains installed bytes");
+        }
+        finally
+        {
+            File.WriteAllBytes(installedEntry, managed);
+            File.WriteAllBytes(uiV2ManifestPath, manifestBefore);
+            File.WriteAllBytes(uiV2PinPath, pinBefore);
+        }
+        ReleasePackage.Uninstall(version);
+        Assert(!Directory.Exists(expectedInstall), "UIv2 fixture uninstalled");
+
         Reject(() => ReleasePackage.Pack(uiV2Source, repo, Path.Combine(baseDir, "legacy-missing.zip"),
             version, "11.0.100"), "legacy default does not silently select UIv2");
         File.WriteAllText(second + ".sha256", new string('0', 64) + "  candidate2.zip\n");
@@ -297,6 +422,9 @@ static void ForgePinnedExecutable(string archive, string path, byte[] payload)
             manifest = JsonNode.Parse(input)!.AsObject();
         manifestEntry.Delete();
         var pins = manifest["files"]!.AsArray();
+        var oldPin = pins.FirstOrDefault(p => p?["path"]?.GetValue<string>() == path);
+        if (oldPin is not null) pins.Remove(oldPin);
+        zip.GetEntry(path)?.Delete();
         pins.Add(new JsonObject
         {
             ["path"] = path,
