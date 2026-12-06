@@ -12,7 +12,7 @@ See [current status](STATUS.md) for verified results and [the import roadmap](..
 | P1 · Core / Studio | Qualify Stage 8 ingestion with a pinned design set, target, constraints, tools and independent verification. Exercise cancellation, isolation and cleanup on the intended host. Retained sample runs remain `CompletedUnqualified`. |
 | P1 · Studio | Recheck exact-revision managed CI, consumer/security tests and native acceptance as separate gates with recorded inputs and results. |
 | P0 · Studio / sample owner | V2-CI-01 exact manifest-bound CRLF payload recovery implemented; raw reconstructed hashes match, but clean Windows/Linux checkout, ordinary loader negative/positive tests and full consumer CI are NotRun. Recheck on the proposed commit; retain the manifest and synthetic/unqualified scope. See [receipt](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring-v2/09_TRACEABILITY.md). |
-| P0 · Studio / release owner | V2-CI-02 EXT15 release implementation missing `eng/packaging/ReleasePackage.cs`; recover genuine reviewed implementation or implement full contract, then actual selftest. V2-CI-03 remains open until all mandatory gates run and pass. |
+| P0 · Studio / release owner | V2-CI-02 EXT15 packaging contract reimplemented; exact-head selftest and real candidate publish/pack/verify NotRun at commit. Legacy WinUI project missing; explicit UIv2 candidate only, no default migration. Original archive compatibility, license/provenance/signing and native clean-host release acceptance remain unestablished. Review restored contract and run CI. V2-CI-03 remains open until all mandatory gates run and pass. |
 
 Historical owner notes are in the pre-cleanup Git snapshot (`git show fa9c8aa:docs/current/BLOCKERS.md`).
 

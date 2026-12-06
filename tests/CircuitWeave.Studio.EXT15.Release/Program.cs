@@ -8,8 +8,9 @@ try
     if (args.Length == 0) throw new ArgumentException("Usage: pack|verify|install|uninstall|launch-smoke|selftest");
     switch (args[0])
     {
-        case "pack" when args.Length == 6:
-            Console.WriteLine("CANDIDATE: " + ReleasePackage.Pack(args[1], args[2], args[3], args[4], args[5]));
+        case "pack" when args.Length is 6 or 7:
+            Console.WriteLine("CANDIDATE: " + ReleasePackage.Pack(args[1], args[2], args[3], args[4], args[5],
+                args.Length == 7 ? args[6] : "WinUI"));
             break;
         case "verify" when args.Length == 2:
             var verified = ReleasePackage.Verify(args[1]);
@@ -41,7 +42,8 @@ static void LaunchSmoke(string version)
 {
     if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Windows-only");
     var root = ReleasePackage.Installation(version);
-    var exe = Path.Combine(root, "app", "CircuitWeave.Studio.WinUI.exe");
+    var installedManifest = ReleasePackage.VerifyInstallation(version);
+    var exe = Path.Combine(root, "app", installedManifest.AppHost);
     if (!File.Exists(exe)) throw new FileNotFoundException("Missing installed apphost", exe);
     using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe)
     {
@@ -98,6 +100,21 @@ static void SelfTest()
         var second = Path.Combine(baseDir, "candidate2.zip");
         ReleasePackage.Pack(src, repo, second, version, "11.0.100");
         Assert(Hash(package) == Hash(second), "same input produces byte-identical ZIP");
+        Reject(() => ReleasePackage.Pack(src, repo, package, version, "11.0.100"), "existing archive not overwritten");
+        Assert(Hash(package) == Hash(second), "existing archive preserved");
+        Reject(() => ReleasePackage.Pack(src, repo, Path.Combine(baseDir, "missing-target.zip"),
+            version, "11.0.100", "UIv2"), "explicit UIv2 target refuses legacy-only payload");
+        var uiV2Source = Path.Combine(baseDir, "uiv2-publish");
+        Directory.CreateDirectory(uiV2Source);
+        foreach (var file in Directory.EnumerateFiles(src))
+            File.Copy(file, Path.Combine(uiV2Source, Path.GetFileName(file).Replace(
+                "CircuitWeave.Studio.WinUI", "CircuitWeave.Studio.UIv2", StringComparison.Ordinal)));
+        var uiV2Package = ReleasePackage.Pack(uiV2Source, repo, Path.Combine(baseDir, "uiv2.zip"),
+            version, "11.0.100", "UIv2");
+        Assert(ReleasePackage.Verify(uiV2Package).AppHost == "CircuitWeave.Studio.UIv2.exe",
+            "explicit UIv2 candidate has exact apphost");
+        Reject(() => ReleasePackage.Pack(uiV2Source, repo, Path.Combine(baseDir, "legacy-missing.zip"),
+            version, "11.0.100"), "legacy default does not silently select UIv2");
         File.WriteAllText(second + ".sha256", new string('0', 64) + "  candidate2.zip\n");
         Reject(() => ReleasePackage.Verify(second), "tampered SHA256 sidecar");
 
@@ -139,6 +156,39 @@ static void SelfTest()
         SignSidecar(traverse);
         Reject(() => ReleasePackage.Verify(traverse), "zip-slip entry rejected");
 
+        foreach (var (name, entryPath, attributes) in new[]
+        {
+            ("duplicate", "app/sample.js", 0),
+            ("case-alias", "APP/SAMPLE.JS", 0),
+            ("symlink", "app/link", unchecked((int)0xA0000000)),
+            ("ads", "app/sample.js:stream", 0),
+            ("device", "app/CON.txt", 0),
+            ("unexpected", "app/unexpected.txt", 0)
+        })
+        {
+            var hostile = Path.Combine(baseDir, name + ".zip");
+            File.Copy(package, hostile);
+            using (var zip = ZipFile.Open(hostile, ZipArchiveMode.Update))
+            {
+                var added = zip.CreateEntry(entryPath);
+                added.ExternalAttributes = attributes;
+                using var output = added.Open();
+                output.Write("hostile"u8);
+            }
+            SignSidecar(hostile);
+            Reject(() => ReleasePackage.Verify(hostile), name + " archive refused");
+        }
+        var missingAsset = Path.Combine(baseDir, "missing-asset.zip");
+        File.Copy(package, missingAsset);
+        using (var zip = ZipFile.Open(missingAsset, ZipArchiveMode.Update))
+            zip.GetEntry("app/sample.js")!.Delete();
+        SignSidecar(missingAsset);
+        Reject(() => ReleasePackage.Verify(missingAsset), "missing pinned ZIP asset refused");
+        var badVersion = Path.Combine(baseDir, "invalid-version.zip");
+        Reject(() => ReleasePackage.Pack(src, repo, badVersion, "../escape", "11.0.100"),
+            "path traversal version refused");
+        Assert(!File.Exists(badVersion) && !File.Exists(badVersion + ".sha256"), "failed pack publishes no output");
+
         foreach (var tool in new[] { "yosys.exe", "circt-opt.exe", "slang-server.exe",
                      "firtool.exe", "verible-verilog-format.exe", "renamed-worker.exe" })
         {
@@ -170,6 +220,9 @@ static void SelfTest()
         var installed = ReleasePackage.Install(package);
         Assert(installed == expectedInstall && File.Exists(Path.Combine(installed,
             "app", "CircuitWeave.Studio.WinUI.exe")), "unpackaged per-user install");
+        Reject(() => ReleasePackage.Install(package), "existing install is not overwritten");
+        Assert(ReleasePackage.VerifyInstallation(version).AppHost == "CircuitWeave.Studio.WinUI.exe",
+            "installed manifest and file pins revalidate");
         var installedAsset = Path.Combine(installed, "app", "sample.js");
         var originalAsset = File.ReadAllBytes(installedAsset);
         File.AppendAllText(installedAsset, "/* user edit */");

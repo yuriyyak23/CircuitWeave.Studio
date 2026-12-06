@@ -326,6 +326,10 @@ node_modules/
 # Repository-specific directories. Keep the profile generator and its inert
 # fixture source-controlled; other local engineering scripts remain ignored.
 /eng/*
+!/eng/packaging/
+/eng/packaging/*
+!/eng/packaging/ReleasePackage.cs
+!/eng/packaging/Build-EXT15.ps1
 !/eng/external-tools/
 /eng/external-tools/*
 !/eng/external-tools/New-ExternalToolProfile.ps1
