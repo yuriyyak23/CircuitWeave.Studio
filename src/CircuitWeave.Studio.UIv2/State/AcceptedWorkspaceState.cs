@@ -75,12 +75,59 @@ internal sealed class AcceptedWorkspaceState
         return new(Session, next, Documents, IsStale);
     }
 
-    public AcceptedWorkspaceState? TryWithStale(
-        AcceptedWorkspaceIdentity<StudioWorkspaceSession> expected, bool stale)
+    // Freshness never rolls back to a captured render's value. Only a new
+    // successful admission can clear stale; a watcher carries exact identity.
+    public AcceptedWorkspaceState? TryMarkStale(AcceptedWorkspaceIdentity<StudioWorkspaceSession> expected)
     {
-        if (!Identity.Matches(expected.Session, expected.Revision) || (Session is null && stale))
+        if (!Identity.Matches(expected.Session, expected.Revision) || Session is null)
             return null;
-        return stale == IsStale ? this : new(Session, Bindings, Documents, stale);
+        return IsStale ? this : new(Session, Bindings, Documents, true);
+    }
+
+    // A failed/cancelled candidate is not an accepted-state transition. A
+    // refused ordinary revalidation of the current path makes freshness
+    // unavailable, without asserting that bytes were actually mutated.
+    public AcceptedWorkspaceState? TryRetainAfterUnprepared(
+        AcceptedWorkspaceIdentity<StudioWorkspaceSession> expected, ProjectLoadGate gate,
+        OperationTicket ticket, WorkspaceLoadResult outcome)
+    {
+        if (!Identity.Matches(expected.Session, expected.Revision) || !gate.IsCurrent(ticket) ||
+            outcome.Status is not (WorkspaceLoadStatus.Refused or WorkspaceLoadStatus.Cancelled))
+            return null;
+        bool revalidationRefused = outcome.Status == WorkspaceLoadStatus.Refused &&
+            Path is { } current && outcome.RevalidationPath is { } attempted && SamePath(current, attempted);
+        bool observedChange = Session is { } accepted && outcome.ObservedPublication is { } observed &&
+            SamePath(accepted.ProjectPath, observed.ProjectPath) && PublicationBytesDiffer(accepted, observed);
+        return revalidationRefused || observedChange ? TryMarkStale(expected) : this;
+    }
+
+    private static bool PublicationBytesDiffer(StudioWorkspaceSession accepted, StudioWorkspaceSession observed)
+    {
+        if (accepted.ProjectManifestSha256 is { Length: 64 } prior &&
+            observed.ProjectManifestSha256 is { Length: 64 } next &&
+            !string.Equals(prior, next, StringComparison.OrdinalIgnoreCase))
+            return true;
+        // An admitted unpinned legacy manifest may stay unchanged while an
+        // artifact changes. Compare observed actual identities, not filenames
+        // or UI labels alone. No claim is made for absent observations.
+        if (accepted.Artifacts.Count != observed.Artifacts.Count) return true;
+        return !accepted.Artifacts.Select(a => (a.Artifact.Id, a.Artifact.Kind,
+                a.Artifact.RelativePath, Sha: a.ActualSha256.ToUpperInvariant(), a.ActualSize))
+            .ToHashSet().SetEquals(observed.Artifacts.Select(a => (a.Artifact.Id, a.Artifact.Kind,
+                a.Artifact.RelativePath, Sha: a.ActualSha256.ToUpperInvariant(), a.ActualSize)));
+    }
+
+    private static bool SamePath(string left, string right)
+    {
+        try
+        {
+            return string.Equals(System.IO.Path.GetFullPath(left), System.IO.Path.GetFullPath(right),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return false;
+        }
     }
 
     private static DocumentWorkspace Normalize(DocumentWorkspace documents) =>

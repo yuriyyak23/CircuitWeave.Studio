@@ -60,13 +60,63 @@ internal static class AcceptedWorkspaceStateSmoke
         Check(rebound is not null && ReferenceEquals(rebound.Documents, updatedDocs) &&
             ReferenceEquals(rebound.Bindings, updatedBindings), "binding completion preserves newer tabs");
         Check(rebound.TryWithBindings(rebound.Identity, bBindings) is null, "wrong binding update rejected");
-        var marked = rebound.TryWithStale(rebound.Identity, true)!;
+        // A failed B must leave the *latest* A value (including changes made
+        // during preparation) intact, not roll back to the starting render.
+        var candidateTicket = gate.Begin();
+        var failedB = rebound.TryRetainAfterUnprepared(accepted.Identity, gate, candidateTicket,
+            WorkspaceLoadResult.Refused("TEST-ONLY B refused", b.ProjectPath));
+        Check(ReferenceEquals(failedB, rebound) && !rebound.IsStale &&
+            ReferenceEquals(rebound.Documents, updatedDocs) && ReferenceEquals(rebound.Bindings, updatedBindings),
+            "unrelated refusal keeps current accepted session, tabs, matrix and freshness");
+        Check(ReferenceEquals(rebound.TryRetainAfterUnprepared(accepted.Identity, gate, candidateTicket,
+            WorkspaceLoadResult.Cancelled()), rebound), "external cancel leaves latest A unchanged");
+        Check(ReferenceEquals(rebound.TryRetainAfterUnprepared(accepted.Identity, gate, candidateTicket,
+            WorkspaceLoadResult.Refused("TEST-ONLY receipt or solution refusal")), rebound),
+            "non-publication refusal does not establish stale");
+        var samePathRefused = rebound.TryRetainAfterUnprepared(rebound.Identity, gate, candidateTicket,
+            WorkspaceLoadResult.Refused("TEST-ONLY revalidation failed", Path.GetFullPath(a.ProjectPath)));
+        Check(samePathRefused is { IsStale: true } && ReferenceEquals(samePathRefused.Session, a) &&
+            ReferenceEquals(samePathRefused.Bindings, updatedBindings) &&
+            ReferenceEquals(samePathRefused.Documents, updatedDocs), "current-path revalidation failure retains A as stale");
+        Check(ReferenceEquals(samePathRefused!.TryRetainAfterUnprepared(rebound.Identity, gate, candidateTicket,
+            WorkspaceLoadResult.Cancelled()), samePathRefused),
+            "cancellation cannot restore freshness after revalidation refusal");
+
+        // Actual watcher routing, not a simulated freshness restore. The
+        // previous watch remains scoped to A while B is pending. Deliver a
+        // queued A mutation before B's refusal/cancel, then reject B's ticket.
+        var current = rebound;
+        string manifest = Path.GetFullPath(a.ProjectPath);
+        var watch = new ManifestWatchIdentity(a, a.Project.ProjectId, rebound.Documents.Revision, manifest);
+        var queue = new Queue<Action>();
+        long watchGeneration = 3;
+        bool watchEnabled = true;
+        ManifestWatchContext CurrentWatch() => new(watchEnabled, watchEnabled ? watch : null,
+            watchGeneration, current.Session, current.Session?.Project.ProjectId,
+            current.Documents.Revision, current.Path);
+        ManifestWatchSignalRouter.Dispatch(queue.Enqueue, CurrentWatch, (outcome, _) =>
+        {
+            if (outcome.MarkStale) current = current.TryMarkStale(current.Identity)!;
+            gate.Cancel(); // same conservative supersession as StudioRoot
+            if (outcome.StopMonitoring) watchEnabled = false;
+        }, watch, watchGeneration, fault: false);
+        Check(queue.Count == 1 && watchEnabled && !current.IsStale, "pending B leaves A watch enabled");
+        queue.Dequeue()();
+        Check(!watchEnabled && current.IsStale && ReferenceEquals(current.Session, a) &&
+            current.TryRetainAfterUnprepared(rebound.Identity, gate, candidateTicket,
+                WorkspaceLoadResult.Cancelled()) is null,
+            "watcher mutation invalidates A and obsolete B cancellation cannot clear stale");
+        var marked = current;
         Check(marked.IsStale && ReferenceEquals(marked.Session, a) &&
             ReferenceEquals(marked.Bindings, updatedBindings) &&
             ReferenceEquals(marked.Documents, updatedDocs), "staleness retains accepted data");
 
         var bDocs = updatedDocs.NewSnapshot("b");
+        var obsoleteB = gate.Begin();
         var bTicket = gate.Begin();
+        Check(marked.TryRetainAfterUnprepared(marked.Identity, gate, obsoleteB,
+            WorkspaceLoadResult.Refused("TEST-ONLY obsolete B", a.ProjectPath)) is null,
+            "superseded failure cannot alter current state");
         using var external = new CancellationTokenSource();
         external.Cancel();
         Check(marked.TryAccept(marked.Identity, gate, bTicket, external.Token, b, bBindings, bDocs) is null,
@@ -84,10 +134,27 @@ internal static class AcceptedWorkspaceStateSmoke
             ReferenceEquals(replacement.Bindings, bBindings) && replacement.Documents.Revision == 2 &&
             replacement.Path == b.ProjectPath && !replacement.IsStale, "late cancel cannot undo committed replacement");
         Check(replacement.TryWithBindings(marked.Identity, aBindings) is null &&
-            replacement.TryWithStale(marked.Identity, true) is null &&
+            replacement.TryMarkStale(marked.Identity) is null &&
             replacement.TryWithDocuments(marked.Identity, updatedDocs, updatedDocs) is null,
             "old session callbacks rejected");
 
+        var recoveryTicket = gate.Begin();
+        Check(replacement.TryRetainAfterUnprepared(marked.Identity, gate, recoveryTicket,
+            WorkspaceLoadResult.Refused("TEST-ONLY late failure", a.ProjectPath)) is null,
+            "old accepted identity cannot mark replacement stale");
+        Check(replacement.TryRetainAfterUnprepared(replacement.Identity, gate, recoveryTicket,
+            WorkspaceLoadResult.Ready(new(b, bBindings, null, false, false))) is null,
+            "prepared success is not a failure transition");
+        // Even with the same revision, a root replacement rejects a queued
+        // watcher callback scoped to the former accepted object.
+        var oldRootWatch = new ManifestWatchIdentity(b, b.Project.ProjectId,
+            replacement.Documents.Revision, Path.GetFullPath(b.ProjectPath));
+        bool oldRootDelivered = false;
+        var rootCurrent = replacement;
+        ManifestWatchSignalRouter.Dispatch(queue.Enqueue, () => new(true, oldRootWatch, 9,
+            rootCurrent.Session, rootCurrent.Session?.Project.ProjectId,
+            rootCurrent.Documents.Revision, rootCurrent.Path),
+            (_, _) => oldRootDelivered = true, oldRootWatch, 9, fault: false);
         var rootTicket = gate.Begin();
         var selectedRoot = b with { SelectedCSharpHlsRootId = "test-root" };
         Check(replacement.TryAccept(replacement.Identity, gate, rootTicket, CancellationToken.None,
@@ -98,8 +165,11 @@ internal static class AcceptedWorkspaceStateSmoke
         Check(root is not null && ReferenceEquals(root.Session, selectedRoot) &&
             root.Documents.Revision == replacement.Documents.Revision &&
             root.Documents.Active == WorkbenchView.Hwir, "root commit preserves revision and selects view");
-        Check(root.TryWithBindings(replacement.Identity, bBindings) is null,
-            "same-revision former root callback rejected");
+        rootCurrent = root;
+        queue.Dequeue()();
+        Check(!oldRootDelivered && root.TryWithBindings(replacement.Identity, bBindings) is null &&
+            root.TryMarkStale(replacement.Identity) is null,
+            "same-revision former root callbacks including watcher rejected");
         gate.Dispose();
         Check(root.TryAccept(root.Identity, gate, rootTicket, CancellationToken.None,
             a, aBindings, root.Documents.NewSnapshot("a")) is null, "shutdown refuses commit");

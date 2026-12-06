@@ -46,6 +46,9 @@ jobs:
       - name: Build UIv2 Release x64
         id: uiv2_build
         run: dotnet build CircuitWeave.Studio.UIv2.slnx -c Release -p:Platform=x64 --no-restore
+      - name: Build native UI acceptance harness (no GUI execution)
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
+        run: dotnet build tests/CircuitWeave.Studio.UIv2.NativeE2E -c Release
       - name: Accepted workspace state smoke
         if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --accepted-workspace-state

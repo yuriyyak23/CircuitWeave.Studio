@@ -99,21 +99,25 @@ internal static class WorkspaceLoadCoordinatorSmoke
             opens == ordinaryBefore && producerOpens == 1 && reads == readsBefore, "incomplete receipt pair fails before admission");
         Check((await Prepare(request with { Kind = (WorkspaceOpenKind)123 })).Status == WorkspaceLoadStatus.Refused &&
             opens == ordinaryBefore && reads == readsBefore, "unknown route refused");
-        Check((await Prepare(request with { ExpectedProjectId = "other" })).Status == WorkspaceLoadStatus.Refused &&
-            reads == readsBefore, "wrong sample identity refuses before binding read");
+        var wrongIdentity = await Prepare(request with { ExpectedProjectId = "other" });
+        Check(wrongIdentity.Status == WorkspaceLoadStatus.Refused && wrongIdentity.RevalidationPath is null &&
+            ReferenceEquals(wrongIdentity.ObservedPublication, session) &&
+            reads == readsBefore, "wrong sample identity refuses before binding read, retains only actual observation");
 
         var refused = new WorkspaceLoadCoordinator(
             (_, _) => Task.FromResult(new StudioLoadResult<StudioWorkspaceSession>(null, "TEST-ONLY refusal")),
             OpenProducer, Read);
         WorkspaceLoadResult refusal = await refused.PrepareAsync(request, docs, [], default);
         Check(refusal.Status == WorkspaceLoadStatus.Refused && refusal.Prepared is null &&
-            refusal.Error == "TEST-ONLY refusal" && reads == readsBefore, "loader refusal never reads bindings");
+            refusal.Error == "TEST-ONLY refusal" && refusal.RevalidationPath == publication &&
+            reads == readsBefore, "ordinary loader refusal retains actual validation target, never reads bindings");
         var producerRefused = new WorkspaceLoadCoordinator(Open,
             (_, _, _, _) => Task.FromResult(new StudioLoadResult<StudioWorkspaceSession>(null, "TEST-ONLY receipt refusal")), Read);
         ordinaryBefore = opens;
-        Check((await producerRefused.PrepareAsync(request with
-            { ProducerRequestSha256 = digest, ProducerReceiptBytes = receipt }, docs, [], default)).Status == WorkspaceLoadStatus.Refused &&
-            opens == ordinaryBefore && reads == readsBefore, "producer refusal never falls back to ordinary open");
+        var rejectedReceipt = await producerRefused.PrepareAsync(request with
+            { ProducerRequestSha256 = digest, ProducerReceiptBytes = receipt }, docs, [], default);
+        Check(rejectedReceipt.Status == WorkspaceLoadStatus.Refused && rejectedReceipt.RevalidationPath is null &&
+            opens == ordinaryBefore && reads == readsBefore, "producer refusal never falls back or implies byte revalidation failure");
         var invalidSolution = new WorkspaceLoadCoordinator(Open, OpenProducer, Read,
             (_, _) => throw new InvalidDataException("TEST-ONLY solution"));
         Check((await invalidSolution.PrepareAsync(new("invalid", WorkspaceOpenKind.Solution), docs, [], default)).Status == WorkspaceLoadStatus.Refused &&
@@ -143,8 +147,10 @@ internal static class WorkspaceLoadCoordinatorSmoke
                 duringOpen.Cancel(); // simulate a non-cooperative completion
                 return Task.FromResult(new StudioLoadResult<StudioWorkspaceSession>(session, null));
             }, OpenProducer, Read);
-        Check((await pendingOpen.PrepareAsync(request, docs, [], duringOpen.Token)).Status == WorkspaceLoadStatus.Cancelled &&
-            reads == readsBefore, "cancel after loader result prevents binding read");
+        var cancelledAfterObservation = await pendingOpen.PrepareAsync(request, docs, [], duringOpen.Token);
+        Check(cancelledAfterObservation.Status == WorkspaceLoadStatus.Cancelled &&
+            ReferenceEquals(cancelledAfterObservation.ObservedPublication, session) &&
+            reads == readsBefore, "cancel after loader result prevents binding read but retains byte observation");
         using var duringBindings = new CancellationTokenSource();
         var pendingBindings = new WorkspaceLoadCoordinator(Open, OpenProducer,
             (_, _) =>
@@ -197,6 +203,119 @@ internal static class WorkspaceLoadCoordinatorSmoke
         Check(accepted is not null && ReferenceEquals(accepted.Session, session) &&
             normal.AtDelivery(gate.IsCurrent(replacement), replacement.Token).Status == WorkspaceLoadStatus.Superseded,
             "late cancel cannot undo committed candidate");
+        // Real ordinary-loader path and actual binding reader using a disposable
+        // exact repository sample copy. Windows-only captured source paths in
+        // this fixture are not a cross-platform source-path claim.
+        if (OperatingSystem.IsWindows())
+        {
+            var root = new DirectoryInfo(AppContext.BaseDirectory);
+            while (!File.Exists(Path.Combine(root.FullName, "samples", "HybridCPU", "studio.project.json")))
+                root = root.Parent ?? throw new InvalidOperationException("Repository sample unavailable.");
+            string sourceRoot = Path.Combine(root.FullName, "samples", "HybridCPU");
+            byte[] manifest = await File.ReadAllBytesAsync(Path.Combine(sourceRoot, "studio.project.json"));
+            using var manifestDocument = System.Text.Json.JsonDocument.Parse(manifest);
+            string[] relatives = manifestDocument.RootElement.GetProperty("artifacts").EnumerateArray()
+                .Select(x => x.GetProperty("relativePath").GetString()!).ToArray();
+            var temp = Directory.CreateTempSubdirectory("cw-state01-");
+            try
+            {
+                async Task<string> Copy(string name)
+                {
+                    string targetRoot = Path.Combine(temp.FullName, name);
+                    Directory.CreateDirectory(targetRoot);
+                    foreach (string relative in relatives)
+                    {
+                        string target = Path.Combine(targetRoot, relative);
+                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                        File.Copy(Path.Combine(sourceRoot, relative), target);
+                    }
+                    string path = Path.Combine(targetRoot, "studio.project.json");
+                    await File.WriteAllBytesAsync(path, manifest);
+                    return path;
+                }
+                string aPath = await Copy("A"), bPath = await Copy("B"), cPath = await Copy("C");
+                string corruptB = Path.Combine(Path.GetDirectoryName(bPath)!, "scalar_addw.sample.sv");
+                await File.AppendAllTextAsync(corruptB, "// TEST-ONLY B mutation\n");
+                var gateway = new ReadOnlyProjectGateway();
+                var bindingReader = new AcceptedBindingsReader();
+                var actual = new WorkspaceLoadCoordinator(gateway.OpenAsync,
+                    gateway.OpenCSharpHlsAsync, bindingReader.ReadAsync);
+                using var actualGate = new ProjectLoadGate();
+                var state = AcceptedWorkspaceState.Initial;
+                async Task<WorkspaceLoadResult> ActualPrepare(string path, OperationTicket operation,
+                    WorkspaceOpenKind kind = WorkspaceOpenKind.Publication) =>
+                    await actual.PrepareAsync(new(path, kind), state.Documents, [], operation.Token);
+                AcceptedWorkspaceState Commit(WorkspaceLoadResult result, OperationTicket operation)
+                {
+                    Check(result.Status == WorkspaceLoadStatus.Prepared && result.Prepared is not null,
+                        "real preparation success: " + result.Error);
+                    var prepared = result.Prepared!;
+                    var next = state.TryAccept(state.Identity, actualGate, operation, operation.Token,
+                        prepared.Session, prepared.Bindings, prepared.CreateDocuments(state.Documents));
+                    Check(next is not null, "real prepared commit");
+                    return next!;
+                }
+                var openA = actualGate.Begin();
+                state = Commit(await ActualPrepare(aPath, openA), openA);
+                state = state.TryWithDocuments(state.Identity, state.Documents,
+                    state.Documents.Open(WorkbenchView.Hwir))!;
+                var prior = state;
+                var openB = actualGate.Begin();
+                var deniedB = await ActualPrepare(bPath, openB);
+                Check(deniedB.Status == WorkspaceLoadStatus.Refused &&
+                    deniedB.RevalidationPath == bPath && deniedB.Prepared is null,
+                    "real corrupt B denied: " + deniedB.Error);
+                Check(ReferenceEquals(state.TryRetainAfterUnprepared(state.Identity, actualGate, openB, deniedB), prior) &&
+                    !state.IsStale && state.Documents.Active == WorkbenchView.Hwir &&
+                    ReferenceEquals(state.Bindings, prior.Bindings),
+                    "actual loader B refusal preserves exact A, active document and bindings");
+                // An explicit successful observation of changed current bytes
+                // cannot restore prior freshness if binding preparation fails.
+                await File.AppendAllTextAsync(aPath, " \n");
+                var changed = new WorkspaceLoadCoordinator(gateway.OpenAsync,
+                    gateway.OpenCSharpHlsAsync, (_, _) => throw new IOException("TEST-ONLY binding projection refused"));
+                var reloadA = actualGate.Begin();
+                var projectionRefusal = await changed.PrepareAsync(new(aPath, WorkspaceOpenKind.Reload),
+                    state.Documents, [], reloadA.Token);
+                Check(projectionRefusal.Status == WorkspaceLoadStatus.Refused &&
+                    projectionRefusal.RevalidationPath is null &&
+                    projectionRefusal.ObservedPublication?.ProjectManifestSha256 != prior.Session?.ProjectManifestSha256,
+                    "real loader observed changed A before injected projection refusal");
+                state = state.TryRetainAfterUnprepared(state.Identity, actualGate, reloadA, projectionRefusal)!;
+                Check(state.IsStale && ReferenceEquals(state.Session, prior.Session) &&
+                    ReferenceEquals(state.Documents, prior.Documents) && ReferenceEquals(state.Bindings, prior.Bindings),
+                    "observed changed A is stale, old accepted data retained");
+                var reloadGood = actualGate.Begin();
+                state = Commit(await ActualPrepare(aPath, reloadGood, WorkspaceOpenKind.Reload), reloadGood);
+                Check(!state.IsStale && state.Documents.Revision == 2 &&
+                    state.Documents.Tabs.Contains(WorkbenchView.Hwir), "explicit valid reload restores freshness and tabs");
+                // Changed current manifest after valid admission, cancellation at
+                // delivery: only stale may change; never publish the prepared result.
+                await File.AppendAllTextAsync(aPath, "  \n");
+                var reloadCancel = actualGate.Begin();
+                var preparedCancel = await ActualPrepare(aPath, reloadCancel, WorkspaceOpenKind.Reload);
+                using var cancel = new CancellationTokenSource();
+                cancel.Cancel();
+                var cancellation = preparedCancel.AtDelivery(actualGate.IsCurrent(reloadCancel), cancel.Token);
+                var retained = state.TryRetainAfterUnprepared(state.Identity, actualGate, reloadCancel, cancellation)!;
+                Check(cancellation.Status == WorkspaceLoadStatus.Cancelled && cancellation.Prepared is null &&
+                    retained.IsStale && ReferenceEquals(retained.Session, state.Session),
+                    "real changed current bytes observed before cancel invalidate freshness only");
+                state = retained;
+                var cTicket = actualGate.Begin();
+                state = Commit(await ActualPrepare(cPath, cTicket), cTicket);
+                Check(state.Path == cPath && state.Documents.Revision == 3 && !state.IsStale &&
+                    state.Session?.Project.ProjectId == prior.Session?.Project.ProjectId &&
+                    !ReferenceEquals(state.Session, prior.Session),
+                    "same project ID at different path commits exactly one new revision");
+                Check(state.TryRetainAfterUnprepared(prior.Identity, actualGate, cTicket, deniedB) is null,
+                    "former accepted state callback cannot alter C");
+                actualGate.Cancel();
+                Check(state.Path == cPath && !state.IsStale && state.Documents.Revision == 3,
+                    "late cancellation preserves committed C");
+            }
+            finally { temp.Delete(recursive: true); }
+        }
         return checks;
     }
 }
