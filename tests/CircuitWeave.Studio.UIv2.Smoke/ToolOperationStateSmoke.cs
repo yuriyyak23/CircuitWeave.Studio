@@ -97,7 +97,165 @@ internal static class ToolOperationStateSmoke
         await drain;
         Check(stopped.Outcome == ToolRunStatus.Cancelled && !stopped.Current && drain.IsCompletedSuccessfully, "drain waits for terminal return");
         Check(owner.Snapshot.HasUnconfirmedCleanup, "cleanup uncertainty survives shutdown");
+
+        using (var cancellationOwner = new ToolOperationCoordinator())
+        {
+            var graphReturn = new TaskCompletionSource<Observation>();
+            var inspectionReturn = new TaskCompletionSource<Observation>();
+            CancellationToken graphToken = default;
+            CancellationToken inspectionToken = default;
+            Task<ToolOperationDelivery<Observation>> graphRun = cancellationOwner.RunAsync(
+                ToolOperationKind.Graphviz, "graph", token => { graphToken = token; return graphReturn.Task; },
+                value => value.Status, () => true, () => { }, action => action());
+            Task<ToolOperationDelivery<Observation>> inspectionRun = cancellationOwner.RunAsync(
+                ToolOperationKind.InspectPin, "pin", token => { inspectionToken = token; return inspectionReturn.Task; },
+                value => value.Status, () => true, () => { }, action => action());
+            bool graphDeferredInsideCallback = false;
+            bool inspectionDeferredInsideCallback = false;
+            using var graphThrow = graphToken.Register(() =>
+                throw new InvalidOperationException("TEST-ONLY graph cancellation callback failure"));
+            using var inspectionThrow = inspectionToken.Register(() =>
+                throw new InvalidOperationException("TEST-ONLY inspection cancellation callback failure"));
+            using var graphCompletesOnCancel = graphToken.Register(() =>
+            {
+                graphReturn.SetResult(new(ToolRunStatus.CompletedUnqualified));
+                graphDeferredInsideCallback = !graphRun.IsCompleted;
+            });
+            using var inspectionCompletesOnCancel = inspectionToken.Register(() =>
+            {
+                inspectionReturn.SetResult(new(ToolRunStatus.CompletedUnqualified));
+                inspectionDeferredInsideCallback = !inspectionRun.IsCompleted;
+            });
+            bool cancelAllThrew = false;
+            try { cancellationOwner.CancelAll(OperationCancelReason.Shutdown); }
+            catch { cancelAllThrew = true; }
+            Check(!cancelAllThrew && graphToken.IsCancellationRequested && inspectionToken.IsCancellationRequested &&
+                graphDeferredInsideCallback && inspectionDeferredInsideCallback,
+                "one lane callback failure does not stop cancellation of other owners or finalize inside callbacks");
+            ToolOperationDelivery<Observation> graphOutcome = await graphRun;
+            ToolOperationDelivery<Observation> inspectionOutcome = await inspectionRun;
+            Check(graphOutcome.Outcome == ToolRunStatus.CleanupUnconfirmed &&
+                graphOutcome.Error is AggregateException && inspectionOutcome.Outcome == ToolRunStatus.CleanupUnconfirmed &&
+                inspectionOutcome.Error is AggregateException && !cancellationOwner.CanStart(ToolOperationKind.Graphviz) &&
+                !cancellationOwner.CanStart(ToolOperationKind.InspectPin),
+                "all failed cancellation callbacks are reported and both returned lanes remain quarantined");
+        }
         using var fresh = new ToolOperationCoordinator();
+        using (var dispatchOwner = new ToolOperationCoordinator())
+        using (var rejectedDispatch = new CancellationTokenSource())
+        {
+            var providerReturn = new TaskCompletionSource<Observation>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int changedCalls = 0;
+            int launchedAfter = 0;
+            bool dispatchAttempted = false;
+            Task<ToolOperationDelivery<Observation>> run = dispatchOwner.RunAsync(
+                ToolOperationKind.Graphviz, "dispatch-rejection", _ =>
+                {
+                    launchedAfter++;
+                    return providerReturn.Task;
+                }, value => value.Status, () => true, () => changedCalls++, action =>
+                {
+                    dispatchAttempted = true;
+                    throw new InvalidOperationException("TEST-ONLY dispatcher enqueue rejection");
+                }, rejectedDispatch.Token);
+            int changedBeforeCancel = changedCalls;
+            bool cancelThrew = false;
+            try { rejectedDispatch.Cancel(); }
+            catch { cancelThrew = true; }
+            Check(!cancelThrew && dispatchAttempted && changedCalls == changedBeforeCancel &&
+                !run.IsCompleted && !dispatchOwner.CanStart(ToolOperationKind.Graphviz),
+                "rejected cancellation dispatch is not run inline and does not release the active lane");
+
+            providerReturn.SetResult(new(ToolRunStatus.CompletedUnqualified));
+            ToolOperationDelivery<Observation> rejected = await run;
+            Check(rejected.Outcome == ToolRunStatus.CleanupUnconfirmed && rejected.Result is null &&
+                rejected.Error is AggregateException && !dispatchOwner.CanStart(ToolOperationKind.Graphviz),
+                "dispatcher rejection becomes cleanup-unconfirmed and quarantines the lane after provider return");
+            var retry = await dispatchOwner.RunAsync(ToolOperationKind.Graphviz, "dispatch-retry",
+                _ =>
+                {
+                    launchedAfter++;
+                    return Task.FromResult(new Observation(ToolRunStatus.CompletedUnqualified));
+                }, value => value.Status, () => true, () => { }, action => action());
+            Check(retry.Outcome == ToolRunStatus.Blocked && launchedAfter == 1,
+                "quarantined dispatch-failure lane refuses a provider rerun");
+        }
+        using (var racingOwner = new ToolOperationCoordinator())
+        using (var racingCancellation = new CancellationTokenSource())
+        using (var releaseDispatch = new ManualResetEventSlim())
+        {
+            var dispatchEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var providerReturn = new TaskCompletionSource<Observation>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cleanupEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int changedCalls = 0;
+            void Changed()
+            {
+                Interlocked.Increment(ref changedCalls);
+                if (racingOwner.Snapshot.Graphviz.Phase == OperationPhase.CleaningUp)
+                    cleanupEntered.TrySetResult();
+            }
+            Task<ToolOperationDelivery<Observation>> run = racingOwner.RunAsync(
+                ToolOperationKind.Graphviz, "dispatch-rejection-race", _ => providerReturn.Task,
+                value => value.Status, () => true, Changed, _ =>
+                {
+                    dispatchEntered.TrySetResult();
+                    if (!releaseDispatch.Wait(TimeSpan.FromSeconds(10)))
+                        throw new TimeoutException("Test did not release the rejected dispatcher.");
+                    throw new InvalidOperationException("TEST-ONLY delayed dispatcher enqueue rejection");
+                }, racingCancellation.Token);
+            bool stayedOwnedWhileCallbackRan = false;
+            Task cancellationTask = Task.Run(racingCancellation.Cancel);
+            try
+            {
+                await dispatchEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                int changedBeforeProviderReturn = Volatile.Read(ref changedCalls);
+                providerReturn.SetResult(new(ToolRunStatus.CompletedUnqualified));
+                _ = await Task.WhenAny(run, cleanupEntered.Task, Task.Delay(TimeSpan.FromMilliseconds(100)));
+                stayedOwnedWhileCallbackRan = !run.IsCompleted && !cleanupEntered.Task.IsCompleted &&
+                    Volatile.Read(ref changedCalls) == changedBeforeProviderReturn && racingOwner.Snapshot.Graphviz.IsActive;
+            }
+            finally { releaseDispatch.Set(); }
+            await cancellationTask;
+            ToolOperationDelivery<Observation> raced = await run;
+            Check(stayedOwnedWhileCallbackRan && raced.Outcome == ToolRunStatus.CleanupUnconfirmed &&
+                raced.Error is AggregateException && !racingOwner.CanStart(ToolOperationKind.Graphviz),
+                "provider return cannot outrun an in-flight rejected dispatch callback");
+        }
+        using (var inlineOwner = new ToolOperationCoordinator())
+        using (var inlineCancellation = new CancellationTokenSource())
+        {
+            // Deliberately allow the provider Task's continuation to run inline
+            // from its linked-token callback while dispatch invokes the action
+            // synchronously on the external cancellation callback stack.
+            var providerReturn = new TaskCompletionSource<Observation>();
+            CancellationTokenRegistration providerCancellation = default;
+            bool providerCompletedInline = false;
+            bool dispatchReturned = false;
+            Task<ToolOperationDelivery<Observation>> run = inlineOwner.RunAsync(
+                ToolOperationKind.Graphviz, "inline-dispatch-cancellation", token =>
+                {
+                    providerCancellation = token.Register(() =>
+                    {
+                        providerCompletedInline = true;
+                        providerReturn.SetResult(new(ToolRunStatus.CompletedUnqualified));
+                    });
+                    return providerReturn.Task;
+                }, value => value.Status, () => true, () => { }, action =>
+                {
+                    action();
+                    dispatchReturned = true;
+                }, inlineCancellation.Token);
+            Task cancellationTask = Task.Run(inlineCancellation.Cancel);
+            Task completed = await Task.WhenAny(cancellationTask, Task.Delay(TimeSpan.FromSeconds(5)));
+            bool cancellationUnwound = completed == cancellationTask;
+            if (cancellationUnwound) await cancellationTask;
+            ToolOperationDelivery<Observation>? delivery = cancellationUnwound ? await run : null;
+            providerCancellation.Dispose();
+            Check(cancellationUnwound && providerCompletedInline && dispatchReturned &&
+                delivery is { Outcome: ToolRunStatus.Cancelled, Result: null } &&
+                inlineOwner.CanStart(ToolOperationKind.Graphviz),
+                "synchronous provider completion inside dispatch unwinds without self-deadlock or premature delivery");
+        }
         using var preCancelled = new CancellationTokenSource();
         preCancelled.Cancel();
         int calls = 0;

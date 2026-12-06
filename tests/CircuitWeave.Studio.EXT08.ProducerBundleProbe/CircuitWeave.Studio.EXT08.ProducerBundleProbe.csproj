@@ -3,6 +3,9 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="PrototypeCandidateHandoffReaderSmokeProgram.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../../src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
   </ItemGroup>
 </Project>

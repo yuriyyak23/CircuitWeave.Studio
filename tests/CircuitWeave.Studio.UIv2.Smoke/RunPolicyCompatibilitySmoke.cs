@@ -20,8 +20,8 @@ internal static class RunPolicyCompatibilitySmoke
             "csharp-hls-run-policy-v1-session-prototype.json"));
         byte[] resultBytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures",
             "csharp-hls-run-policy-v1-result-prototype.json"));
-        var expected = new StudioCSharpHlsRunPolicySession("run-1", "Prototype", new string('a', 64),
-            "core-dev", "pure-scalar-v1");
+        var expected = new StudioCSharpHlsRunPolicySession("policy-smoke-run", "Prototype", new string('a', 64),
+            "policy-smoke-producer", "scalar-static-root-v1");
         const StudioCSharpHlsValidationMode prototype = StudioCSharpHlsValidationMode.Prototype;
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute(null) == StudioRunPolicyRouteStatus.LegacyStrictRouteSupported,
             "absence selects the existing strict route, not Qualification");
@@ -112,6 +112,60 @@ internal static class RunPolicyCompatibilitySmoke
             }
         }
 
+        string fixtureRoot = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+        byte[] engineeringSessionBytes = File.ReadAllBytes(Path.Combine(fixtureRoot,
+            "csharp-hls-run-policy-v1-session-engineering.json"));
+        byte[] engineeringResultBytes = File.ReadAllBytes(Path.Combine(fixtureRoot,
+            "csharp-hls-run-policy-v1-result-engineering.json"));
+        byte[] qualificationSessionBytes = File.ReadAllBytes(Path.Combine(fixtureRoot,
+            "csharp-hls-run-policy-v1-session-qualification.json"));
+        byte[] qualificationResultBytes = File.ReadAllBytes(Path.Combine(fixtureRoot,
+            "csharp-hls-run-policy-v1-result-qualification.json"));
+        Check(Convert.ToHexStringLower(SHA256.HashData(engineeringSessionBytes)) ==
+              "ff10abccc6d3d21cacd507382fb77fc22d99a4331808a0bac49d92dc62942998" &&
+              Convert.ToHexStringLower(SHA256.HashData(engineeringResultBytes)) ==
+              "babbb5775403d4f1cd9b37ae3e0b4c0f9305d6cb243fc9b0e644e30f27c4015c",
+            "shared Engineering Core/HB/Studio fixture bytes are exact");
+        Check(Convert.ToHexStringLower(SHA256.HashData(qualificationSessionBytes)) ==
+              "9ee59db3305d6640c89e4e4ec75f48337bd3a5fb95fbe719e13bc0e32f7cc9ec" &&
+              Convert.ToHexStringLower(SHA256.HashData(qualificationResultBytes)) ==
+              "c7805a69ad3a3b2dd3511ed420628467ecb3e03198c83d3225e37e8dff063a0e",
+            "shared Qualification Core/HB/Studio fixture bytes are exact");
+        var engineeringExpected = new StudioCSharpHlsRunPolicySession("policy-smoke-engineering", "Engineering",
+            new string('b', 64), "policy-smoke-producer-engineering", "scalar-static-root-v1");
+        Check(CSharpHlsRunPolicyCompatibility.TryReadPair(engineeringSessionBytes, engineeringResultBytes,
+                StudioCSharpHlsValidationMode.Engineering, engineeringExpected, out var engineeringPair, out _) &&
+              engineeringPair!.RequestedMode == StudioCSharpHlsValidationMode.Engineering &&
+              engineeringPair.EffectiveMode == StudioCSharpHlsValidationMode.Engineering &&
+              engineeringPair.Disposition == "CandidateOnly" &&
+              engineeringPair.Checks.Single().Reason == StudioRunPolicyReason.Provenance &&
+              engineeringPair.Checks.Single().Outcome == StudioRunPolicyCheckOutcome.Warning,
+            "shared Engineering warning remains CandidateOnly with exact requested/effective echo");
+        var qualificationExpected = new StudioCSharpHlsRunPolicySession("policy-smoke-qualification", "Qualification",
+            new string('c', 64), "policy-smoke-producer-qualification", "scalar-static-root-v1");
+        Check(CSharpHlsRunPolicyCompatibility.TryReadPair(qualificationSessionBytes, qualificationResultBytes,
+                StudioCSharpHlsValidationMode.Qualification, qualificationExpected, out var qualificationPair, out _) &&
+              qualificationPair!.RequestedMode == StudioCSharpHlsValidationMode.Qualification &&
+              qualificationPair.EffectiveMode == StudioCSharpHlsValidationMode.Qualification &&
+              qualificationPair.Disposition == "CandidateOnly" &&
+              qualificationPair.Checks.Single().Outcome == StudioRunPolicyCheckOutcome.Refused,
+            "shared Qualification refusal remains CandidateOnly with exact requested/effective echo");
+        Check(!CSharpHlsRunPolicyCompatibility.TryReadPair(qualificationSessionBytes,
+                Mutate(qualificationResultBytes, r => r["checks"] = JsonNode.Parse(
+                    """[{"id":"qualification-basis","reason":"Qualification","outcome":"Warning"}]""")),
+                StudioCSharpHlsValidationMode.Qualification, qualificationExpected, out refusedPair, out _) &&
+              refusedPair is null,
+            "Qualification warning mutation is refused");
+        Check(!CSharpHlsRunPolicyCompatibility.TryReadPair(qualificationSessionBytes,
+                Mutate(qualificationResultBytes, r => r["disposition"] = "Verified"),
+                StudioCSharpHlsValidationMode.Qualification, qualificationExpected, out refusedPair, out _) &&
+              refusedPair is null,
+            "Qualification result cannot promote CandidateOnly disposition");
+        Check(!CSharpHlsRunPolicyCompatibility.TryReadPair(engineeringSessionBytes, engineeringResultBytes,
+                StudioCSharpHlsValidationMode.Qualification, engineeringExpected, out refusedPair, out _) &&
+              refusedPair is null,
+            "Engineering pair cannot be read as Qualification");
+
         // Exercise the real UI coordinator entry points. Invalid/null profiles and
         // callbacks deliberately fail if a new-mode request ever reaches legacy.
         int approvals = 0;
@@ -127,6 +181,10 @@ internal static class RunPolicyCompatibilitySmoke
             var status = Enum.IsDefined(mode) ? StudioRunPolicyRouteStatus.PolicyPublicationUnavailable :
                 StudioRunPolicyRouteStatus.InvalidRequestedMode;
             Check(CSharpHlsRunPolicyCompatibility.AssessRoute(mode) == status, "typed launch assessment " + mode);
+            bool directRouteRefused = false;
+            try { CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(mode); }
+            catch (StudioRunPolicyRouteRefusedException ex) { directRouteRefused = ex.Status == status; }
+            Check(directRouteRefused, "route gate refuses explicitly requested " + mode);
             await AssertRefused(() => CSharpHlsBuildCoordinator.RunApprovedAsync(null!, null!, default,
                 _ => { approvals++; return Task.FromResult(true); }, CancellationToken.None, requestedMode: mode),
                 status, "frozen request route refuses before host " + mode);

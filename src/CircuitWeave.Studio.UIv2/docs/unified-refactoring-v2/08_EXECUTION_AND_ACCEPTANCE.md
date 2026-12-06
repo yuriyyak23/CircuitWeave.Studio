@@ -10,16 +10,16 @@
 | V2-AUD-01 | U0 / P1 | Studio architecture | complete inventory, action trace | Planned |
 | V2-STATE-01 | U1 / P1 | UIv2 | retained workspace refusal/cancel semantics | Implemented / Reviewed (PR #131); merge SHA Windows managed suites Tested / Passed; explicit cancel and receipt observation follow-up implemented, changed-head CI NotRun at commit; native NotRun / Blocked V2-NATIVE-01; not Accepted |
 | V2-STATE-02 | U1 / P1 | UIv2+Core | draft independent now; final run context MODE-02/PUBLISH-01 | Planned |
-| V2-LIFE-01 | U1 / P1 | Studio+providers | throwing cancellation/reentrancy | Planned |
-| V2-LIFE-02 | U1 / P1 | UIv2+providers | LIFE-01; dispatch/close/ownership | Planned |
+| V2-LIFE-01 | U1 / P1 | Studio+providers | throwing cancellation/reentrancy | Partial: managed state/service callback-failure and reentrancy smoke passed; actual provider/host drain and native acceptance remain NotRun; not Accepted |
+| V2-LIFE-02 | U1 / P1 | UIv2+providers | LIFE-01; dispatch/close/ownership | Partial: managed dispatcher enqueue rejection and in-flight cancellation race covered; native dispatcher/window shutdown, picker/approval drain and provider ownership remain NotRun; not Accepted |
 | V2-LIFE-03 | U1–U3 / P1 | provider+host owner | LIFE-01/02; actual scoped isolation/drain | Planned |
 | V2-NATIVE-01 | U1–U3 / P1 | Windows QA | STATE/LIFE, valid fixture; native foundation | Planned |
 | V2-MODE-02 | U1 / P1 (P0 P critical path) | Core+HB+Studio | ADR approval, atomic policy binding and digest domains | Blocked |
-| V2-COMPAT-02 | U1 / P1 (P0 P critical path) | Integration+Core+HB | MODE-02, negotiated paired contract and limit corpus, authorized paired CI | Blocked |
+| V2-COMPAT-02 | U1 / P1 (P0 P critical path) | Integration+Core+HB | MODE-02, negotiated paired contract and limit corpus, authorized paired CI | Blocked; seven shared result refusals, five shared session refusals, and six byte-identical session/result boundary vectors pass in Core/HB/Studio readers; normative contract, full version/capability matrix and authorized paired CI remain open |
 | V2-X-CAPTURE | U2 / P1 (P0 P critical path) | HB+Core+host | approved actual inputs, evaluated effects, confined restore/capture; assess companion dependency | Blocked |
 | V2-PROJECT-01 | U2 / P1 | UIv2+HB/Core | independent wizard now; actual capture X-CAPTURE+COMPAT | Planned |
-| V2-PUBLISH-01 | U3 / P1 | Integration+Core | MODE/COMPAT+X-CAPTURE+PROJECT+applicable LIFE; real P publication | Blocked |
-| V2-NATIVE-P | U3 / P1 | Windows QA+Studio | PUBLISH+applicable NATIVE-01; fresh 8080 UI | Blocked |
+| V2-PUBLISH-01 | U3 / P1 | Integration+Core | MODE/COMPAT+X-CAPTURE+PROJECT+applicable LIFE; real P publication | Blocked; ordinary manifest loader and receipt-bound gateway path exist, but no complete GetLow publication has been accepted; raw candidate handoff is not a publication |
+| V2-NATIVE-P | U3 / P1 | Windows QA+Studio | PUBLISH+applicable NATIVE-01; fresh 8080 UI | Blocked; separate native GUI gate remains `NotRun` |
 | V2-S01 | U3/U4 | Source+Core | existing data now; S1/S2 for full projection | Planned |
 | V2-S02 | U3–U6 | Bindings+Core | existing data now; approved intent/semantics for full | Planned |
 | V2-S03 | U4–U6 | Graph+Core | existing data now; typed behavioral/time/structure projections | Planned |

@@ -84,6 +84,30 @@ internal static class PhysicalOperationStateSmoke
         Check(stopping.TryBeginCleanup(closing) && stopping.TryComplete(closing, ToolRunStatus.Cancelled) &&
             physicalDrain.IsCompleted && !stopping.TryBegin(PhysicalOperationKind.OpenSta, "next", "top", out _),
             "physical shutdown terminal releases drain but not new starts");
+        using var throwingCallbacks = new PhysicalOperationLane();
+        Check(throwingCallbacks.TryBegin(PhysicalOperationKind.Yosys, "throwing", "top", out var throwingTicket) &&
+            throwingCallbacks.TryMarkRunning(throwingTicket), "throwing callback lane starts");
+        bool laterCallbackRan = false;
+        bool reentrantFinalizationBlocked = false;
+        using var throwRegistration = throwingTicket.Token.Register(() =>
+        {
+            if (!throwingCallbacks.RequestCancel(OperationCancelReason.Shutdown))
+                throw new InvalidOperationException("TEST-ONLY reentrant escalation refused");
+            reentrantFinalizationBlocked = !throwingCallbacks.TryBeginCleanup(throwingTicket);
+            throw new InvalidOperationException("TEST-ONLY cancellation callback failure");
+        });
+        using var laterRegistration = throwingTicket.Token.Register(() => laterCallbackRan = true);
+        Check(throwingCallbacks.RequestCancel(OperationCancelReason.User) && laterCallbackRan &&
+            throwingCallbacks.State.CancelReason == OperationCancelReason.Shutdown &&
+            throwingCallbacks.CancellationCallbackFailure is { RunId: var runId,
+                Scope: "Yosys:throwing:top", Error: AggregateException } && runId == throwingTicket.Epoch &&
+            reentrantFinalizationBlocked && throwingCallbacks.State.Phase == OperationPhase.Cancelling &&
+            !throwingCallbacks.CanStart && throwingCallbacks.CancellationCallbacksComplete.IsCompleted,
+            "throwing reentrant callback records lane/run scope, escalates reason and retains ownership");
+        Check(throwingCallbacks.TryBeginCleanup(throwingTicket) &&
+            throwingCallbacks.TryComplete(throwingTicket, ToolRunStatus.CompletedUnqualified) &&
+            throwingCallbacks.State.Outcome == ToolRunStatus.CleanupUnconfirmed && !throwingCallbacks.CanStart,
+            "callback failure terminally quarantines lane after provider return");
         return checks;
     }
 }

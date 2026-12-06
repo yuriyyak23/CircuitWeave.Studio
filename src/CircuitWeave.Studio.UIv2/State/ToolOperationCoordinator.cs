@@ -98,11 +98,32 @@ internal sealed class ToolOperationCoordinator : IDisposable
         if (!CanStart(kind) || !isCurrent()) return new(ToolRunStatus.Blocked);
         var lane = Lane(kind);
         if (!lane.TryBegin(kind, subject, "", out OperationTicket ticket)) return new(ToolRunStatus.Blocked);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, external);
-        using var registration = external.Register(() => dispatch(() =>
+        Exception? dispatchFailure = null;
+        // If a dispatcher rejects external cancellation, surface that failure
+        // through the lane's existing cancellation-callback quarantine path.
+        // This callback runs when the owner later records cancellation on its
+        // own continuation, rather than mutating lane state on the token thread.
+        using var dispatchFailureRegistration = ticket.Token.Register(() =>
         {
-            if (lane.RequestCancel(ticket, OperationCancelReason.User) && !_disposed) changed();
-        }));
+            Exception? failure = Volatile.Read(ref dispatchFailure);
+            if (failure is not null)
+                throw new InvalidOperationException("External cancellation could not be dispatched.", failure);
+        });
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, external);
+        CancellationTokenRegistration registration = external.Register(() =>
+        {
+            try
+            {
+                dispatch(() =>
+                {
+                    if (lane.RequestCancel(ticket, OperationCancelReason.User) && !_disposed) changed();
+                });
+            }
+            catch (Exception ex)
+            {
+                Interlocked.CompareExchange(ref dispatchFailure, ex, null);
+            }
+        });
         TResult? result = null;
         Exception? error = null;
         ToolRunStatus outcome = ToolRunStatus.ProcessFailed;
@@ -124,14 +145,24 @@ internal sealed class ToolOperationCoordinator : IDisposable
         catch (Exception ex) { outcome = ToolRunStatus.ProcessFailed; error = ex; }
         finally
         {
+            // Stop the external registration before classifying terminal state.
+            // DisposeAsync waits for a callback already in flight but does not
+            // block the UI continuation; once it completes, dispatchFailure is
+            // stable and no later callback can race the lane's own cancellation.
+            await registration.DisposeAsync();
             // External cancellation may arrive after provider return but before
             // its posted callback. Classify it here while the exact owner is held.
             if (external.IsCancellationRequested) lane.RequestCancel(ticket, OperationCancelReason.User);
         }
 
+        // A provider can complete from inside a synchronous cancellation
+        // callback. Do not release the lane until all callbacks have returned
+        // and any thrown callback failure has been recorded.
+        await lane.CancellationCallbacksComplete;
         if (!lane.TryBeginCleanup(ticket))
             return new(outcome == ToolRunStatus.CleanupUnconfirmed ? outcome : ToolRunStatus.Cancelled,
-                transferred ? result : null, HandedOff: transferred, Error: error);
+                transferred ? result : null, HandedOff: transferred,
+                Error: ReportedError(error, lane.CancellationCallbackFailure?.Error));
         bool current = false;
         // Keep the lane owned through terminal commit even if presentation
         // or current-context projection fails. No OS cleanup claim is inferred.
@@ -145,8 +176,12 @@ internal sealed class ToolOperationCoordinator : IDisposable
         changed();
         ToolRunStatus terminal = lane.State.Outcome!.Value;
         return new(terminal, transferred || (current && terminal == outcome) ? result : null,
-            current, transferred, error);
+            current, transferred, ReportedError(error, lane.CancellationCallbackFailure?.Error));
     }
+
+    private static Exception? ReportedError(Exception? providerError, Exception? cancellationError) =>
+        providerError is null ? cancellationError : cancellationError is null ? providerError :
+            new AggregateException("Provider and cancellation callbacks both failed.", providerError, cancellationError);
 
     public Task StopAsync()
     {

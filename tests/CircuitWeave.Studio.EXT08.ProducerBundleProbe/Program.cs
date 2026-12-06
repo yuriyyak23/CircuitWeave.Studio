@@ -11,6 +11,12 @@ if (args.Length == 1 && args[0] == "--formal-candidate-self-test")
     return;
 }
 
+if (args.Length >= 1 && args[0] == "--prototype-candidate-handoff-reader")
+{
+    PrototypeCandidateHandoffReaderSmokeEntry.Run(args);
+    return;
+}
+
 bool csrCandidate = args.Length == 2 && args[1] == "--csr-candidate";
 bool powerControlCsrCandidate = args.Length == 2 && args[1] == "--power-control-csr-candidate";
 bool vectorPodCsrCandidate = args.Length == 2 && args[1] == "--vector-pod-csr-candidate";

@@ -1,1 +1,1 @@
-{"schemaVersion":"circuitweave.csharp-hls-run-policy/v1","runId":"run-1","requestedMode":"Prototype","snapshotSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","producerId":"core-dev","semanticProfile":"pure-scalar-v1"}
+{"schemaVersion":"circuitweave.csharp-hls-run-policy/v1","runId":"policy-smoke-run","requestedMode":"Prototype","snapshotSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","producerId":"policy-smoke-producer","semanticProfile":"scalar-static-root-v1"}

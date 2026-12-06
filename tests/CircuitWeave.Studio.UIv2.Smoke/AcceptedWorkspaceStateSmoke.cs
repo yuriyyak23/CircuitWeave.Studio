@@ -190,6 +190,42 @@ internal static class AcceptedWorkspaceStateSmoke
         gate.Dispose();
         Check(root.TryAccept(root.Identity, gate, rootTicket, CancellationToken.None,
             a, aBindings, root.Documents.NewSnapshot("a")) is null, "shutdown refuses commit");
+
+        using (var cancellationFailureGate = new ProjectLoadGate())
+        {
+            OperationTicket ticket = cancellationFailureGate.Begin();
+            bool callbackObservedRevocation = false;
+            using var throwingCallback = ticket.Token.Register(() =>
+            {
+                callbackObservedRevocation = !cancellationFailureGate.IsCurrent(ticket);
+                throw new InvalidOperationException("TEST-ONLY cancellation callback failure");
+            });
+            cancellationFailureGate.Cancel();
+            Check(callbackObservedRevocation && !cancellationFailureGate.Owns(ticket) &&
+                cancellationFailureGate.LastCancellationCallbackFailure is { Scope: "supersede", Epoch: var failedEpoch,
+                    Error: AggregateException } && failedEpoch == ticket.Epoch,
+                "throwing cancel callback cannot preserve commit ownership and records the revoked epoch/scope");
+        }
+
+        using (var reentrantGate = new ProjectLoadGate())
+        {
+            OperationTicket firstTicket = reentrantGate.Begin();
+            OperationTicket reentrantTicket = default;
+            int callbackCalls = 0;
+            using var reentrantCallback = firstTicket.Token.Register(() =>
+            {
+                callbackCalls++;
+                reentrantTicket = reentrantGate.Begin();
+                throw new InvalidOperationException("TEST-ONLY reentrant cancellation callback failure");
+            });
+            OperationTicket outerTicket = reentrantGate.Begin();
+            Check(callbackCalls == 1 && reentrantGate.Owns(reentrantTicket) &&
+                !reentrantGate.Owns(outerTicket) &&
+                reentrantGate.LastCancellationCallbackFailure is { Scope: "superseded-by-begin", Error: AggregateException },
+                "reentrant Begin wins synchronously and old callback failure records its scope");
+            OperationTicket afterFailure = reentrantGate.Begin();
+            Check(reentrantGate.IsCurrent(afterFailure), "gate accepts a later request after callback failure");
+        }
         return checks;
     }
 }

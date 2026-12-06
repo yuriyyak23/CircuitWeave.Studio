@@ -22,7 +22,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Import/CSharpHlsPublicationHandoff.cs" Link="CSharpHlsPublicationHandoff.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Import/CSharpHlsBuildCoordinator.cs" Link="CSharpHlsBuildCoordinator.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Safety/RunPolicyPresentation.cs" Link="RunPolicyPresentation.cs" />
-    <None Include="../CircuitWeave.Studio.ToolProviders.Smoke/Fixtures/csharp-hls-run-policy-v1-*-prototype.json" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../CircuitWeave.Studio.ToolProviders.Smoke/Fixtures/csharp-hls-run-policy-v1-*.json" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Import/ImportTemplateWorkflow.cs" Link="ImportTemplateWorkflow.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceDocumentModel.cs" Link="SourceDocumentModel.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/StudioSolutionFile.cs" Link="StudioSolutionFile.cs" />

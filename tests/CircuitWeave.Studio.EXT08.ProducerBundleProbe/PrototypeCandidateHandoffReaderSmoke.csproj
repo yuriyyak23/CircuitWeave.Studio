@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
+    <Compile Include="PrototypeCandidateHandoffReaderSmoke.cs" />
+    <Compile Include="PrototypeCandidateHandoffReaderSmokeEntry.cs" />
+    <Compile Include="PrototypeCandidateHandoffReaderSmokeProgram.cs" />
+    <None Include="Fixtures/core-run-20261206-candidate-handoff-v2.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

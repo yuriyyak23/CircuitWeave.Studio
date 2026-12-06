@@ -52,6 +52,27 @@ internal static class OwnedOperationStateSmoke
         replacement.Dispose();
         await again.StopAsync();
 
+        var callbackFailure = new OwnedOperationGroup();
+        using var held = callbackFailure.TryEnter("producer")!;
+        bool remainingCallbackRan = false;
+        using var failureRegistration = held.Token.Register(() =>
+            throw new InvalidOperationException("TEST-ONLY owned cancellation callback failure"));
+        using var remainingRegistration = held.Token.Register(() => remainingCallbackRan = true);
+        Task failedDrain = callbackFailure.StopAsync();
+        Check(remainingCallbackRan && callbackFailure.CancellationCallbackFailure is AggregateException &&
+            callbackFailure.CancellationFailureScopes.SequenceEqual(["producer"], StringComparer.Ordinal) &&
+            callbackFailure.CleanupUnconfirmed && held.Token.IsCancellationRequested && !failedDrain.IsCompleted,
+            "throwing cancellation callback records owner scope while remaining callbacks and active owner are preserved");
+        Task duplicateDrain = callbackFailure.StopAsync();
+        Check(!failedDrain.IsCompleted && !duplicateDrain.IsCompleted,
+            "duplicate stop does not claim an active producer returned");
+        held.Dispose();
+        await failedDrain;
+        await duplicateDrain;
+        Check(failedDrain.IsCompletedSuccessfully && duplicateDrain.IsCompletedSuccessfully &&
+            callbackFailure.CleanupUnconfirmed && callbackFailure.IsStopping,
+            "failed cancellation still drains only after actual lease return with uncertainty retained");
+
         var reentrant = new OwnedOperationGroup();
         using var synchronous = reentrant.TryEnter("sync")!;
         using var onStop = synchronous.Token.Register(synchronous.Dispose);

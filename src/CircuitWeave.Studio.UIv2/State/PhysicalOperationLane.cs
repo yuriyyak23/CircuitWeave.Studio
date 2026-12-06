@@ -6,6 +6,7 @@ namespace CircuitWeave.Studio.UIv2.State;
 internal enum PhysicalOperationKind { Yosys, Nextpnr, OpenRoad, Power, OpenSta }
 internal enum OperationPhase { Idle, Starting, Running, Cancelling, CleaningUp, Terminal }
 internal enum OperationCancelReason { None, User, ContextChanged, Shutdown }
+internal sealed record OperationCancellationFailure(int RunId, string Scope, AggregateException Error);
 
 /// <summary>UI operation state; no process telemetry or qualification claim.</summary>
 internal sealed record OperationState<TKind>(
@@ -32,10 +33,15 @@ internal class OperationLane<TKind> : IDisposable where TKind : struct, Enum
     private int _epoch;
     private bool _disposed;
     private bool _stopping;
+    private bool _cancellationInProgress;
+    private TaskCompletionSource? _cancellationCallbacksDone;
     private TaskCompletionSource? _idle;
     public bool CanStart => !_disposed && !_stopping && State.CanStart;
     public Task WhenIdle => _idle?.Task ?? Task.CompletedTask;
     public OperationState<TKind> State { get; private set; } = new();
+    public OperationCancellationFailure? CancellationCallbackFailure { get; private set; }
+    public Task CancellationCallbacksComplete =>
+        _cancellationCallbacksDone?.Task ?? Task.CompletedTask;
 
     public bool TryBegin(TKind kind, string artifactId, string top, out OperationTicket ticket)
     {
@@ -68,7 +74,23 @@ internal class OperationLane<TKind> : IDisposable where TKind : struct, Enum
             Phase = State.Phase == OperationPhase.CleaningUp
                 ? OperationPhase.CleaningUp : OperationPhase.Cancelling
         };
-        _source!.Cancel();
+        // Cancellation callbacks run synchronously. A callback may request a
+        // higher-priority cancellation on this lane; update the reason above,
+        // but do not recursively enter CancellationTokenSource.Cancel().
+        if (_cancellationInProgress) return true;
+        _cancellationInProgress = true;
+        _cancellationCallbacksDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        try { _source!.Cancel(); }
+        catch (AggregateException failure)
+        {
+            CancellationCallbackFailure = new(State.RunId,
+                $"{State.Kind}:{State.ArtifactId ?? "(no-artifact)"}:{State.Top ?? "(no-top)"}", failure);
+        }
+        finally
+        {
+            _cancellationInProgress = false;
+            _cancellationCallbacksDone?.TrySetResult();
+        }
         return true;
     }
 
@@ -86,14 +108,16 @@ internal class OperationLane<TKind> : IDisposable where TKind : struct, Enum
     // this phase is UI finalization, not a claim that OS cleanup succeeded.
     public bool TryBeginCleanup(OperationTicket ticket)
     {
-        if (!Owns(ticket) || State.Phase == OperationPhase.CleaningUp) return false;
+        if (_cancellationInProgress || !Owns(ticket) || State.Phase == OperationPhase.CleaningUp) return false;
         State = State with { Phase = OperationPhase.CleaningUp };
         return true;
     }
 
     public bool TryComplete(OperationTicket ticket, ToolRunStatus outcome, bool handedOff = false)
     {
-        if (!Owns(ticket) || State.Phase != OperationPhase.CleaningUp || !Enum.IsDefined(outcome)) return false;
+        if (_cancellationInProgress || !Owns(ticket) || State.Phase != OperationPhase.CleaningUp ||
+            !Enum.IsDefined(outcome)) return false;
+        if (CancellationCallbackFailure is not null) outcome = ToolRunStatus.CleanupUnconfirmed;
         handedOff = handedOff && outcome == ToolRunStatus.CompletedUnqualified;
         if (!handedOff && outcome != ToolRunStatus.CleanupUnconfirmed && State.CancelReason != OperationCancelReason.None)
             outcome = ToolRunStatus.Cancelled;

@@ -11,6 +11,8 @@ internal sealed class OwnedOperationGroup
     private bool _stopping;
     private bool _requestingStop;
     public bool CleanupUnconfirmed { get; private set; }
+    public AggregateException? CancellationCallbackFailure { get; private set; }
+    public IReadOnlyList<string> CancellationFailureScopes { get; private set; } = Array.Empty<string>();
     public bool IsStopping => _stopping;
     public bool IsActive(string kind) => _active.Any(x => x.Kind == kind);
     public Task WhenIdle => _idle?.Task ?? Task.CompletedTask;
@@ -32,7 +34,13 @@ internal sealed class OwnedOperationGroup
         _stopping = true;
         _requestingStop = true;
         try { _stop.Cancel(); }
-        catch (AggregateException) { ReportCleanupUnconfirmed(); }
+        catch (AggregateException failure)
+        {
+            CancellationCallbackFailure = failure;
+            CancellationFailureScopes = _active.Select(lease => lease.Kind)
+                .OrderBy(kind => kind, StringComparer.Ordinal).ToArray();
+            ReportCleanupUnconfirmed();
+        }
         finally { _requestingStop = false; }
         if (_active.Count == 0) _stop.Dispose();
     }
