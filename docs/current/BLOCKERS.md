@@ -51,3 +51,11 @@ See [A-01–16 crosswalk](../../src/CircuitWeave.Studio.UIv2/docs/unified-refact
 |---|---|
 | P0 Studio QA | First #130 Windows workflow Passed all 13 smoke suites. Follow-up cross-OS byte/role and repinned mixed-source cases pending. |
 | P0 Studio release | First #130 actual managed entry classification Passed; RestartAgent.exe refused, real archive not published. Candidate-only exact restored asset omission implemented; selector tests and actual pack pending new-head execution. Restart feature unsupported, native/complete runtime closure remains open. |
+
+## V2-STATE-01 and refreshed baseline
+
+| Owner | Gate |
+|---|---|
+| P0 Studio release | Merged #130 actual candidate job 145909124586 Failed on createdump.exe after verified optional RestartAgent omission. Keep executable policy and assess runtime contract; CI-02/03 full acceptance open. |
+| P1 UIv2 QA | STATE-01 correction implemented; real loader/accepted-state regression and native harness require execution on exact head. Native timed prepare/cancel/close and in-flight tool-result retention remain NotRun; no native or cleanup PASS inferred. |
+| P1 UIv2 lifecycle | LIFE-01/02 cancellation callback reentrancy, lane cleanup and dispatcher shutdown remain separate work; state transition catches retirement failure and records uncertainty. |

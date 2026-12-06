@@ -9,6 +9,7 @@ using System.Windows.Automation;
 bool viaSampleCmd = args.Length >= 4 && args[0] == "--sample-cmd";
 bool coreCandidateProject = args.Length is 7 or 8 && args[0] == "--candidate-project";
 bool emptyPhysicalPrerequisite = args.Length == 4 && args[3] == "--empty-physical-prerequisite";
+bool workspaceRetention = args.Length == 4 && args[3] == "--workspace-retention";
 bool corePowerOnly = coreCandidateProject && args.Any(arg => arg is "--power-only" or "--power-cancel" or "--power-missing-activity");
 bool corePowerCancel = coreCandidateProject && args.Contains("--power-cancel", StringComparer.Ordinal);
 bool corePowerMissingActivity = coreCandidateProject && args.Contains("--power-missing-activity", StringComparer.Ordinal);
@@ -21,7 +22,7 @@ bool openRoadStaleRuntime = args.Contains("--openroad-stale-runtime", StringComp
 string? openRoadProfileFailureMode = args.FirstOrDefault(arg =>
     arg is "--openroad-missing-runtime" or "--openroad-mismatched-pin");
 if ((!viaSampleCmd && !coreCandidateProject && args.Length != 3 &&
-        !(args.Length == 4 && (openRoadProfileFailureMode is not null || emptyPhysicalPrerequisite))) ||
+        !(args.Length == 4 && (openRoadProfileFailureMode is not null || emptyPhysicalPrerequisite || workspaceRetention))) ||
     (viaSampleCmd && args.Length is not (4 or 5)) ||
     (coreCandidateProject && (args.Length != 7 && !(args.Length == 8 &&
         (corePowerOnly || corePowerMissingActivity || coreNextpnrOnly || coreOpenRoadOnly)))) ||
@@ -30,6 +31,7 @@ if ((!viaSampleCmd && !coreCandidateProject && args.Length != 3 &&
     Console.Error.WriteLine("Usage: NativeE2E <UIv2.exe> <studio.project.json> <external-tools.local.json>\n" +
         "   or: NativeE2E --sample-cmd <Open-HybridCPU-UIv2.cmd> <studio.project.json> <external-tools.local.json>\n" +
         "   or: NativeE2E <UIv2.exe> <studio.project.json> <external-tools.local.json> --empty-physical-prerequisite\n" +
+        "   or: NativeE2E <UIv2.exe> <HybridCPU sample studio.project.json> <external-tools.local.json> --workspace-retention\n" +
         "   or: NativeE2E --candidate-project <UIv2.exe> <studio.project.json> <external-tools.local.json> <artifact-id> <source-sha256> <top>");
     return 2;
 }
@@ -130,9 +132,23 @@ foreach (string required in new[] { viaSampleCmd ? sampleCmdPath : appPath, proj
 
 Process? app = null;
 Process? sampleLauncher = null;
+string? retentionFixtureRoot = null;
+string? retentionBadPath = null;
+string? retentionNextPath = null;
 
 try
 {
+    if (workspaceRetention)
+    {
+        retentionFixtureRoot = Directory.CreateTempSubdirectory("cw-native-state01-").FullName;
+        string original = projectPath;
+        projectPath = CopyRetentionSample(original, Path.Combine(retentionFixtureRoot, "A"));
+        retentionNextPath = CopyRetentionSample(original, Path.Combine(retentionFixtureRoot, "C"));
+        string badRoot = Path.Combine(retentionFixtureRoot, "B");
+        Directory.CreateDirectory(badRoot);
+        retentionBadPath = Path.Combine(badRoot, "studio.project.json");
+        await File.WriteAllTextAsync(retentionBadPath, "{ TEST-ONLY malformed publication");
+    }
     if (viaSampleCmd)
     {
         string cmd = Environment.GetEnvironmentVariable("ComSpec") ?? Path.Combine(
@@ -176,6 +192,67 @@ try
         : coreCandidateProject
             ? "PASS direct apphost opened the explicit Core publication/profile; opening is passive."
             : "PASS sample apphost opened with explicit publication/profile; opening is passive.");
+
+    if (workspaceRetention)
+    {
+        string[] startWatch = ["Start watching accepted studio.project.json; never reload automatically",
+            "Начать наблюдение за принятым studio.project.json; автоматической перезагрузки нет"];
+        string[] stopWatch = ["Stop watching accepted studio.project.json",
+            "Остановить наблюдение за принятым studio.project.json"];
+        string first = WaitForText(window, text => text.Contains("Snapshot 1", StringComparison.Ordinal) &&
+            text.Contains("HybridCPU Studio examples", StringComparison.Ordinal) &&
+            !text.Contains("STALE · previous accepted snapshot", StringComparison.Ordinal), TimeSpan.FromSeconds(45));
+        RequireContains(first, "Structural only · not verified");
+        InvokeAny(window, startWatch, TimeSpan.FromSeconds(10));
+        _ = FindEnabledAny(window, stopWatch, TimeSpan.FromSeconds(10));
+
+        OpenRetentionPicker(window, retentionBadPath!);
+        string denied = WaitForText(window, text => text.Contains("REFUSED:", StringComparison.Ordinal) &&
+            text.Contains("Snapshot 1", StringComparison.Ordinal), TimeSpan.FromSeconds(30));
+        if (denied.Contains("STALE · previous accepted snapshot", StringComparison.Ordinal))
+            throw new InvalidOperationException("Unrelated B refusal incorrectly made A stale.");
+        RequireContains(denied, "HybridCPU Studio examples", "Structural only · not verified");
+        _ = FindEnabledAny(window, stopWatch, TimeSpan.FromSeconds(10));
+        Console.WriteLine("PASS native unrelated B refusal retained A revision, title, trust and live watcher.");
+
+        OpenRetentionPicker(window, null);
+        _ = FindEnabledAny(window, stopWatch, TimeSpan.FromSeconds(10));
+        _ = WaitForText(window, text => text.Contains("Snapshot 1", StringComparison.Ordinal) &&
+            !text.Contains("STALE · previous accepted snapshot", StringComparison.Ordinal), TimeSpan.FromSeconds(10));
+        Console.WriteLine("PASS native picker cancellation retained A and its watcher (not a pending-loader cancellation claim).");
+
+        // Change only our disposable A manifest, not the repository sample.
+        await File.AppendAllTextAsync(projectPath, " \n");
+        string staleA = WaitForText(window, text => text.Contains("Snapshot 1", StringComparison.Ordinal) &&
+            text.Contains("STALE · previous accepted snapshot", StringComparison.Ordinal), TimeSpan.FromSeconds(30));
+        RequireContains(staleA, "HybridCPU Studio examples");
+        Console.WriteLine("PASS native A watcher survived B refusal and marks actual A manifest change stale.");
+
+        OpenRetentionPicker(window, projectPath);
+        _ = WaitForText(window, text => text.Contains("Snapshot 2", StringComparison.Ordinal) &&
+            !text.Contains("STALE · previous accepted snapshot", StringComparison.Ordinal), TimeSpan.FromSeconds(30));
+        InvokeAny(window, startWatch, TimeSpan.FromSeconds(10));
+        _ = FindEnabledAny(window, stopWatch, TimeSpan.FromSeconds(10));
+        OpenRetentionPicker(window, retentionNextPath!);
+        _ = WaitForText(window, text => text.Contains("Snapshot 3", StringComparison.Ordinal) &&
+            !text.Contains("STALE · previous accepted snapshot", StringComparison.Ordinal), TimeSpan.FromSeconds(30));
+        _ = FindEnabledAny(window, startWatch, TimeSpan.FromSeconds(10));
+        await File.AppendAllTextAsync(projectPath, " \n");
+        // Bounded negative observation, not a proof of absence of all future callbacks.
+        for (int i = 0; i < 10; i++)
+        {
+            _ = WaitForText(window, text => text.Contains("Snapshot 3", StringComparison.Ordinal) &&
+                !text.Contains("STALE · previous accepted snapshot", StringComparison.Ordinal), TimeSpan.FromSeconds(1));
+            await Task.Delay(150);
+        }
+        if (FindNewKnownEdaProcessInstances(edaProcessInstancesBefore).Length > 0)
+            throw new InvalidOperationException("Passive retention scenario observed a new known EDA process.");
+        if (!app.CloseMainWindow() || !app.WaitForExit(15000))
+            throw new InvalidOperationException("Retention scenario did not observe orderly native close.");
+        Console.WriteLine("PASS native explicit reload and separate C commit; former A watch retired, no new known EDA process at final observation, orderly idle close.");
+        Console.WriteLine("NotRun: native timed cancellation during actual preparation/commit and in-flight tool-result retention; deterministic pure regressions cover operation identity, native timing needs controlled host.");
+        return 0;
+    }
 
     if (emptyPhysicalPrerequisite)
     {
@@ -868,6 +945,8 @@ finally
     }
     if (profileFixtureRoot is not null && Directory.Exists(profileFixtureRoot))
         Directory.Delete(profileFixtureRoot, recursive: true);
+    if (retentionFixtureRoot is not null && Directory.Exists(retentionFixtureRoot))
+        Directory.Delete(retentionFixtureRoot, recursive: true);
     if (staleRuntimeFile is not null && staleRuntimeOriginalBytes is not null)
     {
         await File.WriteAllBytesAsync(staleRuntimeFile, staleRuntimeOriginalBytes);
@@ -1047,7 +1126,62 @@ static extern bool SetForegroundWindow(IntPtr hWnd);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 static extern IntPtr GetForegroundWindow();
 
-static AutomationElement WaitForForegroundPicker(TimeSpan timeout)
+static string CopyRetentionSample(string originalManifest, string targetRoot)
+{
+    byte[] manifest = File.ReadAllBytes(originalManifest);
+    using var document = JsonDocument.Parse(manifest);
+    JsonElement project = document.RootElement;
+    if (project.GetProperty("projectId").GetString() != "hybridcpu-studio-examples" ||
+        project.GetProperty("artifacts").GetArrayLength() != 10)
+        throw new InvalidDataException("Workspace retention mode requires the exact repository sample layout.");
+    string source = Path.GetDirectoryName(originalManifest)!;
+    Directory.CreateDirectory(targetRoot);
+    foreach (JsonElement artifact in project.GetProperty("artifacts").EnumerateArray())
+    {
+        string relative = artifact.GetProperty("relativePath").GetString()!;
+        if (relative.Contains('\\') || relative.Contains(':') || Path.IsPathRooted(relative) ||
+            relative.Split('/').Any(part => part is "" or "." or ".."))
+            throw new InvalidDataException("Retention fixture refuses non-canonical artifact paths.");
+        string input = Path.Combine(source, relative);
+        if ((File.GetAttributes(input) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("Retention fixture refuses linked artifacts.");
+        byte[] bytes = File.ReadAllBytes(input);
+        if (bytes.LongLength != artifact.GetProperty("byteLength").GetInt64() ||
+            !Convert.ToHexString(SHA256.HashData(bytes)).Equals(
+                artifact.GetProperty("sha256").GetString(), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Retention sample artifact differs from its manifest pin.");
+        string output = Path.Combine(targetRoot, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+        File.WriteAllBytes(output, bytes);
+    }
+    string path = Path.Combine(targetRoot, "studio.project.json");
+    File.WriteAllBytes(path, manifest);
+    return path;
+}
+
+static void OpenRetentionPicker(AutomationElement window, string? path)
+{
+    InvokeAny(window, ["File", "Файл"], TimeSpan.FromSeconds(10));
+    InvokeAny(window, ["Open publication…", "Открыть публикацию…"], TimeSpan.FromSeconds(10));
+    AutomationElement picker = WaitForForegroundPicker(TimeSpan.FromSeconds(15), opening: true);
+    if (path is null)
+    {
+        InvokePickerButton(picker, ["Cancel", "Отмена"]);
+        return;
+    }
+    // Common native file-picker filename edit; fall back only to explicit
+    // localized names, never a generic arbitrary text entry.
+    AutomationElement? edit = picker.FindFirst(TreeScope.Descendants,
+        new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
+            new PropertyCondition(AutomationElement.AutomationIdProperty, "1148")));
+    edit ??= FindAny(picker, ["File name:", "File name", "Имя файла:", "Имя файла"], TimeSpan.FromSeconds(5));
+    if (!edit.TryGetCurrentPattern(ValuePattern.Pattern, out object pattern))
+        throw new InvalidOperationException("Open picker filename edit does not expose ValuePattern.");
+    ((ValuePattern)pattern).SetValue(path);
+    InvokePickerButton(picker, ["Open", "Открыть"]);
+}
+
+static AutomationElement WaitForForegroundPicker(TimeSpan timeout, bool opening = false)
 {
     Stopwatch timer = Stopwatch.StartNew();
     while (timer.Elapsed < timeout)
@@ -1059,14 +1193,18 @@ static AutomationElement WaitForForegroundPicker(TimeSpan timeout)
             {
                 AutomationElement element = AutomationElement.FromHandle(handle);
                 string name = element.Current.Name;
-                if (name.Contains("Сохран", StringComparison.OrdinalIgnoreCase) ||
-                    name.Contains("Save", StringComparison.OrdinalIgnoreCase)) return element;
+                if (opening
+                    ? name.Equals("Open", StringComparison.OrdinalIgnoreCase) ||
+                      name.Equals("Открытие", StringComparison.OrdinalIgnoreCase) ||
+                      name.Equals("Открыть", StringComparison.OrdinalIgnoreCase)
+                    : name.Contains("Сохран", StringComparison.OrdinalIgnoreCase) ||
+                      name.Contains("Save", StringComparison.OrdinalIgnoreCase)) return element;
             }
             catch (ElementNotAvailableException) { }
         }
         Thread.Sleep(100);
     }
-    throw new TimeoutException("Foreground Windows Save picker was not found.");
+    throw new TimeoutException("Foreground Windows " + (opening ? "Open" : "Save") + " picker was not found.");
 }
 
 static void InvokePickerButton(AutomationElement picker, string[] buttonNames)

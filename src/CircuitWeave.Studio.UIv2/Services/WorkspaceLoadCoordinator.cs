@@ -18,29 +18,40 @@ internal enum WorkspaceLoadStatus { Prepared, Refused, Cancelled, Superseded }
 /// <summary>Prepared is not committed; only the UI owns acceptance.</summary>
 internal sealed record WorkspaceLoadResult
 {
-    private WorkspaceLoadResult(WorkspaceLoadStatus status, PreparedWorkspaceLoad? prepared, string? error)
+    private WorkspaceLoadResult(WorkspaceLoadStatus status, PreparedWorkspaceLoad? prepared, string? error,
+        string? revalidationPath = null, StudioWorkspaceSession? observedPublication = null)
     {
         Status = status;
         Prepared = prepared;
         Error = error;
+        RevalidationPath = revalidationPath;
+        ObservedPublication = observedPublication;
     }
 
     public WorkspaceLoadStatus Status { get; }
     public PreparedWorkspaceLoad? Prepared { get; }
     public string? Error { get; }
+    // Set only when an ordinary publication admission was actually attempted
+    // and refused (not a solution parse, receipt mismatch or UI projection).
+    public string? RevalidationPath { get; }
+    // A loader may have observed a different current publication before
+    // preparation failed or was cancelled. This is not a prepared/admitted
+    // replacement and cannot publish anything; only freshness can change.
+    public StudioWorkspaceSession? ObservedPublication { get; }
 
     internal static WorkspaceLoadResult Ready(PreparedWorkspaceLoad prepared) =>
-        new(WorkspaceLoadStatus.Prepared, prepared, null);
-    internal static WorkspaceLoadResult Refused(string error) =>
-        new(WorkspaceLoadStatus.Refused, null, error);
-    internal static WorkspaceLoadResult Cancelled() =>
-        new(WorkspaceLoadStatus.Cancelled, null, null);
+        new(WorkspaceLoadStatus.Prepared, prepared, null, observedPublication: prepared.Session);
+    internal static WorkspaceLoadResult Refused(string error, string? revalidationPath = null,
+        StudioWorkspaceSession? observedPublication = null) =>
+        new(WorkspaceLoadStatus.Refused, null, error, revalidationPath, observedPublication);
+    internal static WorkspaceLoadResult Cancelled(StudioWorkspaceSession? observedPublication = null) =>
+        new(WorkspaceLoadStatus.Cancelled, null, null, observedPublication: observedPublication);
 
     // Caller reads exact ticket/accepted identity on the owning UI thread.
     // Supersession wins over cancellation; obsolete completions cannot update UI.
     public WorkspaceLoadResult AtDelivery(bool ownsOperation, CancellationToken token) =>
         !ownsOperation ? new(WorkspaceLoadStatus.Superseded, null, null) :
-        token.IsCancellationRequested ? Cancelled() : this;
+        token.IsCancellationRequested ? Cancelled(ObservedPublication) : this;
 }
 
 internal sealed record PreparedWorkspaceLoad(
@@ -72,6 +83,8 @@ internal sealed class WorkspaceLoadCoordinator(
     public async Task<WorkspaceLoadResult> PrepareAsync(WorkspaceLoadRequest request,
         DocumentWorkspace reloadDocuments, IEnumerable<string> reloadInputs, CancellationToken token)
     {
+        string? ordinaryValidation = null;
+        StudioWorkspaceSession? observed = null;
         try
         {
             token.ThrowIfCancellationRequested();
@@ -91,33 +104,41 @@ internal sealed class WorkspaceLoadCoordinator(
 
             token.ThrowIfCancellationRequested();
             string publication = solution?.Publication ?? request.Candidate;
-            StudioLoadResult<StudioWorkspaceSession> response =
-                request.ProducerReceiptBytes is { } receipt && request.ProducerRequestSha256 is { } digest
-                    ? await openProducerPublication(publication, digest, receipt, token).ConfigureAwait(false)
-                    : await openPublication(publication, token).ConfigureAwait(false);
+            StudioLoadResult<StudioWorkspaceSession> response;
+            if (request.ProducerReceiptBytes is { } receipt && request.ProducerRequestSha256 is { } digest)
+                response = await openProducerPublication(publication, digest, receipt, token).ConfigureAwait(false);
+            else
+            {
+                ordinaryValidation = publication;
+                response = await openPublication(publication, token).ConfigureAwait(false);
+            }
 
+            if (response.Success) observed = response.Value;
             token.ThrowIfCancellationRequested();
             if (!response.Success || response.Value is null)
-                return WorkspaceLoadResult.Refused(response.Error ?? "Publication not accepted");
+                return WorkspaceLoadResult.Refused(response.Error ?? "Publication not accepted", ordinaryValidation);
+            ordinaryValidation = null; // later projection failures are not byte revalidation failures
             StudioWorkspaceSession session = response.Value;
             if (request.ExpectedProjectId is not null &&
                 !string.Equals(session.Project.ProjectId, request.ExpectedProjectId, StringComparison.Ordinal))
-                return WorkspaceLoadResult.Refused("Repository sample identity changed · accepted snapshot retained.");
+                return WorkspaceLoadResult.Refused("Repository sample identity changed · accepted snapshot retained.",
+                    observedPublication: observed);
 
             BindingMatrixSnapshot bindings = await readBindings(session, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (!string.Equals(bindings.ProjectId, session.Project.ProjectId, StringComparison.Ordinal))
-                return WorkspaceLoadResult.Refused("Binding projection belongs to a different project.");
+                return WorkspaceLoadResult.Refused("Binding projection belongs to a different project.",
+                    observedPublication: observed);
 
             return WorkspaceLoadResult.Ready(new(session, bindings, solution, request.OpenSources, request.OpenHwir));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            return WorkspaceLoadResult.Cancelled();
+            return WorkspaceLoadResult.Cancelled(observed);
         }
         catch (Exception ex)
         {
-            return WorkspaceLoadResult.Refused(ex.GetType().Name + " · " + ex.Message);
+            return WorkspaceLoadResult.Refused(ex.GetType().Name + " · " + ex.Message, ordinaryValidation, observed);
         }
     }
 }

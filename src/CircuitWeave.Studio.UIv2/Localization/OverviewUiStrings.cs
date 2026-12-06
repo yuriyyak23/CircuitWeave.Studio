@@ -31,6 +31,7 @@ public static class OverviewUiStrings
         ["Start watching accepted studio.project.json; never reload automatically"] = "Начать наблюдение за принятым studio.project.json; автоматической перезагрузки нет",
         ["Stop watching accepted studio.project.json"] = "Остановить наблюдение за принятым studio.project.json",
         ["Monitoring is off until you enable it for an accepted publication."] = "Наблюдение выключено. Включите его для принятой публикации.",
+        ["Monitoring stopped; the accepted snapshot requires revalidation."] = "Наблюдение остановлено: принятый снимок требует повторной проверки.",
         ["Manifest monitoring stopped. The accepted capture was not changed."] = "Наблюдение остановлено. Принятый снимок не изменён.",
         ["Watching studio.project.json only. A change never reloads or accepts data automatically."] = "Наблюдается только studio.project.json. Изменение не перезагружает и не принимает данные автоматически.",
         ["Manifest monitoring could not start. The snapshot was not changed."] = "Не удалось начать наблюдение за манифестом. Снимок не изменён.",

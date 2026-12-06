@@ -27,6 +27,8 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceDocumentModel.cs" Link="SourceDocumentModel.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/StudioSolutionFile.cs" Link="StudioSolutionFile.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/WorkspaceLoadCoordinator.cs" Link="WorkspaceLoadCoordinator.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/ReadOnlyProjectGateway.cs" Link="ReadOnlyProjectGateway.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Bindings/AcceptedBindingsReader.cs" Link="AcceptedBindingsReader.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SolutionOutline.cs" Link="SolutionOutline.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/CSharpSyntaxColors.cs" Link="CSharpSyntaxColors.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Source/SourceDocumentIdentity.cs" Link="SourceDocumentIdentity.cs" />
