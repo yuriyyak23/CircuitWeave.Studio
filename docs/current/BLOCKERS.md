@@ -26,7 +26,7 @@ See [A-01–16 crosswalk](../../src/CircuitWeave.Studio.UIv2/docs/unified-refact
 
 | Owner | Current gate and retry |
 |---|---|
-| P0 Studio release | V2-CI-02 merged, PR-head selftest Passed, actual current candidate pack Failed on app/CircuitWeave.Studio.UIv2.dll; inspect PE/CLR identity, exact permitted managed entry only, no extra executable bypass; repeat real package and selftest. |
+| P0 Studio release | V2-CI-02 merged, PR-head and current master selftests Passed, actual current candidate pack Failed on app/CircuitWeave.Studio.UIv2.dll; inspect PE/CLR identity, exact permitted managed entry only, no extra executable bypass; repeat real package and selftest. |
 | P0 Studio QA | V2-CI-03 current integration `capture report stays unqualified` Failed; earlier merged #126 reload failure, current reload Passed. Diagnose scope and actual errors; all mandatory suites exact revision, preserve refusal gates. |
 | P0 HB/Core | A-03 companion CS0246, issue #38; A-09 CURRENT_SOURCE_SIZE_DRIFT, UnprotectedMasterRef and absent authorized read token. Restore genuine contracts, inventory and authorized paired execution; establish whether generic SDK capture actually depends on companion. No change to credentials or branch protections in this PR. |
 | P1 Core | A-06 atomic state assertion Failed (actual state not retrieved), A-07 P14 tracked RTL guard failure, A-08 stale P15/masked negatives. Owner resolves with exact scoped evidence; not local Studio tasks. |

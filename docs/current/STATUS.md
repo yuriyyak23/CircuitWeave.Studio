@@ -124,3 +124,5 @@ This proves the loader handoff helper and reload behavior under smoke tests, not
 ## Current M0 capture gate · 2026-12-05
 
 Fresh 8080 capture is `NotRun`; the retained replay does not refresh capture. The universal HardwareBridge route remains refused with `CWHLS3001`. **Owner:** HardwareBridge maintainer for approval of the versioned full SDK/import-closure and evaluated `ProjectReference`/`PackageReference` update contract, ordering, metadata precedence, child globals and package assets. **Core follow-up:** bind the approved pins and provide the evaluator's SDK/import closure. **Recheck when:** the contract is approved and exact pins are bound; repeat evaluation and retain either the capture or refusal receipt, including per-node analyzer evidence.
+
+External audit final recheck: [current master external contracts job](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47591690061/job/145899312552) completed successfully incl EXT15 selftest; separate real candidate job failed.
