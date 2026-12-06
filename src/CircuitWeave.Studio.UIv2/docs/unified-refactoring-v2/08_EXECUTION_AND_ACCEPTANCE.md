@@ -4,7 +4,7 @@
 
 | ID | Phase / priority | Owner | Dependencies / output | Start |
 |---|---|---|---|---|
-| V2-CI-01 | U0 / P0 | Studio + sample owner | trusted sample bytes, clean checkout integrity | Planned |
+| V2-CI-01 | U0 / P0 | Studio + sample owner | trusted sample bytes, clean checkout integrity | Implemented (byte repair; checkout/loader CI NotRun) |
 | V2-CI-02 | U0 / P0 | release owner | recover actual EXT15 packaging | Planned |
 | V2-CI-03 | U0 / P0 | Studio QA | CI-01/02 for full gate; run all suites | Planned |
 | V2-AUD-01 | U0 / P1 | Studio architecture | complete inventory, action trace | Planned |

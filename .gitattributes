@@ -5,6 +5,11 @@
 samples/HybridCPU/CSharpSample/* text eol=lf
 samples/HybridCPU/scalar_addw.* text eol=lf
 samples/HybridCPU/sample-* text eol=lf
+# Manifest-bound sample payloads: preserve the recorded bytes on every checkout.
+samples/HybridCPU/hybridcpu.concept.graph.json text eol=lf
+samples/HybridCPU/studio.project.json text eol=lf
+samples/HybridCPU/CSharpSample/sample-source-inventory.json -text !eol
+samples/HybridCPU/CSharpSample/sample-captured-sources.json -text !eol
 
 ###############################################################################
 # Set default behavior for command prompt diff.
