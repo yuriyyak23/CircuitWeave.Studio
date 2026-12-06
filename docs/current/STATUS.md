@@ -1,5 +1,9 @@
 # Current Studio status
 
+## External audit verification — 2026-12-06
+
+Rechecked external report A-01–16 on Studio `8d828553487904c20ab521fdb3ae7433d69d20dc`, Core `2e8ad11dd5da64380ad74dac7f3bc09433c13fcf`, HB `93c0f6b5a3aa0f0f685e56fc1ecd2817b73b261e`; [v2 evidence and task crosswalk](../../src/CircuitWeave.Studio.UIv2/docs/unified-refactoring-v2/10_EXTERNAL_AUDIT_REVIEW.md). #126/#127 merged. #127 exact PR-head [contract job](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47591587347/job/145898986107) EXT15 selftest Passed; current master [real candidate job](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47591690061/job/145899312595) failed on UIv2.dll PE executable classification. Current master [Windows job](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47591689854/job/145899311787) pure/reload Passed, Studio integration failed capture report stays unqualified, consumer skipped; prior merge reload failure tracked separately. CI-02/03 remain open. No new mode activation, fresh 8080 or independent qualification established; no code change from audit reconciliation.
+
 ## V2-CI-02 — 2026-12-06
 
 V2-CI-02 base Studio `ad02499b3b7f5be0a807506e60c644ae04af299e`; Core `2e8ad11dd5da64380ad74dac7f3bc09433c13fcf`; HB `93c0f6b5a3aa0f0f685e56fc1ecd2817b73b261e`. PR #126 merged. Exact-path history for both packaging files empty; initial tree `084921d45f981c852642ade881aa78ecd4c3a237` and test-update tree `3e016a22cd7514b302a3f304030a4c9568fd9785` lack sources. `.gitignore` excluded `/eng/*`. Legacy WinUI csproj removed in `a05a091196af21a69510dfdf1f1b87f15a571f12`; no implicit target fallback. Reimplemented documented EXT15 packaging, verification, installation and removal; explicit UIv2 candidate selection, no D-008 default change. All prior security cases retained and hostile archive/output/version cases added. Unsigned pins are integrity, not authenticity. No original ZIP compatibility evidence; actual changed-head tests, publish and native clean host remain NotRun at commit. CI-03 remains independent.
@@ -120,3 +124,5 @@ This proves the loader handoff helper and reload behavior under smoke tests, not
 ## Current M0 capture gate · 2026-12-05
 
 Fresh 8080 capture is `NotRun`; the retained replay does not refresh capture. The universal HardwareBridge route remains refused with `CWHLS3001`. **Owner:** HardwareBridge maintainer for approval of the versioned full SDK/import-closure and evaluated `ProjectReference`/`PackageReference` update contract, ordering, metadata precedence, child globals and package assets. **Core follow-up:** bind the approved pins and provide the evaluator's SDK/import closure. **Recheck when:** the contract is approved and exact pins are bound; repeat evaluation and retain either the capture or refusal receipt, including per-node analyzer evidence.
+
+External audit final recheck: [current master external contracts job](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47591690061/job/145899312552) completed successfully incl EXT15 selftest; separate real candidate job failed.

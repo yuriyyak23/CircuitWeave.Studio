@@ -79,3 +79,7 @@ V2-CI-02 base Studio `ad02499b3b7f5be0a807506e60c644ae04af299e`; Core `2e8ad11dd
 | AUD-02 / V2-CI-02 | `eng/packaging/ReleasePackage.cs`, `Build-EXT15.ps1`, EXT15 `Program.cs`, explicit candidate CI | `dotnet run --project tests/CircuitWeave.Studio.EXT15.Release -c Release -- selftest`; existing and added positive/negative cases; actual UIv2 publish/pack/verify job | Implemented; CI NotRun at commit, release owner review pending |
 
 Recheck actual candidate job, selftest and downstream mandatory gates on exact head; legacy project/source and original archive compatibility are Blocked until owner supplies them. Rollback: revert this commit; old EXT15 compile failure is not acceptance. No native launch, signing, or qualification claim.
+
+## External audit verification receipt (2026-12-06)
+
+[10_EXTERNAL_AUDIT_REVIEW](10_EXTERNAL_AUDIT_REVIEW.md) is the A-01–16 evidence crosswalk for this revision, including source links and changed CI outcomes after #126/#127. A-04 maps AUD-01, A-05 AUD-02, A-13 AUD-05, A-14 AUD-06; external A-01/02/03/06–12/15/16 map existing package or external dependency (not new local findings ID). No historical receipt overwritten. Current CI-01/02 test scope and failures in §2 supersede only the old observations, not all acceptance criteria. This documentation change introduces no runtime PASS.
