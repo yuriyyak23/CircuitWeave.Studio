@@ -287,6 +287,12 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                         TextBlock(OverviewUiStrings.TranslateDynamic(Props.ManifestWatchNotice, Props.Language))
                             .FontSize(11).Opacity(0.72)
                     ),
+                    RunPolicyPresentation.HasCSharpHls(Props.Session)
+                        ? Border(VStack(3,
+                            TextBlock(RunPolicyPresentation.AcceptedPolicy(Props.Language)).Bold(),
+                            TextBlock(RunPolicyPresentation.AcceptedExecution(Props.Language)).FontSize(12),
+                            TextBlock(RunPolicyPresentation.ReaderOnly(Props.Language)).FontSize(11)
+                        ).Padding(9)).Background(Theme.CardBackground) : Empty(),
                     Props.Session.CSharpHlsDesignIndex is { } csharpIndex
                         ? Border(VStack(5,
                             TextBlock(T("Core C# HLS roots · StructuralOnly candidates")).Bold(),

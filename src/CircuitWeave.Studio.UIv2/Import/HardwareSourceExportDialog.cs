@@ -6,6 +6,8 @@ using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.ToolProviders.External;
 using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.State;
+using CircuitWeave.Studio.UIv2.Safety;
+using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.ToolProviders;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -593,7 +595,7 @@ internal static class HardwareSourceExportDialog
                         ContentDialog approval = new()
                         {
                             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
-                            Title = "Run pinned Core C# HLS producer?",
+                            Title = "Run pinned Core C# HLS producer (legacy strict route)?",
                             Content = new TextBlock
                             {
                                 TextWrapping = TextWrapping.Wrap,
@@ -826,7 +828,7 @@ internal static class HardwareSourceExportDialog
                         ContentDialog producerApproval = new()
                         {
                             XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
-                            Title = "Run pinned Core C# HLS producer?",
+                            Title = "Run pinned Core C# HLS producer (legacy strict route)?",
                             Content = new TextBlock
                             {
                                 TextWrapping = TextWrapping.Wrap,
@@ -1045,6 +1047,8 @@ internal static class HardwareSourceExportDialog
         header.Children.Add(new TextBlock { Text = "Analyze approves the displayed folders for reading. Passive inventory is incomplete; no MSBuild, restore or compiler is run.", TextWrapping = TextWrapping.Wrap });
         header.Children.Add(new TextBlock { Text = "Draft coverage: ExplicitFilesOnly. Full project evaluation is unavailable on this passive route; compile items, conditions, ProjectReference closure, defines, generated sources and package references are not admitted.", TextWrapping = TextWrapping.Wrap });
         header.Children.Add(new TextBlock { Text = "Draft export remains passive and does not capture the evaluated compilation. Build from Core request runs a frozen versioned request. Capture project and build Core C# HLS evaluates a selected .csproj from the approved read root only when a separate hash-pinned Linux SDK/MSBuild/reference-pack runtime is configured; semantic root, intent, target, toolchain and companion bytes come from the selected versioned context. Both actions use explicit one-use approvals and the ordinary publication loader. The Intel 8080 action remains a specialized candidate route.", TextWrapping = TextWrapping.Wrap });
+        header.Children.Add(new TextBlock { Text = RunPolicyPresentation.LegacyRoute(UiLanguage.English) + "\n" +
+            RunPolicyPresentation.ReaderOnly(UiLanguage.English), TextWrapping = TextWrapping.Wrap });
         header.Children.Add(TwoButtons(chooseInput, chooseRoot)); header.Children.Add(TwoButtons(addRoot, analyze));
         header.Children.Add(status); header.Children.Add(TwoButtons(selectAll, clear));
         header.Children.Add(TwoButtons(previousPage, nextPage)); header.Children.Add(pageText); header.Children.Add(summary);

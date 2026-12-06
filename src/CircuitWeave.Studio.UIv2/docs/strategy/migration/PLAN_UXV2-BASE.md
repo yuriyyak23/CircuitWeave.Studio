@@ -227,3 +227,7 @@ Shared typed lifecycle across physical and remaining instrument lanes; cancel re
 ### Unified U1 follow-up — UI-STATE-07 (2026-12-06)
 
 Root and native import operation ownership through actual return and disposal; explicit UI-thread approvals, provider-owned viewer shutdown. Preserve owner's Graphviz SnapshotId correction from updated master; new isolated smoke and fake provider drain regression. See [unified architecture](../../unified-refactoring/00_ARCHITECTURE.md). Native acceptance remains NotRun.
+
+### Unified U1 follow-up — UI-MODE-01 / UI-COMPAT-01 (2026-12-06)
+
+Typed consumer pair reading and explicit fail-closed coordinator gate; Settings/Overview/import distinguish unavailable P/E/Q from available legacy strict semantics, separate six execution-model vocabulary. No policy publication route or preference activation until Core/HB paired capability. See [01](../../unified-refactoring/01_MODES_AND_CONTRACTS.md).

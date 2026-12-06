@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.ToolProviders.External;
+using CircuitWeave.Studio.Integration;
 
 namespace CircuitWeave.Studio.UIv2.Import;
 
@@ -9,8 +10,10 @@ internal static class CSharpHlsBuildCoordinator
         CSharpHlsProducerRuntimeProfile producerProfile, YosysWslRuntimeProfile hostProfile,
         ReadOnlyMemory<byte> capture, string captureSha256, ReadOnlyMemory<byte> semanticContext,
         Func<CSharpHlsProducerRunPreview, Task<bool>> approve, CancellationToken cancellationToken,
-        CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt = null)
+        CSharpHlsProjectCaptureHostReceipt? projectCaptureReceipt = null,
+        StudioCSharpHlsValidationMode? requestedMode = null)
     {
+        CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         ArgumentNullException.ThrowIfNull(approve);
         await using CSharpHlsProducerRunPreview preview = await CSharpHlsProducerHost.PrepareFromCaptureAsync(
             producerProfile, hostProfile, capture, captureSha256, semanticContext, cancellationToken,
@@ -30,8 +33,10 @@ internal static class CSharpHlsBuildCoordinator
         Func<CSharpHlsProducerRunPreview, Task<bool>> approveProducer,
         CancellationToken cancellationToken,
         CSharpHlsGeneratorRouteProfile? generatorRouteProfile = null,
-        Func<CSharpHlsGeneratorRoutePreview, Task<CSharpHlsGeneratorRouteApproval?>>? approveGeneratorRoute = null)
+        Func<CSharpHlsGeneratorRoutePreview, Task<CSharpHlsGeneratorRouteApproval?>>? approveGeneratorRoute = null,
+        StudioCSharpHlsValidationMode? requestedMode = null)
     {
+        CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         ArgumentNullException.ThrowIfNull(approveCapture);
         ArgumentNullException.ThrowIfNull(approveProducer);
         CSharpHlsProjectCaptureRun? capture = await CSharpHlsProducerHost.RunApprovedProjectCaptureAsync(
@@ -63,8 +68,9 @@ internal static class CSharpHlsBuildCoordinator
     public static async Task<CSharpHlsProducerRun?> RunApprovedAsync(
         CSharpHlsProducerRuntimeProfile producerProfile, YosysWslRuntimeProfile hostProfile,
         ReadOnlyMemory<byte> request, Func<CSharpHlsProducerRunPreview, Task<bool>> approve,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, StudioCSharpHlsValidationMode? requestedMode = null)
     {
+        CSharpHlsRunPolicyCompatibility.RequireAvailableRoute(requestedMode);
         ArgumentNullException.ThrowIfNull(approve);
         await using CSharpHlsProducerRunPreview preview = await CSharpHlsProducerHost.PrepareAsync(
             producerProfile, hostProfile, request, cancellationToken);

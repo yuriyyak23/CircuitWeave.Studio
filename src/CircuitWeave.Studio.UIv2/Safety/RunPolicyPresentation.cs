@@ -1,0 +1,65 @@
+using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Localization;
+
+namespace CircuitWeave.Studio.UIv2.Safety;
+
+// Vocabulary only: no parsing of hardware intent or inferring support from a trust mode.
+internal enum HlsExecutionModel { Combinational, CycleExact, FixedLatency, AutoScheduled, Pipelined, Elastic }
+
+internal static class RunPolicyPresentation
+{
+    public static IReadOnlyList<StudioCSharpHlsValidationMode> Modes { get; } =
+        Array.AsReadOnly(Enum.GetValues<StudioCSharpHlsValidationMode>());
+    public static IReadOnlyList<HlsExecutionModel> ExecutionModels { get; } =
+        Array.AsReadOnly(Enum.GetValues<HlsExecutionModel>());
+
+    public static bool HasCSharpHls(StudioWorkspaceSession? session) =>
+        session?.CSharpHlsDesignIndex is not null || session?.CSharpHlsProducerReceipt is not null;
+
+    public static string LegacyRoute(UiLanguage language) => UiStrings.Label(
+        "Supported C# HLS route: existing strict semantics; pinned runtime and explicit approval still required. Not a Qualification result.",
+        "Поддерживаемый маршрут C# HLS: существующая строгая семантика; обязательны pinned runtime и явное разрешение. Не результат Qualification.", language);
+
+    public static string ReaderOnly(UiLanguage language) => UiStrings.Label(
+        "Policy v1: reader only. P/E/Q launch blocked until Core binds the result to the publication and the pair is validated. No automatic fallback.",
+        "Policy v1: только чтение. Запуск P/E/Q заблокирован до привязки результата к публикации в Core и проверки совместимой пары. Без автоматического fallback.", language);
+
+    public static string Availability(StudioCSharpHlsValidationMode mode, UiLanguage language) =>
+        CSharpHlsRunPolicyCompatibility.AssessRoute(mode) switch
+        {
+            StudioRunPolicyRouteStatus.PolicyPublicationUnavailable => UiStrings.Label("Blocked · NotRun", "Заблокирован · NotRun", language),
+            _ => UiStrings.Label("Refused · unknown mode", "Отказ · неизвестный режим", language)
+        };
+
+    public static string ModePurpose(StudioCSharpHlsValidationMode mode, UiLanguage language) => mode switch
+    {
+        StudioCSharpHlsValidationMode.Prototype => UiStrings.Label(
+            "Planned local candidate; actual inputs, semantics, integrity and isolation remain required.",
+            "Планируемый локальный кандидат; фактические входы, семантика, целостность и изоляция обязательны.", language),
+        StudioCSharpHlsValidationMode.Engineering => UiStrings.Label(
+            "Planned frozen session lock and scoped replay; not independent acceptance.",
+            "Планируемый неизменяемый lock сессии и replay заданной области; не независимая приёмка.", language),
+        StudioCSharpHlsValidationMode.Qualification => UiStrings.Label(
+            "Planned explicit policy request with approved pins and independent acceptance; no implied qualification.",
+            "Планируемый явный запрос политики с утверждёнными pins и независимой приёмкой; не доказательство квалификации.", language),
+        _ => UiStrings.Label("Unknown mode; refused.", "Неизвестный режим; отказ.", language)
+    };
+
+    public static string ExecutionVocabulary(UiLanguage language) => UiStrings.Label(
+        "Separate execution-model vocabulary (not an availability list): ",
+        "Отдельный словарь моделей исполнения (не перечень доступных возможностей): ", language) +
+        string.Join(", ", ExecutionModels);
+
+    // Accepted publications have no admitted policy-v1 binding in this reader.
+    // Do not infer either mode from the local UI/profile, a semanticProfile label or a receipt.
+    public static string AcceptedPolicy(UiLanguage language) => UiStrings.Label(
+        "Accepted snapshot · requested/effective validation mode: NotEstablished (no admitted policy binding)",
+        "Принятый снимок · запрошенный/фактический режим: NotEstablished (нет принятой привязки политики)", language);
+
+    public static string CompactAcceptedPolicy(UiLanguage language) =>
+        UiStrings.Label("Policy mode: NotEstablished", "Режим: NotEstablished", language);
+
+    public static string AcceptedExecution(UiLanguage language) => UiStrings.Label(
+        "Execution model: not resolved by policy v1. No inference from validation mode or semantic profile.",
+        "Модель исполнения: policy v1 её не определяет. Не выводится из режима строгости или semantic profile.", language);
+}

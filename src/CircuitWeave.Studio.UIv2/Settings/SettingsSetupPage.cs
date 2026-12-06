@@ -119,7 +119,14 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
                     (Props.Inspection.ProfilePath.Length == 0 ? SettingsUiStrings.InspectionCopy("Not inspected", d.Language) : Props.Inspection.ProfilePath)),
                 TextBlock(T("Report from profile: ", "Отчёт из профиля: ") +
                     (Props.Inspection.ReportPath.Length == 0 ? SettingsUiStrings.InspectionCopy("Not inspected", d.Language) : Props.Inspection.ReportPath)),
-                TextBlock(Props.Inspection.Guidance).FontSize(12)),
+                TextBlock(Props.Inspection.Guidance).FontSize(12),
+                TextBlock(T("C# HLS run-policy compatibility", "Совместимость политики C# HLS")).Bold(),
+                TextBlock(RunPolicyPresentation.LegacyRoute(d.Language)).FontSize(12),
+                TextBlock(RunPolicyPresentation.ReaderOnly(d.Language)).FontSize(12),
+                ForEach(RunPolicyPresentation.Modes, mode => VStack(3,
+                    TextBlock(mode.ToString() + " · " + RunPolicyPresentation.Availability(mode, d.Language)).Bold(),
+                    TextBlock(RunPolicyPresentation.ModePurpose(mode, d.Language)).FontSize(12)).WithKey(mode.ToString())),
+                TextBlock(RunPolicyPresentation.ExecutionVocabulary(d.Language)).FontSize(12)),
             _ => VStack(spacing,
                 TextBlock(T("Summary · Finish or Cancel", "Итог · Завершить или отменить")).Bold().FontSize(20),
                 TextBlock(T("Language: ", "Язык: ") +
