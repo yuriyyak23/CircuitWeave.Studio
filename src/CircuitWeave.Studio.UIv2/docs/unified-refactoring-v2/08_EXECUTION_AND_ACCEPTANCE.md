@@ -5,7 +5,7 @@
 | ID | Phase / priority | Owner | Dependencies / output | Start |
 |---|---|---|---|---|
 | V2-CI-01 | U0 / P0 | Studio + sample owner | trusted sample bytes, clean checkout integrity, full downstream regression | Implemented / Tested (Windows pure); Linux/mixed roles NotRun |
-| V2-CI-02 | U0 / P0 | release owner | real candidate packaging; exact managed entry PE/CLR classifier regression | Implemented / Tested (PR and master selftest); actual package Failed |
+| V2-CI-02 | U0 / P0 | release owner | real candidate packaging; exact managed entry PE/CLR classifier regression | Implemented / Reviewed (managed entry repair; prior selftests Passed, prior real package Failed; changed-head CI NotRun) |
 | V2-CI-03 | U0 / P0 | Studio QA | diagnose integration/reload assertions, CI-01/02 for full gate; run all suites | Planned / Failed baseline |
 | V2-AUD-01 | U0 / P1 | Studio architecture | complete inventory, action trace | Planned |
 | V2-STATE-01 | U1 / P1 | UIv2 | retained workspace refusal/cancel semantics | Planned |

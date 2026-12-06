@@ -9,5 +9,15 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../eng/packaging/ReleasePackage.cs" Link="ReleasePackage.cs" />
+    <Compile Remove="ManagedEntryFixture/**/*.cs" />
+    <ProjectReference Include="ManagedEntryFixture/ManagedEntryFixture.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
+  <Target Name="CopyManagedEntryFixture" AfterTargets="Build">
+    <MSBuild Projects="ManagedEntryFixture/ManagedEntryFixture.csproj" Targets="GetTargetPath"
+             Properties="Configuration=$(Configuration);Platform=$(Platform)">
+      <Output TaskParameter="TargetOutputs" ItemName="_ManagedEntryFixturePath" />
+    </MSBuild>
+    <MakeDir Directories="$(TargetDir)fixtures" />
+    <Copy SourceFiles="@(_ManagedEntryFixturePath)" DestinationFolder="$(TargetDir)fixtures" />
+  </Target>
 </Project>

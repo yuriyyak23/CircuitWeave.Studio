@@ -47,6 +47,8 @@ try {
             'pack', $stage, $repo, $archive, $Version, $expected, $Target)
         Invoke-Dotnet @('run', '--project', $console, '-c', 'Release', '--no-build', '--',
             'verify', $archive)
+        Write-Output "EXT15_ARCHIVE_BYTES: $((Get-Item -LiteralPath $archive).Length)"
+        Write-Output "EXT15_ARCHIVE_PIN: $((Get-Content -LiteralPath "$archive.sha256" -Raw).Trim())"
         Write-Output "UNSIGNED_CANDIDATE: $archive"
     }
     finally {
