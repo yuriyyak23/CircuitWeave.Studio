@@ -1466,6 +1466,7 @@ try
         ["status"] = "producer-reported-listed-inputs-match",
         ["semanticReportSha256"] = new string('a', 64),
         ["sourceCaptureSha256"] = new string('b', 64),
+        ["rootProject"] = "matched",
         ["projectGraphSha256"] = new string('c', 64),
         ["checkedFiles"] = 2,
         ["scope"] = "Producer reported only; not hardware proof."
@@ -1476,7 +1477,11 @@ try
     await File.WriteAllTextAsync(publishedManifest, JsonSerializer.Serialize(inventoryManifest, StudioJson.Options));
     StudioLoadResult<StudioWorkspaceSession> withProducerReport = await workspaceLoader.OpenAsync(publishedManifest);
     Check(withProducerReport.Success && withProducerReport.Value?.SourceInventory?.ProducerCheckedFiles == 2 &&
-        withProducerReport.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly, "capture report stays unqualified");
+        withProducerReport.Value.SourceInventory.ProducerRootProjectStatus == "matched" &&
+        withProducerReport.Value.SourceInventory.SourceCaptureSha256 == new string('b', 64) &&
+        withProducerReport.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly,
+        "capture report stays unqualified; loader diagnostic: " +
+        (withProducerReport.Error ?? string.Join("; ", withProducerReport.Value?.Diagnostics ?? Array.Empty<string>())));
     Check(withProducerReport.Value!.SourceInventory!.ProducerMetadataReferenceMode is null &&
         withProducerReport.Value.SourceInventory.ProducerMetadataReferenceCount is null,
         "older capture report has no invented metadata reference mode");
@@ -1490,9 +1495,44 @@ try
     }
     bool OptionalInventoryFallsBack(StudioLoadResult<StudioWorkspaceSession> result) =>
         result.Success && result.Value is { SourceInventory: null } &&
+        result.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly &&
         result.Value.Diagnostics.Any(d => d.Contains(
             "Source inventory/captured-source linkage is unavailable", StringComparison.Ordinal));
     JsonObject referenceClaim = annotated["captureVerification"]!.AsObject();
+    // Root-project capture status is required by the ordinary reader. A matching
+    // producer report is only structural; missing/inconsistent fields cannot
+    // authorize inventory or source joins even when artifact pins are refreshed.
+    foreach ((string? rootStatus, string? captureHash, string label) in new (string?, string?, string)[]
+    {
+        (null, new string('b', 64), "missing rootProject"),
+        ("matched", null, "matched root without capture digest"),
+        ("not-captured", new string('b', 64), "not-captured with capture digest"),
+        ("verified", new string('b', 64), "unsupported rootProject status"),
+        ("matched", "invalid-digest", "malformed capture digest")
+    })
+    {
+        referenceClaim.Remove("rootProject");
+        referenceClaim.Remove("sourceCaptureSha256");
+        if (rootStatus is not null) referenceClaim["rootProject"] = rootStatus;
+        if (captureHash is not null) referenceClaim["sourceCaptureSha256"] = captureHash;
+        Check(OptionalInventoryFallsBack(await LoadAnnotatedReferenceFixture()),
+            "invalid producer root capture claim omitted safely: " + label);
+    }
+    referenceClaim["rootProject"] = "not-captured";
+    referenceClaim.Remove("sourceCaptureSha256");
+    var notCaptured = await LoadAnnotatedReferenceFixture();
+    Check(notCaptured.Success && notCaptured.Value?.SourceInventory is
+        { ProducerRootProjectStatus: "not-captured", SourceCaptureSha256: null, ProducerCheckedFiles: 2 } &&
+        notCaptured.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly,
+        "explicit not-captured report with no capture digest remains unqualified");
+    referenceClaim["sourceCaptureSha256"] = null;
+    var explicitNullCapture = await LoadAnnotatedReferenceFixture();
+    Check(explicitNullCapture.Success && explicitNullCapture.Value?.SourceInventory is
+        { ProducerRootProjectStatus: "not-captured", SourceCaptureSha256: null } &&
+        explicitNullCapture.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly,
+        "explicit null capture digest remains unqualified for not-captured root");
+    referenceClaim["rootProject"] = "matched";
+    referenceClaim["sourceCaptureSha256"] = new string('b', 64);
     referenceClaim["metadataReferenceMode"] = "executing-runtime";
     referenceClaim["metadataReferenceCount"] = 184;
     StudioLoadResult<StudioWorkspaceSession> withReferences = await LoadAnnotatedReferenceFixture();

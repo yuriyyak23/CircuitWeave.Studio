@@ -42,30 +42,37 @@ jobs:
         run: dotnet restore CircuitWeave.Studio.UIv2.slnx
 
       - name: Build main UIv2 Release x64
+        id: uiv2_build
         shell: pwsh
         run: dotnet build CircuitWeave.Studio.UIv2.slnx -c Release -p:Platform=x64 --no-restore
 
       - name: Run ToolProviders fake-runner and negative suite
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         shell: pwsh
         run: dotnet run --project tests/CircuitWeave.Studio.ToolProviders.Smoke/CircuitWeave.Studio.ToolProviders.Smoke.csproj -c Release
 
       - name: Run EXT11 bounded regression suite
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         shell: pwsh
         run: dotnet run --project tests/CircuitWeave.Studio.EXT11.Performance/CircuitWeave.Studio.EXT11.Performance.csproj -c Release -- --test
 
       - name: Run EXT15 release-package security selftest
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         shell: pwsh
         run: dotnet run --project tests/CircuitWeave.Studio.EXT15.Release/CircuitWeave.Studio.EXT15.Release.csproj -c Release -- selftest
 
       - name: Run UIv2 pure contract smoke without starting the UI
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         shell: pwsh
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release
 
       - name: Run UIv2 consumer publication smoke without starting the UI
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         shell: pwsh
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.ConsumerE2E.Smoke -c Release
 
       - name: State untested boundaries
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         shell: pwsh
         run: |
           Write-Output 'No EDA tools run in this workflow; SDK setup and NuGet restore may use network access.'
@@ -85,6 +92,9 @@ jobs:
       - name: Restore explicit UIv2 candidate
         shell: pwsh
         run: dotnet restore src/CircuitWeave.Studio.UIv2/CircuitWeave.Studio.UIv2.csproj -r win-x64 -p:Platform=x64 -p:PlatformTarget=x64 -p:SelfContained=true
+      - name: Test narrow optional SDK payload selection
+        shell: pwsh
+        run: pwsh -File eng/packaging/Test-EXT15UiV2Payload.ps1
       - name: Build EXT15 packager
         shell: pwsh
         run: dotnet build tests/CircuitWeave.Studio.EXT15.Release -c Release
@@ -94,3 +104,55 @@ jobs:
           $dotnet = (Get-Command dotnet -CommandType Application).Source
           pwsh -File eng/packaging/Build-EXT15.ps1 -DotnetPath $dotnet -Version 0.0.0-ci -OutputDirectory (Join-Path $env:RUNNER_TEMP 'ext15-candidate') -Target UIv2
           if ($LASTEXITCODE -ne 0) { throw 'EXT15 candidate failed' }
+
+  sample-checkout-integrity:
+    name: Manifest-bound HybridCPU sample checkout (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Verify exact sample roles and checkout byte pins
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $PWD 'samples/HybridCPU'
+          $path = Join-Path $root 'studio.project.json'
+          $manifest = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+          if ($manifest.schemaVersion -cne 'cwstudio.project/v1' -or $manifest.projectId -cne 'hybridcpu-studio-examples' -or $manifest.defaultGraphArtifactId -cne 'hwir-preview') {
+            throw 'Unexpected repository sample identity'
+          }
+          $roles = @{
+            'hwir-preview' = @('hardwareIr', 'scalar_addw.structural.hwir.json')
+            'wave-demo' = @('vcdWaveform', 'scalar_addw.sample.vcd')
+            'concept' = @('dotGraph', 'hybridcpu.concept.graph.json')
+            'sample-source-inventory' = @('sourceInventory', 'CSharpSample/sample-source-inventory.json')
+            'sample-captured-sources' = @('capturedSources', 'CSharpSample/sample-captured-sources.json')
+            'scalar_addw.sample.mlir' = @('mlir', 'scalar_addw.sample.mlir')
+            'scalar_addw.sample.sv' = @('systemVerilog', 'scalar_addw.sample.sv')
+            'sample-verification.txt' = @('verificationReport', 'sample-verification.txt')
+            'sample-physical.txt' = @('verificationReport', 'sample-physical.txt')
+            'sample-bindings.json' = @('hardwareBindings', 'sample-bindings.json')
+          }
+          if ($manifest.artifacts.Count -ne $roles.Count) { throw 'Unexpected sample artifact count' }
+          foreach ($artifact in $manifest.artifacts) {
+            $expected = $roles[$artifact.id]
+            if ($null -eq $expected -or $artifact.kind -cne $expected[0] -or $artifact.relativePath -cne $expected[1]) {
+              throw "Unexpected sample role: $($artifact.id)"
+            }
+            $roles.Remove($artifact.id)
+            $asset = Join-Path $root $artifact.relativePath
+            $length = (Get-Item -LiteralPath $asset).Length
+            $sha = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($length -ne $artifact.byteLength -or $sha -cne $artifact.sha256) {
+              throw "Sample checkout differs from manifest: $($artifact.id); bytes=$length; sha256=$sha"
+            }
+            Write-Output "SAMPLE_PIN_MATCH: $($artifact.id); role=$($artifact.kind); bytes=$length; sha256=$sha"
+          }
+          if ($roles.Count -ne 0) { throw 'Missing sample artifact roles' }
+          Write-Output "SAMPLE_MANIFEST_PIN: $((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant())"
+          Write-Output 'Clean checkout byte and role check only; ordinary source loader runs in Windows smoke, not here.'

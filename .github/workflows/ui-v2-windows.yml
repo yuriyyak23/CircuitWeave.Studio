@@ -8,6 +8,9 @@ on:
     paths:
       - 'src/**'
       - 'tests/**'
+      - 'samples/**'
+      - 'eng/packaging/**'
+      - '.gitattributes'
       - 'Directory.Build.*'
       - 'Directory.Packages.props'
       - 'global.json'
@@ -29,33 +32,56 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '11.0.100'
+      - name: Verify exact SDK pin
+        shell: pwsh
+        run: |
+          $expected = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version
+          $actual = (dotnet --version).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $expected) {
+            throw "SDK mismatch: expected '$expected', observed '$actual'"
+          }
+          Write-Output "SDK_PIN_MATCH: $actual"
       - name: Restore UIv2
         run: dotnet restore CircuitWeave.Studio.UIv2.slnx
       - name: Build UIv2 Release x64
+        id: uiv2_build
         run: dotnet build CircuitWeave.Studio.UIv2.slnx -c Release -p:Platform=x64 --no-restore
       - name: Accepted workspace state smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --accepted-workspace-state
       - name: Workspace load coordinator smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --workspace-load-coordinator
       - name: Physical operation lifecycle smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --physical-operation-state
       - name: Instrument operation lifecycle smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --tool-operation-state
       - name: Owned operation shutdown smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --owned-operation-state
       - name: Viewer handoff lifecycle smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.WaveformViewers.Smoke -c Release
       - name: Run policy compatibility smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --run-policy-compatibility
       - name: Hardware source export draft smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.SourceExport.Tests -c Release
       - name: Pure contract smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release
       - name: Workspace reload smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.WorkspaceReload.Smoke -c Release
       - name: Workspace security smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.WorkspaceSecurity.Smoke -c Release
       - name: Studio integration smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.Smoke -c Release
       - name: Consumer publication and overview smoke (repository sample)
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.ConsumerE2E.Smoke -c Release

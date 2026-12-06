@@ -7,6 +7,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'Select-EXT15UiV2Payload.ps1')
 if (-not $IsWindows) { throw 'EXT15 requires Windows x64.' }
 if (-not [IO.Path]::IsPathFullyQualified($DotnetPath) -or
     -not (Test-Path -LiteralPath $DotnetPath -PathType Leaf)) {
@@ -43,6 +44,12 @@ try {
         Invoke-Dotnet @('publish', $project, '-c', 'Release', '-r', 'win-x64',
             '--self-contained', 'true', '-p:Platform=x64', '-p:PlatformTarget=x64',
             '--no-restore', '-o', $stage)
+        if ($Target -ceq 'UIv2') {
+            # No extra executable is admitted by Pack. Only the exact optional
+            # SDK restart helper may be omitted from this disposable candidate.
+            $assetsPath = Join-Path (Split-Path -Parent $project) 'obj/project.assets.json'
+            Remove-EXT15OptionalRestartAgent -Stage $stage -AssetsPath $assetsPath
+        }
         Invoke-Dotnet @('run', '--project', $console, '-c', 'Release', '--no-build', '--',
             'pack', $stage, $repo, $archive, $Version, $expected, $Target)
         Invoke-Dotnet @('run', '--project', $console, '-c', 'Release', '--no-build', '--',
