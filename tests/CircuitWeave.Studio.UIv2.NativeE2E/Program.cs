@@ -142,6 +142,13 @@ try
     {
         retentionFixtureRoot = Directory.CreateTempSubdirectory("cw-native-state01-").FullName;
         string original = projectPath;
+        static string HashFile(string path)
+        {
+            using var stream = File.OpenRead(path);
+            return Convert.ToHexString(SHA256.HashData(stream));
+        }
+        Console.WriteLine($"INFO native retention host: {Environment.OSVersion}; x64 OS={Environment.Is64BitOperatingSystem}; interactive={Environment.UserInteractive}; runtime={Environment.Version}");
+        Console.WriteLine($"INFO apphost SHA-256={HashFile(appPath)}; source manifest SHA-256={HashFile(original)}; explicit profile SHA-256={HashFile(profilePath)}");
         projectPath = CopyRetentionSample(original, Path.Combine(retentionFixtureRoot, "A"));
         retentionNextPath = CopyRetentionSample(original, Path.Combine(retentionFixtureRoot, "C"));
         string badRoot = Path.Combine(retentionFixtureRoot, "B");
@@ -187,7 +194,9 @@ try
         _ = SetForegroundWindow(app.MainWindowHandle);
         window.SetFocus();
     }
-    Console.WriteLine(viaSampleCmd
+    Console.WriteLine(workspaceRetention
+        ? "INFO native retention apphost launched; awaiting observed admission and passive checks."
+        : viaSampleCmd
         ? "PASS sample CMD opened its configured publication/profile; opening is passive."
         : coreCandidateProject
             ? "PASS direct apphost opened the explicit Core publication/profile; opening is passive."
@@ -228,7 +237,21 @@ try
         RequireContains(staleA, "HybridCPU Studio examples");
         Console.WriteLine("PASS native A watcher survived B refusal and marks actual A manifest change stale.");
 
-        OpenRetentionPicker(window, projectPath);
+        // Exercise the real reload route, not a second picker admission.
+        // Fail a current-path revalidation, retain the previous stale snapshot,
+        // restore the disposable manifest, then explicitly refresh.
+        byte[] recoverableManifest = await File.ReadAllBytesAsync(projectPath);
+        await File.WriteAllTextAsync(projectPath, "{ TEST-ONLY malformed current publication");
+        InvokeAny(window, ["File", "Файл"], TimeSpan.FromSeconds(10));
+        InvokeAny(window, ["Refresh validated publication"], TimeSpan.FromSeconds(10));
+        string deniedReload = WaitForText(window, text => text.Contains("REFUSED:", StringComparison.Ordinal) &&
+            text.Contains("Snapshot 1", StringComparison.Ordinal) &&
+            text.Contains("STALE · previous accepted snapshot", StringComparison.Ordinal), TimeSpan.FromSeconds(30));
+        RequireContains(deniedReload, "HybridCPU Studio examples");
+        Console.WriteLine("PASS native current-path Refresh refused; previous A snapshot retained stale.");
+        await File.WriteAllBytesAsync(projectPath, recoverableManifest);
+        InvokeAny(window, ["File", "Файл"], TimeSpan.FromSeconds(10));
+        InvokeAny(window, ["Refresh validated publication"], TimeSpan.FromSeconds(10));
         _ = WaitForText(window, text => text.Contains("Snapshot 2", StringComparison.Ordinal) &&
             !text.Contains("STALE · previous accepted snapshot", StringComparison.Ordinal), TimeSpan.FromSeconds(30));
         InvokeAny(window, startWatch, TimeSpan.FromSeconds(10));
@@ -250,7 +273,7 @@ try
         if (!app.CloseMainWindow() || !app.WaitForExit(15000))
             throw new InvalidOperationException("Retention scenario did not observe orderly native close.");
         Console.WriteLine("PASS native explicit reload and separate C commit; former A watch retired, no new known EDA process at final observation, orderly idle close.");
-        Console.WriteLine("NotRun: native timed cancellation during actual preparation/commit and in-flight tool-result retention; deterministic pure regressions cover operation identity, native timing needs controlled host.");
+        Console.WriteLine("NotRun: native timed cancellation during actual preparation/commit, active close, in-flight tool-result/selection retention and cleanup uncertainty; managed regressions do not establish native timing or provider cleanup. Controlled host required.");
         return 0;
     }
 

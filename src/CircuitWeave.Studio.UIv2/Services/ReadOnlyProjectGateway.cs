@@ -3,6 +3,11 @@ using CircuitWeave.Studio.Contracts;
 
 namespace CircuitWeave.Studio.UIv2.Services;
 
+// Ordinary loader evidence is independent of receipt admission. A receipt
+// refusal cannot publish a replacement, but observed bytes can affect freshness.
+internal sealed record ProducerPublicationLoad(
+    StudioLoadResult<StudioWorkspaceSession> Result, StudioWorkspaceSession? ObservedPublication);
+
 /// <summary>Never parse/guess publications in UIv2; delegate to the existing admitted loader.</summary>
 internal sealed class ReadOnlyProjectGateway
 {
@@ -17,22 +22,23 @@ internal sealed class ReadOnlyProjectGateway
         return _loader.OpenAsync(path, token);
     }
 
-    public async Task<StudioLoadResult<StudioWorkspaceSession>> OpenCSharpHlsAsync(
+    public async Task<ProducerPublicationLoad> OpenCSharpHlsAsync(
         string path, string requestSha256, ReadOnlyMemory<byte> producerReceipt,
         CancellationToken token)
     {
         StudioLoadResult<StudioWorkspaceSession> result = await OpenAsync(path, token).ConfigureAwait(false);
-        if (!result.Success || result.Value is null) return result;
+        if (!result.Success || result.Value is null) return new(result, null);
+        StudioWorkspaceSession observed = result.Value;
         try
         {
             StudioCSharpHlsProducerReceipt receipt = CSharpHlsProducerReceiptReader.Read(
                 producerReceipt, requestSha256, result.Value);
-            return result with { Value = result.Value with { CSharpHlsProducerReceipt = receipt } };
+            return new(result with { Value = observed with { CSharpHlsProducerReceipt = receipt } }, observed);
         }
         catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or
             ArgumentException or InvalidOperationException or OverflowException)
         {
-            return new(null, "Core C# HLS receipt rejected: " + ex.Message);
+            return new(new(null, "Core C# HLS receipt rejected: " + ex.Message), observed);
         }
     }
 }

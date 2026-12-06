@@ -22,9 +22,17 @@ internal sealed class ProjectLoadGate : IDisposable
         return new OperationTicket(++_epoch, _current.Token);
     }
 
-    public bool IsCurrent(OperationTicket ticket) =>
+    // Explicit cancellation revokes commit but retains ownership of the
+    // latest preparation's terminal observation until superseded.
+    public bool Owns(OperationTicket ticket) =>
         !_disposed && _current is not null && ticket.Epoch == _epoch &&
-        ticket.Token == _current.Token && !ticket.Token.IsCancellationRequested;
+        ticket.Token == _current.Token;
+
+    public bool IsCurrent(OperationTicket ticket) =>
+        Owns(ticket) && !ticket.Token.IsCancellationRequested;
+
+    // Admission-only explicit cancellation; Cancel() still retires a ticket.
+    public void RequestCancellation() => _current?.Cancel();
 
     /// <summary>Call on the owning UI thread at delivery, not when queueing a callback.</summary>
     public bool TryApply(OperationTicket ticket, Action apply)

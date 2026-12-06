@@ -82,6 +82,23 @@ internal static class AcceptedWorkspaceStateSmoke
             WorkspaceLoadResult.Cancelled()), samePathRefused),
             "cancellation cannot restore freshness after revalidation refusal");
 
+        // Explicit Cancel Load is not supersession.
+        var explicitCancel = gate.Begin();
+        gate.RequestCancellation();
+        Check(gate.Owns(explicitCancel) && !gate.IsCurrent(explicitCancel),
+            "explicit cancel keeps observation ownership, revokes commit");
+        Check(ReferenceEquals(rebound.TryRetainAfterUnprepared(rebound.Identity, gate, explicitCancel,
+            WorkspaceLoadResult.Cancelled()), rebound), "explicit unrelated cancel retains latest A");
+        Check(rebound.TryAccept(rebound.Identity, gate, explicitCancel, explicitCancel.Token,
+            b, bBindings, updatedDocs.NewSnapshot("b")) is null, "cancelled ticket cannot commit");
+        Check(rebound.TryRetainAfterUnprepared(rebound.Identity, gate, explicitCancel,
+            WorkspaceLoadResult.Refused("TEST-ONLY not classified at delivery", a.ProjectPath)) is null,
+            "cancelled ticket accepts only classified cancellation");
+        candidateTicket = gate.Begin();
+        Check(!gate.Owns(explicitCancel) &&
+            rebound.TryRetainAfterUnprepared(rebound.Identity, gate, explicitCancel,
+                WorkspaceLoadResult.Cancelled()) is null, "supersession retires even cancelled observation ownership");
+
         // Actual watcher routing, not a simulated freshness restore. The
         // previous watch remains scoped to A while B is pending. Deliver a
         // queued A mutation before B's refusal/cancel, then reject B's ticket.

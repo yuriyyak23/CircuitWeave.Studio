@@ -8,7 +8,7 @@
 | V2-CI-02 | U0 / P0 | release owner | real candidate packaging; exact managed entry PE/CLR classifier regression | Implemented / Tested (base selector/managed entry/restart omission Passed; actual package Failed on createdump.exe) |
 | V2-CI-03 | U0 / P0 | Studio QA | fixture contract, reload generation, independent suites and CI-01/02 gates | Implemented / Tested (base Windows all 13 suites Passed; full acceptance blocked by actual EXT15 package) |
 | V2-AUD-01 | U0 / P1 | Studio architecture | complete inventory, action trace | Planned |
-| V2-STATE-01 | U1 / P1 | UIv2 | retained workspace refusal/cancel semantics | Implemented / Reviewed; isolated/actual loader and native harness added; changed-head CI and native NotRun |
+| V2-STATE-01 | U1 / P1 | UIv2 | retained workspace refusal/cancel semantics | Implemented / Reviewed (PR #131); merge SHA Windows managed suites Tested / Passed; explicit cancel and receipt observation follow-up implemented, changed-head CI NotRun at commit; native NotRun / Blocked V2-NATIVE-01; not Accepted |
 | V2-STATE-02 | U1 / P1 | UIv2+Core | draft independent now; final run context MODE-02/PUBLISH-01 | Planned |
 | V2-LIFE-01 | U1 / P1 | Studio+providers | throwing cancellation/reentrancy | Planned |
 | V2-LIFE-02 | U1 / P1 | UIv2+providers | LIFE-01; dispatch/close/ownership | Planned |

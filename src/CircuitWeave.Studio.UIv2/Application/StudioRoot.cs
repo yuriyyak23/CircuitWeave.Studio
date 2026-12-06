@@ -1037,7 +1037,7 @@ internal sealed class StudioRoot : Component
             using CancellationTokenSource loadCancellation =
                 CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, externalCancellationToken, owned.Token);
             CancellationToken loadToken = loadCancellation.Token;
-            bool OwnsLoad() => !_closing && _loadGate.IsCurrent(ticket) &&
+            bool OwnsLoad() => !_closing && _loadGate.Owns(ticket) &&
                 _acceptedWorkspace.Identity.Matches(expectedIdentity.Session, expectedIdentity.Revision);
 
             // Only the owning UI thread classifies delivery. The coordinator never
@@ -1065,6 +1065,7 @@ internal sealed class StudioRoot : Component
             }
 
             bool committed = false;
+            StudioWorkspaceSession? observedPublication = null;
             try
             {
                 _suspendSelection = true;
@@ -1076,6 +1077,7 @@ internal sealed class StudioRoot : Component
                     _gateway.OpenAsync, _gateway.OpenCSharpHlsAsync, _bindingReader.ReadAsync);
                 WorkspaceLoadResult outcome = await coordinator.PrepareAsync(request,
                     _acceptedWorkspace.Documents, sourceEditor?.LocalCSharpInputs ?? [], loadToken);
+                observedPublication = outcome.ObservedPublication;
                 outcome = outcome.AtDelivery(OwnsLoad(), loadToken);
                 if (outcome.Status != WorkspaceLoadStatus.Prepared || outcome.Prepared is not { } prepared)
                     return ReportUnprepared(outcome);
@@ -1114,7 +1116,7 @@ internal sealed class StudioRoot : Component
                     // Retirement is required even if a presentation setter fails.
                     RetirePublicationContext(replaced: true);
                 }
-                if (_closing || !_loadGate.IsCurrent(ticket)) return true;
+                if (_closing || !_loadGate.Owns(ticket)) return true;
                 UiUserPreferences remembered = UiPreferenceStore.RememberAccepted(preferences, accepted.ProjectPath);
                 setPreferences(remembered);
                 bool recentPersisted = UiPreferenceStore.TrySave(remembered, out _);
@@ -1131,25 +1133,25 @@ internal sealed class StudioRoot : Component
             catch (OperationCanceledException) when (loadToken.IsCancellationRequested)
             {
                 if (committed) return true;
-                return ReportUnprepared(WorkspaceLoadResult.Cancelled()
+                return ReportUnprepared(WorkspaceLoadResult.Cancelled(observedPublication)
                     .AtDelivery(OwnsLoad(), loadToken));
             }
             catch (Exception ex)
             {
                 if (committed)
                 {
-                    if (_loadGate.IsCurrent(ticket))
+                    if (!_closing && _loadGate.Owns(ticket))
                     {
                         setMessage("Publication accepted · ancillary UI update failed: " + ex.GetType().Name);
                     }
                     return true;
                 }
-                return ReportUnprepared(WorkspaceLoadResult.Refused(ex.GetType().Name + " · " + ex.Message)
-                    .AtDelivery(OwnsLoad(), loadToken));
+                return ReportUnprepared(WorkspaceLoadResult.Refused(ex.GetType().Name + " · " + ex.Message,
+                    observedPublication: observedPublication).AtDelivery(OwnsLoad(), loadToken));
             }
             finally
             {
-                if (!_closing && _loadGate.IsCurrent(ticket))
+                if (!_closing && _loadGate.Owns(ticket))
                 {
                     _suspendSelection = false;
                     setBusy(false);
@@ -1918,12 +1920,11 @@ internal sealed class StudioRoot : Component
         void Cancel()
         {
             if (_closing || !_suspendSelection) return;
-            // Cancel Load is scoped to admission. Other running actions have
-            // their own explicit cancellation controls and retain ownership.
-            TransitionCleanup(_loadGate.Cancel);
-            _suspendSelection = false;
-            setBusy(false);
-            setMessage("Load cancelled · current accepted snapshot retained.");
+            // Cancel Load revokes commit, not terminal freshness evidence.
+            // Keep pending until preparation returns or is superseded.
+            // Existing A actions retain their own independent ownership.
+            setMessage("Load cancellation requested · waiting for preparation to return.");
+            TransitionCleanup(_loadGate.RequestCancellation);
         }
 
         void Refresh()
@@ -2118,7 +2119,7 @@ internal sealed class StudioRoot : Component
                     setPhysicalHint(null);
                 }
                 finally { RetirePublicationContext(replaced: true); }
-                if (_closing || !_loadGate.IsCurrent(ticket)) return;
+                if (_closing || !_loadGate.Owns(ticket)) return;
                 StudioCSharpHlsRoot? selectedRoot = selected.Value.CSharpHlsDesignIndex?.Roots
                     .SingleOrDefault(root => root.RootId == rootId);
                 setMessage("Core HLS root selected · " + rootId + " · " +
@@ -2129,17 +2130,19 @@ internal sealed class StudioRoot : Component
             catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
             catch (Exception ex)
             {
-                if (_loadGate.IsCurrent(ticket))
+                if (!_closing && _loadGate.Owns(ticket) && (committed || !ticket.Token.IsCancellationRequested))
                     setMessage(committed
                         ? "Core HLS root accepted · ancillary UI update failed: " + ex.GetType().Name
                         : "REFUSED: " + ex.GetType().Name + " · " + ex.Message + " · previous snapshot retained.");
             }
             finally
             {
-                if (!_closing && _loadGate.IsCurrent(ticket))
+                if (!_closing && _loadGate.Owns(ticket))
                 {
                     _suspendSelection = false;
                     setBusy(false);
+                    if (!committed && ticket.Token.IsCancellationRequested)
+                        setMessage("Load cancelled · current accepted snapshot retained.");
                 }
             }
         }
