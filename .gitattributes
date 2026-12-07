@@ -2,6 +2,10 @@
 # Set default behavior to automatically normalize line endings.
 ###############################################################################
 * text=auto
+# Hash-pinned run-policy wire fixtures: preserve stored bytes on every checkout.
+tests/CircuitWeave.Studio.ToolProviders.Smoke/Fixtures/csharp-hls-run-policy-v1-*.json -text !eol
+tests/CircuitWeave.Studio.ToolProviders.Smoke/Fixtures/compat-negative/*.json -text !eol
+tests/CircuitWeave.Studio.ToolProviders.Smoke/Fixtures/compat-boundary/*.json -text !eol
 samples/HybridCPU/CSharpSample/* text eol=lf
 samples/HybridCPU/scalar_addw.* text eol=lf
 samples/HybridCPU/sample-* text eol=lf
