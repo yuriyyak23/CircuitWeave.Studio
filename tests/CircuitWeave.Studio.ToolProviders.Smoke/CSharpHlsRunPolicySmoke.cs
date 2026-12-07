@@ -27,6 +27,29 @@ internal static class CSharpHlsRunPolicySmoke
         StudioCSharpHlsRunPolicyResult result = CSharpHlsRunPolicyReader.ReadResult(resultBytes, session, "Prototype");
         CheckSharedNegativeSessionVectors();
         CheckSharedNegativeResultVectors(session);
+        string duplicateSessionWithModeMismatch = System.Text.Encoding.UTF8.GetString(sessionBytes).Replace(
+            "\"requestedMode\":\"Prototype\"",
+            "\"requestedMode\":\"Engineering\",\"requestedMode\":\"Prototype\"",
+            StringComparison.Ordinal);
+        Check(!CSharpHlsRunPolicyReader.TryReadSession(Encoding(duplicateSessionWithModeMismatch), "Prototype",
+                  out _, out StudioCSharpHlsRunPolicyRefusal? duplicateSessionRefusal) &&
+              duplicateSessionRefusal == StudioCSharpHlsRunPolicyRefusal.InvalidSessionEnvelope,
+            "duplicate session member takes precedence over a mode mismatch");
+        string duplicateResultWithSessionMismatch = System.Text.Encoding.UTF8.GetString(resultBytes).Replace(
+            "\"producerId\":\"policy-smoke-producer\"",
+            "\"producerId\":\"policy-smoke-producer\",\"producerId\":\"other-producer\"",
+            StringComparison.Ordinal);
+        Check(!CSharpHlsRunPolicyReader.TryReadResult(Encoding(duplicateResultWithSessionMismatch), session,
+                  out _, out StudioCSharpHlsRunPolicyRefusal? duplicateResultRefusal) &&
+              duplicateResultRefusal == StudioCSharpHlsRunPolicyRefusal.InvalidResultEnvelope,
+            "duplicate result member takes precedence over a session mismatch");
+        Check(!CSharpHlsRunPolicyReader.TryReadSession(Encoding("[]"), "Prototype", out _,
+                  out StudioCSharpHlsRunPolicyRefusal? nonObjectSessionRefusal) &&
+              nonObjectSessionRefusal == StudioCSharpHlsRunPolicyRefusal.InvalidSessionEnvelope &&
+              !CSharpHlsRunPolicyReader.TryReadResult(Encoding("[]"), session, out _,
+                  out StudioCSharpHlsRunPolicyRefusal? nonObjectResultRefusal) &&
+              nonObjectResultRefusal == StudioCSharpHlsRunPolicyRefusal.InvalidResultEnvelope,
+            "non-object JSON roots map to invalid-envelope refusal categories");
         CheckSharedBoundaryVectors(session);
         byte[] exactMaximumResult = PadJsonTo(resultBytes, CSharpHlsRunPolicyReader.MaximumBytes);
         Check(CSharpHlsRunPolicyReader.ReadResult(exactMaximumResult, session, "Prototype").Session == session,
@@ -177,43 +200,47 @@ internal static class CSharpHlsRunPolicySmoke
     private static void CheckSharedNegativeSessionVectors()
     {
         string fixtureRoot = Path.Combine(AppContext.BaseDirectory, "Fixtures", "compat-negative");
-        (string Name, int Length, string Sha256)[] vectors =
+        (string Name, int Length, string Sha256, StudioCSharpHlsRunPolicyRefusal Refusal)[] vectors =
         [
-            ("session-unknown-version.json", 277, "858264875946A6894DFA308D847AE6AB81973DFB57E6BEBD6F7410017343B477"),
-            ("session-duplicate-run-id.json", 302, "2BE3F3D600F69F7B1F1FF8458AB8C4E531D915A345A8EBB634F8E932C6D26E07"),
-            ("session-unknown-field.json", 292, "9288C51F020BD4968581EB7CAE87107C675A5FFE6CFD0E236CFC7530A243AB3B"),
-            ("session-mode-mismatch.json", 277, "6BD468BE3CDB9C7436A26057CD6E73F0214657459B68B74F6E88AB8C4EE87509"),
-            ("session-malformed-snapshot-digest.json", 275, "0293E517F95C2AC78C2079839145C4E8528A72E66E544868024794E0AC1F1394")
+            ("session-unknown-version.json", 277, "858264875946A6894DFA308D847AE6AB81973DFB57E6BEBD6F7410017343B477", StudioCSharpHlsRunPolicyRefusal.InvalidSessionEnvelope),
+            ("session-duplicate-run-id.json", 302, "2BE3F3D600F69F7B1F1FF8458AB8C4E531D915A345A8EBB634F8E932C6D26E07", StudioCSharpHlsRunPolicyRefusal.InvalidSessionEnvelope),
+            ("session-unknown-field.json", 292, "9288C51F020BD4968581EB7CAE87107C675A5FFE6CFD0E236CFC7530A243AB3B", StudioCSharpHlsRunPolicyRefusal.InvalidSessionEnvelope),
+            ("session-mode-mismatch.json", 277, "6BD468BE3CDB9C7436A26057CD6E73F0214657459B68B74F6E88AB8C4EE87509", StudioCSharpHlsRunPolicyRefusal.SessionModeMismatch),
+            ("session-malformed-snapshot-digest.json", 275, "0293E517F95C2AC78C2079839145C4E8528A72E66E544868024794E0AC1F1394", StudioCSharpHlsRunPolicyRefusal.InvalidSessionEnvelope)
         ];
-        foreach ((string name, int expectedLength, string expectedSha) in vectors)
+        foreach ((string name, int expectedLength, string expectedSha, StudioCSharpHlsRunPolicyRefusal expectedRefusal) in vectors)
         {
             byte[] bytes = File.ReadAllBytes(Path.Combine(fixtureRoot, name));
             Check(bytes.Length == expectedLength &&
                   Convert.ToHexString(SHA256.HashData(bytes)) == expectedSha,
                 "shared session refusal vector bytes match the cross-repository length and SHA-256: " + name);
-            RefuseSession(bytes, "Prototype", "shared session refusal vector: " + name);
+            Check(!CSharpHlsRunPolicyReader.TryReadSession(bytes, "Prototype", out _, out
+                      StudioCSharpHlsRunPolicyRefusal? refusal) && refusal == expectedRefusal,
+                "shared Core/HB session refusal category matches: " + name);
         }
     }
 
     private static void CheckSharedNegativeResultVectors(StudioCSharpHlsRunPolicySession session)
     {
         string fixtureRoot = Path.Combine(AppContext.BaseDirectory, "Fixtures", "compat-negative");
-        (string Name, string Sha256)[] vectors =
+        (string Name, string Sha256, StudioCSharpHlsRunPolicyRefusal Refusal)[] vectors =
         [
-            ("result-snapshot-mismatch.json", "814df7033c354a75bab062d1bfaa2cdb324795762cd513686588ef872232463c"),
-            ("result-producer-mismatch.json", "31133095b08f81796912b8273743c3b847839670defe477b6ef9dbc65207e1e7"),
-            ("result-effective-mode-mismatch.json", "106f7eb637357a5e7d4ed82983b0de11c0b9fb84d56925f165095d51c1f720dd"),
-            ("result-unknown-version.json", "f80b50c95b46d22f921040c3cc81b3abcf17483810acbbba1353ff16c270c90c"),
-            ("result-duplicate-member.json", "6a15c358bdbb68c179e40818a4a79454161384f0abc4a65774827a258785c422"),
-            ("result-status-promotion.json", "71cbcc853aca9927cc15a3890d832d9ba5c57068e7c7cd3956c6b75b1c3aad17"),
-            ("result-unknown-field.json", "47696a2be1173664d83383de8b3f6a13be403f9545c1d029dac1ee9df6c5727a")
+            ("result-snapshot-mismatch.json", "814df7033c354a75bab062d1bfaa2cdb324795762cd513686588ef872232463c", StudioCSharpHlsRunPolicyRefusal.ResultSessionMismatch),
+            ("result-producer-mismatch.json", "31133095b08f81796912b8273743c3b847839670defe477b6ef9dbc65207e1e7", StudioCSharpHlsRunPolicyRefusal.ResultSessionMismatch),
+            ("result-effective-mode-mismatch.json", "106f7eb637357a5e7d4ed82983b0de11c0b9fb84d56925f165095d51c1f720dd", StudioCSharpHlsRunPolicyRefusal.EffectiveModeMismatch),
+            ("result-unknown-version.json", "f80b50c95b46d22f921040c3cc81b3abcf17483810acbbba1353ff16c270c90c", StudioCSharpHlsRunPolicyRefusal.InvalidResultEnvelope),
+            ("result-duplicate-member.json", "6a15c358bdbb68c179e40818a4a79454161384f0abc4a65774827a258785c422", StudioCSharpHlsRunPolicyRefusal.InvalidResultEnvelope),
+            ("result-status-promotion.json", "71cbcc853aca9927cc15a3890d832d9ba5c57068e7c7cd3956c6b75b1c3aad17", StudioCSharpHlsRunPolicyRefusal.AdmissionPromotion),
+            ("result-unknown-field.json", "47696a2be1173664d83383de8b3f6a13be403f9545c1d029dac1ee9df6c5727a", StudioCSharpHlsRunPolicyRefusal.InvalidResultEnvelope)
         ];
-        foreach ((string name, string expectedSha) in vectors)
+        foreach ((string name, string expectedSha, StudioCSharpHlsRunPolicyRefusal expectedRefusal) in vectors)
         {
             byte[] bytes = File.ReadAllBytes(Path.Combine(fixtureRoot, name));
             Check(Convert.ToHexStringLower(SHA256.HashData(bytes)) == expectedSha,
                 "shared refusal vector bytes match the cross-repository SHA pin: " + name);
-            RefuseResult(bytes, session, "shared refusal vector: " + name);
+            Check(!CSharpHlsRunPolicyReader.TryReadResult(bytes, session, out _, out
+                      StudioCSharpHlsRunPolicyRefusal? refusal) && refusal == expectedRefusal,
+                "shared Core/HB result refusal category matches: " + name);
         }
     }
 

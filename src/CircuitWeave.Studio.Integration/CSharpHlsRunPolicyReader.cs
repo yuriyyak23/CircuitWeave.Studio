@@ -13,6 +13,18 @@ public sealed record StudioCSharpHlsRunPolicyResult(StudioCSharpHlsRunPolicySess
     string EffectiveMode, string Disposition, IReadOnlyList<StudioCSharpHlsRunPolicyCheck> Checks,
     IReadOnlyList<StudioCSharpHlsRunPolicyStage> StageResults);
 
+/// <summary>Stable refusal categories aligned with Core's policy-v1 reader.</summary>
+public enum StudioCSharpHlsRunPolicyRefusal
+{
+    InvalidRequestedMode,
+    InvalidSessionEnvelope,
+    SessionModeMismatch,
+    InvalidResultEnvelope,
+    ResultSessionMismatch,
+    EffectiveModeMismatch,
+    AdmissionPromotion
+}
+
 /// <summary>Reads the proposed ADR-0023 policy fixture without enabling a production host route.</summary>
 public static class CSharpHlsRunPolicyReader
 {
@@ -38,6 +50,114 @@ public static class CSharpHlsRunPolicyReader
     {
         "NotRun", "Passed", "Refused", "Failed", "Cancelled", "Timeout"
     };
+
+    /// <summary>Reads a policy session and reports a stable Core-compatible refusal category.</summary>
+    public static bool TryReadSession(ReadOnlySpan<byte> bytes, string explicitRequestedMode,
+        out StudioCSharpHlsRunPolicySession? session, out StudioCSharpHlsRunPolicyRefusal? refusal)
+    {
+        session = null;
+        refusal = null;
+        try
+        {
+            session = ReadSession(bytes, explicitRequestedMode);
+            return true;
+        }
+        catch (InvalidDataException)
+        {
+            refusal = SessionRefusal(bytes, explicitRequestedMode);
+            return false;
+        }
+    }
+
+    /// <summary>Reads a policy result bound to the session and reports a stable refusal category.</summary>
+    public static bool TryReadResult(ReadOnlySpan<byte> bytes, StudioCSharpHlsRunPolicySession expectedSession,
+        out StudioCSharpHlsRunPolicyResult? result, out StudioCSharpHlsRunPolicyRefusal? refusal)
+    {
+        ArgumentNullException.ThrowIfNull(expectedSession);
+        result = null;
+        refusal = null;
+        try
+        {
+            result = ReadResult(bytes, expectedSession);
+            return true;
+        }
+        catch (InvalidDataException)
+        {
+            refusal = ResultRefusal(bytes, expectedSession);
+            return false;
+        }
+    }
+
+    private static StudioCSharpHlsRunPolicyRefusal SessionRefusal(ReadOnlySpan<byte> bytes,
+        string explicitRequestedMode)
+    {
+        if (!Modes.Contains(explicitRequestedMode)) return StudioCSharpHlsRunPolicyRefusal.InvalidRequestedMode;
+        if (bytes.Length is < 1 or > MaximumBytes)
+            return StudioCSharpHlsRunPolicyRefusal.InvalidSessionEnvelope;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(bytes.ToArray());
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || HasDuplicateMembers(root))
+                return StudioCSharpHlsRunPolicyRefusal.InvalidSessionEnvelope;
+            if (root.TryGetProperty("requestedMode", out JsonElement mode) &&
+                mode.ValueKind == JsonValueKind.String && mode.GetString() != explicitRequestedMode)
+                return StudioCSharpHlsRunPolicyRefusal.SessionModeMismatch;
+        }
+        catch (JsonException) { }
+        return StudioCSharpHlsRunPolicyRefusal.InvalidSessionEnvelope;
+    }
+
+    private static StudioCSharpHlsRunPolicyRefusal ResultRefusal(ReadOnlySpan<byte> bytes,
+        StudioCSharpHlsRunPolicySession expectedSession)
+    {
+        if (bytes.Length is < 1 or > MaximumBytes)
+            return StudioCSharpHlsRunPolicyRefusal.InvalidResultEnvelope;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(bytes.ToArray());
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || HasDuplicateMembers(root))
+                return StudioCSharpHlsRunPolicyRefusal.InvalidResultEnvelope;
+            else
+            {
+                if (root.TryGetProperty("effectiveMode", out JsonElement effective) &&
+                    effective.ValueKind == JsonValueKind.String && effective.GetString() != expectedSession.RequestedMode)
+                    return StudioCSharpHlsRunPolicyRefusal.EffectiveModeMismatch;
+                if (root.TryGetProperty("disposition", out JsonElement disposition) &&
+                    disposition.ValueKind == JsonValueKind.String && disposition.GetString() != "CandidateOnly")
+                    return StudioCSharpHlsRunPolicyRefusal.AdmissionPromotion;
+                if (Different(root, "runId", expectedSession.RunId) ||
+                    Different(root, "requestedMode", expectedSession.RequestedMode) ||
+                    Different(root, "snapshotSha256", expectedSession.SnapshotSha256) ||
+                    Different(root, "producerId", expectedSession.ProducerId) ||
+                    Different(root, "semanticProfile", expectedSession.SemanticProfile))
+                    return StudioCSharpHlsRunPolicyRefusal.ResultSessionMismatch;
+            }
+        }
+        catch (JsonException) { }
+        return StudioCSharpHlsRunPolicyRefusal.InvalidResultEnvelope;
+    }
+
+    private static bool Different(JsonElement root, string name, string expected) =>
+        root.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String &&
+        value.GetString() != expected;
+
+    private static bool HasDuplicateMembers(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            HashSet<string> names = new(StringComparer.Ordinal);
+            foreach (JsonProperty property in element.EnumerateObject())
+                if (!names.Add(property.Name) || HasDuplicateMembers(property.Value)) return true;
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in element.EnumerateArray())
+                if (HasDuplicateMembers(item)) return true;
+        }
+        return false;
+    }
 
     public static StudioCSharpHlsRunPolicySession ReadSession(ReadOnlySpan<byte> bytes,
         string explicitRequestedMode)

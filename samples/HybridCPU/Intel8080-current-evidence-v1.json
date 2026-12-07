@@ -1,0 +1,263 @@
+{
+  "schema": "circuitweave.studio.intel8080-run-evidence-index/v1",
+  "updatedUtc": "2026-12-07",
+  "description": "Read-only index of the freshest available Core 8080 candidate and a separate historical HWIR/RTL publication. The 2026-12-07 run includes offline restore/Release build, Roslyn CandidateOnly and exact root SDK import correlation; a separate full-domain semantic smoke checks GetHigh and GetValue against the same captured Csc inputs, also CandidateOnly. A diagnostic Csc analyzer crosswalk classifies two diagnostic analyzers, seven source generators and one support dependency, but refuses as incomplete because generator inputs/dependencies are missing. CWHLS1017 remains; fresh-run canonical HWIR, MLIR, RTL, publication and ordinary loader remain NotRun.",
+  "coreRepositoryRelativePath": "../../../CircuitWeave-main",
+  "currentRun": {
+    "runId": "20261207T103735363Z-ec2ba5d8c053464fb4f501bc2b1fa153",
+    "runDirectoryRelativePath": "artifacts/csharp-hls/runs/20261207T103735363Z-ec2ba5d8c053464fb4f501bc2b1fa153",
+    "qualification": "CandidateOnly",
+    "method": {
+      "symbol": "emu8080.Core.Utils.GetLow(System.UInt16):System.Byte",
+      "sourcePath": "emu8080.Core/Utils.cs",
+      "sourceSha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6"
+    },
+    "artifacts": {
+      "runManifest": {
+        "path": "run-manifest.json",
+        "byteLength": 4557,
+        "sha256": "b29ecc19f86c14f955ebcbad9c2616b9f835dbe97ca293398305283e4c7647ff"
+      },
+      "candidateHandoff": {
+        "path": "candidate-handoff.json",
+        "byteLength": 11034,
+        "sha256": "5b31455abe3dda477c349851c33dc9fec56f6d682a59596988ebaadcb00f5033",
+        "status": "CandidateOnly",
+        "canonicalHwirStatus": "NotRun",
+        "sourceRevision": "NotEstablished"
+      },
+      "generatorObservation": {
+        "path": "generator-observation.json",
+        "byteLength": 688,
+        "sha256": "103bd5b373ea6f6af7a16f505ee8955e0725af7df69d49ea33d7cc4952dfda4f",
+        "status": "ObservedZeroForThisRun",
+        "attestation": "Unsigned; not accepted as production evidence"
+      },
+      "sdkProjectCapture": {
+        "path": "sdk-project-capture.json",
+        "byteLength": 23122413,
+        "sha256": "216eae4dfd043df6d0932ff7608bce72d80fdfe3b7bb9dafcbfa6cd4a267e5da"
+      },
+      "msbuildImportObservation": {
+        "path": "8080-msbuild-import-observation.json",
+        "byteLength": 318276,
+        "sha256": "b37d62f0905d131a9eecee18de298be65d669ab2672f4998302a46571ccf7a3b",
+        "status": "CandidateOnly",
+        "scope": "ResolvedEdgesOnly",
+        "observationStatus": "Incomplete",
+        "sdkClosureComplete": false,
+        "sdkClosure": "NotEstablished",
+        "importAttemptCoverage": "LoadedImportDeclarationsObservedNoHistoricalAttemptProof",
+        "rootSdkDeclaration": {
+          "expression": "Microsoft.NET.Sdk",
+          "importerRelativePath": "restore-input/8080-source/emu8080.Core/emu8080.Core.csproj",
+          "conditionEvaluation": "EmptyCondition",
+          "resolvedEdgeCount": 2,
+          "resolvedEdge": true,
+          "edgeCorrelation": "Matched",
+          "attemptObservation": "ResolvedSdkRootPropsAndTargetsObserved",
+          "resolutionEvidence": "Exact staged SDK root Sdk.props and Sdk.targets imports from the captured project",
+          "closure": "NotEstablished"
+        }
+      },
+      "sourceOriginPartial": {
+        "status": "NotEstablished",
+        "path": null,
+        "reason": "No source-origin sidecar is bound to this run; sourceRevision remains NotEstablished."
+      },
+      "buildLog": {
+        "path": "8080-build.log",
+        "byteLength": 5497088,
+        "sha256": "809a2434f353e32cc8c4f4bb1e4b2f0283e6e99f4cf9bf90f0b4605f8829967f"
+      },
+      "buildReceipt": {
+        "path": "8080-build-receipt.json",
+        "byteLength": 2370,
+        "sha256": "98c614e271cd8194d061edce3de529d74051269503766dfda1b1568bca5e9765"
+      },
+      "projectAssets": {
+        "path": "project.assets.json",
+        "byteLength": 31162,
+        "sha256": "a3ee98b9d304ba07d3aa48365b5ef4297f596a629ac344855acfd07c98202ee3"
+      },
+      "cscInputs": {
+        "path": "csc-inputs/csc-input-capture.json",
+        "byteLength": 38767,
+        "sha256": "c7f937f83f3241c8f20133ae3eb6cdda3d8459f2f453496c2d53ef61a6cac06e"
+      },
+      "cscLaunchProbeInputs": {
+        "path": "csc-launch-probe-inputs.json",
+        "byteLength": 564,
+        "sha256": "a3338148ae87938c333148282c12afc5252715ad0a4fe53156ddda72e429c48d"
+      },
+      "cscLaunchObservation": {
+        "path": "csc-launch-observation.json",
+        "byteLength": 759,
+        "sha256": "4a1e9fcd59dab4bda7494698e9f4ea56e4eda1ce284450e8c7ac8bfc23a4e4dc",
+        "status": "PinnedLaunchObserved",
+        "childExitCode": 0,
+        "cscProcessObservation": "NotRun",
+        "evidenceLimit": "Pinned compiler child launch and stable response-file bytes only; not compiler consumption, source reads or process-history completeness.",
+        "targetPath": "staged-sdk/sdk/11.0.100/Roslyn/bincore/csc.exe",
+        "targetSha256": "54933132213103c0ae1ce877cc4f4f162402880d66a9a6ca92ba41045bbf55fe",
+        "argumentsMatchDiagnosticTask": true,
+        "responseHeldReadOnlyUntilChildExit": true
+      },
+      "cscLaunchObservationLog": {
+        "path": "csc-launch-observation.jsonl",
+        "byteLength": 3059,
+        "sha256": "af41b49b1ee0d3ffc2112abc3fe1fb767f74fc87a144fa22186b05d7d1a6897a"
+      },
+      "cscLaunchResponse": {
+        "path": "csc-launch-response.rsp",
+        "byteLength": 38419,
+        "sha256": "7dfdb708ae1afb616d5e72fae1992268a08987f89d2bfa6df95fa09d20b7830c"
+      },
+      "hostSuiteLog": {
+        "path": "TempEnv/csc-analyzer-crosswalk-verified-run-20261207.log",
+        "byteLength": 13988,
+        "sha256": "47acd2b9b6151b0963aeca8702185ba933af70d6a1640b5938cf3f8273d1116d",
+        "exitCode": 0
+      },
+      "semanticCandidateSmoke": {
+        "path": "TempEnv/cwint06-8080-latest-run-r11-20261207.log",
+        "byteLength": 20195,
+        "sha256": "525D4901CCAD93C3D636D1404721A31D1F1035324CBC5421DEDBC268BE1C0A23",
+        "exitCode": 0,
+        "qualification": "CandidateOnly",
+        "cscInputManifestSha256": "c7f937f83f3241c8f20133ae3eb6cdda3d8459f2f453496c2d53ef61a6cac06e",
+        "candidates": [
+          {
+            "symbol": "emu8080.Core.Utils.GetHigh(System.UInt16):System.Byte",
+            "semanticVectors": 65536
+          },
+          {
+            "symbol": "emu8080.Core.Utils.GetValue(System.Byte,System.Byte):System.UInt16",
+            "semanticVectors": 65536
+          }
+        ],
+        "canonicalHwir": "NotRun",
+        "originalCscConsumption": "NotEstablished"
+      },
+      "cscAnalyzerCrosswalk": {
+        "path": "csc-analyzer-crosswalk-observation.json",
+        "byteLength": 3753,
+        "sha256": "c651923224a59b1a634bd65e4c75c0e829bbb36686a9053ffb282ebfdfdf36f1",
+        "status": "Refused",
+        "accepted": false,
+        "analyzerCoverage": "Incomplete",
+        "dependencyClosure": "NotEvaluated",
+        "classifications": {
+          "diagnosticAnalyzer": 2,
+          "sourceGenerator": 7,
+          "generatorSupportDependency": 1
+        }
+      }
+    },
+    "stages": {
+      "restore": "Completed",
+      "releaseBuild": "Completed",
+      "roslynCandidate": "CandidateOnly",
+      "generatorOutput": "ObservedZeroForThisRun; unsigned and incomplete analyzer crosswalk; not accepted",
+      "cscProcessConsumption": "NotRun",
+      "mlir": "NotRun",
+      "rtl": "NotRun",
+      "publication": "NotRun",
+      "ordinaryStudioLoader": "NotRun",
+      "sourceToRtl": "Unmapped",
+      "targetQualification": "NotEstablished",
+      "cscLaunchObservation": "PinnedLaunchObserved",
+      "cscProcessObservation": "NotRun",
+      "canonicalHwir": "NotRun",
+      "sdkClosureComplete": false,
+      "sdkClosure": "NotEstablished",
+      "sourceRevision": "NotEstablished",
+      "nativeGuiGate": "NotRun"
+    },
+    "activeRefusals": {
+      "newModeProducer": "CWHLS2010",
+      "missingRequiredGeneratorEvidence": "CWHLS1017",
+      "unqualifiedNativeEmitter": "CWHLS2105"
+    },
+    "nextStagePrerequisites": [
+      {
+        "stage": "canonicalHwir",
+        "status": "Blocked",
+        "requires": [
+          "Accepted versioned validation-mode decision and producer route (ADR-0023 is Proposed; P-01 through P-06 are Pending).",
+          "Complete Csc analyzer/source-generator byte crosswalk, exact generated-source bytes or a signed run-bound zero-output attestation accepted by Core; current crosswalk is Refused/Incomplete and the unsigned zero-output observation does not cover all applicable generators; CWHLS1017 remains active.",
+          "Complete supported SDK/import closure and truthful project/source identity; current scope is ResolvedEdgesOnly with closure NotEstablished and sourceRevision NotEstablished."
+        ],
+        "retryWhen": "Core accepts the evidence and exact pins for a new same-run request; do not promote the current run retroactively."
+      },
+      {
+        "stage": "mlirAndRtl",
+        "status": "Blocked",
+        "requires": [
+          "Validated canonical HWIR from the same fresh run.",
+          "Approved isolated/pinned CIRCT ToolBridge execution path; production emitter currently refuses with CWHLS2105/HWC0709."
+        ],
+        "retryWhen": "An approved isolation-aware ToolBridge and pinned tool profile are available, then re-run against the exact canonical HWIR bytes."
+      },
+      {
+        "stage": "publicationAndLoader",
+        "status": "Blocked",
+        "requires": [
+          "Fresh same-run request, validated HWIR, actual emitted RTL, selected top/design set, and bounded receipt with exact digests; the current run contains no studio.project.json.",
+          "Ordinary non-WinUI Studio loader entry point and prior-publication preservation checks."
+        ],
+        "retryWhen": "All upstream same-run artifacts exist; publish atomically and load only the resulting fresh manifest."
+      }
+    ],
+    "compilerInputs": {
+      "sourceCount": 9,
+      "metadataReferenceCount": 176,
+      "analyzerCount": 10,
+      "additionalFileCount": 0,
+      "defineCount": 19,
+      "sourceSetMatchesSdkEvaluatedCompileItems": true,
+      "targetFramework": "net11.0",
+      "configuration": "Release",
+      "languageVersion": "15.0",
+      "nullable": "disabled",
+      "implicitUsings": "disabled",
+      "outputType": "Library",
+      "sdkVersion": "11.0.100"
+    },
+    "studioProject": {
+      "status": "NotPresent",
+      "path": null
+    },
+    "hostCommand": {
+      "executable": "dotnet",
+      "arguments": "run --project tests/CircuitWeave.WindowsAppContainerHost.Tests/CircuitWeave.WindowsAppContainerHost.Tests.csproj -c Release --no-build --no-restore (with CW_RUN_SYNTHETIC_OFFLINE_RESTORE=1 and CW_RUN_8080_OFFLINE_RESTORE=1)",
+      "exitCode": 0,
+      "log": "TempEnv/csc-analyzer-crosswalk-verified-run-20261207.log"
+    }
+  },
+  "historicalRun": {
+    "runLabel": "2026-12-02 getlow-u16-live-v2",
+    "runDirectoryRelativePath": "artifacts/csharp-hls/m0-8080-capture-20261202/getlow-u16-live-v2",
+    "qualification": "CandidateOnly",
+    "note": "Separate 2026-12-02 historical publication. Its HWIR and SystemVerilog bytes are not inputs to or evidence for the 2026-12-07 currentRun.",
+    "publishedWorkspace": {
+      "manifestPath": "published-workspace/studio.project.json",
+      "manifestByteLength": 4595,
+      "manifestSha256": "34757eb02e1cbe0fd40fee3a6d01d1dcbbc78459a4c87eafadd3d6fd25c4bbc5",
+      "snapshotDirectory": "published-workspace/snapshots/9c0e9e5e6854c8f7a9e4661cc2d96e57db1f482dcad282d05d3080c5d9cb7a86",
+      "hardwareIr": {
+        "manifestArtifactId": "hwir",
+        "path": "published-workspace/snapshots/9c0e9e5e6854c8f7a9e4661cc2d96e57db1f482dcad282d05d3080c5d9cb7a86/hwir-preview.json",
+        "byteLength": 8108,
+        "sha256": "19baf9a91c9658eba8a1dc67e0c09df589da4a8cd115bb966c9eaea950e8f0c9"
+      },
+      "systemVerilog": {
+        "manifestArtifactId": "rtl-000",
+        "path": "published-workspace/snapshots/9c0e9e5e6854c8f7a9e4661cc2d96e57db1f482dcad282d05d3080c5d9cb7a86/rtl-000.sv",
+        "byteLength": 362,
+        "sha256": "6038c7802eedbb0c6a231aae9e3aa48bf846fb5c9866cd29bd293b97fcd40e4f"
+      },
+      "mlir": "NotPresentInPublishedManifest"
+    }
+  }
+}

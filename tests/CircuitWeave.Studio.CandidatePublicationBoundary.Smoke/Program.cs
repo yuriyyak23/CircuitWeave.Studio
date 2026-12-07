@@ -61,12 +61,11 @@ internal static class Program
             // manifest entry point. Its bytes do not contain a studio.project manifest,
             // artifact inventory, HWIR or RTL publication.
             await File.WriteAllBytesAsync(candidateAsManifestPath, handoffBytes);
-            var loader = new StudioWorkspaceLoader();
+            var gateway = new ReadOnlyProjectGateway();
             int bindingReads = 0;
             var coordinator = new WorkspaceLoadCoordinator(
-                loader.OpenAsync,
-                (_, _, _, _) => Task.FromResult(new ProducerPublicationLoad(
-                    new StudioLoadResult<StudioWorkspaceSession>(null, "unused producer route"), null)),
+                gateway.OpenAsync,
+                gateway.OpenCSharpHlsAsync,
                 (session, _) =>
                 {
                     bindingReads++;
@@ -75,12 +74,15 @@ internal static class Program
                 });
 
             OperationTicket ticket = gate.Begin();
+            byte[] unboundReceipt = "{}"u8.ToArray();
             WorkspaceLoadResult outcome = await coordinator.PrepareAsync(
-                new WorkspaceLoadRequest(candidateAsManifestPath), accepted.Documents, [], ticket.Token);
+                new WorkspaceLoadRequest(candidateAsManifestPath,
+                    ProducerRequestSha256: new string('0', 64), ProducerReceiptBytes: unboundReceipt),
+                accepted.Documents, [], ticket.Token);
             Check(outcome.Status == WorkspaceLoadStatus.Refused && outcome.Prepared is null,
-                "normal publication coordinator refuses the candidate envelope as a project publication");
-            Check(outcome.Error is not null && bindingReads == 0,
-                "manifest refusal occurs before binding projection or accepted-state preparation");
+                "real producer gateway and coordinator refuse raw candidate bytes as a project publication");
+            Check(outcome.Error is not null && outcome.ObservedPublication is null && bindingReads == 0,
+                "manifest refusal precedes receipt admission, observation, binding projection and preparation");
 
             AcceptedWorkspaceState? afterRefusal = accepted.TryRetainAfterUnprepared(
                 accepted.Identity, gate, ticket, outcome);
@@ -88,19 +90,19 @@ internal static class Program
                 "candidate refusal does not transition accepted workspace state");
             Check(ReferenceEquals(afterRefusal!.Session, acceptedSession) &&
                 ReferenceEquals(afterRefusal.Documents, acceptedDocuments) &&
-                ReferenceEquals(afterRefusal.Bindings, acceptedBindings) && !afterRefusal.IsStale,
-                "last-good session, tabs/documents and bindings retain exact identities after refusal");
+                ReferenceEquals(afterRefusal.Bindings, acceptedBindings) &&
+                afterRefusal.Identity.Revision == accepted.Identity.Revision && !afterRefusal.IsStale,
+                "last-good session, tabs/documents, bindings and revision retain exact identities after refusal");
         }
         finally
         {
             if (Directory.Exists(candidateRoot)) Directory.Delete(candidateRoot, recursive: true);
         }
 
-        Console.WriteLine($"Candidate handoff boundary: {checks} checks passed; exact Core fixture stays CandidateOnly; normal Studio loader refuses it; last-good sample state retained. Sample is only a loader control, not GetLow equivalence evidence.");
+        Console.WriteLine($"Candidate handoff boundary: {checks} checks passed; exact Core fixture stays CandidateOnly; real Studio receipt-bound gateway refuses raw handoff bytes before observation; last-good sample state retained. Sample is only a loader control, not GetLow equivalence evidence.");
         return 0;
     }
 }
-
 namespace CircuitWeave.Studio.UIv2.Bindings
 {
     // Narrow test DTO matching only the state identity consumed by the linked
@@ -109,13 +111,4 @@ namespace CircuitWeave.Studio.UIv2.Bindings
     {
         public static BindingMatrixSnapshot Empty(string projectId, string availability, string detail) => new(projectId);
     }
-}
-
-namespace CircuitWeave.Studio.UIv2.Services
-{
-    // Narrow test DTO matching the linked coordinator's producer-route seam.
-    // The test intentionally exercises only ordinary publication loading.
-    internal sealed record ProducerPublicationLoad(
-        StudioLoadResult<StudioWorkspaceSession> Result,
-        StudioWorkspaceSession? ObservedPublication);
 }

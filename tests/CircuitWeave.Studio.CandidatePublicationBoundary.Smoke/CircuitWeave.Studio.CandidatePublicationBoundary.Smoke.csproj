@@ -16,6 +16,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ArtifactDocumentIdentity.cs" Link="UIv2/ArtifactDocumentIdentity.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/AcceptedWorkspaceIdentity.cs" Link="UIv2/AcceptedWorkspaceIdentity.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/ProjectLoadGate.cs" Link="UIv2/ProjectLoadGate.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/ReadOnlyProjectGateway.cs" Link="UIv2/ReadOnlyProjectGateway.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/StudioSolutionFile.cs" Link="UIv2/StudioSolutionFile.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/WorkspaceLoadCoordinator.cs" Link="UIv2/WorkspaceLoadCoordinator.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/AcceptedWorkspaceState.cs" Link="UIv2/AcceptedWorkspaceState.cs" />
