@@ -146,6 +146,80 @@ internal static class EvidenceS07Smoke
             {
                 Project = project with { Artifacts = [artifact, artifact] }
             }, 7, false), "S07 duplicate report identity fails closed");
+            var sameIdOther = artifact with { RelativePath = "reports/other.json" };
+            var duplicateManifestId = session with
+            {
+                Project = project with { Artifacts = [artifact, sameIdOther] }
+            };
+            check(!selected.IsCurrent(duplicateManifestId, 7, false) &&
+                Refuses(selected, duplicateManifestId, 7, false) &&
+                EvidenceMatrixProjector.Build(duplicateManifestId, 7, false).Rows.Single().Identity is null,
+                "S07 distinct manifest entries with same ID cannot authorize direct or matrix inspection");
+
+            var duplicateInspection = session with
+            {
+                Artifacts = [inspected, inspected with { AbsolutePath = Path.Combine(root, "other.json") }]
+            };
+            var duplicateRows = EvidenceMatrixProjector.Build(duplicateInspection, 7, false).Rows;
+            check(duplicateRows.Count == 1 && duplicateRows[0].Status == EvidenceRowStatus.Blocked &&
+                duplicateRows[0].Identity is null && duplicateRows[0].ReportSha256 is null &&
+                Refuses(selected, duplicateInspection, 7, false),
+                "S07 duplicate raw report IDs give one blocked diagnostic, not arbitrary selectable bytes");
+
+            foreach (string media in new[] { "nextpnr/fpga-text/v1", "NEXTPNR/unknown",
+                "opensta/unknown", "OPENROAD/placement-text/v1" })
+            {
+                var physical = artifact with { MediaType = media };
+                var physicalSession = session with
+                {
+                    Project = project with { Artifacts = [physical] },
+                    Artifacts = [inspected with { Artifact = physical }]
+                };
+                check(!selected.IsCurrent(physicalSession, 7, false) &&
+                    Refuses(selected, physicalSession, 7, false) &&
+                    EvidenceMatrixProjector.Build(physicalSession, 7, false).Rows.Single().Identity is null,
+                    "S07 physical report namespace cannot bypass matrix via direct reader");
+            }
+            var nonReport = artifact with { Kind = StudioArtifactKind.HardwareIr };
+            var nonReportSession = session with
+            {
+                Project = project with { Artifacts = [nonReport] },
+                Artifacts = [inspected with { Artifact = nonReport }]
+            };
+            check(!selected.IsCurrent(nonReportSession, 7, false) &&
+                Refuses(selected, nonReportSession, 7, false),
+                "S07 report identity cannot authorize another artifact kind");
+
+            var receipt = new StudioArtifactReference("receipt-1", StudioArtifactKind.CandidateRunProvenance,
+                "reports/receipt.json", otherSha, 16, "application/json");
+            var receiptInspection = new StudioArtifactInspection(receipt,
+                Path.Combine(reportDirectory, "receipt.json"), otherSha, true, 16);
+            var candidate = new StudioFormalRunCandidate(receipt.Id, otherSha, "sby", "test",
+                "test-scope", "PASS", artifact.Id, actualSha, 0, "UNQUALIFIED");
+            var candidateSession = session with
+            {
+                Project = project with { Artifacts = [artifact, receipt] },
+                Artifacts = [inspected, receiptInspection],
+                FormalRunCandidates = [candidate]
+            };
+            check(selected.IsCurrent(candidateSession, 7, false) &&
+                EvidenceMatrixProjector.Build(candidateSession, 7, false).Rows.Single().Status == EvidenceRowStatus.Unqualified,
+                "S07 exact candidate metadata stays inspectable and unqualified");
+            foreach (var changed in new[]
+            {
+                candidateSession with { Artifacts = [inspected] },
+                candidateSession with { Artifacts = [inspected, receiptInspection with { ActualSha256 = actualSha }] },
+                candidateSession with { FormalRunCandidates = [candidate with { ReportSha256 = otherSha }] },
+                candidateSession with { FormalRunCandidates = [candidate, candidate] },
+                candidateSession with { Project = project with { Artifacts = [artifact, receipt, receipt with { RelativePath = "reports/other-receipt.json" }] } }
+            })
+            {
+                check(!selected.IsCurrent(changed, 7, false) && Refuses(selected, changed, 7, false) &&
+                    EvidenceMatrixProjector.Build(changed, 7, false).Rows.All(r =>
+                        r.Identity is null && r.Status == EvidenceRowStatus.Blocked),
+                    "S07 inconsistent candidate cannot bypass receipt binding through direct raw reader");
+            }
+
             check(Refuses(selected, session with
             {
                 Artifacts = [inspected with { AbsolutePath = Path.Combine(root, "outside.json") }]
