@@ -23,12 +23,21 @@ internal static class BlockedModePreferenceScenario
     // without the caller's explicit confirmation of the disposable account.
     internal static void RunDraftCancellation(
         AutomationElement shell, bool disposableAccountConfirmed, Action openSettings,
-        Func<HashSet<string>> captureKnownProcesses, NativeViewportCase? viewportCase = null)
+        Func<HashSet<string>> captureKnownProcesses, NativeViewportCase? viewportCase = null,
+        bool? expectedHighContrast = null)
     {
         if (!disposableAccountConfirmed || !Environment.UserInteractive)
             throw new InvalidOperationException("Keyboard scenario requires a confirmed disposable interactive test account.");
         AssertAcceptedSample(shell);
         HashSet<string> baseline = new(captureKnownProcesses(), StringComparer.OrdinalIgnoreCase);
+        void Checkpoint()
+        {
+            if (expectedHighContrast is bool expected)
+                NativeModeAccessibilityProbe.RequireContrast(expected);
+            AssertAcceptedSample(shell);
+            AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
+        }
+        Checkpoint();
         OpenPreferences(shell, openSettings);
         AssertSelection(shell, LegacyEn, false, false);
         if (viewportCase is not null)
@@ -42,14 +51,12 @@ internal static class BlockedModePreferenceScenario
                     Choose(shell, mode, false);
                     AssertSelection(shell, mode, false, true);
                     FocusModeButton(shell, "Choose " + mode + ", selected");
-                    AssertAcceptedSample(shell);
-                    AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
+                    Checkpoint();
                 }
                 FocusModeButton(shell, "Choose " + LegacyEn);
                 Choose(shell, LegacyEn, false);
                 AssertSelection(shell, LegacyEn, false, false);
-                AssertAcceptedSample(shell);
-                AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
+                Checkpoint();
             });
         }
         else Console.WriteLine("NotRun: no explicit native viewport matrix case supplied.");
@@ -60,19 +67,15 @@ internal static class BlockedModePreferenceScenario
         foreach (string mode in ExplicitModes)
         {
             TraverseAndActivateMode(shell, previous, mode, reverse: false);
-            AssertAcceptedSample(shell);
-            AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
+            Checkpoint();
             previous = mode;
         }
         TraverseAndActivateMode(shell, "Qualification", "Engineering", reverse: true);
-        AssertAcceptedSample(shell);
-        AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
+        Checkpoint();
         TraverseAndActivateMode(shell, "Engineering", "Prototype", reverse: true);
-        AssertAcceptedSample(shell);
-        AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
+        Checkpoint();
         TraverseAndActivateMode(shell, "Prototype", LegacyEn, reverse: true);
-        AssertAcceptedSample(shell);
-        AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
+        Checkpoint();
         // Keep the existing independent RU UIA draft/selection controls.
         Choose(shell, "Qualification", false);
         AssertSelection(shell, "Qualification", false, true);
@@ -82,8 +85,7 @@ internal static class BlockedModePreferenceScenario
         {
             if (mode != "Qualification") Choose(shell, mode, true);
             AssertSelection(shell, mode, true, true);
-            AssertAcceptedSample(shell);
-            AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
+            Checkpoint();
         }
         Choose(shell, LegacyRu, true);
         AssertSelection(shell, LegacyRu, true, false);
@@ -91,18 +93,19 @@ internal static class BlockedModePreferenceScenario
         AssertSelection(shell, "Prototype", true, true);
         Invoke(shell, "Отменить изменения настройки; сохранить принятую публикацию");
         RequireWizardClosed(shell);
-        AssertAcceptedSample(shell);
-        AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
+        Checkpoint();
 
         // Reopening, not merely seeing the old status bar, checks draft discard.
         OpenPreferences(shell, openSettings);
         AssertSelection(shell, LegacyEn, false, false);
         Invoke(shell, "Discard setup changes; preserve accepted publication");
         RequireWizardClosed(shell);
-        AssertAcceptedSample(shell);
-        AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
+        Checkpoint();
         Console.WriteLine("PASS scoped English mode-row keyboard traversal/activation after UIA anchor, EN/RU UIA draft and cancellation, sample status-bar retention; no new known EDA process at checkpoints.");
-        Console.WriteLine("NotRun: keyboard-only entry/exit of full wizard, RU keyboard traversal, Narrator/High Contrast, central stage viewport and full DPI/resize matrix, full process lifetime/isolation, persisted restart, artifact-byte retention, live producer and release acceptance.");
+        if (expectedHighContrast is bool verifiedContrast)
+            Console.WriteLine("PASS scoped EN/RU mode-row UIA semantic checks with observed system High Contrast=" + verifiedContrast + " at checkpoints.");
+        else Console.WriteLine("NotRun: no explicit High Contrast host case supplied.");
+        Console.WriteLine("NotRun: actual Narrator speech, visual contrast/focus rendering, keyboard-only entry/exit of full wizard, RU keyboard traversal, central stage viewport and full DPI/resize matrix, full process lifetime/isolation, persisted restart, artifact-byte retention, live producer and release acceptance.");
     }
 
     // Only the English mode row is keyboard-driven. Initial setup/open and
@@ -328,9 +331,8 @@ internal static class BlockedModePreferenceScenario
 
     private static void AssertInvalidSelection(AutomationElement shell)
     {
-        RequireName(shell, "Selected request: Invalid persisted mode · explicit choice required · Refused · unknown persisted mode");
-        foreach (string mode in ExplicitModes.Prepend(LegacyEn))
-            _ = FindButton(shell, "Choose " + mode);
+        const string status = "Selected request: Invalid persisted mode · explicit choice required · Refused · unknown persisted mode";
+        AssertModeRowAccessibility(shell, null, false, status);
     }
 
     private static AutomationElement RestartChecked(AutomationElement previous,
@@ -442,16 +444,24 @@ internal static class BlockedModePreferenceScenario
 
     private static void AssertSelection(AutomationElement shell, string title, bool russian, bool blocked)
     {
-        string selectedName = (russian ? "Выбрать " : "Choose ") + title +
-            (russian ? ", выбрано" : ", selected");
-        _ = FindButton(shell, selectedName);
         string prefix = (russian ? "Выбранный запрос: " : "Selected request: ") + title + " · ";
         string status = blocked
             ? russian ? "Заблокирован · NotRun" : "Blocked · NotRun"
             : russian
                 ? "Поддерживаемый маршрут C# HLS: существующая строгая семантика; обязательны pinned runtime и явное разрешение. Не результат Qualification."
                 : "Supported C# HLS route: existing strict semantics; pinned runtime and explicit approval still required. Not a Qualification result.";
-        RequireName(shell, prefix + status);
+        AssertModeRowAccessibility(shell, title, russian, prefix + status);
+    }
+
+    private static void AssertModeRowAccessibility(AutomationElement shell, string? selectedTitle,
+        bool russian, string status)
+    {
+        string[] titles = [russian ? LegacyRu : LegacyEn, .. ExplicitModes];
+        WaitUntil(() => NativeModeAccessibilityProbe.TryObserveModeRow(shell, titles,
+            selectedTitle, russian, status), "unique accessible mode controls and status: " + status);
+        Console.WriteLine("INFO UIA mode row: " + status +
+            "; four unique named enabled focusable buttons with InvokePattern; selected count=" +
+            (selectedTitle is null ? "0" : "1") + "; status exposed as control-view text.");
     }
 
     private static void Choose(AutomationElement root, string title, bool russian) =>
