@@ -55,6 +55,70 @@ internal static class PrototypeSourceAdmissionChecks
         Check(Value(session, "Capture required inputs").StartsWith("Not established") &&
             Value(session, "Independent source provenance").StartsWith("Not established"),
             "missing generator input is not a provenance warning");
+        var inventory = new StudioSourceInventory("fixture.csproj", "Release", sha, [],
+            ProducerCheckedFiles: 1, SourceCaptureSha256: other,
+            CapturedSourceFiles: [new StudioCapturedSourceFile("/fixture.cs", sha, 10)],
+            ProducerRootProjectStatus: "matched", ProducerCheckedImports: 1,
+            ImportInventorySha256: sha, ProducerMetadataReferenceMode: "executing-runtime",
+            ProducerMetadataReferenceCount: 2,
+            GeneratedSourceFiles: [new StudioGeneratedSourceFile("Generated.cs", sha, 10, "fixture", "Generated.cs")],
+            GeneratedSourceProvenance: new StudioGeneratedSourceProvenance("/generator.json", sha, other, "opt-in-unqualified"));
+        string baseCommit = new('c', 40);
+        var bridge = new StudioBridgeProvenance(sha, other, sha, other, "fixture.cs",
+            "capturedWorkingTree", baseCommit, other);
+        var observed = session with { SourceInventory = inventory, BridgeProvenance = bridge };
+        Check(Value(observed, "Inventory source capture SHA-256") == other &&
+            Value(observed, "Capture SHA-256 (receipt)") == sha &&
+            Value(observed, "Project overlay").StartsWith("Producer-reported") &&
+            Value(observed, "Import inventory SHA-256") == sha,
+            "inventory/receipt capture domains and project overlay stay separate");
+        Check(Value(observed, "Metadata reference report").Contains("2 · executing-runtime") &&
+            Value(observed, "Metadata reference report").Contains("not exact Csc references") &&
+            Value(observed, "Csc consumption / SDK closure").StartsWith("Not established"),
+            "runtime reference report cannot establish Csc consumption");
+        Check(Value(observed, "Generator output identities").StartsWith("1 listed") &&
+            Value(observed, "Generator provenance manifest SHA-256").Contains("opt-in-unqualified") &&
+            Value(observed, "Generator dependency / analyzer crosswalk").StartsWith("Not established") &&
+            Value(observed, "Signed zero-output attestation").StartsWith("Not established"),
+            "generator outputs and report do not establish closure or attestation");
+        Check(Value(observed, "Recorded bridge source origin").StartsWith("capturedWorkingTree") &&
+            Value(observed, "Bridge base commit") == baseCommit + " · base only" &&
+            Value(observed, "Bridge original source SHA-256") == other &&
+            Value(observed, "Independent source revision").StartsWith("Not established"),
+            "bridge origin is not an independent revision");
+        var wrongBridge = bridge with { SourceCaptureSha256 = sha };
+        var mixedOrigin = observed with { BridgeProvenance = wrongBridge };
+        Check(Value(mixedOrigin, "Recorded bridge source origin").StartsWith("Not established") &&
+            Value(mixedOrigin, "Bridge base commit") == "Not established",
+            "mixed bridge capture identity does not expose a base as current");
+        var emptyGeneration = inventory with { GeneratedSourceFiles = [] };
+        var empty = observed with { SourceInventory = emptyGeneration };
+        Check(Value(empty, "Generator output identities").Contains("not signed zero-output") &&
+            Value(empty, "Generator provenance manifest SHA-256").StartsWith("Not established"),
+            "empty outputs cannot be promoted to attested zero-output");
+        var incompleteInventory = inventory with
+        {
+            ProducerRootProjectStatus = "not-captured", SourceCaptureSha256 = null,
+            ProducerMetadataReferenceMode = null, GeneratedSourceFiles = null,
+            GeneratedSourceProvenance = null
+        };
+        var incomplete = observed with { SourceInventory = incompleteInventory };
+        Check(Value(incomplete, "Project overlay").StartsWith("Not captured") &&
+            Value(incomplete, "Import inventory SHA-256").StartsWith("Not established") &&
+            Value(incomplete, "Metadata reference report").StartsWith("Not established") &&
+            Value(incomplete, "Capture required inputs").StartsWith("Not established"),
+            "missing required inputs remain distinct from origin gaps");
+        var draftInventory = inventory with { IsLocalDraft = true };
+        var draft = observed with { SourceInventory = draftInventory };
+        Check(Value(draft, "Capture input facts").StartsWith("Not available") &&
+            Value(observed, "Capture input facts", stale: true).StartsWith("Stale") &&
+            !SourceAdmissionProjection.BuildForSession(observed, true).Any(row => row.Label == "Bridge base commit") &&
+            !SourceAdmissionProjection.BuildForSession(draft, false).Any(row => row.Label == "Inventory source capture SHA-256"),
+            "stale and local drafts suppress retained capture and origin pins");
+        Check(Value(session, "Capture input facts").StartsWith("Not published") &&
+            Value(session, "Metadata reference report").StartsWith("Not established") &&
+            Value(session, "Recorded bridge source origin").StartsWith("Not established"),
+            "receipt alone is not capture inventory or bridge origin");
         return count;
     }
 }
