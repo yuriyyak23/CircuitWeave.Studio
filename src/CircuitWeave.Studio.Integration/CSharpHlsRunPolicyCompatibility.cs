@@ -89,30 +89,39 @@ public static class CSharpHlsRunPolicyCompatibility
         refusal = null;
         if (!Enum.IsDefined(requestedMode))
         { refusal = StudioRunPolicyPairRefusal.InvalidRequestedMode; return false; }
-        if (pins is null || !IsLowerSha256(pins.RequestSha256) || !IsLowerSha256(pins.SnapshotSha256) ||
-            !IsLowerSha256(pins.ProducerImageSha256) || !IsLowerSha256(pins.ProducerSourceSnapshotSha256) ||
-            !IsLowerSha256(pins.SessionBytesSha256) ||
-            string.IsNullOrEmpty(pins.SemanticProfile) || pins.SemanticProfile.Length > 256 ||
-            pins.SemanticProfile != pins.SemanticProfile.Trim())
+        if (!TryGetExpectedSession(requestedMode, pins, out StudioCSharpHlsRunPolicySession? expectedSession))
         { refusal = StudioRunPolicyPairRefusal.InvalidExpectedPins; return false; }
-
-        // Mirrors Core CSharpHlsRunPolicyReaderV1.RunIdForRequest and
-        // ProducerIdForPins; these are existing draft v1 identity conventions.
-        StudioCSharpHlsRunPolicySession expectedSession = new(
-            "csharp-hls-produce-v1-" + pins.RequestSha256, requestedMode.ToString(),
-            pins.SnapshotSha256, "csharp-hls-produce-v1:" + pins.ProducerImageSha256 + ":" +
-            pins.ProducerSourceSnapshotSha256, pins.SemanticProfile);
-        if (!TryReadPair(sessionBytes, resultBytes, requestedMode, expectedSession,
+        if (!TryReadPair(sessionBytes, resultBytes, requestedMode, expectedSession!,
                 out StudioRunPolicyPair? observed, out refusal))
             return false;
 
-        if (observed!.SessionBytesSha256 != pins.SessionBytesSha256)
+        if (observed!.SessionBytesSha256 != pins!.SessionBytesSha256)
         { refusal = StudioRunPolicyPairRefusal.SessionBytesMismatch; return false; }
         pair = observed;
         return true;
     }
 
-    private static bool IsLowerSha256(string? value) =>
+    // Shared local identity construction; never a policy session writer or an approval.
+    internal static bool TryGetExpectedSession(StudioCSharpHlsValidationMode requestedMode,
+        StudioRunPolicyRequestPins? pins, out StudioCSharpHlsRunPolicySession? expected)
+    {
+        expected = null;
+        if (!Enum.IsDefined(requestedMode) ||
+            pins is null || !IsLowerSha256(pins.RequestSha256) || !IsLowerSha256(pins.SnapshotSha256) ||
+            !IsLowerSha256(pins.ProducerImageSha256) || !IsLowerSha256(pins.ProducerSourceSnapshotSha256) ||
+            !IsLowerSha256(pins.SessionBytesSha256) ||
+            string.IsNullOrEmpty(pins.SemanticProfile) || pins.SemanticProfile.Length > 256 ||
+            pins.SemanticProfile != pins.SemanticProfile.Trim())
+            return false;
+
+        // Mirrors the existing draft Core v1 identity conventions.
+        expected = new("csharp-hls-produce-v1-" + pins.RequestSha256, requestedMode.ToString(),
+            pins.SnapshotSha256, "csharp-hls-produce-v1:" + pins.ProducerImageSha256 + ":" +
+            pins.ProducerSourceSnapshotSha256, pins.SemanticProfile);
+        return true;
+    }
+
+    internal static bool IsLowerSha256(string? value) =>
         value is { Length: 64 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     /// <summary>Use the existing bounded reader; caller supplies independent

@@ -81,10 +81,120 @@ internal static class ContractRequestBoundPolicySmoke
         CheckMalformedTextAndRefusalBounds();
         CheckPassiveCapabilityDiagnostics();
         CheckRootSnapshotAsync().GetAwaiter().GetResult();
+        CheckFrozenRunContext();
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute(null) ==
             StudioRunPolicyRouteStatus.LegacyStrictRouteSupported, "legacy omission preserved");
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute((StudioCSharpHlsValidationMode)99) ==
             StudioRunPolicyRouteStatus.InvalidRequestedMode, "invalid mode cannot fall back");
+    }
+
+    private static void CheckFrozenRunContext()
+    {
+        // Synthetic exact byte domains, not a valid Core compile request or an
+        // approved producer scope. No host is constructed.
+        byte[] requestBytes = Encoding.UTF8.GetBytes("request-A");
+        byte[] snapshotBytes = Encoding.UTF8.GetBytes("snapshot-A");
+        string requestSha = Sha(requestBytes), snapshotSha = Sha(snapshotBytes);
+        foreach (StudioCSharpHlsValidationMode mode in Enum.GetValues<StudioCSharpHlsValidationMode>())
+        {
+            using CancellationTokenSource owner = new();
+            using CancellationTokenSource other = new();
+            StudioRunSelectionIdentity selection = new(7, owner.Token, "project", "node",
+                "net11.0", "Release", "root", "M(ushort)", "intent");
+            StudioRunPolicyCapabilityScope scope = new(mode, Profile, "Combinational",
+                "target", "rtl", "tool", "version", CSharpHlsRunPolicyReader.Schema, "capture", "host");
+            StudioRunPolicyCapabilityPins runtime = new(Image, Source, Request, Snapshot, new('e', 64), new('f', 64));
+            byte[] session = Mutate(Session(mode, requestSha), Snapshot, snapshotSha);
+            byte[] result = Mutate(Result(mode, requestSha), Snapshot, snapshotSha);
+            StudioRunPolicyRequestPins request = new(requestSha, snapshotSha, Image, Source, Profile, Sha(session));
+            StudioRunCapturePins capture = new("circuitweave.csharp-hls-request/v16",
+                new('1', 64), new('2', 64), new('3', 64), new('4', 64), new('5', 64));
+
+            Check(StudioCSharpHlsFrozenRunContext.TryFreeze(mode, selection, scope, runtime, request, capture,
+                requestBytes, snapshotBytes, session, out var context, out var refusal) &&
+                context is not null && refusal is null, "exact independent identity freezes");
+            var frozen = context!;
+            Check(frozen.RequestedMode == mode && frozen.RouteStatus == StudioRunPolicyRouteStatus.PolicyPublicationUnavailable &&
+                frozen.ExpectedSession.RunId == "csharp-hls-produce-v1-" + requestSha &&
+                frozen.RecheckIdentity(mode, selection, scope, runtime, request, capture) is null,
+                "frozen context has exact requested identity, never execution permission");
+            Check(CSharpHlsRunPolicyCompatibility.TryReadRequestBoundPair(session, result, frozen.RequestedMode,
+                frozen.RequestPins, out var pair, out _) && pair?.Disposition == "CandidateOnly",
+                "existing diagnostic reader uses independently frozen expectations");
+
+            void Reject(StudioFrozenRunRefusal expected, StudioCSharpHlsValidationMode? wanted,
+                StudioRunSelectionIdentity? selected, StudioRunPolicyCapabilityScope? scoped,
+                StudioRunPolicyCapabilityPins? pinnedRuntime, StudioRunPolicyRequestPins? pinnedRequest,
+                StudioRunCapturePins? pinnedCapture, byte[]? rawSession = null)
+            {
+                Check(!StudioCSharpHlsFrozenRunContext.TryFreeze(wanted, selected, scoped, pinnedRuntime,
+                    pinnedRequest, pinnedCapture, requestBytes, snapshotBytes, rawSession ?? session,
+                    out var rejected, out var why) && rejected is null && why == expected,
+                    "freeze refuses: " + expected);
+            }
+
+            Reject(StudioFrozenRunRefusal.InvalidRequestedMode, null, selection, scope, runtime, request, capture);
+            Reject(StudioFrozenRunRefusal.InvalidRequestedMode, (StudioCSharpHlsValidationMode)99, selection, scope, runtime, request, capture);
+            Reject(StudioFrozenRunRefusal.InvalidSelection, mode, selection with { OperationToken = default }, scope, runtime, request, capture);
+            Reject(StudioFrozenRunRefusal.InvalidSelection, mode, selection with { SemanticSignature = "" }, scope, runtime, request, capture);
+            Reject(StudioFrozenRunRefusal.UnsupportedPolicySchema, mode, selection, scope with { PolicySchema = "v2" }, runtime, request, capture);
+            Reject(StudioFrozenRunRefusal.InvalidRuntimePins, mode, selection, scope, null, request, capture);
+            Reject(StudioFrozenRunRefusal.InvalidRequestPins, mode, selection, scope, runtime, request with { SessionBytesSha256 = "bad" }, capture);
+            Reject(StudioFrozenRunRefusal.InconsistentPins, mode, selection, scope, runtime, request with { ProducerImageSha256 = new('0', 64) }, capture);
+            Reject(StudioFrozenRunRefusal.InconsistentPins, mode, selection, scope, runtime, request with { SemanticProfile = "other" }, capture);
+            Reject(StudioFrozenRunRefusal.InvalidCapturePins, mode, selection, scope, runtime, request, capture with { CaptureSha256 = "bad" });
+            Reject(StudioFrozenRunRefusal.RequestBytesMismatch, mode, selection, scope, runtime, request with { RequestSha256 = Request }, capture);
+            Reject(StudioFrozenRunRefusal.SnapshotBytesMismatch, mode, selection, scope, runtime, request with { SnapshotSha256 = Snapshot }, capture);
+            byte[] forged = Mutate(session, requestSha, Request);
+            Reject(StudioFrozenRunRefusal.SessionRefused, mode, selection, scope, runtime,
+                request with { SessionBytesSha256 = Sha(forged) }, capture, forged);
+            Reject(StudioFrozenRunRefusal.SessionBytesMismatch, mode, selection, scope, runtime, request, capture, [.. session, (byte)' ']);
+
+            Check(frozen.RecheckIdentity(mode, selection with { OperationEpoch = 8 }, scope, runtime, request, capture) ==
+                StudioFrozenRunRefusal.OperationMismatch, "new epoch needs new context");
+            Check(frozen.RecheckIdentity(mode, selection with { OperationToken = other.Token }, scope, runtime, request, capture) ==
+                StudioFrozenRunRefusal.OperationMismatch, "same epoch different token refuses");
+            foreach (var changed in new[]
+            {
+                selection with { ProjectId = "other" }, selection with { ProjectNodeId = "other" },
+                selection with { TargetFramework = "net10.0" }, selection with { Configuration = "Debug" },
+                selection with { SemanticRoot = "other" }, selection with { SemanticSignature = "other" },
+                selection with { IntentId = "other" }
+            })
+                Check(frozen.RecheckIdentity(mode, changed, scope, runtime, request, capture) ==
+                    StudioFrozenRunRefusal.SelectionMismatch, "selection identity change refuses");
+            Check(frozen.RecheckIdentity(mode, selection, scope with { Target = "other" }, runtime, request, capture) ==
+                StudioFrozenRunRefusal.ScopeMismatch, "target change refuses");
+            Check(frozen.RecheckIdentity(mode, selection, scope, runtime with { ToolSha256 = Request }, request, capture) ==
+                StudioFrozenRunRefusal.RuntimePinsMismatch, "tool change refuses");
+            Check(frozen.RecheckIdentity(mode, selection, scope, runtime, request with { RequestSha256 = Request }, capture) ==
+                StudioFrozenRunRefusal.RequestPinsMismatch, "request pin change refuses");
+            foreach (var changed in new[]
+            {
+                capture with { RequestSchema = "circuitweave.csharp-hls-request/v15" },
+                capture with { CaptureSha256 = Request }, capture with { SemanticContextSha256 = Request },
+                capture with { FirtoolRuntimeIdentitySha256 = Request },
+                capture with { ProjectCaptureReceiptSha256 = null },
+                capture with { GeneratorRouteReceiptSha256 = Request }
+            })
+                Check(frozen.RecheckIdentity(mode, selection, scope, runtime, request, changed) ==
+                    StudioFrozenRunRefusal.CapturePinsMismatch, "capture and receipt changes refuse");
+            Check(frozen.CheckInputBytes(Encoding.UTF8.GetBytes("request-B"), snapshotBytes, session) ==
+                StudioFrozenRunRefusal.RequestBytesMismatch, "raw request mutation refuses");
+            Check(frozen.CheckInputBytes(requestBytes, Encoding.UTF8.GetBytes("snapshot-B"), session) ==
+                StudioFrozenRunRefusal.SnapshotBytesMismatch, "raw snapshot mutation refuses");
+            Check(frozen.CheckInputBytes(requestBytes, snapshotBytes, [.. session, (byte)' ']) ==
+                StudioFrozenRunRefusal.SessionBytesMismatch, "raw session mutation refuses");
+            Check(frozen.CheckInputBytes(requestBytes, snapshotBytes, []) ==
+                StudioFrozenRunRefusal.SessionRefused, "empty session refuses");
+            Check(frozen.CheckInputBytes(requestBytes, snapshotBytes, session) is null,
+                "unchanged raw inputs recheck");
+            owner.Cancel();
+            Check(frozen.RecheckIdentity(mode, selection, scope, runtime, request, capture) ==
+                StudioFrozenRunRefusal.OperationCancelled &&
+                frozen.CheckInputBytes(requestBytes, snapshotBytes, session) == StudioFrozenRunRefusal.OperationCancelled,
+                "cancelled operation cannot recheck as current");
+        }
     }
 
     private static async Task CheckRootSnapshotAsync()

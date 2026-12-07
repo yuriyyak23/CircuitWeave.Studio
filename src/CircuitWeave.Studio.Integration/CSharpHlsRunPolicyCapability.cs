@@ -108,18 +108,18 @@ public static class CSharpHlsRunPolicyCapability
         return new(route, StudioRunPolicyCapabilityDiagnostic.PassiveMatchUnapproved);
     }
 
-    private static bool ValidScope(StudioRunPolicyCapabilityScope? scope) =>
+    internal static bool ValidScope(StudioRunPolicyCapabilityScope? scope) =>
         scope is not null && Enum.IsDefined(scope.Mode) &&
         Text(scope.SemanticProfile) && Text(scope.ExecutionModel) && Text(scope.Target) &&
         Text(scope.StageId) && Text(scope.ToolId) && Text(scope.ToolVersion) &&
         Text(scope.PolicySchema) && Text(scope.CaptureProtocol) && Text(scope.HostProtocol);
 
-    private static bool ValidPins(StudioRunPolicyCapabilityPins? pins) =>
+    internal static bool ValidPins(StudioRunPolicyCapabilityPins? pins) =>
         pins is not null && Sha(pins.ProducerImageSha256) && Sha(pins.ProducerSourceSnapshotSha256) &&
         Sha(pins.ProducerIdentitySha256) && Sha(pins.CaptureRuntimeLockSha256) &&
         Sha(pins.SystemIdentitySha256) && Sha(pins.ToolSha256);
 
-    private static bool Text(string? value) => value is { Length: > 0 and <= 256 } &&
+    internal static bool Text(string? value) => value is { Length: > 0 and <= 256 } &&
         value == value.Trim() && !value.Any(char.IsControl);
 
     private static bool Sha(string? value) => value is { Length: 64 } &&
