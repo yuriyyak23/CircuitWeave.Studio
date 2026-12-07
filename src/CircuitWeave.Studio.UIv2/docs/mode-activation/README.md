@@ -37,3 +37,9 @@ Validation mode не определяет Combinational, CycleExact, FixedLatenc
 F0 и независимые UI/lifecycle slices F1 идут параллельно с согласованием Core/HB. F2 зависит от применимых F0/F1 и внешних capture/publisher/tool gates. F3 и F4 требуют собственных approved capabilities, не просто успешного P; узкий Q может развиваться независимо от DSE и полного E при наличии всех применимых Q gates. F5 выполняется по каждому режиму по мере готовности (не откладывать native P до полного Q). Не задерживать P из-за нерелевантной ему release packaging, DSE или полного набора V0–V7; не пропускать обязательную безопасность и семантику ради раннего UI demo.
 
 Каждый этап завершает отдельно ревьюируемый PR с положительными и отрицательными тестами, exact SHA/receipt, blocked/NotRun и условиями повтора. Документ не даёт разрешения менять Core/HB, master, веточную защиту или подписывать/квалифицировать результат.
+
+## Параллельное исполнение (уточнение ревью)
+
+F0–F5 — **функциональные области и gates**, не waterfall. Семь потоков: BASE (CI), CONTRACT (общая Integration/host граница), SHELL (общий UI/lifecycle), P (capture и source/RTL), E (replay/compare), Q (evidence/authority/physical), QA (native acceptance). Координатор интеграции закрепляет ownership и handoff. Разработка при закрытой capability разрешена; реальное исполнение — только с одобренными входами, изоляцией и контрактом; release — после scoped native gate. Ни один поток не выдаёт себе production approval.
+
+На первом проходе E/Q строят независимые read-only projections, fixture/mutation tests и описания требуемых внешних контрактов, QA готовит сценарии и измерения, P — capture diagnostics; CONTRACT/SHELL реализуют общий шов, BASE чинит applicable CI. Нельзя объявлять эти slices реальным P/E/Q. Подробный ownership, DAG, точки синхронизации, GitHub-only и PR правила: [07](07_EXECUTION_AND_TRACEABILITY.md#parallel-workstreams-and-file-ownership).

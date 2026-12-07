@@ -51,3 +51,10 @@ Ten raw analyzer images reportedly present; only two diagnostic analyzers in eva
 ## Неизменные boundaries
 
 HB observes facts; Core owns policy and semantics; Studio Integration validates compatibility, binding and loader input; ToolProviders owns execution/approval/isolation; UIv2 owns intent, orchestration, state and projections; independent verification/deployment/target owners own acceptance. No fake production success, no second loader, no UI inference of effective mode, no policy downgrade.
+
+## Дополнительные findings ревью плана (2026-12-07)
+
+- [UiPreferenceStore L61–68](../../Settings/UiPreferenceStore.cs#L61-L68) использует Enum.TryParse + IsDefined; это не доказывает строгую строковую грамматику (числовая строка с определённым ordinal может пройти). F1 должен проверить defined numeric values, whitespace, case, composite/empty/null и исправить допускаемые недоговорённые представления. Это local preference boundary, не wire reader; v1 migration сохранять. Не утверждать фактический runtime PASS без теста.
+- [CSharpHlsRunPolicyCompatibility L56–67](../../../CircuitWeave.Studio.Integration/CSharpHlsRunPolicyCompatibility.cs#L56-L67): route assessment не проверяет negotiated capability, только блокирует явные режимы. Требуется общий owner F1, не три реализации.
+- [ADR-0023, строки 64–73](https://github.com/yuriyyak23/CircuitWeave/blob/32033a4402ea55b394beb5354cca34648953a339/docs/adr/ADR-0023-validation-modes.md#L64-L73) фиксирует отдельные owners и decision receipt P-01–06; не смешивать P-06 с обязательной полной Q для первого P. HB Companion — отдельный blocker по текущему ADR; перепроверять фактическую зависимость.
+- Все 9 файлов плана рассматриваются как статический план, не подтверждение runtime semantics, native UX или полного покрытия compiler profiles. Scope — активация режимов UIv2, не весь Core/HB refactoring. Переоценивать после изменения HEAD; не переписывать историческую таблицу CI текущими предположениями.
