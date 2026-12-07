@@ -1,4 +1,5 @@
 using System.Text;
+using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Graph;
 
@@ -6,6 +7,13 @@ namespace CircuitWeave.Studio.UIv2.Comparison;
 
 public sealed record ComparisonArtifactRow(string ArtifactId, string Kind,
     string Sha256, long Bytes, bool ExactInspected);
+
+/// <summary>One side's artifact inventory observation, never a run-stage receipt.</summary>
+public sealed record ComparisonStageObservation(string Stage, string Scope, string State,
+    int? ArtifactCount, string? ArtifactId = null, string? RawSha256 = null, long? Bytes = null)
+{
+    public const string Execution = "NotRun / not assessed by comparison";
+}
 
 public sealed record ComparisonSideInventory(
     string ProjectId, long Revision, string GraphArtifactId, string GraphSha256,
@@ -19,6 +27,7 @@ public sealed record ComparisonSideInventory(
     public string? SelectedRootId { get; init; }
     public string? DeclaredCanonicalHwirSha256 { get; init; }
     public long? InspectedGraphBytes { get; init; }
+    public IReadOnlyList<ComparisonStageObservation> StageObservations { get; init; } = [];
     public int? ObservedNodes => InspectedGraphBytes.HasValue ? Nodes : null;
     public int? ObservedEdges => InspectedGraphBytes.HasValue ? Edges : null;
 }
@@ -110,6 +119,17 @@ public sealed record ComparisonInventory(
                 .AppendLine("Inspected graph file SHA-256: " + Safe(s.GraphSha256))
                 .AppendLine("Producer-declared canonical HWIR SHA-256 (separate domain): " + Safe(s.DeclaredCanonicalHwirSha256))
                 .AppendLine("Artifacts without exact declared digest+size: " + Count(s.NotDigestBound));
+            if (s.StageObservations.Count != 0)
+            {
+                b.AppendLine("Stage artifact observations only; execution NotRun / not assessed by comparison.")
+                    .AppendLine("| Stage | Scope | State | Exact artifact count | Single artifact ID | Raw SHA-256 | Bytes |")
+                    .AppendLine("| --- | --- | --- | ---: | --- | --- | ---: |");
+                foreach (var row in s.StageObservations)
+                    b.AppendLine("| " + Safe(row.Stage) + " | " + Safe(row.Scope) + " | " +
+                        Safe(row.State) + " | " + Count(row.ArtifactCount) + " | " +
+                        Safe(row.ArtifactId) + " | " + Safe(row.RawSha256) + " | " +
+                        (row.Bytes?.ToString() ?? "Unknown") + " |");
+            }
             if (s.Artifacts.Count == 0) return;
             b.AppendLine("| Kind | Artifact ID | Inspected SHA-256 | Bytes | Digest-bound |")
                 .AppendLine("| --- | --- | --- | ---: | --- |");
@@ -178,7 +198,9 @@ public static class ComparisonProjection
     }
 
     private static bool TooLarge(StudioWorkspaceSession s) =>
-        (long)s.Graph.Nodes.Count + s.Graph.Edges.Count + s.Artifacts.Count > MaxItemsPerSide;
+        (long)s.Graph.Nodes.Count + s.Graph.Edges.Count + s.Artifacts.Count > MaxItemsPerSide ||
+        s.Project.Artifacts.Count > MaxItemsPerSide ||
+        (s.CSharpHlsDesignIndex?.Roots.Count ?? 0) > MaxItemsPerSide;
 
     private static bool Sha(string? sha) => sha is { Length: 64 } &&
         sha.All(c => c is >= '0' and <= '9' or >= 'A' and <= 'F' or >= 'a' and <= 'f');
@@ -187,6 +209,105 @@ public static class ComparisonProjection
         a.HasDeclaredDigest && Sha(a.Artifact.Sha256) && Sha(a.ActualSha256) &&
         string.Equals(a.Artifact.Sha256, a.ActualSha256, StringComparison.OrdinalIgnoreCase) &&
         a.ActualSize >= 0 && a.Artifact.ByteLength == a.ActualSize;
+
+    // All collections reaching this helper are bounded by TooLarge. Index exact
+    // IDs once, so duplicate IDs (including cross-kind duplicates) cannot supply provenance.
+    private static IReadOnlyList<ComparisonStageObservation> ObserveStages(
+        StudioWorkspaceSession session, HwirGraphCapture? graph, CancellationToken token)
+    {
+        var declared = new Dictionary<string, StudioArtifactReference?>(StringComparer.Ordinal);
+        var inspected = new Dictionary<string, StudioArtifactInspection?>(StringComparer.Ordinal);
+        foreach (var item in session.Project.Artifacts)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!declared.TryAdd(item.Id, item)) declared[item.Id] = null;
+        }
+        foreach (var item in session.Artifacts)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!inspected.TryAdd(item.Artifact.Id, item)) inspected[item.Artifact.Id] = null;
+        }
+        StudioArtifactInspection? ExactId(string id) =>
+            declared.TryGetValue(id, out var reference) && reference is not null &&
+            inspected.TryGetValue(id, out var item) && item is not null &&
+            item.Artifact == reference && Exact(item) ? item : null;
+
+        const string publication = "Publication-wide only";
+        const string selected = "Selected root only";
+        const string unknown = "NotEstablished";
+        bool explicitRoot = session.SelectedCSharpHlsRootId is not null;
+        ComparisonStageObservation Single(string stage, string scope, StudioArtifactInspection item) =>
+            new(stage, scope, "Inspected bytes only", 1, item.Artifact.Id,
+                item.ActualSha256.ToLowerInvariant(), item.ActualSize);
+        ComparisonStageObservation Inventory(string stage, params StudioArtifactKind[] kinds)
+        {
+            // Include declarations without matching inspections as well as inspections
+            // without declarations. Neither may be silently dropped from the count.
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in session.Project.Artifacts)
+            {
+                token.ThrowIfCancellationRequested();
+                if (kinds.Contains(item.Kind)) ids.Add(item.Id);
+            }
+            foreach (var item in session.Artifacts)
+            {
+                token.ThrowIfCancellationRequested();
+                if (kinds.Contains(item.Artifact.Kind)) ids.Add(item.Artifact.Id);
+            }
+            if (ids.Count == 0) return new(stage, publication, "NoArtifact", null);
+            StudioArtifactInspection? single = null;
+            foreach (string id in ids)
+            {
+                token.ThrowIfCancellationRequested();
+                var item = ExactId(id);
+                if (item is null || !kinds.Contains(item.Artifact.Kind))
+                    return new(stage, publication, "Ambiguous or unpinned artifact", null);
+                single = item;
+            }
+            return ids.Count == 1
+                ? Single(stage, publication, single!)
+                : new(stage, publication, "Inspected bytes only; multiple artifacts", ids.Count);
+        }
+
+        string graphScope = explicitRoot ? selected : publication;
+        var hwir = graph is not null && ExactId(graph.ArtifactId) is { } graphItem
+            ? Single("HWIR", graphScope, graphItem)
+            : new ComparisonStageObservation("HWIR", graphScope, unknown, null);
+
+        ComparisonStageObservation rtl;
+        if (!explicitRoot)
+            rtl = Inventory("RTL", StudioArtifactKind.SystemVerilog);
+        else
+        {
+            var roots = session.CSharpHlsDesignIndex?.Roots.Where(r =>
+                r.RootId == session.SelectedCSharpHlsRootId).Take(2).ToArray();
+            var root = roots is { Length: 1 } && graph?.SelectedRootId == session.SelectedCSharpHlsRootId
+                ? roots[0] : null;
+            var item = root?.RtlArtifactId is { } id ? ExactId(id) : null;
+            rtl = root?.RtlStatus == "CandidateOnly" && item is not null &&
+                item.Artifact.Kind == StudioArtifactKind.SystemVerilog && item.ActualSize > 0 &&
+                string.Equals(root.RtlSha256, item.ActualSha256, StringComparison.OrdinalIgnoreCase)
+                ? Single("RTL", selected, item)
+                : new("RTL", selected, root?.RtlStatus is "NotRun" or "Refused"
+                    ? "Producer-declared " + root.RtlStatus + "; no selected RTL bytes"
+                    : unknown, null);
+        }
+
+        ComparisonStageObservation[] stages =
+        [
+            Inventory("Sources", StudioArtifactKind.SourceInventory, StudioArtifactKind.CapturedSources),
+            Inventory("Bindings", StudioArtifactKind.HardwareBindings),
+            hwir,
+            Inventory("Optimization", StudioArtifactKind.Mlir),
+            rtl,
+            Inventory("Simulation", StudioArtifactKind.VcdWaveform, StudioArtifactKind.FstWaveform,
+                StudioArtifactKind.RetireTrace),
+            Inventory("Verification", StudioArtifactKind.VerificationReport),
+            new("Physical", "Target scope not established", "Not assessed", null)
+        ];
+        token.ThrowIfCancellationRequested();
+        return Array.AsReadOnly(stages);
+    }
 
     private static ComparisonSideInventory Inspect(SnapshotSide side, bool overBudget,
         CancellationToken token)
@@ -238,7 +359,8 @@ public static class ComparisonProjection
             SelectedRootId = exactGraph ? capture!.SelectedRootId : null,
             DeclaredCanonicalHwirSha256 = exactGraph && Sha(capture!.CanonicalHwirSha256)
                 ? capture.CanonicalHwirSha256 : null,
-            InspectedGraphBytes = exactGraph ? capture!.Size : null
+            InspectedGraphBytes = exactGraph ? capture!.Size : null,
+            StageObservations = ObserveStages(s, exactGraph ? capture : null, token)
         };
     }
 }

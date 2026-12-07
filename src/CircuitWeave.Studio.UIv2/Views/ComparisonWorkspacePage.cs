@@ -154,7 +154,20 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
                         TextBlock("UI structural count · Nodes: " + (s.ObservedNodes?.ToString() ?? "Unknown") +
                             " · Edges: " + (s.ObservedEdges?.ToString() ?? "Unknown") +
                             " · Loader artifact rows: " + s.ArtifactCount),
-                        TextBlock("Not digest+size bound: " + (s.NotDigestBound?.ToString() ?? "Unknown")))
+                        TextBlock("Not digest+size bound: " + (s.NotDigestBound?.ToString() ?? "Unknown")),
+                        TextBlock("Stage artifacts · independent observations · execution NotRun").Bold(),
+                        s.StageObservations.Count == 0
+                            ? TextBlock("Stage observations unavailable within comparison budget.")
+                            : VStack(4, ForEach(s.StageObservations, (stage, index) =>
+                                VStack(2,
+                                    TextBlock(stage.Stage + " · " + stage.Scope).Bold(),
+                                    TextBlock(stage.State + " · exact artifact count: " +
+                                        (stage.ArtifactCount?.ToString() ?? "Unknown")),
+                                    stage.ArtifactId is null ? Empty() :
+                                        TextBlock(UiSafetyPolicy.Preview(stage.ArtifactId, 96) + " · " +
+                                            stage.Bytes + " bytes · raw SHA-256 " + stage.RawSha256)
+                                            .FontSize(11))
+                                .WithKey(index.ToString()))))
             ).Padding(10)).Background(Theme.CardBackground);
 
         Element Unmapped(ComparisonInventory current)

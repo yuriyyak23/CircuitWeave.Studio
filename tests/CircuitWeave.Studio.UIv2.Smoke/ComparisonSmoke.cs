@@ -169,6 +169,64 @@ internal static class ComparisonSmoke
             Check(cancelled, "E cancelled comparison does not return a result");
         }
 
+        // Stage observations are scoped artifact identities, not replay receipts.
+        var rtlRef = new StudioArtifactReference("rtl", StudioArtifactKind.SystemVerilog,
+            "private-rtl.sv", new string('f', 64), 8);
+        var mlirRef = new StudioArtifactReference("mlir", StudioArtifactKind.Mlir,
+            "private-mlir.mlir", new string('e', 64), 9);
+        StudioArtifactInspection Inspect(StudioArtifactReference item) =>
+            new(item, "TEST-ONLY/" + item.RelativePath, item.Sha256!, true, item.ByteLength!.Value);
+        var stageRoot = root with { RtlArtifactId = rtlRef.Id, RtlSha256 = rtlRef.Sha256,
+            RtlStatus = "CandidateOnly" };
+        var stageSession = scoped with {
+            Project = scoped.Project with { Artifacts = [.. scoped.Project.Artifacts, rtlRef, mlirRef] },
+            Artifacts = [.. scoped.Artifacts, Inspect(rtlRef), Inspect(mlirRef)],
+            CSharpHlsDesignIndex = design with { Roots = [stageRoot, root with { RootId = "root-b" }] }
+        };
+        ComparisonSideInventory StageSide(StudioWorkspaceSession session) =>
+            ComparisonProjection.Build(new(new(session, 1), new(session, 2))).Primary;
+        ComparisonStageObservation Stage(ComparisonSideInventory side, string name) =>
+            side.StageObservations.Single(row => row.Stage == name);
+        var observations = StageSide(stageSession);
+        Check(observations.StageObservations.Count == 8 &&
+            Stage(observations, "HWIR").Scope == "Selected root only" &&
+            Stage(observations, "RTL") is { ArtifactCount: 1, ArtifactId: "rtl", Bytes: 8 } &&
+            Stage(observations, "RTL").RawSha256 == rtlRef.Sha256 &&
+            Stage(observations, "Optimization").Scope == "Publication-wide only" &&
+            Stage(observations, "Physical").ArtifactCount is null,
+            "E stage inventory exposes only exact scoped artifact facts");
+        var otherStages = StageSide(stageSession with { SelectedCSharpHlsRootId = "root-b" });
+        Check(Stage(otherStages, "RTL").ArtifactId is null &&
+            Stage(otherStages, "RTL").State.StartsWith("Producer-declared NotRun", StringComparison.Ordinal),
+            "E missing selected root RTL never falls back to another publication artifact");
+        var driftStages = StageSide(stageSession with {
+            Artifacts = [.. scoped.Artifacts, Inspect(rtlRef) with { ActualSha256 = canonical }, Inspect(mlirRef)]
+        });
+        Check(Stage(driftStages, "RTL").ArtifactCount is null &&
+            Stage(driftStages, "RTL").RawSha256 is null, "E selected RTL byte drift refuses provenance");
+        var duplicateStages = StageSide(stageSession with {
+            Artifacts = [.. stageSession.Artifacts, Inspect(mlirRef) with { Artifact = mlirRef with {
+                Kind = StudioArtifactKind.SystemVerilog } }]
+        });
+        Check(Stage(duplicateStages, "Optimization").ArtifactCount is null,
+            "E cross-kind duplicate artifact ID cannot supply stage provenance");
+        var missingStages = StageSide(stageSession with { Artifacts = [.. scoped.Artifacts, Inspect(rtlRef)] });
+        Check(Stage(missingStages, "Optimization").State == "Ambiguous or unpinned artifact" &&
+            Stage(missingStages, "Optimization").ArtifactCount is null &&
+            Stage(missingStages, "Verification").State == "NoArtifact",
+            "E missing declared inspection differs from absent stage role");
+        Check(overBudgetReport.Primary.StageObservations.Count == 0 &&
+            overBudgetReport.Secondary.StageObservations.Count == 0,
+            "E over-budget sessions do not expose partial stage provenance");
+        string stagePreview = ComparisonProjection.Build(new(new(stageSession, 1), new(stageSession, 2)))
+            .PreviewMarkdown();
+        Check(stagePreview.Contains("Stage artifact observations only", StringComparison.Ordinal) &&
+            stagePreview.Contains("Publication-wide only", StringComparison.Ordinal) &&
+            !stagePreview.Contains("private-rtl.sv", StringComparison.Ordinal) &&
+            !stagePreview.Contains("private-mlir.mlir", StringComparison.Ordinal) &&
+            !stagePreview.Contains("root-a", StringComparison.Ordinal),
+            "E stage export disclaims execution and excludes paths and root IDs");
+
         ComparisonArtifactRow graphRow = report.Primary.Artifacts.Single();
         ReviewBookmarkTarget? bookmark = ReviewBookmarkTarget.Capture(accepted.Primary, graphRow);
         var replacement = Capture("project-a", 'a');
