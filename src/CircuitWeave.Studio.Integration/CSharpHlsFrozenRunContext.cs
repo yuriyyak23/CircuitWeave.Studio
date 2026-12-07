@@ -1,0 +1,182 @@
+using System.Security.Cryptography;
+
+namespace CircuitWeave.Studio.Integration;
+
+/// <summary>Local correlation to the caller's existing operation ticket, not a
+/// new ticket issuer. SHELL must still check its actual ownership/current gate.
+/// Selection strings are opaque exact identities, not paths to be opened or
+/// a supported semantic vocabulary.</summary>
+public sealed record StudioRunSelectionIdentity(
+    int OperationEpoch, CancellationToken OperationToken, string ProjectId, string ProjectNodeId,
+    string TargetFramework, string Configuration, string SemanticRoot, string SemanticSignature,
+    string IntentId);
+
+/// <summary>Additional independently pinned local input identities. Null receipt
+/// means absent, not validated or inapplicable. Applicability and authority are
+/// external decisions. Capture, semantic context, firtool runtime and receipts
+/// keep their existing separate digest domains; no new wire field.</summary>
+public sealed record StudioRunCapturePins(
+    string RequestSchema, string CaptureSha256, string SemanticContextSha256,
+    string FirtoolRuntimeIdentitySha256, string? ProjectCaptureReceiptSha256 = null,
+    string? GeneratorRouteReceiptSha256 = null);
+
+public enum StudioFrozenRunRefusal
+{
+    InvalidRequestedMode, InvalidSelection, OperationCancelled, InvalidScope,
+    UnsupportedPolicySchema, InvalidRuntimePins, InvalidRequestPins,
+    InvalidCapturePins, InconsistentPins, OperationMismatch, SelectionMismatch,
+    ScopeMismatch, RuntimePinsMismatch, RequestPinsMismatch, CapturePinsMismatch,
+    RequestBytesMismatch, SnapshotBytesMismatch, SessionBytesMismatch, SessionRefused
+}
+
+/// <summary>Identity-only D-stage context for an explicit policy request. No
+/// execution grant, approved capability, accepted result, effective mode, replay
+/// lock or publication. Does not own bytes, process handles or UI lifecycle.
+/// Only the current caller-owned operation and verified actual inputs can be
+/// compared; this local comparison never replaces owner approval/read-at-use.</summary>
+public sealed class StudioCSharpHlsFrozenRunContext
+{
+    private StudioCSharpHlsFrozenRunContext(StudioRunSelectionIdentity selection,
+        StudioRunPolicyCapabilityScope scope, StudioRunPolicyCapabilityPins runtimePins,
+        StudioRunPolicyRequestPins requestPins, StudioRunCapturePins capturePins,
+        StudioCSharpHlsRunPolicySession expectedSession)
+    {
+        Selection = selection;
+        Scope = scope;
+        RuntimePins = runtimePins;
+        RequestPins = requestPins;
+        CapturePins = capturePins;
+        ExpectedSession = expectedSession;
+    }
+
+    public StudioRunSelectionIdentity Selection { get; }
+    public StudioRunPolicyCapabilityScope Scope { get; }
+    public StudioRunPolicyCapabilityPins RuntimePins { get; }
+    public StudioRunPolicyRequestPins RequestPins { get; }
+    public StudioRunCapturePins CapturePins { get; }
+    public StudioCSharpHlsRunPolicySession ExpectedSession { get; }
+    public StudioCSharpHlsValidationMode RequestedMode => Scope.Mode;
+    public StudioRunPolicyRouteStatus RouteStatus => CSharpHlsRunPolicyCompatibility.AssessRoute(RequestedMode);
+
+    /// <summary>Freeze independently selected identity after capture and request
+    /// preparation, not before actual inputs exist. Byte spans must be stable for
+    /// the call (caller owns their storage). snapshotBytes are the exact Core
+    /// snapshot digest-domain bytes, never a reserialization guessed by Studio.
+    /// No schema/semantic validation of request or snapshot is performed here.
+    /// No bytes are retained. Even success keeps explicit route refused.</summary>
+    public static bool TryFreeze(StudioCSharpHlsValidationMode? requestedMode,
+        StudioRunSelectionIdentity? selection, StudioRunPolicyCapabilityScope? scope,
+        StudioRunPolicyCapabilityPins? runtimePins, StudioRunPolicyRequestPins? requestPins,
+        StudioRunCapturePins? capturePins, ReadOnlySpan<byte> requestBytes,
+        ReadOnlySpan<byte> snapshotBytes, ReadOnlySpan<byte> sessionBytes,
+        out StudioCSharpHlsFrozenRunContext? context, out StudioFrozenRunRefusal? refusal)
+    {
+        context = null;
+        refusal = Validate(requestedMode, selection, scope, runtimePins, requestPins,
+            capturePins, out StudioCSharpHlsRunPolicySession? expectedSession);
+        if (refusal is not null) return false;
+        StudioCSharpHlsFrozenRunContext candidate = new(selection!, scope!, runtimePins!,
+            requestPins!, capturePins!, expectedSession!);
+        refusal = candidate.CheckInputBytes(requestBytes, snapshotBytes, sessionBytes);
+        if (refusal is not null) return false;
+        context = candidate;
+        return true;
+    }
+
+    /// <summary>Compare current independently supplied identities against this
+    /// frozen context. An exact match means equality only, not current ticket
+    /// ownership, supported scope, approval, launch or output admission.
+    /// Recheck actual bytes separately using CheckInputBytes.</summary>
+    public StudioFrozenRunRefusal? RecheckIdentity(StudioCSharpHlsValidationMode? requestedMode,
+        StudioRunSelectionIdentity? selection, StudioRunPolicyCapabilityScope? scope,
+        StudioRunPolicyCapabilityPins? runtimePins, StudioRunPolicyRequestPins? requestPins,
+        StudioRunCapturePins? capturePins)
+    {
+        if (Selection.OperationToken.IsCancellationRequested)
+            return StudioFrozenRunRefusal.OperationCancelled;
+        StudioFrozenRunRefusal? invalid = Validate(requestedMode, selection, scope, runtimePins,
+            requestPins, capturePins, out _);
+        if (invalid is not null) return invalid;
+        if (Selection.OperationEpoch != selection!.OperationEpoch ||
+            Selection.OperationToken != selection.OperationToken)
+            return StudioFrozenRunRefusal.OperationMismatch;
+        if (Selection != selection) return StudioFrozenRunRefusal.SelectionMismatch;
+        if (Scope != scope) return StudioFrozenRunRefusal.ScopeMismatch;
+        if (RuntimePins != runtimePins) return StudioFrozenRunRefusal.RuntimePinsMismatch;
+        if (RequestPins != requestPins) return StudioFrozenRunRefusal.RequestPinsMismatch;
+        if (CapturePins != capturePins) return StudioFrozenRunRefusal.CapturePinsMismatch;
+        return Selection.OperationToken.IsCancellationRequested ? StudioFrozenRunRefusal.OperationCancelled : null;
+    }
+
+    /// <summary>Diagnostic raw-byte identity check; no file opens or retained
+    /// byte buffers. Call with independently captured stable actual bytes.
+    /// Request/snapshot budget reuses the existing request inspection bound.
+    /// Session parsing and hashing share the same bounded private bytes.
+    /// A matching policy pair may only be read by the existing diagnostic reader.</summary>
+    public StudioFrozenRunRefusal? CheckInputBytes(ReadOnlySpan<byte> requestBytes,
+        ReadOnlySpan<byte> snapshotBytes, ReadOnlySpan<byte> sessionBytes)
+    {
+        if (Selection.OperationToken.IsCancellationRequested)
+            return StudioFrozenRunRefusal.OperationCancelled;
+        if (!MatchesBytes(requestBytes, RequestPins.RequestSha256))
+            return StudioFrozenRunRefusal.RequestBytesMismatch;
+        if (!MatchesBytes(snapshotBytes, RequestPins.SnapshotSha256))
+            return StudioFrozenRunRefusal.SnapshotBytesMismatch;
+        if (sessionBytes.Length is < 1 or > CSharpHlsRunPolicyReader.MaximumBytes)
+            return StudioFrozenRunRefusal.SessionRefused;
+        byte[] frozenSession = sessionBytes.ToArray();
+        if (Convert.ToHexStringLower(SHA256.HashData(frozenSession)) != RequestPins.SessionBytesSha256)
+            return StudioFrozenRunRefusal.SessionBytesMismatch;
+        try
+        {
+            if (CSharpHlsRunPolicyReader.ReadSession(frozenSession, RequestedMode.ToString()) != ExpectedSession)
+                return StudioFrozenRunRefusal.SessionRefused;
+        }
+        catch (InvalidDataException) { return StudioFrozenRunRefusal.SessionRefused; }
+        return Selection.OperationToken.IsCancellationRequested ? StudioFrozenRunRefusal.OperationCancelled : null;
+    }
+
+    private static StudioFrozenRunRefusal? Validate(StudioCSharpHlsValidationMode? mode,
+        StudioRunSelectionIdentity? selection, StudioRunPolicyCapabilityScope? scope,
+        StudioRunPolicyCapabilityPins? runtime, StudioRunPolicyRequestPins? request,
+        StudioRunCapturePins? capture, out StudioCSharpHlsRunPolicySession? expected)
+    {
+        expected = null;
+        if (mode is null || !Enum.IsDefined(mode.Value)) return StudioFrozenRunRefusal.InvalidRequestedMode;
+        if (selection is null || selection.OperationEpoch <= 0 || !selection.OperationToken.CanBeCanceled ||
+            !CSharpHlsRunPolicyCapability.Text(selection.ProjectId) ||
+            !CSharpHlsRunPolicyCapability.Text(selection.ProjectNodeId) ||
+            !CSharpHlsRunPolicyCapability.Text(selection.TargetFramework) ||
+            !CSharpHlsRunPolicyCapability.Text(selection.Configuration) ||
+            !CSharpHlsRunPolicyCapability.Text(selection.SemanticRoot) ||
+            !CSharpHlsRunPolicyCapability.Text(selection.SemanticSignature) ||
+            !CSharpHlsRunPolicyCapability.Text(selection.IntentId))
+            return StudioFrozenRunRefusal.InvalidSelection;
+        if (selection.OperationToken.IsCancellationRequested) return StudioFrozenRunRefusal.OperationCancelled;
+        if (!CSharpHlsRunPolicyCapability.ValidScope(scope) || scope!.Mode != mode.Value)
+            return StudioFrozenRunRefusal.InvalidScope;
+        if (scope.PolicySchema != CSharpHlsRunPolicyReader.Schema)
+            return StudioFrozenRunRefusal.UnsupportedPolicySchema;
+        if (!CSharpHlsRunPolicyCapability.ValidPins(runtime)) return StudioFrozenRunRefusal.InvalidRuntimePins;
+        if (!CSharpHlsRunPolicyCompatibility.TryGetExpectedSession(mode.Value, request, out expected))
+            return StudioFrozenRunRefusal.InvalidRequestPins;
+        if (request!.SemanticProfile != scope.SemanticProfile ||
+            request.ProducerImageSha256 != runtime!.ProducerImageSha256 ||
+            request.ProducerSourceSnapshotSha256 != runtime.ProducerSourceSnapshotSha256)
+            return StudioFrozenRunRefusal.InconsistentPins;
+        if (capture is null || !CSharpHlsRunPolicyCapability.Text(capture.RequestSchema) ||
+            !CSharpHlsRunPolicyCompatibility.IsLowerSha256(capture.CaptureSha256) ||
+            !CSharpHlsRunPolicyCompatibility.IsLowerSha256(capture.SemanticContextSha256) ||
+            !CSharpHlsRunPolicyCompatibility.IsLowerSha256(capture.FirtoolRuntimeIdentitySha256) ||
+            (capture.ProjectCaptureReceiptSha256 is not null &&
+                !CSharpHlsRunPolicyCompatibility.IsLowerSha256(capture.ProjectCaptureReceiptSha256)) ||
+            (capture.GeneratorRouteReceiptSha256 is not null &&
+                !CSharpHlsRunPolicyCompatibility.IsLowerSha256(capture.GeneratorRouteReceiptSha256)))
+            return StudioFrozenRunRefusal.InvalidCapturePins;
+        return null;
+    }
+
+    private static bool MatchesBytes(ReadOnlySpan<byte> bytes, string sha) =>
+        bytes.Length is > 0 and <= StudioCSharpHlsRequestCaptureScope.MaximumRequestBytes &&
+        Convert.ToHexStringLower(SHA256.HashData(bytes)) == sha;
+}
