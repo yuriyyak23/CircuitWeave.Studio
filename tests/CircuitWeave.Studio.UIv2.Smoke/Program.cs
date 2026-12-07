@@ -95,10 +95,12 @@ if (args.Length == 0)
 
     RunLaneSmoke(nameof(ShellModePreferenceGrammarSmoke), () => checks += ShellModePreferenceGrammarSmoke.Run());
     RunLaneSmoke(nameof(EngineeringReadOnlySmoke), () => checks += EngineeringReadOnlySmoke.Run());
+    RunLaneSmoke(nameof(EngineeringSourcePinSmoke), () => checks += EngineeringSourcePinSmoke.Run());
     RunLaneSmoke(nameof(PrototypeSourceAdmissionChecks), () => checks += PrototypeSourceAdmissionChecks.Run());
     RunLaneSmoke(nameof(PrototypeArtifactScopeChecks), () => checks += PrototypeArtifactScopeChecks.Run());
     RunLaneSmoke(nameof(QualificationScopeProjectionSmoke), () => QualificationScopeProjectionSmoke.Run(Check));
     RunLaneSmoke(nameof(FpgaQualificationScopeSmoke), () => FpgaQualificationScopeSmoke.Run(Check));
+    RunLaneSmoke(nameof(AsicQualificationScopeSmoke), () => AsicQualificationScopeSmoke.Run(Check));
 }
 
 checks += await RunPolicyCompatibilitySmoke.RunAsync();
