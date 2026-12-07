@@ -70,7 +70,9 @@ internal static class PrototypeArtifactScopeChecks
             RtlWorkspaceProjection.DescribeScope(partial, [], false).StartsWith("NotRun") &&
             HwirGraphCapture.Inspect(partial, 7).Capture is not null,
             "partial HWIR has no substituted RTL");
-        var mixed = selected with { CSharpHlsDesignIndex = idx with { Roots = [root0, root1 with { RtlSha256 = c }] } } };
+        var mixedRoot = root1 with { RtlSha256 = c };
+        var mixedIndex = idx with { Roots = [root0, mixedRoot] };
+        var mixed = selected with { CSharpHlsDesignIndex = mixedIndex };
         Check(!RtlWorkspaceProjection.From(mixed, 7).Single().CanDisplay &&
             RtlWorkspaceProjection.From(selected with { RtlPreviews = [Preview(r0)] }, 7).All(row => !row.CanDisplay),
             "mixed digest and missing selected preview refused");
@@ -82,6 +84,41 @@ internal static class PrototypeArtifactScopeChecks
         Check(RtlWorkspaceProjection.DescribeScope(selected, docs, true).StartsWith("Stale") &&
             RtlWorkspaceProjection.DescribeScope(selected, docs, false).Contains("proof NotRun"),
             "scope never promotes qualification or stale state");
+        var refusedRoot = root1 with
+        {
+            RtlStatus = "Refused", RtlArtifactId = null, RtlSha256 = null,
+            RtlCode = "CWHLS2105"
+        };
+        var refusedIndex = idx with { Roots = [root0, refusedRoot] };
+        var refused = selected with { CSharpHlsDesignIndex = refusedIndex };
+        Check(RtlWorkspaceProjection.From(refused, 7).Count == 0 &&
+            RtlWorkspaceProjection.DescribeScope(refused, [], false).StartsWith("Refused"),
+            "refused RTL never substitutes another root");
+
+        var duplicateRtl = selected with
+        {
+            Artifacts = [Inspect(h0), Inspect(h1), Inspect(r0), Inspect(r1), Inspect(r1)]
+        };
+        var duplicateDocs = RtlWorkspaceProjection.From(duplicateRtl, 7);
+        Check(duplicateDocs.Count == 2 && duplicateDocs.All(row => !row.CanDisplay),
+            "duplicate inspected RTL identities cannot display");
+
+        var missingRtl = selected with { Artifacts = [Inspect(h0), Inspect(h1), Inspect(r0)] };
+        Check(RtlWorkspaceProjection.From(missingRtl, 7).Count == 0 &&
+            RtlWorkspaceProjection.DescribeScope(missingRtl, [], false).StartsWith("Unavailable"),
+            "missing selected artifact never displays sibling RTL");
+
+        // A re-selected root is still a new graph view, even at the same UI revision.
+        var reselected = selected with { Graph = Graph("m1") };
+        Check(!second!.IsCurrent(reselected, 7) &&
+            HwirGraphCapture.Inspect(reselected, 7).Capture?.IsCurrent(reselected, 7) == true,
+            "repeat root selection retires previous graph reference");
+
+        var nextDocs = RtlWorkspaceProjection.From(selected, 8);
+        Check(nextDocs.Count == 1 && nextDocs[0].Identity.Revision == 8 &&
+            RtlArtifactSelection.Resolve(nextDocs, "fixture", 8, docs[0].Identity, false) is null,
+            "new revision refuses prior RTL identity");
+
         return count;
     }
 }
