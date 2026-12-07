@@ -373,6 +373,9 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             (Props.Handoff?.IsCurrent(Props.Session, Props.Revision, Props.Stale) == true
                 ? Props.Handoff.TopHint : "");
         bool coreHlsPhysicalTargetMissing = experimentInput?.ProducerRootId is not null;
+        FpgaQualificationScope fpgaScope = FpgaQualificationProjection.Build(Props.Session,
+            Props.Revision, Props.Stale, experimentInput, experimentTop, Props.YosysResult,
+            Props.NextpnrResult, observed, runSelection);
         // These are operation-level states, not percentages or current-file telemetry.
         var runningOperations = new List<string>();
         var cancellationActions = new List<Action>();
@@ -455,9 +458,13 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         Element FpgaResources(NextpnrWslPhysicalResult r)
         {
             var metrics = PhysicalExperimentSummary.NextpnrResources(r);
-            return metrics.Count == 0 ? TextBlock(L("No resource measurements available"))
-                : Table(metrics.Select(m => (m.Name, (string?)(m.Used.ToString(CultureInfo.InvariantCulture) +
-                    " / " + m.Available.ToString(CultureInfo.InvariantCulture)), L("Used / available · boardless"))).ToArray());
+            return VStack(4,
+                TextBlock("CW-INT-15: " + fpgaScope.PlaceRoute.Relation +
+                    " · experimental observations only; no current target acceptance")
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                metrics.Count == 0 ? TextBlock(L("No resource measurements available"))
+                    : Table(metrics.Select(m => (m.Name, (string?)(m.Used.ToString(CultureInfo.InvariantCulture) +
+                        " / " + m.Available.ToString(CultureInfo.InvariantCulture)), L("Used / available · boardless"))).ToArray()));
         }
         Element YosysMetrics(YosysWslStructuralResult r)
         {
@@ -478,6 +485,8 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         {
             experimentResult = Section("▦", L("Synthesis results"),
                 Receipt(runResult.Status, runResult.Message, () => PhysicalExperimentSummary.Yosys(runResult)),
+                fpga ? TextBlock("FPGA synthesis scope: " + fpgaScope.Synthesis.Relation + " · Unqualified")
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap) : Empty(),
                 YosysMetrics(runResult),
                 Evidence(VStack(4,
                 InspectorLine(L("Run artifact ID"), runResult.ArtifactId),
@@ -700,6 +709,42 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 : "ASIC sample experiments only; project timing, PEX and signoff not admitted."))
                 .FontSize(12).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap));
 
+        Element FpgaStage(string name, FpgaExperimentScope stage) => VStack(3,
+            TextBlock(name + " · " + stage.Outcome + " · " + stage.Relation)
+                .Bold().TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+            InspectorField("Experiment artifact / top", (stage.ArtifactId ?? "Unknown") + " / " + (stage.Top ?? "Unknown")),
+            InspectorField("RTL input SHA", stage.RtlSha256),
+            InspectorField("Netlist SHA", stage.NetlistSha256),
+            InspectorField("Tool version / executable SHA", (stage.ToolVersion ?? "Unknown") + " / " + (stage.ToolSha256 ?? "Unknown")),
+            InspectorField("Runtime SHA", stage.RuntimeSha256));
+        Element FpgaQualificationPanel() => Section("≡", "FPGA · CW-INT-15 · Qualification",
+            TextBlock(fpgaScope.Gate + " · authority " + fpgaScope.Authority +
+                " · independent decision " + fpgaScope.IndependentDecision)
+                .Bold().TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+            TextBlock("MatchingInputOnly compares artifact/top/RTL/netlist metadata, not run, device, clock, board or proof. No FPGA target approval.")
+                .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+            InspectorField("Current experiment RTL / top", (experimentInput?.ArtifactId ?? "Unknown") + " / " + experimentTop),
+            InspectorField("Current experiment RTL SHA", experimentInput?.Sha256),
+            FpgaStage("HX-family synthesis observation", fpgaScope.Synthesis),
+            FpgaStage("Boardless HX8K/CT256 P&R observation", fpgaScope.PlaceRoute),
+            InspectorField(fpgaScope.EmptyExperimentPcf ? "Empty experiment PCF SHA (not board constraints)" : "PCF SHA (board constraints not established)", fpgaScope.PcfSha256),
+            InspectorField("ASC output SHA", fpgaScope.AscSha256),
+            InspectorField("P&R report SHA", fpgaScope.ReportSha256),
+            InspectorField("Qualified device / board / clock / run binding",
+                fpgaScope.QualifiedDevice + " / " + fpgaScope.Board + " / " + fpgaScope.Clock + " / " + fpgaScope.RunBinding),
+            InspectorField("Independent STA / board acceptance", fpgaScope.Sta + " / " + fpgaScope.BoardAcceptance),
+            fpgaScope.ReportObservation is { } report
+                ? VStack(3,
+                    TextBlock("Selected EXT13 report only · Unqualified · separate scope").Bold(),
+                    InspectorField("Target / run", report.Pins.TargetId + " / " + report.Pins.RunId),
+                    InspectorField("Snapshot SHA", report.Pins.SnapshotSha256),
+                    InspectorField("Device SHA", report.Pins.DeviceSha256),
+                    InspectorField("Constraints SHA", report.Pins.ConstraintsSha256),
+                    InspectorField("Netlist SHA", report.Pins.NetlistSha256),
+                    InspectorField("Report SHA", report.ReportSha256))
+                : TextBlock("No selected current FPGA EXT13 report; no scope is inferred from report names.")
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap));
+
         Element overview = VStack(12,
             Section(fpga ? "▥" : "▣", fpga ? "FPGA · iCE40" : "ASIC · SKY130 HD",
                 TextBlock(L(fpga
@@ -714,6 +759,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                     : "Cleanup unconfirmed. Further physical experiments are blocked in this Studio session. Inspect host cleanup.")
                     .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
                 : Empty(),
+            fpga ? FpgaQualificationPanel() : Empty(),
             experimentPanel, experimentResult, nextpnrResult, openRoadResult,
             evidence || experimentInput is null
                 ? Section("≡", L("Publication prerequisites"), prerequisiteTable, netlistSummary) : Empty(),
