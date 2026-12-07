@@ -1,5 +1,6 @@
-using System.Security.Cryptography;
 using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Model;
+using CircuitWeave.Studio.Model.SecureArtifacts;
 
 namespace CircuitWeave.Studio.Integration;
 
@@ -10,16 +11,29 @@ public static class CSharpHlsRootSelection
         StudioWorkspaceSession session, string rootId, CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(session);
-        StudioCSharpHlsDesignIndex? index = session.CSharpHlsDesignIndex;
-        StudioCSharpHlsRoot? root = index?.Roots.SingleOrDefault(item => item.RootId == rootId);
-        if (root is null) return new(null, "The selected C# HLS root is not in this accepted publication.");
+        token.ThrowIfCancellationRequested();
+        try { return await SelectCoreAsync(session, rootId, token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+            NotSupportedException or ArgumentException or InvalidOperationException or System.Security.SecurityException)
+        { return new(null, ex.Message); }
+    }
+
+    private static async Task<StudioLoadResult<StudioWorkspaceSession>> SelectCoreAsync(
+        StudioWorkspaceSession session, string rootId, CancellationToken token)
+    {
+        StudioCSharpHlsRoot[] matches = session.CSharpHlsDesignIndex?.Roots
+            .Where(item => item.RootId == rootId).Take(2).ToArray() ?? [];
+        if (matches.Length != 1)
+            return new(null, "The selected C# HLS root is absent or ambiguous in this accepted publication.");
+        StudioCSharpHlsRoot root = matches[0];
         if (root.Status != "CandidateHwirPublished" || root.HwirArtifactId is null || root.HwirSha256 is null)
             return new(null, root.Message);
         StudioArtifactInspection? hwir = Unique(session, root.HwirArtifactId, StudioArtifactKind.HardwareIr);
         if (hwir is null) return new(null, "The selected HWIR is not a unique manifest-admitted artifact.");
-        byte[] bytes = await ReadPinnedAsync(hwir, token).ConfigureAwait(false);
-        StudioLoadResult<StudioGraphSnapshot> graph = await new HwirGraphImport()
-            .ReadAsync(hwir.AbsolutePath, token).ConfigureAwait(false);
+        StudioVerifiedArtifact bytes = await ReadPinnedAsync(session, hwir, root.HwirSha256, token)
+            .ConfigureAwait(false);
+        StudioLoadResult<StudioGraphSnapshot> graph = new HwirGraphImport().ReadVerifiedSnapshot(bytes, token);
         if (!graph.Success || graph.Value is null) return new(null, graph.Error ?? "Selected HWIR was rejected.");
         if (root.ExactRtlLocation is { } exactLocation && graph.Value.Nodes.Count(node =>
                 node.Id == "hwir:" + exactLocation.HwirOutputNodeId) != 1)
@@ -32,24 +46,28 @@ public static class CSharpHlsRootSelection
             StudioArtifactInspection? rtl = Unique(session, rtlId, StudioArtifactKind.SystemVerilog);
             if (rtl is null || !string.Equals(rtl.ActualSha256, rtlSha, StringComparison.OrdinalIgnoreCase))
                 return new(null, "The selected RTL is not uniquely manifest-bound to this root.");
-            byte[] rtlBytes = await ReadPinnedAsync(rtl, token).ConfigureAwait(false);
+            StudioVerifiedArtifact rtlBytes = await ReadPinnedAsync(session, rtl, rtlSha, token)
+                .ConfigureAwait(false);
             rtlPath = rtl.AbsolutePath;
-            if (rtlBytes.Length <= 1_000_000)
+            if (rtlBytes.ByteLength <= 1_000_000)
             {
-                try { rtlText = new System.Text.UTF8Encoding(false, true).GetString(rtlBytes); }
+                try { rtlText = new System.Text.UTF8Encoding(false, true).GetString(rtlBytes.Content.Span); }
                 catch (System.Text.DecoderFallbackException)
                 {
                     if (root.ExactRtlLocation is not null)
                         return new(null, "The exact mapped RTL artifact is not valid UTF-8.");
                 }
             }
-            if (root.ExactRtlLocation is { } endpoint && rtlText is not null &&
-                !CoordinatesMatch(rtlText, endpoint.RtlLine, endpoint.RtlColumn))
+            if (root.ExactRtlLocation is { } endpoint && (rtlText is null ||
+                !CoordinatesMatch(rtlText, endpoint.RtlLine, endpoint.RtlColumn)))
                 return new(null, "The exact mapped RTL signal line is absent from the selected artifact text.");
             rtlPreview = new(rtl.Artifact.Id, rtl.AbsolutePath, rtl.ActualSha256,
                 rtl.HasDeclaredDigest, rtl.ActualSize, rtlText,
                 rtlText is null ? "RTL preview exceeds 1 MiB." : null);
         }
+        if (root.ExactRtlLocation is not null && rtlPreview is null)
+            return new(null, "The exact RTL location has no manifest-bound candidate RTL artifact.");
+        token.ThrowIfCancellationRequested();
         IReadOnlyList<StudioRtlPreview> previews = rtlPreview is null ? Array.Empty<StudioRtlPreview>() : [rtlPreview];
         StudioWorkspaceSession selected = session with
         {
@@ -67,18 +85,39 @@ public static class CSharpHlsRootSelection
 
     private static StudioArtifactInspection? Unique(StudioWorkspaceSession session, string id, StudioArtifactKind kind)
     {
-        StudioArtifactInspection[] rows = session.Artifacts.Where(item => item.Artifact.Id == id && item.Artifact.Kind == kind).ToArray();
-        return rows.Length == 1 ? rows[0] : null;
+        StudioArtifactInspection[] rows = session.Artifacts.Where(item => item.Artifact.Id == id).Take(2).ToArray();
+        StudioArtifactReference[] manifest = session.Project.Artifacts.Where(item => item.Id == id).Take(2).ToArray();
+        return rows.Length == 1 && manifest.Length == 1 && rows[0].Artifact.Kind == kind &&
+            rows[0].Artifact == manifest[0] ? rows[0] : null;
     }
 
-    private static async Task<byte[]> ReadPinnedAsync(StudioArtifactInspection item, CancellationToken token)
+    private static async Task<StudioVerifiedArtifact> ReadPinnedAsync(StudioWorkspaceSession session,
+        StudioArtifactInspection item, string rootSha, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        byte[] bytes = await File.ReadAllBytesAsync(item.AbsolutePath, token).ConfigureAwait(false);
-        string sha = Convert.ToHexString(SHA256.HashData(bytes));
-        if (bytes.LongLength != item.ActualSize || !string.Equals(sha, item.ActualSha256, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("An admitted Core C# HLS artifact changed after the publication was opened.");
-        return bytes;
+        // Raw artifact SHA only: never substitute the canonical/validator digest.
+        // Require independent agreement of the accepted manifest, inspection and root.
+        if (!item.HasDeclaredDigest || item.Artifact.Sha256 is not { Length: 64 } declared ||
+            !declared.All(Uri.IsHexDigit) || item.Artifact.ByteLength != item.ActualSize ||
+            item.ActualSize is < 1 or > StudioSecureArtifactReader.HardMaximumBytes ||
+            !string.Equals(declared, item.ActualSha256, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(declared, rootSha, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The selected root artifact lacks matching bounded manifest and root pins.");
+
+        if (!Path.IsPathFullyQualified(session.ProjectPath))
+            throw new InvalidDataException("The accepted publication path is not absolute.");
+        string directory = Path.GetDirectoryName(session.ProjectPath)
+            ?? throw new InvalidDataException("The accepted publication has no workspace directory.");
+        string displayPath = new WorkspaceArtifactLocator().ResolveExistingPath(directory, item.Artifact);
+        if (!string.Equals(displayPath, item.AbsolutePath, OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            throw new InvalidDataException("The selected root inspection path differs from the admitted manifest path.");
+
+        // ResolveExistingPath is only a display-path check, NOT the authority for
+        // opening bytes. Reuse the loader's no-follow, handle-relative secure read.
+        // Unsupported hosts fail closed; no weaker File.ReadAllBytes fallback.
+        return await new StudioSecureArtifactReader().ReadVerifiedAsync(directory, item.Artifact,
+            StudioSecureArtifactReader.HardMaximumBytes, token).ConfigureAwait(false);
     }
 
     private static bool CoordinatesMatch(string text, int line, int column)
