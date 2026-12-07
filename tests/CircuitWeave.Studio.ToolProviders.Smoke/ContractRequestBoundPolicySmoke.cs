@@ -2,6 +2,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Model.SecureArtifacts;
 
 // Isolated synthetic reader cases; no production discovery or shared fixture mutation.
 // BASE owns registering Run() in the existing smoke entry point.
@@ -78,10 +80,98 @@ internal static class ContractRequestBoundPolicySmoke
         }
         CheckMalformedTextAndRefusalBounds();
         CheckPassiveCapabilityDiagnostics();
+        CheckRootSnapshotAsync().GetAwaiter().GetResult();
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute(null) ==
             StudioRunPolicyRouteStatus.LegacyStrictRouteSupported, "legacy omission preserved");
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute((StudioCSharpHlsValidationMode)99) ==
             StudioRunPolicyRouteStatus.InvalidRequestedMode, "invalid mode cannot fall back");
+    }
+
+    private static async Task CheckRootSnapshotAsync()
+    {
+        // A real temporary artifact, never a project executable. Existing secure
+        // reader supports Windows/Linux x64; unsupported hosts fail closed.
+        string directory = Path.Combine(Path.GetTempPath(), "cw-root-snapshot-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            string path = Path.Combine(directory, "root.json");
+            byte[] original = Encoding.UTF8.GetBytes("""{"schemaVersion":"hwir/v0.1","topModule":"A","modules":[{"id":"A","name":"A"}]}""");
+            byte[] replacement = Encoding.UTF8.GetBytes("""{"schemaVersion":"hwir/v0.1","topModule":"B","modules":[{"id":"B","name":"B"}]}""");
+            Check(original.Length == replacement.Length, "same-length replacement fixture");
+            await File.WriteAllBytesAsync(path, original);
+            StudioArtifactReference reference = new("hwir-root", StudioArtifactKind.HardwareIr,
+                "root.json", Sha(original), original.LongLength);
+            StudioArtifactInspection inspection = new(reference, path, Sha(original), true, original.LongLength);
+            StudioVerifiedArtifact verified = await new StudioSecureArtifactReader().ReadVerifiedAsync(directory, reference);
+            // Deterministic replacement AFTER capture, BEFORE parsing. The legacy
+            // path reader sees B; the verified snapshot reader must see only A.
+            await File.WriteAllBytesAsync(path, replacement);
+            HwirGraphImport importer = new();
+            var changedPath = await importer.ReadAsync(path);
+            var captured = importer.ReadVerifiedSnapshot(verified);
+            Check(changedPath.Success && changedPath.Value!.TopModuleId == "module:B" &&
+                captured.Success && captured.Value!.TopModuleId == "module:A",
+                "verified graph consumes captured bytes even after same-length path replacement");
+            await File.WriteAllBytesAsync(path, original);
+
+            StudioCSharpHlsRoot root = new("root", "CandidateHwirPublished", "ok", "candidate",
+                "A", reference.Id, Sha(original), Sha(original), "NotRun", "Unmapped",
+                null, null, "not-run", "not run");
+            StudioCSharpHlsDesignIndex index = new(CSharpHlsDesignIndexReader.SchemaV2,
+                Snapshot, Source, root.RootId, [root]);
+            StudioProjectManifest manifest = new(StudioContractVersions.Project, "test", "test",
+                [reference], reference.Id);
+            StudioWorkspaceSession session = new(Path.Combine(directory, "studio.project.json"),
+                manifest, captured.Value!, [inspection], null, null, null, null, [],
+                CSharpHlsDesignIndex: index);
+            var selected = await CSharpHlsRootSelection.SelectAsync(session, root.RootId);
+            Check(selected.Success && selected.Value!.Graph.TopModuleId == "module:A" &&
+                selected.Value.SelectedCSharpHlsRootId == root.RootId &&
+                session.SelectedCSharpHlsRootId is null && selected.Value.Graph.Trust == StudioDocumentTrust.StructuralOnly,
+                "selection preserves original accepted session and structural-only graph");
+
+            async Task Refused(StudioWorkspaceSession candidate, string message)
+            {
+                var result = await CSharpHlsRootSelection.SelectAsync(candidate, root.RootId);
+                Check(!result.Success && result.Value is null, message);
+            }
+
+            await File.WriteAllBytesAsync(path, replacement);
+            await Refused(session, "changed current bytes must refuse selection");
+            await File.WriteAllBytesAsync(path, original);
+            await Refused(session with { CSharpHlsDesignIndex = index with
+                { Roots = [root with { HwirSha256 = Sha(replacement) }] } },
+                "root raw pin must match manifest and inspection");
+            await Refused(session with { CSharpHlsDesignIndex = index with { Roots = [root, root] } },
+                "duplicate root is refused without SingleOrDefault exception");
+            await Refused(session with { Artifacts = [inspection, inspection with
+                { Artifact = reference with { Kind = StudioArtifactKind.SystemVerilog } }] },
+                "duplicate artifact id across roles refused");
+            await Refused(session with { Project = manifest with { Artifacts = [reference, reference] } },
+                "duplicate manifest artifact id refused");
+            await Refused(session with { Artifacts = [inspection with { HasDeclaredDigest = false }] },
+                "missing declared digest refuses");
+            await Refused(session with { Artifacts = [inspection with { AbsolutePath = Path.Combine(directory, "other.json") }] },
+                "inspection path cannot substitute manifest-relative path");
+            StudioArtifactReference oversized = reference with { ByteLength = StudioSecureArtifactReader.HardMaximumBytes + 1 };
+            await Refused(session with { Project = manifest with { Artifacts = [oversized] },
+                Artifacts = [inspection with { Artifact = oversized, ActualSize = oversized.ByteLength!.Value }] },
+                "oversized artifact refused before reading");
+            await Refused(session with { CSharpHlsDesignIndex = index with { Roots = [root with
+                { ExactRtlLocation = new("source.cs", 1, 1, "A:missing", "A", "out", 1, 1) }] } },
+                "exact endpoint absent from captured graph refuses");
+
+            using CancellationTokenSource cancelled = new();
+            cancelled.Cancel();
+            try
+            {
+                await CSharpHlsRootSelection.SelectAsync(session, root.RootId, cancelled.Token);
+                throw new InvalidOperationException("cancelled selection must not return success");
+            }
+            catch (OperationCanceledException) when (cancelled.IsCancellationRequested) { }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
     }
 
     private static void CheckPassiveCapabilityDiagnostics()
