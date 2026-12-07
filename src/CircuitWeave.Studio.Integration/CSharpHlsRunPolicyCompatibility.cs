@@ -5,7 +5,7 @@ namespace CircuitWeave.Studio.Integration;
 // Wire vocabulary from Core ADR-0023, not a local semantic policy resolver.
 public enum StudioCSharpHlsValidationMode { Prototype, Engineering, Qualification }
 public enum StudioRunPolicyRouteStatus { LegacyStrictRouteSupported, PolicyPublicationUnavailable, InvalidRequestedMode }
-public enum StudioRunPolicyPairRefusal { InvalidRequestedMode, SessionRefused, SessionIdentityMismatch, ResultRefused }
+public enum StudioRunPolicyPairRefusal { InvalidRequestedMode, SessionRefused, SessionIdentityMismatch, ResultRefused, InvalidExpectedPins, SessionBytesMismatch }
 public enum StudioRunPolicyReason { RequiredInput, Semantic, Integrity, Schema, Isolation, Provenance, Qualification }
 public enum StudioRunPolicyCheckOutcome { Passed, Warning, Refused, NotRun }
 public enum StudioRunPolicyStageOutcome { NotRun, Passed, Refused, Failed, Cancelled, Timeout }
@@ -15,6 +15,14 @@ public sealed class StudioRunPolicyRouteRefusedException(StudioRunPolicyRouteSta
 {
     public StudioRunPolicyRouteStatus Status { get; } = status;
 }
+
+/// <summary>Caller-owned frozen identity inputs for the existing proposed Core v1
+/// sidecar reader. SHA-256 values are lowercase raw-byte digests (the producer
+/// source snapshot pin uses Core's existing domain). Not an approval, capability,
+/// wire envelope, or proof that the caller actually verified those bytes.</summary>
+public sealed record StudioRunPolicyRequestPins(
+    string RequestSha256, string SnapshotSha256, string ProducerImageSha256,
+    string ProducerSourceSnapshotSha256, string SemanticProfile, string SessionBytesSha256);
 
 public sealed record StudioRunPolicyCheck(string Id, StudioRunPolicyReason Reason, StudioRunPolicyCheckOutcome Outcome);
 public sealed record StudioRunPolicyStage(string Id, StudioRunPolicyStageOutcome Outcome);
@@ -67,6 +75,46 @@ public static class CSharpHlsRunPolicyCompatibility
             throw new StudioRunPolicyRouteRefusedException(status);
     }
 
+    /// <summary>Read-only projection of the proposed Core v1 request-bound pair.
+    /// The caller must compute pins independently from its frozen inputs, not
+    /// from returned sidecars. The session byte pin is an additional local check,
+    /// not a new wire field. Success is diagnostic only: no capability, run grant,
+    /// artifact/manifest/receipt binding, publication or qualification is implied.
+    /// RequireAvailableRoute remains the unconditional production refusal.</summary>
+    public static bool TryReadRequestBoundPair(ReadOnlySpan<byte> sessionBytes, ReadOnlySpan<byte> resultBytes,
+        StudioCSharpHlsValidationMode requestedMode, StudioRunPolicyRequestPins? pins,
+        out StudioRunPolicyPair? pair, out StudioRunPolicyPairRefusal? refusal)
+    {
+        pair = null;
+        refusal = null;
+        if (!Enum.IsDefined(requestedMode))
+        { refusal = StudioRunPolicyPairRefusal.InvalidRequestedMode; return false; }
+        if (pins is null || !IsLowerSha256(pins.RequestSha256) || !IsLowerSha256(pins.SnapshotSha256) ||
+            !IsLowerSha256(pins.ProducerImageSha256) || !IsLowerSha256(pins.ProducerSourceSnapshotSha256) ||
+            !IsLowerSha256(pins.SessionBytesSha256) ||
+            string.IsNullOrEmpty(pins.SemanticProfile) || pins.SemanticProfile.Length > 256 ||
+            pins.SemanticProfile != pins.SemanticProfile.Trim())
+        { refusal = StudioRunPolicyPairRefusal.InvalidExpectedPins; return false; }
+
+        // Mirrors Core CSharpHlsRunPolicyReaderV1.RunIdForRequest and
+        // ProducerIdForPins; these are existing draft v1 identity conventions.
+        StudioCSharpHlsRunPolicySession expectedSession = new(
+            "csharp-hls-produce-v1-" + pins.RequestSha256, requestedMode.ToString(),
+            pins.SnapshotSha256, "csharp-hls-produce-v1:" + pins.ProducerImageSha256 + ":" +
+            pins.ProducerSourceSnapshotSha256, pins.SemanticProfile);
+        if (!TryReadPair(sessionBytes, resultBytes, requestedMode, expectedSession,
+                out StudioRunPolicyPair? observed, out refusal))
+            return false;
+
+        if (observed!.SessionBytesSha256 != pins.SessionBytesSha256)
+        { refusal = StudioRunPolicyPairRefusal.SessionBytesMismatch; return false; }
+        pair = observed;
+        return true;
+    }
+
+    private static bool IsLowerSha256(string? value) =>
+        value is { Length: 64 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
     /// <summary>Use the existing bounded reader; caller supplies independent
     /// frozen expected session identity, never derive it from the result.
     /// No launch, publication admission, or qualification follows this return.</summary>
@@ -78,21 +126,29 @@ public static class CSharpHlsRunPolicyCompatibility
         refusal = null;
         if (!Enum.IsDefined(requestedMode))
         { refusal = StudioRunPolicyPairRefusal.InvalidRequestedMode; return false; }
+        if (sessionBytes.Length is < 1 or > CSharpHlsRunPolicyReader.MaximumBytes)
+        { refusal = StudioRunPolicyPairRefusal.SessionRefused; return false; }
+        // Parse and hash the same private bounded bytes, not a second read of
+        // caller-owned backing storage. This is not a filesystem read-at-use proof.
+        byte[] frozenSession = sessionBytes.ToArray();
         StudioCSharpHlsRunPolicySession session;
-        try { session = CSharpHlsRunPolicyReader.ReadSession(sessionBytes, requestedMode.ToString()); }
+        try { session = CSharpHlsRunPolicyReader.ReadSession(frozenSession, requestedMode.ToString()); }
         catch (InvalidDataException)
         { refusal = StudioRunPolicyPairRefusal.SessionRefused; return false; }
         if (session != expectedSession)
         { refusal = StudioRunPolicyPairRefusal.SessionIdentityMismatch; return false; }
+        if (resultBytes.Length is < 1 or > CSharpHlsRunPolicyReader.MaximumBytes)
+        { refusal = StudioRunPolicyPairRefusal.ResultRefused; return false; }
+        byte[] frozenResult = resultBytes.ToArray();
         try
         {
             StudioCSharpHlsRunPolicyResult result = CSharpHlsRunPolicyReader.ReadResult(
-                resultBytes, session, requestedMode.ToString());
+                frozenResult, session, requestedMode.ToString());
             // The closed reader already checked exact names (not numeric or
             // case-folded enums), mode echo, disposition and array bounds.
             pair = new(session, requestedMode, Enum.Parse<StudioCSharpHlsValidationMode>(result.EffectiveMode),
-                Convert.ToHexStringLower(SHA256.HashData(sessionBytes)),
-                Convert.ToHexStringLower(SHA256.HashData(resultBytes)),
+                Convert.ToHexStringLower(SHA256.HashData(frozenSession)),
+                Convert.ToHexStringLower(SHA256.HashData(frozenResult)),
                 Array.AsReadOnly(result.Checks.Select(x => new StudioRunPolicyCheck(x.Id,
                     Enum.Parse<StudioRunPolicyReason>(x.Reason), Enum.Parse<StudioRunPolicyCheckOutcome>(x.Outcome))).ToArray()),
                 Array.AsReadOnly(result.StageResults.Select(x => new StudioRunPolicyStage(x.Id,
