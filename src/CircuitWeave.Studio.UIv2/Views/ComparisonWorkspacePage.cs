@@ -24,6 +24,7 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
         (double viewportWidth, Action<double> setViewportWidth) = UseState(1000d);
         bool compact = ComparisonLayoutProjection.IsCompact(viewportWidth);
         ComparisonInventory? inventory = Props.Inventory;
+        var engineering = EngineeringReviewAvailability.Inspect(inventory, Props.PrimaryCurrent, Props.Busy);
         (bool secondary, Action<bool> setSecondary) = UseState(false);
         ((ComparisonInventory? Inventory, bool Secondary, int Page) cursor,
             Action<(ComparisonInventory?, bool, int)> setCursor) =
@@ -230,6 +231,17 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
         return ScrollView(VStack(10,
             TextBlock("Independent publication comparison").Bold().FontSize(24),
             TextBlock("UNQUALIFIED · UI REVIEW ONLY · NOT PROOF/SIGNOFF. No name-based graph, edge, source or artifact pairing."),
+            VStack(4,
+                TextBlock("Engineering · read-only eligibility").Bold(),
+                TextBlock(engineering.InventoryScope),
+                TextBlock("Pre-execution lock / baseline run / replay run: " + EngineeringReviewAvailability.LockStatus),
+                TextBlock("Target, semantic profile, toolchain, constraints and replay digest domain: " + EngineeringReviewAvailability.LockStatus),
+                TextBlock("Source and binding authoring diffs are separate inspections, not an E execution lock."),
+                TextBlock("Stage replay comparison: " + EngineeringReviewAvailability.ExecutionStatus +
+                    " · metric values and measurement provenance: " + EngineeringReviewAvailability.Unknown),
+                TextBlock("Replay requires the approved Core/HB lock, CONTRACT validation and SHELL wiring. No fallback or qualification."),
+                Button("Replay frozen Engineering lock", () => { })
+                    .IsEnabled(engineering.CanReplay).AutomationName("Engineering replay unavailable: NotEstablished")),
             Commands,
             TextBlock(UiSafetyPolicy.Preview(Props.Status, 360)),
             Props.Busy ? TextBlock("Validating secondary through a separate loader ticket; old pins retained.") : Empty(),

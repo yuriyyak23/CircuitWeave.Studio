@@ -1,6 +1,7 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Optimization;
+using CircuitWeave.Studio.UIv2.Comparison;
 using CircuitWeave.Studio.UIv2.DesignSystem;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Safety;
@@ -689,6 +690,12 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                     Field("Evidence", "Unqualified / NotRun"),
                     Field("Tool", "NotInspected"),
                     NoHistory(),
+                    TextBlock("Engineering / DSE · read-only").Bold(),
+                    Field("Variant and schedule identities", EngineeringReviewAvailability.LockStatus),
+                    Field("Latency / II / throughput / resources", EngineeringReviewAvailability.Unknown),
+                    Field("Area / timing / power / measurement provenance", EngineeringReviewAvailability.Unknown),
+                    Field("Cache cold/warm parity", EngineeringReviewAvailability.LockStatus),
+                    TextBlock("No admitted comparable variant scope, units or measured/estimated provenance; no ranking. MLIR text is not a schedule or metric receipt.").FontSize(11),
                     TextBlock("Go to decoded UTF-16 offset · NOT byte address")
                         .FontSize(11).Bold(),
                     HStack(4,
