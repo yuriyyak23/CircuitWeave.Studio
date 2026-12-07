@@ -407,3 +407,116 @@ internal static class FpgaQualificationProjection
             SameSha(pnr?.PcfSha256, EmptySha256), report);
     }
 }
+
+// CW-INT-16: existing experimental observations, never a target or signoff receipt.
+// Area-stat JSON, OpenROAD's own mapped netlist and standalone OpenSTA have
+// different digest domains. Equality of metadata never establishes common lineage.
+internal enum AsicInputRelation { Missing, Stale, NotEstablished, Mismatched, MatchingInputOnly }
+
+internal sealed record AsicExperimentScope(string Outcome, AsicInputRelation Relation,
+    string? ArtifactId, string? Top, string? RtlSha256, string? LibertySha256,
+    string? ToolVersion, string? ToolSha256, string? RuntimeSha256);
+
+internal sealed record AsicQualificationScope(
+    AsicExperimentScope Area, AsicExperimentScope PlaceRoute, AsicExperimentScope StandaloneSta,
+    AsicInputRelation AreaRouteLibertyRelation, AsicInputRelation RouteStaPinRelation,
+    string? AreaStatisticsSha256, string? RouteNetlistSha256, string? RouteYosysSha256,
+    string? RouteYosysRuntimeSha256, string? TechnologyLefSha256, string? CellLefSha256,
+    string? PhysicalRecipeSha256, string? RouteMetricsSha256, string? RoutedDefSha256,
+    string? VirtualSdcSha256, string? VirtualTimingReportSha256, string? RouterDrcReportSha256,
+    string? RouterDrcMetricSha256, string? StandaloneNetlistSha256,
+    string? StandaloneSdcSha256, string? StandaloneTimingReportSha256,
+    PhysicalObservedRun? ReportObservation)
+{
+    public string Gate => "Blocked";
+    public string Authority => "Missing";
+    public string IndependentDecision => "NotEstablished";
+    public string Target => "NotEstablished";
+    public string Pdk => "NotEstablished";
+    public string Corners => "NotEstablished";
+    public string ClockAndConstraints => "NotEstablished";
+    public string RunBinding => "NotEstablished";
+    public string IndependentSta => "Missing";
+    public string IndependentDrc => "Missing";
+    public string IndependentLvs => "Missing";
+    public string Signoff => "Missing";
+    public bool CanClaimSignoff => false;
+}
+
+internal static class AsicQualificationProjection
+{
+    private static bool Sha(string? x) => x is { Length: 64 } && x.All(char.IsAsciiHexDigit);
+    private static bool SameSha(string? a, string? b) => Sha(a) && Sha(b) &&
+        string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    public static AsicQualificationScope Build(StudioWorkspaceSession? session, long revision,
+        bool stale, PhysicalRtlExperimentInput? input, string top,
+        YosysWslStructuralResult? area, OpenRoadWslPhysicalResult? route, OpenStaWslTimingResult? sta,
+        PhysicalObservationData observations, PhysicalRunSelection? selection)
+    {
+        AsicInputRelation Relation(string? id, string? resultTop, string? rtl)
+        {
+            if (stale) return AsicInputRelation.Stale;
+            if (session is null || input is null || !PhysicalWorkspaceProjection.IsExperimentTop(top) ||
+                string.IsNullOrEmpty(id) || string.IsNullOrEmpty(resultTop) || !Sha(rtl) || !Sha(input.Sha256))
+                return AsicInputRelation.NotEstablished;
+            return id == input.ArtifactId && resultTop == top && SameSha(rtl, input.Sha256)
+                ? AsicInputRelation.MatchingInputOnly : AsicInputRelation.Mismatched;
+        }
+
+        AsicInputRelation ar = area is null ? AsicInputRelation.Missing :
+            stale ? AsicInputRelation.Stale :
+            area.AnalysisMode != YosysWslAnalysisMode.Sky130HdAreaEstimation
+                ? AsicInputRelation.Mismatched : Relation(area.ArtifactId, area.Top, area.SourceSha256);
+        AsicInputRelation rr = route is null ? AsicInputRelation.Missing :
+            Relation(route.ArtifactId, route.Top, route.SourceSha256);
+        AsicInputRelation sr = sta is null ? AsicInputRelation.Missing :
+            Relation(sta.ArtifactId, sta.Top, sta.SourceSha256);
+
+        AsicInputRelation ComparePins(AsicInputRelation left, AsicInputRelation right,
+            ToolRunStatus? leftOutcome, ToolRunStatus? rightOutcome,
+            params (string? Left, string? Right)[] pins)
+        {
+            if (stale) return AsicInputRelation.Stale;
+            if (left == AsicInputRelation.Missing || right == AsicInputRelation.Missing)
+                return AsicInputRelation.Missing;
+            if (left == AsicInputRelation.Mismatched || right == AsicInputRelation.Mismatched ||
+                pins.Any(p => Sha(p.Left) && Sha(p.Right) && !SameSha(p.Left, p.Right)))
+                return AsicInputRelation.Mismatched;
+            if (left != AsicInputRelation.MatchingInputOnly || right != AsicInputRelation.MatchingInputOnly ||
+                leftOutcome != ToolRunStatus.CompletedUnqualified || rightOutcome != ToolRunStatus.CompletedUnqualified ||
+                pins.Any(p => !SameSha(p.Left, p.Right)))
+                return AsicInputRelation.NotEstablished;
+            return AsicInputRelation.MatchingInputOnly;
+        }
+
+        // Do NOT compare area.JsonSha256 (statistics bytes) to route.NetlistSha256
+        // (mapped Verilog bytes). Compare only the shared Liberty digest domain.
+        AsicInputRelation areaLiberty = ComparePins(ar, rr, area?.Status, route?.Status,
+            (area?.TechnologyLibrarySha256, route?.LibertySha256));
+        // Even all three equal pins cannot establish that standalone STA consumed
+        // routed geometry/parasitics or ran under a qualified corner or authority.
+        AsicInputRelation timingPins = ComparePins(rr, sr, route?.Status, sta?.Status,
+            (route?.NetlistSha256, sta?.NetlistSha256), (route?.LibertySha256, sta?.LibertySha256),
+            (route?.TimingConstraintsSha256, sta?.SdcSha256));
+
+        var report = selection?.Resolve(observations, session, revision, stale);
+        if (report is null || report.Pins.Implementation != PhysicalImplementationKind.Asic ||
+            report.Format is not ("opensta/wns-tns-text/v1" or "openroad/placement-text/v1"))
+            report = null;
+
+        return new(
+            new(area?.Status.ToString() ?? "NotRun", ar, area?.ArtifactId, area?.Top, area?.SourceSha256,
+                area?.TechnologyLibrarySha256, area?.ToolVersion, area?.ToolSha256, area?.RuntimeIdentitySha256),
+            new(route?.Status.ToString() ?? "NotRun", rr, route?.ArtifactId, route?.Top, route?.SourceSha256,
+                route?.LibertySha256, route?.OpenRoadVersion, route?.OpenRoadSha256, route?.OpenRoadRuntimeIdentitySha256),
+            new(sta?.Status.ToString() ?? "NotRun", sr, sta?.ArtifactId, sta?.Top, sta?.SourceSha256,
+                sta?.LibertySha256, null, sta?.ToolSha256, sta?.RuntimeIdentitySha256),
+            areaLiberty, timingPins, area?.JsonSha256, route?.NetlistSha256, route?.YosysSha256,
+            route?.YosysRuntimeIdentitySha256, route?.TechnologyLefSha256, route?.CellLefSha256,
+            route?.PhysicalRecipeSha256, route?.MetricsSha256, route?.RoutingDefSha256,
+            route?.TimingConstraintsSha256, route?.TimingReportSha256, route?.RoutingDrcReportSha256,
+            route?.RoutingDrcMetricSummarySha256, sta?.NetlistSha256, sta?.SdcSha256,
+            sta?.TimingReportSha256, report);
+    }
+}
