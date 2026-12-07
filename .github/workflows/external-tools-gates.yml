@@ -156,3 +156,160 @@ jobs:
           if ($roles.Count -ne 0) { throw 'Missing sample artifact roles' }
           Write-Output "SAMPLE_MANIFEST_PIN: $((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant())"
           Write-Output 'Clean checkout byte and role check only; ordinary source loader runs in Windows smoke, not here.'
+
+  run-policy-fixture-integrity:
+    name: Run-policy exact bytes and managed readers (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install pinned .NET SDK
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          global-json-file: global.json
+      - name: Verify exact SDK pin
+        id: sdk
+        shell: pwsh
+        run: |
+          $expected = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version
+          $actual = (dotnet --version).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $expected) {
+            throw "SDK mismatch: expected '$expected', observed '$actual'"
+          }
+          Write-Output "SDK_PIN_MATCH: $actual"
+      - name: Build non-GUI ToolProviders smoke
+        id: providers
+        run: dotnet build tests/CircuitWeave.Studio.ToolProviders.Smoke -c Release
+      - name: Build non-GUI UIv2 smoke
+        id: ui
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
+        run: dotnet build tests/CircuitWeave.Studio.UIv2.Smoke -c Release
+      - name: Compare raw repository, checkout and copied fixture bytes
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = 'tests/CircuitWeave.Studio.ToolProviders.Smoke/Fixtures'
+          $providerOutput = 'tests/CircuitWeave.Studio.ToolProviders.Smoke/bin/Release/net11.0/Fixtures'
+          $uiOutput = 'tests/CircuitWeave.Studio.UIv2.Smoke/bin/Release/net11.0/Fixtures'
+          # Existing reader pins, mirrored for diagnostics before parsing.
+          # Changes require reviewed corpus updates across the three repositories.
+          $pins = [ordered]@{
+            'csharp-hls-run-policy-v1-session-prototype.json' = 'd18a92dffef149c9d9ded9d57abf98c4f1ad7719d387cb6f6a2e05556e30e840'
+            'csharp-hls-run-policy-v1-result-prototype.json' = '8a5ae75e6b6561d8190b96cce980078e4154e76b2e6b98f45533816ac62f3932'
+            'csharp-hls-run-policy-v1-session-engineering.json' = 'ff10abccc6d3d21cacd507382fb77fc22d99a4331808a0bac49d92dc62942998'
+            'csharp-hls-run-policy-v1-result-engineering.json' = 'babbb5775403d4f1cd9b37ae3e0b4c0f9305d6cb243fc9b0e644e30f27c4015c'
+            'csharp-hls-run-policy-v1-session-qualification.json' = '9ee59db3305d6640c89e4e4ec75f48337bd3a5fb95fbe719e13bc0e32f7cc9ec'
+            'csharp-hls-run-policy-v1-result-qualification.json' = 'c7805a69ad3a3b2dd3511ed420628467ecb3e03198c83d3225e37e8dff063a0e'
+            'compat-negative/session-unknown-version.json' = '858264875946a6894dfa308d847ae6ab81973dfb57e6bebd6f7410017343b477'
+            'compat-negative/session-duplicate-run-id.json' = '2be3f3d600f69f7b1f1ff8458ab8c4e531d915a345a8ebb634f8e932c6d26e07'
+            'compat-negative/session-unknown-field.json' = '9288c51f020bd4968581eb7cae87107c675a5ffe6cfd0e236cfc7530a243ab3b'
+            'compat-negative/session-mode-mismatch.json' = '6bd468be3cdb9c7436a26057cd6e73f0214657459b68b74f6e88ab8c4ee87509'
+            'compat-negative/session-malformed-snapshot-digest.json' = '0293e517f95c2ac78c2079839145c4e8528a72e66e544868024794e0ac1f1394'
+            'compat-negative/result-snapshot-mismatch.json' = '814df7033c354a75bab062d1bfaa2cdb324795762cd513686588ef872232463c'
+            'compat-negative/result-producer-mismatch.json' = '31133095b08f81796912b8273743c3b847839670defe477b6ef9dbc65207e1e7'
+            'compat-negative/result-effective-mode-mismatch.json' = '106f7eb637357a5e7d4ed82983b0de11c0b9fb84d56925f165095d51c1f720dd'
+            'compat-negative/result-unknown-version.json' = 'f80b50c95b46d22f921040c3cc81b3abcf17483810acbbba1353ff16c270c90c'
+            'compat-negative/result-duplicate-member.json' = '6a15c358bdbb68c179e40818a4a79454161384f0abc4a65774827a258785c422'
+            'compat-negative/result-status-promotion.json' = '71cbcc853aca9927cc15a3890d832d9ba5c57068e7c7cd3956c6b75b1c3aad17'
+            'compat-negative/result-unknown-field.json' = '47696a2be1173664d83383de8b3f6a13be403f9545c1d029dac1ee9df6c5727a'
+            'compat-boundary/session-minus-one.json' = '5b80ab3afb21c658bf2e887ad4e8a47982fcd414caa2c06c54899dec277943c5'
+            'compat-boundary/session-limit.json' = '98b3e95f55c5b0386bdf4e36c8b1679f829168f042ce9398cef363a239599836'
+            'compat-boundary/session-plus-one.json' = 'e561a13ba174dc57edd2605b697f48ca5bc74b3852307a10d4fe8862e673eaa8'
+            'compat-boundary/result-minus-one.json' = '1a95329fa47e1c942fb5c567db5cba6809e20f808c2a6a2ae0b79f0f3abaffe5'
+            'compat-boundary/result-limit.json' = '84a9b9b4f337abd28612e7f10016bfbda5c4ba169b13100e89762053b189af9f'
+            'compat-boundary/result-plus-one.json' = '3f9a68d71c35b890c1eedc53be7f14a1dce9b941c20069f6ae7177800a32d2c6'
+          }
+          $lengthPins = @{
+            'csharp-hls-run-policy-v1-session-engineering.json' = 298
+            'csharp-hls-run-policy-v1-result-engineering.json' = 501
+            'compat-negative/session-unknown-version.json' = 277
+            'compat-negative/session-duplicate-run-id.json' = 302
+            'compat-negative/session-unknown-field.json' = 292
+            'compat-negative/session-mode-mismatch.json' = 277
+            'compat-negative/session-malformed-snapshot-digest.json' = 275
+            'compat-boundary/session-minus-one.json' = 65535
+            'compat-boundary/session-limit.json' = 65536
+            'compat-boundary/session-plus-one.json' = 65537
+            'compat-boundary/result-minus-one.json' = 65535
+            'compat-boundary/result-limit.json' = 65536
+            'compat-boundary/result-plus-one.json' = 65537
+          }
+          $head = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA) { throw 'Unexpected checkout commit' }
+          Write-Output "FIXTURE_CHECKOUT_HEAD: $head"
+          git ls-files --eol -- $root
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect fixture checkout attributes' }
+          $tracked = @(git ls-files -- $root)
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate corpus' }
+          $expectedPaths = @($pins.Keys | ForEach-Object { "$root/$_" })
+          $errors = [System.Collections.Generic.List[string]]::new()
+          if (@(Compare-Object -ReferenceObject $expectedPaths -DifferenceObject $tracked -CaseSensitive).Count -ne 0) {
+            $errors.Add('Tracked fixture corpus differs from the pinned list')
+          }
+
+          function Get-BlobIdentity([string] $gitObject) {
+            # Never pipe git output through a text decoder or newline conversion.
+            $size = git cat-file -s $gitObject
+            if ($LASTEXITCODE -ne 0 -or [long]$size -gt 1048576) { throw 'Missing or oversized fixture blob' }
+            $start = [System.Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = 'git'
+            $start.UseShellExecute = $false
+            $start.RedirectStandardOutput = $true
+            $start.ArgumentList.Add('cat-file')
+            $start.ArgumentList.Add('blob')
+            $start.ArgumentList.Add($gitObject)
+            $process = [System.Diagnostics.Process]::Start($start)
+            $stream = [System.IO.MemoryStream]::new()
+            try {
+              $process.StandardOutput.BaseStream.CopyTo($stream)
+              $process.WaitForExit()
+              if ($process.ExitCode -ne 0 -or $stream.Length -ne [long]$size) { throw 'Cannot read complete fixture blob' }
+              return @{ Length = $stream.Length; Sha = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($stream.ToArray())).ToLowerInvariant() }
+            } finally {
+              $stream.Dispose()
+              $process.Dispose()
+            }
+          }
+          foreach ($name in $pins.Keys) {
+            $expectedSha = $pins[$name]
+            $source = "$root/$name"
+            $blob = Get-BlobIdentity "${head}:$source"
+            $expectedLength = if ($lengthPins.ContainsKey($name)) { $lengthPins[$name] } else { $blob.Length }
+            Write-Output "FIXTURE_BYTES: file=$name stage=repository bytes=$($blob.Length) sha256=$($blob.Sha) expectedBytes=$expectedLength expectedSha256=$expectedSha"
+            if ($blob.Sha -cne $expectedSha -or $blob.Length -ne $expectedLength) {
+              $errors.Add("$name repository pin mismatch")
+            }
+            $locations = [ordered]@{ checkout = $source; ToolProviders = "$providerOutput/$name" }
+            # UIv2.Smoke links the six mode fixtures, not the negative/boundary subdirectories.
+            if ($name.StartsWith('csharp-hls-run-policy-v1-', [StringComparison]::Ordinal)) {
+              $locations['UIv2'] = "$uiOutput/$name"
+            }
+            foreach ($stage in $locations.Keys) {
+              $file = $locations[$stage]
+              if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+                Write-Output "FIXTURE_BYTES: file=$name stage=$stage missing expectedBytes=$expectedLength expectedSha256=$expectedSha"
+                $errors.Add("$name $stage missing")
+                continue
+              }
+              $length = (Get-Item -LiteralPath $file).Length
+              $sha = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+              Write-Output "FIXTURE_BYTES: file=$name stage=$stage bytes=$length sha256=$sha expectedBytes=$expectedLength expectedSha256=$expectedSha"
+              if ($length -ne $expectedLength -or $sha -cne $expectedSha -or $length -ne $blob.Length -or $sha -cne $blob.Sha) {
+                $errors.Add("$name $stage byte mismatch")
+              }
+            }
+          }
+          if ($errors.Count -ne 0) { throw ($errors -join '; ') }
+          Write-Output 'FIXTURE_PIN_MATCH: all 24 repository and checkout fixtures, 24 ToolProviders copies and six UIv2 copies'
+      - name: Run focused ToolProviders policy reader smoke
+        if: ${{ !cancelled() && steps.providers.outcome == 'success' }}
+        run: dotnet run --project tests/CircuitWeave.Studio.ToolProviders.Smoke -c Release --no-build -- --csharp-hls-run-policy-smoke
+      - name: Run focused UIv2 policy compatibility smoke
+        if: ${{ !cancelled() && steps.ui.outcome == 'success' }}
+        run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release --no-build -- --run-policy-compatibility
