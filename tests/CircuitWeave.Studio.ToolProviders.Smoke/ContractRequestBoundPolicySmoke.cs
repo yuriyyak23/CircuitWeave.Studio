@@ -77,10 +77,89 @@ internal static class ContractRequestBoundPolicySmoke
                 StudioRunPolicyPairRefusal.InvalidRequestedMode);
         }
         CheckMalformedTextAndRefusalBounds();
+        CheckPassiveCapabilityDiagnostics();
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute(null) ==
             StudioRunPolicyRouteStatus.LegacyStrictRouteSupported, "legacy omission preserved");
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute((StudioCSharpHlsValidationMode)99) ==
             StudioRunPolicyRouteStatus.InvalidRequestedMode, "invalid mode cannot fall back");
+    }
+
+    private static void CheckPassiveCapabilityDiagnostics()
+    {
+        DateTimeOffset now = new(2026, 12, 8, 0, 0, 0, TimeSpan.Zero);
+        foreach (StudioCSharpHlsValidationMode mode in Enum.GetValues<StudioCSharpHlsValidationMode>())
+        {
+            // Synthetic opaque identifiers; not an approved scope or installed capability.
+            StudioRunPolicyCapabilityScope scope = new(mode, Profile, "Combinational",
+                "test-target", "rtl", "test-tool", "test-version", CSharpHlsRunPolicyReader.Schema,
+                "test-capture-protocol", "test-host-protocol");
+            StudioRunPolicyCapabilityPins pins = new(Image, Source, Request, Snapshot, new('e', 64), new('f', 64));
+            StudioRunPolicyPassiveCapability observation = new(scope, pins, now.AddMinutes(-1), now.AddMinutes(1));
+
+            void Expect(StudioRunPolicyCapabilityDiagnostic expected, StudioRunPolicyCapabilityScope? wanted,
+                StudioRunPolicyCapabilityPins? frozen, StudioRunPolicyPassiveCapability? observed,
+                DateTimeOffset? at = null)
+            {
+                var assessment = CSharpHlsRunPolicyCapability.Assess(mode, wanted, frozen, observed, at ?? now);
+                Check(assessment.RouteStatus == StudioRunPolicyRouteStatus.PolicyPublicationUnavailable &&
+                    assessment.Diagnostic == expected, "explicit route remains closed: " + expected);
+            }
+
+            Expect(StudioRunPolicyCapabilityDiagnostic.ScopeNotSelected, null, null, null);
+            Expect(StudioRunPolicyCapabilityDiagnostic.ExpectedPinsUnavailable, scope, null, null);
+            Expect(StudioRunPolicyCapabilityDiagnostic.PassiveObservationUnavailable, scope, pins, null);
+            Expect(StudioRunPolicyCapabilityDiagnostic.PassiveMatchUnapproved, scope, pins, observation);
+            Expect(StudioRunPolicyCapabilityDiagnostic.ObservationNotCurrent, scope, pins, observation,
+                observation.RecheckAfter);
+            Expect(StudioRunPolicyCapabilityDiagnostic.ObservationNotCurrent, scope, pins,
+                observation with { ObservedAt = now.AddSeconds(1) });
+            Expect(StudioRunPolicyCapabilityDiagnostic.ObservationNotCurrent, scope, pins,
+                observation with { RecheckAfter = observation.ObservedAt });
+            Expect(StudioRunPolicyCapabilityDiagnostic.InvalidScope, scope with { Target = " target" }, pins, observation);
+            Expect(StudioRunPolicyCapabilityDiagnostic.InvalidScope, scope with { ToolVersion = new('v', 257) }, pins, observation);
+            Expect(StudioRunPolicyCapabilityDiagnostic.InvalidScope, scope with { StageId = "" }, pins, observation);
+            Expect(StudioRunPolicyCapabilityDiagnostic.InvalidScope, scope with { Mode = (StudioCSharpHlsValidationMode)99 }, pins, observation);
+            Expect(StudioRunPolicyCapabilityDiagnostic.ExpectedPinsUnavailable, scope,
+                pins with { ProducerImageSha256 = Image.ToUpperInvariant() }, observation);
+            Expect(StudioRunPolicyCapabilityDiagnostic.InvalidPassiveObservation, scope, pins,
+                observation with { Pins = null! });
+            Expect(StudioRunPolicyCapabilityDiagnostic.UnsupportedPolicySchema, scope with { PolicySchema = "v0" }, pins, observation);
+            Expect(StudioRunPolicyCapabilityDiagnostic.UnsupportedPolicySchema, scope, pins,
+                observation with { Scope = scope with { PolicySchema = "v2" } });
+            foreach (var changed in new[]
+            {
+                scope with { Mode = mode == StudioCSharpHlsValidationMode.Prototype ?
+                    StudioCSharpHlsValidationMode.Engineering : StudioCSharpHlsValidationMode.Prototype },
+                scope with { SemanticProfile = "other-profile" }, scope with { ExecutionModel = "CycleExact" },
+                scope with { Target = "other-target" }, scope with { StageId = "hwir" },
+                scope with { ToolId = "other-tool" }, scope with { ToolVersion = "Test-version" },
+                scope with { CaptureProtocol = "other-capture" }, scope with { HostProtocol = "other-host" }
+            })
+                Expect(StudioRunPolicyCapabilityDiagnostic.ScopeMismatch, scope, pins, observation with { Scope = changed });
+            foreach (var changed in new[]
+            {
+                pins with { ProducerImageSha256 = new('0', 64) },
+                pins with { ProducerSourceSnapshotSha256 = new('0', 64) },
+                pins with { ProducerIdentitySha256 = new('0', 64) },
+                pins with { CaptureRuntimeLockSha256 = new('0', 64) },
+                pins with { SystemIdentitySha256 = new('0', 64) },
+                pins with { ToolSha256 = new('0', 64) }
+            })
+                Expect(StudioRunPolicyCapabilityDiagnostic.RuntimePinsMismatch, scope, pins, observation with { Pins = changed });
+
+            var omitted = CSharpHlsRunPolicyCapability.Assess(null, scope, pins, observation, now);
+            Check(omitted.RouteStatus == StudioRunPolicyRouteStatus.InvalidRequestedMode &&
+                omitted.Diagnostic == StudioRunPolicyCapabilityDiagnostic.InvalidRequestedMode,
+                "explicit scope cannot be converted to legacy omission");
+            var invalid = CSharpHlsRunPolicyCapability.Assess((StudioCSharpHlsValidationMode)99, scope, pins, observation, now);
+            Check(invalid.RouteStatus == StudioRunPolicyRouteStatus.InvalidRequestedMode &&
+                invalid.Diagnostic == StudioRunPolicyCapabilityDiagnostic.InvalidRequestedMode,
+                "unknown explicit request refuses regardless of observation");
+        }
+        var legacy = CSharpHlsRunPolicyCapability.Assess(null, null, null, null, now);
+        Check(legacy.RouteStatus == StudioRunPolicyRouteStatus.LegacyStrictRouteSupported &&
+            legacy.Diagnostic == StudioRunPolicyCapabilityDiagnostic.LegacyRouteOnly,
+            "legacy omission retains strict route only");
     }
 
     private static void CheckMalformedTextAndRefusalBounds()
