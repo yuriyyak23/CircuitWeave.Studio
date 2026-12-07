@@ -106,7 +106,7 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             SourceWorkspaceIndex.ForAcceptedSession(Props.Session),
             Props.Session, Props.Revision);
         IReadOnlyList<SourceAdmissionRow> admissionRows = UseMemo(() =>
-            SourceAdmissionProjection.Build(Props.Session?.SourceInventory, Props.Stale),
+            SourceAdmissionProjection.BuildForSession(Props.Session, Props.Stale),
             Props.Session, Props.Revision, Props.Stale);
         // Tab trust depends on accepted identity + member anchor, not on every
         // keystroke changing a per-file cursor. Avoid repeated 25k-symbol scans.
