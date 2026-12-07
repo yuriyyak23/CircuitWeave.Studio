@@ -5,6 +5,8 @@ using System.Globalization;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.Presentation.External.Physical;
+using CircuitWeave.Studio.ToolProviders;
+using CircuitWeave.Studio.ToolProviders.External;
 
 namespace CircuitWeave.Studio.UIv2.Physical;
 
@@ -317,4 +319,91 @@ internal static class PhysicalObservationProjection
         x is { Length: > 0 and <= 128 } &&
         char.IsAsciiLetterOrDigit(x[0]) &&
         x.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '+');
+}
+
+// CW-INT-15: diagnostic input matching only, not a target receipt or trust contract.
+// Existing host/loader and EXT13 retain all admission responsibilities.
+internal enum FpgaInputRelation { Missing, Stale, NotEstablished, Mismatched, MatchingInputOnly }
+
+internal sealed record FpgaExperimentScope(string Outcome, FpgaInputRelation Relation,
+    string? ArtifactId, string? Top, string? RtlSha256, string? NetlistSha256,
+    string? ToolVersion, string? ToolSha256, string? RuntimeSha256);
+
+internal sealed record FpgaQualificationScope(FpgaExperimentScope Synthesis,
+    FpgaExperimentScope PlaceRoute, string? PcfSha256, string? AscSha256, string? ReportSha256,
+    bool EmptyExperimentPcf, PhysicalObservedRun? ReportObservation)
+{
+    public string Gate => "Blocked";
+    public string IndependentDecision => "NotEstablished";
+    public string Authority => "Missing";
+    public string QualifiedDevice => "NotEstablished";
+    public string Board => "NotEstablished";
+    public string Clock => "NotEstablished";
+    public string RunBinding => "NotEstablished";
+    public string Sta => "Missing";
+    public string BoardAcceptance => "Missing";
+    public bool CanClaimSignoff => false;
+}
+
+internal static class FpgaQualificationProjection
+{
+    // Exact SHA of zero bytes from the existing boardless nextpnr runner.
+    // Even a matching hash is not a board constraint receipt.
+    private const string EmptySha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    private static bool Sha(string? x) => x is { Length: 64 } && x.All(char.IsAsciiHexDigit);
+    private static bool SameSha(string? a, string? b) => Sha(a) && Sha(b) &&
+        string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    public static FpgaQualificationScope Build(StudioWorkspaceSession? session, long revision,
+        bool stale, PhysicalRtlExperimentInput? input, string top,
+        YosysWslStructuralResult? synth,
+        NextpnrWslPhysicalResult? pnr,
+        PhysicalObservationData observations, PhysicalRunSelection? selection)
+    {
+        FpgaInputRelation Relation(string? id, string? resultTop, string? rtl)
+        {
+            if (stale) return FpgaInputRelation.Stale;
+            if (session is null || input is null || !PhysicalWorkspaceProjection.IsExperimentTop(top) ||
+                string.IsNullOrEmpty(id) || string.IsNullOrEmpty(resultTop) || !Sha(rtl) || !Sha(input.Sha256))
+                return FpgaInputRelation.NotEstablished;
+            return id == input.ArtifactId && resultTop == top && SameSha(rtl, input.Sha256)
+                ? FpgaInputRelation.MatchingInputOnly : FpgaInputRelation.Mismatched;
+        }
+
+        // Generic/ASIC synthesis cannot be substituted for an HX-family experiment.
+        var sr = synth is null ? FpgaInputRelation.Missing :
+            stale ? FpgaInputRelation.Stale :
+            synth.AnalysisMode != YosysWslAnalysisMode.Ice40HxSynthesis
+                ? FpgaInputRelation.Mismatched : Relation(synth.ArtifactId, synth.Top, synth.SourceSha256);
+        var pr = pnr is null ? FpgaInputRelation.Missing :
+            Relation(pnr.ArtifactId, pnr.Top, pnr.SourceSha256);
+        if (pr == FpgaInputRelation.MatchingInputOnly)
+        {
+            if (sr == FpgaInputRelation.Mismatched ||
+                (Sha(synth?.JsonSha256) && Sha(pnr?.NetlistSha256) &&
+                    !SameSha(synth?.JsonSha256, pnr?.NetlistSha256)))
+                pr = FpgaInputRelation.Mismatched;
+            else if (sr != FpgaInputRelation.MatchingInputOnly ||
+                synth?.Status != ToolRunStatus.CompletedUnqualified ||
+                !SameSha(synth.JsonSha256, pnr?.NetlistSha256))
+                pr = FpgaInputRelation.NotEstablished;
+        }
+
+        // Resolve only the selected host-bound report in this epoch. Never use
+        // its target/device/constraint fields to fill gaps in the local experiment.
+        var report = selection?.Resolve(observations, session, revision, stale);
+        if (report?.Pins.Implementation != PhysicalImplementationKind.Fpga ||
+            report.Format != "nextpnr/fpga-text/v1")
+            report = null;
+
+        return new(
+            new(synth?.Status.ToString() ?? "NotRun", sr, synth?.ArtifactId, synth?.Top,
+                synth?.SourceSha256, synth?.JsonSha256, synth?.ToolVersion, synth?.ToolSha256,
+                synth?.RuntimeIdentitySha256),
+            new(pnr?.Status.ToString() ?? "NotRun", pr, pnr?.ArtifactId, pnr?.Top,
+                pnr?.SourceSha256, pnr?.NetlistSha256, pnr?.ToolVersion, pnr?.ToolSha256,
+                pnr?.RuntimeIdentitySha256),
+            pnr?.PcfSha256, pnr?.AscSha256, pnr?.ReportSha256,
+            SameSha(pnr?.PcfSha256, EmptySha256), report);
+    }
 }
