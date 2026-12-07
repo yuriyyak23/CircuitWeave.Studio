@@ -145,6 +145,7 @@ internal static class ToolOperationStateSmoke
         // dispatcher fault, with and without a previously cancelled lane.
         foreach (bool throwDispatch in new[] { false, true })
         foreach (bool cancelContextFirst in new[] { false, true })
+        foreach (ToolRunStatus providerStatus in new[] { ToolRunStatus.CompletedUnqualified, ToolRunStatus.CleanupUnconfirmed })
         using (var dispatchOwner = new ToolOperationCoordinator())
         using (var rejectedDispatch = new CancellationTokenSource())
         {
@@ -174,11 +175,13 @@ internal static class ToolOperationStateSmoke
                 !run.IsCompleted && !dispatchOwner.CanStart(ToolOperationKind.Graphviz),
                 "rejected cancellation dispatch is not run inline and does not release the active lane");
 
-            providerReturn.SetResult(new(ToolRunStatus.CompletedUnqualified));
+            providerReturn.SetResult(new(providerStatus));
             ToolOperationDelivery<Observation> rejected = await run;
             Check(rejected.Outcome == ToolRunStatus.CleanupUnconfirmed && rejected.Result is null &&
-                rejected.Error is AggregateException && !dispatchOwner.CanStart(ToolOperationKind.Graphviz),
-                "dispatcher rejection becomes cleanup-unconfirmed and quarantines the lane after provider return");
+                !rejected.HandedOff && rejected.Error is AggregateException &&
+                dispatchOwner.Snapshot.Graphviz.Outcome == ToolRunStatus.CleanupUnconfirmed &&
+                !dispatchOwner.CanStart(ToolOperationKind.Graphviz),
+                $"dispatcher rejection suppresses payload and quarantines lane (throw={throwDispatch}, context={cancelContextFirst}, provider={providerStatus})");
             var retry = await dispatchOwner.RunAsync(ToolOperationKind.Graphviz, "dispatch-retry",
                 _ =>
                 {
@@ -187,6 +190,36 @@ internal static class ToolOperationStateSmoke
                 }, value => value.Status, () => true, () => { }, action => { action(); return true; });
             Check(retry.Outcome == ToolRunStatus.Blocked && launchedAfter == 1,
                 "quarantined dispatch-failure lane refuses a provider rerun");
+        }
+        // A genuine provider diagnostic without a dispatcher fault remains
+        // deliverable in its current context; a real viewer custody transfer
+        // remains observable even when dispatch uncertainty quarantines the lane.
+        using (var diagnosticOwner = new ToolOperationCoordinator())
+        {
+            var diagnostic = new Observation(ToolRunStatus.CleanupUnconfirmed);
+            var delivery = await diagnosticOwner.RunAsync(ToolOperationKind.Graphviz, "provider-diagnostic",
+                _ => Task.FromResult(diagnostic), value => value.Status, () => true,
+                () => { }, action => { action(); return true; });
+            Check(delivery.Outcome == ToolRunStatus.CleanupUnconfirmed &&
+                ReferenceEquals(delivery.Result, diagnostic) && delivery.Current &&
+                !diagnosticOwner.CanStart(ToolOperationKind.Graphviz),
+                "current genuine provider cleanup diagnostic retained without dispatch failure");
+        }
+        using (var viewerOwner = new ToolOperationCoordinator())
+        using (var viewerRejected = new CancellationTokenSource())
+        {
+            var returned = new TaskCompletionSource<Observation>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var custody = new Observation(ToolRunStatus.CompletedUnqualified, true);
+            var run = viewerOwner.RunAsync(ToolOperationKind.GtkWaveOpen, "viewer-dispatch-rejected",
+                _ => returned.Task, value => value.Status, () => true, () => { },
+                _ => false, viewerRejected.Token, value => value.HandedOff);
+            viewerRejected.Cancel();
+            returned.SetResult(custody);
+            var delivery = await run;
+            Check(delivery.Outcome == ToolRunStatus.CleanupUnconfirmed && delivery.HandedOff &&
+                ReferenceEquals(delivery.Result, custody) && delivery.Error is AggregateException &&
+                viewerOwner.Snapshot.HasUnconfirmedCleanup && !viewerOwner.CanStart(ToolOperationKind.GtkWaveOpen),
+                "actual viewer custody survives rejected dispatch without a cleanup or rerun claim");
         }
         using (var racingOwner = new ToolOperationCoordinator())
         using (var racingCancellation = new CancellationTokenSource())
