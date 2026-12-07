@@ -55,6 +55,20 @@ internal static class FpgaQualificationScopeSmoke
         check(FpgaQualificationProjection.Build(session, 2, false, input, "top", null, null, reports, selected).ReportObservation is null &&
             FpgaQualificationProjection.Build(session with { }, 1, false, input, "top", null, null, reports, selected).ReportObservation is null,
             "FPGA report scope cannot survive replacement session/revision");
+        foreach (var changed in new[]
+        {
+            pins with { DeviceSha256 = rtl },
+            pins with { ConstraintsSha256 = rtl },
+            pins with { TargetId = "device-b" },
+            pins with { RunId = "other-run" },
+            pins with { Corner = "other-corner" }
+        })
+        {
+            var substituted = report with { Pins = changed };
+            check(FpgaQualificationProjection.Build(session, 1, false, input, "top", null, null,
+                new([substituted], [], false), selected).ReportObservation is null,
+                "FPGA changed device/constraints/target/run/corner invalidates selected observation");
+        }
         var asic = report with { Pins = pins with { Implementation = PhysicalImplementationKind.Asic } };
         check(FpgaQualificationProjection.Build(session, 1, false, input, "top", null, null,
             new([asic], [], false), PhysicalRunSelection.From(asic)).ReportObservation is null,
