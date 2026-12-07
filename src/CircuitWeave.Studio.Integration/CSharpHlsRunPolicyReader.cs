@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 
 namespace CircuitWeave.Studio.Integration;
@@ -30,6 +31,7 @@ public static class CSharpHlsRunPolicyReader
 {
     public const string Schema = "circuitweave.csharp-hls-run-policy/v1";
     public const int MaximumBytes = 64 * 1024;
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     private static readonly HashSet<string> Modes = new(StringComparer.Ordinal)
     {
@@ -57,14 +59,20 @@ public static class CSharpHlsRunPolicyReader
     {
         session = null;
         refusal = null;
+        if (!Modes.Contains(explicitRequestedMode))
+        { refusal = StudioCSharpHlsRunPolicyRefusal.InvalidRequestedMode; return false; }
+        if (bytes.Length is < 1 or > MaximumBytes)
+        { refusal = StudioCSharpHlsRunPolicyRefusal.InvalidSessionEnvelope; return false; }
+        // Both validation and refusal classification inspect the same bounded input.
+        byte[] frozen = bytes.ToArray();
         try
         {
-            session = ReadSession(bytes, explicitRequestedMode);
+            session = ReadSession(frozen, explicitRequestedMode);
             return true;
         }
         catch (InvalidDataException)
         {
-            refusal = SessionRefusal(bytes, explicitRequestedMode);
+            refusal = SessionRefusal(frozen, explicitRequestedMode);
             return false;
         }
     }
@@ -76,14 +84,17 @@ public static class CSharpHlsRunPolicyReader
         ArgumentNullException.ThrowIfNull(expectedSession);
         result = null;
         refusal = null;
+        if (bytes.Length is < 1 or > MaximumBytes)
+        { refusal = StudioCSharpHlsRunPolicyRefusal.InvalidResultEnvelope; return false; }
+        byte[] frozen = bytes.ToArray();
         try
         {
-            result = ReadResult(bytes, expectedSession);
+            result = ReadResult(frozen, expectedSession);
             return true;
         }
         catch (InvalidDataException)
         {
-            refusal = ResultRefusal(bytes, expectedSession);
+            refusal = ResultRefusal(frozen, expectedSession);
             return false;
         }
     }
@@ -96,15 +107,15 @@ public static class CSharpHlsRunPolicyReader
             return StudioCSharpHlsRunPolicyRefusal.InvalidSessionEnvelope;
         try
         {
-            using JsonDocument document = JsonDocument.Parse(bytes.ToArray());
+            using JsonDocument document = Parse(bytes);
             JsonElement root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || HasDuplicateMembers(root))
+            if (root.ValueKind != JsonValueKind.Object)
                 return StudioCSharpHlsRunPolicyRefusal.InvalidSessionEnvelope;
             if (root.TryGetProperty("requestedMode", out JsonElement mode) &&
                 mode.ValueKind == JsonValueKind.String && mode.GetString() != explicitRequestedMode)
                 return StudioCSharpHlsRunPolicyRefusal.SessionModeMismatch;
         }
-        catch (JsonException) { }
+        catch (InvalidDataException) { }
         return StudioCSharpHlsRunPolicyRefusal.InvalidSessionEnvelope;
     }
 
@@ -115,9 +126,9 @@ public static class CSharpHlsRunPolicyReader
             return StudioCSharpHlsRunPolicyRefusal.InvalidResultEnvelope;
         try
         {
-            using JsonDocument document = JsonDocument.Parse(bytes.ToArray());
+            using JsonDocument document = Parse(bytes);
             JsonElement root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || HasDuplicateMembers(root))
+            if (root.ValueKind != JsonValueKind.Object)
                 return StudioCSharpHlsRunPolicyRefusal.InvalidResultEnvelope;
             else
             {
@@ -135,29 +146,13 @@ public static class CSharpHlsRunPolicyReader
                     return StudioCSharpHlsRunPolicyRefusal.ResultSessionMismatch;
             }
         }
-        catch (JsonException) { }
+        catch (InvalidDataException) { }
         return StudioCSharpHlsRunPolicyRefusal.InvalidResultEnvelope;
     }
 
     private static bool Different(JsonElement root, string name, string expected) =>
         root.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String &&
         value.GetString() != expected;
-
-    private static bool HasDuplicateMembers(JsonElement element)
-    {
-        if (element.ValueKind == JsonValueKind.Object)
-        {
-            HashSet<string> names = new(StringComparer.Ordinal);
-            foreach (JsonProperty property in element.EnumerateObject())
-                if (!names.Add(property.Name) || HasDuplicateMembers(property.Value)) return true;
-        }
-        else if (element.ValueKind == JsonValueKind.Array)
-        {
-            foreach (JsonElement item in element.EnumerateArray())
-                if (HasDuplicateMembers(item)) return true;
-        }
-        return false;
-    }
 
     public static StudioCSharpHlsRunPolicySession ReadSession(ReadOnlySpan<byte> bytes,
         string explicitRequestedMode)
@@ -196,6 +191,8 @@ public static class CSharpHlsRunPolicyReader
         StudioCSharpHlsRunPolicySession session = new(Text(root, "runId"), Text(root, "requestedMode"),
             Text(root, "snapshotSha256"), Text(root, "producerId"), Text(root, "semanticProfile"));
         string effectiveMode = Text(root, "effectiveMode");
+        if (!IsLowerSha256(session.SnapshotSha256))
+            throw new InvalidDataException("C# HLS run-policy result snapshot SHA-256 must be lowercase hexadecimal.");
         if (session != expectedSession || !Modes.Contains(effectiveMode) || effectiveMode != expectedSession.RequestedMode)
             throw new InvalidDataException("C# HLS run-policy result session or effective mode does not match the host request.");
         if (Text(root, "disposition") != "CandidateOnly")
@@ -226,10 +223,14 @@ public static class CSharpHlsRunPolicyReader
     {
         if (bytes.Length is < 1 or > MaximumBytes)
             throw new InvalidDataException("C# HLS run-policy payload is empty or exceeds 64 KiB.");
+        byte[] frozen = bytes.ToArray();
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions
+            // JsonDocument may defer decoding string tokens; refuse malformed raw
+            // UTF-8 before interpreting any field or classifying a mismatch.
+            _ = StrictUtf8.GetCharCount(frozen);
+            document = JsonDocument.Parse(frozen, new JsonDocumentOptions
             {
                 AllowTrailingCommas = false,
                 CommentHandling = JsonCommentHandling.Disallow,
@@ -240,11 +241,27 @@ public static class CSharpHlsRunPolicyReader
         {
             throw new InvalidDataException("C# HLS run-policy payload is malformed JSON.", exception);
         }
+        catch (DecoderFallbackException exception)
+        {
+            throw new InvalidDataException("C# HLS run-policy payload is malformed UTF-8.", exception);
+        }
 
         try
         {
-            CheckUniqueMembers(document.RootElement);
+            CheckMembersAndStrings(document.RootElement);
             return document;
+        }
+        catch (InvalidOperationException exception)
+        {
+            // Deferred JSON property/string decoding (e.g. lone escaped
+            // surrogate) can throw here, not in JsonDocument.Parse.
+            document.Dispose();
+            throw new InvalidDataException("C# HLS run-policy payload contains malformed JSON text.", exception);
+        }
+        catch (EncoderFallbackException exception)
+        {
+            document.Dispose();
+            throw new InvalidDataException("C# HLS run-policy payload contains malformed Unicode.", exception);
         }
         catch
         {
@@ -253,21 +270,29 @@ public static class CSharpHlsRunPolicyReader
         }
     }
 
-    private static void CheckUniqueMembers(JsonElement element)
+    private static void CheckMembersAndStrings(JsonElement element)
     {
         if (element.ValueKind == JsonValueKind.Object)
         {
             HashSet<string> names = new(StringComparer.Ordinal);
             foreach (JsonProperty property in element.EnumerateObject())
             {
-                if (!names.Add(property.Name))
+                string name = property.Name;
+                _ = StrictUtf8.GetByteCount(name);
+                if (!names.Add(name))
                     throw new InvalidDataException("C# HLS run-policy payload contains a duplicate member.");
-                CheckUniqueMembers(property.Value);
+                CheckMembersAndStrings(property.Value);
             }
         }
         else if (element.ValueKind == JsonValueKind.Array)
         {
-            foreach (JsonElement item in element.EnumerateArray()) CheckUniqueMembers(item);
+            foreach (JsonElement item in element.EnumerateArray()) CheckMembersAndStrings(item);
+        }
+        else if (element.ValueKind == JsonValueKind.String)
+        {
+            // Materialize every string, even in an unknown field, before any
+            // field-level diagnostic can obscure malformed envelope data.
+            _ = StrictUtf8.GetByteCount(element.GetString()!);
         }
     }
 

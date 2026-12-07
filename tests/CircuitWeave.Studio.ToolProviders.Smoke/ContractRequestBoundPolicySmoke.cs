@@ -76,10 +76,109 @@ internal static class ContractRequestBoundPolicySmoke
             Refuse(session, result, (StudioCSharpHlsValidationMode)99, pins,
                 StudioRunPolicyPairRefusal.InvalidRequestedMode);
         }
+        CheckMalformedTextAndRefusalBounds();
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute(null) ==
             StudioRunPolicyRouteStatus.LegacyStrictRouteSupported, "legacy omission preserved");
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute((StudioCSharpHlsValidationMode)99) ==
             StudioRunPolicyRouteStatus.InvalidRequestedMode, "invalid mode cannot fall back");
+    }
+
+    private static void CheckMalformedTextAndRefusalBounds()
+    {
+        const StudioCSharpHlsValidationMode mode = StudioCSharpHlsValidationMode.Prototype;
+        byte[] session = Session(mode);
+        byte[] result = Result(mode);
+        StudioRunPolicyRequestPins pins = new(Request, Snapshot, Image, Source, Profile, Sha(session));
+        StudioCSharpHlsRunPolicySession expected = CSharpHlsRunPolicyReader.ReadSession(session, "Prototype");
+
+        foreach (byte[] malformed in new[]
+        {
+            InvalidUtf8(session, Profile, [0xC0, 0xAF]), // overlong encoding
+            InvalidUtf8(session, "semanticProfile", [0xED, 0xA0, 0x80]), // UTF-8 surrogate
+            Mutate(session, Profile, @"\uD800"),
+            Mutate(session, "semanticProfile", @"\uDC00"),
+            Mutate(session, Profile, @"\uD800\u0041"),
+            AppendMember(Mutate(session, "\"requestedMode\":\"Prototype\"", "\"requestedMode\":\"Engineering\""),
+                "\"nested\":" + new string('[', 9) + "0" + new string(']', 9)),
+            AppendMember(session, "\"run\\u0049d\":\"duplicate\"")
+        })
+        {
+            Check(!CSharpHlsRunPolicyReader.TryReadSession(malformed, "Prototype", out var read, out var refusal) &&
+                  read is null && refusal == StudioCSharpHlsRunPolicyRefusal.InvalidSessionEnvelope,
+                "malformed session returns invalid-envelope refusal");
+            ExpectInvalidData(() => CSharpHlsRunPolicyReader.ReadSession(malformed, "Prototype"));
+            Refuse(malformed, result, mode, pins with { SessionBytesSha256 = Sha(malformed) },
+                StudioRunPolicyPairRefusal.SessionRefused);
+        }
+
+        foreach (byte[] malformed in new[]
+        {
+            InvalidUtf8(result, "compile-inputs", [0xF4, 0x90, 0x80, 0x80]), // out of Unicode range
+            InvalidUtf8(result, "semanticProfile", [0x80]), // stray continuation
+            Mutate(result, "compile-inputs", @"\uDC00"),
+            Mutate(result, "outcome", @"\uD800"),
+            Mutate(result, "compile-inputs", @"\uD800\u0041"),
+            AppendMember(Mutate(result, "\"effectiveMode\":\"Prototype\"", "\"effectiveMode\":\"Engineering\""),
+                "\"nested\":" + new string('[', 9) + "0" + new string(']', 9)),
+            AppendMember(result, "\"run\\u0049d\":\"duplicate\""),
+            AppendMember(Mutate(result, "\"effectiveMode\":\"Prototype\"", "\"effectiveMode\":\"Engineering\""),
+                "\"unknown\":\"\\uD800\"")
+        })
+        {
+            Check(!CSharpHlsRunPolicyReader.TryReadResult(malformed, expected, out var read, out var refusal) &&
+                  read is null && refusal == StudioCSharpHlsRunPolicyRefusal.InvalidResultEnvelope,
+                "malformed result returns invalid-envelope refusal");
+            ExpectInvalidData(() => CSharpHlsRunPolicyReader.ReadResult(malformed, expected));
+            Refuse(session, malformed, mode, pins, StudioRunPolicyPairRefusal.ResultRefused);
+        }
+
+        // Direct result readers also enforce the existing snapshot digest grammar,
+        // even when a caller constructs the expected session rather than reading it.
+        byte[] badDigest = Mutate(result, Snapshot, Snapshot.ToUpperInvariant());
+        var badExpected = expected with { SnapshotSha256 = Snapshot.ToUpperInvariant() };
+        Check(!CSharpHlsRunPolicyReader.TryReadResult(badDigest, badExpected, out var invalid, out var invalidRefusal) &&
+              invalid is null && invalidRefusal == StudioCSharpHlsRunPolicyRefusal.InvalidResultEnvelope,
+            "result cannot echo a malformed caller-supplied snapshot digest");
+
+        byte[] validUnicode = Mutate(result, "compile-inputs", @"check-\uD83D\uDE00-\uFFFD");
+        Check(CSharpHlsRunPolicyCompatibility.TryReadRequestBoundPair(session, validUnicode, mode, pins,
+                  out var pair, out var pairRefusal) && pairRefusal is null &&
+              pair!.Checks.Single().Id == "check-\U0001F600-\uFFFD" &&
+              pair.ResultBytesSha256 == Sha(validUnicode),
+            "valid supplementary scalar and actual replacement character are not malformed text");
+        Check(!CSharpHlsRunPolicyReader.TryReadResult(Result(mode, effective: "Engineering"), expected,
+                  out _, out var mismatch) && mismatch == StudioCSharpHlsRunPolicyRefusal.EffectiveModeMismatch,
+            "well-formed mode mismatch retains existing typed refusal");
+    }
+
+    private static byte[] Mutate(byte[] bytes, string marker, string replacement)
+    {
+        string text = Encoding.UTF8.GetString(bytes);
+        Check(text.Contains(marker, StringComparison.Ordinal), "mutation marker is present");
+        return Encoding.UTF8.GetBytes(text.Replace(marker, replacement, StringComparison.Ordinal));
+    }
+
+    private static byte[] AppendMember(byte[] bytes, string member)
+    {
+        string text = Encoding.UTF8.GetString(bytes);
+        Check(text.EndsWith('}'), "fixture is an object");
+        return Encoding.UTF8.GetBytes(text[..^1] + "," + member + "}");
+    }
+
+    private static byte[] InvalidUtf8(byte[] bytes, string marker, byte[] invalid)
+    {
+        string text = Encoding.UTF8.GetString(bytes);
+        int index = text.IndexOf(marker, StringComparison.Ordinal);
+        Check(index >= 0, "invalid UTF-8 mutation marker is present");
+        return [.. Encoding.UTF8.GetBytes(text[..index]), .. invalid,
+            .. Encoding.UTF8.GetBytes(text[(index + marker.Length)..])];
+    }
+
+    private static void ExpectInvalidData(Action read)
+    {
+        try { read(); }
+        catch (InvalidDataException) { return; }
+        throw new InvalidOperationException("direct reader must refuse malformed input with InvalidDataException");
     }
 
     private static byte[] Session(StudioCSharpHlsValidationMode mode, string? request = null) =>
