@@ -1185,8 +1185,15 @@ if (args.Length == 7 && args[0] == "--validate-csharp-hls-atomic-receipt")
     return;
 }
 
+static void RunRequestBoundPolicySmoke()
+{
+    ContractRequestBoundPolicySmoke.Run();
+    Console.WriteLine("PASS managed ContractRequestBoundPolicySmoke.");
+}
+
 if (args.Length == 1 && args[0] == "--csharp-hls-run-policy-smoke")
 {
+    RunRequestBoundPolicySmoke();
     CSharpHlsRunPolicySmoke.Run();
     return;
 }
@@ -4877,6 +4884,10 @@ if (args.Length == 1 && args[0] == "--validate-startup")
         " · no recovery, profile creation or EDA executable launch.");
     return;
 }
+
+// BASE: run the same synthetic request-bound suite in the default full smoke.
+if (args.Length == 0)
+    RunRequestBoundPolicySmoke();
 
 await PipeLifecycleSmoke.RunAsync();
 assertions += await IverilogRuntimeSmoke.RunAsync();

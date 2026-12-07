@@ -83,6 +83,24 @@ checks += await WorkspaceLoadCoordinatorSmoke.RunAsync();
 checks += await PhysicalOperationStateSmoke.RunAsync();
 checks += await ToolOperationStateSmoke.RunAsync();
 checks += await OwnedOperationStateSmoke.RunAsync();
+// BASE: run merged lane-owned synthetic tests in the default pure suite only.
+if (args.Length == 0)
+{
+    void RunLaneSmoke(string name, Action run)
+    {
+        int before = checks;
+        run();
+        Console.WriteLine($"PASS managed {name}: {checks - before} checks.");
+    }
+
+    RunLaneSmoke(nameof(ShellModePreferenceGrammarSmoke), () => checks += ShellModePreferenceGrammarSmoke.Run());
+    RunLaneSmoke(nameof(EngineeringReadOnlySmoke), () => checks += EngineeringReadOnlySmoke.Run());
+    RunLaneSmoke(nameof(PrototypeSourceAdmissionChecks), () => checks += PrototypeSourceAdmissionChecks.Run());
+    RunLaneSmoke(nameof(PrototypeArtifactScopeChecks), () => checks += PrototypeArtifactScopeChecks.Run());
+    RunLaneSmoke(nameof(QualificationScopeProjectionSmoke), () => QualificationScopeProjectionSmoke.Run(Check));
+    RunLaneSmoke(nameof(FpgaQualificationScopeSmoke), () => FpgaQualificationScopeSmoke.Run(Check));
+}
+
 checks += await RunPolicyCompatibilitySmoke.RunAsync();
 
 // UI-STATE / UI-LIFE: exact per-gate ticket ownership and shutdown.
