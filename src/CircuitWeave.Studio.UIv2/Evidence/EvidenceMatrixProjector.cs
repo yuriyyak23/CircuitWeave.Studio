@@ -215,6 +215,11 @@ public sealed record QualificationScopePreview(
     string Profile, string Root, string CanonicalHwirDigest, string RtlDigest,
     string Mapping, string Target, IReadOnlyList<QualificationObligation> Obligations)
 {
+    public string RootState { get; init; } = "NotEstablished";
+    public string HwirState { get; init; } = "NotEstablished";
+    public string RtlState { get; init; } = "NotEstablished";
+    public string HwirArtifactDigest { get; init; } = "NotEstablished";
+    public string ProducerBinding { get; init; } = "NotEstablished";
     public string Gate => "Blocked";
     public string IndependentDecision => "NotEstablished";
     public string Authority => "Missing";
@@ -251,28 +256,68 @@ public static class QualificationScopeProjector
                 "Missing", "Measured flow, STA and applicable technology checks")
         });
 
+    private static bool Sha(string? value) => value is { Length: 64 } &&
+        value.All(char.IsAsciiHexDigit);
+    private static bool SameSha(string? a, string? b) => Sha(a) && Sha(b) &&
+        string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    private static bool ExactArtifact(StudioWorkspaceSession session, string? id,
+        string? digest, StudioArtifactKind kind)
+    {
+        if (string.IsNullOrWhiteSpace(id) || !Sha(digest)) return false;
+        var matches = session.Artifacts.Where(x => x.Artifact.Id == id).Take(2).ToArray();
+        return matches.Length == 1 && matches[0].Artifact.Kind == kind &&
+            session.Project.Artifacts.Count(x => x.Id == id) == 1 &&
+            EvidenceMatrixProjector.IsManifestMember(session, matches[0]) &&
+            EvidenceMatrixProjector.IsPinned(matches[0]) && SameSha(matches[0].ActualSha256, digest);
+    }
+
     public static QualificationScopePreview Build(StudioWorkspaceSession? session, long revision, bool stale)
     {
         const string unknown = "NotEstablished";
         var receipt = session?.CSharpHlsProducerReceipt;
         var index = session?.CSharpHlsDesignIndex;
-        // An explicit root must resolve uniquely; never substitute the default.
+        // Never conflate producer receipt metadata with the selected root.
+        bool receiptBound = receipt is not null && index is not null &&
+            SameSha(receipt.ManifestSha256, session?.ProjectManifestSha256) &&
+            SameSha(receipt.SnapshotSha256, index.SnapshotSha256) &&
+            receipt.DefaultRootId == index.DefaultRootId && Sha(receipt.RequestSha256);
         string? rootId = session?.SelectedCSharpHlsRootId ?? index?.DefaultRootId;
         var matches = index?.Roots.Where(r => string.Equals(r.RootId, rootId,
             StringComparison.Ordinal)).Take(2).ToArray();
-        var root = matches is { Length: 1 } ? matches[0] : null;
+        var root = matches is { Length: 1 } && !string.IsNullOrWhiteSpace(rootId) ? matches[0] : null;
+        bool hwir = session is not null && root?.Status == "CandidateHwirPublished" &&
+            Sha(root.CanonicalHwirSha256) &&
+            ExactArtifact(session, root.HwirArtifactId, root.HwirSha256, StudioArtifactKind.HardwareIr);
+        bool rtl = hwir && root?.RtlStatus == "CandidateOnly" &&
+            ExactArtifact(session!, root.RtlArtifactId, root.RtlSha256, StudioArtifactKind.SystemVerilog);
+        string rootState = root is null ? (matches is { Length: > 1 } ? "Ambiguous" : "Missing") :
+            root.Status is "CandidateHwirPublished" or "Refused" or "NeedsContract" ? root.Status : unknown;
+        string hwirState = hwir ? "InspectedCandidate" :
+            root?.Status is "Refused" or "NeedsContract" ? root.Status :
+            root?.Status == "CandidateHwirPublished" ? "MismatchedOrMissing" : unknown;
+        string rtlState = rtl ? "InspectedCandidate" :
+            root?.RtlStatus is "NotRun" or "Refused" ? root.RtlStatus :
+            root?.RtlStatus == "CandidateOnly" ? "MismatchedOrMissing" : unknown;
+
         return new(session?.Project.ProjectId ?? unknown, revision, stale,
-            session?.ProjectManifestSha256 ?? unknown,
-            receipt is null ? unknown : "CandidateOnly",
-            receipt?.RequestSha256 ?? unknown, receipt?.SnapshotSha256 ?? unknown,
-            receipt?.ProfileId ?? unknown,
+            Sha(session?.ProjectManifestSha256) ? session!.ProjectManifestSha256! : unknown,
+            receiptBound ? "CandidateOnly" : unknown,
+            receiptBound ? receipt!.RequestSha256 : unknown, receiptBound ? receipt!.SnapshotSha256 : unknown,
+            receiptBound ? receipt!.ProfileId : unknown,
             root is null ? unknown : root.RootId +
                 (session?.SelectedCSharpHlsRootId is null ? " (published default)" : " (selected)"),
-            root?.CanonicalHwirSha256 ?? unknown, root?.RtlSha256 ?? unknown,
-            root is null ? "Unmapped" : root.RtlMapping + " (producer metadata; no independent relation)",
+            hwir ? root!.CanonicalHwirSha256! : unknown, rtl ? root!.RtlSha256! : unknown,
+            rtl && root!.RtlMapping is ("Unmapped" or "ExactLocationCandidate")
+                ? root.RtlMapping + " (producer metadata; no independent relation)" : "Unmapped",
             session?.BuildState is { } build
                 ? build.TargetName + " / " + build.TargetFamily + " (producer metadata; exact target not established)"
                 : unknown,
-            Obligations());
+            Obligations())
+        {
+            RootState = rootState, HwirState = hwirState, RtlState = rtlState,
+            HwirArtifactDigest = hwir ? root!.HwirSha256! : unknown,
+            ProducerBinding = receipt is null ? "Missing" :
+                receiptBound ? "MatchingPublicationMetadataOnly" : "MismatchedOrMissing"
+        };
     }
 }
