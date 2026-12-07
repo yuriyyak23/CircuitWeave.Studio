@@ -9,11 +9,28 @@ public sealed record SourceComparisonPin(SourceDocumentIdentity Identity,
 {
     public static SourceComparisonPin? Capture(SourceDocumentIdentity? identity,
         SourceDocumentModel? document) =>
+        Matches(identity, document) ? new(identity!, document!) : null;
+
+    // This checks consistency of UI pins only; it cannot re-admit source bytes.
+    internal static bool Matches(SourceDocumentIdentity? identity, SourceDocumentModel? document) =>
         identity is not null && document is not null &&
+        identity.Schema == SourceDocumentIdentity.CurrentSchema &&
+        identity.Revision >= 0 && identity.RawByteLength is >= 0 and <= 2 * 1024 * 1024 &&
+        !string.IsNullOrWhiteSpace(identity.ProjectId) &&
+        !string.IsNullOrWhiteSpace(identity.InventoryArtifactId) &&
+        !string.IsNullOrWhiteSpace(identity.CapturedArtifactId) &&
+        !string.IsNullOrWhiteSpace(identity.Assembly) &&
+        !string.IsNullOrWhiteSpace(identity.TypeSymbol) &&
+        !string.IsNullOrWhiteSpace(identity.FilePath) &&
+        !string.IsNullOrWhiteSpace(identity.EntryKey) &&
+        IsSha(identity.InventoryArtifactSha256) && IsSha(identity.CapturedArtifactSha256) &&
+        IsSha(identity.RawCapturedFileSha256) && IsSha(document.Sha256) &&
         string.Equals(identity.FilePath, document.ArtifactId, StringComparison.Ordinal) &&
         string.Equals(identity.RawCapturedFileSha256, document.Sha256,
-            StringComparison.OrdinalIgnoreCase)
-            ? new(identity, document) : null;
+            StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsSha(string? value) =>
+        value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
 }
 
 public enum SourceDiffKind { Added, Removed, Changed }
@@ -38,6 +55,9 @@ public sealed record SourceComparisonResult(
         cancellationToken.ThrowIfCancellationRequested();
         if (before is null || after is null)
             return Refuse("Pin a captured source in one accepted revision and select a second accepted revision.");
+        if (!SourceComparisonPin.Matches(before.Identity, before.Document) ||
+            !SourceComparisonPin.Matches(after.Identity, after.Document))
+            return Refuse("Malformed or mismatched source identity/document pin.");
         SourceDocumentIdentity a = before.Identity; SourceDocumentIdentity b = after.Identity;
         if (a.Schema != SourceDocumentIdentity.CurrentSchema ||
             b.Schema != SourceDocumentIdentity.CurrentSchema ||
@@ -47,9 +67,17 @@ public sealed record SourceComparisonResult(
             return Refuse("Different exact project, assembly, type, overload or source location; no name-only comparison.");
         if (a.Revision == b.Revision)
             return Refuse("Two separately accepted revisions are required; re-open the publication after pinning.");
-        if (a.InventoryArtifactSha256 == b.InventoryArtifactSha256 &&
-            a.CapturedArtifactSha256 == b.CapturedArtifactSha256 &&
-            a.RawCapturedFileSha256 == b.RawCapturedFileSha256)
+        bool sameRaw = string.Equals(a.RawCapturedFileSha256, b.RawCapturedFileSha256,
+            StringComparison.OrdinalIgnoreCase);
+        if (sameRaw && (a.RawByteLength != b.RawByteLength ||
+            !string.Equals(before.Document.DecodedTextSha256, after.Document.DecodedTextSha256,
+                StringComparison.Ordinal)))
+            return Refuse("Equal raw source pins contradict byte length or decoded display digest.");
+        cancellationToken.ThrowIfCancellationRequested();
+        if (sameRaw && a.InventoryArtifactId == b.InventoryArtifactId &&
+            a.CapturedArtifactId == b.CapturedArtifactId &&
+            string.Equals(a.InventoryArtifactSha256, b.InventoryArtifactSha256, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(a.CapturedArtifactSha256, b.CapturedArtifactSha256, StringComparison.OrdinalIgnoreCase))
             return new(true, "Identical inspected container and original-file digests across two revisions. No hardware equivalence implied.",
                 0, 0, 0, 0, 0, before.Document.Truncated || after.Document.Truncated, []);
 
@@ -82,9 +110,9 @@ public sealed record SourceComparisonResult(
             if (i >= MaxComparedLines || j >= MaxComparedLines) break;
             if (i < left.Count && j < right.Count && Same(left[i], right[j]))
             { i++; j++; continue; }
-            if (i < left.Count && j + 1 < right.Count && Same(left[i], right[j + 1]))
+            if (i < left.Count && j + 1 < Math.Min(right.Count, MaxComparedLines) && Same(left[i], right[j + 1]))
             { Add(SourceDiffKind.Added, null, right[j].Number, "", right[j].Text); j++; continue; }
-            if (j < right.Count && i + 1 < left.Count && Same(left[i + 1], right[j]))
+            if (j < right.Count && i + 1 < Math.Min(left.Count, MaxComparedLines) && Same(left[i + 1], right[j]))
             { Add(SourceDiffKind.Removed, left[i].Number, null, left[i].Text, ""); i++; continue; }
             if (i < left.Count && j < right.Count)
             { Add(SourceDiffKind.Changed, left[i].Number, right[j].Number, left[i].Text, right[j].Text); i++; j++; }
@@ -96,6 +124,7 @@ public sealed record SourceComparisonResult(
         bool partial = before.Document.Truncated || after.Document.Truncated ||
             i < left.Count || j < right.Count || changesOmitted ||
             left.Take(i).Any(x => x.Partial) || right.Take(j).Any(x => x.Partial);
+        cancellationToken.ThrowIfCancellationRequested();
         return new(true,
             partial ? "Partial bounded decoded-text comparison; source content or change rows are omitted."
                 : "UI-only line comparison of two separately accepted captures; no semantic or byte equivalence claim.",

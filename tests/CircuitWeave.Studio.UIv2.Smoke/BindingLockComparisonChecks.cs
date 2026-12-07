@@ -27,8 +27,10 @@ internal static class BindingLockComparisonChecks
         };
         var sideA = baseline with { LockArtifactId = "accepted-A", LockSha256 = a };
         var sideB = baseline with { LockArtifactId = "accepted-B", LockSha256 = b };
-        var reportA = baselineReport with { LockDocument = lockA, LockContentSha256 = a };
-        var reportB = baselineReport with { LockDocument = lockB, LockContentSha256 = b };
+        var reportA = baselineReport with { LockDocument = lockA, LockContentSha256 = a,
+            TargetDigest = lockA.TargetDigest, SourceClosureDigest = lockA.SourceClosureDigest };
+        var reportB = baselineReport with { LockDocument = lockB, LockContentSha256 = b,
+            TargetDigest = lockB.TargetDigest, SourceClosureDigest = lockB.SourceClosureDigest };
         var diff = BindingLockComparisonProjection.Compare(sideA, reportA, sideB, reportB);
         check(diff.Availability == "Inspected" && diff.Changes.Count == 3,
             "S02 independently admitted lock DTO comparison has three exact-ID changes");
@@ -115,6 +117,28 @@ internal static class BindingLockComparisonChecks
             .Availability == "Blocked",
             "S02 ambiguous producer binding identity cannot masquerade as exact context");
 
+        check(BindingLockComparisonProjection.Compare(sideA,
+            reportA with { TargetDigest = b }, sideB, reportB).Availability == "Blocked",
+            "E authoring target scope contradicts typed lock");
+        check(BindingLockComparisonProjection.Compare(sideA,
+            reportA with { SourceClosureDigest = b }, sideB, reportB).Availability == "Blocked",
+            "E authoring source scope contradicts typed lock");
+        check(BindingLockComparisonProjection.Compare(sideA,
+            reportA with { LockDocument = lockA with {
+                Bindings = new Dictionary<string, BindingLockDetails> {
+                    ["shared"] = old with { SemanticContractDigest = "malformed" }
+                }
+            } }, sideB, reportB).Availability == "Blocked", "E malformed lock entry pin");
+        check(BindingLockComparisonProjection.Compare(scopedA with {
+            Rows = [A("shared") with { Entry = E("shared") with { Revision = 999 } }, A("removed")]
+        }, checkedA, scopedB, checkedB).Availability == "Blocked",
+            "E same ID cannot attach unrelated authored row");
+        var tooMany = Enumerable.Range(0, BindingLockComparisonProjection.MaxDiffRows + 1)
+            .ToDictionary(i => "test-" + i, _ => old, StringComparer.Ordinal);
+        check(BindingLockComparisonProjection.Compare(sideA,
+            reportA with { LockDocument = lockA with { Bindings = tooMany } }, sideB, reportB)
+            .Detail.Contains("S02_COMPARE_BUDGET", StringComparison.Ordinal),
+            "E actual over-budget lock fixture refused before diff");
         check(diff.Changes.All(x => x.Before?.DeclaredStatus != "Qualified" &&
             x.After?.DeclaredStatus != "Qualified"),
             "S02 untrusted authoring status never upgrades to IP qualification");

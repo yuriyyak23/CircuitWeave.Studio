@@ -83,7 +83,16 @@ public static class BindingLockComparisonProjection
 
         BindingsLockDocument? left = reportA.LockDocument;
         BindingsLockDocument? right = reportB.LockDocument;
-        if (left is null || right is null ||
+        if (left is null || right is null)
+            return Block("S02_COMPARE_STALE: missing typed authoring lock.");
+
+        if (left.Bindings.Count > MaxDiffRows || right.Bindings.Count > MaxDiffRows ||
+            a.Rows.Count > BindingMatrixProjection.MaxRows || b.Rows.Count > BindingMatrixProjection.MaxRows ||
+            reportA.Bindings.Count > BindingMatrixProjection.MaxRows ||
+            reportB.Bindings.Count > BindingMatrixProjection.MaxRows)
+            return Block("S02_COMPARE_BUDGET: lock or manifest exceeds bounded comparison budget.");
+
+        if (!ScopeMatches(left, reportA) || !ScopeMatches(right, reportB) ||
             reportA.ManifestDigest is null || reportB.ManifestDigest is null ||
             !string.Equals(left.ManifestDigest, reportA.ManifestDigest, StringComparison.Ordinal) ||
             !string.Equals(right.ManifestDigest, reportB.ManifestDigest, StringComparison.Ordinal) ||
@@ -93,13 +102,14 @@ public static class BindingLockComparisonProjection
             reportB.Bindings.Any(x => x.LockMatch == BindingLockMatch.Stale))
             return Block("S02_COMPARE_STALE: a lock does not match its own manifest/toolchain or binding pins.");
 
-        if (left.Bindings.Count > MaxDiffRows || right.Bindings.Count > MaxDiffRows)
-            return Block("S02_COMPARE_BUDGET: lock exceeds bounded comparison budget.");
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!ValidEntries(left, cancellationToken) || !ValidEntries(right, cancellationToken))
+            return Block("S02_COMPARE_BYTES: malformed authoring lock entry pins.");
 
         // Local exact-ID context only: no join by source symbol, provider label, filename or HWIR name.
         // Fail closed for forged/mixed row inventories, including duplicate IDs or mismatched digests.
-        if (!TryExactIndex(a, reportA, out var indexA) ||
-            !TryExactIndex(b, reportB, out var indexB))
+        if (!TryExactIndex(a, reportA, cancellationToken, out var indexA) ||
+            !TryExactIndex(b, reportB, cancellationToken, out var indexB))
             return Block("S02_COMPARE_MANIFEST_IDS: accepted manifest row identities are missing, duplicated or stale.");
 
         List<string> scopes = new List<string>();
@@ -148,11 +158,12 @@ public static class BindingLockComparisonProjection
                 return Block("S02_COMPARE_BUDGET: combined changes exceed bounded comparison budget.");
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         return new(a.ProjectId, a.ManifestArtifactId, a.ManifestSha256,
             a.LockArtifactId!, a.LockSha256!, b.ManifestArtifactId, b.ManifestSha256,
             b.LockArtifactId!, b.LockSha256!, "Inspected",
             "Read-only authoring lock diff · NOT resolver output · UNQUALIFIED",
-            scopes, changes);
+            scopes.AsReadOnly(), changes.AsReadOnly());
     }
 
     public static IReadOnlyList<BindingLockDifference> Page(
@@ -179,26 +190,53 @@ public static class BindingLockComparisonProjection
     }
 
     private static bool TryExactIndex(
-        BindingMatrixSnapshot side, BindingsInspection report,
+        BindingMatrixSnapshot side, BindingsInspection report, CancellationToken token,
         out Dictionary<string, BindingMatrixRow> index)
     {
         index = new Dictionary<string, BindingMatrixRow>(StringComparer.Ordinal);
         if (side.Rows.Count > BindingMatrixProjection.MaxRows ||
-            side.Rows.Count != report.Bindings.Count ||
-            report.Bindings.Select(x => x.BindingId).Distinct(StringComparer.Ordinal).Count() != report.Bindings.Count)
+            side.Rows.Count != report.Bindings.Count)
             return false;
 
-        HashSet<string> acceptedIds = report.Bindings.Select(x => x.BindingId)
-            .ToHashSet(StringComparer.Ordinal);
+        var accepted = new Dictionary<string, BindingInspectorEntry>(StringComparer.Ordinal);
+        foreach (BindingInspectorEntry entry in report.Bindings)
+        {
+            token.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(entry.BindingId) || !accepted.TryAdd(entry.BindingId, entry))
+                return false;
+        }
         foreach (BindingMatrixRow row in side.Rows)
         {
-            if (!acceptedIds.Contains(row.BindingId) ||
+            token.ThrowIfCancellationRequested();
+            if (!accepted.TryGetValue(row.BindingId, out var entry) ||
+                !Equals(row.Entry, entry) ||
                 !string.Equals(row.ManifestArtifactId, side.ManifestArtifactId, StringComparison.Ordinal) ||
                 !string.Equals(row.ManifestSha256, side.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
                 !index.TryAdd(row.BindingId, row))
                 return false;
         }
         return index.Count == report.Bindings.Count;
+    }
+
+    // Scope values are authored display facts, not verified execution scope.
+    private static bool ScopeMatches(BindingsLockDocument document, BindingsInspection report) =>
+        report.Availability != BindingsInspectionAvailability.Empty &&
+        IsSha(document.ManifestDigest) && IsSha(document.ToolchainDigest) &&
+        IsSha(document.TargetDigest) && IsSha(document.SourceClosureDigest) &&
+        string.Equals(document.TargetDigest, report.TargetDigest, StringComparison.Ordinal) &&
+        string.Equals(document.SourceClosureDigest, report.SourceClosureDigest, StringComparison.Ordinal);
+
+    private static bool ValidEntries(BindingsLockDocument document, CancellationToken token)
+    {
+        foreach (var (id, value) in document.Bindings)
+        {
+            token.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(id) || value is null ||
+                !IsSha(value.SourceSymbolDigest) || !IsSha(value.SemanticContractDigest) ||
+                !IsSha(value.ImplementationDigest) || string.IsNullOrWhiteSpace(value.DeclaredStatus))
+                return false;
+        }
+        return true;
     }
 
     private static bool IsSha(string? sha) => sha is { Length: 64 } &&
