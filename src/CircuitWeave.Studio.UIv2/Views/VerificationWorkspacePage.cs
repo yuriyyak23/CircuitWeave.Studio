@@ -84,6 +84,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             _ => null
         };
         EvidenceMatrixSnapshot matrix = EvidenceMatrixProjector.Build(session, revision, Props.Stale);
+        QualificationScopePreview qualification = QualificationScopeProjector.Build(session, revision, Props.Stale);
         EvidenceTablePage table = EvidenceTableProjection.Select(matrix,
             methodFilter, statusFilter, query, sort, page);
         EvidenceMatrixRow? current = selected?.Resolve(matrix, session, revision, Props.Stale);
@@ -336,9 +337,44 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             TextBlock("A changed digest is unmatched; same-named PASS claims are not equivalent.")
                 .FontSize(12).Opacity(0.7)).Padding(16);
 
+        Element QualificationView()
+            => ScrollView(VStack(8,
+                TextBlock("Qualification obligations · read-only").Bold().FontSize(16),
+                TextBlock(qualification.Gate + " · authority " + qualification.Authority +
+                    " · independent decision " + qualification.IndependentDecision)
+                    .Bold().TextWrapping(TextWrapping.Wrap),
+                TextBlock("No approved Q scope or admitted independent receipts. Required means baseline; " +
+                    "Unknown is not owner-approved N/A. No receipt is inferred from producer reports.")
+                    .TextWrapping(TextWrapping.Wrap),
+                Field("Snapshot applicability", qualification.Stale ? "Stale · historical metadata only" : "Accepted loader snapshot · not an admitted Q subject"),
+                Field("Project / revision", qualification.Project + " / " + qualification.Revision),
+                Field("Producer disposition", qualification.ProducerDisposition),
+                Field("Effective validation mode", qualification.EffectiveMode),
+                Field("Run / variant", qualification.Run + " / " + qualification.Variant),
+                Field("Producer profile", qualification.Profile),
+                Field("Execution model", qualification.ExecutionModel),
+                Field("Root", qualification.Root),
+                Field("Manifest SHA", qualification.ManifestDigest),
+                Field("Producer request SHA", qualification.ProducerRequestDigest),
+                Field("Producer snapshot SHA", qualification.ProducerSnapshotDigest),
+                Field("Canonical HWIR SHA", qualification.CanonicalHwirDigest),
+                Field("RTL artifact SHA", qualification.RtlDigest),
+                Field("Mapping", qualification.Mapping),
+                Field("Target", qualification.Target),
+                ForEach(qualification.Obligations, obligation => VStack(3,
+                    TextBlock(obligation.Id + " · " + obligation.Subject).Bold().TextWrapping(TextWrapping.Wrap),
+                    TextBlock("Applicability: " + obligation.Applicability + " · independent receipt: " + obligation.EvidenceState)
+                        .TextWrapping(TextWrapping.Wrap),
+                    TextBlock("Expected method: " + obligation.RequiredMethod).TextWrapping(TextWrapping.Wrap),
+                    TextBlock("Actual method, assumptions, domain, coverage, signer and result: NotEstablished")
+                        .FontSize(11).TextWrapping(TextWrapping.Wrap)).WithKey(obligation.Id)),
+                TextBlock("No Q launch, signature validation, fallback or qualification action is available here.")
+                    .TextWrapping(TextWrapping.Wrap)).Padding(8));
+
         Element Main() => mode switch
         {
             "Report" => ReportView(),
+            "Qualification" => QualificationView(),
             "Compare" => CompareView(),
             "Traceability" when session is not null => Component<
                 TraceabilityExplorerPanel, TraceabilityExplorerProps>(new(session, revision,
@@ -355,7 +391,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             HStack(10,
                 TextBlock("Verification / Evidence").Bold().FontSize(19),
                 TextBlock(Props.Stale ? "STALE · prior accepted capture" :
-                    "UNQUALIFIED · independent verifier not published")
+                    "Q Blocked · independent decision NotEstablished")
                     .FontSize(12).Opacity(0.75)
             ).Padding(8).Grid(row: 0, column: 0),
             VStack(5,
@@ -420,6 +456,8 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                         ScrollView(HStack(6,
                             Button("Matrix", () => setMode("Matrix"))
                                 .AutomationName("Show evidence matrix"),
+                            Button("Qualification", () => setMode("Qualification"))
+                                .AutomationName("Inspect blocked qualification obligations"),
                             Button("Report", () => setMode("Report"))
                                 .AutomationName("Show report text"),
                             Button("Traceability", () => setMode("Traceability"))

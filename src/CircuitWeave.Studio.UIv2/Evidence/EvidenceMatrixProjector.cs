@@ -202,3 +202,77 @@ public static class EvidenceMatrixProjector
             projectId, revision, stale);
     }
 }
+
+// Q scope preview only. Logical evidence categories, not a wire schema or
+// verifier. StudioWorkspaceSession admits no independent Q receipt today.
+public enum QualificationApplicability { Required, OwnerApprovedNotApplicable, Unknown }
+public sealed record QualificationObligation(string Id, string Subject,
+    QualificationApplicability Applicability, string EvidenceState, string RequiredMethod);
+
+public sealed record QualificationScopePreview(
+    string Project, long Revision, bool Stale, string ManifestDigest,
+    string ProducerDisposition, string ProducerRequestDigest, string ProducerSnapshotDigest,
+    string Profile, string Root, string CanonicalHwirDigest, string RtlDigest,
+    string Mapping, string Target, IReadOnlyList<QualificationObligation> Obligations)
+{
+    public string Gate => "Blocked";
+    public string IndependentDecision => "NotEstablished";
+    public string Authority => "Missing";
+    public string EffectiveMode => "NotEstablished";
+    public string Run => "NotEstablished";
+    public string Variant => "NotEstablished";
+    public string ExecutionModel => "NotEstablished";
+    public bool CanLaunch => false;
+}
+
+public static class QualificationScopeProjector
+{
+    // Core roadmap, hls-semantic-architecture/06 and unified-refactoring/08.
+    // V0/V1 are baseline obligations in every mode; applicability of the
+    // remaining categories requires the owner-approved exact Q scope.
+    private static IReadOnlyList<QualificationObligation> Obligations() =>
+        Array.AsReadOnly(new QualificationObligation[]
+        {
+            new("V0", "Exact inputs, root, intent and tools", QualificationApplicability.Required,
+                "Missing", "Exact capture and provenance/admission receipt"),
+            new("V1", "IR invariants and profile legality", QualificationApplicability.Required,
+                "Missing", "Structural and semantic validators"),
+            new("V2", "Independent Golden vs behavior/schedule/structure", QualificationApplicability.Unknown,
+                "Missing", "Independent reference and differential traces"),
+            new("V3", "Structural HWIR vs emitted RTL", QualificationApplicability.Unknown,
+                "Missing", "Native simulation or independent proof translation"),
+            new("V4", "Temporal/cycle/transaction relation", QualificationApplicability.Unknown,
+                "Missing", "Transition and trace checks; clock/reset/stall/retire"),
+            new("V5", "Formal proof under a specified domain", QualificationApplicability.Unknown,
+                "Missing", "Proof with assumptions, depth, coverage and non-vacuity"),
+            new("V6", "RTL vs synthesized netlist", QualificationApplicability.Unknown,
+                "Missing", "Scoped netlist equivalence or target validation"),
+            new("V7", "Physical constraints and acceptance", QualificationApplicability.Unknown,
+                "Missing", "Measured flow, STA and applicable technology checks")
+        });
+
+    public static QualificationScopePreview Build(StudioWorkspaceSession? session, long revision, bool stale)
+    {
+        const string unknown = "NotEstablished";
+        var receipt = session?.CSharpHlsProducerReceipt;
+        var index = session?.CSharpHlsDesignIndex;
+        // An explicit root must resolve uniquely; never substitute the default.
+        string? rootId = session?.SelectedCSharpHlsRootId ?? index?.DefaultRootId;
+        var matches = index?.Roots.Where(r => string.Equals(r.RootId, rootId,
+            StringComparison.Ordinal)).Take(2).ToArray();
+        var root = matches is { Length: 1 } ? matches[0] : null;
+        return new(session?.Project.ProjectId ?? unknown, revision, stale,
+            session?.ProjectManifestSha256 ?? unknown,
+            receipt is null ? unknown : "CandidateOnly",
+            receipt?.RequestSha256 ?? unknown, receipt?.SnapshotSha256 ?? unknown,
+            receipt?.ProfileId ?? unknown,
+            root is null ? unknown : root.RootId +
+                (session?.SelectedCSharpHlsRootId is null ? " (published default)" : " (selected)"),
+            root?.CanonicalHwirSha256 ?? unknown, root?.RtlSha256 ?? unknown,
+            root is null ? "Unmapped" : root.RtlMapping + " (producer metadata; no independent relation)",
+            session?.BuildState is { } build
+                ? build.TargetName + " / " + build.TargetFamily + " (producer metadata; exact target not established)"
+                : unknown,
+            Obligations());
+    }
+}
