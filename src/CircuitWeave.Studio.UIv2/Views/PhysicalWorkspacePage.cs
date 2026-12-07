@@ -376,6 +376,9 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         FpgaQualificationScope fpgaScope = FpgaQualificationProjection.Build(Props.Session,
             Props.Revision, Props.Stale, experimentInput, experimentTop, Props.YosysResult,
             Props.NextpnrResult, observed, runSelection);
+        AsicQualificationScope asicScope = AsicQualificationProjection.Build(Props.Session,
+            Props.Revision, Props.Stale, experimentInput, experimentTop, Props.YosysResult,
+            Props.OpenRoadResult, Props.OpenStaResult, observed, runSelection);
         // These are operation-level states, not percentages or current-file telemetry.
         var runningOperations = new List<string>();
         var cancellationActions = new List<Action>();
@@ -486,7 +489,9 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             experimentResult = Section("▦", L("Synthesis results"),
                 Receipt(runResult.Status, runResult.Message, () => PhysicalExperimentSummary.Yosys(runResult)),
                 fpga ? TextBlock("FPGA synthesis scope: " + fpgaScope.Synthesis.Relation + " · Unqualified")
-                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap) : Empty(),
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap) :
+                    TextBlock("ASIC area scope: " + asicScope.Area.Relation + " · Unqualified")
+                        .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                 YosysMetrics(runResult),
                 Evidence(VStack(4,
                 InspectorLine(L("Run artifact ID"), runResult.ArtifactId),
@@ -528,6 +533,9 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         {
             openRoadResult = Section("▣", L("ASIC placement and routing results"),
                 Receipt(openRoadRun.Status, openRoadRun.Message, () => PhysicalExperimentSummary.OpenRoad(openRoadRun)),
+                TextBlock("CW-INT-16: " + asicScope.PlaceRoute.Relation +
+                    " · experimental observations only; no target acceptance")
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                 AsicArea(openRoadRun), TextBlock(L("Timing")).Bold(), AsicTiming(openRoadRun),
                 TextBlock(L("Routing / DRC / power grid")).Bold(), AsicRouting(openRoadRun),
                 Evidence(VStack(4,
@@ -745,6 +753,60 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 : TextBlock("No selected current FPGA EXT13 report; no scope is inferred from report names.")
                     .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap));
 
+        Element AsicStage(string name, AsicExperimentScope stage) => VStack(3,
+            TextBlock(name + " · " + stage.Outcome + " · " + stage.Relation)
+                .Bold().TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+            InspectorField("Experiment artifact / top", (stage.ArtifactId ?? "Unknown") + " / " + (stage.Top ?? "Unknown")),
+            InspectorField("RTL input SHA", stage.RtlSha256),
+            InspectorField("Liberty SHA (experiment)", stage.LibertySha256),
+            InspectorField("Tool version / executable SHA", (stage.ToolVersion ?? "Unknown") + " / " + (stage.ToolSha256 ?? "Unknown")),
+            InspectorField("Runtime SHA", stage.RuntimeSha256));
+        Element AsicQualificationPanel() => Section("≡", "ASIC · CW-INT-16 · Qualification",
+            TextBlock(asicScope.Gate + " · authority " + asicScope.Authority +
+                " · independent decision " + asicScope.IndependentDecision)
+                .Bold().TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+            TextBlock("MatchingInputOnly compares experimental metadata, not approved PDK, corner, clock, same-run lineage or proof. No ASIC target approval.")
+                .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+            InspectorField("Current experiment RTL / top", (experimentInput?.ArtifactId ?? "Unknown") + " / " + experimentTop),
+            InspectorField("Current experiment RTL SHA", experimentInput?.Sha256),
+            AsicStage("SKY130 HD pre-placement area observation", asicScope.Area),
+            InspectorField("Area statistics JSON SHA (not netlist)", asicScope.AreaStatisticsSha256),
+            AsicStage("OpenROAD sample placement / routing observation", asicScope.PlaceRoute),
+            InspectorField("OpenROAD mapped netlist SHA", asicScope.RouteNetlistSha256),
+            InspectorField("OpenROAD Yosys executable / runtime SHA", (asicScope.RouteYosysSha256 ?? "Unknown") + " / " + (asicScope.RouteYosysRuntimeSha256 ?? "Unknown")),
+            InspectorField("Technology LEF SHA", asicScope.TechnologyLefSha256),
+            InspectorField("Cell LEF SHA", asicScope.CellLefSha256),
+            InspectorField("Physical recipe SHA", asicScope.PhysicalRecipeSha256),
+            InspectorField("Metrics SHA", asicScope.RouteMetricsSha256),
+            InspectorField("Routed DEF SHA", asicScope.RoutedDefSha256),
+            InspectorField("Virtual-clock SDC SHA (not target constraints)", asicScope.VirtualSdcSha256),
+            InspectorField("Virtual-clock STA report SHA (experiment)", asicScope.VirtualTimingReportSha256),
+            InspectorField("Router DRC report SHA (not independent DRC)", asicScope.RouterDrcReportSha256),
+            InspectorField("Router DRC metric SHA (not independent DRC)", asicScope.RouterDrcMetricSha256),
+            AsicStage("Standalone OpenSTA sample observation (not independent Q)", asicScope.StandaloneSta),
+            InspectorField("Standalone netlist SHA", asicScope.StandaloneNetlistSha256),
+            InspectorField("Standalone SDC SHA", asicScope.StandaloneSdcSha256),
+            InspectorField("Standalone timing report SHA", asicScope.StandaloneTimingReportSha256),
+            InspectorField("Area / route Liberty comparison only", asicScope.AreaRouteLibertyRelation.ToString()),
+            InspectorField("Route / standalone STA netlist, Liberty, SDC comparison only", asicScope.RouteStaPinRelation.ToString()),
+            InspectorField("Qualified target / PDK / corners", asicScope.Target + " / " + asicScope.Pdk + " / " + asicScope.Corners),
+            InspectorField("Qualified clock / constraints and run binding", asicScope.ClockAndConstraints + " / " + asicScope.RunBinding),
+            InspectorField("Independent STA / DRC / LVS / signoff", asicScope.IndependentSta + " / " + asicScope.IndependentDrc + " / " + asicScope.IndependentLvs + " / " + asicScope.Signoff),
+            asicScope.ReportObservation is { } asicReport
+                ? VStack(3,
+                    TextBlock("Selected ASIC EXT13 report only · Unqualified · separate scope").Bold(),
+                    InspectorField("Target / run", asicReport.Pins.TargetId + " / " + asicReport.Pins.RunId),
+                    InspectorField("Corner / mode", asicReport.Pins.Corner + " / " + asicReport.Pins.Mode),
+                    InspectorField("Snapshot SHA", asicReport.Pins.SnapshotSha256),
+                    InspectorField("Netlist SHA", asicReport.Pins.NetlistSha256),
+                    InspectorField("Constraints SHA", asicReport.Pins.ConstraintsSha256),
+                    InspectorField("Liberty SHA", asicReport.Pins.LibertySha256),
+                    InspectorField("Technology SHA", asicReport.Pins.TechnologySha256),
+                    InspectorField("Time unit / configuration SHA", asicReport.Pins.TimeUnit + " / " + (asicReport.Pins.TimeUnitConfigurationSha256 ?? "Unknown")),
+                    InspectorField("Report SHA", asicReport.ReportSha256))
+                : TextBlock("No selected current ASIC EXT13 report; no scope is inferred from report names.")
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap));
+
         Element overview = VStack(12,
             Section(fpga ? "▥" : "▣", fpga ? "FPGA · iCE40" : "ASIC · SKY130 HD",
                 TextBlock(L(fpga
@@ -759,7 +821,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                     : "Cleanup unconfirmed. Further physical experiments are blocked in this Studio session. Inspect host cleanup.")
                     .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
                 : Empty(),
-            fpga ? FpgaQualificationPanel() : Empty(),
+            fpga ? FpgaQualificationPanel() : AsicQualificationPanel(),
             experimentPanel, experimentResult, nextpnrResult, openRoadResult,
             evidence || experimentInput is null
                 ? Section("≡", L("Publication prerequisites"), prerequisiteTable, netlistSummary) : Empty(),
@@ -899,9 +961,13 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             PhysicalPane.Reports => reportInventory,
             PhysicalPane.Timing => VStack(8,
                 !fpga && Props.OpenRoadResult is { } timingRun
-                    ? Section("◷", L("Experimental timing · Unqualified"), AsicTiming(timingRun)) : Empty(),
+                    ? Section("◷", L("Experimental timing · Unqualified"),
+                        TextBlock("CW-INT-16: " + asicScope.PlaceRoute.Relation + " · virtual clock; not independent STA"),
+                        AsicTiming(timingRun)) : Empty(),
                 !fpga && Props.OpenStaResult is { } standalone
-                    ? Section("◷", "OpenSTA", Table((L("OpenSTA worst slack"),
+                    ? Section("◷", "OpenSTA · sample / Unqualified",
+                        TextBlock("CW-INT-16: " + asicScope.StandaloneSta.Relation + " · not independent Q STA"),
+                        Table((L("OpenSTA worst slack"),
                         Number(standalone.WorstSlackNs, " ns"), timingScope))) : Empty(),
                 observed.Reports.Any(r => r.Metrics.Any(m => m.Name is "wns" or "tns"))
                     ? metricRows(L("Timing / WNS / TNS · exact signs preserved"), m => m.Name is "wns" or "tns")
@@ -909,7 +975,9 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                         L("OpenSTA needs exact SDC, Liberty, netlist, corner and pinned time-unit configuration. No path IDs are published."))),
             PhysicalPane.Area or PhysicalPane.Placement => VStack(8,
                 !fpga && Props.OpenRoadResult is { } areaRun
-                    ? Section("▣", L("ASIC placement and routing results"), AsicArea(areaRun)) : Empty(),
+                    ? Section("▣", L("ASIC placement and routing results"),
+                        TextBlock("CW-INT-16: " + asicScope.PlaceRoute.Relation + " · test geometry"),
+                        AsicArea(areaRun)) : Empty(),
                 fpga && Props.NextpnrResult is { } resourceRun
                     ? Section("▥", L("FPGA resource utilization"), FpgaResources(resourceRun)) : Empty(),
                 observed.Reports.Any(r => r.Metrics.Any(m => m.Name is "design-area" or "utilization"))
@@ -917,7 +985,9 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                     : unavailable),
             PhysicalPane.Routing or PhysicalPane.DrcLvs => VStack(8,
                 !fpga && Props.OpenRoadResult is { } routeRun
-                    ? Section("▣", L("Routing / DRC / power grid"), AsicRouting(routeRun)) : Empty(),
+                    ? Section("▣", L("Routing / DRC / power grid"),
+                        TextBlock("CW-INT-16: " + asicScope.PlaceRoute.Relation + " · independent DRC/LVS Missing"),
+                        AsicRouting(routeRun)) : Empty(),
                 fpga && pane == PhysicalPane.Routing && Props.NextpnrResult is { } pnrRun
                     ? Section("▥", L("FPGA resource utilization"), FpgaResources(pnrRun)) : Empty(),
                 unavailable),
