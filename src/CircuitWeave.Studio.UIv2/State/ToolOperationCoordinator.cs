@@ -156,7 +156,8 @@ internal sealed class ToolOperationCoordinator : IDisposable
         // A context change or shutdown may have cancelled the lane before the
         // external dispatch was rejected. Classify the stable failure directly;
         // do not rely on a cancellation callback firing a second time.
-        if (Volatile.Read(ref dispatchFailure) is { } rejectedDispatch)
+        Exception? rejectedDispatch = Volatile.Read(ref dispatchFailure);
+        if (rejectedDispatch is not null)
         {
             outcome = ToolRunStatus.CleanupUnconfirmed;
             error = ReportedError(error, new AggregateException(
@@ -178,7 +179,12 @@ internal sealed class ToolOperationCoordinator : IDisposable
         finally { lane.TryComplete(ticket, outcome, transferred); }
         changed();
         ToolRunStatus terminal = lane.State.Outcome!.Value;
-        return new(terminal, transferred || (current && terminal == outcome) ? result : null,
+        // A dispatcher fault changes the terminal disposition, not the
+        // provider payload's provenance. Never expose that payload as current
+        // merely because the overridden outcome matches the terminal state.
+        // Actual viewer custody is separate and must not be erased.
+        bool deliver = transferred || (rejectedDispatch is null && current && terminal == outcome);
+        return new(terminal, deliver ? result : null,
             current, transferred, ReportedError(error, lane.CancellationCallbackFailure?.Error));
     }
 
