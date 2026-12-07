@@ -20,9 +20,8 @@ public sealed record EvidenceRowIdentity(
             ViewKind != "VerificationReport") return false;
         StudioArtifactInspection[] matches = session.Artifacts.Where(a =>
             string.Equals(a.Artifact.Id, ArtifactId, StringComparison.Ordinal)).Take(2).ToArray();
-        return matches.Length == 1 && EvidenceMatrixProjector.IsManifestMember(session, matches[0]) &&
-            EvidenceMatrixProjector.IsPinned(matches[0]) &&
-            string.Equals(matches[0].ActualSha256, Sha256, StringComparison.OrdinalIgnoreCase);
+        return matches.Length == 1 &&
+            EvidenceMatrixProjector.CanInspectReport(session, matches[0], Sha256);
     }
 }
 
@@ -77,8 +76,8 @@ public static class EvidenceMatrixProjector
     /// <summary>Ensures a selected inspection still belongs to one exact manifest entry.</summary>
     public static bool IsManifestMember(StudioWorkspaceSession session, StudioArtifactInspection item) =>
         session.Project.Artifacts.Count(a =>
-            string.Equals(a.Id, item.Artifact.Id, StringComparison.Ordinal) &&
-            a == item.Artifact) == 1;
+            string.Equals(a.Id, item.Artifact.Id, StringComparison.Ordinal)) == 1 &&
+        session.Project.Artifacts.Count(a => a == item.Artifact) == 1;
 
     private static bool IsSha(string? value) => value is { Length: 64 } &&
         value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F');
@@ -92,6 +91,53 @@ public static class EvidenceMatrixProjector
         return hits.Length == 1 ? hits[0] : null;
     }
 
+    // Physical report namespaces belong to S08, even when a format/version is
+    // unsupported or differently cased. Never route them to the S07 text parser.
+    internal static bool IsVerificationReport(StudioArtifactReference artifact) =>
+        artifact.Kind == StudioArtifactKind.VerificationReport &&
+        !PhysicalWorkspaceProjection.IsKnownPhysicalCandidate(artifact) &&
+        !(artifact.MediaType?.StartsWith("opensta/", StringComparison.OrdinalIgnoreCase) ?? false) &&
+        !(artifact.MediaType?.StartsWith("openroad/", StringComparison.OrdinalIgnoreCase) ?? false) &&
+        !(artifact.MediaType?.StartsWith("nextpnr/", StringComparison.OrdinalIgnoreCase) ?? false);
+
+    private static bool ExactReport(StudioWorkspaceSession session, StudioArtifactInspection report,
+        string digest) =>
+        IsVerificationReport(report.Artifact) &&
+        Unique(session, report.Artifact.Id) == report &&
+        IsManifestMember(session, report) && IsPinned(report) &&
+        string.Equals(report.ActualSha256, digest, StringComparison.OrdinalIgnoreCase);
+
+    // One consistency rule for the matrix, identity resolution and direct read.
+    // These are already-loaded candidate metadata checks, NOT receipt admission.
+    private static string? CandidateBlockReason(StudioWorkspaceSession session,
+        StudioFormalRunCandidate candidate, IReadOnlyList<StudioFormalRunCandidate> candidates)
+    {
+        if (candidates.Count(x => x.ArtifactId == candidate.ArtifactId) != 1 ||
+            candidates.Count(x => x.ReportArtifactId == candidate.ReportArtifactId) != 1)
+            return "Blocked: duplicate candidate or report identity.";
+        var receipt = Unique(session, candidate.ArtifactId);
+        if (receipt?.Artifact.Kind != StudioArtifactKind.CandidateRunProvenance ||
+            !IsManifestMember(session, receipt) || !IsPinned(receipt) ||
+            !string.Equals(receipt.ActualSha256, candidate.ReceiptSha256, StringComparison.OrdinalIgnoreCase))
+            return "Blocked: candidate receipt is missing, ambiguous or has mismatched identity, SHA-256 or size.";
+        var report = Unique(session, candidate.ReportArtifactId);
+        if (report is null || !ExactReport(session, report, candidate.ReportSha256))
+            return "Blocked: formal report is missing, ambiguous or has mismatched identity, SHA-256 or size.";
+        return null;
+    }
+
+    internal static bool CanInspectReport(StudioWorkspaceSession session,
+        StudioArtifactInspection report, string digest)
+    {
+        if (!ExactReport(session, report, digest)) return false;
+        IReadOnlyList<StudioFormalRunCandidate> candidates = session.FormalRunCandidates ?? [];
+        var associated = candidates.Where(c => c.ReportArtifactId == report.Artifact.Id).Take(2).ToArray();
+        // Opaque raw reports can be inspected without a claim. A declared but
+        // inconsistent candidate must not fall back to raw report inspection.
+        return associated.Length == 0 || (associated.Length == 1 &&
+            CandidateBlockReason(session, associated[0], candidates) is null);
+    }
+
     public static EvidenceMatrixSnapshot Build(StudioWorkspaceSession? session,
         long revision, bool stale)
     {
@@ -103,8 +149,7 @@ public static class EvidenceMatrixProjector
 
         List<EvidenceMatrixRow> rows = new List<EvidenceMatrixRow>();
         StudioArtifactInspection[] reported = session.Artifacts.Where(x =>
-            x.Artifact.Kind == StudioArtifactKind.VerificationReport &&
-            !PhysicalWorkspaceProjection.IsKnownPhysicalCandidate(x.Artifact)).ToArray();
+            IsVerificationReport(x.Artifact)).ToArray();
         StudioFormalRunCandidate[] candidates = session.FormalRunCandidates?.ToArray() ?? [];
         HashSet<string> referenced = new HashSet<string>(candidates.Select(x => x.ReportArtifactId),
             StringComparer.Ordinal);
@@ -121,28 +166,12 @@ public static class EvidenceMatrixProjector
                      .OrderBy(x => x.candidate.ArtifactId, StringComparer.Ordinal))
         {
             StudioFormalRunCandidate candidate = entry.candidate;
-            bool uniqueCandidate = candidates.Count(x =>
-                string.Equals(x.ArtifactId, candidate.ArtifactId, StringComparison.Ordinal)) == 1 &&
-                candidates.Count(x =>
-                    string.Equals(x.ReportArtifactId, candidate.ReportArtifactId, StringComparison.Ordinal)) == 1;
-            StudioArtifactInspection? receipt = Unique(session, candidate.ArtifactId);
             StudioArtifactInspection? report = Unique(session, candidate.ReportArtifactId);
-            bool goodReceipt = receipt?.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance &&
-                IsManifestMember(session, receipt) && IsPinned(receipt) && string.Equals(receipt.ActualSha256, candidate.ReceiptSha256,
-                    StringComparison.OrdinalIgnoreCase);
-            bool goodReport = report?.Artifact.Kind == StudioArtifactKind.VerificationReport &&
-                !PhysicalWorkspaceProjection.IsKnownPhysicalCandidate(report.Artifact) &&
-                IsManifestMember(session, report) && IsPinned(report) && string.Equals(report.ActualSha256, candidate.ReportSha256,
-                    StringComparison.OrdinalIgnoreCase);
-            bool admitted = uniqueCandidate && goodReceipt && goodReport;
+            string? blocked = CandidateBlockReason(session, candidate, candidates);
+            bool admitted = blocked is null;
             EvidenceArtifactState artifactState = stale ? EvidenceArtifactState.Stale :
                 admitted ? EvidenceArtifactState.Inspected : EvidenceArtifactState.Unsupported;
-            string reason = !uniqueCandidate ?
-                "Blocked: duplicate candidate or report identity." :
-                !goodReceipt ?
-                    "Blocked: candidate receipt is missing, ambiguous or has mismatched identity, SHA-256 or size." :
-                !goodReport ?
-                    "Blocked: formal report is missing, ambiguous or has mismatched identity, SHA-256 or size." :
+            string reason = blocked ??
                 "Unqualified: producer-reported formal outcome lacks independently admitted verifier, " +
                 "Golden/RTL relation, target/clock/mode, assumptions and complete proof coverage.";
             if (stale) reason = "Stale: previous accepted publication retained; refresh the project before inspecting.";
@@ -167,10 +196,14 @@ public static class EvidenceMatrixProjector
             });
         }
 
-        foreach (StudioArtifactInspection? report in reported.OrderBy(x => x.Artifact.Id, StringComparer.Ordinal))
+        foreach (var group in reported.GroupBy(x => x.Artifact.Id, StringComparer.Ordinal)
+                     .OrderBy(x => x.Key, StringComparer.Ordinal))
         {
-            if (referenced.Contains(report.Artifact.Id)) continue;
-            bool pinned = IsManifestMember(session, report) && IsPinned(report);
+            if (referenced.Contains(group.Key)) continue;
+            // Keep one diagnostic row per ambiguous raw ID, never pick a
+            // duplicate as the selectable identity.
+            StudioArtifactInspection report = group.First();
+            bool pinned = group.Count() == 1 && ExactReport(session, report, report.ActualSha256);
             bool selectable = pinned;
             rows.Add(new EvidenceMatrixRow("report:" + report.Artifact.Id,
                 selectable ? new(projectId, revision, report.Artifact.Id,
@@ -179,13 +212,13 @@ public static class EvidenceMatrixProjector
                 "Unknown (no independently admitted claim/scope)", EvidenceMethod.Unknown,
                 "Inspected report bytes only", "No independent verifier contract",
                 selectable ? EvidenceRowStatus.Unqualified : EvidenceRowStatus.Blocked,
-                !pinned ? "Blocked: missing or mismatched declared SHA-256/byte length." :
+                !pinned ? "Blocked: ambiguous identity or missing/mismatched manifest SHA-256/byte length." :
                 "Unqualified: report content is opaque; claim, assumptions and independent verifier Unknown.",
                 report.Artifact.Id)
             {
                 ArtifactState = stale ? EvidenceArtifactState.Stale :
                     selectable ? EvidenceArtifactState.Inspected : EvidenceArtifactState.Unsupported,
-                Bytes = report.ActualSize, ReportSha256 = report.ActualSha256,
+                Bytes = pinned ? report.ActualSize : null, ReportSha256 = pinned ? report.ActualSha256 : null,
                 SourceDigest = source, HwirDigest = hwir, Target = target,
                 ToolchainDigest = toolchain, LockDigest = lockDigest
             });

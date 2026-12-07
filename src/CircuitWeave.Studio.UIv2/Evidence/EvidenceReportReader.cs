@@ -25,12 +25,12 @@ public static class EvidenceReportReader
         StudioArtifactInspection[] matches = session.Artifacts
             .Where(a => string.Equals(a.Artifact.Id, identity.ArtifactId, StringComparison.Ordinal))
             .Take(2).ToArray();
-        if (matches.Length != 1 || matches[0].Artifact.Kind != StudioArtifactKind.VerificationReport)
-            throw new InvalidDataException("Report does not have one accepted verification artifact identity.");
+        if (matches.Length != 1 ||
+            !EvidenceMatrixProjector.CanInspectReport(session, matches[0], identity.Sha256))
+            throw new InvalidDataException("Report does not have one accepted verification artifact and candidate identity.");
         StudioArtifactInspection item = matches[0];
-        if (!EvidenceMatrixProjector.IsManifestMember(session, item) ||
-            !EvidenceMatrixProjector.IsPinned(item) || item.ActualSize > MaxReportBytes)
-            throw new InvalidDataException("Report SHA-256/size is mismatched or exceeds the bounded reader limit.");
+        if (item.ActualSize > MaxReportBytes)
+            throw new InvalidDataException("Report exceeds the bounded reader limit.");
 
         string relative = item.Artifact.RelativePath.Replace('\\', '/');
         if (string.IsNullOrEmpty(relative) || relative.StartsWith('/') ||
@@ -41,10 +41,6 @@ public static class EvidenceReportReader
         if (extension is not (".json" or ".txt" or ".log" or ".list" or ".ids") &&
             !string.Equals(Path.GetFileName(relative), "status", StringComparison.Ordinal))
             throw new InvalidDataException("Report is not a supported bounded text format.");
-        if (item.Artifact.MediaType?.StartsWith("opensta/", StringComparison.OrdinalIgnoreCase) == true ||
-            item.Artifact.MediaType?.StartsWith("openroad/", StringComparison.OrdinalIgnoreCase) == true)
-            throw new InvalidDataException("Physical reports belong to S08, not verification.");
-
         string root = Path.GetDirectoryName(Path.GetFullPath(session.ProjectPath)) ??
             throw new InvalidDataException("Accepted manifest has no root.");
         string expected = Path.GetFullPath(Path.Combine(root,
