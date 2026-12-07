@@ -43,7 +43,8 @@ public static class UiPreferenceStore
             { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Invalid };
         try
         {
-            Payload? p = JsonSerializer.Deserialize<Payload>(json);
+            using JsonDocument document = JsonDocument.Parse(json);
+            Payload? p = document.RootElement.Deserialize<Payload>();
             if (p is null || p.Version is not (1 or 2) ||
                 !Enum.TryParse(p.Language, false, out UiLanguage language) ||
                 !Enum.IsDefined(language) ||
@@ -58,14 +59,8 @@ public static class UiPreferenceStore
                 p.Recent.Any(r => string.IsNullOrWhiteSpace(r) || !ValidHint(r, "studio.project.json")))
                 return UiUserPreferences.Default with
                     { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Invalid };
-            UiCSharpHlsModePreference requestedMode = p.Version == 1 && p.CSharpHlsRequestedMode is null
-                ? UiCSharpHlsModePreference.LegacyStrict
-                : p.Version == 1
-                    ? UiCSharpHlsModePreference.Invalid
-                : Enum.TryParse(p.CSharpHlsRequestedMode, false,
-                    out UiCSharpHlsModePreference parsedMode) && Enum.IsDefined(parsedMode)
-                    ? parsedMode
-                    : UiCSharpHlsModePreference.Invalid;
+            UiCSharpHlsModePreference requestedMode = ParseRequestedMode(
+                document.RootElement, p.Version, p.CSharpHlsRequestedMode);
             return new UiUserPreferences(language, theme, density, p.ReducedMotion,
                 p.ProfilePath, p.ReportPath, p.InstallRoot)
             {
@@ -75,6 +70,44 @@ public static class UiPreferenceStore
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException or ArgumentException)
         { return UiUserPreferences.Default with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Invalid }; }
+    }
+
+    // Only the canonical property and values can express a requested route.
+    // In v1, omission (not explicit null, an alias or a duplicate) is legacy intent.
+    private static UiCSharpHlsModePreference ParseRequestedMode(
+        JsonElement root, int version, string? value)
+    {
+        const string modeName = nameof(Payload.CSharpHlsRequestedMode);
+        const string versionName = nameof(Payload.Version);
+        bool hasMode = false;
+        bool hasVersion = false;
+        foreach (JsonProperty property in root.EnumerateObject())
+        {
+            if (property.Name.Equals(versionName, StringComparison.OrdinalIgnoreCase))
+            {
+                if (hasVersion || property.Name != versionName)
+                    return UiCSharpHlsModePreference.Invalid;
+                hasVersion = true;
+            }
+            if (!property.Name.Equals(modeName, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (hasMode || property.Name != modeName)
+                return UiCSharpHlsModePreference.Invalid;
+            hasMode = true;
+        }
+
+        if (version == 1)
+            return hasMode ? UiCSharpHlsModePreference.Invalid : UiCSharpHlsModePreference.LegacyStrict;
+
+        return value switch
+        {
+            "LegacyStrict" => UiCSharpHlsModePreference.LegacyStrict,
+            "Prototype" => UiCSharpHlsModePreference.Prototype,
+            "Engineering" => UiCSharpHlsModePreference.Engineering,
+            "Qualification" => UiCSharpHlsModePreference.Qualification,
+            // Includes the persisted "Invalid" diagnostic marker, missing and null.
+            _ => UiCSharpHlsModePreference.Invalid
+        };
     }
 
     internal static UiUserPreferences? StagePickedPath(
