@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.Contracts;
 
 namespace CircuitWeave.Studio.UIv2.Source;
 
@@ -62,18 +63,19 @@ internal static class SourceAdmissionProjection
         Add("HWIR graph top ID", session.Graph.TopModuleId);
         Add("Root diagnostic (producer)", root.Code);
         Add("RTL diagnostic (producer)", root.RtlCode);
-        Add("HWIR artifact identity", ArtifactIdentity(session, root.HwirArtifactId, root.HwirSha256));
-        Add("RTL artifact identity", ArtifactIdentity(session, root.RtlArtifactId, root.RtlSha256));
+        Add("HWIR artifact identity", ArtifactIdentity(session, root.HwirArtifactId, root.HwirSha256, StudioArtifactKind.HardwareIr));
+        Add("RTL artifact identity", ArtifactIdentity(session, root.RtlArtifactId, root.RtlSha256, StudioArtifactKind.SystemVerilog));
         Add("Source to RTL mapping", "Unmapped by this projection · requires accepted exact relation");
         return rows.AsReadOnly();
     }
 
-    private static string ArtifactIdentity(StudioWorkspaceSession session, string? id, string? digest)
+    private static string ArtifactIdentity(StudioWorkspaceSession session, string? id, string? digest,
+        StudioArtifactKind expectedKind)
     {
         if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(digest))
             return "Not published for selected root";
         var matches = session.Artifacts.Where(item => item.Artifact.Id == id).Take(2).ToArray();
-        if (matches.Length != 1 ||
+        if (matches.Length != 1 || matches[0].Artifact.Kind != expectedKind ||
             session.Project.Artifacts.Count(item => item.Id == id) != 1 ||
             !session.Project.Artifacts.Contains(matches[0].Artifact) ||
             !matches[0].HasDeclaredDigest ||

@@ -23,8 +23,18 @@ public static class RtlWorkspaceProjection
         StudioWorkspaceSession? session, long acceptedRevision)
     {
         if (session is null || acceptedRevision < 1) return [];
+        StudioCSharpHlsRoot? root = null;
+        if (session.SelectedCSharpHlsRootId is not null)
+        {
+            root = SelectedRoot(session);
+            if (root is null || root.Status != "CandidateHwirPublished" ||
+                root.RtlStatus != "CandidateOnly" ||
+                string.IsNullOrWhiteSpace(root.RtlArtifactId) || !IsSha256(root.RtlSha256))
+                return []; // No fallback to another root or publication-wide RTL.
+        }
         StudioArtifactInspection[] inspected = session.Artifacts
-            .Where(x => x.Artifact.Kind == StudioArtifactKind.SystemVerilog)
+            .Where(x => x.Artifact.Kind == StudioArtifactKind.SystemVerilog &&
+                (root is null || x.Artifact.Id == root.RtlArtifactId))
             .Take(MaxDocuments + 1).ToArray();
         if (inspected.Length > MaxDocuments)
             return []; // Do not choose an arbitrary prefix when the inventory is over budget.
@@ -38,9 +48,12 @@ public static class RtlWorkspaceProjection
                 session.Project.ProjectId, acceptedRevision, id, digest);
 
             string? failure = null;
-            if (inspected.Count(x => string.Equals(x.Artifact.Id, id, StringComparison.Ordinal)) != 1)
+            if (session.Artifacts.Count(x => string.Equals(x.Artifact.Id, id, StringComparison.Ordinal)) != 1)
                 failure = "Ambiguous artifact ID in accepted inspection.";
-            else if (session.Project.Artifacts.Count(a => a == item.Artifact) != 1)
+            else if (root is not null && !string.Equals(root.RtlSha256, digest, StringComparison.OrdinalIgnoreCase))
+                failure = "Inspected RTL differs from selected root digest.";
+            else if (session.Project.Artifacts.Count(a => a.Id == id) != 1 ||
+                     session.Project.Artifacts.Count(a => a == item.Artifact) != 1)
                 failure = "Inspected artifact is not uniquely declared by this project manifest.";
             else if (!IsSha256(digest) || !item.HasDeclaredDigest ||
                      !string.Equals(item.Artifact.Sha256, digest, StringComparison.OrdinalIgnoreCase))
@@ -73,6 +86,31 @@ public static class RtlWorkspaceProjection
                 failure is null ? preview?.Text : null, failure));
         }
         return result;
+    }
+
+    /// <summary>Selected-root availability only; never a run, variant or verification verdict.</summary>
+    public static string DescribeScope(StudioWorkspaceSession? session,
+        IReadOnlyList<RtlArtifactDocument> documents, bool stale)
+    {
+        if (session is null) return "No accepted project.";
+        if (stale) return "Stale · prior snapshot retained.";
+        if (session.SelectedCSharpHlsRootId is null)
+            return "Publication-wide inspection · no explicit Core root selected.";
+        var root = SelectedRoot(session);
+        if (root is null || root.Status != "CandidateHwirPublished")
+            return "Blocked · selected root absent, ambiguous or not published.";
+        if (root.RtlStatus is "NotRun" or "Refused")
+            return root.RtlStatus + " · no RTL for selected root · " + root.RtlCode;
+        if (root.RtlStatus != "CandidateOnly" || documents.Count != 1 || !documents[0].CanDisplay)
+            return "Unavailable · selected root RTL identity or preview not established.";
+        return "CandidateOnly · selected root RTL bytes · independent proof NotRun.";
+    }
+
+    private static StudioCSharpHlsRoot? SelectedRoot(StudioWorkspaceSession session)
+    {
+        var roots = session.CSharpHlsDesignIndex?.Roots.Where(root =>
+            root.RootId == session.SelectedCSharpHlsRootId).Take(2).ToArray();
+        return roots is { Length: 1 } ? roots[0] : null;
     }
 
     private static bool IsSha256(string? value) =>
