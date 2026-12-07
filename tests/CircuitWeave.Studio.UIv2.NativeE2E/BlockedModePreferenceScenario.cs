@@ -23,7 +23,7 @@ internal static class BlockedModePreferenceScenario
     // without the caller's explicit confirmation of the disposable account.
     internal static void RunDraftCancellation(
         AutomationElement shell, bool disposableAccountConfirmed, Action openSettings,
-        Func<HashSet<string>> captureKnownProcesses)
+        Func<HashSet<string>> captureKnownProcesses, NativeViewportCase? viewportCase = null)
     {
         if (!disposableAccountConfirmed || !Environment.UserInteractive)
             throw new InvalidOperationException("Keyboard scenario requires a confirmed disposable interactive test account.");
@@ -31,6 +31,28 @@ internal static class BlockedModePreferenceScenario
         HashSet<string> baseline = new(captureKnownProcesses(), StringComparer.OrdinalIgnoreCase);
         OpenPreferences(shell, openSettings);
         AssertSelection(shell, LegacyEn, false, false);
+        if (viewportCase is not null)
+        {
+            NativeViewportProbe.Run(shell, viewportCase, disposableAccountConfirmed, () =>
+            {
+                AssertSelection(shell, LegacyEn, false, false);
+                foreach (string mode in ExplicitModes)
+                {
+                    FocusModeButton(shell, "Choose " + mode);
+                    Choose(shell, mode, false);
+                    AssertSelection(shell, mode, false, true);
+                    FocusModeButton(shell, "Choose " + mode + ", selected");
+                    AssertAcceptedSample(shell);
+                    AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
+                }
+                FocusModeButton(shell, "Choose " + LegacyEn);
+                Choose(shell, LegacyEn, false);
+                AssertSelection(shell, LegacyEn, false, false);
+                AssertAcceptedSample(shell);
+                AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
+            });
+        }
+        else Console.WriteLine("NotRun: no explicit native viewport matrix case supplied.");
         // One explicit UIA focus anchor; the subsequent mode traversal and
         // activation use real keyboard input, never InvokePattern or SetFocus.
         FocusModeAnchor(shell);
@@ -80,23 +102,26 @@ internal static class BlockedModePreferenceScenario
         AssertAcceptedSample(shell);
         AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
         Console.WriteLine("PASS scoped English mode-row keyboard traversal/activation after UIA anchor, EN/RU UIA draft and cancellation, sample status-bar retention; no new known EDA process at checkpoints.");
-        Console.WriteLine("NotRun: keyboard-only entry/exit of full wizard, RU keyboard traversal, Narrator, DPI/resize, full process lifetime/isolation, persisted restart, artifact-byte retention, live producer and release acceptance.");
+        Console.WriteLine("NotRun: keyboard-only entry/exit of full wizard, RU keyboard traversal, Narrator/High Contrast, central stage viewport and full DPI/resize matrix, full process lifetime/isolation, persisted restart, artifact-byte retention, live producer and release acceptance.");
     }
 
     // Only the English mode row is keyboard-driven. Initial setup/open and
     // the anchor are UIA, so this is not full keyboard-only application acceptance.
-    private static void FocusModeAnchor(AutomationElement shell)
+    private static void FocusModeAnchor(AutomationElement shell) =>
+        FocusModeButton(shell, "Choose " + LegacyEn + ", selected");
+
+    private static void FocusModeButton(AutomationElement shell, string name)
     {
         RequireForeground(shell);
-        AutomationElement anchor = FindButton(shell, "Choose " + LegacyEn + ", selected");
+        AutomationElement anchor = FindButton(shell, name);
         if (!anchor.Current.IsEnabled || !anchor.Current.IsKeyboardFocusable)
-            throw new InvalidOperationException("LegacyStrict focus anchor unavailable.");
+            throw new InvalidOperationException("Mode focus anchor unavailable: " + name);
         if (anchor.Current.IsOffscreen &&
             anchor.TryGetCurrentPattern(ScrollItemPattern.Pattern, out object scroll))
             ((ScrollItemPattern)scroll).ScrollIntoView();
         RequireForeground(shell);
         anchor.SetFocus();
-        WaitFocusedButton(shell, "Choose " + LegacyEn + ", selected");
+        WaitFocusedButton(shell, name);
     }
 
     private static void TraverseAndActivateMode(AutomationElement shell,
