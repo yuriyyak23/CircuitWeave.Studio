@@ -121,6 +121,54 @@ internal static class ComparisonSmoke
               overBudgetReport.PreviewMarkdown().Contains("only count summaries shown", StringComparison.Ordinal),
             "over-budget comparison exposes aggregate counts only and has no artifact pages");
 
+        // Use the existing selected-root capture guard. These are test-local
+        // snapshots, not producer receipts or comparable physical measurements.
+        var raw = Capture("scope-project", 'a');
+        string canonical = new('b', 64), manifest = new('c', 64);
+        var root = new StudioCSharpHlsRoot("root-a", "CandidateHwirPublished", "CWHLS0000",
+            "TEST ONLY", "same-name", "graph", new string('a', 64), canonical,
+            "CandidateOnly", "Unmapped", null, null, "NotRun", "TEST ONLY");
+        var design = new StudioCSharpHlsDesignIndex(CSharpHlsDesignIndexReader.Schema,
+            new string('d', 64), new string('e', 64), "root-a", [root, root with { RootId = "root-b" }]);
+        var scoped = raw with { SelectedCSharpHlsRootId = "root-a",
+            CSharpHlsDesignIndex = design, ProjectManifestSha256 = manifest };
+        var otherRoot = scoped with { SelectedCSharpHlsRootId = "root-b" };
+        var sameRootReport = ComparisonProjection.Build(new(new(scoped, 1), new(scoped, 2)));
+        Check(sameRootReport.Primary.RawManifestSha256 == manifest &&
+            sameRootReport.Primary.GraphSha256 == new string('a', 64) &&
+            sameRootReport.Primary.DeclaredCanonicalHwirSha256 == canonical &&
+            sameRootReport.Primary.SelectedRootId == "root-a" &&
+            sameRootReport.Primary.ObservedNodes == 1 && sameRootReport.Primary.ObservedEdges == 0,
+            "E raw manifest, inspected raw HWIR and declared canonical digest remain separate");
+        var crossRoot = ComparisonProjection.Build(new(new(scoped, 1), new(otherRoot, 2)));
+        Check(crossRoot.SameExactGraphBytes &&
+            crossRoot.RootScope.StartsWith("Incomparable", StringComparison.Ordinal) &&
+            crossRoot.Swap().RootScope == crossRoot.RootScope &&
+            !crossRoot.PreviewMarkdown().Contains("| Delta", StringComparison.Ordinal),
+            "E same raw bytes across different roots never establish a comparable scope");
+        var wrongRoot = scoped with { SelectedCSharpHlsRootId = "missing" };
+        var unavailable = ComparisonProjection.Build(new(new(scoped, 1), new(wrongRoot, 2)));
+        Check(unavailable.Secondary.ObservedNodes is null && unavailable.Secondary.ObservedEdges is null &&
+            unavailable.Secondary.DeclaredCanonicalHwirSha256 is null &&
+            unavailable.Secondary.SelectedRootId is null && !unavailable.SameExactGraphBytes &&
+            unavailable.RootScope.StartsWith("NotEstablished", StringComparison.Ordinal),
+            "E invalid root refuses structural measurement rather than displaying zero");
+        Check(overBudgetReport.Primary.NotDigestBound is null &&
+            overBudgetReport.Primary.ObservedNodes is null && !overBudgetReport.SameExactGraphBytes,
+            "E over-budget inspection does not scan graph or claim integrity/count provenance");
+        Check(sameRootReport.PreviewMarkdown().Contains("separate domain", StringComparison.Ordinal) &&
+            sameRootReport.PreviewMarkdown().Contains("no numeric ranking or delta", StringComparison.Ordinal) &&
+            !sameRootReport.PreviewMarkdown().Contains("root-a", StringComparison.Ordinal),
+            "E export keeps digest provenance and omits selected root ID");
+        using (var cts = new CancellationTokenSource())
+        {
+            cts.Cancel();
+            bool cancelled = false;
+            try { _ = ComparisonProjection.Build(new(new(scoped, 1), new(scoped, 2)), cts.Token); }
+            catch (OperationCanceledException) { cancelled = true; }
+            Check(cancelled, "E cancelled comparison does not return a result");
+        }
+
         ComparisonArtifactRow graphRow = report.Primary.Artifacts.Single();
         ReviewBookmarkTarget? bookmark = ReviewBookmarkTarget.Capture(accepted.Primary, graphRow);
         var replacement = Capture("project-a", 'a');

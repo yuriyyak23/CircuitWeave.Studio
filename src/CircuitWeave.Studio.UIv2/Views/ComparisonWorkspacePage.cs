@@ -143,11 +143,18 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
                         TextBlock("UI revision: " + s.Revision),
                         TextBlock("Graph: " + UiSafetyPolicy.Preview(s.GraphStatus, 160)),
                         TextBlock("HWIR artifact: " + UiSafetyPolicy.Preview(s.GraphArtifactId, 100)),
-                        TextBlock("Inspected graph SHA-256: " + UiSafetyPolicy.Preview(s.GraphSha256, 80))
+                        TextBlock("Raw loader manifest SHA-256: " +
+                            UiSafetyPolicy.Preview(s.RawManifestSha256 ?? "Unknown", 80)).FontSize(12),
+                        TextBlock("Selected root: " +
+                            UiSafetyPolicy.Preview(s.SelectedRootId ?? "NotEstablished", 100)),
+                        TextBlock("Inspected graph file SHA-256: " + UiSafetyPolicy.Preview(s.GraphSha256, 80))
                             .FontFamily("Consolas").FontSize(12),
-                        TextBlock("Nodes: " + s.Nodes + " · Edges: " + s.Edges +
-                                  " · Artifacts: " + s.ArtifactCount),
-                        TextBlock("Not digest+size bound: " + s.NotDigestBound))
+                        TextBlock("Producer-declared canonical HWIR SHA-256 (separate domain): " +
+                            UiSafetyPolicy.Preview(s.DeclaredCanonicalHwirSha256 ?? "Unknown", 80)).FontSize(12),
+                        TextBlock("UI structural count · Nodes: " + (s.ObservedNodes?.ToString() ?? "Unknown") +
+                            " · Edges: " + (s.ObservedEdges?.ToString() ?? "Unknown") +
+                            " · Loader artifact rows: " + s.ArtifactCount),
+                        TextBlock("Not digest+size bound: " + (s.NotDigestBound?.ToString() ?? "Unknown")))
             ).Padding(10)).Background(Theme.CardBackground);
 
         Element Unmapped(ComparisonInventory current)
@@ -252,9 +259,8 @@ internal sealed class ComparisonWorkspacePage : Component<ComparisonPageProps>
             inventory is null
                 ? TextBlock("Pin primary, then explicitly choose a second studio.project.json. No guessed snapshot relation.")
                 : VStack(6,
-                    TextBlock("UI-derived count deltas (secondary − primary): nodes " +
-                        inventory.NodeCountDelta + " · edges " + inventory.EdgeCountDelta +
-                        " · artifacts " + inventory.ArtifactCountDelta).Bold(),
+                    TextBlock(inventory.RootScope).Bold(),
+                    TextBlock(ComparisonInventory.MeasurementScope),
                     TextBlock(inventory.SameExactGraphBytes
                         ? "Exact admitted graph bytes coincide. This is NOT object equivalence or verified evidence."
                         : "UNRELATED / UNMAPPED graph identities. Same node/module names never authorize pairing."),

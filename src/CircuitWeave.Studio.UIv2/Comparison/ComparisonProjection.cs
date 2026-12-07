@@ -10,9 +10,17 @@ public sealed record ComparisonArtifactRow(string ArtifactId, string Kind,
 public sealed record ComparisonSideInventory(
     string ProjectId, long Revision, string GraphArtifactId, string GraphSha256,
     string GraphStatus, int Nodes, int Edges, int ArtifactCount,
-    int NotDigestBound, IReadOnlyList<ComparisonArtifactRow> Artifacts)
+    int? NotDigestBound, IReadOnlyList<ComparisonArtifactRow> Artifacts)
 {
     internal IReadOnlyList<ComparisonArtifactRow> ReviewArtifacts { get; init; } = Artifacts;
+
+    // Separate existing loader observations. No derived digest or execution lock.
+    public string? RawManifestSha256 { get; init; }
+    public string? SelectedRootId { get; init; }
+    public string? DeclaredCanonicalHwirSha256 { get; init; }
+    public long? InspectedGraphBytes { get; init; }
+    public int? ObservedNodes => InspectedGraphBytes.HasValue ? Nodes : null;
+    public int? ObservedEdges => InspectedGraphBytes.HasValue ? Edges : null;
 }
 
 public sealed record ComparisonArtifactPage(
@@ -26,9 +34,20 @@ public sealed record ComparisonInventory(
     ComparisonSideInventory Primary, ComparisonSideInventory Secondary,
     bool SameExactGraphBytes, bool OverBudget)
 {
+    // Arithmetic inventory counts are not same-domain measurements.
     public int NodeCountDelta => Secondary.Nodes - Primary.Nodes;
     public int EdgeCountDelta => Secondary.Edges - Primary.Edges;
     public int ArtifactCountDelta => Secondary.ArtifactCount - Primary.ArtifactCount;
+
+    public string RootScope => Primary.SelectedRootId is null || Secondary.SelectedRootId is null
+        ? "NotEstablished: explicit accepted root missing on at least one side."
+        : !string.Equals(Primary.ProjectId, Secondary.ProjectId, StringComparison.Ordinal) ||
+          !string.Equals(Primary.SelectedRootId, Secondary.SelectedRootId, StringComparison.Ordinal)
+            ? "Incomparable: selected project/root differs."
+            : "Same selected project/root ID only; execution and measurement scope NotEstablished.";
+
+    public const string MeasurementScope =
+        "Unknown: no approved comparable measurement domain, units, method or measured/estimated provenance; no numeric ranking or delta.";
 
     public ComparisonInventory Swap() =>
         new(Secondary, Primary, SameExactGraphBytes, OverBudget);
@@ -71,11 +90,15 @@ public sealed record ComparisonInventory(
             .AppendLine(OverBudget ? "Inventory: over budget; only count summaries shown." :
                 "Inventory: bounded independent artifact rows, no inferred added/removed/changed rows.")
             .AppendLine()
-            .AppendLine("| Scope | Primary | Secondary | Delta (secondary - primary) |")
-            .AppendLine("| --- | ---: | ---: | ---: |")
-            .AppendLine($"| Nodes | {Primary.Nodes} | {Secondary.Nodes} | {NodeCountDelta:+#;-#;0} |")
-            .AppendLine($"| Edges | {Primary.Edges} | {Secondary.Edges} | {EdgeCountDelta:+#;-#;0} |")
-            .AppendLine($"| Artifacts | {Primary.ArtifactCount} | {Secondary.ArtifactCount} | {ArtifactCountDelta:+#;-#;0} |");
+            .AppendLine("Root scope: " + RootScope)
+            .AppendLine(MeasurementScope)
+            .AppendLine("Structural observations are independent UI counts of exact inspected graph bytes, not measured PPA.")
+            .AppendLine("| Observation | Primary | Secondary |")
+            .AppendLine("| --- | ---: | ---: |")
+            .AppendLine($"| Nodes | {Count(Primary.ObservedNodes)} | {Count(Secondary.ObservedNodes)} |")
+            .AppendLine($"| Edges | {Count(Primary.ObservedEdges)} | {Count(Secondary.ObservedEdges)} |")
+            .AppendLine($"| Loader artifact rows | {Primary.ArtifactCount} | {Secondary.ArtifactCount} |");
+        static string Count(int? value) => value?.ToString() ?? "Unknown";
         void Side(string title, ComparisonSideInventory s)
         {
             b.AppendLine().AppendLine("## " + title)
@@ -83,8 +106,10 @@ public sealed record ComparisonInventory(
                 .AppendLine("UI accepted revision: " + s.Revision)
                 .AppendLine("Graph admission: " + Safe(s.GraphStatus))
                 .AppendLine("Graph artifact ID: " + Safe(s.GraphArtifactId))
-                .AppendLine("Inspected graph SHA-256: " + Safe(s.GraphSha256))
-                .AppendLine("Artifacts without exact declared digest+size: " + s.NotDigestBound);
+                .AppendLine("Raw loader manifest SHA-256: " + Safe(s.RawManifestSha256))
+                .AppendLine("Inspected graph file SHA-256: " + Safe(s.GraphSha256))
+                .AppendLine("Producer-declared canonical HWIR SHA-256 (separate domain): " + Safe(s.DeclaredCanonicalHwirSha256))
+                .AppendLine("Artifacts without exact declared digest+size: " + Count(s.NotDigestBound));
             if (s.Artifacts.Count == 0) return;
             b.AppendLine("| Kind | Artifact ID | Inspected SHA-256 | Bytes | Digest-bound |")
                 .AppendLine("| --- | --- | --- | ---: | --- |");
@@ -141,7 +166,15 @@ public static class ComparisonProjection
         bool overBudget = TooLarge(scope.Left.Session) || TooLarge(scope.Right.Session);
         ComparisonSideInventory left = Inspect(scope.Left, overBudget, token);
         ComparisonSideInventory right = Inspect(scope.Right, overBudget, token);
-        return new(left, right, scope.SameExactGraphBytes, overBudget);
+        token.ThrowIfCancellationRequested();
+        // Compare only like raw file digests, using the exact observations already
+        // inspected above. Do not re-scan an over-budget session or compare canonical digests.
+        bool sameRawGraph = left.InspectedGraphBytes.HasValue &&
+            left.InspectedGraphBytes == right.InspectedGraphBytes &&
+            string.Equals(left.ProjectId, right.ProjectId, StringComparison.Ordinal) &&
+            string.Equals(left.GraphArtifactId, right.GraphArtifactId, StringComparison.Ordinal) &&
+            string.Equals(left.GraphSha256, right.GraphSha256, StringComparison.OrdinalIgnoreCase);
+        return new(left, right, sameRawGraph, overBudget);
     }
 
     private static bool TooLarge(StudioWorkspaceSession s) =>
@@ -160,6 +193,16 @@ public static class ComparisonProjection
     {
         StudioWorkspaceSession s = side.Session;
         token.ThrowIfCancellationRequested();
+        // Over-budget sessions expose only O(1) collection counts and existing
+        // manifest digest. No graph identity, integrity count or root is inferred.
+        if (overBudget)
+            return new(s.Project.ProjectId, side.AcceptedRevision,
+                "NotAvailable", "NotAvailable", "OverBudget: graph not inspected",
+                s.Graph.Nodes.Count, s.Graph.Edges.Count, s.Artifacts.Count, null, [])
+            {
+                RawManifestSha256 = Sha(s.ProjectManifestSha256) ? s.ProjectManifestSha256 : null
+            };
+
         var (capture, reason) = HwirGraphCapture.Inspect(s, side.AcceptedRevision);
         List<ComparisonArtifactRow> rows = [];
         int notDigestBound = 0;
@@ -190,7 +233,12 @@ public static class ComparisonProjection
             s.Graph.Nodes.Count, s.Graph.Edges.Count, s.Artifacts.Count,
             notDigestBound, Array.AsReadOnly(rows.Take(MaxArtifactRowsPerSide).ToArray()))
         {
-            ReviewArtifacts = rows.AsReadOnly()
+            ReviewArtifacts = rows.AsReadOnly(),
+            RawManifestSha256 = Sha(s.ProjectManifestSha256) ? s.ProjectManifestSha256 : null,
+            SelectedRootId = exactGraph ? capture!.SelectedRootId : null,
+            DeclaredCanonicalHwirSha256 = exactGraph && Sha(capture!.CanonicalHwirSha256)
+                ? capture.CanonicalHwirSha256 : null,
+            InspectedGraphBytes = exactGraph ? capture!.Size : null
         };
     }
 }
