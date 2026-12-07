@@ -5,6 +5,10 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows.Automation;
+using CircuitWeave.Studio.UIv2.NativeE2E;
+
+if (args.Length > 0 && args[0] == "--mode-preference")
+    return RunModePreferenceScenario(args);
 
 bool viaSampleCmd = args.Length >= 4 && args[0] == "--sample-cmd";
 bool coreCandidateProject = args.Length is 7 or 8 && args[0] == "--candidate-project";
@@ -120,10 +124,6 @@ if (openRoadProfileFailureMode is not null)
         throw;
     }
 }
-string[] knownEdaProcessNames = [
-    "wsl", "yosys", "yosys-abc", "nextpnr-ice40", "openroad", "opensta", "sta",
-    "iverilog", "vvp", "verilator_bin", "gtkwave", "circt-opt", "firtool", "slang-server",
-    "verible-verilog-lint", "verible-verilog-format"];
 HashSet<string> edaProcessInstancesBefore = CaptureKnownEdaProcessInstances();
 HashSet<int> uiPidsBefore = Process.GetProcessesByName("CircuitWeave.Studio.UIv2")
     .Select(process => process.Id).ToHashSet();
@@ -1052,8 +1052,207 @@ static void CaptureUiRoutedDef(AutomationElement window, string uiResult, string
         " · capture receipt " + receiptPath + ".");
 }
 
-HashSet<string> CaptureKnownEdaProcessInstances()
+// Separate passive opt-in: never fall through to the existing tool-running scenarios.
+static int RunModePreferenceScenario(string[] options)
 {
+    const string usage = "Usage: NativeE2E --mode-preference <draft|invalid|Prototype|Engineering|Qualification> --confirm-disposable-account <UIv2.exe> <studio.project.json> <external-tools.local.json> <apphost-sha256> <manifest-sha256> <profile-sha256> [--viewport <width> <height> <dpi> | --invalid-preference-sha256 <sha256>]";
+    if (options.Length < 9 || options[2] != "--confirm-disposable-account" ||
+        options[1] is not ("draft" or "invalid" or "Prototype" or "Engineering" or "Qualification"))
+    {
+        Console.Error.WriteLine(usage);
+        return 2;
+    }
+    string scenario = options[1];
+    bool disposableAccountConfirmed = options[2] == "--confirm-disposable-account";
+    NativeViewportCase? viewportCase = null;
+    string? invalidPreferencePin = null;
+    if (scenario == "draft" && options.Length == 13 && options[9] == "--viewport" &&
+        int.TryParse(options[10], out int width) && int.TryParse(options[11], out int height) &&
+        int.TryParse(options[12], out int dpi) &&
+        ((width == 1366 && height == 768) || (width == 1440 && height == 900)) &&
+        dpi is 96 or 120 or 144 or 192)
+        viewportCase = new NativeViewportCase(width, height, dpi);
+    else if (scenario == "invalid" && options.Length == 11 && options[9] == "--invalid-preference-sha256")
+        invalidPreferencePin = options[10];
+    else if (options.Length != 9 || scenario == "invalid")
+    {
+        Console.Error.WriteLine(usage);
+        return 2;
+    }
+
+    if (!disposableAccountConfirmed || !OperatingSystem.IsWindows() || !Environment.UserInteractive)
+        throw new InvalidOperationException("Native preference case requires a confirmed dedicated disposable interactive Windows account/desktop.");
+
+    string executable = Path.GetFullPath(options[3]);
+    string manifest = Path.GetFullPath(options[4]);
+    string profile = Path.GetFullPath(options[5]);
+    string appPin = options[6], manifestPin = options[7], profilePin = options[8];
+    static void RequirePinnedFile(string file, string pin, string label)
+    {
+        if (pin.Length != 64 || !pin.All(Uri.IsHexDigit))
+            throw new ArgumentException("Independently recorded SHA-256 required: " + label);
+        using FileStream stream = File.OpenRead(file);
+        string actual = Convert.ToHexString(SHA256.HashData(stream));
+        if (!actual.Equals(pin, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Native preference input SHA-256 mismatch: " + label);
+        Console.WriteLine("INFO native preference " + label + " SHA-256=" + actual);
+    }
+
+    void CheckInputs()
+    {
+        RequirePinnedFile(executable, appPin, "apphost");
+        RequirePinnedFile(manifest, manifestPin, "sample manifest");
+        RequirePinnedFile(profile, profilePin, "explicit profile");
+    }
+
+    CheckInputs();
+    if (invalidPreferencePin is not null)
+    {
+        // QA supplies the fixture out-of-band in this disposable account. Never seed or repair it here.
+        string preference = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "CircuitWeaveStudio", "uiv2-preferences.v1.json");
+        RequirePinnedFile(preference, invalidPreferencePin, "invalid preference before startup");
+    }
+    Process[] existing = Process.GetProcessesByName("CircuitWeave.Studio.UIv2");
+    try
+    {
+        if (existing.Length != 0)
+            throw new InvalidOperationException("Close existing UIv2 processes in the dedicated test environment before this case.");
+    }
+    finally
+    {
+        foreach (Process process in existing) process.Dispose();
+    }
+
+    HashSet<string> baseline = CaptureKnownEdaProcessInstances();
+    if (baseline.Count != 0)
+        throw new InvalidOperationException("Dedicated passive native case requires no existing known EDA processes.");
+    List<Process> owned = [];
+    Process? current = null;
+    void CheckPassiveCheckpoint()
+    {
+        if (CaptureKnownEdaProcessInstances().Any(identity => !baseline.Contains(identity)))
+            throw new InvalidOperationException("Passive native case observed a new known EDA process.");
+    }
+
+    AutomationElement Launch()
+    {
+        CheckInputs();
+        CheckPassiveCheckpoint();
+        ProcessStartInfo start = new(executable)
+        {
+            WorkingDirectory = Path.GetDirectoryName(executable)!,
+            UseShellExecute = false
+        };
+        start.ArgumentList.Add("--project");
+        start.ArgumentList.Add(manifest);
+        start.ArgumentList.Add("--external-tools-profile");
+        start.ArgumentList.Add(profile);
+        Process launched = Process.Start(start) ??
+            throw new InvalidOperationException("Pinned native apphost did not start.");
+        owned.Add(launched); // Track before any wait or UI assertion can fail.
+        current = launched;
+        _ = launched.Handle;
+        AutomationElement shell = WaitForWindow(launched, TimeSpan.FromSeconds(45));
+        string image = launched.MainModule?.FileName ??
+            throw new InvalidOperationException("Cannot inspect the launched native apphost image.");
+        RequirePinnedFile(image, appPin, "process image file");
+        if (shell.Current.ProcessId != launched.Id)
+            throw new InvalidOperationException("Native window does not belong to the owned process.");
+        _ = SetForegroundWindow(launched.MainWindowHandle);
+        shell.SetFocus();
+        if (GetForegroundWindow() != launched.MainWindowHandle)
+            throw new InvalidOperationException("Owned native apphost is not foreground.");
+        string admitted = WaitForText(shell, text => text.Contains("Snapshot 1", StringComparison.Ordinal) &&
+            text.Contains("HybridCPU Studio examples", StringComparison.Ordinal) &&
+            !text.Contains("STALE · previous accepted snapshot", StringComparison.Ordinal), TimeSpan.FromSeconds(45));
+        RequireContains(admitted, "Structural only · not verified");
+        CheckPassiveCheckpoint();
+        return shell;
+    }
+
+    void CloseOrderly(Process process)
+    {
+        if (process.HasExited || !process.CloseMainWindow() || !process.WaitForExit(15000))
+            throw new InvalidOperationException("Native preference case did not observe orderly owned idle close.");
+        CheckPassiveCheckpoint();
+    }
+
+    AutomationElement Restart(AutomationElement previous)
+    {
+        Process oldProcess = current ?? throw new InvalidOperationException("No owned native apphost.");
+        if (previous.Current.ProcessId != oldProcess.Id)
+            throw new InvalidOperationException("Refusing to restart an unowned shell.");
+        CloseOrderly(oldProcess);
+        return Launch();
+    }
+
+    static void OpenSettings(AutomationElement shell)
+    {
+        InvokeAny(shell, ["File", "Файл"], TimeSpan.FromSeconds(10));
+        InvokeAny(shell, ["Settings & Setup", "Настройки и мастер"], TimeSpan.FromSeconds(10));
+    }
+
+    try
+    {
+        AutomationElement shell = Launch();
+        if (scenario == "draft")
+            BlockedModePreferenceScenario.RunDraftCancellation(shell, disposableAccountConfirmed,
+                () => OpenSettings(shell), CaptureKnownEdaProcessInstances, viewportCase);
+        else if (scenario == "invalid")
+            BlockedModePreferenceScenario.RunInvalidPreferenceCancellation(shell, disposableAccountConfirmed,
+                () => OpenSettings(shell), CaptureKnownEdaProcessInstances);
+        else
+            shell = BlockedModePreferenceScenario.RunPersistedRestart(shell, scenario, appPin,
+                disposableAccountConfirmed, OpenSettings, Restart, CaptureKnownEdaProcessInstances);
+
+        Process final = current ?? throw new InvalidOperationException("No final owned shell.");
+        if (shell.Current.ProcessId != final.Id)
+            throw new InvalidOperationException("Final native shell does not match the owned process.");
+        CloseOrderly(final);
+        CheckInputs();
+        Console.WriteLine("PASS native preference case completed with orderly owned idle close: " + scenario);
+        Console.WriteLine("NotRun: live producer, continuous process/OS isolation, import/ADD control acceptance, and release acceptance.");
+        return 0;
+    }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine("Native preference case failed; discard/reset the disposable account and desktop. " + error.GetType().Name);
+        throw;
+    }
+    finally
+    {
+        List<Exception> cleanupFailures = [];
+        foreach (Process process in owned.AsEnumerable().Reverse())
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    _ = process.CloseMainWindow();
+                    if (!process.WaitForExit(5000))
+                    {
+                        Console.Error.WriteLine("Native preference failure cleanup: terminating owned app tree; not orderly-close evidence.");
+                        process.Kill(entireProcessTree: true);
+                        if (!process.WaitForExit(5000))
+                            throw new InvalidOperationException("Owned app exit not confirmed.");
+                    }
+                }
+            }
+            catch (Exception error) { cleanupFailures.Add(error); }
+            finally { process.Dispose(); }
+        }
+        if (cleanupFailures.Count != 0)
+            throw new AggregateException("Native preference cleanup unconfirmed; discard/reset isolated host.", cleanupFailures);
+    }
+}
+
+static HashSet<string> CaptureKnownEdaProcessInstances()
+{
+    string[] knownEdaProcessNames = [
+        "wsl", "yosys", "yosys-abc", "nextpnr-ice40", "openroad", "opensta", "sta",
+        "iverilog", "vvp", "verilator_bin", "gtkwave", "circt-opt", "firtool", "slang-server",
+        "verible-verilog-lint", "verible-verilog-format"];
     HashSet<string> processes = new(StringComparer.OrdinalIgnoreCase);
     foreach (string name in knownEdaProcessNames)
     foreach (Process process in Process.GetProcessesByName(name))
