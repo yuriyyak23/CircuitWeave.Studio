@@ -13,6 +13,8 @@ public sealed record HwirGraphCapture(
     long Size, StudioGraphSnapshot Graph)
 {
     public const string ViewKind = "HWIR/graph";
+    public string? SelectedRootId { get; init; }
+    public string? CanonicalHwirSha256 { get; init; }
 
     public static (HwirGraphCapture? Capture, string Reason) Inspect(
         StudioWorkspaceSession? session, long revision)
@@ -38,6 +40,27 @@ public sealed record HwirGraphCapture(
         StudioArtifactKind expectedKind = canonical
             ? StudioArtifactKind.CandidateRunProvenance
             : StudioArtifactKind.HardwareIr;
+        StudioCSharpHlsRoot? selectedRoot = null;
+        if (session.SelectedCSharpHlsRootId is not null)
+        {
+            var roots = session.CSharpHlsDesignIndex?.Roots.Where(root =>
+                root.RootId == session.SelectedCSharpHlsRootId).Take(2).ToArray();
+            if (roots is not { Length: 1 } ||
+                roots[0].Status != "CandidateHwirPublished" ||
+                string.IsNullOrWhiteSpace(roots[0].HwirArtifactId) ||
+                !HexSha(roots[0].HwirSha256) || !HexSha(roots[0].CanonicalHwirSha256))
+                return (null, "Blocked: selected root has no unique published HWIR identity.");
+            selectedRoot = roots[0];
+            // The ordinary root selector supplies the imported graph. The name
+            // check is only a consistency check, not a byte or semantic proof.
+            var top = session.Graph.Nodes.Single(node =>
+                node.Id == session.Graph.TopModuleId && node.Kind == StudioGraphNodeKind.Module);
+            if (string.IsNullOrWhiteSpace(selectedRoot.ModuleName) ||
+                !string.Equals(top.DisplayName, selectedRoot.ModuleName, StringComparison.Ordinal))
+                return (null, "Blocked: selected root and imported graph top disagree.");
+            artifactId = selectedRoot.HwirArtifactId;
+            expectedKind = StudioArtifactKind.HardwareIr;
+        }
         StudioArtifactInspection[] matches = session.Artifacts
             .Where(a => a.Artifact.Id == artifactId)
             .Take(2)
@@ -55,8 +78,16 @@ public sealed record HwirGraphCapture(
                 StringComparison.OrdinalIgnoreCase))
             return (null, "Stale: graph artifact SHA-256 or size is invalid.");
 
-        return (new(session.Project.ProjectId, revision, item.Artifact.Id,
-            item.ActualSha256.ToLowerInvariant(), item.ActualSize, session.Graph),
+        if (selectedRoot is not null &&
+            !string.Equals(selectedRoot.HwirSha256, item.ActualSha256, StringComparison.OrdinalIgnoreCase))
+            return (null, "Blocked: inspected HWIR differs from selected root digest.");
+
+        return (new HwirGraphCapture(session.Project.ProjectId, revision, item.Artifact.Id,
+            item.ActualSha256.ToLowerInvariant(), item.ActualSize, session.Graph)
+            {
+                SelectedRootId = selectedRoot?.RootId,
+                CanonicalHwirSha256 = selectedRoot?.CanonicalHwirSha256
+            },
             "Inspected · StructuralOnly · independent evidence NotRun.");
     }
 
@@ -69,7 +100,9 @@ public sealed record HwirGraphCapture(
             string.Equals(current.ProjectId, ProjectId, StringComparison.Ordinal) &&
             string.Equals(current.ArtifactId, ArtifactId, StringComparison.Ordinal) &&
             string.Equals(current.Sha256, Sha256, StringComparison.OrdinalIgnoreCase) &&
-            current.Size == Size;
+            current.Size == Size &&
+            string.Equals(current.SelectedRootId, SelectedRootId, StringComparison.Ordinal) &&
+            string.Equals(current.CanonicalHwirSha256, CanonicalHwirSha256, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool HexSha(string? sha) =>

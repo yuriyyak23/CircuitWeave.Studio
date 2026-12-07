@@ -1,0 +1,87 @@
+using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Graph;
+using CircuitWeave.Studio.UIv2.Rtl;
+using CircuitWeave.Studio.UIv2.Source;
+
+// TEST ONLY: synthetic already-loaded session models, not compiler or native evidence.
+internal static class PrototypeArtifactScopeChecks
+{
+    internal static int Run()
+    {
+        int count = 0;
+        void Check(bool ok, string name)
+        {
+            count++;
+            if (!ok) throw new InvalidOperationException("P-ui artifact scope: " + name);
+        }
+        string a = new('a', 64), b = new('b', 64), c = new('c', 64), d = new('d', 64);
+        var h0 = new StudioArtifactReference("h0", StudioArtifactKind.HardwareIr, "h0.json", a, 10);
+        var h1 = new StudioArtifactReference("h1", StudioArtifactKind.HardwareIr, "h1.json", b, 11);
+        var r0 = new StudioArtifactReference("r0", StudioArtifactKind.SystemVerilog, "r0.sv", c, 12);
+        var r1 = new StudioArtifactReference("r1", StudioArtifactKind.SystemVerilog, "r1.sv", d, 13);
+        var project = new StudioProjectManifest(StudioContractVersions.Project, "fixture", "TEST ONLY",
+            [h0, h1, r0, r1], "h0");
+        StudioArtifactInspection Inspect(StudioArtifactReference item) =>
+            new(item, "TEST-ONLY/" + item.RelativePath, item.Sha256!, true, item.ByteLength!.Value);
+        StudioRtlPreview Preview(StudioArtifactReference item) =>
+            new(item.Id, "TEST-ONLY/" + item.RelativePath, item.Sha256!, true, item.ByteLength!.Value, "module m; endmodule", null);
+        StudioGraphSnapshot Graph(string name) =>
+            new(StudioContractVersions.Graph, "hwir:" + name, "module:" + name, "TEST ONLY",
+                [new StudioGraphNode("module:" + name, name, StudioGraphNodeKind.Module)], []);
+        StudioCSharpHlsRoot Root(string id, string module, StudioArtifactReference hw, StudioArtifactReference rtl) =>
+            new(id, "CandidateHwirPublished", "CWHLS0000", "TEST ONLY", module,
+                hw.Id, hw.Sha256, a, "CandidateOnly", "Unmapped", rtl.Id, rtl.Sha256, "CWHLS0000", "TEST ONLY");
+        var root0 = Root("zero", "m0", h0, r0);
+        var root1 = Root("one", "m1", h1, r1);
+        var idx = new StudioCSharpHlsDesignIndex(CSharpHlsDesignIndexReader.Schema, a, b, "zero", [root0, root1]);
+        var receipt = new StudioCSharpHlsProducerReceipt(a, b, a, d, b, "fixture-profile",
+            "Release", "net11.0", "fixture", null, null, "zero", true, ["r0", "r1"]);
+        var original = new StudioWorkspaceSession("TEST-ONLY/studio.project.json", project, Graph("m0"),
+            [Inspect(h0), Inspect(h1), Inspect(r0), Inspect(r1)], null, null, null, null, [],
+            RtlPreviews: [Preview(r0), Preview(r1)], CSharpHlsDesignIndex: idx, ProjectManifestSha256: d,
+            CSharpHlsProducerReceipt: receipt);
+        var selected = original with { Graph = Graph("m1"), SelectedCSharpHlsRootId = "one" };
+        var first = HwirGraphCapture.Inspect(original, 7).Capture;
+        var second = HwirGraphCapture.Inspect(selected, 7).Capture;
+        Check(first?.ArtifactId == "h0" && second?.ArtifactId == "h1" &&
+            second.Sha256 == b && second.CanonicalHwirSha256 == a && second.SelectedRootId == "one",
+            "explicit nondefault root uses exact artifact and distinct digest domains");
+        Check(!first!.IsCurrent(selected, 7) && !second!.IsCurrent(selected, 8) &&
+            second.IsCurrent(selected, 7), "root/revision replacement invalidates earlier graph identity");
+        Check(HwirGraphCapture.Inspect(selected with { Graph = original.Graph }, 7).Capture is null,
+            "wrong top name refuses selected-root graph");
+        Check(HwirGraphCapture.Inspect(selected with { SelectedCSharpHlsRootId = "absent" }, 7).Capture is null &&
+            HwirGraphCapture.Inspect(selected with { CSharpHlsDesignIndex = idx with { Roots = [root1, root1] } }, 7).Capture is null,
+            "absent or ambiguous root cannot fall back");
+        Check(HwirGraphCapture.Inspect(selected with { CSharpHlsDesignIndex = idx with { Roots = [root0, root1 with { HwirSha256 = a }] } }, 7).Capture is null,
+            "mixed HWIR digest refused");
+        var docs = RtlWorkspaceProjection.From(selected, 7);
+        Check(RtlWorkspaceProjection.From(original, 7).Count == 2 &&
+            docs.Count == 1 && docs[0].Identity.ArtifactId == "r1" && docs[0].CanDisplay,
+            "publication-wide legacy read-only view preserved; explicit root exact RTL only");
+        Check(RtlArtifactSelection.Resolve(docs, "fixture", 7,
+            new RtlDocumentIdentity("fixture", 7, "r0", c), false) is null &&
+            RtlArtifactSelection.Resolve(docs, "fixture", 7, docs[0].Identity, true) is null,
+            "foreign or stale RTL selection refused");
+        var partial = selected with { CSharpHlsDesignIndex = idx with
+            { Roots = [root0, root1 with { RtlStatus = "NotRun", RtlArtifactId = null, RtlSha256 = null }] } };
+        Check(RtlWorkspaceProjection.From(partial, 7).Count == 0 &&
+            RtlWorkspaceProjection.DescribeScope(partial, [], false).StartsWith("NotRun") &&
+            HwirGraphCapture.Inspect(partial, 7).Capture is not null,
+            "partial HWIR has no substituted RTL");
+        var mixed = selected with { CSharpHlsDesignIndex = idx with { Roots = [root0, root1 with { RtlSha256 = c }] } } };
+        Check(!RtlWorkspaceProjection.From(mixed, 7).Single().CanDisplay &&
+            RtlWorkspaceProjection.From(selected with { RtlPreviews = [Preview(r0)] }, 7).All(row => !row.CanDisplay),
+            "mixed digest and missing selected preview refused");
+        var crossKind = selected with { CSharpHlsDesignIndex = idx with
+            { Roots = [root0, root1 with { HwirArtifactId = "r1", HwirSha256 = d }] } };
+        Check(HwirGraphCapture.Inspect(crossKind, 7).Capture is null &&
+            SourceAdmissionProjection.BuildForSession(crossKind, false).Single(row => row.Label == "HWIR artifact identity")
+                .Value.StartsWith("Unavailable"), "RTL artifact cannot masquerade as HWIR role");
+        Check(RtlWorkspaceProjection.DescribeScope(selected, docs, true).StartsWith("Stale") &&
+            RtlWorkspaceProjection.DescribeScope(selected, docs, false).Contains("proof NotRun"),
+            "scope never promotes qualification or stale state");
+        return count;
+    }
+}

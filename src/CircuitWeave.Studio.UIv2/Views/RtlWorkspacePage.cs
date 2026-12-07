@@ -1012,13 +1012,16 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
 
         return Grid(columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Star(), GridSize.Auto, GridSize.Auto],
-            HStack(12,
+            VStack(3,
+                HStack(12,
                 TextBlock("SystemVerilog / RTL").Bold().FontSize(18),
                 TextBlock(Props.Stale ? "STALE" : "Candidate · Unqualified · proof NotRun")
                     .FontSize(11).Opacity(0.7),
                 Button(state.InspectorOpen ? "Hide Inspector" : "Inspector",
                     () => setState(state with { InspectorOpen = !state.InspectorOpen }))
-                    .AutomationName("Toggle RTL provenance inspector")
+                    .AutomationName("Toggle RTL provenance inspector")),
+                TextBlock(UiSafetyPolicy.Preview(RtlWorkspaceProjection.DescribeScope(session, documents, Props.Stale), 220))
+                    .FontSize(11).TextWrapping(TextWrapping.Wrap)
             ).Padding(5).Grid(row: 0, column: 0),
             session is null
                 ? WorkspaceChrome.Empty("No project",
@@ -1295,6 +1298,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                     state.InspectorOpen
                         ? Border(ScrollView(VStack(8,
                             TextBlock("EXACT IDENTITY").Bold().FontSize(11),
+                            WorkspaceChrome.Line("Selected Core root", session.SelectedCSharpHlsRootId ?? "Not selected"),
                             WorkspaceChrome.Line("Artifact", selected?.Identity.ArtifactId),
                             WorkspaceChrome.Line("Revision", selected?.Identity.Revision.ToString()),
                             WorkspaceChrome.Line("Bytes", selected?.Size.ToString()),

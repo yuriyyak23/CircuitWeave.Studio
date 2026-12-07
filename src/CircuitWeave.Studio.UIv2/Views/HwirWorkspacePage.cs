@@ -617,6 +617,12 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                     .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                 TextBlock(T("Artifact: ") + (capture?.ArtifactId ?? T("Unknown")))
                     .FontSize(11),
+                TextBlock("Selected Core root: " + UiSafetyPolicy.Preview(capture?.SelectedRootId ?? "Not selected", 128))
+                    .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                TextBlock("Graph top ID: " + UiSafetyPolicy.Preview(capture?.Graph.TopModuleId ?? "Unknown", 128))
+                    .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                TextBlock("Canonical HWIR digest (index): " + (capture?.CanonicalHwirSha256 ?? "Not published"))
+                    .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                 TextBlock(T("SHA-256: ") + (capture?.Sha256 ?? T("Unknown")))
                     .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                 TextBlock(T("Unresolved/ambiguous edges: ") + (index?.IssueCount ?? 0))
