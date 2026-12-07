@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
+using System.Runtime.InteropServices;
 using System.Windows.Automation;
 
 namespace CircuitWeave.Studio.UIv2.NativeE2E;
@@ -17,22 +18,42 @@ internal static class BlockedModePreferenceScenario
     private const string SampleTitle = "HybridCPU Studio examples — NOT VERIFIED";
 
     // Fresh English LegacyStrict disposable account, admitted repository sample,
-    // Settings tab closed. Use existing shell action and harness process probe.
+    // Settings tab closed, dedicated foreground interactive test desktop.
+    // Use existing shell action and harness process probe. No keyboard input
+    // without the caller's explicit confirmation of the disposable account.
     internal static void RunDraftCancellation(
-        AutomationElement shell, Action openSettings, Func<HashSet<string>> captureKnownProcesses)
+        AutomationElement shell, bool disposableAccountConfirmed, Action openSettings,
+        Func<HashSet<string>> captureKnownProcesses)
     {
+        if (!disposableAccountConfirmed || !Environment.UserInteractive)
+            throw new InvalidOperationException("Keyboard scenario requires a confirmed disposable interactive test account.");
         AssertAcceptedSample(shell);
         HashSet<string> baseline = new(captureKnownProcesses(), StringComparer.OrdinalIgnoreCase);
         OpenPreferences(shell, openSettings);
         AssertSelection(shell, LegacyEn, false, false);
+        // One explicit UIA focus anchor; the subsequent mode traversal and
+        // activation use real keyboard input, never InvokePattern or SetFocus.
+        FocusModeAnchor(shell);
+        string previous = LegacyEn;
         foreach (string mode in ExplicitModes)
         {
-            Choose(shell, mode, false);
-            AssertSelection(shell, mode, false, true);
+            TraverseAndActivateMode(shell, previous, mode, reverse: false);
             AssertAcceptedSample(shell);
             AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
+            previous = mode;
         }
-
+        TraverseAndActivateMode(shell, "Qualification", "Engineering", reverse: true);
+        AssertAcceptedSample(shell);
+        AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
+        TraverseAndActivateMode(shell, "Engineering", "Prototype", reverse: true);
+        AssertAcceptedSample(shell);
+        AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
+        TraverseAndActivateMode(shell, "Prototype", LegacyEn, reverse: true);
+        AssertAcceptedSample(shell);
+        AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
+        // Keep the existing independent RU UIA draft/selection controls.
+        Choose(shell, "Qualification", false);
+        AssertSelection(shell, "Qualification", false, true);
         Choose(shell, "Русский", false);
         AssertSelection(shell, "Qualification", true, true);
         foreach (string mode in ExplicitModes.Reverse())
@@ -58,9 +79,148 @@ internal static class BlockedModePreferenceScenario
         RequireWizardClosed(shell);
         AssertAcceptedSample(shell);
         AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
-        Console.WriteLine("PASS UIA requested-mode draft, EN/RU labels, cancellation and sample status-bar retention; no new known EDA process at checkpoints.");
-        Console.WriteLine("NotRun: keyboard traversal, full process lifetime/isolation, persisted restart, artifact-byte retention, live producer and release acceptance.");
+        Console.WriteLine("PASS scoped English mode-row keyboard traversal/activation after UIA anchor, EN/RU UIA draft and cancellation, sample status-bar retention; no new known EDA process at checkpoints.");
+        Console.WriteLine("NotRun: keyboard-only entry/exit of full wizard, RU keyboard traversal, Narrator, DPI/resize, full process lifetime/isolation, persisted restart, artifact-byte retention, live producer and release acceptance.");
     }
+
+    // Only the English mode row is keyboard-driven. Initial setup/open and
+    // the anchor are UIA, so this is not full keyboard-only application acceptance.
+    private static void FocusModeAnchor(AutomationElement shell)
+    {
+        RequireForeground(shell);
+        AutomationElement anchor = FindButton(shell, "Choose " + LegacyEn + ", selected");
+        if (!anchor.Current.IsEnabled || !anchor.Current.IsKeyboardFocusable)
+            throw new InvalidOperationException("LegacyStrict focus anchor unavailable.");
+        if (anchor.Current.IsOffscreen &&
+            anchor.TryGetCurrentPattern(ScrollItemPattern.Pattern, out object scroll))
+            ((ScrollItemPattern)scroll).ScrollIntoView();
+        RequireForeground(shell);
+        anchor.SetFocus();
+        WaitFocusedButton(shell, "Choose " + LegacyEn + ", selected");
+    }
+
+    private static void TraverseAndActivateMode(AutomationElement shell,
+        string previous, string next, bool reverse)
+    {
+        string previousName = "Choose " + previous + ", selected";
+        string nextName = "Choose " + next;
+        SendFocusedKeys(shell, previousName, reverse
+            ? [Key(VkShift), Key(VkTab), Key(VkTab, up: true), Key(VkShift, up: true)]
+            : [Key(VkTab), Key(VkTab, up: true)]);
+        WaitFocusedButton(shell, nextName);
+        // Never activate an unexpected element; require the exact unselected
+        // mode button in the same foreground window immediately before Space.
+        SendFocusedKeys(shell, nextName, [Key(VkSpace), Key(VkSpace, up: true)]);
+        AssertSelection(shell, next, russian: false, blocked: next != LegacyEn);
+        WaitFocusedButton(shell, nextName + ", selected");
+        _ = FindButton(shell, "Choose " + previous);
+        Console.WriteLine("INFO keyboard " + (reverse ? "Shift+Tab" : "Tab") +
+            " + Space: " + previous + " -> " + next + "; selected button retains focus.");
+    }
+
+    private static void RequireForeground(AutomationElement shell)
+    {
+        int handle = shell.Current.NativeWindowHandle;
+        if (handle == 0 || GetForegroundWindow() != new IntPtr(handle))
+            throw new InvalidOperationException("Keyboard input refused: exact QA shell is not foreground.");
+    }
+
+    private static bool IsFocusedButton(AutomationElement shell, string name)
+    {
+        RequireForeground(shell);
+        AutomationElement? focused = AutomationElement.FocusedElement;
+        if (focused is null || focused.Current.ProcessId != shell.Current.ProcessId)
+            throw new InvalidOperationException("Keyboard focus left the QA app.");
+        if (focused.Current.ControlType != ControlType.Button ||
+            !focused.Current.Name.Equals(name, StringComparison.Ordinal) ||
+            !focused.Current.HasKeyboardFocus || !focused.Current.IsEnabled ||
+            !focused.Current.IsKeyboardFocusable || focused.Current.IsOffscreen)
+            return false;
+        AutomationElementCollection matches = shell.FindAll(TreeScope.Descendants,
+            new AndCondition(new PropertyCondition(AutomationElement.NameProperty, name),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)));
+        return matches.Count == 1 &&
+            matches[0].GetRuntimeId().SequenceEqual(focused.GetRuntimeId());
+    }
+
+    private static void WaitFocusedButton(AutomationElement shell, string name) =>
+        WaitUntil(() => IsFocusedButton(shell, name), "actual keyboard focus on " + name);
+
+    private static void SendFocusedKeys(AutomationElement shell, string expectedFocus, NativeInput[] inputs)
+    {
+        if (!IsFocusedButton(shell, expectedFocus))
+            throw new InvalidOperationException("Keyboard input refused: focus differs from " + expectedFocus);
+        foreach (int key in new[] { VkShift, VkControl, VkAlt, VkLeftWin, VkRightWin, VkTab, VkSpace })
+            if ((GetAsyncKeyState(key) & 0x8000) != 0)
+                throw new InvalidOperationException("Keyboard input refused: modifier or test key already held.");
+        RequireForeground(shell);
+        if (!IsFocusedButton(shell, expectedFocus))
+            throw new InvalidOperationException("Keyboard input refused: focus changed before dispatch.");
+        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<NativeInput>());
+        if (sent != (uint)inputs.Length)
+        {
+            int error = Marshal.GetLastWin32Error();
+            // Partial insertion may leave a key held. Only send key-up cleanup
+            // when the same QA window is still foreground; never activate again.
+            if (GetForegroundWindow() == new IntPtr(shell.Current.NativeWindowHandle))
+            {
+                NativeInput[] releases = [Key(VkTab, up: true), Key(VkSpace, up: true), Key(VkShift, up: true)];
+                _ = SendInput((uint)releases.Length, releases, Marshal.SizeOf<NativeInput>());
+            }
+            throw new InvalidOperationException($"Keyboard input incomplete ({sent}/{inputs.Length}, Win32 {error}); stop and reset test desktop.");
+        }
+    }
+
+    private const ushort VkTab = 0x09, VkShift = 0x10, VkControl = 0x11, VkAlt = 0x12,
+        VkSpace = 0x20, VkLeftWin = 0x5B, VkRightWin = 0x5C;
+
+    private static NativeInput Key(ushort virtualKey, bool up = false) => new()
+    {
+        Type = 1, // INPUT_KEYBOARD
+        Data = new InputData { Keyboard = new KeyboardInput { VirtualKey = virtualKey, Flags = up ? 2u : 0u } }
+    };
+
+    // Native INPUT contains the entire union, including MOUSEINPUT, even
+    // for keyboard events. Sequential alignment plus the full union preserves
+    // the Win32 x64 layout; no hard-coded cbSize.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeInput
+    {
+        public uint Type;
+        public InputData Data;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputData
+    {
+        [FieldOffset(0)] public KeyboardInput Keyboard;
+        [FieldOffset(0)] public MouseInput Mouse;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KeyboardInput
+    {
+        public ushort VirtualKey, Scan;
+        public uint Flags, Time;
+        public UIntPtr ExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MouseInput
+    {
+        public int Dx, Dy;
+        public uint MouseData, Flags, Time;
+        public UIntPtr ExtraInfo;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint count, [In] NativeInput[] inputs, int size);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int virtualKey);
 
     // Each run starts with an English LegacyStrict disposable account and a freshly
     // admitted exact repository sample. BASE owns real close/drain, re-launch with
