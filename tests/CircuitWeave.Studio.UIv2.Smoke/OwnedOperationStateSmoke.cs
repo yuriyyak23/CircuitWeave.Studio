@@ -79,6 +79,60 @@ internal static class OwnedOperationStateSmoke
         await reentrant.StopAsync();
         Check(reentrant.WhenIdle.IsCompleted && reentrant.IsStopping, "synchronous cancellation completion safe");
 
+        // Cancellation callbacks are synchronous and run in LIFO order.
+        // The last lease may return before an earlier registration faults.
+        var reentrantFailure = new OwnedOperationGroup();
+        using var drainingLease = reentrantFailure.TryEnter("capture")!;
+        Task originalIdle = reentrantFailure.WhenIdle;
+        Task? nestedDrain = null;
+        bool releaseObservedPending = false, faultObservedPending = false;
+        using var laterFault = drainingLease.Token.Register(() =>
+        {
+            faultObservedPending = !reentrantFailure.WhenIdle.IsCompleted &&
+                nestedDrain is { IsCompleted: false } && !originalIdle.IsCompleted;
+            throw new InvalidOperationException("TEST-ONLY failure after final lease return");
+        });
+        using var releaseFirst = drainingLease.Token.Register(() =>
+        {
+            drainingLease.Dispose();
+            nestedDrain = reentrantFailure.StopAsync();
+            releaseObservedPending = !reentrantFailure.IsActive("capture") &&
+                !reentrantFailure.WhenIdle.IsCompleted && !nestedDrain.IsCompleted &&
+                reentrantFailure.TryEnter("new") is null;
+        });
+        Task outerDrain = reentrantFailure.StopAsync();
+        Check(releaseObservedPending && faultObservedPending,
+            "last lease return and reentrant StopAsync cannot complete drain inside callbacks");
+        Check(ReferenceEquals(originalIdle, outerDrain) && ReferenceEquals(nestedDrain, outerDrain) &&
+            outerDrain.IsCompletedSuccessfully && reentrantFailure.CleanupUnconfirmed &&
+            reentrantFailure.CancellationCallbackFailure is AggregateException &&
+            reentrantFailure.CancellationFailureScopes.SequenceEqual(["capture"], StringComparer.Ordinal),
+            "drain completes after callback fault with original scope and uncertainty retained");
+
+        // A released lease may still have a live cancellation registration.
+        // Stopping a previously idle group must publish a new pending barrier.
+        var idleWithRegistration = new OwnedOperationGroup();
+        using var released = idleWithRegistration.TryEnter("released")!;
+        Task? idleNestedDrain = null;
+        bool idleCallbackPending = false;
+        using var idleRegistration = released.Token.Register(() =>
+        {
+            idleNestedDrain = idleWithRegistration.StopAsync();
+            idleCallbackPending = !idleNestedDrain.IsCompleted &&
+                !idleWithRegistration.WhenIdle.IsCompleted;
+            throw new InvalidOperationException("TEST-ONLY idle cancellation callback fault");
+        });
+        released.Dispose();
+        Task priorIdle = idleWithRegistration.WhenIdle;
+        Check(priorIdle.IsCompletedSuccessfully, "ordinary idle before stop remains completed");
+        Task idleDrain = idleWithRegistration.StopAsync();
+        Check(idleCallbackPending && !ReferenceEquals(priorIdle, idleDrain) &&
+            ReferenceEquals(idleNestedDrain, idleDrain) && idleDrain.IsCompletedSuccessfully &&
+            idleWithRegistration.CleanupUnconfirmed &&
+            idleWithRegistration.CancellationCallbackFailure is AggregateException &&
+            idleWithRegistration.CancellationFailureScopes.Count == 0,
+            "idle stop waits for retained callbacks without inventing an active scope");
+
         using var lateCancel = new CancellationTokenSource();
         bool kept = false;
         bool accepted = await CSharpHlsPublicationHandoff.OpenAndKeepAsync(_ =>

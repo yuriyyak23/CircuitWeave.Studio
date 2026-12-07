@@ -32,17 +32,27 @@ internal sealed class OwnedOperationGroup
     {
         if (_stopping) return;
         _stopping = true;
+        // A stop is not drained until synchronous cancellation callbacks have
+        // returned, even if they release every lease or no leases remain.
+        if (_idle is null || _idle.Task.IsCompleted)
+            _idle = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        string[] stoppingScopes = _active.Select(lease => lease.Kind)
+            .OrderBy(kind => kind, StringComparer.Ordinal).ToArray();
         _requestingStop = true;
         try { _stop.Cancel(); }
         catch (AggregateException failure)
         {
             CancellationCallbackFailure = failure;
-            CancellationFailureScopes = _active.Select(lease => lease.Kind)
-                .OrderBy(kind => kind, StringComparer.Ordinal).ToArray();
+            // Reentrant callbacks may already have released their leases.
+            CancellationFailureScopes = stoppingScopes;
             ReportCleanupUnconfirmed();
         }
         finally { _requestingStop = false; }
-        if (_active.Count == 0) _stop.Dispose();
+        if (_active.Count == 0)
+        {
+            _stop.Dispose();
+            _idle.TrySetResult();
+        }
     }
 
     public Task StopAsync()
@@ -54,7 +64,10 @@ internal sealed class OwnedOperationGroup
     private void Leave(Lease lease)
     {
         if (!_active.Remove(lease) || _active.Count != 0) return;
-        if (_stopping && !_requestingStop) _stop.Dispose();
+        // RequestStop owns finalization while callbacks are running; an idle
+        // signal here would allow reentrant shutdown to miss callback faults.
+        if (_requestingStop) return;
+        if (_stopping) _stop.Dispose();
         _idle?.TrySetResult();
     }
 
