@@ -91,7 +91,7 @@ internal sealed class ToolOperationCoordinator : IDisposable
     public async Task<ToolOperationDelivery<TResult>> RunAsync<TResult>(
         ToolOperationKind kind, string subject, Func<CancellationToken, Task<TResult>> run,
         Func<TResult, ToolRunStatus> status, Func<bool> isCurrent, Action changed,
-        Action<Action> dispatch, CancellationToken external = default,
+        Func<Action, bool> dispatch, CancellationToken external = default,
         Func<TResult, bool>? handedOff = null) where TResult : class
     {
         if (external.IsCancellationRequested) return new(ToolRunStatus.Cancelled);
@@ -99,25 +99,19 @@ internal sealed class ToolOperationCoordinator : IDisposable
         var lane = Lane(kind);
         if (!lane.TryBegin(kind, subject, "", out OperationTicket ticket)) return new(ToolRunStatus.Blocked);
         Exception? dispatchFailure = null;
-        // If a dispatcher rejects external cancellation, surface that failure
-        // through the lane's existing cancellation-callback quarantine path.
-        // This callback runs when the owner later records cancellation on its
-        // own continuation, rather than mutating lane state on the token thread.
-        using var dispatchFailureRegistration = ticket.Token.Register(() =>
-        {
-            Exception? failure = Volatile.Read(ref dispatchFailure);
-            if (failure is not null)
-                throw new InvalidOperationException("External cancellation could not be dispatched.", failure);
-        });
+        // A rejected or unavailable dispatcher is recorded without mutating
+        // the UI lane on the external token thread. The owner classifies it
+        // after provider return and external registration drain.
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token, external);
         CancellationTokenRegistration registration = external.Register(() =>
         {
             try
             {
-                dispatch(() =>
+                if (!dispatch(() =>
                 {
                     if (lane.RequestCancel(ticket, OperationCancelReason.User) && !_disposed) changed();
-                });
+                }))
+                    throw new InvalidOperationException("External cancellation dispatcher rejected enqueue.");
             }
             catch (Exception ex)
             {
@@ -159,6 +153,15 @@ internal sealed class ToolOperationCoordinator : IDisposable
         // callback. Do not release the lane until all callbacks have returned
         // and any thrown callback failure has been recorded.
         await lane.CancellationCallbacksComplete;
+        // A context change or shutdown may have cancelled the lane before the
+        // external dispatch was rejected. Classify the stable failure directly;
+        // do not rely on a cancellation callback firing a second time.
+        if (Volatile.Read(ref dispatchFailure) is { } rejectedDispatch)
+        {
+            outcome = ToolRunStatus.CleanupUnconfirmed;
+            error = ReportedError(error, new AggregateException(
+                "External cancellation could not be dispatched.", rejectedDispatch));
+        }
         if (!lane.TryBeginCleanup(ticket))
             return new(outcome == ToolRunStatus.CleanupUnconfirmed ? outcome : ToolRunStatus.Cancelled,
                 transferred ? result : null, HandedOff: transferred,

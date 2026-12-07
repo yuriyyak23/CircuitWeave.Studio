@@ -24,7 +24,7 @@ internal static class ToolOperationStateSmoke
             Func<CancellationToken, Task<Observation>> run, CancellationToken token = default,
             Func<Observation, bool>? handoff = null) =>
             owner.RunAsync(kind, "subject", ct => { launched++; return run(ct); }, x => x.Status,
-                () => current, () => observations.Add(owner.Snapshot), queued.Enqueue, token, handoff);
+                () => current, () => observations.Add(owner.Snapshot), action => { queued.Enqueue(action); return true; }, token, handoff);
 
         ToolOperationSnapshot initial = owner.Snapshot;
         using var cancel = new CancellationTokenSource();
@@ -106,10 +106,10 @@ internal static class ToolOperationStateSmoke
             CancellationToken inspectionToken = default;
             Task<ToolOperationDelivery<Observation>> graphRun = cancellationOwner.RunAsync(
                 ToolOperationKind.Graphviz, "graph", token => { graphToken = token; return graphReturn.Task; },
-                value => value.Status, () => true, () => { }, action => action());
+                value => value.Status, () => true, () => { }, action => { action(); return true; });
             Task<ToolOperationDelivery<Observation>> inspectionRun = cancellationOwner.RunAsync(
                 ToolOperationKind.InspectPin, "pin", token => { inspectionToken = token; return inspectionReturn.Task; },
-                value => value.Status, () => true, () => { }, action => action());
+                value => value.Status, () => true, () => { }, action => { action(); return true; });
             bool graphDeferredInsideCallback = false;
             bool inspectionDeferredInsideCallback = false;
             using var graphThrow = graphToken.Register(() =>
@@ -141,6 +141,10 @@ internal static class ToolOperationStateSmoke
                 "all failed cancellation callbacks are reported and both returned lanes remain quarantined");
         }
         using var fresh = new ToolOperationCoordinator();
+        // Exercise both the native TryEnqueue=false contract and a thrown
+        // dispatcher fault, with and without a previously cancelled lane.
+        foreach (bool throwDispatch in new[] { false, true })
+        foreach (bool cancelContextFirst in new[] { false, true })
         using (var dispatchOwner = new ToolOperationCoordinator())
         using (var rejectedDispatch = new CancellationTokenSource())
         {
@@ -156,8 +160,12 @@ internal static class ToolOperationStateSmoke
                 }, value => value.Status, () => true, () => changedCalls++, action =>
                 {
                     dispatchAttempted = true;
-                    throw new InvalidOperationException("TEST-ONLY dispatcher enqueue rejection");
+                    if (throwDispatch)
+                        throw new InvalidOperationException("TEST-ONLY dispatcher enqueue rejection");
+                    return false;
                 }, rejectedDispatch.Token);
+            if (cancelContextFirst)
+                dispatchOwner.CancelPublication();
             int changedBeforeCancel = changedCalls;
             bool cancelThrew = false;
             try { rejectedDispatch.Cancel(); }
@@ -176,7 +184,7 @@ internal static class ToolOperationStateSmoke
                 {
                     launchedAfter++;
                     return Task.FromResult(new Observation(ToolRunStatus.CompletedUnqualified));
-                }, value => value.Status, () => true, () => { }, action => action());
+                }, value => value.Status, () => true, () => { }, action => { action(); return true; });
             Check(retry.Outcome == ToolRunStatus.Blocked && launchedAfter == 1,
                 "quarantined dispatch-failure lane refuses a provider rerun");
         }
@@ -244,6 +252,7 @@ internal static class ToolOperationStateSmoke
                 {
                     action();
                     dispatchReturned = true;
+                    return true;
                 }, inlineCancellation.Token);
             Task cancellationTask = Task.Run(inlineCancellation.Cancel);
             Task completed = await Task.WhenAny(cancellationTask, Task.Delay(TimeSpan.FromSeconds(5)));
@@ -261,11 +270,11 @@ internal static class ToolOperationStateSmoke
         int calls = 0;
         var pre = await fresh.RunAsync(ToolOperationKind.Graphviz, "test",
             _ => { calls++; return Task.FromResult(new Observation(ToolRunStatus.CompletedUnqualified)); },
-            x => x.Status, () => true, () => { }, action => action(), preCancelled.Token);
+            x => x.Status, () => true, () => { }, action => { action(); return true; }, preCancelled.Token);
         Check(pre.Outcome == ToolRunStatus.Cancelled && calls == 0, "pre-cancel avoids provider invocation");
         var late = new TaskCompletionSource<Observation>(TaskCreationOptions.RunContinuationsAsynchronously);
         var pendingDispose = fresh.RunAsync(ToolOperationKind.Graphviz, "test", _ => late.Task,
-            x => x.Status, () => true, () => { }, action => action());
+            x => x.Status, () => true, () => { }, action => { action(); return true; });
         fresh.Dispose();
         late.SetResult(new(ToolRunStatus.CompletedUnqualified));
         var disposed = await pendingDispose;

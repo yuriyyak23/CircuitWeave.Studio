@@ -1521,8 +1521,8 @@ internal sealed class StudioRoot : Component
 
         void PublishToolOperations() => setToolOperations(_toolOperations.Snapshot);
 
-        void DispatchToolCancellation(Action callback) =>
-            ReactorApp.UIDispatcher?.TryEnqueue(() => callback());
+        bool DispatchToolCancellation(Action callback) =>
+            ReactorApp.UIDispatcher?.TryEnqueue(() => callback()) == true;
 
         bool PublicationToolCurrent() => DocumentsCurrent() &&
             !_acceptedWorkspace.IsStale && physicalContextEpoch == _physicalContextEpoch &&
