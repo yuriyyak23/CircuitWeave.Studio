@@ -60,6 +60,7 @@ public sealed record ComparisonInventory(
             .AppendLine()
             .AppendLine("UNQUALIFIED · UI REVIEW ONLY · NOT PROOF/SIGNOFF")
             .AppendLine("Independent loader admissions; no structural/semantic equivalence, cross-probe or PPA causality.")
+            .AppendLine("Engineering lock/replay: NotEstablished / NotRun; no baseline or replay run identity, approved digest domain or measurement provenance.")
             .AppendLine("Privacy preview: manifest/absolute paths, source text, notes and tool logs OMITTED.")
             .AppendLine(historicalPrimary
                 ? "Primary: HISTORICAL PIN · no longer the current accepted project."
@@ -94,6 +95,37 @@ public sealed record ComparisonInventory(
         Side("Primary", Primary);
         Side("Secondary", Secondary);
         return b.ToString();
+    }
+}
+
+/// <summary>
+/// UI-only eligibility for the existing independent inventory review. There is deliberately
+/// no input representing a trusted E lock: the approved execution contract is not established.
+/// Neither an identical graph nor a complete inventory is an execution/replay grant.
+/// </summary>
+public sealed record EngineeringReviewAvailability
+{
+    private EngineeringReviewAvailability(string inventoryScope) => InventoryScope = inventoryScope;
+
+    public string InventoryScope { get; }
+    public const string LockStatus = "NotEstablished";
+    public const string ExecutionStatus = "NotRun";
+    public const string Unknown = "Unknown";
+    public bool CanReplay => false;
+    public bool CanCompareReplay => false;
+    public bool CanRankVariants => false;
+
+    public static EngineeringReviewAvailability Inspect(
+        ComparisonInventory? inventory, bool primaryCurrent, bool busy)
+    {
+        if (busy) return new("Pending secondary admission; retained inventory is historical review only.");
+        if (inventory is null) return new("Two independently admitted publications required.");
+        if (!primaryCurrent) return new("Historical primary pin; not the active accepted publication.");
+        if (inventory.OverBudget) return new("OverBudget: aggregate inventory only.");
+        if (!string.Equals(inventory.Primary.ProjectId, inventory.Secondary.ProjectId,
+                StringComparison.Ordinal))
+            return new("Different project IDs; independent inventory only.");
+        return new("Independent inventory only; matching project IDs do not establish replay scope.");
     }
 }
 
