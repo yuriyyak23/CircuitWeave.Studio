@@ -125,9 +125,14 @@ internal static class ComparisonSmoke
         // snapshots, not producer receipts or comparable physical measurements.
         var raw = Capture("scope-project", 'a');
         string canonical = new('b', 64), manifest = new('c', 64);
-        var root = new StudioCSharpHlsRoot("root-a", "CandidateHwirPublished", "CWHLS0000",
-            "TEST ONLY", "same-name", "graph", new string('a', 64), canonical,
-            "CandidateOnly", "Unmapped", null, null, "NotRun", "TEST ONLY");
+        // HWIR admission and RTL disposition are independent. Named arguments
+        // prevent the diagnostic code slot from being mistaken for RtlStatus.
+        var root = new StudioCSharpHlsRoot(
+            RootId: "root-a", Status: "CandidateHwirPublished", Code: "CWHLS0000",
+            Message: "TEST ONLY", ModuleName: "same-name", HwirArtifactId: "graph",
+            HwirSha256: new string('a', 64), CanonicalHwirSha256: canonical,
+            RtlStatus: "NotRun", RtlMapping: "Unmapped", RtlArtifactId: null,
+            RtlSha256: null, RtlCode: "CWHLS2100", RtlMessage: "TEST ONLY");
         var design = new StudioCSharpHlsDesignIndex(CSharpHlsDesignIndexReader.Schema,
             new string('d', 64), new string('e', 64), "root-a", [root, root with { RootId = "root-b" }]);
         var scoped = raw with { SelectedCSharpHlsRootId = "root-a",
@@ -177,7 +182,7 @@ internal static class ComparisonSmoke
         StudioArtifactInspection Inspect(StudioArtifactReference item) =>
             new(item, "TEST-ONLY/" + item.RelativePath, item.Sha256!, true, item.ByteLength!.Value);
         var stageRoot = root with { RtlArtifactId = rtlRef.Id, RtlSha256 = rtlRef.Sha256,
-            RtlStatus = "CandidateOnly" };
+            RtlStatus = "CandidateOnly", RtlCode = "CWHLS0000" };
         var stageSession = scoped with {
             Project = scoped.Project with { Artifacts = [.. scoped.Project.Artifacts, rtlRef, mlirRef] },
             Artifacts = [.. scoped.Artifacts, Inspect(rtlRef), Inspect(mlirRef)],
@@ -195,10 +200,56 @@ internal static class ComparisonSmoke
             Stage(observations, "Optimization").Scope == "Publication-wide only" &&
             Stage(observations, "Physical").ArtifactCount is null,
             "E stage inventory exposes only exact scoped artifact facts");
-        var otherStages = StageSide(stageSession with { SelectedCSharpHlsRootId = "root-b" });
-        Check(Stage(otherStages, "RTL").ArtifactId is null &&
-            Stage(otherStages, "RTL").State.StartsWith("Producer-declared NotRun", StringComparison.Ordinal),
+        // Every negative case keeps root-a's valid RTL in the publication.
+        // None may borrow that artifact or report zero as a measured result.
+        static bool NoSelectedRtl(ComparisonStageObservation row, string state) =>
+            row.Scope == "Selected root only" && row.State == state &&
+            row.ArtifactCount is null && row.ArtifactId is null &&
+            row.RawSha256 is null && row.Bytes is null;
+
+        var otherSession = stageSession with { SelectedCSharpHlsRootId = "root-b" };
+        var otherStages = StageSide(otherSession);
+        Check(otherStages.SelectedRootId == "root-b" &&
+            NoSelectedRtl(Stage(otherStages, "RTL"), "Producer-declared NotRun; no selected RTL bytes"),
             "E missing selected root RTL never falls back to another publication artifact");
+
+        var refusedRoot = root with { RootId = "root-b", RtlStatus = "Refused", RtlCode = "CWHLS2105" };
+        var refusedStages = StageSide(otherSession with {
+            CSharpHlsDesignIndex = design with { Roots = [stageRoot, refusedRoot] }
+        });
+        Check(refusedStages.SelectedRootId == "root-b" &&
+            NoSelectedRtl(Stage(refusedStages, "RTL"), "Producer-declared Refused; no selected RTL bytes"),
+            "E producer-declared refusal remains distinct from NotRun");
+
+        // Deliberately invalid in-memory DTO: the ordinary loader would reject
+        // CandidateOnly without a pinned RTL artifact. Projection must fail closed too.
+        var inconsistentRoot = root with { RootId = "root-b", RtlStatus = "CandidateOnly" };
+        var inconsistentStages = StageSide(otherSession with {
+            CSharpHlsDesignIndex = design with { Roots = [stageRoot, inconsistentRoot] }
+        });
+        Check(NoSelectedRtl(Stage(inconsistentStages, "RTL"), "NotEstablished"),
+            "E contradictory CandidateOnly without RTL pins never becomes NotRun or borrows RTL");
+
+        var missingRootStages = StageSide(stageSession with { SelectedCSharpHlsRootId = "missing" });
+        Check(missingRootStages.SelectedRootId is null &&
+            NoSelectedRtl(Stage(missingRootStages, "RTL"), "NotEstablished"),
+            "E missing root cannot inherit publication RTL");
+
+        var duplicateRoot = root with { RootId = "root-b" };
+        var duplicateRootStages = StageSide(otherSession with {
+            CSharpHlsDesignIndex = design with { Roots = [stageRoot, duplicateRoot, duplicateRoot] }
+        });
+        Check(duplicateRootStages.SelectedRootId is null &&
+            NoSelectedRtl(Stage(duplicateRootStages, "RTL"), "NotEstablished"),
+            "E ambiguous root cannot inherit publication RTL");
+
+        var unpinnedRoot = root with { RootId = "root-b", RtlStatus = "CandidateOnly",
+            RtlArtifactId = "missing-rtl", RtlSha256 = rtlRef.Sha256 };
+        var unpinnedStages = StageSide(otherSession with {
+            CSharpHlsDesignIndex = design with { Roots = [stageRoot, unpinnedRoot] }
+        });
+        Check(NoSelectedRtl(Stage(unpinnedStages, "RTL"), "NotEstablished"),
+            "E missing selected RTL artifact cannot be substituted by identical digest on another ID");
         var driftStages = StageSide(stageSession with {
             Artifacts = [.. scoped.Artifacts, Inspect(rtlRef) with { ActualSha256 = canonical }, Inspect(mlirRef)]
         });
