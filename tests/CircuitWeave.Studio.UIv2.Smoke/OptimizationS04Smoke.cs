@@ -1,3 +1,5 @@
+using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Optimization;
 using CircuitWeave.Studio.UIv2.Safety;
 
@@ -164,8 +166,67 @@ internal static class OptimizationS04Smoke
         var many = Enumerable.Range(0, 110).Select(i =>
             A() with { ArtifactId = "mlir-" + i }).ToArray();
         var limit = OptimizationPreviewProjector.Capture("test-project", 42, many, []);
-        Check(limit.Count == OptimizationPreviewProjector.MaxArtifacts,
-            "many MLIR inspected artifacts page/capture cap");
+        Check(limit.Count == 0,
+            "over-budget MLIR catalog refuses instead of selecting an arbitrary prefix");
+        var hiddenDuplicate = Enumerable.Range(0, OptimizationPreviewProjector.MaxArtifacts)
+            .Select(i => A() with { ArtifactId = i == 0 ? "mlir-a" : "other-" + i })
+            .Append(A()).ToArray();
+        Check(OptimizationPreviewProjector.Capture("test-project", 42, hiddenDuplicate, [ap]).Count == 0,
+            "duplicate outside former catalog prefix cannot authorize a preview");
+        Check(OptimizationPreviewProjector.Capture("test-project", 42, [A()],
+            Enumerable.Repeat(ap, OptimizationPreviewProjector.MaxDecodedPreviews + 1)).Count == 0,
+            "decoded preview count beyond loader budget refuses");
+        Check(!OptimizationPreviewProjector.Capture("test-project", 42, [A()],
+            [ap with { UnavailableReason = "Refused" }]).Single().HasText &&
+            !OptimizationPreviewProjector.Capture("test-project", 42, [A()],
+            [ap with { Text = "module\0" }]).Single().HasText,
+            "contradictory text/refusal or binary text cannot enter workbench");
+        long huge = OptimizationPreviewProjector.MaxCharacters + 1L;
+        Check(!OptimizationPreviewProjector.Capture("test-project", 42,
+            [A() with { ActualSize = huge, DeclaredSize = huge }],
+            [ap with { Size = huge }]).Single().HasText,
+            "short decoded string cannot bypass raw byte preview budget");
+        var inspectionOnly = OptimizationPreviewProjector.Capture("test-project", 42,
+            [A() with { DeclaredSize = null }], [ap]).Single();
+        Check(inspectionOnly.HasText && !inspectionOnly.ExactDeclaredIdentity &&
+            docs[0].ExactDeclaredIdentity,
+            "legacy read-only text remains visible without claiming declared SHA+size");
+
+        var manifestRef = new StudioArtifactReference("mlir-a", StudioArtifactKind.Mlir,
+            "first/common.mlir", shaA, 101);
+        var inspectedRef = new StudioArtifactInspection(manifestRef, ap.AbsolutePath, shaA, true, 101);
+        var manifest = new StudioProjectManifest(StudioContractVersions.Project, "test-project",
+            "TEST ONLY", [manifestRef]);
+        var graph = new StudioGraphSnapshot(StudioContractVersions.Graph, "test", "top", "TEST ONLY", [], []);
+        var session = new StudioWorkspaceSession("/test-only/studio.project.json", manifest, graph,
+            [inspectedRef], null, null, null, null, [],
+            MlirPreviews: [new StudioMlirPreview(ap.ArtifactId, ap.AbsolutePath, ap.Sha256,
+                ap.HasDeclaredDigest, ap.Size, ap.Text, ap.UnavailableReason)],
+            ProjectManifestSha256: shaB) with { SelectedCSharpHlsRootId = "test-root" };
+        var publication = OptimizationPreviewProjector.CapturePublication(session, 42);
+        Check(publication.Refusal is null && publication.Documents.Single().ExactDeclaredIdentity &&
+            publication.RawManifestSha256 == shaB && publication.TotalMlirArtifacts == 1 &&
+            OptimizationPublicationPreview.Scope.Contains("relation NotEstablished"),
+            "publication projection preserves distinct raw manifest / artifact identity and no root relation");
+        Check(OptimizationPreviewProjector.CapturePublication(session with {
+            Artifacts = [inspectedRef, inspectedRef with { Artifact = manifestRef with {
+                Kind = StudioArtifactKind.SystemVerilog } }]
+        }, 42).Refusal is not null, "cross-kind duplicate inspection ID refuses catalog");
+        Check(OptimizationPreviewProjector.CapturePublication(session with { Artifacts = [] }, 42).Refusal is not null &&
+            OptimizationPreviewProjector.CapturePublication(session with {
+                Project = manifest with { Artifacts = [] }
+            }, 42).Refusal is not null, "missing inspection or manifest declaration refuses catalog");
+        Check(OptimizationPreviewProjector.CapturePublication(session with {
+            Project = manifest with { Artifacts = [manifestRef with { RelativePath = "different.mlir" }] }
+        }, 42).Refusal is not null, "same ID and digest cannot substitute different manifest reference");
+        Check(OptimizationPreviewProjector.CapturePublication(session with {
+            MlirPreviews = [new StudioMlirPreview("foreign", ap.AbsolutePath, shaA, true, 101, textA, null)]
+        }, 42).Refusal is not null, "foreign preview refuses publication catalog");
+        Check(OptimizationPreviewProjector.CapturePublication(session with {
+            Project = manifest with { Artifacts = Enumerable.Repeat(manifestRef,
+                OptimizationPreviewProjector.MaxInventoryItems + 1).ToArray() }
+        }, 42).Refusal?.StartsWith("OverBudget", StringComparison.Ordinal) == true,
+            "publication manifest work budget checked before indexing");
         var dense = OptimizationPreviewProjector.Capture("test-project", 42, [A()],
             [ap with { Text = string.Concat(Enumerable.Repeat("hw.module @SameName()\n", 20_100)) }])[0];
         Check(dense.Lines.Count <= OptimizationPreviewProjector.MaxLines &&
