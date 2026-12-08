@@ -50,6 +50,61 @@ internal static class BindingLockComparisonChecks
         check(BindingLockComparisonProjection.Page(diff, "", "All", 1).Count == 0,
             "S02 diff paging is bounded");
 
+        // Test-only caller maps can have a nonordinal comparer. The comparison
+        // must still use the enumerated exact binding IDs, not that comparer.
+        var lower = lockA with {
+            Bindings = new Dictionary<string, BindingLockDetails>(StringComparer.OrdinalIgnoreCase)
+                { ["shared"] = old }
+        };
+        var upper = lockB with {
+            Bindings = new Dictionary<string, BindingLockDetails>(StringComparer.OrdinalIgnoreCase)
+                { ["SHARED"] = changed }
+        };
+        var caseDiff = BindingLockComparisonProjection.Compare(sideA,
+            reportA with { LockDocument = lower }, sideB, reportB with { LockDocument = upper });
+        check(caseDiff.Availability == "Inspected" && caseDiff.Added == 1 &&
+            caseDiff.Removed == 1 && caseDiff.Changed == 0 &&
+            caseDiff.Changes.Single(x => x.BindingId == "shared").Change == BindingLockChange.Removed &&
+            caseDiff.Changes.Single(x => x.BindingId == "SHARED").Change == BindingLockChange.Added,
+            "E exact ordinal IDs cannot cross-join through a case-insensitive caller map");
+
+        var sameRawSide = sideB with { LockSha256 = a.ToUpperInvariant() };
+        var identical = BindingLockComparisonProjection.Compare(sideA, reportA,
+            sameRawSide, reportA with { LockDocument = lockA with {
+                Bindings = new Dictionary<string, BindingLockDetails>(StringComparer.Ordinal) {
+                    ["removed"] = old, ["shared"] = old
+                }
+            } });
+        check(identical.Availability == "Inspected" && identical.Changes.Count == 0 &&
+            !identical.HasIncompatibleAssumptions,
+            "E equal raw lock pins with distinct artifact IDs and consistent typed facts remain readable");
+
+        var contradictoryEntry = reportA with { LockDocument = lockA with {
+            Bindings = new Dictionary<string, BindingLockDetails>(StringComparer.Ordinal) {
+                ["shared"] = changed, ["removed"] = old
+            }
+        } };
+        check(BindingLockComparisonProjection.Compare(sideA, reportA, sameRawSide,
+            contradictoryEntry).Detail.Contains("equal raw lock pins", StringComparison.Ordinal),
+            "E equal raw lock SHA refuses contradictory entry facts");
+        check(BindingLockComparisonProjection.Compare(sideA, reportA, sameRawSide,
+            reportA with { LockDocument = lockA with { TargetDigest = b }, TargetDigest = b })
+            .Detail.Contains("equal raw lock pins", StringComparison.Ordinal),
+            "E equal raw lock SHA refuses contradictory target scope");
+        check(BindingLockComparisonProjection.Compare(sideA, reportA, sameRawSide,
+            reportA with { LockDocument = lockA with { Bindings = new Dictionary<string, BindingLockDetails> {
+                ["SHARED"] = old, ["removed"] = old
+            } } }).Detail.Contains("equal raw lock pins", StringComparison.Ordinal),
+            "E equal raw lock SHA cannot describe different ordinal IDs");
+        check(BindingLockComparisonProjection.Compare(sideA, reportA, sideB,
+            reportB with { LockDocument = lockB with { ManifestDigest = d }, ManifestDigest = d })
+            .Detail.Contains("equal raw manifest pins", StringComparison.Ordinal),
+            "E equal raw manifest SHA refuses contradictory canonical manifest digest");
+        check(BindingLockComparisonProjection.Compare(sideA, reportA, sideB,
+            reportB with { LockDocument = lockB with { ToolchainDigest = c }, ToolchainDigest = c })
+            .Detail.Contains("equal raw manifest pins", StringComparison.Ordinal),
+            "E equal raw manifest SHA refuses contradictory canonical toolchain facts");
+
         check(BindingLockComparisonProjection.Compare(sideA, reportA,
             sideA, reportB).Availability == "Blocked",
             "S02 same lock ID cannot be compared against itself");
