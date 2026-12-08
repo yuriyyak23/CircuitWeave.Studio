@@ -59,7 +59,7 @@ public sealed record SourceSymbolFacts(
             new(availability, reason, null, [], [], false);
 
         if (session is null) return Refuse(SourceFactsAvailability.NoProject, "Open a published project.");
-        if (stale) return Refuse(SourceFactsAvailability.Stale,
+        if (stale || revision < 0) return Refuse(SourceFactsAvailability.Stale,
             "Previous accepted snapshot retained after a refused refresh. Revalidate before selecting new facts.");
         if (session.SourceInventory is null) return Refuse(SourceFactsAvailability.NoInventory,
             "This accepted publication has no supported source inventory.");
@@ -71,8 +71,16 @@ public sealed record SourceSymbolFacts(
             !ValidSha(inspected[0].ActualSha256) ||
             !string.Equals(inspected[0].ActualSha256, inspected[0].Artifact.Sha256,
                 StringComparison.OrdinalIgnoreCase) ||
+            inspected[0].Artifact.ByteLength is not >= 0 ||
             inspected[0].Artifact.ByteLength != inspected[0].ActualSize)
             return Refuse(SourceFactsAvailability.Unsupported, "SourceInventory container is not uniquely digest-and-size inspected.");
+
+        var inventoryArtifact = inspected[0].Artifact;
+        if (session.Project.Artifacts.Count(a => a.Kind == StudioArtifactKind.SourceInventory) != 1 ||
+            session.Project.Artifacts.Count(a => a.Id == inventoryArtifact.Id) != 1 ||
+            !session.Project.Artifacts.Contains(inventoryArtifact) ||
+            session.Artifacts.Count(a => a.Artifact.Id == inventoryArtifact.Id) != 1)
+            return Refuse(SourceFactsAvailability.Unsupported, "SourceInventory inspection is not a unique exact manifest member.");
 
         var symbols = session.SourceInventory.Symbols.Where(s =>
             s.Assembly == entry.Assembly && s.Symbol == entry.TypeSymbol).Take(2).ToArray();
@@ -123,6 +131,13 @@ public sealed record SourceSymbolFacts(
                         "Selected source identity does not match the captured raw-file SHA.");
             }
         }
+
+        // A valid member and coordinate cannot borrow another entry's key.
+        // Reuse the bounded accepted-session index without requiring captured text
+        // for source-only observations.
+        if (SourceWorkspaceIndex.ForAcceptedSession(session).FindUniqueByKey(entry.Key) != entry)
+            return Refuse(SourceFactsAvailability.Ambiguous,
+                "Selection is not the unique exact indexed source entry.");
 
         List<SourceFact> result = new List<SourceFact>
         {
