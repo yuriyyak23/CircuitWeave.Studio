@@ -84,10 +84,137 @@ internal static class ContractRequestBoundPolicySmoke
         CheckRootSnapshotAsync().GetAwaiter().GetResult();
         CheckFrozenRunContext();
         CheckProducerReceiptRootBinding();
+        CheckVerifiedEvidenceReadAtUse();
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute(null) ==
             StudioRunPolicyRouteStatus.LegacyStrictRouteSupported, "legacy omission preserved");
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute((StudioCSharpHlsValidationMode)99) ==
             StudioRunPolicyRouteStatus.InvalidRequestedMode, "invalid mode cannot fall back");
+    }
+
+    private static void CheckVerifiedEvidenceReadAtUse()
+    {
+        // Minimal v1 evidence and atomic metadata, real files in a private
+        // workspace. No actual producer, source admission or execution.
+        string directory = Path.Combine(Path.GetTempPath(), "cw-receipt-read-" + Guid.NewGuid().ToString("N"));
+        string studioSnapshot = new('1', 64), manifestSha = new('2', 64), companion = new('3', 64);
+        string subdir = Path.Combine(directory, "snapshots", studioSnapshot);
+        Directory.CreateDirectory(subdir);
+        try
+        {
+            List<StudioArtifactInspection> artifacts = [];
+            StudioArtifactInspection Write(string id, StudioArtifactKind kind, byte[] bytes)
+            {
+                string relative = "snapshots/" + studioSnapshot + "/" + id + ".json";
+                string absolute = Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar));
+                File.WriteAllBytes(absolute, bytes);
+                StudioArtifactReference reference = new(id, kind, relative, Sha(bytes), bytes.LongLength);
+                StudioArtifactInspection inspection = new(reference, absolute, Sha(bytes), true, bytes.LongLength);
+                artifacts.Add(inspection);
+                return inspection;
+            }
+            object Pin(StudioArtifactInspection item) => new { artifactId = item.Artifact.Id, sha256 = item.ActualSha256 };
+            StudioArtifactInspection inventory = Write("csharp-hls-source-inventory", StudioArtifactKind.SourceInventory,
+                Encoding.UTF8.GetBytes("""{"schema":"circuitweave.source-coverage-index/v1","captureVerification":{"rootProject":"not-captured"},"capturedSourceFiles":[]}"""));
+            StudioArtifactInspection captured = Write("csharp-hls-captured-sources", StudioArtifactKind.CapturedSources,
+                JsonSerializer.SerializeToUtf8Bytes(new { schema = "circuitweave.captured-sources/v1", inventorySha256 = inventory.ActualSha256, files = Array.Empty<object>() }));
+            StudioArtifactInspection classification = Write("csharp-hls-source-classification", StudioArtifactKind.CandidateRunProvenance, [1]);
+            StudioArtifactInspection hwir = Write("root-hwir", StudioArtifactKind.HardwareIr, [2]);
+            StudioArtifactInspection preview = Write("hwir", StudioArtifactKind.HardwareIr, [3]);
+            StudioArtifactInspection sourceMap = Write("source-map", StudioArtifactKind.SourceMap, [4]);
+            StudioArtifactInspection indexArtifact = Write(CSharpHlsDesignIndexReader.ArtifactId, StudioArtifactKind.CandidateRunProvenance, [5]);
+            StudioCSharpHlsRoot root = new("A", "CandidateHwirPublished", "ok", "candidate", "ModuleA",
+                hwir.Artifact.Id, hwir.ActualSha256, hwir.ActualSha256, "NotRun", "Unmapped",
+                null, null, "not-run", "not run");
+            StudioCSharpHlsDesignIndex index = new(CSharpHlsDesignIndexReader.SchemaV2, Snapshot, companion, "A", [root]);
+            byte[] evidenceBytes = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                schema = CSharpHlsPublicationEvidenceReader.Schema, status = "CandidateOnly", verificationStatus = "NotRun",
+                requestSha256 = Request, captureSha256 = (string?)null, producerImageSha256 = Image,
+                producerSourceSnapshotSha256 = Source, snapshotSha256 = Snapshot, companionSha256 = companion,
+                sourceInventory = Pin(inventory), capturedSources = Pin(captured), sourceClassification = Pin(classification),
+                rootId = "A", canonicalHwirSha256 = hwir.ActualSha256, hwir = Pin(hwir), designIndex = Pin(indexArtifact),
+                rtlStatus = "NotRun", rtlMapping = "Unmapped", rtl = (object?)null
+            });
+            StudioArtifactInspection evidence = Write(CSharpHlsPublicationEvidenceReader.ArtifactId,
+                StudioArtifactKind.CandidateRunProvenance, evidenceBytes);
+            JsonObject atomicObject = JsonNode.Parse(evidenceBytes)!.AsObject();
+            atomicObject["schema"] = "circuitweave.csharp-hls-atomic-receipt/v1";
+            byte[] atomicBytes = JsonSerializer.SerializeToUtf8Bytes(atomicObject);
+            StudioArtifactInspection atomic = Write("csharp-hls-atomic-receipt", StudioArtifactKind.CandidateRunProvenance, atomicBytes);
+            StudioProjectManifest manifest = new(StudioContractVersions.Project, "project", "test",
+                artifacts.Select(item => item.Artifact).ToArray(), preview.Artifact.Id);
+            StudioGraphSnapshot graph = new(StudioContractVersions.Graph, "graph", "module:ModuleA",
+                "test", [], [], Trust: StudioDocumentTrust.StructuralOnly);
+            StudioWorkspaceSession session = new(Path.Combine(directory, "studio.project.json"),
+                manifest, graph, artifacts.ToArray(), null, null, null, null, [],
+                CSharpHlsDesignIndex: index, ProjectManifestSha256: manifestSha);
+            byte[] receipt = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                schema = CSharpHlsProducerReceiptReader.Schema, status = "CandidateOnly",
+                requestSha256 = Request, snapshotSha256 = Snapshot, companionSha256 = companion,
+                profileId = "hwp-scalar-v1", configuration = "Release", targetFramework = "net11.0", producerVersion = "1",
+                producerImageSha256 = Image, producerSourceSnapshotSha256 = Source,
+                toolchain = new { backendId = "circt" }, root = new { id = "A", module = "ModuleA" },
+                sourceIdentity = new { repository = "fixture", commit = new string('a', 40) },
+                rootResolution = Array.Empty<object>(),
+                designIndex = new { schema = index.Schema, artifactId = indexArtifact.Artifact.Id,
+                    sha256 = indexArtifact.ActualSha256, defaultRootId = "A", roots = new[] {
+                    new { rootId = "A", status = root.Status, designArtifactId = hwir.Artifact.Id,
+                        designArtifactSha256 = hwir.ActualSha256, canonicalHwirSha256 = hwir.ActualSha256,
+                        rtlStatus = "NotRun", rtlMapping = "Unmapped", rtlArtifactId = (string?)null, rtlArtifactSha256 = (string?)null } } },
+                sourceClassification = Pin(classification),
+                hwir = new { artifactId = preview.Artifact.Id, previewSha256 = preview.ActualSha256, canonicalSha256 = hwir.ActualSha256 },
+                sourceMap = new { artifactId = sourceMap.Artifact.Id, previewSha256 = sourceMap.ActualSha256 },
+                rtl = new { status = "NotRun", mapping = "Unmapped", artifactId = (string?)null, sha256 = (string?)null },
+                verification = new { status = "NotRun", independentlyVerified = false },
+                manifestSha256 = manifestSha, studioSnapshotSha256 = studioSnapshot
+            });
+            StudioCSharpHlsProducerReceipt Read(StudioWorkspaceSession current) =>
+                CSharpHlsProducerReceiptReader.Read(receipt, Request, current, Image, Source, atomic.ActualSha256);
+            Check(string.Equals(Read(session).AtomicReceiptSha256, atomic.ActualSha256, StringComparison.OrdinalIgnoreCase) &&
+                CSharpHlsPublicationEvidenceReader.Read(session, Request, Image, Source).RtlStatus == "NotRun",
+                "v1 publication evidence and atomic receipt read real manifest-relative verified bytes");
+            foreach (var item in new[] { evidence, inventory, captured, atomic })
+            {
+                byte[] original = File.ReadAllBytes(item.AbsolutePath);
+                byte[] changed = original.ToArray();
+                changed[0] ^= 1;
+                File.WriteAllBytes(item.AbsolutePath, changed);
+                ExpectInvalidData(() => Read(session));
+                File.WriteAllBytes(item.AbsolutePath, [.. original, (byte)' ']);
+                ExpectInvalidData(() => Read(session));
+                File.WriteAllBytes(item.AbsolutePath, original);
+                string substitute = Path.Combine(directory, "outside-snapshot.json");
+                File.WriteAllBytes(substitute, original);
+                ExpectInvalidData(() => Read(session with { Artifacts = session.Artifacts.Select(row =>
+                    row.Artifact.Id == item.Artifact.Id ? row with { AbsolutePath = substitute } : row).ToArray() }));
+                File.Delete(substitute);
+            }
+            StudioArtifactInspection duplicate = inventory with { Artifact = inventory.Artifact with { Kind = StudioArtifactKind.HardwareIr } };
+            ExpectInvalidData(() => Read(session with { Artifacts = [.. session.Artifacts, duplicate],
+                Project = manifest with { Artifacts = [.. manifest.Artifacts, duplicate.Artifact] } }));
+            // Linux supports unprivileged symlinks. Windows symlink creation can
+            // require privilege; do not silently count that vector as executed.
+            string moved = subdir + "-moved";
+            Directory.Move(subdir, moved);
+            bool linked = false;
+            try
+            {
+                try { Directory.CreateSymbolicLink(subdir, moved); linked = true; }
+                catch (Exception ex) when (OperatingSystem.IsWindows() &&
+                    (ex is IOException or UnauthorizedAccessException))
+                { Console.WriteLine("NOTRUN CONTRACT receipt ancestor symlink: Windows link creation unavailable."); }
+                ExpectInvalidData(() => Read(session));
+            }
+            finally
+            {
+                if (linked) Directory.Delete(subdir);
+                Directory.Move(moved, subdir);
+            }
+            Check(string.Equals(Read(session).AtomicReceiptSha256, atomic.ActualSha256, StringComparison.OrdinalIgnoreCase),
+                "restored exact manifest-relative bytes remain readable");
+        }
+        finally { Directory.Delete(directory, recursive: true); }
     }
 
     private static void CheckProducerReceiptRootBinding()

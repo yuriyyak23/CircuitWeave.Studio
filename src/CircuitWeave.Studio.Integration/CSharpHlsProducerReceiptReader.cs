@@ -272,15 +272,8 @@ public static class CSharpHlsProducerReceiptReader
             expectedSha is not null && (!Digest(expectedSha) || !EqualDigest(expectedSha, inspected[0].ActualSha256)))
             throw new InvalidDataException("Atomic producer receipt pointer must identify exactly one bounded, manifest-pinned artifact.");
 
-        byte[] artifactBytes;
-        using (FileStream stream = new(inspected[0].AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read))
-        {
-            if (stream.Length is < 1 or > CSharpHlsPublicationEvidenceReader.MaximumBytes ||
-                stream.Length != inspected[0].ActualSize)
-                throw new InvalidDataException("Atomic producer receipt artifact changed or exceeds its byte bound.");
-            artifactBytes = new byte[checked((int)stream.Length)];
-            stream.ReadExactly(artifactBytes);
-        }
+        byte[] artifactBytes = CSharpHlsVerifiedPublicationArtifact.Read(session, inspected[0],
+            CSharpHlsPublicationEvidenceReader.MaximumBytes, expectedSha ?? inspected[0].ActualSha256);
         string actualSha = Convert.ToHexString(SHA256.HashData(artifactBytes));
         if (!EqualDigest(actualSha, inspected[0].ActualSha256))
             throw new InvalidDataException("Atomic producer receipt bytes differ from the loaded manifest pointer.");
@@ -394,14 +387,7 @@ public static class CSharpHlsProducerReceiptReader
             StudioArtifactKind.CandidateRunProvenance, emissionPin.Sha256, studioSnapshotSha);
         if (inspected.ActualSize is < 1 or > 64 * 1024)
             throw new InvalidDataException("Backend-emission evidence exceeds its 64 KiB bound.");
-        byte[] bytes;
-        using (FileStream stream = new(inspected.AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read))
-        {
-            if (stream.Length is < 1 or > 64 * 1024 || stream.Length != inspected.ActualSize)
-                throw new InvalidDataException("Backend-emission evidence changed or exceeds its 64 KiB bound.");
-            bytes = new byte[checked((int)stream.Length)];
-            stream.ReadExactly(bytes);
-        }
+        byte[] bytes = CSharpHlsVerifiedPublicationArtifact.Read(session, inspected, 64 * 1024, emissionPin.Sha256);
         if (!EqualDigest(Convert.ToHexString(SHA256.HashData(bytes)), emissionPin.Sha256))
             throw new InvalidDataException("Backend-emission evidence bytes differ from the atomic receipt pin.");
 
@@ -488,14 +474,7 @@ public static class CSharpHlsProducerReceiptReader
             StudioArtifactKind.CandidateRunProvenance, pin.Sha256, studioSnapshotSha);
         if (inspected.ActualSize is < 1 or > 2 * 1024 * 1024)
             throw new InvalidDataException("Atomic producer RTL location-map artifact exceeds its 2 MiB bound.");
-        byte[] bytes;
-        using (FileStream stream = new(inspected.AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read))
-        {
-            if (stream.Length is < 1 or > 2 * 1024 * 1024 || stream.Length != inspected.ActualSize)
-                throw new InvalidDataException("Atomic producer RTL location-map bytes changed or exceed their bound.");
-            bytes = new byte[checked((int)stream.Length)];
-            stream.ReadExactly(bytes);
-        }
+        byte[] bytes = CSharpHlsVerifiedPublicationArtifact.Read(session, inspected, 2 * 1024 * 1024, pin.Sha256);
         if (!EqualDigest(Convert.ToHexString(SHA256.HashData(bytes)), pin.Sha256))
             throw new InvalidDataException("Atomic producer RTL location-map bytes differ from the receipt artifact pin.");
 
@@ -542,16 +521,10 @@ public static class CSharpHlsProducerReceiptReader
         StudioArtifactInspection indexArtifact = indexArtifacts[0];
         if (indexArtifact.ActualSize is < 1 or > 2 * 1024 * 1024)
             throw new InvalidDataException("Atomic producer design-index artifact exceeds its 2 MiB bound.");
-        byte[] indexBytes;
-        using (FileStream stream = new(indexArtifact.AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read))
-        {
-            if (stream.Length is < 1 or > 2 * 1024 * 1024 || stream.Length != indexArtifact.ActualSize)
-                throw new InvalidDataException("Atomic producer design-index bytes changed or exceed their bound.");
-            indexBytes = new byte[checked((int)stream.Length)];
-            stream.ReadExactly(indexBytes);
-        }
-        StudioCSharpHlsDesignIndex revalidatedIndex = CSharpHlsDesignIndexReader.Read(indexBytes,
-            session.Artifacts, bytes, session.CapturedSourceTexts, session.RtlPreviews, session.SourceInventory);
+        byte[] indexBytes = CSharpHlsVerifiedPublicationArtifact.Read(session, indexArtifact,
+            2 * 1024 * 1024, indexArtifact.ActualSha256);
+        StudioCSharpHlsDesignIndex revalidatedIndex = CSharpHlsDesignIndexReader.ReadVerifiedArtifacts(
+            indexBytes, session, bytes);
         if (revalidatedIndex.Schema != index.Schema || !EqualDigest(revalidatedIndex.SnapshotSha256, index.SnapshotSha256) ||
             !EqualDigest(revalidatedIndex.CompanionSha256, index.CompanionSha256) ||
             revalidatedIndex.DefaultRootId != index.DefaultRootId || revalidatedIndex.Roots.Count != index.Roots.Count ||

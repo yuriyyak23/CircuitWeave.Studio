@@ -79,14 +79,8 @@ public static class CSharpHlsPublicationEvidenceReader
         if (manifestEvidence.Length != 1 || manifestEvidence[0] != evidenceArtifact.Artifact)
             throw new InvalidDataException("C# HLS publication-evidence artifact is not an exact member of the loaded manifest.");
 
-        byte[] bytes;
-        using (FileStream stream = new(evidenceArtifact.AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read))
-        {
-            if (stream.Length is < 1 or > MaximumBytes || stream.Length != evidenceArtifact.ActualSize)
-                throw new InvalidDataException("C# HLS publication-evidence bytes changed or exceed their bound.");
-            bytes = new byte[checked((int)stream.Length)];
-            stream.ReadExactly(bytes);
-        }
+        byte[] bytes = CSharpHlsVerifiedPublicationArtifact.Read(session, evidenceArtifact,
+            MaximumBytes, evidenceArtifact.ActualSha256);
         string actualEvidenceSha = Convert.ToHexString(SHA256.HashData(bytes));
         if (!DigestEquals(actualEvidenceSha, evidenceArtifact.ActualSha256))
             throw new InvalidDataException("C# HLS publication-evidence bytes changed after the Studio loader admitted them.");
@@ -229,8 +223,8 @@ public static class CSharpHlsPublicationEvidenceReader
         if (indexArtifacts.Length != 1)
             throw new InvalidDataException("C# HLS publication evidence cannot revalidate its design-index artifact.");
         byte[] indexBytes = ReadArtifactBytes(session, designIndexPin, StudioArtifactKind.CandidateRunProvenance);
-        StudioCSharpHlsDesignIndex revalidated = CSharpHlsDesignIndexReader.Read(indexBytes,
-            session.Artifacts, mapBytes, session.CapturedSourceTexts, session.RtlPreviews, session.SourceInventory);
+        StudioCSharpHlsDesignIndex revalidated = CSharpHlsDesignIndexReader.ReadVerifiedArtifacts(indexBytes,
+            session, mapBytes);
         if (revalidated.Schema != admittedIndex.Schema || !DigestEquals(revalidated.SnapshotSha256, admittedIndex.SnapshotSha256) ||
             !DigestEquals(revalidated.CompanionSha256, admittedIndex.CompanionSha256) ||
             revalidated.DefaultRootId != admittedIndex.DefaultRootId ||
@@ -314,7 +308,7 @@ public static class CSharpHlsPublicationEvidenceReader
         string sourceIndexSha = DigestField(proofHwir, "sourceMappingSha256");
         if (!DigestEquals(sourceIndexSha, sourceMapIndex.ActualSha256))
             throw new InvalidDataException("Source/HWIR/RTL proof does not bind the preserved pre-attach design-index bytes.");
-        byte[] oldIndexBytes = ReadInspectionBytes(sourceMapIndex, 2 * 1024 * 1024, "preserved source design index");
+        byte[] oldIndexBytes = CSharpHlsVerifiedPublicationArtifact.Read(session, sourceMapIndex, 2 * 1024 * 1024, sourceMapIndex.ActualSha256);
         using JsonDocument oldIndexDoc = JsonDocument.Parse(oldIndexBytes, new JsonDocumentOptions { MaxDepth = 16 });
         JsonElement oldIndex = oldIndexDoc.RootElement;
         JsonElement oldRoots = oldIndex.GetProperty("roots");
@@ -550,7 +544,7 @@ public static class CSharpHlsPublicationEvidenceReader
         string? preservedIndexDirectory = proofDirectory;
         CheckArtifact(session, new("csharp-hls-source-hwir-design-index", sourceMapIndex.ActualSha256),
             StudioArtifactKind.CandidateRunProvenance, ref preservedIndexDirectory);
-        byte[] oldIndexBytes = ReadInspectionBytes(sourceMapIndex, 2 * 1024 * 1024, "preserved source design index");
+        byte[] oldIndexBytes = CSharpHlsVerifiedPublicationArtifact.Read(session, sourceMapIndex, 2 * 1024 * 1024, sourceMapIndex.ActualSha256);
         using JsonDocument oldIndexDoc = JsonDocument.Parse(oldIndexBytes, new JsonDocumentOptions { MaxDepth = 16 });
         JsonElement oldRoot = oldIndexDoc.RootElement.GetProperty("roots").EnumerateArray()
             .SingleOrDefault(item => Text(item, "rootId", 128) == rootId);
@@ -852,18 +846,6 @@ public static class CSharpHlsPublicationEvidenceReader
         return matches.Length == 1 ? matches[0] : throw new InvalidDataException("Expected exactly one artifact: " + id);
     }
 
-    private static byte[] ReadInspectionBytes(StudioArtifactInspection artifact, int maxBytes, string description)
-    {
-        using FileStream stream = new(artifact.AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (stream.Length is < 1 || stream.Length > maxBytes || stream.Length != artifact.ActualSize)
-            throw new InvalidDataException(description + " changed or exceeds its byte bound.");
-        byte[] bytes = new byte[checked((int)stream.Length)];
-        stream.ReadExactly(bytes);
-        if (!DigestEquals(Convert.ToHexString(SHA256.HashData(bytes)), artifact.ActualSha256))
-            throw new InvalidDataException(description + " differs from the admitted artifact SHA.");
-        return bytes;
-    }
-
     private static void CheckExactObject(JsonElement value, params string[] names)
     {
         HashSet<string> expected = new(names, StringComparer.Ordinal);
@@ -880,10 +862,11 @@ public static class CSharpHlsPublicationEvidenceReader
         StudioArtifactKind kind, ref string? snapshotDirectory)
     {
         StudioArtifactInspection[] inspected = session.Artifacts.Where(item =>
-            item.Artifact.Id == pin.ArtifactId && item.Artifact.Kind == kind).Take(2).ToArray();
+            item.Artifact.Id == pin.ArtifactId).Take(2).ToArray();
         StudioArtifactReference[] manifest = session.Project.Artifacts.Where(item =>
-            item.Id == pin.ArtifactId && item.Kind == kind).Take(2).ToArray();
-        if (inspected.Length != 1 || manifest.Length != 1 || !inspected[0].HasDeclaredDigest ||
+            item.Id == pin.ArtifactId).Take(2).ToArray();
+        if (inspected.Length != 1 || manifest.Length != 1 || inspected[0].Artifact.Kind != kind ||
+            !inspected[0].HasDeclaredDigest ||
             !DigestEquals(inspected[0].ActualSha256, pin.Sha256) ||
             !DigestEquals(inspected[0].Artifact.Sha256, pin.Sha256) ||
             inspected[0].Artifact.ByteLength != inspected[0].ActualSize ||
@@ -898,16 +881,10 @@ public static class CSharpHlsPublicationEvidenceReader
     private static byte[] ReadArtifactBytes(StudioWorkspaceSession session,
         StudioCSharpHlsPublicationArtifactPin pin, StudioArtifactKind kind)
     {
-        StudioArtifactInspection inspected = session.Artifacts.Single(item =>
-            item.Artifact.Id == pin.ArtifactId && item.Artifact.Kind == kind);
-        using FileStream stream = new(inspected.AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (stream.Length is < 1 or > MaximumSourceArtifactsBytes || stream.Length != inspected.ActualSize)
-            throw new InvalidDataException("C# HLS source evidence artifact changed or exceeds its bound: " + pin.ArtifactId);
-        byte[] bytes = new byte[checked((int)stream.Length)];
-        stream.ReadExactly(bytes);
-        if (!DigestEquals(Convert.ToHexString(SHA256.HashData(bytes)), pin.Sha256))
-            throw new InvalidDataException("C# HLS source evidence artifact changed after the Studio loader admitted it: " + pin.ArtifactId);
-        return bytes;
+        StudioArtifactInspection[] rows = session.Artifacts.Where(item => item.Artifact.Id == pin.ArtifactId).Take(2).ToArray();
+        if (rows.Length != 1 || rows[0].Artifact.Kind != kind)
+            throw new InvalidDataException("Publication evidence artifact is absent, ambiguous or has wrong role: " + pin.ArtifactId);
+        return CSharpHlsVerifiedPublicationArtifact.Read(session, rows[0], MaximumSourceArtifactsBytes, pin.Sha256);
     }
 
     /// <summary>Verifies the manifest-pinned inventory/captured-bytes relationship before either artifact is used as producer evidence.</summary>
