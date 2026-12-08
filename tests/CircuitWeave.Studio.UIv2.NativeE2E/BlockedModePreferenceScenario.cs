@@ -105,7 +105,74 @@ internal static class BlockedModePreferenceScenario
         if (expectedHighContrast is bool verifiedContrast)
             Console.WriteLine("PASS scoped EN/RU mode-row UIA semantic checks with observed system High Contrast=" + verifiedContrast + " at checkpoints.");
         else Console.WriteLine("NotRun: no explicit High Contrast host case supplied.");
-        Console.WriteLine("NotRun: actual Narrator speech, visual contrast/focus rendering, keyboard-only entry/exit of full wizard, RU keyboard traversal, central stage viewport and full DPI/resize matrix, full process lifetime/isolation, persisted restart, artifact-byte retention, live producer and release acceptance.");
+        Console.WriteLine("NotRun: owned picker cancellation in draft flow, close while picker pending, timed loader cancellation, superseded ticket, actual Narrator speech, visual contrast/focus rendering, keyboard-only entry/exit of full wizard, RU keyboard traversal, central stage viewport and full DPI/resize matrix, full process lifetime/isolation, persisted restart, artifact-byte retention, live producer and release acceptance.");
+    }
+
+    // Terminal opt-in case: caller owns the exact launched, pinned process
+    // and its failure cleanup. Do not call the ordinary idle-close path after
+    // this method returns; success requires the original process already exited.
+    internal static void RunPendingPickerShutdown(AutomationElement shell, Process ownedProcess,
+        bool disposableAccountConfirmed, Action openSettings, Func<HashSet<string>> captureKnownProcesses)
+    {
+        if (!disposableAccountConfirmed || !Environment.UserInteractive)
+            throw new InvalidOperationException("Pending picker shutdown requires a confirmed dedicated interactive account.");
+        _ = ownedProcess.Handle;
+        ownedProcess.Refresh();
+        if (ownedProcess.HasExited || ownedProcess.Id != shell.Current.ProcessId ||
+            ownedProcess.MainWindowHandle != new IntPtr(shell.Current.NativeWindowHandle))
+            throw new InvalidOperationException("Pending picker shutdown requires the exact caller-owned shell process.");
+        RequireForeground(shell);
+        AssertAcceptedSample(shell);
+        HashSet<string> baseline = new(captureKnownProcesses(), StringComparer.OrdinalIgnoreCase);
+        if (baseline.Count != 0)
+            throw new InvalidOperationException("Pending picker shutdown requires no existing known EDA processes.");
+        void CheckProcesses() => AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
+        OpenPreferences(shell, openSettings);
+        AssertSelection(shell, LegacyEn, false, false);
+        Choose(shell, "Qualification", false);
+        AssertSelection(shell, "Qualification", false, true);
+        Invoke(shell, "Next setup step");
+        RequireName(shell, "Setup step 3 of 6");
+        string path = ReadAcceptedPathLabel(shell, "Accepted project: ");
+        const string picker = "Choose publication with Windows picker…";
+        FocusModeButton(shell, picker);
+        AssertAcceptedSample(shell);
+        CheckProcesses();
+        NativePickerCancellationProbe.CloseWithPendingPicker(shell, ownedProcess,
+            () => Invoke(shell, picker), () =>
+            {
+                AssertAcceptedSample(shell);
+                if (!ReadAcceptedPathLabel(shell, "Accepted project: ").Equals(path, StringComparison.Ordinal))
+                    throw new InvalidOperationException("Accepted path changed while close was draining the pending picker.");
+                CheckProcesses();
+            }, CheckProcesses);
+        if (!ownedProcess.HasExited || ownedProcess.ExitCode != 0)
+            throw new InvalidOperationException("Pending picker shutdown did not observe normal owned process exit.");
+        CheckProcesses();
+        Console.WriteLine("PASS pending publication picker shutdown: observed Closing/drain while picker remained pending, same snapshot/path labels before dismiss, then natural zero-exit of original owned process after Cancel; no second close or kill.");
+        Console.WriteLine("NotRun: internal lease counts, preference bytes after exit, timed loader cancellation, late commit, superseded ticket, active provider/viewer cleanup, continuous process/OS isolation and release acceptance.");
+    }
+
+    private static string ReadAcceptedPathLabel(AutomationElement shell, string prefix)
+    {
+        string? value = null;
+        WaitUntil(() =>
+        {
+            var labels = shell.FindAll(TreeScope.Descendants,
+                new AndCondition(Automation.ControlViewCondition,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text)))
+                .Cast<AutomationElement>().Where(e => e.Current.ProcessId == shell.Current.ProcessId &&
+                    e.Current.Name.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
+            if (labels.Length != 1) return false;
+            string label = labels[0].Current.Name;
+            string path = label[prefix.Length..];
+            if (!Path.IsPathFullyQualified(path) ||
+                !Path.GetFileName(path).Equals("studio.project.json", StringComparison.OrdinalIgnoreCase))
+                return false;
+            value = label;
+            return true;
+        }, "exactly one accepted publication path label");
+        return value!;
     }
 
     // Only the English mode row is keyboard-driven. Initial setup/open and
