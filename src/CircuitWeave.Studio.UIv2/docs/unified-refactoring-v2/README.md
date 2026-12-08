@@ -1,6 +1,10 @@
 # UIv2 — объединённый план рефакторинга v2: стабилизация и функциональная приёмка
 
-**Обновлено:** 2026-12-07. **Статус:** активный план исполнения; это не ADR и не утверждение о приёмке. UI-STATE-01–07 и consumer-first policy reader остаются реализованными на своих точных ревизиях. UIv2 сохраняет requested-mode preference v2 и передаёт запрос в coordinator; focused smoke passed 1,446 checks, exit 0 (7,790 bytes; SHA-256 `eea3660c3e080cd2d24cb17d510b970fd43fd4f509a5255bfa83495d82e6b4aa`). Валидная v1 preference без mode означает LegacyStrict, структурно некорректная v1 остаётся Invalid. Это только локальный запрос режима: producer route для Prototype/Engineering/Qualification остаётся Blocked/NotRun до одобренной Core/HB связки и атомарной привязки результата к публикации. См. [03](03_POLICY_AND_PROTOTYPE.md), [08](08_EXECUTION_AND_ACCEPTANCE.md), [09](09_TRACEABILITY.md). Старые CI/audit baselines ниже ограничены указанными SHA.
+**Обновлено:** 2026-12-08. **Статус:** активный план исполнения; это не ADR и не утверждение о приёмке. UI-STATE-01–07 и consumer-first policy reader остаются реализованными на своих точных ревизиях. UIv2 сохраняет requested-mode preference v2 и передаёт запрос в coordinator; focused smoke passed 1,446 checks, exit 0 (7,790 bytes; SHA-256 `eea3660c3e080cd2d24cb17d510b970fd43fd4f509a5255bfa83495d82e6b4aa`). Валидная v1 preference без mode означает LegacyStrict, структурно некорректная v1 остаётся Invalid. Это только локальный запрос режима: producer route для Prototype/Engineering/Qualification остаётся Blocked/NotRun до одобренной Core/HB связки и атомарной привязки результата к публикации. См. [03](03_POLICY_AND_PROTOTYPE.md), [08](08_EXECUTION_AND_ACCEPTANCE.md), [09](09_TRACEABILITY.md). Старые CI/audit baselines ниже ограничены указанными SHA.
+
+## Текущая очередь и параллельная работа
+
+Актуальный checkpoint: D2 regression recovery / I1 preparation на Studio 82ce2f1d, Core 662e10ba, HB 30a23058. CS0136 блокирует mandatory UI smoke; CONTRACT/BASE scoped PASS и actual unsigned EXT15 packaging сохранены отдельно. Подробные evidence, file ownership, зависимости, независимые D-slices и I/R критерии — [11_PARALLEL_EXECUTION](11_PARALLEL_EXECUTION.md). Реестр [08](08_EXECUTION_AND_ACCEPTANCE.md) остаётся единственным backlog. Исторический текст ниже не является текущим PASS.
 
 ## Основания и область действия
 
@@ -40,6 +44,7 @@ R — локальные потоки исполнения, не новые фа
 | [07_ENGINEERING_DSE_QUALIFICATION](07_ENGINEERING_DSE_QUALIFICATION.md) | Replay, DSE и qualification |
 | [08_EXECUTION_AND_ACCEPTANCE](08_EXECUTION_AND_ACCEPTANCE.md) | Пакеты, DAG, критерии, исполнение |
 | [09_TRACEABILITY](09_TRACEABILITY.md) | Все 22 исходных UI-ID, AUD и receipts |
+| [11_PARALLEL_EXECUTION](11_PARALLEL_EXECUTION.md) | Актуальный checkpoint, ownership, параллельные slices, gates и handoffs |
 | [10_EXTERNAL_AUDIT_REVIEW](10_EXTERNAL_AUDIT_REVIEW.md) | Проверенный внешний аудит A-01–16, обновлённые CI facts, crosswalk существующих задач |
 
 ## Инварианты
