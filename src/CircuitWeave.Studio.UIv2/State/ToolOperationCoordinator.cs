@@ -167,25 +167,44 @@ internal sealed class ToolOperationCoordinator : IDisposable
             return new(outcome == ToolRunStatus.CleanupUnconfirmed ? outcome : ToolRunStatus.Cancelled,
                 transferred ? result : null, HandedOff: transferred,
                 Error: ReportedError(error, lane.CancellationCallbackFailure?.Error));
+        bool presentationFailed = false;
+        // Presentation callbacks are not cleanup evidence. Keep ownership through
+        // the cleaning notification and preserve the provider outcome on failure.
+        try { changed(); }
+        catch (Exception ex)
+        {
+            presentationFailed = true;
+            error = ReportedError(error, ex);
+        }
+
+        // Snapshot the exact ticket's terminal outcome and callback failure before
+        // notifying observers: a terminal notification can synchronously start a
+        // replacement run on this same lane.
+        var cancellationFailure = lane.CancellationCallbackFailure?.Error;
+        if (!lane.TryComplete(ticket, outcome, transferred))
+            return new(outcome == ToolRunStatus.CleanupUnconfirmed || cancellationFailure is not null
+                ? ToolRunStatus.CleanupUnconfirmed : ToolRunStatus.Cancelled,
+                transferred ? result : null, HandedOff: transferred,
+                Error: ReportedError(error, cancellationFailure));
+        OperationState<ToolOperationKind> committed = lane.State;
+        ToolRunStatus terminal = committed.Outcome!.Value;
+        error = ReportedError(error, cancellationFailure);
+
         bool current = false;
-        // Keep the lane owned through terminal commit even if presentation
-        // or current-context projection fails. No OS cleanup claim is inferred.
         try
         {
-            current = !_disposed && !_stopping && isCurrent() &&
-                lane.State.CancelReason is not (OperationCancelReason.ContextChanged or OperationCancelReason.Shutdown);
             changed();
+            current = !presentationFailed && !_disposed && !_stopping &&
+                lane.State.RunId == ticket.Epoch &&
+                committed.CancelReason is not (OperationCancelReason.ContextChanged or OperationCancelReason.Shutdown) &&
+                isCurrent() && !_disposed && !_stopping && lane.State.RunId == ticket.Epoch;
         }
-        finally { lane.TryComplete(ticket, outcome, transferred); }
-        changed();
-        ToolRunStatus terminal = lane.State.Outcome!.Value;
+        catch (Exception ex) { error = ReportedError(error, ex); }
         // A dispatcher fault changes the terminal disposition, not the
-        // provider payload's provenance. Never expose that payload as current
-        // merely because the overridden outcome matches the terminal state.
-        // Actual viewer custody is separate and must not be erased.
+        // provider payload's provenance. Actual viewer custody is separate
+        // and must not be erased, even when notification fails or is stale.
         bool deliver = transferred || (rejectedDispatch is null && current && terminal == outcome);
-        return new(terminal, deliver ? result : null,
-            current, transferred, ReportedError(error, lane.CancellationCallbackFailure?.Error));
+        return new(terminal, deliver ? result : null, current, transferred, error);
     }
 
     private static Exception? ReportedError(Exception? providerError, Exception? cancellationError) =>
