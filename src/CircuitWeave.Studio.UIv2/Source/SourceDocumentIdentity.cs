@@ -26,6 +26,11 @@ public sealed record SourceDocumentIdentity(
             entry.File is null || entry.FileSha256 is null ||
             entry.Line is not > 0 || entry.Column is not > 0 || revision < 0) return null;
 
+        // Resolve the complete entry against this session's bounded index. A
+        // valid coordinate and member ID must not borrow another overload's key.
+        if (SourceWorkspaceIndex.ForAcceptedSession(session).FindUniqueByKey(entry.Key) != entry)
+            return null;
+
         static bool Digest(string? d) => d is { Length: 64 } && d.All(char.IsAsciiHexDigit);
         StudioArtifactInspection[] inventoryArtifacts = session.Artifacts.Where(a =>
             a.Artifact.Kind == StudioArtifactKind.SourceInventory).Take(2).ToArray();
@@ -33,7 +38,8 @@ public sealed record SourceDocumentIdentity(
             a.Artifact.Kind == StudioArtifactKind.CapturedSources).Take(2).ToArray();
         if (inventoryArtifacts.Length != 1 || captureArtifacts.Length != 1) return null;
         StudioArtifactInspection inventory = inventoryArtifacts[0]; StudioArtifactInspection capture = captureArtifacts[0];
-        if (!Valid(inventory) || !Valid(capture)) return null;
+        if (!Valid(inventory) || !Valid(capture) ||
+            !ManifestMember(inventory) || !ManifestMember(capture)) return null;
 
         // A dictionary with an ignore-case comparer must not silently bridge two
         // differently spelled paths; require one EXACT producer-declared key.
@@ -65,6 +71,13 @@ public sealed record SourceDocumentIdentity(
             capture.Artifact.Id, capture.ActualSha256.ToLowerInvariant(),
             entry.File, matches[0].Sha256.ToLowerInvariant(), matches[0].Length,
             entry.Assembly, entry.TypeSymbol, entry.MemberId, entry.Key);
+
+        // Check the ID across all artifact roles, not just the expected kind.
+        // An orphaned inspection or a duplicate ID cannot authorize a tab.
+        bool ManifestMember(StudioArtifactInspection a) =>
+            session.Project.Artifacts.Count(x => x.Id == a.Artifact.Id) == 1 &&
+            session.Project.Artifacts.Contains(a.Artifact) &&
+            session.Artifacts.Count(x => x.Artifact.Id == a.Artifact.Id) == 1;
 
         static bool Valid(StudioArtifactInspection a) =>
             a.HasDeclaredDigest && a.Artifact.ByteLength is >= 0 &&

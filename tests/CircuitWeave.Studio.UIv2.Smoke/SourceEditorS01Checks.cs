@@ -95,6 +95,42 @@ internal static class SourceEditorS01Checks
             CapturedSourceTexts = new Dictionary<string, string>()
         }, 4, entry) is null, "missing captured source denied");
 
+        var otherOverload = index.FindExact("Demo.A", "Demo.Math", memberLong).Single();
+        Check(SourceDocumentIdentity.Capture(first, 4, otherOverload)?.MemberId == memberLong,
+            "second exact overload remains independently navigable");
+        Check(SourceDocumentIdentity.Capture(first, 4, otherOverload with { Key = entry.Key }) is null &&
+            SourceDocumentIdentity.Capture(first, 4, entry with { Key = otherOverload.Key }) is null,
+            "valid overload and coordinate cannot borrow another overload key");
+        Check(SourceDocumentIdentity.Capture(first, 4, entry with { Key = "foreign" }) is null &&
+            SourceDocumentIdentity.Capture(first, 4, entry with { Line = otherOverload.Line }) is null &&
+            SourceDocumentIdentity.Capture(first, 4, entry with { Kind = "forged" }) is null,
+            "unknown key, foreign coordinate and contradictory entry metadata refuse");
+        var invRef = first.Project.Artifacts[0];
+        var capRef = first.Project.Artifacts[1];
+        Check(SourceDocumentIdentity.Capture(first with
+        {
+            Project = first.Project with { Artifacts = [capRef] }
+        }, 4, entry) is null && SourceDocumentIdentity.Capture(first with
+        {
+            Project = first.Project with { Artifacts = [invRef] }
+        }, 4, entry) is null, "orphan source container inspections refuse");
+        Check(SourceDocumentIdentity.Capture(first with
+        {
+            Project = first.Project with { Artifacts = [invRef, capRef with { RelativePath = "foreign.json" }] }
+        }, 4, entry) is null, "changed manifest reference cannot borrow inspected container");
+        var otherRole = capRef with { Kind = StudioArtifactKind.HardwareIr };
+        Check(SourceDocumentIdentity.Capture(first with
+        {
+            Project = first.Project with { Artifacts = [invRef, capRef, capRef] }
+        }, 4, entry) is null && SourceDocumentIdentity.Capture(first with
+        {
+            Project = first.Project with { Artifacts = [invRef, capRef, otherRole] }
+        }, 4, entry) is null, "duplicate and cross-role manifest IDs refuse");
+        Check(SourceDocumentIdentity.Capture(first with
+        {
+            Artifacts = [.. first.Artifacts, first.Artifacts[1] with { Artifact = otherRole }]
+        }, 4, entry) is null, "cross-role duplicate inspected ID refuses");
+
         var text = index.OpenText(entry);
         Check(text is not null && !text.Truncated && text.Lines.Count == 5,
             "published captured text and CRLF line boundaries");
