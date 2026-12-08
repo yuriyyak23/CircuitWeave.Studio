@@ -66,14 +66,14 @@ if (-not (Test-Path -LiteralPath $indexPath -PathType Leaf)) {
 }
 $index = Get-Content -LiteralPath $indexPath -Raw | ConvertFrom-Json
 if ($index.schema -ne 'circuitweave.studio.intel8080-run-evidence-index/v1' -or
-    $index.currentRun.runId -ne '20261207T103735363Z-ec2ba5d8c053464fb4f501bc2b1fa153' -or
+    $index.currentRun.runId -ne '20261207T235833626Z-a5ef955651824a65a1272615f7dfa3eb' -or
     $index.currentRun.qualification -ne 'CandidateOnly' -or
-    $index.currentRun.artifacts.runManifest.sha256 -ne 'b29ecc19f86c14f955ebcbad9c2616b9f835dbe97ca293398305283e4c7647ff' -or
+    $index.currentRun.artifacts.runManifest.sha256 -ne '1a8ef74e88df86f72a1041e030461565817c7e049e4e2bd9826c646c43d88900' -or
     $index.currentRun.artifacts.candidateHandoff.sha256 -ne '5b31455abe3dda477c349851c33dc9fec56f6d682a59596988ebaadcb00f5033' -or
-    $index.currentRun.artifacts.generatorObservation.sha256 -ne '103bd5b373ea6f6af7a16f505ee8955e0725af7df69d49ea33d7cc4952dfda4f' -or
+    $index.currentRun.artifacts.generatorObservation.sha256 -ne '060d5f435a6821e5ecf37ecdf69c63b36daf290b3ef38769ea8baf47384cf7a5' -or
     $index.currentRun.artifacts.generatorObservation.attestation -ne 'Unsigned; not accepted as production evidence' -or
-    $index.currentRun.artifacts.sdkProjectCapture.sha256 -ne '216eae4dfd043df6d0932ff7608bce72d80fdfe3b7bb9dafcbfa6cd4a267e5da' -or
-    $index.currentRun.artifacts.cscAnalyzerCrosswalk.sha256 -ne 'c651923224a59b1a634bd65e4c75c0e829bbb36686a9053ffb282ebfdfdf36f1' -or
+    $index.currentRun.artifacts.sdkProjectCapture.sha256 -ne 'b04ceddbc8e4cc651301a4c873b5f06f9f383e9ab53708c56ae5900630021264' -or
+    $index.currentRun.artifacts.cscAnalyzerCrosswalk.sha256 -ne '1739c1fd742553a936817fb001ed375bb87c89becc48b5110710d9a9a6d482df' -or
     $index.currentRun.artifacts.cscAnalyzerCrosswalk.status -ne 'Refused' -or
     $index.currentRun.artifacts.cscAnalyzerCrosswalk.accepted -ne $false -or
     $index.currentRun.artifacts.cscAnalyzerCrosswalk.analyzerCoverage -ne 'Incomplete' -or
@@ -85,8 +85,17 @@ if ($index.schema -ne 'circuitweave.studio.intel8080-run-evidence-index/v1' -or
     $index.currentRun.artifacts.cscLaunchObservation.argumentsMatchDiagnosticTask -ne $true -or
     $index.currentRun.artifacts.cscLaunchObservation.responseHeldReadOnlyUntilChildExit -ne $true -or
     $index.currentRun.artifacts.cscLaunchResponse.byteLength -ne 38419 -or
-    $index.currentRun.artifacts.cscLaunchResponse.sha256 -ne '7dfdb708ae1afb616d5e72fae1992268a08987f89d2bfa6df95fa09d20b7830c' -or
-    $index.currentRun.artifacts.msbuildImportObservation.sha256 -ne 'b37d62f0905d131a9eecee18de298be65d669ab2672f4998302a46571ccf7a3b' -or
+    $index.currentRun.artifacts.cscLaunchResponse.sha256 -ne 'fc004ed4b21ef619045710fcb1e9d389e1f3ed5049a9ad5070ab30ae3752a0ec' -or
+    $index.currentRun.artifacts.msbuildImportObservation.sha256 -ne '05d911fa6f7e9ce5456c26b7122a0626fdbd7fcc213c215f0076c2af1c6ea3da' -or
+    $index.currentRun.artifacts.roslynRequest.sha256 -ne '6db19cd061def462749567a598cdfbc02ba36b20f5951df9512f10deaabbbade' -or
+    $index.currentRun.artifacts.roslynResult.sha256 -ne '7eb531df1b9a4d12a5a5b1204054ad53a2c61e9746411b070799403a277268b3' -or
+    $index.currentRun.artifacts.strictRefusalReceipt.status -ne 'Refused' -or
+    $index.currentRun.artifacts.strictRefusalReceipt.captureSha256 -ne $index.currentRun.artifacts.sdkProjectCapture.sha256 -or
+    $index.currentRun.artifacts.independentOracle.status -ne 'CandidateOnly' -or
+    $index.currentRun.artifacts.independentOracle.runId -ne $index.currentRun.runId -or
+    $index.currentRun.artifacts.sourceOriginPartial.status -ne 'ResearchOnly' -or
+    $index.currentRun.hostCommand.exitCode -ne 0 -or
+    $index.currentRun.hostCommand.log -ne 'artifacts/csharp-hls/unified-refactoring-20261208/unified-20261208-host-retained-run.log' -or
     $index.historicalRun.qualification -ne 'CandidateOnly' -or
     $index.historicalRun.publishedWorkspace.manifestSha256 -ne '34757eb02e1cbe0fd40fee3a6d01d1dcbbc78459a4c87eafadd3d6fd25c4bbc5' -or
     $index.currentRun.stages.canonicalHwir -ne 'NotRun' -or
@@ -111,7 +120,8 @@ if ($index.schema -ne 'circuitweave.studio.intel8080-run-evidence-index/v1' -or
     $index.currentRun.stages.targetQualification -ne 'NotEstablished' -or
     $index.currentRun.stages.nativeGuiGate -ne 'NotRun' -or
     $index.currentRun.studioProject.status -ne 'NotPresent' -or
-    $index.currentRun.artifacts.sourceOriginPartial.status -ne 'NotEstablished' -or
+    $index.currentRun.stages.strictRoute -notmatch 'CWHLS1017.*CWHLS1001' -or
+    $index.currentRun.stages.independentSemanticOracle -notmatch 'CandidateOnly' -or
     $index.currentRun.activeRefusals.newModeProducer -ne 'CWHLS2010' -or
     $index.currentRun.activeRefusals.missingRequiredGeneratorEvidence -ne 'CWHLS1017' -or
     $index.currentRun.activeRefusals.unqualifiedNativeEmitter -ne 'CWHLS2105' -or
@@ -139,8 +149,12 @@ $cscProbeInputsPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.cs
 $cscLaunchPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.cscLaunchObservation 'Current pinned Csc launch observation'
 $cscLaunchLogPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.cscLaunchObservationLog 'Current Csc launch log'
 $cscResponsePath = Assert-FilePin $currentRoot $index.currentRun.artifacts.cscLaunchResponse 'Current stable Csc response snapshot'
+$roslynRequestPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.roslynRequest 'Current exact-symbol Roslyn request'
+$roslynResultPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.roslynResult 'Current Roslyn candidate result'
 $hostSuiteLogPath = Assert-FilePin $coreRoot $index.currentRun.artifacts.hostSuiteLog 'Current host-suite log'
-$semanticCandidateLogPath = Assert-FilePin $coreRoot $index.currentRun.artifacts.semanticCandidateSmoke 'Current GetHigh/GetValue semantic-candidate log'
+$sourceOriginPath = Assert-FilePin $coreRoot $index.currentRun.artifacts.sourceOriginRecheck 'ResearchOnly source-origin recheck'
+$strictRefusalPath = Assert-FilePin $coreRoot $index.currentRun.artifacts.strictRefusalReceipt 'Current strict-route refusal receipt'
+$independentOraclePath = Assert-FilePin $coreRoot $index.currentRun.artifacts.independentOracle 'Current exact GetLow independent oracle'
 
 $manifest = Get-Content -LiteralPath $currentManifestPath -Raw | ConvertFrom-Json
 $candidate = Get-Content -LiteralPath $candidatePath -Raw | ConvertFrom-Json
@@ -153,6 +167,12 @@ $crosswalk = Get-Content -LiteralPath $crosswalkPath -Raw | ConvertFrom-Json
 $cscLaunch = Get-Content -LiteralPath $cscLaunchPath -Raw | ConvertFrom-Json
 $cscLaunchRows = @(Get-Content -LiteralPath $cscLaunchLogPath | ForEach-Object { $_ | ConvertFrom-Json })
 $probeInputs = Get-Content -LiteralPath $cscProbeInputsPath -Raw | ConvertFrom-Json
+$roslynRequest = Get-Content -LiteralPath $roslynRequestPath -Raw | ConvertFrom-Json
+$roslynResult = Get-Content -LiteralPath $roslynResultPath -Raw | ConvertFrom-Json
+$sourceOrigin = Get-Content -LiteralPath $sourceOriginPath -Raw | ConvertFrom-Json
+$strictRefusal = Get-Content -LiteralPath $strictRefusalPath -Raw | ConvertFrom-Json
+$independentOracle = Get-Content -LiteralPath $independentOraclePath -Raw | ConvertFrom-Json
+$hostSuiteText = Get-Content -LiteralPath $hostSuiteLogPath -Raw
 if ($manifest.runId -ne $index.currentRun.runId -or
     $manifest.schema -ne 'circuitweave.8080-captured-run/v5' -or
     $manifest.candidateHandoff.sha256 -ne $index.currentRun.artifacts.candidateHandoff.sha256 -or
@@ -225,25 +245,48 @@ if ($manifest.runId -ne $index.currentRun.runId -or
     $cscInputs.analyzers.Count -ne 10 -or
     $cscInputs.additionalFiles -ne 0 -or
     $probeInputs.files.Count -ne 4 -or
+    $roslynRequest.OwnedBodyReferences.Count -ne 1 -or
+    $roslynRequest.OwnedBodyReferences[0] -ne 'emu8080.Core.Utils.GetLow(System.UInt16):System.Byte' -or
+    $roslynRequest.RootSelectors.Count -ne 1 -or
+    $roslynRequest.RootSelectors[0] -ne 'emu8080.Core.Utils.GetLow(System.UInt16):System.Byte' -or
+    $roslynRequest.SourcePaths.Count -ne 9 -or
+    $roslynRequest.MetadataOnlyReferences.Count -ne 176 -or
+    $roslynResult.schema -ne 'circuitweave.8080-roslyn-candidate-result/v2' -or
+    $roslynResult.outcome -ne 'Passed' -or $roslynResult.stageExitCode -ne 0 -or
+    $roslynResult.requestSha256 -ne $index.currentRun.artifacts.roslynRequest.sha256 -or
+    $roslynResult.cscInputsManifestSha256 -ne $index.currentRun.artifacts.cscInputs.sha256 -or
+    $roslynResult.candidateStatus -ne 'CandidateOnly' -or
+    $roslynResult.symbol.Path -ne 'emu8080.Core/Utils.cs' -or
+    $roslynResult.symbol.DeclaringType -ne 'emu8080.Core.Utils' -or
+    $roslynResult.symbol.Member -ne 'GetLow' -or
+    $roslynResult.symbol.ParameterTypes.Count -ne 1 -or
+    $roslynResult.symbol.ParameterTypes[0] -ne 'System.UInt16' -or
+    $roslynResult.symbol.ReturnType -ne 'System.Byte' -or
+    $roslynResult.sourceRevision -ne 'NotEstablished' -or
+    $roslynResult.canonicalHwirStatus -ne 'NotRun' -or
+    $roslynResult.candidateHandoff.sha256 -ne $index.currentRun.artifacts.candidateHandoff.sha256 -or
+    $strictRefusal.capture.sha256 -ne $index.currentRun.artifacts.sdkProjectCapture.sha256 -or
+    @($strictRefusal.checks).Count -ne 3 -or
+    @($strictRefusal.checks | Where-Object { $_.exitCode -ne 2 -or $_.outputPresent -ne $false }).Count -ne 0 -or
+    @($strictRefusal.checks | Where-Object { $_.expectedCode -eq 'CWHLS1017' }).Count -ne 2 -or
+    @($strictRefusal.checks | Where-Object { $_.expectedCode -eq 'CWHLS1001' }).Count -ne 1 -or
+    @($strictRefusal.checks | Where-Object { $_.expectedCode -eq 'CWHLS1017' -and $_.stderr -match '"code":"CWHLS1017"' }).Count -ne 2 -or
+    @($strictRefusal.checks | Where-Object { $_.expectedCode -eq 'CWHLS1001' -and $_.stderr -match '"code":"CWHLS1001"' }).Count -ne 1 -or
+    $sourceOrigin.status -ne 'ResearchOnly' -or
+    $sourceOrigin.runId -ne $index.currentRun.runId -or
+    $sourceOrigin.sourceRevision -ne 'NotEstablished' -or
+    $sourceOrigin.runManifest.sha256 -ne $index.currentRun.artifacts.runManifest.sha256 -or
+    $sourceOrigin.cscInputManifest.sha256 -ne $index.currentRun.artifacts.cscInputs.sha256 -or
+    $independentOracle.status -ne 'CandidateOnly' -or
+    $independentOracle.runId -ne $index.currentRun.runId -or
+    $independentOracle.handoffSha256 -ne $index.currentRun.artifacts.candidateHandoff.sha256 -or
+    $independentOracle.independentVectors -ne 65536 -or
+    $independentOracle.maskMutationFirstMismatch -ne 1 -or
+    $independentOracle.canonicalHwir -ne 'NotRun' -or $independentOracle.rtl -ne 'NotRun' -or
+    -not $hostSuiteText.Contains('APP_CONTAINER_8080_ROSLYN_RESULT') -or
+    -not $hostSuiteText.Contains($index.currentRun.runId) -or
     (Test-Path -LiteralPath (Join-Path $currentRoot 'studio.project.json') -PathType Leaf)) {
     throw 'Current run manifest and GetLow candidate handoff do not agree with the pinned index.'
-}
-
-$semanticSmoke = $index.currentRun.artifacts.semanticCandidateSmoke
-$semanticSmokeText = Get-Content -LiteralPath $semanticCandidateLogPath -Raw
-if ($semanticSmoke.exitCode -ne 0 -or
-    $semanticSmoke.qualification -ne 'CandidateOnly' -or
-    $semanticSmoke.cscInputManifestSha256 -ne $index.currentRun.artifacts.cscInputs.sha256 -or
-    $semanticSmoke.canonicalHwir -ne 'NotRun' -or
-    $semanticSmoke.originalCscConsumption -ne 'NotEstablished' -or
-    @($semanticSmoke.candidates).Count -ne 2 -or
-    $semanticSmoke.candidates[0].symbol -ne 'emu8080.Core.Utils.GetHigh(System.UInt16):System.Byte' -or
-    $semanticSmoke.candidates[0].semanticVectors -ne 65536 -or
-    $semanticSmoke.candidates[1].symbol -ne 'emu8080.Core.Utils.GetValue(System.Byte,System.Byte):System.UInt16' -or
-    $semanticSmoke.candidates[1].semanticVectors -ne 65536 -or
-    -not $semanticSmokeText.Contains('8080 GetHigh(ushort) exact-source semantic candidate: full captured Csc source/reference set passed 65,536 independent C# input comparisons; mutations checked.') -or
-    -not $semanticSmokeText.Contains('8080 GetValue(byte,byte) exact-source semantic candidate: full captured Csc source/reference set passed 65,536 independent C# input pairs; shift/OR/cast-width mutations detected, missing cast rejected with CS0266.')) {
-    throw 'Current GetHigh/GetValue semantic candidate log or Csc-input binding differs from the pinned index.'
 }
 
 $historicalRoot = Resolve-ContainedDirectory $coreRoot $index.historicalRun.runDirectoryRelativePath 'Historical run directory'
@@ -276,7 +319,7 @@ if ($index.historicalRun.publishedWorkspace.mlir -ne 'NotPresentInPublishedManif
 }
 
 Write-Host ''
-Write-Host '8080 current-run result: fresh offline restore/Release build and Roslyn candidate; CandidateOnly.'
+Write-Host '8080 current-run result: fresh offline restore/Release build and exact GetLow Roslyn candidate; CandidateOnly.'
 Write-Host 'Pinned Csc launch and stable response bytes were observed; this does not prove Csc consumed the response or read source inputs.'
 Write-Host 'Current run is GetLow(System.UInt16):System.Byte, but canonical HWIR, MLIR, RTL, Studio publication, and ordinary loader remain NotRun.'
 Write-Host 'cscProcessObservation=NotRun; cscProcessConsumption=NotRun; sdkClosureComplete=false; sdkClosure=NotEstablished; sourceRevision=NotEstablished; Source-to-RTL=Unmapped.'
@@ -294,10 +337,12 @@ Write-Host ("Current stable response snapshot: {0}" -f $cscResponsePath)
 Write-Host ("Current build log: {0}" -f $buildLogPath)
 Write-Host ("Current project assets: {0}" -f $projectAssetsPath)
 Write-Host ("Current Csc input manifest: {0}" -f $cscInputsPath)
-Write-Host ("Current GetHigh/GetValue semantic-candidate smoke: {0} (65,536 vectors each, CandidateOnly; no canonical HWIR or original Csc consumption established)" -f $semanticCandidateLogPath)
+Write-Host ("Current exact-symbol Roslyn request: {0}; result: {1}" -f $roslynRequestPath, $roslynResultPath)
 Write-Host ("Current host-suite log: {0}" -f $hostSuiteLogPath)
 Write-Host ("Current Csc analyzer crosswalk: {0}; Refused/Incomplete, accepted=false, dependency closure NotEvaluated." -f $crosswalkPath)
-Write-Host 'Source-origin sidecar: NotEstablished for this run; do not reuse an older run sidecar.'
+Write-Host ("Strict refusal receipt: {0}; CWHLS1017 strict route and CWHLS1001 changed-pin checks refused with no request output." -f $strictRefusalPath)
+Write-Host ("Independent GetLow oracle: {0}; 65,536 values, CandidateOnly; canonical HWIR and RTL remain NotRun." -f $independentOraclePath)
+Write-Host ("Source-origin recheck: {0}; ResearchOnly, sourceRevision remains NotEstablished." -f $sourceOriginPath)
 
 Write-Host ''
 Write-Host 'Fresh same-run continuation gates:'
