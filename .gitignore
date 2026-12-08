@@ -328,6 +328,7 @@ node_modules/
 
 # Repository-specific directories. Keep the profile generator and its inert
 # fixture source-controlled; other local engineering scripts remain ignored.
+/Legacy/
 /eng/*
 !/eng/packaging/
 /eng/packaging/*

@@ -17,4 +17,8 @@
   <Folder Name="/tests/">
     <Project Path="tests/CircuitWeave.Studio.Smoke/CircuitWeave.Studio.Smoke.csproj" />
   </Folder>
+  <Project Path="src/CircuitWeave.Studio.BindingsExplorer/CircuitWeave.Studio.BindingsExplorer.csproj" />
+  <Project Path="src/CircuitWeave.Studio.EvidenceExplorer/CircuitWeave.Studio.EvidenceExplorer.csproj" />
+  <Project Path="src/CircuitWeave.Studio.Schematic/CircuitWeave.Studio.Schematic.csproj" />
+  <Project Path="src/CircuitWeave.Studio.WaveformViewers/CircuitWeave.Studio.WaveformViewers.csproj" />
 </Solution>

@@ -25,40 +25,6 @@ internal static class RunPolicyPresentation
         _ => (StudioCSharpHlsValidationMode)99
     };
 
-    // Eligibility for existing strict import actions, not a run grant.
-    // Preserve the typed refusal; never reinterpret an explicit mode as omission.
-    public static StudioRunPolicyRouteStatus AssessImportProducer(StudioCSharpHlsValidationMode? requestedMode) =>
-        CSharpHlsRunPolicyCompatibility.AssessRoute(requestedMode);
-
-    public static bool CanStartImportProducer(StudioRunPolicyRouteStatus route) =>
-        route == StudioRunPolicyRouteStatus.LegacyStrictRouteSupported;
-
-    public static string ImportProducerReason(StudioRunPolicyRouteStatus route, UiLanguage language) => route switch
-    {
-        StudioRunPolicyRouteStatus.LegacyStrictRouteSupported => UiStrings.Label(
-            "Existing strict producer actions only; action-specific prerequisites and checks still apply.",
-            "Только существующие строгие маршруты; обязательны отдельные предусловия и проверки запуска.", language),
-        StudioRunPolicyRouteStatus.PolicyPublicationUnavailable => UiStrings.Label(
-            "Blocked · NotRun. Producer action unavailable for this requested mode. No automatic fallback.",
-            "Заблокирован · NotRun. Запуск недоступен для запрошенного режима. Без автоматического fallback.", language),
-        _ => UiStrings.Label(
-            "Refused · invalid requested mode. Choose a valid preference and reopen import. No automatic fallback.",
-            "Отказ · недопустимый запрошенный режим. Выберите допустимую настройку и откройте импорт заново. Без автоматического fallback.", language)
-    };
-
-    // The delegate includes the entire action, including its exclusive lease.
-    // No action-specific picker, profile read, export or host on refusal.
-    public static Task RunImportProducerActionAsync(StudioRunPolicyRouteStatus route,
-        Func<Task> action, Action<string> refuse, UiLanguage language)
-    {
-        if (!CanStartImportProducer(route))
-        {
-            refuse(ImportProducerReason(route, language));
-            return Task.CompletedTask;
-        }
-        return action();
-    }
-
     public static string RequestedAvailability(UiCSharpHlsModePreference preference, UiLanguage language) => preference switch
     {
         UiCSharpHlsModePreference.LegacyStrict => LegacyRoute(language),
