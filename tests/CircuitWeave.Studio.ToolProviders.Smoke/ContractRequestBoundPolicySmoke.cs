@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Model.SecureArtifacts;
+using CircuitWeave.Studio.ToolProviders.External;
 
 // Isolated synthetic reader cases; no production discovery or shared fixture mutation.
 // BASE owns registering Run() in the existing smoke entry point.
@@ -86,10 +87,134 @@ internal static class ContractRequestBoundPolicySmoke
         CheckProducerReceiptRootBinding();
         CheckVerifiedEvidenceReadAtUse();
         CheckDesignIndexRoleIdentity();
+        CheckIncomingGlobalVersionBoundary();
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute(null) ==
             StudioRunPolicyRouteStatus.LegacyStrictRouteSupported, "legacy omission preserved");
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute((StudioCSharpHlsValidationMode)99) ==
             StudioRunPolicyRouteStatus.InvalidRequestedMode, "invalid mode cannot fall back");
+    }
+
+    private static void CheckIncomingGlobalVersionBoundary()
+    {
+        const string requestPrefix = "circuitweave.csharp-hls-request/v";
+        const string capturePrefix = "circuitweave.csharp-hls-sdk-project-capture/v";
+        byte[] Encode(JsonObject value) => JsonSerializer.SerializeToUtf8Bytes(value);
+        JsonObject RequestEnvelope(string version) => new()
+        {
+            ["schemaVersion"] = requestPrefix + version,
+            ["captureSha256"] = Snapshot,
+            ["snapshot"] = new JsonObject
+            {
+                ["coverage"] = "ExplicitFilesOnly",
+                ["targetFramework"] = "net11.0",
+                ["sources"] = new JsonArray(),
+                ["metadataReferences"] = new JsonArray(),
+                ["projectReferences"] = new JsonArray()
+            }
+        };
+        JsonObject CaptureEnvelope(string version) => new()
+        {
+            ["schemaVersion"] = capturePrefix + version,
+            ["status"] = "CapturedSdkEvaluatedCompileItems",
+            ["coverage"] = "ProjectEvaluated",
+            ["targetFramework"] = "net11.0",
+            ["configuration"] = "Debug",
+            ["snapshot"] = new JsonObject
+            {
+                ["coverage"] = "ProjectEvaluated",
+                ["sources"] = new JsonArray(),
+                ["metadataReferences"] = new JsonArray(),
+                ["projectReferences"] = new JsonArray()
+            }
+        };
+        byte[] context = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schemaVersion = "circuitweave.csharp-hls-semantic-context/v1", configuration = "Debug"
+        });
+        void Refuse(Action read, string expected)
+        {
+            try { read(); }
+            catch (InvalidDataException ex) when (ex.Message.Contains(expected, StringComparison.Ordinal)) { return; }
+            throw new InvalidOperationException("Expected version-boundary refusal: " + expected);
+        }
+
+        Check(StudioCSharpHlsRequestCaptureScope.Describe(Encode(RequestEnvelope("2")))
+            .Contains("ExplicitFilesOnly", StringComparison.Ordinal), "legacy request v2 scope stays readable");
+        JsonObject validCapture = CaptureEnvelope("1");
+        _ = CSharpHlsProducerHost.ValidateCaptureEnvelope(Encode(validCapture), "net11.0", "Debug", "/input/project");
+        CSharpHlsProducerHost.ValidateCaptureSemanticContext(Encode(validCapture), context);
+
+        // These are version guards, not full schema or producer-acceptance tests.
+        for (int version = 2; version <= 16; version++)
+        {
+            JsonObject request = RequestEnvelope(version.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            CSharpHlsProducerHost.ValidateLegacyRequestVersion(Encode(request));
+            foreach (JsonNode? value in new JsonNode?[] { null, new JsonArray(),
+                new JsonArray(new JsonObject { ["name"] = "LangVersion", ["value"] = "15.0" }) })
+            {
+                JsonObject changed = (JsonObject)request.DeepClone();
+                changed["snapshot"]!["projectReferences"] = new JsonArray(new JsonObject
+                {
+                    ["projectReferences"] = new JsonArray(new JsonObject { ["globalPropertiesToAdd"] = value?.DeepClone() })
+                });
+                byte[] bytes = Encode(changed);
+                Refuse(() => StudioCSharpHlsRequestCaptureScope.Describe(bytes), "globalPropertiesToAdd requires request v17");
+                Refuse(() => CSharpHlsProducerHost.ValidateLegacyRequestVersion(bytes), "globalPropertiesToAdd requires request v17");
+            }
+        }
+
+        for (int version = 1; version <= 10; version++)
+        {
+            JsonObject capture = CaptureEnvelope(version.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            foreach (JsonNode? value in new JsonNode?[] { null, new JsonArray(),
+                new JsonArray(new JsonObject { ["name"] = "OutputType", ["value"] = "Exe" }) })
+            {
+                JsonObject changed = (JsonObject)capture.DeepClone();
+                changed["snapshot"]!["projectReferences"] = new JsonArray(new JsonObject
+                {
+                    ["projectReferences"] = new JsonArray(new JsonObject { ["globalPropertiesToAdd"] = value?.DeepClone() })
+                });
+                byte[] bytes = Encode(changed);
+                Refuse(() => CSharpHlsProducerHost.ValidateCaptureEnvelope(bytes, "net11.0", "Debug", "/input/project"),
+                    "globalPropertiesToAdd requires Core capture v11");
+                Refuse(() => CSharpHlsProducerHost.ValidateCaptureSemanticContext(bytes, context),
+                    "globalPropertiesToAdd requires Core capture v11");
+            }
+        }
+
+        foreach (string version in new[] { "1", "02", "+2", "2 ", " 2", "17", "18" })
+        {
+            byte[] bytes = Encode(RequestEnvelope(version));
+            Refuse(() => StudioCSharpHlsRequestCaptureScope.Describe(bytes), "schema version is not supported");
+            Refuse(() => CSharpHlsProducerHost.ValidateLegacyRequestVersion(bytes), "schema version is not supported");
+        }
+        foreach (string version in new[] { "01", "11", "12" })
+        {
+            byte[] bytes = Encode(CaptureEnvelope(version));
+            ExpectInvalidData(() => CSharpHlsProducerHost.ValidateCaptureEnvelope(bytes, "net11.0", "Debug", "/input/project"));
+            ExpectInvalidData(() => CSharpHlsProducerHost.ValidateCaptureSemanticContext(bytes, context));
+        }
+
+        JsonObject rootRequest = RequestEnvelope("2");
+        rootRequest["globalPropertiesToAdd"] = null;
+        Refuse(() => StudioCSharpHlsRequestCaptureScope.Describe(Encode(rootRequest)), "globalPropertiesToAdd requires request v17");
+        Refuse(() => CSharpHlsProducerHost.ValidateLegacyRequestVersion(Encode(rootRequest)), "globalPropertiesToAdd requires request v17");
+        JsonObject rootCapture = CaptureEnvelope("1");
+        rootCapture["globalPropertiesToAdd"] = null;
+        Refuse(() => CSharpHlsProducerHost.ValidateCaptureEnvelope(Encode(rootCapture), "net11.0", "Debug", "/input/project"),
+            "globalPropertiesToAdd requires Core capture v11");
+        Refuse(() => CSharpHlsProducerHost.ValidateCaptureSemanticContext(Encode(rootCapture), context),
+            "globalPropertiesToAdd requires Core capture v11");
+
+        byte[] duplicateRequest = Encoding.UTF8.GetBytes(
+            "{\"schemaVersion\":\"" + requestPrefix + "17\",\"schemaVersion\":\"" + requestPrefix + "2\"}");
+        ExpectInvalidData(() => StudioCSharpHlsRequestCaptureScope.Describe(duplicateRequest));
+        Refuse(() => CSharpHlsProducerHost.ValidateLegacyRequestVersion(duplicateRequest), "duplicate schemaVersion");
+        byte[] duplicateCapture = Encoding.UTF8.GetBytes(
+            "{\"schemaVersion\":\"" + capturePrefix + "11\",\"schemaVersion\":\"" + capturePrefix + "1\"}");
+        Refuse(() => CSharpHlsProducerHost.ValidateCaptureEnvelope(duplicateCapture, "net11.0", "Debug", "/input/project"),
+            "duplicate schemaVersion");
+        Refuse(() => CSharpHlsProducerHost.ValidateCaptureSemanticContext(duplicateCapture, context), "duplicate schemaVersion");
     }
 
     private static void CheckDesignIndexRoleIdentity()

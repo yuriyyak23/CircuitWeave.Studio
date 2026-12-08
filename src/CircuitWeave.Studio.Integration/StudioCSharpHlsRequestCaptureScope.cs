@@ -22,8 +22,13 @@ public static class StudioCSharpHlsRequestCaptureScope
         string schema = RequiredString(root, "schemaVersion", "Core request");
         const string schemaPrefix = "circuitweave.csharp-hls-request/v";
         if (!schema.StartsWith(schemaPrefix, StringComparison.Ordinal) ||
-            !int.TryParse(schema.AsSpan(schemaPrefix.Length), out int version) || version is < 2 or > 16)
+            !int.TryParse(schema.AsSpan(schemaPrefix.Length), out int version) || version is < 2 or > 16 ||
+            schema != schemaPrefix + version.ToString(System.Globalization.CultureInfo.InvariantCulture))
             throw new InvalidDataException("Core request schema version is not supported by the capture-scope reader.");
+        // Core assigns incoming global additions to v17 only, including field presence with null.
+        // Do not summarize an older request as if its unsupported compilation context were captured.
+        if (ContainsIncomingGlobalProperties(root))
+            throw new InvalidDataException("Incoming ProjectReference globalPropertiesToAdd requires request v17.");
         string captureIdentity = "";
         if (version >= 10)
         {
@@ -87,6 +92,22 @@ public static class StudioCSharpHlsRequestCaptureScope
         }
 
         throw new InvalidDataException("Core request capture coverage is unsupported.");
+    }
+
+    private static bool ContainsIncomingGlobalProperties(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty property in element.EnumerateObject())
+                if (property.NameEquals("globalPropertiesToAdd") || ContainsIncomingGlobalProperties(property.Value))
+                    return true;
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in element.EnumerateArray())
+                if (ContainsIncomingGlobalProperties(item)) return true;
+        }
+        return false;
     }
 
     private static void ValidateProjectNodeTfmsAndEdges(JsonElement node, bool root, int depth)

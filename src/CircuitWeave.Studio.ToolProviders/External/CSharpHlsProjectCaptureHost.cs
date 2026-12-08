@@ -510,6 +510,7 @@ public static partial class CSharpHlsProducerHost
         using JsonDocument capture = JsonDocument.Parse(captureBytes,
             new JsonDocumentOptions { MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
         JsonElement captureRoot = capture.RootElement;
+        ValidateLegacyCaptureVersionFields(captureRoot);
         string captureSchema = StringField(captureRoot, "schemaVersion");
         if (captureSchema is not (
                 "circuitweave.csharp-hls-sdk-project-capture/v1" or

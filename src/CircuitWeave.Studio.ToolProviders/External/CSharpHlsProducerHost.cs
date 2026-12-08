@@ -375,6 +375,9 @@ public static partial class CSharpHlsProducerHost
         if (!string.Equals(profile.Distribution, systemProfile.Distribution, StringComparison.Ordinal))
             throw new InvalidDataException("Core producer and WSL system runtime distributions differ.");
 
+        byte[] frozenRequest = requestBytes.ToArray();
+        ValidateLegacyRequestVersion(frozenRequest);
+
         if (projectCaptureReceipt is not null)
         {
             CSharpHlsCaptureRuntimeSnapshot captureRuntime = await CaptureRuntimeSnapshotAsync(profile,
@@ -383,7 +386,6 @@ public static partial class CSharpHlsProducerHost
                 throw new InvalidDataException("Project capture receipt evaluator runtime identity differs from the current locked SDK closure.");
         }
 
-        byte[] frozenRequest = requestBytes.ToArray();
         string requestSha = Convert.ToHexString(SHA256.HashData(frozenRequest));
         bool requiresGeneratorAttestation = RequestUsesGeneratorAttestation(frozenRequest);
         ValidateGeneratorAttestationTrust(profile, requiresGeneratorAttestation);
@@ -597,6 +599,7 @@ public static partial class CSharpHlsProducerHost
             byte[] requestBytes = await File.ReadAllBytesAsync(outputPath, cancellationToken).ConfigureAwait(false);
             if (!EqualDigest(Convert.ToHexString(SHA256.HashData(requestBytes)), requestSha))
                 throw new InvalidDataException("Core semantic request bytes do not match the factory's returned SHA-256.");
+            ValidateLegacyRequestVersion(requestBytes);
             ValidateRequestToolchain(requestBytes, profile);
             CSharpHlsProducerRuntimeSnapshot producerAfter = await CSharpHlsProducerRuntimeSnapshot.CaptureAsync(profile,
                 cancellationToken).ConfigureAwait(false);
@@ -620,7 +623,7 @@ public static partial class CSharpHlsProducerHost
         }
     }
 
-    private static void ValidateCaptureSemanticContext(ReadOnlyMemory<byte> captureBytes,
+    internal static void ValidateCaptureSemanticContext(ReadOnlyMemory<byte> captureBytes,
         ReadOnlyMemory<byte> semanticContextBytes)
     {
         using JsonDocument capture = JsonDocument.Parse(captureBytes,
@@ -638,6 +641,7 @@ public static partial class CSharpHlsProducerHost
             return value.GetString()!;
         }
 
+        ValidateLegacyCaptureVersionFields(captureRoot);
         string captureSchema = RequiredString(captureRoot, "schemaVersion", "Core project capture");
         if (captureSchema is not ("circuitweave.csharp-hls-sdk-project-capture/v1" or
             "circuitweave.csharp-hls-sdk-project-capture/v2" or "circuitweave.csharp-hls-sdk-project-capture/v3" or
@@ -1274,6 +1278,66 @@ public static partial class CSharpHlsProducerHost
             throw new InvalidDataException("Pinned Core host requires a local fixed Windows drive for private staging.");
         SafeToolPaths.CheckComponentsNoLinks(full, directory: true);
         return "/mnt/" + char.ToLowerInvariant(drive[0]) + "/" + full[3..].Replace('\\', '/');
+    }
+
+    // This is a version admission boundary, not a full Core request validator or execution grant.
+    // Keep the exact legacy support range aligned with Studio's capture-scope reader.
+    internal static void ValidateLegacyRequestVersion(ReadOnlyMemory<byte> requestBytes)
+    {
+        if (requestBytes.Length is < 1 or > MaximumRequestBytes)
+            throw new InvalidDataException("Core request is empty or exceeds its byte bound.");
+        using JsonDocument document = JsonDocument.Parse(requestBytes,
+            new JsonDocumentOptions { MaxDepth = 32, AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
+        JsonElement root = document.RootElement;
+        string schema = ReadUniqueSchema(root, "Core request");
+        const string prefix = "circuitweave.csharp-hls-request/v";
+        if (!schema.StartsWith(prefix, StringComparison.Ordinal) ||
+            !int.TryParse(schema.AsSpan(prefix.Length), out int version) || version is < 2 or > 16 ||
+            schema != prefix + version.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            throw new InvalidDataException("Core request schema version is not supported by the producer host.");
+        if (ContainsIncomingGlobalProperties(root))
+            throw new InvalidDataException("Incoming ProjectReference globalPropertiesToAdd requires request v17.");
+    }
+
+    private static void ValidateLegacyCaptureVersionFields(JsonElement root)
+    {
+        _ = ReadUniqueSchema(root, "Core project capture");
+        if (ContainsIncomingGlobalProperties(root))
+            throw new InvalidDataException("Incoming ProjectReference globalPropertiesToAdd requires Core capture v11.");
+    }
+
+    private static string ReadUniqueSchema(JsonElement root, string context)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException(context + " schema envelope must be an object.");
+        JsonElement schema = default;
+        int count = 0;
+        foreach (JsonProperty property in root.EnumerateObject())
+        {
+            if (!property.NameEquals("schemaVersion")) continue;
+            schema = property.Value;
+            if (++count > 1)
+                throw new InvalidDataException(context + " contains duplicate schemaVersion fields.");
+        }
+        if (count != 1 || schema.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(schema.GetString()))
+            throw new InvalidDataException(context + " is missing its exact schemaVersion.");
+        return schema.GetString()!;
+    }
+
+    private static bool ContainsIncomingGlobalProperties(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty property in element.EnumerateObject())
+                if (property.NameEquals("globalPropertiesToAdd") || ContainsIncomingGlobalProperties(property.Value))
+                    return true;
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in element.EnumerateArray())
+                if (ContainsIncomingGlobalProperties(item)) return true;
+        }
+        return false;
     }
 
     internal static bool RequestUsesGeneratorAttestation(ReadOnlySpan<byte> requestBytes)
