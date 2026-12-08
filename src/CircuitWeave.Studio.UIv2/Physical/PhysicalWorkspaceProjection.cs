@@ -68,9 +68,13 @@ public static class PhysicalWorkspaceProjection
 
         if (session.SelectedCSharpHlsRootId is { } selectedRootId)
         {
-            StudioCSharpHlsRoot? root = session.CSharpHlsDesignIndex?.Roots
-                .SingleOrDefault(item => item.RootId == selectedRootId);
-            if (root is null || root.Status != "CandidateHwirPublished" ||
+            // An explicit root must resolve uniquely; never throw or fall back
+            // to a publication-wide candidate on an ambiguous selection.
+            StudioCSharpHlsRoot[] roots = session.CSharpHlsDesignIndex?.Roots
+                .Where(item => item.RootId == selectedRootId).Take(2).ToArray() ?? [];
+            if (roots.Length != 1) return null;
+            StudioCSharpHlsRoot root = roots[0];
+            if (root.Status != "CandidateHwirPublished" ||
                 root.RtlStatus != "CandidateOnly" || root.RtlArtifactId is not { Length: > 0 } rtlId ||
                 root.RtlSha256 is not { Length: 64 } rtlSha ||
                 root.ModuleName is not { Length: > 0 } top || !IsExperimentTop(top))
@@ -207,8 +211,11 @@ public static class PhysicalWorkspaceProjection
         bool structurallyInspected = supportedNetlistJson && uniqueNetlist &&
             structuralPreview is { HasSummary: true };
         PhysicalRtlExperimentInput? selectedRtlInput = FindRtlExperimentInput(session, stale);
+        bool hasSelectedRoot = session.SelectedCSharpHlsRootId is not null;
         bool selectedCSharpHlsRoot = selectedRtlInput?.ProducerRootId is not null;
-        bool exactRtlCandidate = selectedCSharpHlsRoot || uniqueRtlCandidate;
+        // An explicitly selected root owns the subject scope. The mere presence
+        // of a unique publication-wide RTL artifact does not resolve that root.
+        bool exactRtlCandidate = hasSelectedRoot ? selectedCSharpHlsRoot : uniqueRtlCandidate;
         PhysicalPrerequisiteState structureState = stale ? PhysicalPrerequisiteState.Stale :
             incomplete ? PhysicalPrerequisiteState.Unknown :
             netlists.Length == 0 ? PhysicalPrerequisiteState.Absent :
@@ -234,12 +241,15 @@ public static class PhysicalWorkspaceProjection
                 rtlCandidates.Length == 0 ? "No SystemVerilog artifact in the accepted manifest." :
                 selectedCSharpHlsRoot ? "Selected Core HLS root " + selectedRtlInput!.ProducerRootId + " binds exact RTL artifact " +
                     selectedRtlInput.ArtifactId + " and module " + selectedRtlInput.ProducerTop + "; candidate only, RTL mapping Unmapped, and no target-bound constraints/library." :
+                hasSelectedRoot ? "Selected Core HLS root has no unique, matching RTL/top candidate; no publication-wide fallback." :
                 rtlCandidates.Length > 1 ? "Multiple SystemVerilog artifacts are present; no exact design top/run binding selects one." :
                 uniqueRtlCandidate ? "One SystemVerilog artifact has exact manifest ID/SHA/length integrity; it remains a candidate, with no admitted top or Source/HWIR lineage." :
                 "The SystemVerilog artifact is not one exact, internally consistent manifest member.",
                 selectedCSharpHlsRoot
                     ? "Keep Stage 8 physical actions blocked until this same publication binds target, constraints and library."
-                    : "Inspect the RTL candidate; require producer-published Source/HWIR/RTL endpoints and exact top/run binding."),
+                    : hasSelectedRoot
+                        ? "Resolve the selected root's exact RTL/top binding before physical inspection or experiment."
+                        : "Inspect the RTL candidate; require producer-published Source/HWIR/RTL endpoints and exact top/run binding."),
             new PhysicalPrerequisite("Synthesis netlist", netlistState,
                 incomplete ? "Inventory exceeds bounded scan; completeness unknown." :
                 netlistState == PhysicalPrerequisiteState.Inspected
