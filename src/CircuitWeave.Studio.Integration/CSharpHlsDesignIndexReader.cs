@@ -46,7 +46,20 @@ public static class CSharpHlsDesignIndexReader
         ReadOnlySpan<byte> locationMapBytes = default,
         IReadOnlyDictionary<string, string>? capturedSourceTexts = null,
         IReadOnlyList<StudioRtlPreview>? rtlPreviews = null,
-        StudioSourceInventory? sourceInventory = null)
+        StudioSourceInventory? sourceInventory = null) =>
+        ReadCore(bytes, artifacts, locationMapBytes, capturedSourceTexts, rtlPreviews, sourceInventory, null);
+
+    // Revalidation in the publication readers uses the same parser but must
+    // not reopen canonical HWIR through the compatibility path.
+    internal static StudioCSharpHlsDesignIndex ReadVerifiedArtifacts(ReadOnlySpan<byte> bytes,
+        StudioWorkspaceSession session, ReadOnlySpan<byte> locationMapBytes) =>
+        ReadCore(bytes, session.Artifacts, locationMapBytes, session.CapturedSourceTexts,
+            session.RtlPreviews, session.SourceInventory, session);
+
+    private static StudioCSharpHlsDesignIndex ReadCore(ReadOnlySpan<byte> bytes,
+        IReadOnlyList<StudioArtifactInspection> artifacts, ReadOnlySpan<byte> locationMapBytes,
+        IReadOnlyDictionary<string, string>? capturedSourceTexts, IReadOnlyList<StudioRtlPreview>? rtlPreviews,
+        StudioSourceInventory? sourceInventory, StudioWorkspaceSession? verifiedSession)
     {
         ArgumentNullException.ThrowIfNull(artifacts);
         if (bytes.Length is < 1 or > MaxBytes)
@@ -108,7 +121,7 @@ public static class CSharpHlsDesignIndexReader
                 throw new InvalidDataException("Root without candidate RTL declares an RTL artifact.");
 
             if (isV3)
-                ValidateSourceHwirMappings(root, artifacts, capturedSourceTexts, sourceInventory);
+                ValidateSourceHwirMappings(root, artifacts, capturedSourceTexts, sourceInventory, verifiedSession);
 
             StudioCSharpHlsRtlLocation? exactLocation = null;
             if (!isV3)
@@ -141,7 +154,7 @@ public static class CSharpHlsDesignIndexReader
 
     private static void ValidateSourceHwirMappings(RootDto root,
         IReadOnlyList<StudioArtifactInspection> artifacts, IReadOnlyDictionary<string, string>? sources,
-        StudioSourceInventory? sourceInventory)
+        StudioSourceInventory? sourceInventory, StudioWorkspaceSession? verifiedSession)
     {
         IReadOnlyList<JsonElement> rows = root.SourceHwirMappings ?? [];
         if (rows.Count > 8192 || root.SourceHwirMappingsOmitted is < 0 or > 100_000)
@@ -161,7 +174,10 @@ public static class CSharpHlsDesignIndexReader
             throw new InvalidDataException("Partial source-to-HWIR mappings require captured source bytes and inventory.");
 
         StudioArtifactInspection hwirArtifact = Unique(artifacts, root.DesignArtifactId!, StudioArtifactKind.HardwareIr);
-        byte[] hwirBytes = ReadBoundedArtifact(hwirArtifact, MaxCanonicalHwirBytes, "canonical HWIR");
+        byte[] hwirBytes = verifiedSession is null
+            ? ReadBoundedArtifact(hwirArtifact, MaxCanonicalHwirBytes, "canonical HWIR")
+            : CSharpHlsVerifiedPublicationArtifact.Read(verifiedSession, hwirArtifact,
+                MaxCanonicalHwirBytes, root.CanonicalHwirSha256!);
         string hwirSha = Sha(hwirBytes);
         if (!EqualDigest(hwirSha, root.CanonicalHwirSha256) ||
             !EqualDigest(hwirSha, hwirArtifact.ActualSha256))
