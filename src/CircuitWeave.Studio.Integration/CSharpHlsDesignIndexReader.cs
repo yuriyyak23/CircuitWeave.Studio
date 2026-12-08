@@ -56,10 +56,27 @@ public static class CSharpHlsDesignIndexReader
         ReadCore(bytes, session.Artifacts, locationMapBytes, session.CapturedSourceTexts,
             session.RtlPreviews, session.SourceInventory, session);
 
+    // The ordinary loader owns these private copies until all parsers finish.
+    // Never use the original inspection path for a captured import.
+    internal static StudioCSharpHlsDesignIndex ReadCapturedArtifacts(ReadOnlySpan<byte> bytes,
+        IReadOnlyList<StudioArtifactInspection> artifacts, ReadOnlySpan<byte> locationMapBytes,
+        IReadOnlyDictionary<string, string>? capturedSourceTexts, IReadOnlyList<StudioRtlPreview>? rtlPreviews,
+        StudioSourceInventory? sourceInventory, IReadOnlyDictionary<string, string> pinnedFiles,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(pinnedFiles);
+        cancellationToken.ThrowIfCancellationRequested();
+        StudioCSharpHlsDesignIndex result = ReadCore(bytes, artifacts, locationMapBytes,
+            capturedSourceTexts, rtlPreviews, sourceInventory, null, pinnedFiles, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        return result;
+    }
+
     private static StudioCSharpHlsDesignIndex ReadCore(ReadOnlySpan<byte> bytes,
         IReadOnlyList<StudioArtifactInspection> artifacts, ReadOnlySpan<byte> locationMapBytes,
         IReadOnlyDictionary<string, string>? capturedSourceTexts, IReadOnlyList<StudioRtlPreview>? rtlPreviews,
-        StudioSourceInventory? sourceInventory, StudioWorkspaceSession? verifiedSession)
+        StudioSourceInventory? sourceInventory, StudioWorkspaceSession? verifiedSession,
+        IReadOnlyDictionary<string, string>? pinnedFiles = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(artifacts);
         if (bytes.Length is < 1 or > MaxBytes)
@@ -122,7 +139,8 @@ public static class CSharpHlsDesignIndexReader
                 throw new InvalidDataException("Root without candidate RTL declares an RTL artifact.");
 
             if (isV3)
-                ValidateSourceHwirMappings(root, artifacts, capturedSourceTexts, sourceInventory, verifiedSession);
+                ValidateSourceHwirMappings(root, artifacts, capturedSourceTexts, sourceInventory,
+                    verifiedSession, pinnedFiles, cancellationToken);
 
             StudioCSharpHlsRtlLocation? exactLocation = null;
             if (!isV3)
@@ -155,8 +173,10 @@ public static class CSharpHlsDesignIndexReader
 
     private static void ValidateSourceHwirMappings(RootDto root,
         IReadOnlyList<StudioArtifactInspection> artifacts, IReadOnlyDictionary<string, string>? sources,
-        StudioSourceInventory? sourceInventory, StudioWorkspaceSession? verifiedSession)
+        StudioSourceInventory? sourceInventory, StudioWorkspaceSession? verifiedSession,
+        IReadOnlyDictionary<string, string>? pinnedFiles, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         IReadOnlyList<JsonElement> rows = root.SourceHwirMappings ?? [];
         if (rows.Count > 8192 || root.SourceHwirMappingsOmitted is < 0 or > 100_000)
             throw new InvalidDataException("Source-to-HWIR mapping count exceeds its bound.");
@@ -175,10 +195,26 @@ public static class CSharpHlsDesignIndexReader
             throw new InvalidDataException("Partial source-to-HWIR mappings require captured source bytes and inventory.");
 
         StudioArtifactInspection hwirArtifact = Unique(artifacts, root.DesignArtifactId!, StudioArtifactKind.HardwareIr);
-        byte[] hwirBytes = verifiedSession is null
-            ? ReadBoundedArtifact(hwirArtifact, MaxCanonicalHwirBytes, "canonical HWIR")
-            : CSharpHlsVerifiedPublicationArtifact.Read(verifiedSession, hwirArtifact,
-                MaxCanonicalHwirBytes, root.CanonicalHwirSha256!);
+        byte[] hwirBytes;
+        if (pinnedFiles is not null)
+        {
+            if (!pinnedFiles.TryGetValue(hwirArtifact.Artifact.Id, out string? capturedPath) ||
+                !Path.IsPathFullyQualified(capturedPath) ||
+                hwirArtifact.ActualSize is < 1 or > MaxCanonicalHwirBytes)
+                throw new InvalidDataException("Canonical HWIR is absent from the bounded captured import.");
+            hwirBytes = StudioWorkspaceLoader.ReadBoundedAsync(capturedPath, MaxCanonicalHwirBytes,
+                cancellationToken).GetAwaiter().GetResult();
+            if (hwirBytes.LongLength != hwirArtifact.ActualSize)
+                throw new InvalidDataException("Captured canonical HWIR size differs from the inspection.");
+        }
+        else
+        {
+            hwirBytes = verifiedSession is null
+                ? ReadBoundedArtifact(hwirArtifact, MaxCanonicalHwirBytes, "canonical HWIR")
+                : CSharpHlsVerifiedPublicationArtifact.Read(verifiedSession, hwirArtifact,
+                    MaxCanonicalHwirBytes, root.CanonicalHwirSha256!);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
         string hwirSha = Sha(hwirBytes);
         if (!EqualDigest(hwirSha, root.CanonicalHwirSha256) ||
             !EqualDigest(hwirSha, hwirArtifact.ActualSha256))

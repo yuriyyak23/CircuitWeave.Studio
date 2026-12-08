@@ -1465,8 +1465,8 @@ public sealed class StudioWorkspaceLoader
                     locationMapBytes = await ReadBoundedAsync(
                         pinnedFiles[CSharpHlsDesignIndexReader.LocationMapArtifactId], 2 * 1024 * 1024,
                         cancellationToken).ConfigureAwait(false);
-                csharpHlsDesignIndex = CSharpHlsDesignIndexReader.Read(indexBytes, inspections,
-                    locationMapBytes, capturedSourceTexts, rtlPreviews, sourceInventory);
+                csharpHlsDesignIndex = CSharpHlsDesignIndexReader.ReadCapturedArtifacts(indexBytes, inspections,
+                    locationMapBytes, capturedSourceTexts, rtlPreviews, sourceInventory, pinnedFiles, cancellationToken);
                 diagnostics.Add(csharpHlsDesignIndex.Roots.Any(root => root.ExactRtlLocation is not null)
                     ? "C# HLS roots are candidate inventory; exact source/HWIR/RTL location candidates are pinned to this publication; verification is NotRun."
                     : "C# HLS roots are candidate inventory; RTL mapping is Unmapped and verification is NotRun.");
