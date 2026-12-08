@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Windows.Automation;
 
 namespace CircuitWeave.Studio.UIv2.NativeE2E;
@@ -31,6 +32,29 @@ internal static class NativePickerCancellationProbe
     private static void ObserveAndCancel(AutomationElement shell, Action openPicker,
         Process? shutdownProcess, Action? whileDraining, Action? processCheckpoint)
     {
+        // One independent observation timeline per invocation. Buffered raw events
+        // are emitted only after the native actions finish/fail, outside polling.
+        // Stopwatch ticks measure observations, not the underlying event times.
+        var trace = new PickerObservationTrace(shutdownProcess is not null);
+        try
+        {
+            ObserveAndCancelCore(shell, openPicker, shutdownProcess, whileDraining, processCheckpoint, trace);
+            trace.Record("probe-returned");
+        }
+        catch (Exception error)
+        {
+            trace.Record("observation-failed", error.GetType().Name);
+            throw;
+        }
+        finally
+        {
+            trace.Write();
+        }
+    }
+
+    private static void ObserveAndCancelCore(AutomationElement shell, Action openPicker,
+        Process? shutdownProcess, Action? whileDraining, Action? processCheckpoint, PickerObservationTrace trace)
+    {
         if (!Environment.UserInteractive)
             throw new InvalidOperationException("Picker observation requires the dedicated interactive test desktop.");
         IntPtr owner = new(shell.Current.NativeWindowHandle);
@@ -47,7 +71,9 @@ internal static class NativePickerCancellationProbe
                 shutdownProcess.MainWindowHandle != owner)
                 throw new InvalidOperationException("Close requires the original caller-owned process and window.");
         }
+        trace.Record("open-invoking");
         openPicker();
+        trace.Record("open-returned");
         IntPtr picker = IntPtr.Zero;
         uint pickerPid = 0;
         AutomationElement? cancel = null;
@@ -82,6 +108,7 @@ internal static class NativePickerCancellationProbe
             cancel = candidate;
             return true;
         }, "foreground Open picker owned by exact shell with unique enabled visible Cancel");
+        trace.Record("owned-picker-observed");
 
         bool SamePendingPicker() => GetForegroundWindow() == picker &&
             GetAncestor(picker, GaRootOwner) == owner && IsWindowVisible(picker) &&
@@ -96,8 +123,10 @@ internal static class NativePickerCancellationProbe
             if (shutdownProcess.HasExited || !SamePendingPicker())
                 throw new InvalidOperationException("Pending picker changed before close dispatch.");
             const uint WmClose = 0x0010;
+            trace.Record("close-post-invoking");
             if (!PostMessage(owner, WmClose, IntPtr.Zero, IntPtr.Zero))
                 throw new InvalidOperationException("WM_CLOSE post failed (Win32 " + Marshal.GetLastWin32Error() + ").");
+            trace.Record("close-post-returned");
             const string closing = "Closing · waiting for owned operations and viewer jobs to return. Dismiss any open native file picker.";
             // A successful post is NOT evidence the handler ran. Observe the
             // actual shell message while the very same picker is still pending.
@@ -114,9 +143,11 @@ internal static class NativePickerCancellationProbe
                 return messages.Count == 1 && messages[0].Current.ProcessId == (int)ownerPid &&
                     !shutdownProcess.HasExited && SamePendingPicker();
             }, "actual Closing/drain status with original picker still pending");
+            trace.Record("closing-ui-observed");
             whileDraining!();
             if (shutdownProcess.HasExited || !SamePendingPicker())
                 throw new InvalidOperationException("Original pending picker did not remain open through drain checkpoint.");
+            trace.Record("drain-checkpoint-observed");
             Console.WriteLine("INFO one WM_CLOSE observed by shell; pending owned picker remains open and process remains alive before Cancel.");
         }
 
@@ -142,27 +173,92 @@ internal static class NativePickerCancellationProbe
             GetForegroundWindow() != picker || GetAncestor(picker, GaRootOwner) != owner)
             throw new InvalidOperationException("Picker Cancel identity changed; refusing invocation.");
         Console.WriteLine($"INFO owned Open picker observed: hwnd=0x{picker.ToInt64():X}, pid={pickerPid}; owner hwnd=0x{owner.ToInt64():X}, pid={ownerPid}.");
+        trace.Record("cancel-invoking");
         ((InvokePattern)pattern).Invoke();
+        trace.Record("cancel-returned");
         if (shutdownProcess is not null)
         {
             // No second close, force termination or fabricated completion.
             // Failure cleanup belongs exclusively to the outer owned harness.
+            bool exitObserved = false, dismissalObserved = false;
             WaitFor(() =>
             {
                 processCheckpoint!();
-                return shutdownProcess.HasExited &&
-                    (!IsWindow(picker) || !IsWindowVisible(picker));
+                bool exited = shutdownProcess.HasExited;
+                if (exited && !exitObserved)
+                {
+                    trace.Record("owned-process-exit-observed");
+                    exitObserved = true;
+                }
+                // Observe both conditions independently, including when one
+                // becomes true before the other. The success predicate is
+                // still both conditions true in the same polling iteration.
+                bool dismissed = !IsWindow(picker) || !IsWindowVisible(picker);
+                if (dismissed && !dismissalObserved)
+                {
+                    trace.Record("picker-dismissal-observed");
+                    dismissalObserved = true;
+                }
+                return exited && dismissed;
             }, "original owned process exited and pending picker dismissed after Cancel");
             if (shutdownProcess.ExitCode != 0)
                 throw new InvalidOperationException("Owned process exited nonzero after picker drain: " + shutdownProcess.ExitCode);
+            trace.Record("owned-zero-exit-confirmed");
             return;
         }
+        bool ordinaryDismissalObserved = false, foregroundObserved = false;
         WaitFor(() =>
         {
             RequireOwner(owner, ownerPid);
-            return GetForegroundWindow() == owner &&
-                (!IsWindow(picker) || !IsWindowVisible(picker));
+            bool foreground = GetForegroundWindow() == owner;
+            if (foreground && !foregroundObserved)
+            {
+                trace.Record("owner-foreground-observed");
+                foregroundObserved = true;
+            }
+            bool dismissed = !IsWindow(picker) || !IsWindowVisible(picker);
+            if (dismissed && !ordinaryDismissalObserved)
+            {
+                trace.Record("picker-dismissal-observed");
+                ordinaryDismissalObserved = true;
+            }
+            return foreground && dismissed;
         }, "picker dismissed and original shell naturally foreground");
+        trace.Record("dismissal-and-foreground-confirmed");
+    }
+
+    // Fixed number of milestones per call; never append per polling iteration.
+    // These are QA diagnostics, not a lifecycle receipt. In particular,
+    // a UI Closing label or picker dismissal does not prove provider cleanup.
+    private sealed class PickerObservationTrace(bool terminal)
+    {
+        private readonly string _id = Guid.NewGuid().ToString("N");
+        private readonly long _origin = Stopwatch.GetTimestamp();
+        private readonly List<(string Phase, long Ticks, string? ErrorType)> _events = [];
+
+        internal void Record(string phase, string? errorType = null) =>
+            _events.Add((phase, Stopwatch.GetTimestamp() - _origin, errorType));
+
+        internal void Write()
+        {
+            for (int i = 0; i < _events.Count; i++)
+            {
+                var item = _events[i];
+                Console.WriteLine(JsonSerializer.Serialize(new
+                {
+                    kind = "native-picker-observation",
+                    observationId = _id,
+                    scenario = terminal ? "pending-picker-shutdown" : "ordinary-picker-cancel",
+                    sequence = i + 1,
+                    phase = item.Phase,
+                    elapsedTicks = item.Ticks,
+                    stopwatchFrequency = Stopwatch.Frequency,
+                    errorType = item.ErrorType,
+                    cleanup = "NotEstablished",
+                    acceptance = "NotEstablished"
+                }));
+            }
+        }
     }
 
     private static void RequireOwner(IntPtr owner, uint pid)
