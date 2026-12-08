@@ -170,6 +170,8 @@ internal static class ContractRequestBoundPolicySmoke
                 ExpectInvalidData(() => Read([.. rows, row]));
                 ExpectInvalidData(() => Read(rows.Select(item => item == row ? WrongRole(row) : item).ToArray()));
             }
+            if (v3)
+                CheckCapturedDesignIndexHwir(index, map, indexRow, hwirRow, rtlRow, mapRow);
             if (!v3)
             {
                 // A wrong-kind reserved map is not equivalent to absence in v2.
@@ -177,6 +179,91 @@ internal static class ContractRequestBoundPolicySmoke
                 ExpectInvalidData(() => Read([.. rows, mapRow]));
             }
         }
+    }
+
+    private static void CheckCapturedDesignIndexHwir(byte[] index, byte[] map,
+        StudioArtifactInspection indexRow, StudioArtifactInspection hwirRow,
+        StudioArtifactInspection rtlRow, StudioArtifactInspection mapRow)
+    {
+        const string source = "public static int F() => 1;";
+        const string sourcePath = "F.cs";
+        string sourceSha = Sha(Encoding.UTF8.GetBytes(source)), identity = new('f', 64);
+        byte[] hwir = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            domain = "CircuitWeave/HWIR/canonical/v1", schemaVersion = "hwir/v0.1",
+            modules = new[] { new { id = "ModuleA", nodes = Array.Empty<object>(),
+                origin = new { path = sourcePath, assembly = "Test", type = "T", member = "F",
+                    identityDigest = identity, role = "Primary", spanStart = 0, spanLength = source.Length,
+                    line = 1, column = 1 } } }
+        });
+        string hwirSha = Sha(hwir);
+        JsonObject partial = JsonNode.Parse(index)!.AsObject();
+        JsonObject root = partial["roots"]![0]!.AsObject();
+        root["symbolIdentitySha256"] = identity;
+        root["sourcePath"] = sourcePath;
+        root["sourceSha256"] = sourceSha;
+        root["designArtifactSha256"] = hwirSha;
+        root["canonicalHwirSha256"] = hwirSha;
+        root["sourceHwirMappingStatus"] = "Partial";
+        root["sourceHwirMappings"] = JsonSerializer.SerializeToNode(new[]
+        {
+            new { sourcePath, sourceSha256 = sourceSha, sourceSpanStart = 0,
+                sourceSpanLength = source.Length, sourceSpanSha256 = sourceSha,
+                sourceLine = 1, sourceColumn = 1, sourceSymbol = "T.F",
+                sourceIdentitySha256 = identity, sourceRole = "Primary", hwirElementKind = "module",
+                hwirElementId = "ModuleA", canonicalHwirSha256 = hwirSha }
+        });
+        byte[] partialBytes = JsonSerializer.SerializeToUtf8Bytes(partial);
+        string directory = Path.Combine(Path.GetTempPath(), "cw-captured-hwir-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            string original = Path.Combine(directory, "original.json");
+            string captured = Path.Combine(directory, "captured.json");
+            File.WriteAllBytes(original, hwir);
+            File.WriteAllBytes(captured, hwir);
+            StudioArtifactInspection Pin(StudioArtifactInspection row, byte[] bytes) =>
+                row with { Artifact = row.Artifact with { Sha256 = Sha(bytes), ByteLength = bytes.LongLength },
+                    ActualSha256 = Sha(bytes), ActualSize = bytes.LongLength };
+            StudioArtifactInspection[] inspections =
+                [Pin(indexRow, partialBytes), Pin(hwirRow, hwir) with { AbsolutePath = original }, rtlRow, mapRow];
+            StudioSourceInventory inventory = new("test", "Release", Snapshot,
+                [new("T", "Test", "Class", 1, [],
+                    [new("M:T.F()", "Method", null, [new(sourcePath, 1, 1)])])],
+                CapturedSourceFiles: [new(sourcePath, sourceSha, Encoding.UTF8.GetByteCount(source), sourcePath)]);
+            Dictionary<string, string> sources = new(StringComparer.Ordinal) { [sourcePath] = source };
+            Dictionary<string, string> pinned = new(StringComparer.Ordinal) { [hwirRow.Artifact.Id] = captured };
+            StudioCSharpHlsDesignIndex Read(CancellationToken token = default) =>
+                CSharpHlsDesignIndexReader.ReadCapturedArtifacts(partialBytes, inspections, map,
+                    sources, null, inventory, pinned, token);
+            Check(Read().DefaultRootId == "A", "captured v3 source-HWIR mapping accepts exact bytes");
+            byte[] mutation = hwir.ToArray();
+            mutation[0] ^= 1;
+            File.WriteAllBytes(original, mutation);
+            Check(Read().DefaultRootId == "A", "same-size original replacement cannot affect captured mapping");
+            File.Delete(original);
+            Check(Read().DefaultRootId == "A", "deleted original is not reopened by captured mapping");
+            File.WriteAllBytes(captured, mutation);
+            ExpectInvalidData(() => Read());
+            File.WriteAllBytes(captured, [.. hwir, (byte)' ']);
+            ExpectInvalidData(() => Read());
+            using (FileStream stream = File.Create(captured))
+                stream.SetLength(32L * 1024 * 1024 + 1);
+            ExpectInvalidData(() => Read());
+            File.WriteAllBytes(captured, hwir);
+            pinned.Clear();
+            File.WriteAllBytes(original, hwir);
+            ExpectInvalidData(() => Read());
+            pinned.Add(hwirRow.Artifact.Id, captured);
+            using CancellationTokenSource cancelled = new();
+            cancelled.Cancel();
+            bool cancelledRead = false;
+            try { _ = Read(cancelled.Token); }
+            catch (OperationCanceledException) { cancelledRead = true; }
+            Check(cancelledRead, "captured design-index reader observes cancellation");
+            Check(Read().DefaultRootId == "A", "captured mapping remains valid after refusal cases");
+        }
+        finally { Directory.Delete(directory, recursive: true); }
     }
 
     private static void CheckVerifiedEvidenceReadAtUse()
