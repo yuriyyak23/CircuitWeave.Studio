@@ -23,6 +23,7 @@ public sealed record EvidenceInspectorSelection(StudioWorkspaceSession Session, 
         StudioWorkspaceSession? currentSession, long currentRevision, bool stale)
     {
         if (stale || snapshot.Stale || !ReferenceEquals(Session, currentSession) ||
+            !snapshot.IsBoundTo(currentSession) ||
             Revision != currentRevision || Revision != snapshot.Revision ||
             !string.Equals(Session.Project.ProjectId, snapshot.ProjectId, StringComparison.Ordinal))
             return null;

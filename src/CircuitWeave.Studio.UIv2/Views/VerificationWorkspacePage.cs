@@ -93,7 +93,8 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         EvidenceReportPage? report = loaded is { } captured &&
             ReferenceEquals(captured.Session, session) &&
             captured.Revision == revision && !Props.Stale &&
-            current?.Identity == captured.Page.Identity ? captured.Page : null;
+            current?.Identity?.SameSelection(captured.Page.Identity, session) == true
+                ? captured.Page : null;
         EvidenceSnapshotDifference? comparison = baseline is null ? null :
             EvidenceTableProjection.Compare(baseline, matrix);
 
