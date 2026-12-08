@@ -17,6 +17,7 @@ internal sealed record GtkWavePreviewSelection(
 internal static class GtkWaveActionPolicy
 {
     public static bool CanPrepare(ToolProfileSnapshot profile, bool loading,
+
         bool currentWorkspace, bool running) =>
         !loading && currentWorkspace && !running &&
         profile.Readiness == ToolReadiness.Configured &&

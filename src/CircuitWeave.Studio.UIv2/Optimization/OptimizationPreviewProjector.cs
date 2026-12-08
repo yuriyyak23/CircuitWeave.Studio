@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
-using CircuitWeave.Studio.Contracts;
-using CircuitWeave.Studio.Integration;
 
 namespace CircuitWeave.Studio.UIv2.Optimization;
 
@@ -54,16 +52,6 @@ public sealed record OptimizationPreviewDocument(
     bool Truncated)
 {
     public bool HasText => State == OptimizationPreviewState.Inspected;
-    // A loader inspection without a complete declared SHA+length remains a
-    // legacy read-only observation, never exact manifest provenance.
-    public bool ExactDeclaredIdentity { get; init; }
-}
-
-public sealed record OptimizationPublicationPreview(
-    IReadOnlyList<OptimizationPreviewDocument> Documents, int? TotalMlirArtifacts,
-    string? RawManifestSha256, string? Refusal)
-{
-    public const string Scope = "Publication-wide MLIR · selected-root / pass / schedule relation NotEstablished";
 }
 
 /// <summary>
@@ -73,8 +61,6 @@ public sealed record OptimizationPublicationPreview(
 public static class OptimizationPreviewProjector
 {
     public const int MaxArtifacts = 96;
-    public const int MaxInventoryItems = 12_000;
-    public const int MaxDecodedPreviews = 8;
     public const int MaxCharacters = 1_000_000;
     public const int MaxLines = 20_000;
     public const int MaxLineCharacters = 384;
@@ -83,72 +69,6 @@ public static class OptimizationPreviewProjector
     public const int MaxSearchLength = 128;
     public const int PageLines = 42;
 
-    /// <summary>
-    /// Projection of an already accepted session, not a loader, hash verifier,
-    /// or execution lock. Refuse an incomplete or ambiguous MLIR catalog as a
-    /// whole instead of showing an arbitrary prefix or matching by path/name.
-    /// </summary>
-    public static OptimizationPublicationPreview CapturePublication(
-        StudioWorkspaceSession session, long acceptedRevision,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-        cancellationToken.ThrowIfCancellationRequested();
-        string? manifestSha = IsSha256(session.ProjectManifestSha256)
-            ? session.ProjectManifestSha256 : null;
-        OptimizationPublicationPreview Refuse(string reason, int? count = null) =>
-            new([], count, manifestSha, reason);
-        if (acceptedRevision < 0 || string.IsNullOrWhiteSpace(session.Project.ProjectId))
-            return Refuse("Invalid accepted publication identity.");
-        if (session.Project.Artifacts.Count > MaxInventoryItems ||
-            session.Artifacts.Count > MaxInventoryItems ||
-            (session.MlirPreviews?.Count ?? 0) > MaxDecodedPreviews)
-            return Refuse("OverBudget: publication inventory or decoded preview count exceeds the review limit.");
-
-        var declared = new Dictionary<string, StudioArtifactReference?>(StringComparer.Ordinal);
-        var inspected = new Dictionary<string, StudioArtifactInspection?>(StringComparer.Ordinal);
-        var mlirIds = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var item in session.Project.Artifacts)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (string.IsNullOrWhiteSpace(item.Id)) return Refuse("Invalid manifest artifact ID.");
-            if (!declared.TryAdd(item.Id, item)) declared[item.Id] = null;
-            if (item.Kind == StudioArtifactKind.Mlir) mlirIds.Add(item.Id);
-        }
-        foreach (var item in session.Artifacts)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (string.IsNullOrWhiteSpace(item.Artifact.Id)) return Refuse("Invalid inspection artifact ID.");
-            if (!inspected.TryAdd(item.Artifact.Id, item)) inspected[item.Artifact.Id] = null;
-            if (item.Artifact.Kind == StudioArtifactKind.Mlir) mlirIds.Add(item.Artifact.Id);
-        }
-        if (mlirIds.Count > MaxArtifacts)
-            return Refuse("OverBudget: MLIR catalog exceeds the review limit; no prefix selected.", mlirIds.Count);
-
-        List<OptimizationArtifactCapture> artifacts = [];
-        foreach (var id in mlirIds.OrderBy(x => x, StringComparer.Ordinal))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!declared.TryGetValue(id, out var reference) || reference is null ||
-                !inspected.TryGetValue(id, out var inspection) || inspection is null ||
-                reference.Kind != StudioArtifactKind.Mlir || inspection.Artifact != reference)
-                return Refuse("Ambiguous, missing or mismatched MLIR manifest / inspection identity.", mlirIds.Count);
-            artifacts.Add(new(id, inspection.AbsolutePath, inspection.ActualSha256,
-                inspection.ActualSize, inspection.HasDeclaredDigest, reference.Sha256, reference.ByteLength));
-        }
-        List<OptimizationPreviewCapture> previews = [];
-        foreach (var preview in session.MlirPreviews ?? [])
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!mlirIds.Contains(preview.ArtifactId))
-                return Refuse("Decoded MLIR preview does not belong to this publication catalog.", mlirIds.Count);
-            previews.Add(new(preview.ArtifactId, preview.AbsolutePath, preview.Sha256,
-                preview.Size, preview.HasDeclaredDigest, preview.Text, preview.UnavailableReason));
-        }
-        return new(Capture(session.Project.ProjectId, acceptedRevision, artifacts, previews,
-            cancellationToken), mlirIds.Count, manifestSha, null);
-    }
-
     public static IReadOnlyList<OptimizationPreviewDocument> Capture(
         string projectId, long acceptedRevision,
         IEnumerable<OptimizationArtifactCapture> artifacts,
@@ -156,14 +76,8 @@ public static class OptimizationPreviewProjector
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(artifacts);
-        cancellationToken.ThrowIfCancellationRequested();
-        // Inspect one extra item before accepting a complete bounded catalog.
-        // A duplicate outside the former prefix must not become selectable.
-        OptimizationArtifactCapture[] source = artifacts.Take(MaxArtifacts + 1).ToArray();
-        cancellationToken.ThrowIfCancellationRequested();
-        OptimizationPreviewCapture[] captured = (previews ?? []).Take(MaxDecodedPreviews + 1).ToArray();
-        cancellationToken.ThrowIfCancellationRequested();
-        if (source.Length > MaxArtifacts || captured.Length > MaxDecodedPreviews) return [];
+        OptimizationArtifactCapture[] source = artifacts.Take(MaxArtifacts).ToArray();
+        OptimizationPreviewCapture[] captured = (previews ?? []).Take(MaxArtifacts + 1).ToArray();
         Dictionary<string, int> counts = source.GroupBy(a => a.ArtifactId ?? "", StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         List<OptimizationPreviewDocument> result = new List<OptimizationPreviewDocument>(source.Length);
@@ -192,8 +106,7 @@ public static class OptimizationPreviewProjector
                 continue;
             }
 
-            if (artifact.HasDeclaredDigest != (artifact.DeclaredSha256 is not null) ||
-                (artifact.HasDeclaredDigest && !IsSha256(artifact.DeclaredSha256)) ||
+            if ((artifact.HasDeclaredDigest && !IsSha256(artifact.DeclaredSha256)) ||
                 (artifact.DeclaredSha256 is not null &&
                  !SameDigest(artifact.DeclaredSha256, artifact.ActualSha256)) ||
                 (artifact.DeclaredSize is { } declaredSize && declaredSize != artifact.ActualSize))
@@ -225,12 +138,6 @@ public static class OptimizationPreviewProjector
                 continue;
             }
 
-            if (preview.Text is not null && !string.IsNullOrEmpty(preview.UnavailableReason))
-            {
-                result.Add(Refuse("Contradictory decoded MLIR preview: text and refusal both present."));
-                continue;
-            }
-
             if (preview.Text is null)
             {
                 result.Add(Refuse(string.IsNullOrWhiteSpace(preview.UnavailableReason)
@@ -241,17 +148,15 @@ public static class OptimizationPreviewProjector
 
             // The admitted loader enforces a 1 MB UTF-8 preview limit.
             // Do not accept an unbounded substitute via another consumer.
-            if (preview.Text.Length > MaxCharacters || artifact.ActualSize > MaxCharacters ||
-                preview.Text.Contains('\0'))
+            if (preview.Text.Length > 1_000_000)
             {
-                result.Add(Refuse("MLIR decoded text or raw bytes exceed the preview limit, or contain binary data."));
+                result.Add(Refuse("MLIR decoded text exceeds the admitted preview limit."));
                 continue;
             }
 
             result.Add(ProjectText(key, artifact, preview.Text, cancellationToken));
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
         return result.AsReadOnly();
     }
 
@@ -302,16 +207,10 @@ public static class OptimizationPreviewProjector
         bool truncated = limit < text.Length || cursor < limit ||
             clippedLine || omittedFinalLine;
 
-        cancellationToken.ThrowIfCancellationRequested();
-        bool exact = artifact.HasDeclaredDigest && artifact.DeclaredSize == artifact.ActualSize;
         return new(key, artifact.AbsolutePath, artifact.ActualSize, artifact.HasDeclaredDigest,
             OptimizationPreviewState.Inspected,
-            (exact ? "Exact declared MLIR SHA+size" : "Inspected MLIR only · exact declared SHA+size NotEstablished") +
-                " · lexical outline only · execution NotRun / no admitted pass journal",
-            lines.AsReadOnly(), markers.AsReadOnly(), truncated)
-        {
-            ExactDeclaredIdentity = exact
-        };
+            "Accepted MLIR bytes · lexical outline only · execution NotRun / no admitted pass journal",
+            lines.AsReadOnly(), markers.AsReadOnly(), truncated);
     }
 
     private static bool IsLexicalMarker(string line)

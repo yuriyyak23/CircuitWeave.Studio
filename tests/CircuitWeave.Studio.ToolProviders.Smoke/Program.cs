@@ -1195,6 +1195,7 @@ if (args.Length == 1 && args[0] == "--csharp-hls-run-policy-smoke")
 {
     RunRequestBoundPolicySmoke();
     CSharpHlsRunPolicySmoke.Run();
+    BaseRunPolicyBoundaryMatrix.Run();
     return;
 }
 
@@ -4885,9 +4886,12 @@ if (args.Length == 1 && args[0] == "--validate-startup")
     return;
 }
 
-// BASE: run the same synthetic request-bound suite in the default full smoke.
+// BASE: run both synthetic request-bound and boundary suites in the default full smoke.
 if (args.Length == 0)
+{
     RunRequestBoundPolicySmoke();
+    BaseRunPolicyBoundaryMatrix.Run();
+}
 
 await PipeLifecycleSmoke.RunAsync();
 assertions += await IverilogRuntimeSmoke.RunAsync();

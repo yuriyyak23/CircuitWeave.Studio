@@ -62,12 +62,43 @@ internal static class SourceAdmissionProjection
 
         var root = selected[0];
         Add("Selected design root", root.RootId);
-        Add("Published module name", root.ModuleName);
-        Add("HWIR graph top ID", session.Graph.TopModuleId);
+        Add("Root status (producer)", root.Status is "CandidateHwirPublished" or "NeedsContract" or "Refused"
+            ? root.Status : "Unknown / unsupported");
+        Add("RTL status (producer)", root.RtlStatus is "CandidateOnly" or "NotRun" or "Refused"
+            ? root.RtlStatus : "Unknown / unsupported");
         Add("Root diagnostic (producer)", root.Code);
         Add("RTL diagnostic (producer)", root.RtlCode);
-        Add("HWIR artifact identity", ArtifactIdentity(session, root.HwirArtifactId, root.HwirSha256, StudioArtifactKind.HardwareIr));
-        Add("RTL artifact identity", ArtifactIdentity(session, root.RtlArtifactId, root.RtlSha256, StudioArtifactKind.SystemVerilog));
+
+        // A retained receipt describes a publication, not every root as a
+        // published design. Keep the selected root's status and raw/canonical
+        // digest domains distinct; never substitute a sibling's artifacts.
+        bool published = root.Status == "CandidateHwirPublished" &&
+            !string.IsNullOrWhiteSpace(root.ModuleName) && IsHex(root.CanonicalHwirSha256, 64);
+        bool hwirInspected = false;
+        string hwir = published
+            ? ArtifactIdentity(session, root.HwirArtifactId, root.HwirSha256, StudioArtifactKind.HardwareIr, out hwirInspected)
+            : (root.Status is "NeedsContract" or "Refused") &&
+                root.HwirArtifactId is null && root.HwirSha256 is null && root.CanonicalHwirSha256 is null
+                ? "Not published for selected root"
+                : "Unavailable · inconsistent root status or HWIR pins";
+        Add("Published module name", hwirInspected ? root.ModuleName : null);
+        Add("HWIR graph top ID", hwirInspected ? session.Graph.TopModuleId : null);
+        Add("HWIR artifact identity", hwir);
+        Add("Canonical HWIR SHA-256 (root)", hwirInspected
+            ? root.CanonicalHwirSha256 + " · producer-reported canonical domain"
+            : "Not established");
+
+        string rtl = root.RtlStatus switch
+        {
+            "NotRun" or "Refused" when root.RtlArtifactId is null && root.RtlSha256 is null =>
+                "Not published for selected root",
+            "CandidateOnly" when hwirInspected && receipt.RtlCandidatePublished &&
+                root.RtlArtifactId is string rtlId &&
+                receipt.RtlArtifactIds.Count(id => id == rtlId) == 1 =>
+                ArtifactIdentity(session, rtlId, root.RtlSha256, StudioArtifactKind.SystemVerilog, out _),
+            _ => "Unavailable · inconsistent selected-root RTL status or receipt pins"
+        };
+        Add("RTL artifact identity", rtl);
         Add("Source to RTL mapping", "Unmapped by this projection · requires accepted exact relation");
         return rows.AsReadOnly();
     }
@@ -143,20 +174,22 @@ internal static class SourceAdmissionProjection
         IsHex(value, 64) ? value! : "Not published or invalid";
 
     private static string ArtifactIdentity(StudioWorkspaceSession session, string? id, string? digest,
-        StudioArtifactKind expectedKind)
+        StudioArtifactKind expectedKind, out bool inspected)
     {
-        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(digest))
-            return "Not published for selected root";
+        inspected = false;
+        if (string.IsNullOrWhiteSpace(id) || !IsHex(digest, 64))
+            return "Unavailable · missing or invalid published artifact pins";
         var matches = session.Artifacts.Where(item => item.Artifact.Id == id).Take(2).ToArray();
         if (matches.Length != 1 || matches[0].Artifact.Kind != expectedKind ||
             session.Project.Artifacts.Count(item => item.Id == id) != 1 ||
             !session.Project.Artifacts.Contains(matches[0].Artifact) ||
             !matches[0].HasDeclaredDigest ||
-            matches[0].ActualSize <= 0 ||
+            matches[0].ActualSize is <= 0 or > 32L * 1024 * 1024 ||
             matches[0].Artifact.ByteLength != matches[0].ActualSize ||
             !SameDigest(digest, matches[0].Artifact.Sha256) ||
             !SameDigest(digest, matches[0].ActualSha256))
             return "Unavailable · missing or mismatched inspected identity";
+        inspected = true;
         return id + " · inspected byte identity only";
     }
 
