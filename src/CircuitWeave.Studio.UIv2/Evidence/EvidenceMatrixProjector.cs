@@ -13,9 +13,23 @@ public enum EvidenceArtifactState { Absent, Inspected, Unsupported, Stale }
 public sealed record EvidenceRowIdentity(
     string ProjectId, long Revision, string ArtifactId, string Sha256, string ViewKind)
 {
+    // A report key is presentation custody, not an independent evidence grant.
+    // Weak binding avoids keeping a previous full workspace alive in Compare.
+    internal WeakReference<StudioWorkspaceSession>? SessionPin { get; init; }
+
+    internal bool IsBoundTo(StudioWorkspaceSession? session) =>
+        session is not null && SessionPin is not null &&
+        SessionPin.TryGetTarget(out var accepted) && ReferenceEquals(accepted, session);
+
+    internal bool SameSelection(EvidenceRowIdentity other, StudioWorkspaceSession? session) =>
+        IsBoundTo(session) && other.IsBoundTo(session) &&
+        ProjectId == other.ProjectId && Revision == other.Revision &&
+        ArtifactId == other.ArtifactId && ViewKind == other.ViewKind &&
+        string.Equals(Sha256, other.Sha256, StringComparison.OrdinalIgnoreCase);
+
     public bool IsCurrent(StudioWorkspaceSession? session, long revision, bool stale)
     {
-        if (stale || session is null || Revision != revision ||
+        if (stale || session is null || !IsBoundTo(session) || Revision != revision ||
             !string.Equals(ProjectId, session.Project.ProjectId, StringComparison.Ordinal) ||
             ViewKind != "VerificationReport") return false;
         StudioArtifactInspection[] matches = session.Artifacts.Where(a =>
@@ -55,6 +69,12 @@ public sealed record EvidenceMatrixSnapshot(
     IReadOnlyList<EvidenceMatrixRow> Rows, int TotalRows, bool Truncated,
     string ProjectId, long Revision, bool Stale)
 {
+    internal WeakReference<StudioWorkspaceSession>? SessionPin { get; init; }
+
+    internal bool IsBoundTo(StudioWorkspaceSession? session) =>
+        session is not null && SessionPin is not null &&
+        SessionPin.TryGetTarget(out var accepted) && ReferenceEquals(accepted, session);
+
     public IReadOnlyList<EvidenceMatrixRow> Filter(EvidenceMethod? method, EvidenceRowStatus? status) =>
         Rows.Where(row => (!method.HasValue || row.Method == method.Value) &&
                           (!status.HasValue || row.Status == status.Value)).ToArray();
@@ -147,6 +167,7 @@ public static class EvidenceMatrixProjector
                 EvidenceRowStatus.NotRun, "Open a validated studio.project.json.", "None")],
                 1, false, "", revision, stale);
 
+        var sessionPin = new WeakReference<StudioWorkspaceSession>(session);
         List<EvidenceMatrixRow> rows = new List<EvidenceMatrixRow>();
         StudioArtifactInspection[] reported = session.Artifacts.Where(x =>
             IsVerificationReport(x.Artifact)).ToArray();
@@ -176,7 +197,8 @@ public static class EvidenceMatrixProjector
                 "Golden/RTL relation, target/clock/mode, assumptions and complete proof coverage.";
             if (stale) reason = "Stale: previous accepted publication retained; refresh the project before inspecting.";
             EvidenceRowIdentity? identity = admitted ? new(projectId, revision,
-                report!.Artifact.Id, report.ActualSha256, "VerificationReport") : null;
+                report!.Artifact.Id, report.ActualSha256, "VerificationReport")
+                { SessionPin = sessionPin } : null;
             rows.Add(new EvidenceMatrixRow("formal:" + candidate.ArtifactId + ":" + entry.index, identity,
                 "Property IDs: Unknown (not exposed by candidate summary)",
                 candidate.ProofScopeId + " (producer-declared, not independently bound)",
@@ -207,7 +229,7 @@ public static class EvidenceMatrixProjector
             bool selectable = pinned;
             rows.Add(new EvidenceMatrixRow("report:" + report.Artifact.Id,
                 selectable ? new(projectId, revision, report.Artifact.Id,
-                    report.ActualSha256, "VerificationReport") : null,
+                    report.ActualSha256, "VerificationReport") { SessionPin = sessionPin } : null,
                 "Raw verification report",
                 "Unknown (no independently admitted claim/scope)", EvidenceMethod.Unknown,
                 "Inspected report bytes only", "No independent verifier contract",
@@ -232,7 +254,7 @@ public static class EvidenceMatrixProjector
                 "None"));
         int total = rows.Count;
         return new(rows.Take(MaxRows).ToArray(), total, total > MaxRows,
-            projectId, revision, stale);
+            projectId, revision, stale) { SessionPin = sessionPin };
     }
 }
 

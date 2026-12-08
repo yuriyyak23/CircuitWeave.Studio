@@ -87,6 +87,13 @@ internal static class EvidenceS07Smoke
                   diagnostic.Resolve(blockedMatrix with { Rows = [blockedRow, blockedRow] },
                       blockedSession, 7, false) is null,
                 "S07 diagnostic selection rejects replacement sessions, stale revisions and duplicate keys");
+            var replacementBlocked = blockedSession with { };
+            var replacementBlockedMatrix = EvidenceMatrixProjector.Build(replacementBlocked, 7, false);
+            check(diagnostic.Resolve(replacementBlockedMatrix, blockedSession, 7, false) is null &&
+                  diagnostic.PrepareDiagnosticCopy(replacementBlockedMatrix, blockedSession, 7, false) is null &&
+                  diagnostic.Resolve(EvidenceMatrixProjector.Build(blockedSession, 7, false),
+                      blockedSession, 7, false) is not null,
+                "S07 diagnostic cannot consume replacement matrix with identical project/revision/key");
 
             var copyMatrix = blockedMatrix with
             {
@@ -131,18 +138,47 @@ internal static class EvidenceS07Smoke
                 catch (ArgumentOutOfRangeException) { return true; }
             }
 
+            // Test-only rebinding for metadata negatives: do not let the new
+            // session-instance guard mask any earlier role/digest/path assertions.
+            EvidenceRowIdentity BoundForTest(EvidenceRowIdentity key, StudioWorkspaceSession s) =>
+                key with { SessionPin = new WeakReference<StudioWorkspaceSession>(s) };
+            bool RefusesMetadata(EvidenceRowIdentity key, StudioWorkspaceSession s,
+                long revision, bool stale) => Refuses(BoundForTest(key, s), s, revision, stale);
+
+            var sameSessionKey = EvidenceMatrixProjector.Build(session, 7, false).Rows.Single().Identity!;
+            var replacementSession = session with { };
+            var replacementKey = EvidenceMatrixProjector.Build(replacementSession, 7, false).Rows.Single().Identity!;
+            check(!ReferenceEquals(session, replacementSession) &&
+                  selected.SameSelection(sameSessionKey, session) &&
+                  sameSessionKey.IsCurrent(session, 7, false) &&
+                  displayed.Identity.SameSelection(sameSessionKey, session),
+                "S07 same-session re-projection keeps report selection and loaded page current");
+            check(!selected.IsCurrent(replacementSession, 7, false) &&
+                  !selected.SameSelection(replacementKey, replacementSession) &&
+                  Refuses(selected, replacementSession, 7, false) &&
+                  replacementKey.IsCurrent(replacementSession, 7, false) &&
+                  !replacementKey.IsCurrent(session, 7, false),
+                "S07 identical report bytes and revision do not authorize a replacement session");
+            var unbound = new EvidenceRowIdentity(session.Project.ProjectId, 7,
+                artifact.Id, actualSha, "VerificationReport");
+            check(!unbound.IsCurrent(session, 7, false) && Refuses(unbound, session, 7, false),
+                "S07 a scalar report identity without session custody is not readable");
+            check(EvidenceTableProjection.Compare(projected,
+                    EvidenceMatrixProjector.Build(replacementSession, 7, false)).ExactMatches == 1,
+                "S07 historical identical-byte comparison remains available without current selection custody");
+
             check(Refuses(selected, session, 8, false) &&
                   Refuses(selected, session, 7, true),
                 "S07 report cannot survive stale epoch or revision");
-            check(Refuses(selected, session with
+            check(RefusesMetadata(selected, session with
             {
                 Artifacts = [inspected with { ActualSize = bytes.Length + 1 }]
             }, 7, false), "S07 wrong admitted size fails closed");
-            check(Refuses(selected, session with
+            check(RefusesMetadata(selected, session with
             {
                 Artifacts = [inspected with { ActualSha256 = otherSha }]
             }, 7, false), "S07 wrong admitted SHA fails closed");
-            check(Refuses(selected, session with
+            check(RefusesMetadata(selected, session with
             {
                 Project = project with { Artifacts = [artifact, artifact] }
             }, 7, false), "S07 duplicate report identity fails closed");
@@ -151,8 +187,8 @@ internal static class EvidenceS07Smoke
             {
                 Project = project with { Artifacts = [artifact, sameIdOther] }
             };
-            check(!selected.IsCurrent(duplicateManifestId, 7, false) &&
-                Refuses(selected, duplicateManifestId, 7, false) &&
+            check(!BoundForTest(selected, duplicateManifestId).IsCurrent(duplicateManifestId, 7, false) &&
+                RefusesMetadata(selected, duplicateManifestId, 7, false) &&
                 EvidenceMatrixProjector.Build(duplicateManifestId, 7, false).Rows.Single().Identity is null,
                 "S07 distinct manifest entries with same ID cannot authorize direct or matrix inspection");
 
@@ -163,7 +199,7 @@ internal static class EvidenceS07Smoke
             var duplicateRows = EvidenceMatrixProjector.Build(duplicateInspection, 7, false).Rows;
             check(duplicateRows.Count == 1 && duplicateRows[0].Status == EvidenceRowStatus.Blocked &&
                 duplicateRows[0].Identity is null && duplicateRows[0].ReportSha256 is null &&
-                Refuses(selected, duplicateInspection, 7, false),
+                RefusesMetadata(selected, duplicateInspection, 7, false),
                 "S07 duplicate raw report IDs give one blocked diagnostic, not arbitrary selectable bytes");
 
             foreach (string media in new[] { "nextpnr/fpga-text/v1", "NEXTPNR/unknown",
@@ -175,8 +211,8 @@ internal static class EvidenceS07Smoke
                     Project = project with { Artifacts = [physical] },
                     Artifacts = [inspected with { Artifact = physical }]
                 };
-                check(!selected.IsCurrent(physicalSession, 7, false) &&
-                    Refuses(selected, physicalSession, 7, false) &&
+                check(!BoundForTest(selected, physicalSession).IsCurrent(physicalSession, 7, false) &&
+                    RefusesMetadata(selected, physicalSession, 7, false) &&
                     EvidenceMatrixProjector.Build(physicalSession, 7, false).Rows.Single().Identity is null,
                     "S07 physical report namespace cannot bypass matrix via direct reader");
             }
@@ -186,8 +222,8 @@ internal static class EvidenceS07Smoke
                 Project = project with { Artifacts = [nonReport] },
                 Artifacts = [inspected with { Artifact = nonReport }]
             };
-            check(!selected.IsCurrent(nonReportSession, 7, false) &&
-                Refuses(selected, nonReportSession, 7, false),
+            check(!BoundForTest(selected, nonReportSession).IsCurrent(nonReportSession, 7, false) &&
+                RefusesMetadata(selected, nonReportSession, 7, false),
                 "S07 report identity cannot authorize another artifact kind");
 
             var receipt = new StudioArtifactReference("receipt-1", StudioArtifactKind.CandidateRunProvenance,
@@ -202,8 +238,11 @@ internal static class EvidenceS07Smoke
                 Artifacts = [inspected, receiptInspection],
                 FormalRunCandidates = [candidate]
             };
-            check(selected.IsCurrent(candidateSession, 7, false) &&
-                EvidenceMatrixProjector.Build(candidateSession, 7, false).Rows.Single().Status == EvidenceRowStatus.Unqualified,
+            var candidateRow = EvidenceMatrixProjector.Build(candidateSession, 7, false).Rows.Single();
+            var candidateKey = candidateRow.Identity!;
+            check(candidateKey.IsCurrent(candidateSession, 7, false) &&
+                !selected.IsCurrent(candidateSession, 7, false) &&
+                candidateRow.Status == EvidenceRowStatus.Unqualified,
                 "S07 exact candidate metadata stays inspectable and unqualified");
             foreach (var changed in new[]
             {
@@ -214,13 +253,14 @@ internal static class EvidenceS07Smoke
                 candidateSession with { Project = project with { Artifacts = [artifact, receipt, receipt with { RelativePath = "reports/other-receipt.json" }] } }
             })
             {
-                check(!selected.IsCurrent(changed, 7, false) && Refuses(selected, changed, 7, false) &&
+                check(!BoundForTest(candidateKey, changed).IsCurrent(changed, 7, false) &&
+                    RefusesMetadata(candidateKey, changed, 7, false) &&
                     EvidenceMatrixProjector.Build(changed, 7, false).Rows.All(r =>
                         r.Identity is null && r.Status == EvidenceRowStatus.Blocked),
                     "S07 inconsistent candidate cannot bypass receipt binding through direct raw reader");
             }
 
-            check(Refuses(selected, session with
+            check(RefusesMetadata(selected, session with
             {
                 Artifacts = [inspected with { AbsolutePath = Path.Combine(root, "outside.json") }]
             }, 7, false), "S07 changed path cannot escape accepted root");
