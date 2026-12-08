@@ -55,8 +55,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     {
         StudioWorkspaceSession? session = Props.Session;
         StudioVcdTimeline? timeline = session?.Timeline;
-        (double viewportWidth, Action<double> setViewportWidth) = UseState(1000d);
-        bool compactViewport = SimulationWorkspaceLayoutProjection.IsCompact(viewportWidth);
+        (bool compactViewport, Action<bool> setCompactViewport) = UseState(false);
         (Prepared? prepared, Action<Prepared?> setPrepared) = UseState<Prepared?>(null);
         (string? error, Action<string?> setError) = UseState<string?>(null);
         (string query, Action<string> setQuery) = UseState("");
@@ -1146,9 +1145,10 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                 ).Padding(8))).Grid(row: 1, column: 0)
         ).OnSizeChanged((_, args) =>
         {
-            double nextWidth = args.NewSize.Width;
-            if (double.IsFinite(nextWidth) && Math.Abs(nextWidth - viewportWidth) >= 1)
-                setViewportWidth(nextWidth);
+            bool nextCompact = SimulationWorkspaceLayoutProjection.ResolveCompact(
+                args.NewSize.Width, compactViewport);
+            if (nextCompact != compactViewport)
+                setCompactViewport(nextCompact);
         });
     }
 
