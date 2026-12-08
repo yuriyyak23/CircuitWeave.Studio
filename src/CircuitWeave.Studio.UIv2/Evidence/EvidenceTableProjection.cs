@@ -13,6 +13,8 @@ public sealed record EvidenceReportDelta(string ArtifactId, string Sha256,
 public sealed record EvidenceSnapshotDifference(int ExactMatches, int OnlyLeft,
     int OnlyRight, bool SameProject, bool SameRevision, string Explanation)
 {
+    public bool InventoryComplete { get; init; } = true;
+    public int TotalChangedRows { get; init; }
     public IReadOnlyList<EvidenceReportDelta> ChangedRows { get; init; } = [];
 }
 
@@ -98,6 +100,14 @@ public static class EvidenceTableProjection
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
         bool sameProject = string.Equals(left.ProjectId, right.ProjectId, StringComparison.Ordinal);
+        if (left.Truncated || right.Truncated || left.InventoryRefused || right.InventoryRefused ||
+            left.Rows.Count != left.TotalRows || right.Rows.Count != right.TotalRows ||
+            left.Rows.Count > EvidenceMatrixProjector.MaxRows || right.Rows.Count > EvidenceMatrixProjector.MaxRows)
+            return new(0, 0, 0, sameProject, sameProject && left.Revision == right.Revision,
+                "Comparison unavailable: at least one evidence inventory is incomplete. " +
+                "Visible rows cannot establish missing or identical reports.")
+                { InventoryComplete = false };
+
         // Duplicated row identities are ambiguous and never joined.
         static (string ProjectId, string ArtifactId, string Digest, string ViewKind) Key(
             EvidenceMatrixRow row) =>
@@ -129,6 +139,7 @@ public static class EvidenceTableProjection
             "Unmatched or duplicated claims have NO established identity relation. " +
             "Statement/scope/status changes are display diffs, not hardware proof.")
         {
+            TotalChangedRows = changes.Count,
             ChangedRows = changes.OrderBy(d => d.ArtifactId, StringComparer.Ordinal)
                 .Take(32).ToArray()
         };

@@ -31,7 +31,8 @@ public sealed record EvidenceRowIdentity(
     {
         if (stale || session is null || !IsBoundTo(session) || Revision != revision ||
             !string.Equals(ProjectId, session.Project.ProjectId, StringComparison.Ordinal) ||
-            ViewKind != "VerificationReport") return false;
+            ViewKind != "VerificationReport" ||
+            !EvidenceMatrixProjector.WithinInventoryBudget(session)) return false;
         StudioArtifactInspection[] matches = session.Artifacts.Where(a =>
             string.Equals(a.Artifact.Id, ArtifactId, StringComparison.Ordinal)).Take(2).ToArray();
         return matches.Length == 1 &&
@@ -69,6 +70,7 @@ public sealed record EvidenceMatrixSnapshot(
     IReadOnlyList<EvidenceMatrixRow> Rows, int TotalRows, bool Truncated,
     string ProjectId, long Revision, bool Stale)
 {
+    public bool InventoryRefused { get; init; }
     internal WeakReference<StudioWorkspaceSession>? SessionPin { get; init; }
 
     internal bool IsBoundTo(StudioWorkspaceSession? session) =>
@@ -87,6 +89,39 @@ public sealed record EvidenceMatrixSnapshot(
 public static class EvidenceMatrixProjector
 {
     public const int MaxRows = 128;
+    // UI inventory ceiling, aligned with the S04 projection; not a wire limit.
+    public const int MaxInventoryItems = 12_000;
+
+    internal static bool WithinInventoryBudget(StudioWorkspaceSession session) =>
+        session.Project.Artifacts.Count <= MaxInventoryItems &&
+        session.Artifacts.Count <= MaxInventoryItems &&
+        (session.FormalRunCandidates?.Count ?? 0) <= MaxInventoryItems;
+
+    // Index ALL bounded identities before selecting the display prefix. A
+    // duplicate beyond MaxRows must still invalidate the visible report.
+    private sealed class Inventory(StudioWorkspaceSession session)
+    {
+        private readonly ILookup<string, StudioArtifactInspection> _inspections =
+            session.Artifacts.ToLookup(x => x.Artifact.Id, StringComparer.Ordinal);
+        private readonly ILookup<string, StudioArtifactReference> _manifest =
+            session.Project.Artifacts.ToLookup(x => x.Id, StringComparer.Ordinal);
+        public ILookup<string, StudioFormalRunCandidate> ByReceipt { get; } =
+            (session.FormalRunCandidates ?? []).ToLookup(x => x.ArtifactId, StringComparer.Ordinal);
+        public ILookup<string, StudioFormalRunCandidate> ByReport { get; } =
+            (session.FormalRunCandidates ?? []).ToLookup(x => x.ReportArtifactId, StringComparer.Ordinal);
+
+        public StudioArtifactInspection? Unique(string id)
+        {
+            var matches = _inspections[id];
+            return matches.Count() == 1 ? matches.First() : null;
+        }
+
+        public bool IsManifestMember(StudioArtifactInspection item)
+        {
+            var matches = _manifest[item.Artifact.Id];
+            return matches.Count() == 1 && matches.First() == item.Artifact;
+        }
+    }
 
     public static bool IsPinned(StudioArtifactInspection item) =>
         item.HasDeclaredDigest && IsSha(item.Artifact.Sha256) && IsSha(item.ActualSha256) &&
@@ -105,12 +140,6 @@ public static class EvidenceMatrixProjector
     private static string KnownDigest(string? digest) =>
         IsSha(digest) ? digest! + " (producer metadata; not attested)" : "Unknown";
 
-    private static StudioArtifactInspection? Unique(StudioWorkspaceSession session, string id)
-    {
-        StudioArtifactInspection[] hits = session.Artifacts.Where(x => x.Artifact.Id == id).Take(2).ToArray();
-        return hits.Length == 1 ? hits[0] : null;
-    }
-
     // Physical report namespaces belong to S08, even when a format/version is
     // unsupported or differently cased. Never route them to the S07 text parser.
     internal static bool IsVerificationReport(StudioArtifactReference artifact) =>
@@ -120,28 +149,28 @@ public static class EvidenceMatrixProjector
         !(artifact.MediaType?.StartsWith("openroad/", StringComparison.OrdinalIgnoreCase) ?? false) &&
         !(artifact.MediaType?.StartsWith("nextpnr/", StringComparison.OrdinalIgnoreCase) ?? false);
 
-    private static bool ExactReport(StudioWorkspaceSession session, StudioArtifactInspection report,
+    private static bool ExactReport(Inventory inventory, StudioArtifactInspection report,
         string digest) =>
         IsVerificationReport(report.Artifact) &&
-        Unique(session, report.Artifact.Id) == report &&
-        IsManifestMember(session, report) && IsPinned(report) &&
+        inventory.Unique(report.Artifact.Id) == report &&
+        inventory.IsManifestMember(report) && IsPinned(report) &&
         string.Equals(report.ActualSha256, digest, StringComparison.OrdinalIgnoreCase);
 
     // One consistency rule for the matrix, identity resolution and direct read.
     // These are already-loaded candidate metadata checks, NOT receipt admission.
-    private static string? CandidateBlockReason(StudioWorkspaceSession session,
-        StudioFormalRunCandidate candidate, IReadOnlyList<StudioFormalRunCandidate> candidates)
+    private static string? CandidateBlockReason(Inventory inventory,
+        StudioFormalRunCandidate candidate)
     {
-        if (candidates.Count(x => x.ArtifactId == candidate.ArtifactId) != 1 ||
-            candidates.Count(x => x.ReportArtifactId == candidate.ReportArtifactId) != 1)
+        if (inventory.ByReceipt[candidate.ArtifactId].Count() != 1 ||
+            inventory.ByReport[candidate.ReportArtifactId].Count() != 1)
             return "Blocked: duplicate candidate or report identity.";
-        var receipt = Unique(session, candidate.ArtifactId);
+        var receipt = inventory.Unique(candidate.ArtifactId);
         if (receipt?.Artifact.Kind != StudioArtifactKind.CandidateRunProvenance ||
-            !IsManifestMember(session, receipt) || !IsPinned(receipt) ||
+            !inventory.IsManifestMember(receipt) || !IsPinned(receipt) ||
             !string.Equals(receipt.ActualSha256, candidate.ReceiptSha256, StringComparison.OrdinalIgnoreCase))
             return "Blocked: candidate receipt is missing, ambiguous or has mismatched identity, SHA-256 or size.";
-        var report = Unique(session, candidate.ReportArtifactId);
-        if (report is null || !ExactReport(session, report, candidate.ReportSha256))
+        var report = inventory.Unique(candidate.ReportArtifactId);
+        if (report is null || !ExactReport(inventory, report, candidate.ReportSha256))
             return "Blocked: formal report is missing, ambiguous or has mismatched identity, SHA-256 or size.";
         return null;
     }
@@ -149,13 +178,14 @@ public static class EvidenceMatrixProjector
     internal static bool CanInspectReport(StudioWorkspaceSession session,
         StudioArtifactInspection report, string digest)
     {
-        if (!ExactReport(session, report, digest)) return false;
-        IReadOnlyList<StudioFormalRunCandidate> candidates = session.FormalRunCandidates ?? [];
-        var associated = candidates.Where(c => c.ReportArtifactId == report.Artifact.Id).Take(2).ToArray();
+        if (!WithinInventoryBudget(session)) return false;
+        var inventory = new Inventory(session);
+        if (!ExactReport(inventory, report, digest)) return false;
+        var associated = inventory.ByReport[report.Artifact.Id].Take(2).ToArray();
         // Opaque raw reports can be inspected without a claim. A declared but
         // inconsistent candidate must not fall back to raw report inspection.
         return associated.Length == 0 || (associated.Length == 1 &&
-            CandidateBlockReason(session, associated[0], candidates) is null);
+            CandidateBlockReason(inventory, associated[0]) is null);
     }
 
     public static EvidenceMatrixSnapshot Build(StudioWorkspaceSession? session,
@@ -168,12 +198,22 @@ public static class EvidenceMatrixProjector
                 1, false, "", revision, stale);
 
         var sessionPin = new WeakReference<StudioWorkspaceSession>(session);
-        List<EvidenceMatrixRow> rows = new List<EvidenceMatrixRow>();
-        StudioArtifactInspection[] reported = session.Artifacts.Where(x =>
-            IsVerificationReport(x.Artifact)).ToArray();
-        StudioFormalRunCandidate[] candidates = session.FormalRunCandidates?.ToArray() ?? [];
-        HashSet<string> referenced = new HashSet<string>(candidates.Select(x => x.ReportArtifactId),
-            StringComparer.Ordinal);
+        if (!WithinInventoryBudget(session))
+            return new([new EvidenceMatrixRow("inventory-refused", null,
+                "Evidence inventory refused", "Unknown", EvidenceMethod.Unknown,
+                "NotRun", "NotRun", EvidenceRowStatus.Blocked,
+                "Blocked: manifest, inspection or candidate inventory exceeds the " +
+                MaxInventoryItems + " item UI budget; no report identity admitted.", "Unknown")],
+                0, true, session.Project.ProjectId, revision, stale)
+                { SessionPin = sessionPin, InventoryRefused = true };
+
+        var inventory = new Inventory(session);
+        List<EvidenceMatrixRow> rows = new List<EvidenceMatrixRow>(MaxRows);
+        IReadOnlyList<StudioFormalRunCandidate> candidates = session.FormalRunCandidates ?? [];
+        var rawGroups = session.Artifacts.Where(x => IsVerificationReport(x.Artifact))
+            .GroupBy(x => x.Artifact.Id, StringComparer.Ordinal)
+            .Where(group => !inventory.ByReport.Contains(group.Key)).ToArray();
+        int total = candidates.Count + rawGroups.Length;
         string projectId = session.Project.ProjectId;
         string source = KnownDigest(session.BuildState?.SourceDigest);
         string hwir = KnownDigest(session.BuildState?.HwirDigest);
@@ -184,11 +224,11 @@ public static class EvidenceMatrixProjector
             " (producer metadata; target digest, clock and mode Unknown)";
 
         foreach ((StudioFormalRunCandidate candidate, int index) entry in candidates.Select((candidate, index) => (candidate, index))
-                     .OrderBy(x => x.candidate.ArtifactId, StringComparer.Ordinal))
+                     .OrderBy(x => x.candidate.ArtifactId, StringComparer.Ordinal).Take(MaxRows))
         {
             StudioFormalRunCandidate candidate = entry.candidate;
-            StudioArtifactInspection? report = Unique(session, candidate.ReportArtifactId);
-            string? blocked = CandidateBlockReason(session, candidate, candidates);
+            StudioArtifactInspection? report = inventory.Unique(candidate.ReportArtifactId);
+            string? blocked = CandidateBlockReason(inventory, candidate);
             bool admitted = blocked is null;
             EvidenceArtifactState artifactState = stale ? EvidenceArtifactState.Stale :
                 admitted ? EvidenceArtifactState.Inspected : EvidenceArtifactState.Unsupported;
@@ -218,14 +258,13 @@ public static class EvidenceMatrixProjector
             });
         }
 
-        foreach (var group in reported.GroupBy(x => x.Artifact.Id, StringComparer.Ordinal)
-                     .OrderBy(x => x.Key, StringComparer.Ordinal))
+        foreach (var group in rawGroups.OrderBy(x => x.Key, StringComparer.Ordinal)
+                     .Take(MaxRows - rows.Count))
         {
-            if (referenced.Contains(group.Key)) continue;
             // Keep one diagnostic row per ambiguous raw ID, never pick a
             // duplicate as the selectable identity.
             StudioArtifactInspection report = group.First();
-            bool pinned = group.Count() == 1 && ExactReport(session, report, report.ActualSha256);
+            bool pinned = group.Count() == 1 && ExactReport(inventory, report, report.ActualSha256);
             bool selectable = pinned;
             rows.Add(new EvidenceMatrixRow("report:" + report.Artifact.Id,
                 selectable ? new(projectId, revision, report.Artifact.Id,
@@ -252,8 +291,7 @@ public static class EvidenceMatrixProjector
                 EvidenceRowStatus.NotRun,
                 "No verification report or formal candidate is published in this snapshot.",
                 "None"));
-        int total = rows.Count;
-        return new(rows.Take(MaxRows).ToArray(), total, total > MaxRows,
+        return new(rows.ToArray(), Math.Max(1, total), total > MaxRows,
             projectId, revision, stale) { SessionPin = sessionPin };
     }
 }
