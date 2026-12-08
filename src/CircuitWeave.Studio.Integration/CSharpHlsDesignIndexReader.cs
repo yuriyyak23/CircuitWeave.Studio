@@ -79,12 +79,13 @@ public static class CSharpHlsDesignIndexReader
         if (!bytes.SequenceEqual(canonicalIndex)) throw new InvalidDataException("C# HLS design index is not canonical.");
 
         bool isV3 = index.Schema == SchemaV3;
-        StudioArtifactInspection[] maps = artifacts.Where(x => x.Artifact.Id == LocationMapArtifactId &&
-            x.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance).ToArray();
+        // A reserved ID is unique across roles, not just within its expected kind.
+        StudioArtifactInspection[] maps = artifacts.Where(x => x.Artifact.Id == LocationMapArtifactId).Take(2).ToArray();
         LocationMapDto? map = null;
         if (isV3)
         {
-            if (maps.Length != 1 || locationMapBytes.IsEmpty)
+            if (maps.Length != 1 || maps[0].Artifact.Kind != StudioArtifactKind.CandidateRunProvenance ||
+                locationMapBytes.IsEmpty)
                 throw new InvalidDataException("C# HLS design-index v3 requires one admitted RTL location map.");
             if (locationMapBytes.Length > MaxBytes) throw new InvalidDataException("RTL location map exceeds its 2 MiB bound.");
             RequireSha(locationMapBytes, maps[0].ActualSha256, "RTL location map");
@@ -636,8 +637,9 @@ public static class CSharpHlsDesignIndexReader
 
     private static StudioArtifactInspection Unique(IReadOnlyList<StudioArtifactInspection> artifacts, string id, StudioArtifactKind kind)
     {
-        StudioArtifactInspection[] found = artifacts.Where(x => x.Artifact.Id == id && x.Artifact.Kind == kind).Take(2).ToArray();
-        return found.Length == 1 ? found[0] : throw new InvalidDataException("Expected one manifest-admitted " + id + " artifact.");
+        StudioArtifactInspection[] found = artifacts.Where(x => x.Artifact.Id == id).Take(2).ToArray();
+        return found.Length == 1 && found[0].Artifact.Kind == kind
+            ? found[0] : throw new InvalidDataException("Expected one manifest-admitted " + id + " artifact of the required role.");
     }
     private static void RequireArtifact(IReadOnlyList<StudioArtifactInspection> artifacts, string? id,
         StudioArtifactKind kind, string? sha, string role)
