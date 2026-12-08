@@ -116,6 +116,46 @@ internal static class ShellModePreferenceGrammarSmoke
             () => { unknownEntered++; return Task.CompletedTask; }, _ => { }, UiLanguage.English).GetAwaiter().GetResult();
         Check(unknownEntered == 0 && !RunPolicyPresentation.CanStartImportProducer(null), "absent assessment fail closed");
 
+        // Omission must be a compile-time error at the nested capture boundary.
+        // Null remains an explicit legacy request, not an implicit default.
+        var captureModeParameter = typeof(CircuitWeave.Studio.UIv2.Import.CSharpHlsBuildCoordinator)
+            .GetMethod(nameof(CircuitWeave.Studio.UIv2.Import.CSharpHlsBuildCoordinator.RunApprovedFromCaptureAsync))!
+            .GetParameters().Single(parameter => parameter.Name == "requestedMode");
+        Check(!captureModeParameter.IsOptional && !captureModeParameter.HasDefaultValue &&
+            captureModeParameter.ParameterType == typeof(StudioCSharpHlsValidationMode?),
+            "nested capture requires explicitly supplied nullable requested mode");
+
+        // Deliberately invalid host arguments: no host, approval or process may be reached.
+        // For explicit legacy, callback validation is the first non-policy guard.
+        bool legacyReachedCallbackValidation = false;
+        try
+        {
+            CircuitWeave.Studio.UIv2.Import.CSharpHlsBuildCoordinator.RunApprovedFromCaptureAsync(
+                null!, null!, default, "", default, null!, System.Threading.CancellationToken.None,
+                requestedMode: null).GetAwaiter().GetResult();
+        }
+        catch (ArgumentNullException ex) when (ex.ParamName == "approve")
+        {
+            legacyReachedCallbackValidation = true;
+        }
+        Check(legacyReachedCallbackValidation, "explicit legacy capture reaches callback validation without host");
+
+        foreach (var explicitMode in RunPolicyPresentation.Modes.Append((StudioCSharpHlsValidationMode)99))
+        {
+            bool refusedBeforeCallbackValidation = false;
+            try
+            {
+                CircuitWeave.Studio.UIv2.Import.CSharpHlsBuildCoordinator.RunApprovedFromCaptureAsync(
+                    null!, null!, default, "", default, null!, System.Threading.CancellationToken.None,
+                    requestedMode: explicitMode).GetAwaiter().GetResult();
+            }
+            catch (StudioRunPolicyRouteRefusedException ex)
+            {
+                refusedBeforeCallbackValidation = ex.Status == CSharpHlsRunPolicyCompatibility.AssessRoute(explicitMode);
+            }
+            Check(refusedBeforeCallbackValidation, "nested capture refuses before callback validation " + explicitMode);
+        }
+
         // Test-only opaque identifiers and pins; production never manufactures these.
         var scope = new StudioRunPolicyCapabilityScope(StudioCSharpHlsValidationMode.Prototype,
             "test-semantic", "test-execution", "test-target", "test-stage", "test-tool", "test-version",
