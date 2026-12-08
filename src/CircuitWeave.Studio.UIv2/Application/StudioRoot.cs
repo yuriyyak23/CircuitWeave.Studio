@@ -1994,6 +1994,7 @@ internal sealed class StudioRoot : Component
             var nativeWindow = ReactorApp.PrimaryWindow?.NativeWindow;
             var appWindow = nativeWindow?.AppWindow;
             bool allowClose = false;
+            bool closeEffectRetired = false;
             async void OnClosing(Microsoft.UI.Windowing.AppWindow sender,
                 Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
             {
@@ -2029,7 +2030,24 @@ internal sealed class StudioRoot : Component
                         setMessage("Cleanup unconfirmed · host inspection required. Close again to exit without a cleanup claim.");
                         return;
                     }
-                    ReactorApp.UIDispatcher?.TryEnqueue(() => nativeWindow?.Close());
+                    if (closeEffectRetired) return;
+                    Func<Action, bool>? enqueueClose = ReactorApp.UIDispatcher is { } dispatcher
+                        ? callback => dispatcher.TryEnqueue(() => callback()) : null;
+                    Action? requestClose = nativeWindow is null ? null : () =>
+                    {
+                        if (!closeEffectRetired) nativeWindow.Close();
+                    };
+                    if (!ShutdownCloseDelivery.TrySchedule(enqueueClose, requestClose, failure =>
+                        {
+                            if (!closeEffectRetired)
+                                setMessage("Automatic window close failed (" + failure.GetType().Name +
+                                    ") · close again to exit.");
+                        }, out Exception? enqueueFailure) && !closeEffectRetired)
+                    {
+                        string reason = enqueueFailure is null ? "dispatcher unavailable or enqueue rejected"
+                            : enqueueFailure.GetType().Name;
+                        setMessage("Automatic window close was not queued (" + reason + ") · close again to exit.");
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -2044,6 +2062,7 @@ internal sealed class StudioRoot : Component
                     ? WorkspaceOpenKind.Solution : WorkspaceOpenKind.Publication));
             return () =>
             {
+                closeEffectRetired = true;
                 if (appWindow is not null) appWindow.Closing -= OnClosing;
                 DisposeManifestWatcher();
                 _bindingChoiceGate.Dispose();
