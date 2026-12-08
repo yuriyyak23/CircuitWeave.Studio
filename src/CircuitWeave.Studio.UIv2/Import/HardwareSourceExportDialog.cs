@@ -127,7 +127,10 @@ internal static class HardwareSourceExportDialog
         Button exportAndRun = new Button { Content = "Export and run Intel 8080 ADD candidate", IsEnabled = false };
         Button cancelBridge = new Button { Content = "Cancel Bridge run", IsEnabled = false };
         // Freeze the requested route for this dialog; preference changes affect only a new dialog.
-        StudioRunPolicyRouteStatus producerRoute = RunPolicyPresentation.AssessImportProducer(requestedMode);
+        // No independently selected capability scope/pins or passive observation are available here.
+        // Do not discover tools or manufacture a matching scope to enable a route.
+        StudioRunPolicyCapabilityAssessment producerRoute = RunPolicyPresentation.AssessImportProducer(
+            requestedMode, DateTimeOffset.UtcNow);
         bool producerRouteAvailable = RunPolicyPresentation.CanStartImportProducer(producerRoute);
         string producerRouteReason = RunPolicyPresentation.ImportProducerReason(producerRoute, language);
         bool coreHlsProfileFilesPresent = producerRouteAvailable && sampleDirectory is not null &&
@@ -1077,7 +1080,7 @@ internal static class HardwareSourceExportDialog
         {
             Text = "Requested validation mode: " + requestedModeLabel +
                 " · effective mode: " + effectiveModeLabel +
-                (producerRouteAvailable ? string.Empty : " · " + producerRouteReason),
+                " · " + producerRouteReason,
             TextWrapping = TextWrapping.Wrap
         });
         header.Children.Add(new TextBlock { Text = "Analyze approves the displayed folders for reading. Passive inventory is incomplete; no MSBuild, restore or compiler is run.", TextWrapping = TextWrapping.Wrap });

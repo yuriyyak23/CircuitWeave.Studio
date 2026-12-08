@@ -25,35 +25,77 @@ internal static class RunPolicyPresentation
         _ => (StudioCSharpHlsValidationMode)99
     };
 
-    // Eligibility for existing strict import actions, not a run grant.
-    // Preserve the typed refusal; never reinterpret an explicit mode as omission.
-    public static StudioRunPolicyRouteStatus AssessImportProducer(StudioCSharpHlsValidationMode? requestedMode) =>
-        CSharpHlsRunPolicyCompatibility.AssessRoute(requestedMode);
+    // The full passive assessment is frozen for the dialog. Do not reduce
+    // it to a bare requested mode: null with policy data is NOT legacy intent.
+    // The caller supplies independent expectations or leaves them absent.
+    public static StudioRunPolicyCapabilityAssessment AssessImportProducer(
+        StudioCSharpHlsValidationMode? requestedMode, DateTimeOffset now,
+        StudioRunPolicyCapabilityScope? scope = null, StudioRunPolicyCapabilityPins? expectedPins = null,
+        StudioRunPolicyPassiveCapability? observation = null) =>
+        CSharpHlsRunPolicyCapability.Assess(requestedMode, scope, expectedPins, observation, now);
 
-    public static bool CanStartImportProducer(StudioRunPolicyRouteStatus route) =>
-        route == StudioRunPolicyRouteStatus.LegacyStrictRouteSupported;
+    public static bool CanStartImportProducer(StudioRunPolicyCapabilityAssessment? assessment) =>
+        assessment is { RouteStatus: StudioRunPolicyRouteStatus.LegacyStrictRouteSupported,
+            Diagnostic: StudioRunPolicyCapabilityDiagnostic.LegacyRouteOnly };
 
-    public static string ImportProducerReason(StudioRunPolicyRouteStatus route, UiLanguage language) => route switch
+    public static string ImportProducerReason(StudioRunPolicyCapabilityAssessment? assessment, UiLanguage language)
     {
-        StudioRunPolicyRouteStatus.LegacyStrictRouteSupported => UiStrings.Label(
-            "Existing strict producer actions only; action-specific prerequisites and checks still apply.",
-            "Только существующие строгие маршруты; обязательны отдельные предусловия и проверки запуска.", language),
-        StudioRunPolicyRouteStatus.PolicyPublicationUnavailable => UiStrings.Label(
-            "Blocked · NotRun. Producer action unavailable for this requested mode. No automatic fallback.",
-            "Заблокирован · NotRun. Запуск недоступен для запрошенного режима. Без автоматического fallback.", language),
-        _ => UiStrings.Label(
-            "Refused · invalid requested mode. Choose a valid preference and reopen import. No automatic fallback.",
-            "Отказ · недопустимый запрошенный режим. Выберите допустимую настройку и откройте импорт заново. Без автоматического fallback.", language)
+        string route = assessment?.RouteStatus switch
+        {
+            StudioRunPolicyRouteStatus.LegacyStrictRouteSupported when CanStartImportProducer(assessment) => UiStrings.Label(
+                "Existing strict producer actions only; action-specific prerequisites and checks still apply.",
+                "Только существующие строгие маршруты; обязательны отдельные предусловия и проверки запуска.", language),
+            StudioRunPolicyRouteStatus.PolicyPublicationUnavailable => UiStrings.Label(
+                "Blocked · NotRun. Producer action unavailable for this requested mode. No automatic fallback.",
+                "Заблокирован · NotRun. Запуск недоступен для запрошенного режима. Без автоматического fallback.", language),
+            _ => UiStrings.Label(
+                "Refused · invalid requested mode or inconsistent policy data. Reopen import with a valid intent. No automatic fallback.",
+                "Отказ · недопустимый режим или противоречивые данные политики. Откройте импорт с допустимым запросом. Без автоматического fallback.", language)
+        };
+        return route + " · " + (assessment is null
+            ? UiStrings.Label("AssessmentUnavailable: no assessment.", "AssessmentUnavailable: оценка отсутствует.", language)
+            : assessment.Diagnostic + ": " + CapabilityDiagnosticReason(assessment.Diagnostic, language));
+    }
+
+    // Localized diagnostic vocabulary, not another capability resolver.
+    // Never infer installation, support, approval, effective mode or qualification.
+    public static string CapabilityDiagnosticReason(StudioRunPolicyCapabilityDiagnostic diagnostic, UiLanguage language) => diagnostic switch
+    {
+        StudioRunPolicyCapabilityDiagnostic.LegacyRouteOnly => UiStrings.Label(
+            "No explicit policy data; existing strict route only.", "Нет явных данных политики; только существующий строгий маршрут.", language),
+        StudioRunPolicyCapabilityDiagnostic.InvalidRequestedMode => UiStrings.Label(
+            "Invalid mode or policy data supplied with legacy intent.", "Недопустимый режим или данные политики при legacy-запросе.", language),
+        StudioRunPolicyCapabilityDiagnostic.ScopeNotSelected => UiStrings.Label(
+            "No exact capability scope selected.", "Точная область capability не выбрана.", language),
+        StudioRunPolicyCapabilityDiagnostic.InvalidScope => UiStrings.Label(
+            "Selected capability scope is invalid.", "Выбранная область capability недопустима.", language),
+        StudioRunPolicyCapabilityDiagnostic.UnsupportedPolicySchema => UiStrings.Label(
+            "Policy schema is unsupported.", "Версия схемы политики не поддерживается.", language),
+        StudioRunPolicyCapabilityDiagnostic.ExpectedPinsUnavailable => UiStrings.Label(
+            "Independent expected runtime pins are missing or invalid.", "Независимые ожидаемые pins среды отсутствуют или недопустимы.", language),
+        StudioRunPolicyCapabilityDiagnostic.PassiveObservationUnavailable => UiStrings.Label(
+            "No passive observation supplied.", "Пассивное наблюдение не предоставлено.", language),
+        StudioRunPolicyCapabilityDiagnostic.InvalidPassiveObservation => UiStrings.Label(
+            "Passive observation is invalid.", "Пассивное наблюдение недопустимо.", language),
+        StudioRunPolicyCapabilityDiagnostic.ScopeMismatch => UiStrings.Label(
+            "Observed scope differs from the selected scope.", "Наблюдаемая область отличается от выбранной.", language),
+        StudioRunPolicyCapabilityDiagnostic.RuntimePinsMismatch => UiStrings.Label(
+            "Observed runtime pins differ from independent expectations.", "Наблюдаемые pins среды отличаются от независимых ожиданий.", language),
+        StudioRunPolicyCapabilityDiagnostic.ObservationNotCurrent => UiStrings.Label(
+            "Passive observation is not current; freshness is not authorization.", "Пассивное наблюдение неактуально; актуальность не является разрешением.", language),
+        StudioRunPolicyCapabilityDiagnostic.PassiveMatchUnapproved => UiStrings.Label(
+            "Passive match only; no approved capability or execution grant.", "Только пассивное совпадение; нет утверждённой capability или разрешения запуска.", language),
+        _ => UiStrings.Label("Unknown capability diagnostic; no approval established.", "Неизвестная диагностика capability; разрешение не установлено.", language)
     };
 
+    // Preserve the assessed route and diagnostic through the actual action gate.
     // The delegate includes the entire action, including its exclusive lease.
-    // No action-specific picker, profile read, export or host on refusal.
-    public static Task RunImportProducerActionAsync(StudioRunPolicyRouteStatus route,
+    public static Task RunImportProducerActionAsync(StudioRunPolicyCapabilityAssessment? assessment,
         Func<Task> action, Action<string> refuse, UiLanguage language)
     {
-        if (!CanStartImportProducer(route))
+        if (!CanStartImportProducer(assessment))
         {
-            refuse(ImportProducerReason(route, language));
+            refuse(ImportProducerReason(assessment, language));
             return Task.CompletedTask;
         }
         return action();
