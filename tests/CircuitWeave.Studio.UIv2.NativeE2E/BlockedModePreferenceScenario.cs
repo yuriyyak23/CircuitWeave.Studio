@@ -113,6 +113,51 @@ internal static class BlockedModePreferenceScenario
         Console.WriteLine("NotRun: timed loader cancellation, close while picker pending, superseded ticket, actual Narrator speech, visual contrast/focus rendering, keyboard-only entry/exit of full wizard, RU keyboard traversal, central stage viewport and full DPI/resize matrix, full process lifetime/isolation, persisted restart, artifact-byte retention, live producer and release acceptance.");
     }
 
+    // Terminal opt-in case: caller owns the exact launched, pinned process
+    // and its failure cleanup. Do not call the ordinary idle-close path after
+    // this method returns; success requires the original process already exited.
+    internal static void RunPendingPickerShutdown(AutomationElement shell, Process ownedProcess,
+        bool disposableAccountConfirmed, Action openSettings, Func<HashSet<string>> captureKnownProcesses)
+    {
+        if (!disposableAccountConfirmed || !Environment.UserInteractive)
+            throw new InvalidOperationException("Pending picker shutdown requires a confirmed dedicated interactive account.");
+        _ = ownedProcess.Handle;
+        ownedProcess.Refresh();
+        if (ownedProcess.HasExited || ownedProcess.Id != shell.Current.ProcessId ||
+            ownedProcess.MainWindowHandle != new IntPtr(shell.Current.NativeWindowHandle))
+            throw new InvalidOperationException("Pending picker shutdown requires the exact caller-owned shell process.");
+        RequireForeground(shell);
+        AssertAcceptedSample(shell);
+        HashSet<string> baseline = new(captureKnownProcesses(), StringComparer.OrdinalIgnoreCase);
+        if (baseline.Count != 0)
+            throw new InvalidOperationException("Pending picker shutdown requires no existing known EDA processes.");
+        void CheckProcesses() => AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
+        OpenPreferences(shell, openSettings);
+        AssertSelection(shell, LegacyEn, false, false);
+        Choose(shell, "Qualification", false);
+        AssertSelection(shell, "Qualification", false, true);
+        Invoke(shell, "Next setup step");
+        RequireName(shell, "Setup step 3 of 6");
+        string path = ReadAcceptedPathLabel(shell, "Accepted project: ");
+        const string picker = "Choose publication with Windows picker…";
+        FocusNamedButton(shell, picker);
+        AssertAcceptedSample(shell);
+        CheckProcesses();
+        NativePickerCancellationProbe.CloseWithPendingPicker(shell, ownedProcess,
+            () => Invoke(shell, picker), () =>
+            {
+                AssertAcceptedSample(shell);
+                if (!ReadAcceptedPathLabel(shell, "Accepted project: ").Equals(path, StringComparison.Ordinal))
+                    throw new InvalidOperationException("Accepted path changed while close was draining the pending picker.");
+                CheckProcesses();
+            }, CheckProcesses);
+        if (!ownedProcess.HasExited || ownedProcess.ExitCode != 0)
+            throw new InvalidOperationException("Pending picker shutdown did not observe normal owned process exit.");
+        CheckProcesses();
+        Console.WriteLine("PASS pending publication picker shutdown: observed Closing/drain while picker remained pending, same snapshot/path labels before dismiss, then natural zero-exit of original owned process after Cancel; no second close or kill.");
+        Console.WriteLine("NotRun: internal lease counts, preference bytes after exit, timed loader cancellation, late commit, superseded ticket, active provider/viewer cleanup, continuous process/OS isolation and release acceptance.");
+    }
+
     private static void CancelPublicationPickerWithDraft(AutomationElement shell,
         string requestedMode, bool russian, int repetitions, Action checkpoint)
     {
