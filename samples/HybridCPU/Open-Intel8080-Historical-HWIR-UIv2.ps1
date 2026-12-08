@@ -132,29 +132,135 @@ if ($index.schema -ne 'circuitweave.studio.intel8080-run-evidence-index/v1' -or
     throw '8080 evidence index schema, run identity, or fail-closed stage statuses changed.'
 }
 
+if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
+    $latestCoreRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot $index.coreRepositoryRelativePath))
+    $latestRoot = Resolve-ContainedDirectory $latestCoreRoot $index.freshestAvailableRun.runDirectoryRelativePath 'Freshest available run directory'
+    $latestManifestPin = [pscustomobject]@{
+        path = $index.freshestAvailableRun.runManifest.path
+        byteLength = $index.freshestAvailableRun.runManifest.byteLength
+        sha256 = $index.freshestAvailableRun.runManifest.sha256
+    }
+    $latestManifestPath = Assert-FilePin $latestRoot $latestManifestPin 'Freshest available run manifest'
+    $latestManifest = Get-Content -LiteralPath $latestManifestPath -Raw | ConvertFrom-Json
+    if ($latestManifest.runId -ne $index.freshestAvailableRun.runId -or
+        $latestManifest.candidateHandoff.status -ne 'CandidateOnly' -or
+        $latestManifest.candidateHandoff.canonicalHwirStatus -ne 'NotRun' -or
+        $latestManifest.candidateHandoff.sourceRevision -ne 'NotEstablished' -or
+        $latestManifest.msbuildImportObservation.sdkClosureComplete -ne $false -or
+        $latestManifest.cscAnalyzerCrosswalk.status -ne 'Refused' -or
+        $latestManifest.cscAnalyzerCrosswalk.accepted -ne $false) {
+        throw 'Freshest available run manifest identity or fail-closed statuses changed.'
+    }
+    if ($index.freshestAvailableRun.sourcePinDisposition -ne 'ApprovedSnapshotPin' -or
+        $latestManifest.sourcePinDisposition -ne 'ApprovedSnapshotPin' -or
+        $index.freshestAvailableRun.sourceTreeSha256 -ne '2b683885b75fed35339b020296989d57fab913a8a74824ce872dc40de54d9d21') {
+        throw 'Freshest run no longer identifies the approved full-root source snapshot pin.'
+    }
+    $latestRestorePath = Assert-FilePin $latestRoot $index.freshestAvailableRun.restoreReceipt 'Freshest-run offline restore receipt'
+    $latestRestore = Get-Content -LiteralPath $latestRestorePath -Raw | ConvertFrom-Json
+    if ($latestRestore.sourcePinDisposition -ne 'ApprovedSnapshotPin' -or
+        $latestRestore.sourceTreeSha256 -ne $index.freshestAvailableRun.sourceTreeSha256 -or
+        $latestRestore.sourceTreeSha256After -ne $index.freshestAvailableRun.sourceTreeSha256 -or
+        $latestRestore.ExitCode -ne 0 -or $latestRestore.Status -ne 'CandidateOnly' -or
+        $latestRestore.AppContainerProfileDeleted -ne $true -or $latestRestore.JobClosed -ne $true -or
+        $latestRestore.AclsRestored -ne $true) {
+        throw 'Freshest-run restore receipt does not match the approved source pin and isolated successful restore.'
+    }
+    $latestGeneratedReceiptPath = Assert-FilePin $latestRoot $index.freshestAvailableRun.generatedOutputCaptureReceipt 'Freshest-run Csc generated-output receipt'
+    $latestGeneratedReceipt = Get-Content -LiteralPath $latestGeneratedReceiptPath -Raw | ConvertFrom-Json
+    if ($latestManifest.generatedOutputCapture.status -ne 'DiagnosticOnly/NotAdmitted' -or
+        $latestManifest.generatedOutputCapture.receipt.sha256 -ne $index.freshestAvailableRun.generatedOutputCaptureReceipt.sha256 -or
+        $latestGeneratedReceipt.qualification -ne 'DiagnosticOnly' -or
+        $latestGeneratedReceipt.admission -ne 'NotAdmitted' -or
+        $latestGeneratedReceipt.childExitCode -ne 0 -or
+        $latestGeneratedReceipt.executableSha256 -ne '54933132213103c0ae1ce877cc4f4f162402880d66a9a6ca92ba41045bbf55fe' -or
+        @($latestGeneratedReceipt.files).Count -ne 0 -or
+        $index.freshestAvailableRun.generatedOutputCaptureReceipt.acceptedZeroOutput -ne 'NotEstablished') {
+        throw 'Freshest-run Csc generated-output receipt does not match its diagnostic-only zero-file observation.'
+    }
+    Write-Host 'Freshest-run approved source root, isolated restore, and Csc output receipt pins verified; zero output remains unsigned/unaccepted.'
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'diagnosticCrosswalkV2') {
+        $latestCrosswalkPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.diagnosticCrosswalkV2 'Freshest-run DiagnosticOnly v2 crosswalk'
+        $latestReceiptPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.diagnosticCrosswalkReceipt 'Freshest-run DiagnosticOnly v2 receipt'
+        $latestCrosswalk = Get-Content -LiteralPath $latestCrosswalkPath -Raw | ConvertFrom-Json
+        $latestReceipt = Get-Content -LiteralPath $latestReceiptPath -Raw | ConvertFrom-Json
+        if ($latestCrosswalk.schema -ne 'circuitweave.csharp-hls-csc-analyzer-crosswalk/v2' -or
+            $latestCrosswalk.qualification -ne 'DiagnosticOnly' -or $latestCrosswalk.admission -ne 'NotAdmitted' -or
+            $latestCrosswalk.pins.runId -ne $latestManifest.runId -or
+            $latestCrosswalk.pins.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $latestCrosswalk.cscAnalyzerRowsCoverage -ne 'Complete' -or
+            $latestCrosswalk.evaluatedProjectAnalyzerCoverage -ne 'Incomplete' -or
+            $latestCrosswalk.dependencyClosure -ne 'NotEstablished' -or
+            $latestReceipt.qualification -ne 'DiagnosticOnly' -or $latestReceipt.admission -ne 'NotAdmitted' -or
+            $latestReceipt.crosswalk.sha256 -ne $index.freshestAvailableRun.diagnosticCrosswalkV2.sha256) {
+            throw 'Freshest-run diagnostic sidecar or receipt does not match the pinned manifest and status fields.'
+        }
+        Write-Host 'Freshest-run v2 analyzer crosswalk/receipt pins verified: DiagnosticOnly/NotAdmitted; project analyzer coverage Incomplete; dependency closure NotEstablished.'
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'strictRefusal') {
+        $refusal = $index.freshestAvailableRun.strictRefusal
+        if ($refusal.captureSha256 -ne $latestManifest.sdkProjectCapture.sha256 -or
+            $refusal.expectedCode -ne 'CWHLS1017' -or $refusal.exitCode -ne 2 -or
+            $refusal.operation -ne 'csharp-hls bind-companion' -or
+            $refusal.outputPresent -ne $false -or
+            (Test-Path -LiteralPath (Join-Path $latestCoreRoot $refusal.requestOutputPath))) {
+            throw 'Freshest-run strict refusal is not bound to the captured project bytes or emitted an output.'
+        }
+        $refusalReceiptPath = Assert-FilePin $latestCoreRoot ([pscustomobject]@{
+            path = $refusal.receiptPath
+            byteLength = $refusal.receiptByteLength
+            sha256 = $refusal.receiptSha256
+        }) 'Freshest-run strict refusal receipt'
+        $refusalReceipt = Get-Content -LiteralPath $refusalReceiptPath -Raw | ConvertFrom-Json
+        if ($refusalReceipt.schema -ne 'circuitweave.csharp-hls-strict-refusal-observation/v1' -or
+            $refusalReceipt.qualification -ne 'DiagnosticOnly' -or $refusalReceipt.admission -ne 'NotAdmitted' -or
+            $refusalReceipt.signature -ne 'Absent' -or $refusalReceipt.runId -ne $latestManifest.runId -or
+            $refusalReceipt.operation -ne $refusal.operation -or
+            $refusalReceipt.capture.sha256 -ne $latestManifest.sdkProjectCapture.sha256 -or
+            $refusalReceipt.result.exitCode -ne 2 -or $refusalReceipt.result.code -ne 'CWHLS1017' -or
+            $refusalReceipt.result.outputPresent -ne $false -or
+            $refusalReceipt.result.log.sha256 -ne $refusal.logSha256 -or
+            $refusalReceipt.result.log.byteLength -ne $refusal.logByteLength) {
+            throw 'Freshest-run refusal receipt does not bind the exact run, capture, result, and log.'
+        }
+        $refusalLogPath = Assert-FilePin $latestCoreRoot ([pscustomobject]@{
+            path = $refusal.logPath
+            byteLength = $refusal.logByteLength
+            sha256 = $refusal.logSha256
+        }) 'Freshest-run strict refusal log'
+        $refusalText = Get-Content -LiteralPath $refusalLogPath -Raw
+        if ($refusalText -notmatch '"status":"Refused","code":"CWHLS1017"') {
+            throw 'Freshest-run strict refusal log lacks the expected CWHLS1017 result.'
+        }
+        Write-Host 'Freshest-run strict bind-companion request refused with CWHLS1017; output absent.'
+    }
+    Write-Host ("Freshest available run (not reconciled into the detailed audit): {0}" -f $latestManifest.runId)
+    Write-Host 'Freshest run qualification: CandidateOnly; HWIR/RTL/publication/ordinary loader NotRun; sourceRevision NotEstablished; sdkClosureComplete=false; Source-to-RTL Unmapped.'
+}
+
 $sampleRoot = [IO.Path]::GetFullPath($PSScriptRoot)
 $coreRoot = [IO.Path]::GetFullPath((Join-Path $sampleRoot $index.coreRepositoryRelativePath))
-$currentRoot = Resolve-ContainedDirectory $coreRoot $index.currentRun.runDirectoryRelativePath 'Current 8080 run directory'
-$currentManifestPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.runManifest 'Current run manifest'
-$candidatePath = Assert-FilePin $currentRoot $index.currentRun.artifacts.candidateHandoff 'Current GetLow candidate handoff'
-$generatorPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.generatorObservation 'Current generator-output observation'
-$capturePath = Assert-FilePin $currentRoot $index.currentRun.artifacts.sdkProjectCapture 'Current SDK project capture'
-$observationPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.msbuildImportObservation 'Current MSBuild import observation'
-$buildLogPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.buildLog 'Current isolated build log'
-$buildReceiptPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.buildReceipt 'Current isolated build receipt'
-$projectAssetsPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.projectAssets 'Current restored project assets'
-$cscInputsPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.cscInputs 'Current Csc input manifest'
-$crosswalkPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.cscAnalyzerCrosswalk 'Current Csc analyzer crosswalk'
-$cscProbeInputsPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.cscLaunchProbeInputs 'Current Csc probe input pins'
-$cscLaunchPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.cscLaunchObservation 'Current pinned Csc launch observation'
-$cscLaunchLogPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.cscLaunchObservationLog 'Current Csc launch log'
-$cscResponsePath = Assert-FilePin $currentRoot $index.currentRun.artifacts.cscLaunchResponse 'Current stable Csc response snapshot'
-$roslynRequestPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.roslynRequest 'Current exact-symbol Roslyn request'
-$roslynResultPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.roslynResult 'Current Roslyn candidate result'
-$hostSuiteLogPath = Assert-FilePin $coreRoot $index.currentRun.artifacts.hostSuiteLog 'Current host-suite log'
+$currentRoot = Resolve-ContainedDirectory $coreRoot $index.currentRun.runDirectoryRelativePath 'Audited 8080 run directory'
+$currentManifestPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.runManifest 'Audited run manifest'
+$candidatePath = Assert-FilePin $currentRoot $index.currentRun.artifacts.candidateHandoff 'Audited GetLow candidate handoff'
+$generatorPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.generatorObservation 'Audited generator-output observation'
+$capturePath = Assert-FilePin $currentRoot $index.currentRun.artifacts.sdkProjectCapture 'Audited SDK project capture'
+$observationPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.msbuildImportObservation 'Audited MSBuild import observation'
+$buildLogPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.buildLog 'Audited isolated build log'
+$buildReceiptPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.buildReceipt 'Audited isolated build receipt'
+$projectAssetsPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.projectAssets 'Audited restored project assets'
+$cscInputsPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.cscInputs 'Audited Csc input manifest'
+$crosswalkPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.cscAnalyzerCrosswalk 'Audited Csc analyzer crosswalk'
+$cscProbeInputsPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.cscLaunchProbeInputs 'Audited Csc probe input pins'
+$cscLaunchPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.cscLaunchObservation 'Audited pinned Csc launch observation'
+$cscLaunchLogPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.cscLaunchObservationLog 'Audited Csc launch log'
+$cscResponsePath = Assert-FilePin $currentRoot $index.currentRun.artifacts.cscLaunchResponse 'Audited stable Csc response snapshot'
+$roslynRequestPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.roslynRequest 'Audited exact-symbol Roslyn request'
+$roslynResultPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.roslynResult 'Audited Roslyn candidate result'
+$hostSuiteLogPath = Assert-FilePin $coreRoot $index.currentRun.artifacts.hostSuiteLog 'Audited host-suite log'
 $sourceOriginPath = Assert-FilePin $coreRoot $index.currentRun.artifacts.sourceOriginRecheck 'ResearchOnly source-origin recheck'
-$strictRefusalPath = Assert-FilePin $coreRoot $index.currentRun.artifacts.strictRefusalReceipt 'Current strict-route refusal receipt'
-$independentOraclePath = Assert-FilePin $coreRoot $index.currentRun.artifacts.independentOracle 'Current exact GetLow independent oracle'
+$strictRefusalPath = Assert-FilePin $coreRoot $index.currentRun.artifacts.strictRefusalReceipt 'Audited strict-route refusal receipt'
+$independentOraclePath = Assert-FilePin $coreRoot $index.currentRun.artifacts.independentOracle 'Audited exact GetLow independent oracle'
 
 $manifest = Get-Content -LiteralPath $currentManifestPath -Raw | ConvertFrom-Json
 $candidate = Get-Content -LiteralPath $candidatePath -Raw | ConvertFrom-Json
@@ -286,7 +392,7 @@ if ($manifest.runId -ne $index.currentRun.runId -or
     -not $hostSuiteText.Contains('APP_CONTAINER_8080_ROSLYN_RESULT') -or
     -not $hostSuiteText.Contains($index.currentRun.runId) -or
     (Test-Path -LiteralPath (Join-Path $currentRoot 'studio.project.json') -PathType Leaf)) {
-    throw 'Current run manifest and GetLow candidate handoff do not agree with the pinned index.'
+    throw 'Audited run manifest and GetLow candidate handoff do not agree with the pinned index.'
 }
 
 $historicalRoot = Resolve-ContainedDirectory $coreRoot $index.historicalRun.runDirectoryRelativePath 'Historical run directory'
@@ -319,27 +425,27 @@ if ($index.historicalRun.publishedWorkspace.mlir -ne 'NotPresentInPublishedManif
 }
 
 Write-Host ''
-Write-Host '8080 current-run result: fresh offline restore/Release build and exact GetLow Roslyn candidate; CandidateOnly.'
+Write-Host ("Audited run result ({0}): offline restore/Release build and exact GetLow Roslyn candidate; CandidateOnly." -f $index.currentRun.runId)
 Write-Host 'Pinned Csc launch and stable response bytes were observed; this does not prove Csc consumed the response or read source inputs.'
-Write-Host 'Current run is GetLow(System.UInt16):System.Byte, but canonical HWIR, MLIR, RTL, Studio publication, and ordinary loader remain NotRun.'
+Write-Host 'The audited run is GetLow(System.UInt16):System.Byte; canonical HWIR, MLIR, RTL, Studio publication, and ordinary loader remain NotRun.'
 Write-Host 'cscProcessObservation=NotRun; cscProcessConsumption=NotRun; sdkClosureComplete=false; sdkClosure=NotEstablished; sourceRevision=NotEstablished; Source-to-RTL=Unmapped.'
-Write-Host ("Current refusals: {0}; {1}; {2}." -f $index.currentRun.activeRefusals.newModeProducer,
+Write-Host ("Audited run refusals: {0}; {1}; {2}." -f $index.currentRun.activeRefusals.newModeProducer,
     $index.currentRun.activeRefusals.missingRequiredGeneratorEvidence,
     $index.currentRun.activeRefusals.unqualifiedNativeEmitter)
 Write-Host 'Historical output inventory verified separately: HWIR + SystemVerilog are from 2026-12-02; MLIR is absent and these bytes do not belong to the current run.'
-Write-Host ("Current run manifest: {0}" -f $currentManifestPath)
-Write-Host ("Current candidate handoff: {0}" -f $candidatePath)
-Write-Host ("Current SDK capture: {0}" -f $capturePath)
-Write-Host ("Current generator-output observation: {0} (ObservedZeroForThisRun, unsigned)" -f $generatorPath)
-Write-Host ("Current import observation: {0}" -f $observationPath)
-Write-Host ("Current Csc launch observation: {0}" -f $cscLaunchPath)
-Write-Host ("Current stable response snapshot: {0}" -f $cscResponsePath)
-Write-Host ("Current build log: {0}" -f $buildLogPath)
-Write-Host ("Current project assets: {0}" -f $projectAssetsPath)
-Write-Host ("Current Csc input manifest: {0}" -f $cscInputsPath)
-Write-Host ("Current exact-symbol Roslyn request: {0}; result: {1}" -f $roslynRequestPath, $roslynResultPath)
-Write-Host ("Current host-suite log: {0}" -f $hostSuiteLogPath)
-Write-Host ("Current Csc analyzer crosswalk: {0}; Refused/Incomplete, accepted=false, dependency closure NotEvaluated." -f $crosswalkPath)
+Write-Host ("Audited run manifest: {0}" -f $currentManifestPath)
+Write-Host ("Audited candidate handoff: {0}" -f $candidatePath)
+Write-Host ("Audited SDK capture: {0}" -f $capturePath)
+Write-Host ("Audited generator-output observation: {0} (ObservedZeroForThisRun, unsigned)" -f $generatorPath)
+Write-Host ("Audited import observation: {0}" -f $observationPath)
+Write-Host ("Audited Csc launch observation: {0}" -f $cscLaunchPath)
+Write-Host ("Audited stable response snapshot: {0}" -f $cscResponsePath)
+Write-Host ("Audited build log: {0}" -f $buildLogPath)
+Write-Host ("Audited project assets: {0}" -f $projectAssetsPath)
+Write-Host ("Audited Csc input manifest: {0}" -f $cscInputsPath)
+Write-Host ("Audited exact-symbol Roslyn request: {0}; result: {1}" -f $roslynRequestPath, $roslynResultPath)
+Write-Host ("Audited host-suite log: {0}" -f $hostSuiteLogPath)
+Write-Host ("Audited Csc analyzer crosswalk: {0}; Refused/Incomplete, accepted=false, dependency closure NotEvaluated." -f $crosswalkPath)
 Write-Host ("Strict refusal receipt: {0}; CWHLS1017 strict route and CWHLS1001 changed-pin checks refused with no request output." -f $strictRefusalPath)
 Write-Host ("Independent GetLow oracle: {0}; 65,536 values, CandidateOnly; canonical HWIR and RTL remain NotRun." -f $independentOraclePath)
 Write-Host ("Source-origin recheck: {0}; ResearchOnly, sourceRevision remains NotEstablished." -f $sourceOriginPath)

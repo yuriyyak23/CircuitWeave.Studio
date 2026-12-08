@@ -181,7 +181,7 @@ internal static class ComparisonSmoke
         var stageSession = scoped with {
             Project = scoped.Project with { Artifacts = [.. scoped.Project.Artifacts, rtlRef, mlirRef] },
             Artifacts = [.. scoped.Artifacts, Inspect(rtlRef), Inspect(mlirRef)],
-            CSharpHlsDesignIndex = design with { Roots = [stageRoot, root with { RootId = "root-b" }] }
+            CSharpHlsDesignIndex = design with { Roots = [stageRoot, root with { RootId = "root-b", RtlStatus = "NotRun" }] }
         };
         ComparisonSideInventory StageSide(StudioWorkspaceSession session) =>
             ComparisonProjection.Build(new(new(session, 1), new(session, 2))).Primary;

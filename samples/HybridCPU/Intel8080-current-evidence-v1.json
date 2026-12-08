@@ -1,7 +1,7 @@
 {
   "schema": "circuitweave.studio.intel8080-run-evidence-index/v1",
   "updatedUtc": "2026-12-08",
-  "description": "Read-only index of the freshest available Core 8080 candidate and a separate historical HWIR/RTL publication. The 2026-12-08 retained run includes offline restore/Release build, captured Csc inputs, pinned Csc launch and Roslyn CandidateOnly for GetLow(ushort). Strict request formation still refuses with CWHLS1017, and a changed capture pin refuses with CWHLS1001. Same-run independent exact-domain comparison is CandidateOnly. Canonical HWIR, MLIR, RTL, publication and ordinary loader remain NotRun.",
+  "description": "The audited currentRun section remains pinned to the historical 2026-12-07 detailed audit. freshestAvailableRun points to approved-pin AppContainer run 20261208T122909737Z-9339d247524647f9bd0ea59a1e5bb5d7. Exact GetLow Roslyn candidate, retained assembly, same-run independent S0 semantic replay, target analyzer inventory, diagnostic crosswalk/static closure, ResearchOnly file-origin recheck and strict CWHLS1017 refusal are pinned. Generator output is DiagnosticOnly/NotAdmitted; zero files unsigned; callbacks, complete analyzer/dependency closure, sourceRevision and SDK closure remain NotEstablished. CandidateOnly; canonical HWIR, RTL, publication and ordinary loader remain NotRun.",
   "coreRepositoryRelativePath": "../../../CircuitWeave-main",
   "currentRun": {
     "runId": "20261207T235833626Z-a5ef955651824a65a1272615f7dfa3eb",
@@ -262,7 +262,8 @@
       "arguments": "run --project tests/CircuitWeave.WindowsAppContainerHost.Tests/CircuitWeave.WindowsAppContainerHost.Tests.csproj -c Release --no-build --no-restore (with CW_RUN_SYNTHETIC_OFFLINE_RESTORE=1 and CW_RUN_8080_OFFLINE_RESTORE=1)",
       "exitCode": 0,
       "log": "artifacts/csharp-hls/unified-refactoring-20261208/unified-20261208-host-retained-run.log"
-    }
+    },
+    "auditStatus": "Superseded; pins describe only the 2026-12-07 run"
   },
   "historicalRun": {
     "runLabel": "2026-12-02 getlow-u16-live-v2",
@@ -287,6 +288,100 @@
         "sha256": "6038c7802eedbb0c6a231aae9e3aa48bf846fb5c9866cd29bd293b97fcd40e4f"
       },
       "mlir": "NotPresentInPublishedManifest"
+    }
+  },
+  "freshestAvailableRun": {
+    "runId": "20261208T122909737Z-9339d247524647f9bd0ea59a1e5bb5d7",
+    "runDirectoryRelativePath": "artifacts/csharp-hls/runs/20261208T122909737Z-9339d247524647f9bd0ea59a1e5bb5d7",
+    "runManifest": {
+      "path": "run-manifest.json",
+      "byteLength": 6024,
+      "sha256": "140a236b509091bf3b4f2d020a20189f3c501465cee8d1b00707f9077f65be67"
+    },
+    "auditStatus": "Fresh approved-pin AppContainer run; exact GetLow candidate and same-run S0 semantic replay passed; ResearchOnly file-origin recheck matched seven authored files to upstream commit but project overlay/generated-source/consumption gaps remain. Generator output is DiagnosticOnly/NotAdmitted; accepted zero output and full analyzer/dependency closure not established. Strict CWHLS1017 refusal pinned; downstream HWIR/RTL/publication/loader NotRun.",
+    "qualification": "CandidateOnly",
+    "canonicalHwir": "NotRun",
+    "rtl": "NotRun",
+    "publication": "NotRun",
+    "ordinaryStudioLoader": "NotRun",
+    "sourceRevision": "NotEstablished",
+    "sdkClosureComplete": false,
+    "sourceTreeSha256": "2b683885b75fed35339b020296989d57fab913a8a74824ce872dc40de54d9d21",
+    "captureSha256": "afad81237524cb5f24d1af1ccaf58ac00e67389fe9a303b3e591959110018ef7",
+    "sourcePinDisposition": "ApprovedSnapshotPin",
+    "generatorObservationStatus": "DiagnosticOnly/NotAdmitted; zero generated files; callbacks and accepted zero-output NotEstablished",
+    "cscAnalyzerCrosswalk": "Refused; coverage incomplete",
+    "restoreReceipt": {
+      "path": "8080-restore-receipt.json",
+      "byteLength": 1128,
+      "sha256": "75053ee9990c6ca01c7ce438d336747c889cb2dc898e92fda0f92cdf8f4c4a97"
+    },
+    "generatedOutputCaptureReceipt": {
+      "path": "csc-generated-output-capture.receipt.json",
+      "byteLength": 1339,
+      "sha256": "7a6aa85999b96ed0b5263e08f4160f5a0a8e4750832a62865f7b065a0447b644",
+      "qualification": "DiagnosticOnly",
+      "admission": "NotAdmitted",
+      "acceptedZeroOutput": "NotEstablished",
+      "generatedFiles": 0
+    },
+    "compiledAssembly": {
+      "path": "artifacts/csharp-hls/runs/20261208T122909737Z-9339d247524647f9bd0ea59a1e5bb5d7/emu8080.Core.dll",
+      "byteLength": 29696,
+      "sha256": "aa6ea767083ee1615f6414d944d9dcd3607ee6beb569193af0a021156a86bd34"
+    },
+    "hostSuiteLog": {
+      "sha256": "d69db5eb4fc36d5fa6d8ad57f1d8263ad42639e2420561169f3b51d76a3560b9",
+      "exitCode": 0,
+      "logPath": "TempEnv/fresh-8080-retained-generator-evidence-host-20261208.log",
+      "byteLength": 15636
+    },
+    "diagnosticCrosswalkV2": {
+      "path": "artifacts\\csharp-hls\\unified-refactoring-20261208\\csc-analyzer-crosswalk-v2-run-20261208T122909737Z-9339d247524647f9bd0ea59a1e5bb5d7\\csc-analyzer-crosswalk-v2.json",
+      "byteLength": 4093,
+      "sha256": "c5d3eb420c468e007e8e1bb525b64558e5a7e9e9b4e3e04aa3bfa2db5d962801"
+    },
+    "diagnosticCrosswalkReceipt": {
+      "path": "artifacts\\csharp-hls\\unified-refactoring-20261208\\csc-analyzer-crosswalk-v2-run-20261208T122909737Z-9339d247524647f9bd0ea59a1e5bb5d7\\diagnostic-receipt.json",
+      "byteLength": 3136,
+      "sha256": "3d4064a925b68874548f636592a6e7697052f3cb0ba8478da365cac234c53e2a"
+    },
+    "targetResolvedAnalyzerInventory": {
+      "path": "artifacts\\csharp-hls\\capture-verifications\\20261208T122909737Z-9339d247524647f9bd0ea59a1e5bb5d7\\target-resolved-analyzer-inventory-v1.json",
+      "byteLength": 3667,
+      "sha256": "dab75343bceae87f18222fd2673d5792c88111771926a118c31d9a5ebcffb3a6"
+    },
+    "generatorStaticClosure": {
+      "path": "artifacts\\csharp-hls\\capture-verifications\\20261208T122909737Z-9339d247524647f9bd0ea59a1e5bb5d7\\generator-static-closure-verification.json",
+      "byteLength": 2162,
+      "sha256": "56a798d139655ff52cf254c2b7666f7e11fa11d5f6573e4a4de83b102547f251"
+    },
+    "strictRefusal": {
+      "logSha256": "427ecfb900212d626e4919bcc7a097ce6b8dc1699570454bf27753652a6c50d2",
+      "receiptSha256": "37bbf8ec9a11a6aca9804500c42c1d52552b13293319283efcc20dffa4fbcade",
+      "requestOutputPath": "TempEnv/fresh-8080-strict-bind-122909/request.json",
+      "receiptPath": "artifacts/csharp-hls/unified-refactoring-20261208/retained/strict-refusal-122909.json",
+      "logByteLength": 172,
+      "receiptByteLength": 2444,
+      "expectedCode": "CWHLS1017",
+      "operation": "csharp-hls bind-companion",
+      "exitCode": 2,
+      "outputPresent": false,
+      "logPath": "TempEnv/fresh-8080-strict-bind-122909/strict-bind.log",
+      "captureSha256": "afad81237524cb5f24d1af1ccaf58ac00e67389fe9a303b3e591959110018ef7"
+    },
+    "sameRunS0": {
+      "path": "artifacts/csharp-hls/capture-verifications/20261208T122909737Z-9339d247524647f9bd0ea59a1e5bb5d7/s0-semantic-replay-v1.json",
+      "byteLength": 2543,
+      "sha256": "499cf9c18e5e972b9df8ea2f17c33e0b9d8eeef2225ca3727e88aa8ed5870568",
+      "status": "CandidateOnly/Passed"
+    },
+    "sourceOriginRecheck": {
+      "path": "artifacts/csharp-hls/source-origin-rechecks/20261208T122909737Z-9339d247524647f9bd0ea59a1e5bb5d7/upstream-source-origin-recheck.json",
+      "byteLength": 5741,
+      "sha256": "d8c6c817759ee39e9ada44aa42e8dc238f3221ace76fefc90bfd925ffb7715c2",
+      "status": "ResearchOnly",
+      "sourceRevision": "NotEstablished"
     }
   }
 }

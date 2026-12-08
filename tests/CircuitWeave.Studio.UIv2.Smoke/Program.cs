@@ -22,6 +22,7 @@ using CircuitWeave.Studio.UIv2.Qa;
 using CircuitWeave.Studio.UIv2.Import;
 
 bool runPolicyCompatibilityOnly = args.Length == 1 && args[0] == "--run-policy-compatibility";
+bool processIsolationReceiptOnly = args.Length == 1 && args[0] == "--process-isolation-receipt-v1";
 bool ownedOperationStateOnly = args.Length == 1 && args[0] == "--owned-operation-state";
 bool toolOperationStateOnly = args.Length == 1 && args[0] == "--tool-operation-state";
 bool physicalOperationStateOnly = args.Length == 1 && args[0] == "--physical-operation-state";
@@ -29,7 +30,7 @@ bool workspaceLoadCoordinatorOnly = args.Length == 1 && args[0] == "--workspace-
 bool acceptedWorkspaceStateOnly = args.Length == 1 && args[0] == "--accepted-workspace-state";
 bool traceabilityPublication = args.Length == 2 && args[0] == "--traceability-publication";
 bool csharpHlsPublicationHandoff = args.Length == 1 && args[0] == "--csharp-hls-publication-handoff";
-if (args.Length != 0 && !traceabilityPublication && !csharpHlsPublicationHandoff && !acceptedWorkspaceStateOnly && !workspaceLoadCoordinatorOnly && !physicalOperationStateOnly && !toolOperationStateOnly && !ownedOperationStateOnly && !runPolicyCompatibilityOnly)
+if (args.Length != 0 && !traceabilityPublication && !csharpHlsPublicationHandoff && !acceptedWorkspaceStateOnly && !workspaceLoadCoordinatorOnly && !physicalOperationStateOnly && !toolOperationStateOnly && !ownedOperationStateOnly && !runPolicyCompatibilityOnly && !processIsolationReceiptOnly)
 {
     throw new ArgumentException("Usage: run without arguments for contract fixtures, --accepted-workspace-state for isolated UI-STATE-03 checks, --workspace-load-coordinator for isolated UI-STATE-04 checks, --physical-operation-state for isolated UI-STATE-05 checks, --tool-operation-state for isolated UI-STATE-06 checks, --owned-operation-state for isolated UI-STATE-07 checks, --run-policy-compatibility for isolated UI-MODE-01/UI-COMPAT-01 checks, --csharp-hls-publication-handoff for project-open handoff checks, or --traceability-publication <studio.project.json> to inspect a real publication through StudioWorkspaceLoader and TraceabilityProjector.");
 }
@@ -44,6 +45,12 @@ void Check(bool ok, string name)
 if (runPolicyCompatibilityOnly)
 {
     Console.WriteLine($"UI-MODE-01/UI-COMPAT-01 smoke passed: {await RunPolicyCompatibilitySmoke.RunAsync()} checks.");
+    return;
+}
+
+if (processIsolationReceiptOnly)
+{
+    Console.WriteLine($"Process-isolation receipt v1 smoke passed: {ProcessIsolationReceiptV1Smoke.Run()} checks.");
     return;
 }
 
