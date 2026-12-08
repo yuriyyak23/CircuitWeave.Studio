@@ -85,6 +85,57 @@ internal static class SourceStageThreeChecks
         Check(facts.Availability == SourceFactsAvailability.Available &&
             facts.CanCopy && facts.Dependencies.Count == 1,
             "exact accepted inventory yields one source-only dependency");
+        bool RefusedFacts(StudioWorkspaceSession candidate, SourceOutlineEntry selected, long revision = 7)
+        {
+            var refused = SourceSymbolFacts.Capture(candidate, revision, selected, false);
+            return refused.Availability != SourceFactsAvailability.Available &&
+                refused.EntryKey is null && !refused.CanCopy && refused.Properties.Count == 0 &&
+                refused.Dependencies.Count == 0 && !refused.DependenciesPublished &&
+                refused.CopyText() == "" && refused.FilterDependencies("Fixture").Count == 0;
+        }
+
+        Check(RefusedFacts(session, otherOverload with { Key = entry.Key }) &&
+            RefusedFacts(session, entry with { Key = otherOverload.Key }) &&
+            RefusedFacts(session, entry with { Key = "unknown" }) &&
+            RefusedFacts(session, entry with { Kind = "foreign" }),
+            "swapped and forged entries cannot expose or copy source-only observations");
+        Check(RefusedFacts(session, entry, -1), "invalid accepted revision cannot expose facts");
+        Check(RefusedFacts(session with
+        {
+            Project = manifest with { Artifacts = [captureArt] }
+        }, entry), "orphan inventory inspection cannot expose facts");
+        Check(RefusedFacts(session with
+        {
+            Project = manifest with { Artifacts = [inventoryArt with { RelativePath = "foreign.json" }, captureArt] }
+        }, entry), "changed inventory reference cannot borrow inspection");
+        var foreignRole = inventoryArt with { Kind = StudioArtifactKind.HardwareIr };
+        Check(RefusedFacts(session with
+        {
+            Project = manifest with { Artifacts = [inventoryArt, captureArt, foreignRole] }
+        }, entry) && RefusedFacts(session with
+        {
+            Artifacts = [.. session.Artifacts, session.Artifacts[0] with { Artifact = foreignRole }]
+        }, entry), "cross-role manifest and inspected IDs refuse facts");
+        Check(RefusedFacts(session with
+        {
+            Project = manifest with { Artifacts = [inventoryArt, captureArt, inventoryArt with { Id = "other-inventory" }] }
+        }, entry), "multiple manifest inventory roles refuse facts");
+        var inventoryOnly = session with
+        {
+            Project = manifest with { Artifacts = [inventoryArt] },
+            Artifacts = [session.Artifacts[0]],
+            CapturedSourceTexts = null
+        };
+        var inventoryEntry = SourceWorkspaceIndex.ForAcceptedSession(inventoryOnly)
+            .FindExact(asm, type, overloadA).Single();
+        var inventoryFacts = SourceSymbolFacts.Capture(inventoryOnly, 7, inventoryEntry, false);
+        Check(inventoryFacts.Availability == SourceFactsAvailability.Available &&
+            inventoryEntry.TextState == SourceTextState.InventoryOnly && inventoryFacts.CanCopy &&
+            inventoryFacts.Dependencies.Count == 1,
+            "exact inventory-only observations do not require captured text");
+        Check(RefusedFacts(inventoryOnly, entry),
+            "old captured-text entry cannot silently become an inventory-only selection");
+
         var manyDependencies = session with
         {
             SourceDependencies = new Dictionary<string, IReadOnlyList<StudioObservedDependency>>
