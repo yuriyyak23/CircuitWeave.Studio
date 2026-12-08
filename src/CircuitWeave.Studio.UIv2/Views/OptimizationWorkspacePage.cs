@@ -18,7 +18,7 @@ namespace CircuitWeave.Studio.UIv2.Views;
 internal sealed record OptimizationPrepared(
     StudioWorkspaceSession Session, long Revision,
     IReadOnlyList<OptimizationPreviewDocument> Documents, string? Error = null,
-    int TotalMlirArtifacts = 0);
+    int? TotalMlirArtifacts = null, string? RawManifestSha256 = null);
 
 internal sealed record OptimizationSearchBatch(
     StudioWorkspaceSession Session, long Revision, OptimizationViewerKey? SelectedKey,
@@ -69,20 +69,10 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                     OptimizationPrepared result;
                     try
                     {
-                        IReadOnlyList<OptimizationPreviewDocument> captures = OptimizationPreviewProjector.Capture(
-                            session.Project.ProjectId, revision,
-                            session.Artifacts.Where(a => a.Artifact.Kind == StudioArtifactKind.Mlir)
-                                .Select(a => new OptimizationArtifactCapture(
-                                    a.Artifact.Id, a.AbsolutePath, a.ActualSha256,
-                                    a.ActualSize, a.HasDeclaredDigest,
-                                    a.Artifact.Sha256, a.Artifact.ByteLength)),
-                            session.MlirPreviews?.Select(p => new OptimizationPreviewCapture(
-                                p.ArtifactId, p.AbsolutePath, p.Sha256,
-                                p.Size, p.HasDeclaredDigest, p.Text, p.UnavailableReason)),
-                            cancellation.Token);
-                        result = new(session, revision, captures,
-                            TotalMlirArtifacts: session.Artifacts.Count(a =>
-                                a.Artifact.Kind == StudioArtifactKind.Mlir));
+                        OptimizationPublicationPreview capture = OptimizationPreviewProjector.CapturePublication(
+                            session, revision, cancellation.Token);
+                        result = new(session, revision, capture.Documents, capture.Refusal,
+                            capture.TotalMlirArtifacts, capture.RawManifestSha256);
                     }
                     catch (OperationCanceledException) { return; }
                     catch (Exception ex)
@@ -405,10 +395,8 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                 .FontSize(11)
                             : Empty()),
                     TextBlock(catalog.Count + " matching / " + documents.Count +
-                        " inspected of " + prepared.TotalMlirArtifacts + " MLIR entries" +
-                        (prepared.TotalMlirArtifacts > documents.Count
-                            ? " · first " + OptimizationPreviewProjector.MaxArtifacts + " only"
-                            : "") + " · at most 8 decoded")
+                        " catalog entries / " + (prepared.TotalMlirArtifacts?.ToString() ?? "Unknown") +
+                        " MLIR IDs · at most " + OptimizationPreviewProjector.MaxDecodedPreviews + " decoded")
                         .FontSize(11).Opacity(0.75),
                     HStack(3,
                         Button("◀", () => setState(stored with {
@@ -664,8 +652,10 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                         .IsTextSelectionEnabled(),
                     Field("Revision", revision.ToString()),
                     Field("Inspected bytes", current?.InspectedSize.ToString()),
-                    Field("Declared SHA", current?.HasDeclaredDigest == true ?
-                        "Matched" : "No · inspection only"),
+                    Field("Declared SHA + byte length", current?.ExactDeclaredIdentity == true ?
+                        "Matched · byte identity only" : "NotEstablished · inspection only"),
+                    Field("Raw loader manifest SHA-256", prepared.RawManifestSha256 ?? "Unknown"),
+                    Field("Artifact scope", OptimizationPublicationPreview.Scope),
                     Field("Origin", current?.OriginPath),
                     Field("Artifact state", current?.HasText == true ?
                         "Inspected" : "Unsupported"),
