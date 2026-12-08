@@ -40,6 +40,43 @@ function Reject-Selection([string]$Message) {
     }
     Assert-Selection ($refused -and (Test-Path -LiteralPath $staged)) $Message
 }
+$dumpPackage = 'Microsoft.NETCore.App.Runtime.win-x64'
+$dumpVersion = '11.0.0'
+$dumpRelative = 'runtimes/win-x64/native/createdump.exe'
+$dumpPack = Join-Path (Join-Path $cache $dumpPackage.ToLowerInvariant()) $dumpVersion
+$dumpRestored = Join-Path $dumpPack $dumpRelative
+$dumpList = Join-Path $dumpPack 'data/RuntimeList.xml'
+$dumpStaged = Join-Path $stage 'createdump.exe'
+function Write-DumpInventory([string]$Name, [string]$Version, [bool]$Duplicate = $false) {
+    $framework = 'net11.0-windows10.0.22621'
+    $dependencies = @(@{ name = $Name; version = $Version })
+    if ($Duplicate) { $dependencies += @{ name = $Name; version = $Version } }
+    $targets = @{}
+    $targets["$framework/win-x64"] = @{}
+    $frameworks = @{}
+    $frameworks[$framework] = @{ targetAlias = $framework; downloadDependencies = $dependencies }
+    $folders = @{}
+    $folders[$cache] = @{}
+    @{
+        targets = $targets; project = @{ frameworks = $frameworks }; packageFolders = $folders
+    } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $assetPath -Encoding utf8NoBOM
+}
+function Write-DumpList([string]$Asset, [string]$Type = 'Native', [bool]$Duplicate = $false) {
+    $row = '<File Type="' + $Type + '" Path="' + $Asset + '" />'
+    $xml = '<FileList>' + $row + $(if ($Duplicate) { $row }) + '</FileList>'
+    Set-Content -LiteralPath $dumpList -Value $xml -Encoding utf8NoBOM
+}
+function Reject-DumpSelection([string]$Message, [string]$Reason) {
+    $before = (Get-FileHash -LiteralPath $dumpStaged -Algorithm SHA256).Hash
+    $refused = $false
+    try { Remove-EXT15OptionalCreateDump -Stage $stage -AssetsPath $assetPath }
+    catch {
+        if ($_.Exception.Message -notlike $Reason) { throw }
+        $refused = $true
+    }
+    Assert-Selection ($refused -and (Test-Path -LiteralPath $dumpStaged) -and
+        (Get-FileHash -LiteralPath $dumpStaged -Algorithm SHA256).Hash -ceq $before) $Message
+}
 try {
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
     New-Item -ItemType Directory -Path (Split-Path -Parent $restored) -Force | Out-Null
@@ -59,6 +96,45 @@ try {
     Assert-Selection ((Test-Path -LiteralPath $restored) -and (Test-Path -LiteralPath $other)) 'restore cache and unexpected executable untouched'
     Remove-EXT15OptionalRestartAgent -Stage $stage -AssetsPath $assetPath
     Assert-Selection (Test-Path -LiteralPath $other) 'absent optional asset does not remove other files'
+
+    New-Item -ItemType Directory -Path (Split-Path -Parent $dumpRestored) -Force | Out-Null
+    New-Item -ItemType Directory -Path (Split-Path -Parent $dumpList) -Force | Out-Null
+    [IO.File]::WriteAllBytes($dumpRestored, $good)
+    [IO.File]::WriteAllBytes($dumpStaged, $wrong)
+    $nested = Join-Path $stage 'nested'
+    New-Item -ItemType Directory -Path $nested | Out-Null
+    $nestedDump = Join-Path $nested 'createdump.exe'
+    [IO.File]::WriteAllBytes($nestedDump, $good)
+    $exactVersion = "[$dumpVersion, $dumpVersion]"
+    $noPack = '*requires one exact restored .NET runtime-pack version*'
+    $noAsset = '*does not match exactly one restored runtime-pack native asset*'
+    Write-DumpInventory $dumpPackage $exactVersion
+    Write-DumpList $dumpRelative
+    Reject-DumpSelection 'createdump same-size wrong bytes refuse without deletion' $noAsset
+    [IO.File]::WriteAllBytes($dumpStaged, $good)
+    Write-DumpInventory 'Unrelated.Package' $exactVersion
+    Reject-DumpSelection 'createdump unrelated download dependency refuses' $noPack
+    Write-DumpInventory $dumpPackage '[11.0.0, 11.0.1]'
+    Reject-DumpSelection 'createdump non-exact version refuses' $noPack
+    Write-DumpInventory $dumpPackage $exactVersion $true
+    Reject-DumpSelection 'createdump duplicate runtime dependencies refuse' $noPack
+    Write-DumpInventory $dumpPackage '[11.0.1, 11.0.1]'
+    Reject-DumpSelection 'createdump never substitutes a different cached version' $noAsset
+    Write-DumpInventory $dumpPackage $exactVersion
+    Write-DumpList 'unlisted/createdump.exe'
+    Reject-DumpSelection 'createdump unlisted runtime asset refuses' $noAsset
+    Write-DumpList $dumpRelative 'Managed'
+    Reject-DumpSelection 'createdump non-native asset refuses' $noAsset
+    Write-DumpList $dumpRelative 'Native' $true
+    Reject-DumpSelection 'createdump duplicate asset rows refuse' $noAsset
+    Write-DumpList $dumpRelative
+    Remove-EXT15OptionalCreateDump -Stage $stage -AssetsPath $assetPath
+    Assert-Selection (-not (Test-Path -LiteralPath $dumpStaged)) 'exact root runtime crash-dump helper omitted'
+    Assert-Selection ((Get-FileHash -LiteralPath $dumpRestored -Algorithm SHA256).Hash -ceq
+        (Get-FileHash -LiteralPath $nestedDump -Algorithm SHA256).Hash -and
+        (Test-Path -LiteralPath $other)) 'createdump restored cache and unrelated/nested executables untouched'
+    Remove-EXT15OptionalCreateDump -Stage $stage -AssetsPath $assetPath
+    Assert-Selection ((Test-Path -LiteralPath $nestedDump) -and (Test-Path -LiteralPath $other)) 'absent root createdump leaves other files alone'
 }
 finally {
     Remove-Item -LiteralPath $root -Recurse -Force
