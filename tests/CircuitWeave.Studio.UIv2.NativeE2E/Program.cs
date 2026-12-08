@@ -1055,7 +1055,7 @@ static void CaptureUiRoutedDef(AutomationElement window, string uiResult, string
 // Separate passive opt-in: never fall through to the existing tool-running scenarios.
 static int RunModePreferenceScenario(string[] options)
 {
-    const string usage = "Usage: NativeE2E --mode-preference <draft|invalid|Prototype|Engineering|Qualification> --confirm-disposable-account <UIv2.exe> <studio.project.json> <external-tools.local.json> <apphost-sha256> <manifest-sha256> <profile-sha256> [--viewport <width> <height> <dpi> | --invalid-preference-sha256 <sha256>]";
+    const string usage = "Usage: NativeE2E --mode-preference <draft|invalid|Prototype|Engineering|Qualification> --confirm-disposable-account <UIv2.exe> <studio.project.json> <external-tools.local.json> <apphost-sha256> <manifest-sha256> <profile-sha256> [draft: --viewport <width> <height> <dpi>] [draft: --high-contrast <on|off>] [invalid: --invalid-preference-sha256 <sha256>]";
     if (options.Length < 9 || options[2] != "--confirm-disposable-account" ||
         options[1] is not ("draft" or "invalid" or "Prototype" or "Engineering" or "Qualification"))
     {
@@ -1065,13 +1065,35 @@ static int RunModePreferenceScenario(string[] options)
     string scenario = options[1];
     bool disposableAccountConfirmed = options[2] == "--confirm-disposable-account";
     NativeViewportCase? viewportCase = null;
+    bool? expectedHighContrast = null;
     string? invalidPreferencePin = null;
-    if (scenario == "draft" && options.Length == 13 && options[9] == "--viewport" &&
-        int.TryParse(options[10], out int width) && int.TryParse(options[11], out int height) &&
-        int.TryParse(options[12], out int dpi) &&
-        ((width == 1366 && height == 768) || (width == 1440 && height == 900)) &&
-        dpi is 96 or 120 or 144 or 192)
-        viewportCase = new NativeViewportCase(width, height, dpi);
+    if (scenario == "draft")
+    {
+        // Independent, optional host cases; no default state and no duplicate flags.
+        for (int i = 9; i < options.Length;)
+        {
+            if (options[i] == "--viewport" && viewportCase is null && options.Length - i >= 4 &&
+                int.TryParse(options[i + 1], out int width) && int.TryParse(options[i + 2], out int height) &&
+                int.TryParse(options[i + 3], out int dpi) &&
+                ((width == 1366 && height == 768) || (width == 1440 && height == 900)) &&
+                dpi is 96 or 120 or 144 or 192)
+            {
+                viewportCase = new NativeViewportCase(width, height, dpi);
+                i += 4;
+            }
+            else if (options[i] == "--high-contrast" && expectedHighContrast is null &&
+                options.Length - i >= 2 && options[i + 1] is ("on" or "off"))
+            {
+                expectedHighContrast = options[i + 1] == "on";
+                i += 2;
+            }
+            else
+            {
+                Console.Error.WriteLine(usage);
+                return 2;
+            }
+        }
+    }
     else if (scenario == "invalid" && options.Length == 11 && options[9] == "--invalid-preference-sha256")
         invalidPreferencePin = options[10];
     else if (options.Length != 9 || scenario == "invalid")
@@ -1139,6 +1161,8 @@ static int RunModePreferenceScenario(string[] options)
     {
         CheckInputs();
         CheckPassiveCheckpoint();
+        if (expectedHighContrast is bool contrast)
+            NativeModeAccessibilityProbe.RequireContrast(contrast);
         ProcessStartInfo start = new(executable)
         {
             WorkingDirectory = Path.GetDirectoryName(executable)!,
@@ -1198,7 +1222,7 @@ static int RunModePreferenceScenario(string[] options)
         AutomationElement shell = Launch();
         if (scenario == "draft")
             BlockedModePreferenceScenario.RunDraftCancellation(shell, disposableAccountConfirmed,
-                () => OpenSettings(shell), CaptureKnownEdaProcessInstances, viewportCase);
+                () => OpenSettings(shell), CaptureKnownEdaProcessInstances, viewportCase, expectedHighContrast);
         else if (scenario == "invalid")
             BlockedModePreferenceScenario.RunInvalidPreferenceCancellation(shell, disposableAccountConfirmed,
                 () => OpenSettings(shell), CaptureKnownEdaProcessInstances);
