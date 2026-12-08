@@ -20,7 +20,7 @@ internal static class PrototypeSourceAdmissionChecks
         var artifact = new StudioArtifactReference("hwir", StudioArtifactKind.HardwareIr, "fixture.json", sha, 10);
         var project = new StudioProjectManifest(StudioContractVersions.Project, "fixture", "TEST ONLY", [artifact]);
         var graph = new StudioGraphSnapshot(StudioContractVersions.Graph, "fixture", "graph-top", "TEST ONLY", [], []);
-        var root = new StudioCSharpHlsRoot("root", "candidate", "CWHLS1017", "TEST ONLY",
+        var root = new StudioCSharpHlsRoot("root", "CandidateHwirPublished", "CWHLS1017", "TEST ONLY",
             "module", "hwir", sha, other, "NotRun", "Unmapped", null, null, "CWHLS2105", "TEST ONLY");
         var index = new StudioCSharpHlsDesignIndex(CSharpHlsDesignIndexReader.Schema, sha, other, "root", [root]);
         var receipt = new StudioCSharpHlsProducerReceipt(other, sha, sha, other, sha,
@@ -119,6 +119,60 @@ internal static class PrototypeSourceAdmissionChecks
             Value(session, "Metadata reference report").StartsWith("Not established") &&
             Value(session, "Recorded bridge source origin").StartsWith("Not established"),
             "receipt alone is not capture inventory or bridge origin");
+        // Synthetic loaded-model mutations: status/pin contradictions are not
+        // valid wire publications and must not be presented as published bytes.
+        StudioWorkspaceSession WithRoot(StudioCSharpHlsRoot replacement) =>
+            session with { CSharpHlsDesignIndex = index with { Roots = [replacement] } };
+        Check(Value(session, "Root status (producer)") == "CandidateHwirPublished" &&
+            Value(session, "RTL status (producer)") == "NotRun" &&
+            Value(session, "Canonical HWIR SHA-256 (root)").StartsWith(other) &&
+            Value(session, "HWIR artifact identity").Contains("inspected byte identity only"),
+            "partial root keeps reported canonical and inspected artifact identities distinct");
+        var refusedRoot = root with
+        {
+            Status = "Refused", HwirArtifactId = null, HwirSha256 = null, CanonicalHwirSha256 = null,
+            ModuleName = null, RtlStatus = "Refused"
+        };
+        var refusedSession = WithRoot(refusedRoot);
+        Check(Value(refusedSession, "Root status (producer)") == "Refused" &&
+            Value(refusedSession, "HWIR artifact identity") == "Not published for selected root" &&
+            Value(refusedSession, "Published module name") == "Not published" &&
+            Value(refusedSession, "HWIR graph top ID") == "Not published" &&
+            Value(refusedSession, "Canonical HWIR SHA-256 (root)") == "Not established",
+            "refused root does not inherit published graph or canonical identity");
+        Check(Value(WithRoot(root with { Status = "NeedsContract" }), "HWIR artifact identity").StartsWith("Unavailable") &&
+            Value(WithRoot(root with { Status = "unknown" }), "Root status (producer)") == "Unknown / unsupported" &&
+            Value(WithRoot(root with { CanonicalHwirSha256 = null }), "HWIR artifact identity").StartsWith("Unavailable") &&
+            Value(WithRoot(root with { HwirArtifactId = null }), "HWIR artifact identity").StartsWith("Unavailable"),
+            "contradictory status and missing required pins fail closed");
+        var rtlArtifact = new StudioArtifactReference("rtl", StudioArtifactKind.SystemVerilog, "fixture.sv", other, 11);
+        var completeRoot = root with { RtlStatus = "CandidateOnly", RtlArtifactId = "rtl", RtlSha256 = other };
+        var complete = WithRoot(completeRoot) with
+        {
+            Project = project with { Artifacts = [artifact, rtlArtifact] },
+            Artifacts = [session.Artifacts[0], new StudioArtifactInspection(rtlArtifact, "TEST-ONLY/fixture.sv", other, true, 11)],
+            CSharpHlsProducerReceipt = receipt with { RtlCandidatePublished = true, RtlArtifactIds = ["rtl"] }
+        };
+        Check(Value(complete, "RTL artifact identity").Contains("inspected byte identity only"),
+            "candidate RTL needs matching selected root, HWIR and receipt membership");
+        Check(Value(complete with { CSharpHlsProducerReceipt = receipt }, "RTL artifact identity").StartsWith("Unavailable") &&
+            Value(complete with { CSharpHlsProducerReceipt = receipt with { RtlCandidatePublished = true, RtlArtifactIds = ["sibling"] } },
+                "RTL artifact identity").StartsWith("Unavailable") &&
+            Value(complete with { Artifacts = [complete.Artifacts[1]] }, "RTL artifact identity").StartsWith("Unavailable"),
+            "missing or sibling receipt membership and absent HWIR cannot establish candidate RTL");
+        var wrongRtlStatus = completeRoot with { RtlStatus = "Refused" };
+        var contradictory = complete with { CSharpHlsDesignIndex = index with { Roots = [wrongRtlStatus] } };
+        Check(Value(contradictory, "RTL status (producer)") == "Refused" &&
+            Value(contradictory, "RTL artifact identity").StartsWith("Unavailable"),
+            "refused RTL with retained pins cannot advertise publication");
+        var large = artifact with { ByteLength = 32L * 1024 * 1024 + 1 };
+        var overBudget = session with
+        {
+            Project = project with { Artifacts = [large] },
+            Artifacts = [new StudioArtifactInspection(large, "TEST-ONLY/fixture.json", sha, true, large.ByteLength!.Value)]
+        };
+        Check(Value(overBudget, "HWIR artifact identity").StartsWith("Unavailable"),
+            "source projection respects existing inspected artifact budget");
         return count;
     }
 }
