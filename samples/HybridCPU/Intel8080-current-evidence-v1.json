@@ -1,7 +1,7 @@
 {
   "schema": "circuitweave.studio.intel8080-run-evidence-index/v1",
   "updatedUtc": "2026-12-08",
-  "description": "The audited currentRun section remains pinned to the historical 2026-12-07 detailed audit. freshestAvailableRun points to approved-pin AppContainer run 20261208T122909737Z-9339d247524647f9bd0ea59a1e5bb5d7. Exact GetLow Roslyn candidate, retained assembly, same-run independent S0 semantic replay, target analyzer inventory, diagnostic crosswalk/static closure, ResearchOnly file-origin recheck and strict CWHLS1017 refusal are pinned. Generator output is DiagnosticOnly/NotAdmitted; zero files unsigned; callbacks, complete analyzer/dependency closure, sourceRevision and SDK closure remain NotEstablished. CandidateOnly; canonical HWIR, RTL, publication and ordinary loader remain NotRun.",
+  "description": "The audited currentRun section remains pinned to the historical 2026-12-07 detailed audit. freshestAvailableRun points to approved-pin AppContainer run 20261208T122909737Z-9339d247524647f9bd0ea59a1e5bb5d7. Exact GetLow Roslyn candidate, retained assembly, same-run independent S0 semantic replay, target analyzer inventory, ResearchOnly crosswalk reconciliation, fresh static-closure discovery refusal, runtime-compatible fallback candidate observation (direct binding unproven), source-origin recheck and strict CWHLS1017 refusal are pinned. All ten Csc analyzer images rehash and match target-resolution rows and the bounded managed-load join, but eight remain unmatched to project inputs. Generator output remains DiagnosticOnly/NotAdmitted; callbacks, accepted zero-output, complete analyzer/dependency closure, sourceRevision and SDK closure are NotEstablished. CandidateOnly; canonical HWIR, RTL, publication and ordinary loader remain NotRun.",
   "coreRepositoryRelativePath": "../../../CircuitWeave-main",
   "currentRun": {
     "runId": "20261207T235833626Z-a5ef955651824a65a1272615f7dfa3eb",
@@ -382,6 +382,36 @@
       "sha256": "d8c6c817759ee39e9ada44aa42e8dc238f3221ace76fefc90bfd925ffb7715c2",
       "status": "ResearchOnly",
       "sourceRevision": "NotEstablished"
+    },
+    "analyzerCrosswalkReconciliation": {
+      "path": "artifacts/csharp-hls/capture-verifications/20261208T122909737Z-9339d247524647f9bd0ea59a1e5bb5d7/analyzer-crosswalk-reconciliation-researchonly-v1.json",
+      "byteLength": 10536,
+      "sha256": "74a349f9df6e50c53eb62e5aa24e674958860036922b61aa99e59a14e5416257",
+      "qualification": "ResearchOnly",
+      "admission": "NotAdmitted",
+      "cscAnalyzers": 10,
+      "projectInputs": 2,
+      "unmatchedGeneratorSupportRows": 8
+    },
+    "staticClosureDiscoveryRefusal": {
+      "path": "artifacts/csharp-hls/generator-static-closure/20261208T122909737Z-9339d247524647f9bd0ea59a1e5bb5d7-fresh-v1/discovery-refusal.json",
+      "byteLength": 7341,
+      "sha256": "b2a65337d34ab5ff4944d7dac2b1ca8728722d7788d9d6d868b47430d68082c7",
+      "status": "Refused/Unresolved",
+      "qualification": "DiagnosticOnly",
+      "unresolvedIdentity": "System.Memory, Version=4.0.1.2, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51",
+      "distinctByteVariants": 3,
+      "admission": "NotEstablished"
+    },
+    "runtimeResolutionCandidate": {
+      "path": "artifacts/csharp-hls/capture-verifications/20261208T122909737Z-9339d247524647f9bd0ea59a1e5bb5d7/runtime-resolution-candidate-researchonly-v1.json",
+      "byteLength": 2443,
+      "sha256": "0338efbba4827a41afa8ce32b846e5b897b217728cf2f90f8a039813b7a63501",
+      "qualification": "DiagnosticOnly",
+      "admission": "NotAdmitted",
+      "candidate": "CompatibleFallbackCandidate",
+      "binding": "NotObserved",
+      "sdkClosureComplete": false
     }
   }
 }

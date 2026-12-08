@@ -197,6 +197,60 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
         }
         Write-Host 'Freshest-run v2 analyzer crosswalk/receipt pins verified: DiagnosticOnly/NotAdmitted; project analyzer coverage Incomplete; dependency closure NotEstablished.'
     }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'analyzerCrosswalkReconciliation') {
+        $reconciliationPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.analyzerCrosswalkReconciliation 'Freshest-run ResearchOnly analyzer reconciliation'
+        $reconciliation = Get-Content -LiteralPath $reconciliationPath -Raw | ConvertFrom-Json
+        if ($reconciliation.schema -ne 'circuitweave.8080-analyzer-crosswalk-reconciliation/v1' -or
+            $reconciliation.qualification -ne 'ResearchOnly' -or $reconciliation.admission -ne 'NotAdmitted' -or
+            $reconciliation.runId -ne $latestManifest.runId -or
+            $reconciliation.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $reconciliation.cscAnalyzerCount -ne 10 -or $reconciliation.projectSnapshotAnalyzerCount -ne 2 -or
+            $reconciliation.projectSnapshotExplicitlyUnmatchedCscRows -ne 8 -or
+            $reconciliation.cscRowsAllMatchTargetInventory -ne $true -or
+            $reconciliation.cscAnalyzerRowsAllPresentAndRehashed -ne $true -or
+            $reconciliation.runtimeJoinExactHashSetsMatch -ne $true -or
+            $reconciliation.crosswalkProjectCoverage -ne 'Incomplete' -or
+            $reconciliation.generatedOutput.acceptedZeroOutput -ne 'NotEstablished' -or
+            $reconciliation.sdkClosureComplete -ne $false) {
+            throw 'Freshest-run ResearchOnly analyzer reconciliation pins or scope do not match the incomplete diagnostic state.'
+        }
+        Write-Host 'Freshest-run analyzer reconciliation pins verified: ten Csc rows rehashed; eight project rows unmatched; admission unchanged.'
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'staticClosureDiscoveryRefusal') {
+        $closureRefusalPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.staticClosureDiscoveryRefusal 'Freshest-run static closure discovery refusal'
+        $closureRefusal = Get-Content -LiteralPath $closureRefusalPath -Raw | ConvertFrom-Json
+        if ($closureRefusal.schema -ne 'circuitweave.generator-static-closure-discovery/v1' -or
+            $closureRefusal.qualification -ne 'DiagnosticOnly' -or
+            $closureRefusal.status -ne 'Refused/Unresolved' -or
+            $closureRefusal.runId -ne $latestManifest.runId -or
+            $closureRefusal.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $closureRefusal.unresolved.assemblyIdentity -ne $index.freshestAvailableRun.staticClosureDiscoveryRefusal.unresolvedIdentity -or
+            $closureRefusal.unresolved.distinctByteVariants -ne 3 -or
+            $closureRefusal.claims.sdkClosureComplete -ne $false -or
+            $closureRefusal.claims.admission -ne 'NotEstablished' -or
+            $closureRefusal.tool.buildExitCode -ne 0 -or $closureRefusal.tool.captureExitCode -ne 2) {
+            throw 'Freshest-run static closure refusal is not pinned to the current run or ambiguity state.'
+        }
+        Write-Host 'Freshest-run static closure discovery refusal verified: ambiguous System.Memory remains unresolved.'
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'runtimeResolutionCandidate') {
+        $runtimeCandidatePath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.runtimeResolutionCandidate 'Freshest-run runtime-resolution candidate observation'
+        $runtimeCandidate = Get-Content -LiteralPath $runtimeCandidatePath -Raw | ConvertFrom-Json
+        if ($runtimeCandidate.schema -ne 'circuitweave.8080-runtime-resolution-candidate/v1' -or
+            $runtimeCandidate.qualification -ne 'DiagnosticOnly' -or $runtimeCandidate.admission -ne 'NotAdmitted' -or
+            $runtimeCandidate.runId -ne $latestManifest.runId -or
+            $runtimeCandidate.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $runtimeCandidate.requestingReference.referenceResolution -ne 'NotEstablished' -or
+            $runtimeCandidate.observedCandidate.compatibilityAssessment -ne 'CompatibleFallbackCandidate' -or
+            $runtimeCandidate.observedCandidate.binding -ne 'NotObserved' -or
+            $runtimeCandidate.closure -ne 'NotEstablished' -or
+            $runtimeCandidate.staticClosureRefusal.closureStatus -ne $false -or
+            $runtimeCandidate.staticClosureRefusal.admission -ne 'NotEstablished' -or
+            $index.freshestAvailableRun.runtimeResolutionCandidate.sdkClosureComplete -ne $false) {
+            throw 'Freshest-run runtime candidate must remain unbound and excluded from SDK closure.'
+        }
+        Write-Host 'Freshest-run runtime candidate verified: compatible Default image observed; direct binding remains NotEstablished.'
+    }
     if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'strictRefusal') {
         $refusal = $index.freshestAvailableRun.strictRefusal
         if ($refusal.captureSha256 -ne $latestManifest.sdkProjectCapture.sha256 -or
