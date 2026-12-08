@@ -7576,23 +7576,45 @@ public static async Task AssertSyntheticBackendEmissionPositivePath(JsonElement 
     try
     {
         string Sha(byte[] value) => Convert.ToHexString(SHA256.HashData(value)).ToLowerInvariant();
-        byte[] ReadArtifact(string id, StudioArtifactKind kind)
-        {
-            StudioArtifactInspection artifact = session.Artifacts.Single(item => item.Artifact.Id == id && item.Artifact.Kind == kind);
-            return File.ReadAllBytes(artifact.AbsolutePath);
-        }
+        string sourceDirectory = Path.GetDirectoryName(session.ProjectPath)
+            ?? throw new InvalidDataException("Synthetic fixture source workspace has no directory.");
+        var secureReader = new CircuitWeave.Studio.Model.SecureArtifacts.StudioSecureArtifactReader();
         StudioArtifactInspection Existing(string id, StudioArtifactKind kind) =>
             session.Artifacts.Single(item => item.Artifact.Id == id && item.Artifact.Kind == kind);
+        async Task<byte[]> ReadPinned(StudioArtifactInspection inspection)
+        {
+            // Copy only the bytes admitted by the original publication; do not
+            // reopen through a substituted inspection path or repin source bytes.
+            StudioArtifactReference reference = inspection.Artifact;
+            if (session.Project.Artifacts.Single(item => item.Id == reference.Id) != reference ||
+                !inspection.HasDeclaredDigest || reference.ByteLength != inspection.ActualSize ||
+                !string.Equals(reference.Sha256, inspection.ActualSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Synthetic fixture source identity differs from its manifest: " + reference.Id);
+            var verified = await secureReader.ReadVerifiedAsync(sourceDirectory, reference);
+            return verified.Content.ToArray();
+        }
+        Task<byte[]> ReadArtifact(string id, StudioArtifactKind kind) => ReadPinned(Existing(id, kind));
+        string WriteStaged(StudioArtifactReference reference, byte[] bytes)
+        {
+            // Reuse the production lexical path policy, including snapshot and
+            // device-name restrictions, for writes to this private test stage.
+            CircuitWeave.Studio.Model.WorkspaceArtifactLocator.EnsureNoPathCollisions([reference]);
+            string path = Path.Combine(tempDirectory,
+                reference.RelativePath.Replace('\\', '/').Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            using FileStream stream = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            stream.Write(bytes);
+            return path;
+        }
         StudioArtifactInspection WriteSynthetic(string id, StudioArtifactKind kind, string fileName, byte[] bytes,
             StudioArtifactInspection? prior = null)
         {
-            string path = Path.Combine(tempDirectory, fileName);
-            File.WriteAllBytes(path, bytes);
             StudioArtifactReference reference = prior is null
                 ? new StudioArtifactReference(id, kind,
                     "snapshots/" + responseRoot.GetProperty("receipt").GetProperty("studioSnapshotSha256").GetString() + "/synthetic/" + fileName,
                     Sha(bytes), bytes.Length, kind == StudioArtifactKind.SystemVerilog ? "text/x-systemverilog" : "application/json")
                 : prior.Artifact with { Sha256 = Sha(bytes), ByteLength = bytes.Length };
+            string path = WriteStaged(reference, bytes);
             return new(reference, path, Sha(bytes), true, bytes.Length);
         }
         StudioArtifactReference[] ReplaceProjectArtifact(StudioArtifactReference[] references, StudioArtifactReference replacement) =>
@@ -7610,9 +7632,9 @@ public static async Task AssertSyntheticBackendEmissionPositivePath(JsonElement 
         JsonObject root = receipt["root"]!.AsObject();
         JsonObject receiptRtl = receipt["rtl"]!.AsObject();
         JsonObject toolchain = receipt["toolchain"]!.AsObject();
-        JsonObject atomic = JsonNode.Parse(ReadArtifact("csharp-hls-atomic-receipt", StudioArtifactKind.CandidateRunProvenance))!.AsObject();
-        JsonObject publicationEvidence = JsonNode.Parse(ReadArtifact("csharp-hls-publication-evidence", StudioArtifactKind.CandidateRunProvenance))!.AsObject();
-        JsonObject designIndex = JsonNode.Parse(ReadArtifact(CSharpHlsDesignIndexReader.ArtifactId,
+        JsonObject atomic = JsonNode.Parse(await ReadArtifact("csharp-hls-atomic-receipt", StudioArtifactKind.CandidateRunProvenance))!.AsObject();
+        JsonObject publicationEvidence = JsonNode.Parse(await ReadArtifact("csharp-hls-publication-evidence", StudioArtifactKind.CandidateRunProvenance))!.AsObject();
+        JsonObject designIndex = JsonNode.Parse(await ReadArtifact(CSharpHlsDesignIndexReader.ArtifactId,
             StudioArtifactKind.CandidateRunProvenance))!.AsObject();
 
         const string rtlId = "synthetic-candidate-rtl";
@@ -7712,19 +7734,42 @@ public static async Task AssertSyntheticBackendEmissionPositivePath(JsonElement 
         artifacts = ReplaceInspection(artifacts, evidenceInspection);
         artifacts = ReplaceInspection(artifacts, rtlInspection);
         artifacts = ReplaceInspection(artifacts, emissionInspection);
-        byte[] locationMapBytes = ReadArtifact(CSharpHlsDesignIndexReader.LocationMapArtifactId,
-            StudioArtifactKind.CandidateRunProvenance);
-        StudioCSharpHlsDesignIndex parsedIndex = CSharpHlsDesignIndexReader.Read(designIndexBytes, artifacts,
-            locationMapBytes, session.CapturedSourceTexts, session.RtlPreviews, session.SourceInventory);
         StudioArtifactReference[] projectArtifacts = session.Project.Artifacts.ToArray();
         projectArtifacts = ReplaceProjectArtifact(projectArtifacts, indexInspection.Artifact);
         projectArtifacts = ReplaceProjectArtifact(projectArtifacts, atomicInspection.Artifact);
         projectArtifacts = ReplaceProjectArtifact(projectArtifacts, evidenceInspection.Artifact);
         projectArtifacts = ReplaceProjectArtifact(projectArtifacts, rtlInspection.Artifact);
         projectArtifacts = ReplaceProjectArtifact(projectArtifacts, emissionInspection.Artifact);
+        CircuitWeave.Studio.Model.WorkspaceArtifactLocator.EnsureNoPathCollisions(projectArtifacts);
+        // Rebase every unchanged inspection into the same private workspace.
+        // The modified inspections already point at files written above.
+        for (int i = 0; i < artifacts.Length; i++)
+        {
+            StudioArtifactInspection inspection = artifacts[i];
+            if (!session.Artifacts.Contains(inspection)) continue;
+            byte[] originalBytes = await ReadPinned(inspection);
+            artifacts[i] = inspection with { AbsolutePath = WriteStaged(inspection.Artifact, originalBytes) };
+        }
+
+        byte[] locationMapBytes = await ReadArtifact(CSharpHlsDesignIndexReader.LocationMapArtifactId,
+            StudioArtifactKind.CandidateRunProvenance);
+        StudioCSharpHlsDesignIndex parsedIndex = CSharpHlsDesignIndexReader.Read(designIndexBytes, artifacts,
+            locationMapBytes, session.CapturedSourceTexts, session.RtlPreviews, session.SourceInventory);
+        StudioProjectManifest candidateProject = session.Project with { Artifacts = projectArtifacts };
+        // This is a new, test-local synthetic manifest, not an actual publisher
+        // receipt. Bind its own bytes instead of borrowing the source manifest pin.
+        byte[] candidateManifestBytes = JsonSerializer.SerializeToUtf8Bytes(candidateProject,
+            CircuitWeave.Studio.Model.StudioJson.Options);
+        string candidateProjectPath = Path.Combine(tempDirectory, "studio.project.json");
+        using (FileStream manifestStream = new(candidateProjectPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            manifestStream.Write(candidateManifestBytes);
+        string candidateManifestSha = Sha(candidateManifestBytes);
+        receipt["manifestSha256"] = candidateManifestSha;
         StudioWorkspaceSession candidateSession = session with
         {
-            Project = session.Project with { Artifacts = projectArtifacts },
+            ProjectPath = candidateProjectPath,
+            Project = candidateProject,
+            ProjectManifestSha256 = candidateManifestSha,
             Artifacts = artifacts,
             CSharpHlsDesignIndex = parsedIndex
         };
