@@ -31,7 +31,6 @@ internal sealed class ProjectLoadGate : IDisposable
         if (previous is not null)
         {
             CancelSource(previous, "superseded-by-begin", previousEpoch);
-            previous.Dispose();
         }
         return ticket;
     }
@@ -67,7 +66,7 @@ internal sealed class ProjectLoadGate : IDisposable
         // Revoke commit eligibility before invoking user callbacks. Callbacks are
         // synchronous and may re-enter this gate or throw.
         _epoch++;
-        if (current is not null) CancelSource(current, _disposed ? "dispose" : "supersede", revokedEpoch);
+        if (current is not null) CancelSource(current, "supersede", revokedEpoch);
     }
 
     private void CancelSource(CancellationTokenSource source, string scope, int epoch)
@@ -78,16 +77,25 @@ internal sealed class ProjectLoadGate : IDisposable
         {
             LastCancellationCallbackFailure = new(epoch, scope, failure);
         }
-        finally { _cancelling.Remove(source); }
+        finally
+        {
+            _cancelling.Remove(source);
+            // A reentrant Begin or Dispose may retire this source while its
+            // synchronous callbacks still run. Only the outer cancellation
+            // owner may dispose it, after those callbacks have unwound.
+            if (!ReferenceEquals(_current, source)) source.Dispose();
+        }
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        Cancel();
-        _current?.Dispose();
+        CancellationTokenSource? current = _current;
+        int revokedEpoch = _epoch;
         _current = null;
+        _epoch++;
+        if (current is not null) CancelSource(current, "dispose", revokedEpoch);
     }
 }
 
