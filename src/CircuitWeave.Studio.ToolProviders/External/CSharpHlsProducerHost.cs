@@ -664,10 +664,9 @@ public static partial class CSharpHlsProducerHost
         if (!captureRoot.TryGetProperty("snapshot", out JsonElement snapshot) || snapshot.ValueKind != JsonValueKind.Object ||
             RequiredString(snapshot, "coverage", "Core capture snapshot") != "ProjectEvaluated")
             throw new InvalidDataException("Core project capture snapshot coverage is inconsistent.");
-        if (captureSchema == "circuitweave.csharp-hls-sdk-project-capture/v10")
-            CSharpHlsFrameworkReferenceProfileReaderV1.ValidateTree(snapshot, requireAtLeastOne: true);
-        else if (CSharpHlsFrameworkReferenceProfileReaderV1.HasProfileTree(snapshot))
-            throw new InvalidDataException("Framework-reference profiles are supported only by Core capture v10.");
+        ValidateCaptureVersionedProfiles(captureRoot, snapshot, captureSchema);
+        if (captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v9" or "circuitweave.csharp-hls-sdk-project-capture/v10")
+            ValidateProjectNodeTfmsAndEdges(snapshot, depth: 0);
     }
 
     internal static string? ValidateProjectCaptureReceipt(ReadOnlySpan<byte> requestBytes,
