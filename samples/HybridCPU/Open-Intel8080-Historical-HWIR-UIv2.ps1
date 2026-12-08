@@ -206,6 +206,268 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
         }
         Write-Host 'Freshest-run target resolution matches all 10 Csc analyzer images by length/SHA among 11 resolved rows; target-only DiagnosticOnly, no Csc execution or admission.'
     }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'analyzerLoadCrosswalk') {
+        $analyzerLoadPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.analyzerLoadCrosswalk 'Freshest-run Csc analyzer load crosswalk'
+        $analyzerLoad = Get-Content -LiteralPath $analyzerLoadPath -Raw | ConvertFrom-Json
+        $managedLoadPath = Resolve-ContainedFile $latestRoot $latestManifest.cscManagedAssemblyLoadObservation.path 'Freshest-run Csc managed assembly load observation'
+        $managedLoadSha = (Get-FileHash -LiteralPath $managedLoadPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $cscInputPath = Resolve-ContainedFile $latestRoot $latestManifest.cscInputs.path 'Freshest-run Csc analyzer input capture'
+        $cscInputSha = (Get-FileHash -LiteralPath $cscInputPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $runtimeLoadJoinPath = Resolve-ContainedFile $latestRoot $latestManifest.cscRuntimeLoadJoin.path 'Freshest-run Csc runtime load join'
+        $runtimeLoadJoinSha = (Get-FileHash -LiteralPath $runtimeLoadJoinPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $targetInventoryPath = Resolve-ContainedFile $latestCoreRoot $index.freshestAvailableRun.targetResolvedAnalyzerInventory.path 'Freshest-run target-resolved analyzer inventory'
+        $targetInventoryForLoadJoin = Get-Content -LiteralPath $targetInventoryPath -Raw | ConvertFrom-Json
+        $cscInputsForLoadJoin = Get-Content -LiteralPath $cscInputPath -Raw | ConvertFrom-Json
+        if ($analyzerLoad.schema -ne 'circuitweave.8080-csc-analyzer-load-crosswalk-researchonly/v1' -or
+            $analyzerLoad.qualification -ne 'DiagnosticOnly' -or $analyzerLoad.admission -ne 'NotAdmitted' -or
+            $analyzerLoad.runId -ne $latestManifest.runId -or
+            $analyzerLoad.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $analyzerLoad.pins.cscInputsSha256 -ne $cscInputSha -or
+            $analyzerLoad.pins.managedAssemblyLoadObservationSha256 -ne $managedLoadSha -or
+            $analyzerLoad.pins.runtimeLoadJoinSha256 -ne $runtimeLoadJoinSha -or
+            $analyzerLoad.pins.targetResolvedAnalyzerInventorySha256 -ne $index.freshestAvailableRun.targetResolvedAnalyzerInventory.sha256 -or
+            $analyzerLoad.processId -ne $latestManifest.cscManagedAssemblyLoadObservation.processId -or
+            $analyzerLoad.observedCscProcessAssemblyCount -ne 49 -or
+            $analyzerLoad.pins.cscResponseSha256 -ne $latestManifest.cscLaunchResponse.sha256 -or
+            $analyzerLoad.observationTruncated -ne $false -or
+            $analyzerLoad.cscAnalyzerInputCount -ne 10 -or @($analyzerLoad.rows).Count -ne 10) {
+            throw 'Freshest-run Csc analyzer load crosswalk pins or diagnostic scope changed.'
+        }
+        $managedLoad = Get-Content -LiteralPath $managedLoadPath -Raw | ConvertFrom-Json
+        $unmatchedLoadRows = @($analyzerLoad.rows | Where-Object {
+            $crosswalkRow = $_
+            @($managedLoad.assemblies | Where-Object {
+                $_.identity -eq $crosswalkRow.observedAssembly.identity -and
+                $_.location -eq $crosswalkRow.observedAssembly.location -and
+                $_.fileByteLength -eq $crosswalkRow.byteLength -and
+                $_.fileSha256 -eq $crosswalkRow.sha256 -and
+                $_.loadContextName -eq $crosswalkRow.observedAssembly.loadContextName
+            }).Count -ne 1
+        })
+        $unmatchedInputRows = @($cscInputsForLoadJoin.analyzers | Where-Object {
+            $inputRow = $_
+            @($analyzerLoad.rows | Where-Object {
+                $_.cscInputPath -eq $inputRow.Path -and
+                $_.byteLength -eq $inputRow.bytes -and
+                $_.sha256 -eq $inputRow.Sha256
+            }).Count -ne 1
+        })
+        $unmatchedTargetRows = @($analyzerLoad.rows | Where-Object {
+            $crosswalkRow = $_
+            $matchingTargets = @($targetInventoryForLoadJoin.analyzers | Where-Object {
+                $_.byteLength -eq $crosswalkRow.byteLength -and $_.sha256 -eq $crosswalkRow.sha256
+            } | ForEach-Object { $_.fullPath } | Sort-Object)
+            $recordedTargets = @($crosswalkRow.targetResolvedPaths | Sort-Object)
+            if ($matchingTargets.Count -lt 1 -or $recordedTargets.Count -ne $matchingTargets.Count) { return $true }
+            @(Compare-Object -ReferenceObject $matchingTargets -DifferenceObject $recordedTargets -CaseSensitive).Count -ne 0
+        })
+        if ($unmatchedLoadRows.Count -ne 0 -or $unmatchedInputRows.Count -ne 0 -or $unmatchedTargetRows.Count -ne 0) {
+            throw 'Freshest-run Csc analyzer load rows no longer match their exact managed-load observation entries.'
+        }
+        Write-Host 'Freshest-run Csc child has one diagnostic managed-load image match for each of 10 analyzer inputs; callback execution and image mapping remain NotEstablished.'
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'analyzerPeRoleClassification') {
+        $roleReportPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.analyzerPeRoleClassification 'Freshest-run analyzer PE role classification'
+        $roleReport = Get-Content -LiteralPath $roleReportPath -Raw | ConvertFrom-Json
+        $roleLoadPath = Resolve-ContainedFile $latestRoot $latestManifest.cscManagedAssemblyLoadObservation.path 'Freshest-run PE role managed-load observation'
+        $roleLoadSha = (Get-FileHash -LiteralPath $roleLoadPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $roleLoad = Get-Content -LiteralPath $roleLoadPath -Raw | ConvertFrom-Json
+        $roleInputsPath = Resolve-ContainedFile $latestRoot $latestManifest.cscInputs.path 'Freshest-run PE role Csc inputs'
+        $roleInputsSha = (Get-FileHash -LiteralPath $roleInputsPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $roleInputs = Get-Content -LiteralPath $roleInputsPath -Raw | ConvertFrom-Json
+        $roleTargetPath = Resolve-ContainedFile $latestCoreRoot $index.freshestAvailableRun.targetResolvedAnalyzerInventory.path 'Freshest-run PE role target inventory'
+        $roleTargetSha = (Get-FileHash -LiteralPath $roleTargetPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $roleTarget = Get-Content -LiteralPath $roleTargetPath -Raw | ConvertFrom-Json
+        $roleCrosswalkPath = Resolve-ContainedFile $latestRoot $latestManifest.cscAnalyzerCrosswalk.path 'Freshest-run inherited refused Csc crosswalk'
+        $roleCrosswalk = Get-Content -LiteralPath $roleCrosswalkPath -Raw | ConvertFrom-Json
+        if ($roleReport.schema -ne 'circuitweave.csharp-hls-analyzer-pe-role-classification-researchonly/v2' -or
+            $roleReport.qualification -ne 'DiagnosticOnly' -or $roleReport.admission -ne 'NotAdmitted' -or
+            $roleReport.runId -ne $latestManifest.runId -or
+            $roleReport.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $roleReport.cscInputCaptureSha256 -ne $roleInputsSha -or
+            $roleReport.targetResolvedAnalyzerInventorySha256 -ne $roleTargetSha -or
+            $roleReport.managedLoadObservationSha256 -ne $roleLoadSha -or
+            $roleReport.inheritedCrosswalkStatus -ne 'Refused' -or $roleReport.inheritedCrosswalkAccepted -ne $false -or
+            $roleReport.dependencyClosure -ne 'NotEstablished' -or $roleReport.sdkClosureComplete -ne $false -or
+            $roleReport.sourceRevision -ne 'NotEstablished' -or $roleReport.generatorCallbacks -ne 'NotEstablished' -or
+            $roleReport.acceptedZeroOutput -ne 'NotEstablished' -or
+            $roleReport.launchJoin.cscChildProcessId -ne $latestManifest.cscManagedAssemblyLoadObservation.processId -or
+            $roleReport.launchJoin.launchObservationSha256 -ne $latestManifest.cscLaunchObservation.sha256 -or
+            $roleReport.launchJoin.managedLoadObservationSha256 -ne $roleLoadSha -or
+            $roleReport.launchJoin.managedLoadObservationBytes -ne $latestManifest.cscManagedAssemblyLoadObservation.bytes -or
+            $roleReport.launchJoin.responseSha256 -ne $latestManifest.cscLaunchResponse.sha256 -or
+            $roleReport.launchJoin.responseBytes -ne $latestManifest.cscLaunchResponse.bytes -or
+            $roleReport.launchJoin.runtimeLoadJoinSha256 -ne $latestManifest.cscRuntimeLoadJoin.sha256 -or
+            $roleReport.launchJoin.runtimeLoadJoinChildPid -ne $latestManifest.cscManagedAssemblyLoadObservation.processId -or
+            $roleReport.launchJoin.runtimeLoadJoinObservationSha256 -ne $roleLoadSha -or
+            $roleReport.launchJoin.runtimeLoadJoinResponseSha256 -ne $latestManifest.cscLaunchResponse.sha256 -or
+            $roleReport.roleResolutionContext.aliasRule -notmatch 'no general version fallback' -or
+            $roleReport.roleResolutionContext.scope -notmatch 'not a dependency closure' -or
+            @($roleReport.rows).Count -ne 10 -or @($roleInputs.analyzers).Count -ne 10 -or
+            @($roleTarget.analyzers).Count -ne 11 -or $roleLoad.truncated -ne $false -or
+            $roleCrosswalk.status -ne 'Refused' -or $roleCrosswalk.accepted -ne $false) {
+            throw 'Freshest-run analyzer PE classification pins, launch joins, or diagnostic limits changed.'
+        }
+        $roleCounts = @($roleReport.rows | Group-Object independentPeRole)
+        $diagnosticRoleCount = @($roleReport.rows | Where-Object { $_.independentPeRole -eq 'DiagnosticAnalyzer' }).Count
+        $generatorRoleCount = @($roleReport.rows | Where-Object { $_.independentPeRole -eq 'SourceGenerator' }).Count
+        $unknownRoleCount = @($roleReport.rows | Where-Object { $_.independentPeRole -eq 'Unknown' }).Count
+        if ($diagnosticRoleCount -ne 1 -or $generatorRoleCount -ne 3 -or $unknownRoleCount -ne 6 -or
+            @($roleReport.rows | Where-Object { $_.roleQualification -ne 'DiagnosticOnly' -or $_.roleAdmission -ne 'NotAdmitted' }).Count -ne 0) {
+            throw 'Freshest-run independent analyzer role results or per-row qualification changed.'
+        }
+        $unmatchedRoleInputs = @($roleInputs.analyzers | Where-Object {
+            $cscInput = $_
+            @($roleReport.rows | Where-Object {
+                $_.cscPath -eq $cscInput.Path -and $_.byteLength -eq $cscInput.bytes -and $_.sha256 -eq $cscInput.Sha256
+            }).Count -ne 1
+        })
+        $unmatchedRoleTargets = @($roleReport.rows | Where-Object {
+            $roleRow = $_
+            @($roleTarget.analyzers | Where-Object { $_.byteLength -eq $roleRow.byteLength -and $_.sha256 -eq $roleRow.sha256 }).Count -lt 1
+        })
+        $invalidBinderAliases = @()
+        foreach ($roleRow in $roleReport.rows) {
+            foreach ($edge in @($roleRow.observedRoslynBindingEdges)) {
+                $matchingEvents = @()
+                foreach ($event in $roleLoad.binderEvents) {
+                    if ($event.eventId -ne 291 -or $event.eventName -ne 'AssemblyLoadStop') { continue }
+                    $payload = @{}
+                    for ($i = 0; $i -lt $event.payloadNames.Count; $i++) {
+                        $payload[[string]$event.payloadNames[$i]] = [string]$event.payloadValues[$i]
+                    }
+                    if ($payload.RequestingAssembly -eq $edge.requestingAssembly -and
+                        $payload.Success -eq 'True' -and
+                        $payload.AssemblyName -eq $edge.requestedIdentity -and
+                        $payload.ResultAssemblyName -eq $edge.resultIdentity -and
+                        $payload.ResultAssemblyPath -eq $edge.resultPath -and
+                        $payload.AssemblyLoadContext -eq $edge.assemblyLoadContext -and
+                        $payload.RequestingAssemblyLoadContext -eq $edge.requestingAssemblyLoadContext) {
+                        $matchingEvents += $event
+                    }
+                }
+                $matchingResultRows = @($roleLoad.assemblies | Where-Object {
+                    $_.identity -eq $edge.resultIdentity -and $_.location -eq $edge.resultPath -and
+                    $_.fileByteLength -eq $edge.resultByteLength -and $_.fileSha256 -eq $edge.resultSha256 -and
+                    $_.fileCaptureStatus -eq 'FileBytesHashed'
+                })
+                if ($edge.eventId -ne 291 -or $edge.eventName -ne 'AssemblyLoadStop' -or $edge.success -ne $true -or
+                    $edge.requestingAssembly -ne $roleRow.requestingAssemblyIdentity -or
+                    $edge.assemblyLoadContext -notmatch 'AnalyzerAssemblyLoader\+DirectoryLoadContext' -or
+                    $edge.requestingAssemblyLoadContext -notmatch 'AnalyzerAssemblyLoader\+DirectoryLoadContext' -or
+                    $matchingEvents.Count -lt 1 -or $matchingResultRows.Count -ne 1) {
+                    $invalidBinderAliases += $edge
+                }
+            }
+        }
+        if ($unmatchedRoleInputs.Count -ne 0 -or $unmatchedRoleTargets.Count -ne 0 -or $invalidBinderAliases.Count -ne 0) {
+            throw 'Freshest-run PE roles do not join to all exact Csc inputs, target images, and binder/load result bytes.'
+        }
+        Write-Host 'Freshest-run PE roles independently identify one analyzer and three generators; six remain Unknown, all DiagnosticOnly/NotAdmitted with exact event-bound aliases.'
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'runtimeBindingClosure') {
+        $runtimeClosurePath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.runtimeBindingClosure 'Freshest-run runtime binding closure graph'
+        $runtimeClosure = Get-Content -LiteralPath $runtimeClosurePath -Raw | ConvertFrom-Json
+        $closureInputPath = Resolve-ContainedFile $latestRoot $latestManifest.cscInputs.path 'Freshest-run closure Csc inputs'
+        $closureInput = Get-Content -LiteralPath $closureInputPath -Raw | ConvertFrom-Json
+        $closureLoadPath = Resolve-ContainedFile $latestRoot $latestManifest.cscManagedAssemblyLoadObservation.path 'Freshest-run closure managed-load observation'
+        $closureLoad = Get-Content -LiteralPath $closureLoadPath -Raw | ConvertFrom-Json
+        $closureJoinPath = Resolve-ContainedFile $latestRoot $latestManifest.cscRuntimeLoadJoin.path 'Freshest-run closure runtime-load join'
+        $closureJoin = Get-Content -LiteralPath $closureJoinPath -Raw | ConvertFrom-Json
+        $closureRolePath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.analyzerPeRoleClassification 'Freshest-run closure PE-role report'
+        $closureRole = Get-Content -LiteralPath $closureRolePath -Raw | ConvertFrom-Json
+        if ($runtimeClosure.schema -ne 'circuitweave.csharp-hls-runtime-binding-closure-diagnostic/v1' -or
+            $runtimeClosure.qualification -ne 'DiagnosticOnly' -or $runtimeClosure.admission -ne 'NotAdmitted' -or
+            $runtimeClosure.runId -ne $latestManifest.runId -or
+            $runtimeClosure.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $runtimeClosure.cscInputCaptureSha256 -ne $latestManifest.cscInputs.sha256 -or
+            $runtimeClosure.cscInputCaptureBytesSha256 -ne $latestManifest.cscInputs.sha256 -or
+            $runtimeClosure.managedLoadObservationSha256 -ne $latestManifest.cscManagedAssemblyLoadObservation.sha256 -or
+            $runtimeClosure.runtimeLoadJoinSha256 -ne $latestManifest.cscRuntimeLoadJoin.sha256 -or
+            $runtimeClosure.cscLaunchObservationSha256 -ne $latestManifest.cscLaunchObservation.sha256 -or
+            $runtimeClosure.targetInventorySha256 -ne $index.freshestAvailableRun.targetResolvedAnalyzerInventory.sha256 -or
+            $runtimeClosure.roleReportSha256 -ne $index.freshestAvailableRun.analyzerPeRoleClassification.sha256 -or
+            $runtimeClosure.cscChildPid -ne $latestManifest.cscManagedAssemblyLoadObservation.processId -or
+            $runtimeClosure.status -ne 'Incomplete' -or $runtimeClosure.closureComplete -ne $false -or
+            $runtimeClosure.sdkClosureComplete -ne $false -or $runtimeClosure.dependencyClosure -ne 'NotEstablished' -or
+            $runtimeClosure.generatorCallbacks -ne 'NotEstablished' -or $runtimeClosure.acceptedZeroOutput -ne 'NotEstablished' -or
+            $runtimeClosure.rootCount -ne 10 -or $runtimeClosure.reachableImageCount -ne 33 -or
+            $runtimeClosure.joinedEdgeCount -ne 75 -or $runtimeClosure.binderEventCount -ne 666 -or
+            $runtimeClosure.rehashedLoadedImageCount -ne 49 -or @($runtimeClosure.loadedImages).Count -ne 49 -or
+            @($runtimeClosure.events).Count -ne 666 -or @($runtimeClosure.analyzerRoots).Count -ne 10 -or
+            @($runtimeClosure.incompleteReasons).Count -ne 274 -or
+            $closureInput.analyzers.Count -ne 10 -or $closureLoad.truncated -ne $false -or
+            $closureLoad.binderEventsTruncated -ne $false -or
+            $closureJoin.observationSha256 -ne $runtimeClosure.managedLoadObservationSha256 -or
+            $closureRole.runManifestSha256 -ne $runtimeClosure.runManifestSha256) {
+            throw 'Freshest-run runtime binding graph pins, same-run joins, or incomplete diagnostic status changed.'
+        }
+        if (@($runtimeClosure.loadedImages | Where-Object { $_.byteHashVerified -ne $true -or $_.metadataIdentityVerified -ne $true }).Count -ne 0 -or
+            @($runtimeClosure.analyzerRoots | Where-Object { $_.exactTargetInventoryJoin -ne $true }).Count -ne 0 -or
+            @($runtimeClosure.incompleteReasons | Where-Object { $_ -like 'NoObservedBindForReference:*' }).Count -lt 1 -or
+            @($runtimeClosure.incompleteReasons | Where-Object { $_ -like 'UnattributedReachableBind:*' }).Count -lt 1 -or
+            @($runtimeClosure.incompleteReasons | Where-Object { $_ -like 'FailedReachableResolutionProbe:*' }).Count -lt 1) {
+            throw 'Freshest-run runtime binding graph no longer demonstrates exact loaded-image checks and explicit closure gaps.'
+        }
+        $unmatchedRuntimeImages = @($runtimeClosure.loadedImages | Where-Object {
+            $image = $_
+            @($closureLoad.assemblies | Where-Object {
+                $_.identity -ceq $image.identity -and $_.location -ceq $image.observedPath -and
+                $_.fileByteLength -eq $image.byteLength -and $_.fileSha256 -ceq $image.sha256 -and
+                [string]$_.loadContextName -ceq [string]$image.loadedImageAlc
+            }).Count -ne 1
+        })
+        $unmatchedRuntimeEvents = @()
+        for ($eventIndex = 0; $eventIndex -lt $closureLoad.binderEvents.Count; $eventIndex++) {
+            $rawEvent = $closureLoad.binderEvents[$eventIndex]
+            $graphEvent = $runtimeClosure.events[$eventIndex]
+            $payload = @{}
+            for ($payloadIndex = 0; $payloadIndex -lt $rawEvent.payloadNames.Count; $payloadIndex++) {
+                $payload[[string]$rawEvent.payloadNames[$payloadIndex]] = [string]$rawEvent.payloadValues[$payloadIndex]
+            }
+            $rawSuccess = $false
+            if ($rawEvent.eventId -eq 291) { $rawSuccess = $payload.Success -eq 'True' }
+            elseif ($rawEvent.eventId -eq 292) { $rawSuccess = $payload.Result -eq '1' }
+            if ($graphEvent.EventIndex -ne $eventIndex -or $graphEvent.EventId -ne $rawEvent.eventId -or
+                $graphEvent.EventName -cne $rawEvent.eventName -or
+                $graphEvent.RequesterIdentity -cne [string]$payload.RequestingAssembly -or
+                $graphEvent.RequesterEventLoadContext -cne [string]$payload.RequestingAssemblyLoadContext -or
+                $graphEvent.RequestedIdentity -cne [string]$payload.AssemblyName -or
+                $graphEvent.EventLoadContext -cne [string]$payload.AssemblyLoadContext -or
+                $graphEvent.Success -ne $rawSuccess -or
+                $graphEvent.ResultIdentity -cne [string]$payload.ResultAssemblyName -or
+                $graphEvent.ResultPath -cne [string]$payload.ResultAssemblyPath) {
+                $unmatchedRuntimeEvents += $eventIndex
+            }
+        }
+        $invalidRuntimeEdges = @($runtimeClosure.edges | Where-Object {
+            $edge = $_
+            $matchingBinds = @($closureLoad.binderEvents | Where-Object {
+                if ($_.eventId -ne 291 -or $_.eventName -cne 'AssemblyLoadStop') { return $false }
+                $payload = @{}
+                for ($i = 0; $i -lt $_.payloadNames.Count; $i++) { $payload[[string]$_.payloadNames[$i]] = [string]$_.payloadValues[$i] }
+                $payload.Success -eq 'True' -and
+                    ([string]$payload.RequestingAssembly).Replace(', ', ',') -ceq ([string]$edge.RequesterIdentity).Replace(', ', ',') -and
+                    $payload.RequestingAssemblyLoadContext -ceq $edge.RequesterEventLoadContext -and
+                    $payload.AssemblyName -ceq $edge.RequestedIdentity -and
+                    ([string]$edge.MetadataReferenceIdentity).Replace(', ', ',') -ceq ([string]$edge.RequestedIdentity).Replace(', ', ',') -and
+                    $payload.ResultAssemblyName -ceq $edge.ResolvedIdentity -and
+                    $payload.ResultAssemblyPath -ceq $edge.ResolvedPath -and
+                    $payload.AssemblyLoadContext -ceq $edge.EventResultLoadContext
+            })
+            $matchingImage = @($closureLoad.assemblies | Where-Object {
+                ([string]$_.identity).Replace(', ', ',') -ceq ([string]$edge.ResolvedImageIdentity).Replace(', ', ',') -and $_.location -ceq $edge.ResolvedImagePath -and
+                $_.fileByteLength -eq $edge.ResolvedByteLength -and $_.fileSha256 -ceq $edge.ResolvedSha256 -and
+                [string]$_.loadContextName -ceq [string]$edge.ResolvedImageLoadContext
+            })
+            $matchingBinds.Count -ne $edge.SuccessfulEventCount -or $matchingImage.Count -ne 1 -or
+                $edge.RequesterContextMatched -ne $true
+        })
+        if ($unmatchedRuntimeImages.Count -ne 0 -or $unmatchedRuntimeEvents.Count -ne 0 -or $invalidRuntimeEdges.Count -ne 0) {
+            throw 'Freshest-run runtime binding graph rows no longer exactly match raw AssemblyLoad/binder observations.'
+        }
+        Write-Host 'Freshest-run CLR graph pin verified: 49/49 loaded files rehashed, 75 joined edges, 666 events; closure remains Incomplete/NotEstablished and NotAdmitted.'
+    }
     if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'runtimeBindingObservation') {
         $bindingPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.runtimeBindingObservation 'Freshest-run CLR binder event observation'
         $binding = Get-Content -LiteralPath $bindingPath -Raw | ConvertFrom-Json
@@ -243,7 +505,49 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
         }
         Write-Host 'Freshest-run HardwareBridge output receipt joined to AppContainer child/run pins; accepted zero-output remains NotEstablished.'
     }
-    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'diagnosticCrosswalkV2') {
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'analyzerInvocationCrosswalk') {
+        $invocationCrosswalkPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.analyzerInvocationCrosswalk 'Freshest-run Csc analyzer invocation crosswalk'
+        $invocationCrosswalk = Get-Content -LiteralPath $invocationCrosswalkPath -Raw | ConvertFrom-Json
+        $crosswalkCscPath = Resolve-ContainedFile $latestRoot $latestManifest.cscInputs.path 'Freshest-run invocation Csc inputs'
+        $crosswalkCsc = Get-Content -LiteralPath $crosswalkCscPath -Raw | ConvertFrom-Json
+        $crosswalkRolePath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.analyzerPeRoleClassification 'Freshest-run invocation PE-role report'
+        $crosswalkRole = Get-Content -LiteralPath $crosswalkRolePath -Raw | ConvertFrom-Json
+        $expectedInvocation = $index.freshestAvailableRun.analyzerInvocationCrosswalk
+        if ($invocationCrosswalk.schema -ne 'circuitweave.csharp-hls-csc-analyzer-invocation-crosswalk-diagnostic/v1' -or
+            $invocationCrosswalk.qualification -ne 'DiagnosticOnly' -or $invocationCrosswalk.admission -ne 'NotAdmitted' -or
+            $invocationCrosswalk.status -ne 'Incomplete' -or $invocationCrosswalk.runId -ne $latestManifest.runId -or
+            $invocationCrosswalk.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $invocationCrosswalk.cscInputCaptureSha256 -ne $latestManifest.cscInputs.sha256 -or
+            $invocationCrosswalk.targetInventorySha256 -ne $index.freshestAvailableRun.targetResolvedAnalyzerInventory.sha256 -or
+            $invocationCrosswalk.roleReportSha256 -ne $index.freshestAvailableRun.analyzerPeRoleClassification.sha256 -or
+            $invocationCrosswalk.cscAnalyzerRowsCoverage -ne 'Complete' -or
+            $invocationCrosswalk.evaluatedProjectAnalyzerCoverage -ne 'Incomplete' -or
+            $invocationCrosswalk.dependencyClosure -ne 'NotEstablished' -or $invocationCrosswalk.sdkClosureComplete -ne $false -or
+            $invocationCrosswalk.cscAnalyzerRootCount -ne 10 -or $invocationCrosswalk.rootsMatchedToEvaluatedAnalyzerInputs -ne 2 -or
+            $invocationCrosswalk.rootsMatchedToEvaluatedDependencyInputs -ne 0 -or
+            $invocationCrosswalk.rootsMissingFromEvaluatedGeneratorInputs -ne 8 -or
+            $invocationCrosswalk.rootsMissingFromRoleCorrectEvaluatedInputs -ne 9 -or
+            $invocationCrosswalk.unknownPeRoleCount -ne 6 -or $invocationCrosswalk.ambiguousRootMappingCount -ne 0 -or
+            $expectedInvocation.qualification -ne 'DiagnosticOnly' -or $expectedInvocation.admission -ne 'NotAdmitted' -or
+            $expectedInvocation.sdkClosureComplete -ne $false -or @($invocationCrosswalk.rows).Count -ne 10 -or
+            @($crosswalkCsc.analyzers).Count -ne 10 -or @($crosswalkRole.rows).Count -ne 10) {
+            throw 'Freshest-run Csc analyzer invocation crosswalk pins or incomplete diagnostic fields changed.'
+        }
+        $unmatchedInvocationRows = @()
+        for ($invocationIndex = 0; $invocationIndex -lt 10; $invocationIndex++) {
+            $invocationRow = $invocationCrosswalk.rows[$invocationIndex]
+            $cscRow = $crosswalkCsc.analyzers[$invocationIndex]
+            $roleRow = $crosswalkRole.rows[$invocationIndex]
+            if ($invocationRow.ordinal -ne $invocationIndex -or $roleRow.ordinal -ne $invocationIndex -or
+                $invocationRow.cscPath -cne $cscRow.Path -or $invocationRow.byteLength -ne $cscRow.bytes -or
+                $invocationRow.sha256 -cne $cscRow.Sha256 -or $invocationRow.cscPath -cne $roleRow.cscPath -or
+                $invocationRow.byteLength -ne $roleRow.byteLength -or $invocationRow.sha256 -cne $roleRow.sha256 -or
+                $invocationRow.peRole -cne $roleRow.independentPeRole -or
+                $invocationRow.peRoleReason -cne $roleRow.independentPeReason) { $unmatchedInvocationRows += $invocationIndex }
+        }
+        if ($unmatchedInvocationRows.Count -ne 0) { throw 'Invocation crosswalk rows do not exactly join Csc and PE-role rows by ordinal/path/bytes.' }
+        Write-Host 'Freshest-run Csc invocation crosswalk verified: 10 exact roots, 2 evaluated matches, 8 missing roots, 6 Unknown roles; closure remains NotEstablished.'
+    }    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'diagnosticCrosswalkV2') {
         $latestCrosswalkPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.diagnosticCrosswalkV2 'Freshest-run DiagnosticOnly v2 crosswalk'
         $latestReceiptPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.diagnosticCrosswalkReceipt 'Freshest-run DiagnosticOnly v2 receipt'
         $latestCrosswalk = Get-Content -LiteralPath $latestCrosswalkPath -Raw | ConvertFrom-Json

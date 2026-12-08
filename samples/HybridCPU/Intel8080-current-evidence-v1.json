@@ -1,7 +1,7 @@
 {
   "schema": "circuitweave.studio.intel8080-run-evidence-index/v1",
   "updatedUtc": "2026-12-08",
-  "description": "The detailed audited currentRun remains pinned to the earlier 2026-12-07 audit. freshestAvailableRun points to 2026-12-08 AppContainer run 20261208T135056703Z-3108c7684ad5480b90d37dff18d60730 with exact GetLow CandidateOnly, same-run S0 and updated HardwareBridge DiagnosticOnly generated-output receipt. The Csc startup hook v2 records bounded CLR binder events; one observed System.Memory 4.0.1.2 request from NetAnalyzers resolves to the run-loaded runtime 11.0 image. This is one diagnostic edge only, not generator callback evidence or complete dependency closure. Strict CWHLS1017 remains; sourceRevision and SDK closure are NotEstablished/false; HWIR/RTL/publication/ordinary loader NotRun.",
+  "description": "The detailed audited currentRun remains pinned to the earlier 2026-12-07 audit. freshestAvailableRun points to the 2026-12-08 AppContainer run and includes a Csc analyzer invocation crosswalk against captured evaluated project inputs. It is DiagnosticOnly/NotAdmitted and Incomplete: eight of ten Csc roots are absent from evaluated analyzer/dependency inputs, six PE roles are Unknown, and dependency/SDK closure remain NotEstablished/false. Strict CWHLS1017 remains; HWIR/RTL/publication/ordinary loader NotRun.",
   "coreRepositoryRelativePath": "../../../CircuitWeave-main",
   "currentRun": {
     "runId": "20261207T235833626Z-a5ef955651824a65a1272615f7dfa3eb",
@@ -368,6 +368,56 @@
       "qualification": "DiagnosticOnly",
       "admission": "NotAdmitted",
       "scope": "Exact frozen project assets; target-only inventory. Matches Csc analyzer images by length/SHA; does not prove process reads, callbacks, closure, or accepted output."
+    },
+    "analyzerLoadCrosswalk": {
+      "path": "artifacts/csharp-hls/capture-verifications/20261208T135056703Z-3108c7684ad5480b90d37dff18d60730/csc-analyzer-load-crosswalk-researchonly-v1.json",
+      "byteLength": 13299,
+      "sha256": "55d4bb05d9b22936f9f67850017d8266d367bec59bf242744dec6ddbd1891d0f",
+      "qualification": "DiagnosticOnly",
+      "admission": "NotAdmitted",
+      "scope": "One run-bound Csc analyzer input to managed Assembly.Location image match; not callback, mapped-byte, closure, or output evidence."
+    },
+    "analyzerPeRoleClassification": {
+      "path": "artifacts/csharp-hls/capture-verifications/20261208T135056703Z-3108c7684ad5480b90d37dff18d60730/analyzer-pe-role-classification-researchonly-launch-join-v2.json",
+      "byteLength": 28194,
+      "sha256": "93da4a6f99fc4e03e20b7022b6b01e255e379ed9d8c154e8534f06fd34f8ae6a",
+      "qualification": "DiagnosticOnly",
+      "admission": "NotAdmitted",
+      "scope": "Run-bound PE interface ancestry with exact per-requester event-291 identity aliases; not dependency closure, callbacks, or admission."
+    },
+    "runtimeBindingClosure": {
+      "path": "artifacts/csharp-hls/capture-verifications/20261208T135056703Z-3108c7684ad5480b90d37dff18d60730/csc-runtime-binding-closure-diagnostic-v1-r3.json",
+      "byteLength": 740030,
+      "sha256": "48d7b513465e033ec30f91823ebd391b943d891537ce5ee13164e3dd5a269c0d",
+      "qualification": "DiagnosticOnly",
+      "admission": "NotAdmitted",
+      "status": "Incomplete",
+      "closureComplete": false,
+      "sdkClosureComplete": false,
+      "scope": "Run-bound CLR AssemblyRef graph; 49/49 load image bytes rehashed, but unresolved references, missing analyzer ALCs, unattributed binds and failed probes remain; not generator callback/output evidence or admission."
+    },
+    "analyzerInvocationCrosswalk": {
+      "path": "artifacts/csharp-hls/capture-verifications/20261208T135056703Z-3108c7684ad5480b90d37dff18d60730/csc-analyzer-invocation-crosswalk-diagnostic-v1-r4.json",
+      "byteLength": 8050,
+      "sha256": "7d1a270a59872a5778b8bcc8fdccdd59377cedbefe28ee3af31b81a8967ea689",
+      "qualification": "DiagnosticOnly",
+      "admission": "NotAdmitted",
+      "status": "Incomplete",
+      "cscAnalyzerRowsCoverage": "Complete",
+      "evaluatedProjectAnalyzerCoverage": "Incomplete",
+      "dependencyClosure": "NotEstablished",
+      "sdkClosureComplete": false,
+      "cscAnalyzerRootCount": 10,
+      "evaluatedGeneratorAnalyzerInputCount": 2,
+      "evaluatedAnalyzerDependencyCount": 14,
+      "rootsMatchedToEvaluatedAnalyzerInputs": 2,
+      "rootsMatchedToEvaluatedDependencyInputs": 0,
+      "rootsMissingFromEvaluatedGeneratorInputs": 8,
+      "unknownPeRoleCount": 6,
+      "ambiguousRootMappingCount": 0,
+      "correctedStatusSemantics": "Coverage requires role-correct evaluated input set; non-matching role/input and unknown roles remain incomplete.",
+      "rootsMissingFromRoleCorrectEvaluatedInputs": 9,
+      "readerFixture": "Pass: role-correct coverage; wrong-set mismatch; malformed Base64 and mutated role refusals."
     }
   }
 }
