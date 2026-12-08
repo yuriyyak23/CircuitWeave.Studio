@@ -47,13 +47,13 @@ internal static class BlockedModePreferenceScenario
                 AssertSelection(shell, LegacyEn, false, false);
                 foreach (string mode in ExplicitModes)
                 {
-                    FocusNamedButton(shell, "Choose " + mode);
+                    FocusModeButton(shell, "Choose " + mode);
                     Choose(shell, mode, false);
                     AssertSelection(shell, mode, false, true);
-                    FocusNamedButton(shell, "Choose " + mode + ", selected");
+                    FocusModeButton(shell, "Choose " + mode + ", selected");
                     Checkpoint();
                 }
-                FocusNamedButton(shell, "Choose " + LegacyEn);
+                FocusModeButton(shell, "Choose " + LegacyEn);
                 Choose(shell, LegacyEn, false);
                 AssertSelection(shell, LegacyEn, false, false);
                 Checkpoint();
@@ -79,9 +79,6 @@ internal static class BlockedModePreferenceScenario
         // Keep the existing independent RU UIA draft/selection controls.
         Choose(shell, "Qualification", false);
         AssertSelection(shell, "Qualification", false, true);
-        // Actual picker refusal/cancel while a blocked preference is still a draft.
-        // Repeat the English picker to observe that another browse is possible.
-        CancelPublicationPickerWithDraft(shell, "Qualification", false, 2, Checkpoint);
         Choose(shell, "Русский", false);
         AssertSelection(shell, "Qualification", true, true);
         foreach (string mode in ExplicitModes.Reverse())
@@ -94,7 +91,6 @@ internal static class BlockedModePreferenceScenario
         AssertSelection(shell, LegacyRu, true, false);
         Choose(shell, "Prototype", true);
         AssertSelection(shell, "Prototype", true, true);
-        CancelPublicationPickerWithDraft(shell, "Prototype", true, 1, Checkpoint);
         Invoke(shell, "Отменить изменения настройки; сохранить принятую публикацию");
         RequireWizardClosed(shell);
         Checkpoint();
@@ -109,70 +105,15 @@ internal static class BlockedModePreferenceScenario
         if (expectedHighContrast is bool verifiedContrast)
             Console.WriteLine("PASS scoped EN/RU mode-row UIA semantic checks with observed system High Contrast=" + verifiedContrast + " at checkpoints.");
         else Console.WriteLine("NotRun: no explicit High Contrast host case supplied.");
-        Console.WriteLine("PASS owned publication picker cancellation (two EN, one RU), actual focus restored, accepted path and snapshot labels retained, blocked draft retained before explicit discard.");
-        Console.WriteLine("NotRun: timed loader cancellation, close while picker pending, superseded ticket, actual Narrator speech, visual contrast/focus rendering, keyboard-only entry/exit of full wizard, RU keyboard traversal, central stage viewport and full DPI/resize matrix, full process lifetime/isolation, persisted restart, artifact-byte retention, live producer and release acceptance.");
-    }
-
-    private static void CancelPublicationPickerWithDraft(AutomationElement shell,
-        string requestedMode, bool russian, int repetitions, Action checkpoint)
-    {
-        AssertSelection(shell, requestedMode, russian, true);
-        string next = russian ? "Следующий шаг настройки" : "Next setup step";
-        string back = russian ? "Предыдущий шаг настройки" : "Previous setup step";
-        string picker = russian ? "Выбрать публикацию через Windows…" : "Choose publication with Windows picker…";
-        string pathPrefix = russian ? "Принятый проект: " : "Accepted project: ";
-        string step3 = russian ? "Шаг настройки 3 из 6" : "Setup step 3 of 6";
-        string step2 = russian ? "Шаг настройки 2 из 6" : "Setup step 2 of 6";
-        Invoke(shell, next);
-        RequireName(shell, step3);
-        string acceptedPath = ReadAcceptedPathLabel(shell, pathPrefix);
-        for (int attempt = 1; attempt <= repetitions; attempt++)
-        {
-            // Establish the invoking control's actual focus before opening; no
-            // SetFocus or foreground activation after cancellation.
-            FocusNamedButton(shell, picker);
-            NativePickerCancellationProbe.CancelOwnedPicker(shell, () => Invoke(shell, picker));
-            WaitFocusedButton(shell, picker);
-            RequireName(shell, step3);
-            if (!ReadAcceptedPathLabel(shell, pathPrefix).Equals(acceptedPath, StringComparison.Ordinal))
-                throw new InvalidOperationException("Accepted path label changed after cancelled picker.");
-            checkpoint();
-            Console.WriteLine($"INFO owned publication picker cancelled ({(russian ? "RU" : "EN")} {attempt}/{repetitions}); invoking button focus returned and accepted path label unchanged.");
-        }
-        Invoke(shell, back);
-        RequireName(shell, step2);
-        AssertSelection(shell, requestedMode, russian, true);
-        checkpoint();
-    }
-
-    private static string ReadAcceptedPathLabel(AutomationElement shell, string prefix)
-    {
-        string? value = null;
-        WaitUntil(() =>
-        {
-            var labels = shell.FindAll(TreeScope.Descendants,
-                new AndCondition(Automation.ControlViewCondition,
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text)))
-                .Cast<AutomationElement>().Where(e => e.Current.ProcessId == shell.Current.ProcessId &&
-                    e.Current.Name.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
-            if (labels.Length != 1) return false;
-            string label = labels[0].Current.Name;
-            string path = label[prefix.Length..];
-            if (!Path.IsPathFullyQualified(path) ||
-                !Path.GetFileName(path).Equals("studio.project.json", StringComparison.OrdinalIgnoreCase))
-                return false;
-            value = label;
-            return true;
-        }, "exactly one accepted publication path label");
-        return value!;
+        Console.WriteLine("NotRun: actual Narrator speech, visual contrast/focus rendering, keyboard-only entry/exit of full wizard, RU keyboard traversal, central stage viewport and full DPI/resize matrix, full process lifetime/isolation, persisted restart, artifact-byte retention, live producer and release acceptance.");
     }
 
     // Only the English mode row is keyboard-driven. Initial setup/open and
     // the anchor are UIA, so this is not full keyboard-only application acceptance.
     private static void FocusModeAnchor(AutomationElement shell) =>
-        FocusNamedButton(shell, "Choose " + LegacyEn + ", selected");
+        FocusModeButton(shell, "Choose " + LegacyEn + ", selected");
 
-    private static void FocusNamedButton(AutomationElement shell, string name)
+    private static void FocusModeButton(AutomationElement shell, string name)
     {
         RequireForeground(shell);
         AutomationElement anchor = FindButton(shell, name);

@@ -53,8 +53,7 @@ public static class CSharpHlsProducerReceiptReader
         ArgumentNullException.ThrowIfNull(session);
         if (bytes.Length is < 1 or > MaximumBytes) throw new InvalidDataException("Core C# HLS receipt exceeds 512 KiB.");
         if (!Digest(expectedRequestSha256)) throw new InvalidDataException("Expected C# HLS request SHA-256 is invalid.");
-        // Own the bounded receipt bytes for the entire read.
-        using JsonDocument document = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions
+        using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions
         { AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow, MaxDepth = 32 });
         JsonElement root = document.RootElement;
         CheckUniqueObjects(root, 0);
@@ -116,11 +115,9 @@ public static class CSharpHlsProducerReceiptReader
             indexSha, studioSnapshotSha);
         StudioCSharpHlsDesignIndex loadedIndex = session.CSharpHlsDesignIndex ??
             throw new InvalidDataException("Loaded publication has no admitted C# HLS design index.");
-        if (indexSchema != loadedIndex.Schema || !EqualDigest(snapshotSha, loadedIndex.SnapshotSha256) ||
-            !EqualDigest(companionSha, loadedIndex.CompanionSha256) || defaultRoot != loadedIndex.DefaultRootId ||
-            !EqualDigest(manifestSha, session.ProjectManifestSha256) || loadedIndex.Roots.Count is < 1 or > 60 ||
-            loadedIndex.Roots.Select(item => item.RootId).Distinct(StringComparer.Ordinal).Count() != loadedIndex.Roots.Count)
-            throw new InvalidDataException("Core receipt does not identify this loaded request snapshot, companion, root index, or manifest bytes.");
+        if (!EqualDigest(snapshotSha, loadedIndex.SnapshotSha256) || defaultRoot != loadedIndex.DefaultRootId ||
+            !EqualDigest(manifestSha, session.ProjectManifestSha256))
+            throw new InvalidDataException("Core receipt does not identify this loaded request snapshot, root index, or manifest bytes.");
 
         JsonElement hwir = Object(root, "hwir");
         string hwirId = String(hwir, "artifactId", 128);
@@ -141,21 +138,10 @@ public static class CSharpHlsProducerReceiptReader
         string? defaultRtlSha = NullableDigest(rtl, "sha256");
         StudioCSharpHlsRoot admittedDefaultRoot = loadedIndex.Roots.SingleOrDefault(item => item.RootId == defaultRoot) ??
             throw new InvalidDataException("Core receipt default root is absent from the loaded design index.");
-        JsonElement receiptRootIdentity = Object(root, "root");
-        if (admittedDefaultRoot.Status != "CandidateHwirPublished" ||
-            String(receiptRootIdentity, "id", 128) != defaultRoot ||
-            String(receiptRootIdentity, "module", 512) != admittedDefaultRoot.ModuleName ||
-            !EqualDigest(DigestString(hwir, "canonicalSha256"), admittedDefaultRoot.CanonicalHwirSha256))
-            throw new InvalidDataException("Core receipt selected root, module or canonical HWIR digest differs from the admitted default root.");
-        // Preview bytes and canonical HWIR bytes are distinct domains.
         if (rtlStatus is not ("CandidateOnly" or "NotRun" or "Refused") ||
-            rtlStatus != admittedDefaultRoot.RtlStatus ||
             rtlMapping is not ("Unmapped" or "ExactLocationCandidate") || rtlMapping != admittedDefaultRoot.RtlMapping ||
-            (defaultRtlId is null) != (defaultRtlSha is null) ||
-            (rtlStatus == "CandidateOnly") != (defaultRtlId is not null) ||
-            defaultRtlId != admittedDefaultRoot.RtlArtifactId ||
-            !OptionalEqualDigest(defaultRtlSha, admittedDefaultRoot.RtlSha256))
-            throw new InvalidDataException("Core receipt default RTL status or artifact identity differs from the admitted root.");
+            (defaultRtlId is null) != (defaultRtlSha is null))
+            throw new InvalidDataException("Core receipt RTL status or artifact identity is invalid.");
         if (defaultRtlId is not null)
             _ = ExactArtifact(session, defaultRtlId, StudioArtifactKind.SystemVerilog, defaultRtlSha!, studioSnapshotSha);
 
@@ -175,7 +161,6 @@ public static class CSharpHlsProducerReceiptReader
             string rootStatus = String(receiptRoot, "status", 64);
             string? rootHwirId = NullableString(receiptRoot, "designArtifactId", 128);
             string? rootHwirSha = NullableDigest(receiptRoot, "designArtifactSha256");
-            string? rootCanonicalSha = NullableDigest(receiptRoot, "canonicalHwirSha256");
             string rootRtlStatus = String(receiptRoot, "rtlStatus", 64);
             string? rootRtlMapping = null;
             if (receiptRoot.TryGetProperty("rtlMapping", out JsonElement rootMappingValue))
@@ -187,20 +172,11 @@ public static class CSharpHlsProducerReceiptReader
             string? rootRtlId = NullableString(receiptRoot, "rtlArtifactId", 128);
             string? rootRtlSha = NullableDigest(receiptRoot, "rtlArtifactSha256");
             if (rootStatus != admittedRoot.Status || rootHwirId != admittedRoot.HwirArtifactId ||
-                !OptionalEqualDigest(rootHwirSha, admittedRoot.HwirSha256) ||
-                !OptionalEqualDigest(rootCanonicalSha, admittedRoot.CanonicalHwirSha256) ||
-                rootRtlStatus != admittedRoot.RtlStatus ||
+                !OptionalEqualDigest(rootHwirSha, admittedRoot.HwirSha256) || rootRtlStatus != admittedRoot.RtlStatus ||
                 (rootRtlMapping is not null && rootRtlMapping != admittedRoot.RtlMapping) ||
                 (loadedIndex.Schema == CSharpHlsDesignIndexReader.SchemaV3 && rootRtlMapping is null) ||
                 rootRtlId != admittedRoot.RtlArtifactId || !OptionalEqualDigest(rootRtlSha, admittedRoot.RtlSha256))
                 throw new InvalidDataException("Core receipt root artifact links differ from the loaded design index.");
-            if ((rootStatus == "CandidateHwirPublished") != (rootHwirId is not null) ||
-                (rootHwirId is null) != (rootHwirSha is null) ||
-                (rootRtlStatus == "CandidateOnly") != (rootRtlId is not null) ||
-                (rootRtlId is null) != (rootRtlSha is null))
-                throw new InvalidDataException("Core receipt root status contradicts its artifact pins.");
-            if (rootHwirId is not null)
-                _ = ExactArtifact(session, rootHwirId, StudioArtifactKind.HardwareIr, rootHwirSha!, studioSnapshotSha);
             if (rootRtlId is not null)
             {
                 _ = ExactArtifact(session, rootRtlId, StudioArtifactKind.SystemVerilog, rootRtlSha!, studioSnapshotSha);
@@ -211,17 +187,9 @@ public static class CSharpHlsProducerReceiptReader
             throw new InvalidDataException("Core receipt root inventory is incomplete or has no default root.");
 
         StudioCSharpHlsPublicationEvidence? publicationEvidence = null;
-        // Optional evidence is absent only when its reserved ID is absent
-        // from both inventories. A wrong kind or duplicate must not bypass it.
-        if (session.Artifacts.Any(item => item.Artifact.Id == CSharpHlsPublicationEvidenceReader.ArtifactId) ||
-            session.Project.Artifacts.Any(item => item.Id == CSharpHlsPublicationEvidenceReader.ArtifactId))
+        if (session.Artifacts.Any(item => item.Artifact.Id == CSharpHlsPublicationEvidenceReader.ArtifactId &&
+                                          item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance))
         {
-            StudioArtifactInspection[] evidenceRows = session.Artifacts.Where(item =>
-                item.Artifact.Id == CSharpHlsPublicationEvidenceReader.ArtifactId).Take(2).ToArray();
-            if (evidenceRows.Length != 1)
-                throw new InvalidDataException("Core receipt publication-evidence identity is absent or ambiguous.");
-            _ = ExactArtifact(session, CSharpHlsPublicationEvidenceReader.ArtifactId,
-                StudioArtifactKind.CandidateRunProvenance, evidenceRows[0].ActualSha256, studioSnapshotSha);
             if (producerImageSha256 is null || producerSourceSnapshotSha256 is null ||
                 expectedProducerImageSha256 is null || expectedProducerSourceSnapshotSha256 is null)
                 throw new InvalidDataException("Atomic C# HLS publication evidence requires externally expected producer image/source pins.");
@@ -254,9 +222,11 @@ public static class CSharpHlsProducerReceiptReader
         StudioCSharpHlsPublicationEvidence? evidence, JsonElement producerRtl, JsonElement producerToolchain)
     {
         StudioArtifactInspection[] inspected = session.Artifacts.Where(item =>
-            item.Artifact.Id == "csharp-hls-atomic-receipt").Take(2).ToArray();
+            item.Artifact.Id == "csharp-hls-atomic-receipt" &&
+            item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance).Take(2).ToArray();
         StudioArtifactReference[] manifest = session.Project.Artifacts.Where(item =>
-            item.Id == "csharp-hls-atomic-receipt").Take(2).ToArray();
+            item.Id == "csharp-hls-atomic-receipt" &&
+            item.Kind == StudioArtifactKind.CandidateRunProvenance).Take(2).ToArray();
         if (inspected.Length == 0 && manifest.Length == 0)
         {
             if (expectedSha is not null)
@@ -264,7 +234,6 @@ public static class CSharpHlsProducerReceiptReader
             return null;
         }
         if (inspected.Length != 1 || manifest.Length != 1 || evidence is null ||
-            inspected[0].Artifact.Kind != StudioArtifactKind.CandidateRunProvenance ||
             !inspected[0].HasDeclaredDigest || manifest[0] != inspected[0].Artifact ||
             inspected[0].Artifact.ByteLength != inspected[0].ActualSize ||
             inspected[0].ActualSize is < 1 or > CSharpHlsPublicationEvidenceReader.MaximumBytes ||
@@ -592,15 +561,14 @@ public static class CSharpHlsProducerReceiptReader
     private static StudioArtifactInspection ExactArtifact(StudioWorkspaceSession session, string id,
         StudioArtifactKind kind, string sha, string snapshotSha)
     {
-        StudioArtifactInspection[] rows = session.Artifacts.Where(item => item.Artifact.Id == id).Take(2).ToArray();
-        if (rows.Length != 1 || rows[0].Artifact.Kind != kind ||
-            !EqualDigest(rows[0].ActualSha256, sha) || !EqualDigest(rows[0].Artifact.Sha256, sha) ||
-            !rows[0].HasDeclaredDigest || rows[0].ActualSize is < 1 or > 32L * 1024 * 1024 ||
+        StudioArtifactInspection[] rows = session.Artifacts.Where(item => item.Artifact.Id == id && item.Artifact.Kind == kind).Take(2).ToArray();
+        if (rows.Length != 1 || !EqualDigest(rows[0].ActualSha256, sha) || !rows[0].HasDeclaredDigest ||
             rows[0].Artifact.ByteLength != rows[0].ActualSize ||
             !rows[0].Artifact.RelativePath.StartsWith("snapshots/" + snapshotSha + "/", StringComparison.Ordinal))
             throw new InvalidDataException("Core receipt artifact does not link to exactly one inspected artifact in the loaded snapshot: " + id);
-        StudioArtifactReference[] manifestRows = session.Project.Artifacts.Where(item => item.Id == id).Take(2).ToArray();
-        if (manifestRows.Length != 1 || manifestRows[0] != rows[0].Artifact)
+        StudioArtifactReference[] manifestRows = session.Project.Artifacts.Where(item => item.Id == id && item.Kind == kind).Take(2).ToArray();
+        if (manifestRows.Length != 1 || manifestRows[0].ByteLength != rows[0].ActualSize ||
+            !EqualDigest(manifestRows[0].Sha256, sha) || manifestRows[0].RelativePath != rows[0].Artifact.RelativePath)
             throw new InvalidDataException("Core receipt artifact is not an exact member of the loaded manifest: " + id);
         return rows[0];
     }

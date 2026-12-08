@@ -1020,7 +1020,7 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                 Button(state.InspectorOpen ? "Hide Inspector" : "Inspector",
                     () => setState(state with { InspectorOpen = !state.InspectorOpen }))
                     .AutomationName("Toggle RTL provenance inspector")),
-                TextBlock(UiSafetyPolicy.Preview(RtlWorkspaceProjection.DescribeScope(session, documents, revision, Props.Stale), 220))
+                TextBlock(UiSafetyPolicy.Preview(RtlWorkspaceProjection.DescribeScope(session, documents, Props.Stale), 220))
                     .FontSize(11).TextWrapping(TextWrapping.Wrap)
             ).Padding(5).Grid(row: 0, column: 0),
             session is null

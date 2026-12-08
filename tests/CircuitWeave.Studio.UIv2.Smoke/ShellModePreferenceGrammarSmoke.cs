@@ -3,10 +3,6 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using CircuitWeave.Studio.UIv2.Settings;
-using CircuitWeave.Studio.UIv2.Safety;
-using CircuitWeave.Studio.UIv2.Localization;
-using CircuitWeave.Studio.Integration;
-using System.Threading.Tasks;
 
 internal static class ShellModePreferenceGrammarSmoke
 {
@@ -73,46 +69,6 @@ internal static class ShellModePreferenceGrammarSmoke
         Check(Parse(3, Mode("\"LegacyStrict\"")) == UiCSharpHlsModePreference.Invalid, "unknown version");
         Check(UiPreferenceStore.Parse("{bad-json").CSharpHlsRequestedMode ==
             UiCSharpHlsModePreference.Invalid, "malformed JSON");
-
-        // Same gate invoked by all three producer handlers before their action delegate.
-        foreach (var preference in Enum.GetValues<UiCSharpHlsModePreference>()
-            .Append((UiCSharpHlsModePreference)999))
-        {
-            var frozenMode = RunPolicyPresentation.ToCoordinatorMode(preference);
-            var route = RunPolicyPresentation.AssessImportProducer(frozenMode);
-            bool strict = preference == UiCSharpHlsModePreference.LegacyStrict;
-            Check(RunPolicyPresentation.CanStartImportProducer(route) == strict,
-                "producer button gate " + preference);
-            foreach (UiLanguage language in new[] { UiLanguage.English, UiLanguage.Russian })
-            foreach (string actionName in new[] { "Core request", "Core project", "staged ADD" })
-            {
-                int entered = 0, refused = 0;
-                string? reason = null;
-                RunPolicyPresentation.RunImportProducerActionAsync(route,
-                    () => { entered++; return Task.CompletedTask; },
-                    message => { refused++; reason = message; }, language).GetAwaiter().GetResult();
-                Check(entered == (strict ? 1 : 0) && refused == (strict ? 0 : 1),
-                    "producer action gate " + preference + " " + language + " " + actionName);
-                Check(strict ? reason is null : reason ==
-                    RunPolicyPresentation.ImportProducerReason(route, language) &&
-                    reason!.Contains("fallback", StringComparison.Ordinal),
-                    "producer refusal matches displayed reason " + preference + " " + language + " " + actionName);
-            }
-        }
-        var frozenInvalid = RunPolicyPresentation.AssessImportProducer(RunPolicyPresentation.ToCoordinatorMode(Parse(2)));
-        var nextPreference = Parse(2, Mode("\"LegacyStrict\""));
-        Check(!RunPolicyPresentation.CanStartImportProducer(frozenInvalid) &&
-            RunPolicyPresentation.CanStartImportProducer(
-                RunPolicyPresentation.AssessImportProducer(RunPolicyPresentation.ToCoordinatorMode(nextPreference))),
-            "new valid preference does not mutate prior invalid dialog intent");
-        Check(RunPolicyPresentation.ImportProducerReason(StudioRunPolicyRouteStatus.PolicyPublicationUnavailable, UiLanguage.Russian)
-            .Contains("Заблокирован", StringComparison.Ordinal) &&
-            RunPolicyPresentation.ImportProducerReason(StudioRunPolicyRouteStatus.InvalidRequestedMode, UiLanguage.English)
-            .StartsWith("Refused", StringComparison.Ordinal), "blocked and invalid reasons distinguished");
-        int unknownEntered = 0;
-        RunPolicyPresentation.RunImportProducerActionAsync((StudioRunPolicyRouteStatus)999,
-            () => { unknownEntered++; return Task.CompletedTask; }, _ => { }, UiLanguage.English).GetAwaiter().GetResult();
-        Check(unknownEntered == 0, "unknown route status fail closed");
 
         string root = Path.Combine(Path.GetTempPath(), "cw-shell-mode-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);

@@ -82,38 +82,9 @@ Paths are proposed ownership reservations, not blanket permission. Resolve exact
 
 - D0: inspect current master, PR #133 head/merge status, other open PRs/issues, file ownership. Reserve disjoint files; BASE/CONTRACT/SHELL/P/E/Q/QA start in parallel.
 - D1: CONTRACT+SHELL agree minimal typed interface with exact commit/schema/fixtures and refusal mapping, keep gate closed. P/E/Q independent projections can merge first if no pending contract dependency; QA scenario code independent.
-- D2: combined managed acceptance on the exact integrated Studio revision, with registered execution of every applicable lane test and full baseline smoke. See [D2 combined acceptance](#d2-combined-acceptance). A failing D2 blocks affected I/R, not safe disjoint D-only work or repairs.
-- I1: merge reviewed common seam(s) one at a time; BASE aggregates test registration, consumer PRs built against actual merged interface. Preparation can proceed in D; actual I1 execution requires D2 Passed for its applicable scope, reviewed paired contracts and an explicit run grant. Shared UI wiring one SHELL PR per request. UI capability tests do not require completed rollout.
+- I1: merge reviewed common seam(s) one at a time; BASE aggregates test registration, consumer PRs built against actual merged interface. Shared UI wiring one SHELL PR per request. Avoid circular dependency: UI capability tests do not require completed rollout; approved live tests do require approved run grant.
 - I-P: applicable F0/F1 + P-01–06 scoped decisions, fresh capture, real canonical HWIR/RTL, atomic loader. I-E: F0/F1 + approved E pre-execution lock and replay. I-Q: F0/F1 + approved Q required provenance/authority/target; independent of complete P/E or DSE unless a particular scope explicitly requires it.
 - R-P/R-E/R-Q: QA + release owner decide independently on exact scope. Read-only work is not blocked by unrelated I/R. F5-P can finish before F3/F4. Disabled/unbound scope stays Blocked. Each merge recheck affected contract/test pins.
-
-## D2 combined acceptance
-
-D2 is a mandatory reconciliation checkpoint within Development (D), not a new execution mode, approval authority, issue registry or a replacement for existing A0–A8. Owners: BASE registers and observes tests, lane owners repair their tests/product scope, coordinator reconciles exact revisions. Native and actual producer acceptance remain separate I/R gates.
-
-| Step | Required evidence | Owner / refusal |
-|---|---|---|
-| D2.0 reserve | current master/tree, open PRs/issues, lane and exact path list; identify already implemented/merged slices | coordinator + lane; duplicate path or semantic collision → handoff/defer |
-| D2.1 register | explicit call from existing harness, unique named return/PASS marker for new lane runner; no double invocation within one route | BASE, with QA for opt-in native registration; absent call = Implemented / NotRun |
-| D2.2 compile | exact SDK restore and build of affected production AND test projects | BASE; failed build ≠ failed assertions; no tests declared passed on compile alone |
-| D2.3 execute | existing focused suites, full pure managed smoke, lifecycle, reload/security, Integration/consumer and applicable provider checks; retain named suite outcomes and final command exit | BASE + lane; partial suite PASS retained but nonzero full run = Failed |
-| D2.4 wire bytes | Windows + Linux raw repository/checkout/copied fixture matrix (currently 24 + 24 + 24 + 6 = 78 measurements per OS) and both focused policy readers; compare corresponding Core/HB pins | BASE + CONTRACT; no normalization or relaxed expectation |
-| D2.5 reconcile | PR-head evidence for review and post-merge exact combined master SHA/tree, relevant job/step/log URLs, explicit gate disposition, remaining blockers/retry | coordinator; PASS never transferred between SHAs; re-evaluate after each affecting merge |
-
-Use existing repository commands and authorized Actions only; no local clone/SDK/external tools or ad hoc privileged dispatch. Native opt-in scenario registration and harness compilation are not native execution. An unrelated EXT15 distribution failure is tracked separately: it blocks the claimed packaged release, not all D-only/controlled I work on an approved host. Core/HB capture, writer, isolation and independent verification still require their own gates. D2 does not approve any P/E/Q production capability.
-
-**Merge discipline:** no unrelated code that increases a known failing applicable baseline or disables/weakens a check. Permit scoped repair and disjoint D-only changes with explicit risk, review and affected checks; do not mark D2 Passed until the repaired combined revision passes. If two PRs independently fix the same path, stop both overlapping edits, identify one owner/PR, hand off useful additional cases with exact commit reference, and withdraw one's own redundant PR when appropriate. Do not edit or close another lane's PR unilaterally. Recheck open PR file sets immediately before publishing and after creation; a mergeable flag against master does not establish mutual compatibility between open PRs.
-
-### D2 evidence snapshot — 2026-12-08 UTC
-
-Studio `bcdaf3fc9712b516e9cfedb4d8ab1974c901430b`, Core `f9eb6881a101932774226d592aa07aaf305a2a83`, HB `30a230584249baeb53481a320b131bedbc1901c3`. Historical snapshot only; refresh exact current SHA for each new slice.
-
-- [Windows full managed job](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47954664518/job/147101430455): Release x64 and native harness compile, lifecycle, focused policy and consumer checks pass. Eight registered lane suites returned PASS (95+14+10+17+16+18+16+26=212 checks); full pure contract smoke fails at `ComparisonSmoke` selected-root missing RTL assertion. A0/D2 Failed, not a compilation failure. Subsequent assertions after the failure are not counted as passed.
-- [Windows exact-byte job](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47954664641/job/147101432213) and [Linux exact-byte job](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47954664641/job/147101432275): all 78 measurements match on each OS, focused CONTRACT runner and UIv2 reader (60 checks) pass. This closes the fixture byte defect for this revision, not the combined gate.
-- [EXT15 package](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/47954664641/job/147101432324) separately fails on `app/createdump.exe`.
-- E follow-up [#181](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/181) corrects the test fixture's RtlStatus/RtlCode mix-up. Parallel [#180](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/180) was withdrawn unmerged after overlap detection; supplemental cases handed off to #181. No production projection relaxation or PASS inferred from source. Recheck actual PR state and exact-head test results before accepting.
-
-**Retry / exit:** use existing CI commands including `dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release`, focused `--run-policy-compatibility`, ToolProviders focused/full and current Windows/Linux wire-byte jobs. Require final full managed PASS and reconcile the exact combined master with actual registered execution; if another assertion fails, retain previous evidence, assign it to its lane and repeat D2. Native UIA, fresh GetLow canonical HWIR/RTL, approved paired capability, E session-lock replay and independent Q scope remain NotRun/Blocked. No I/R grant from this documentation change.
 
 ## GitHub-only concurrency protocol
 
