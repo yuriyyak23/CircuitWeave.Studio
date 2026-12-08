@@ -1055,9 +1055,9 @@ static void CaptureUiRoutedDef(AutomationElement window, string uiResult, string
 // Separate passive opt-in: never fall through to the existing tool-running scenarios.
 static int RunModePreferenceScenario(string[] options)
 {
-    const string usage = "Usage: NativeE2E --mode-preference <draft|invalid|pending-picker-shutdown|Prototype|Engineering|Qualification> --confirm-disposable-account <UIv2.exe> <studio.project.json> <external-tools.local.json> <apphost-sha256> <manifest-sha256> <profile-sha256> [draft: --viewport <width> <height> <dpi>] [draft: --high-contrast <on|off>] [invalid: --invalid-preference-sha256 <sha256>]";
+    const string usage = "Usage: NativeE2E --mode-preference <draft|invalid|pending-picker-shutdown|reload-benchmark|Prototype|Engineering|Qualification> --confirm-disposable-account <UIv2.exe> <studio.project.json> <external-tools.local.json> <apphost-sha256> <manifest-sha256> <profile-sha256> [draft: --viewport <width> <height> <dpi>] [draft: --high-contrast <on|off>] [invalid: --invalid-preference-sha256 <sha256>] [reload-benchmark: --warmup-count <0..10> --sample-count <1..100>]";
     if (options.Length < 9 || options[2] != "--confirm-disposable-account" ||
-        options[1] is not ("draft" or "invalid" or "pending-picker-shutdown" or "Prototype" or "Engineering" or "Qualification"))
+        options[1] is not ("draft" or "invalid" or "pending-picker-shutdown" or "reload-benchmark" or "Prototype" or "Engineering" or "Qualification"))
     {
         Console.Error.WriteLine(usage);
         return 2;
@@ -1067,7 +1067,21 @@ static int RunModePreferenceScenario(string[] options)
     NativeViewportCase? viewportCase = null;
     bool? expectedHighContrast = null;
     string? invalidPreferencePin = null;
-    if (scenario == "draft")
+    int warmupCount = 0, sampleCount = 0;
+    if (scenario == "reload-benchmark")
+    {
+        if (options.Length != 13 || options[9] != "--warmup-count" || options[11] != "--sample-count" ||
+            !int.TryParse(options[10], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out warmupCount) ||
+            !int.TryParse(options[12], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out sampleCount) ||
+            warmupCount is < 0 or > 10 || sampleCount is < 1 or > 100)
+        {
+            Console.Error.WriteLine(usage);
+            return 2;
+        }
+    }
+    else if (scenario == "draft")
     {
         // Independent, optional host cases; no default state and no duplicate flags.
         for (int i = 9; i < options.Length;)
@@ -1220,6 +1234,34 @@ static int RunModePreferenceScenario(string[] options)
     try
     {
         AutomationElement shell = Launch();
+        if (scenario == "reload-benchmark")
+        {
+            // Observe only the existing passive refresh action; the QA helper
+            // owns sample timing and emits raw observations, not acceptance.
+            Process benchmarkProcess = current ?? throw new InvalidOperationException("No owned native apphost.");
+            NativePassiveReloadBenchmark.Run(shell, benchmarkProcess, disposableAccountConfirmed,
+                executable, appPin, manifest, manifestPin, profile, profilePin,
+                warmupCount, sampleCount, () =>
+                {
+                    InvokeAny(shell, ["File"], TimeSpan.FromSeconds(10));
+                    InvokeAny(shell, ["Refresh validated publication"], TimeSpan.FromSeconds(10));
+                }, CaptureKnownEdaProcessInstances);
+            if (!ReferenceEquals(current, benchmarkProcess) || shell.Current.ProcessId != benchmarkProcess.Id)
+                throw new InvalidOperationException("Reload benchmark lost the original owned shell.");
+            CloseOrderly(benchmarkProcess);
+            if (!benchmarkProcess.HasExited || benchmarkProcess.ExitCode != 0)
+                throw new InvalidOperationException("Reload benchmark did not observe orderly zero-exit of the original owned apphost.");
+            CheckInputs();
+            CheckPassiveCheckpoint();
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                kind = "reload-benchmark-completed", pid = benchmarkProcess.Id,
+                warmupCount, sampleCount, apphostSha256 = appPin, manifestSha256 = manifestPin,
+                profileSha256 = profilePin, exitCode = benchmarkProcess.ExitCode,
+                inputPinsRechecked = true, budget = "NotEvaluated", acceptance = "NotEstablished"
+            }));
+            return 0;
+        }
         if (scenario == "pending-picker-shutdown")
         {
             // Terminal QA case owns the single close request while the picker
