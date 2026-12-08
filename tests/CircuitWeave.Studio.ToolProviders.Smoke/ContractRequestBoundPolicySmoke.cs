@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Model.SecureArtifacts;
@@ -82,10 +83,108 @@ internal static class ContractRequestBoundPolicySmoke
         CheckPassiveCapabilityDiagnostics();
         CheckRootSnapshotAsync().GetAwaiter().GetResult();
         CheckFrozenRunContext();
+        CheckProducerReceiptRootBinding();
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute(null) ==
             StudioRunPolicyRouteStatus.LegacyStrictRouteSupported, "legacy omission preserved");
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute((StudioCSharpHlsValidationMode)99) ==
             StudioRunPolicyRouteStatus.InvalidRequestedMode, "invalid mode cannot fall back");
+    }
+
+    private static void CheckProducerReceiptRootBinding()
+    {
+        // Synthetic loaded metadata, not a publication writer or real host evidence.
+        string companion = new('1', 64), manifestSha = new('2', 64), studioSnapshot = new('3', 64);
+        string previewSha = new('4', 64), rootSha = new('5', 64), otherSha = new('6', 64);
+        string rtlSha = new('7', 64), otherRtlSha = new('8', 64), indexSha = new('9', 64);
+        StudioArtifactInspection Artifact(string id, StudioArtifactKind kind, string sha) =>
+            new(new(id, kind, "snapshots/" + studioSnapshot + "/" + id + ".json", sha, 16),
+                id + ".json", sha, true, 16);
+        StudioArtifactInspection[] artifacts =
+        [
+            Artifact(CSharpHlsDesignIndexReader.ArtifactId, StudioArtifactKind.CandidateRunProvenance, indexSha),
+            Artifact("hwir", StudioArtifactKind.HardwareIr, previewSha),
+            Artifact("root-a", StudioArtifactKind.HardwareIr, rootSha),
+            Artifact("root-b", StudioArtifactKind.HardwareIr, otherSha),
+            Artifact("source-map", StudioArtifactKind.SourceMap, Request),
+            Artifact("csharp-hls-source-classification", StudioArtifactKind.CandidateRunProvenance, Snapshot),
+            Artifact("rtl-a", StudioArtifactKind.SystemVerilog, rtlSha),
+            Artifact("rtl-b", StudioArtifactKind.SystemVerilog, otherRtlSha)
+        ];
+        StudioCSharpHlsRoot a = new("A", "CandidateHwirPublished", "ok", "candidate", "ModuleA",
+            "root-a", rootSha, rootSha, "CandidateOnly", "Unmapped", "rtl-a", rtlSha, "ok", "candidate");
+        StudioCSharpHlsRoot b = new("B", "CandidateHwirPublished", "ok", "candidate", "ModuleB",
+            "root-b", otherSha, otherSha, "CandidateOnly", "Unmapped", "rtl-b", otherRtlSha, "ok", "candidate");
+        StudioCSharpHlsDesignIndex index = new(CSharpHlsDesignIndexReader.SchemaV2, Snapshot, companion, "A", [a, b]);
+        StudioProjectManifest manifest = new(StudioContractVersions.Project, "project", "test",
+            artifacts.Select(item => item.Artifact).ToArray(), "hwir");
+        StudioGraphSnapshot graph = new(StudioContractVersions.Graph, "graph", "module:ModuleA",
+            "test", [], [], Trust: StudioDocumentTrust.StructuralOnly);
+        StudioWorkspaceSession session = new("studio.project.json", manifest, graph, artifacts,
+            null, null, null, null, [], CSharpHlsDesignIndex: index, ProjectManifestSha256: manifestSha);
+        object RootRow(StudioCSharpHlsRoot root) => new
+        {
+            rootId = root.RootId, status = root.Status, designArtifactId = root.HwirArtifactId,
+            designArtifactSha256 = root.HwirSha256, canonicalHwirSha256 = root.CanonicalHwirSha256,
+            rtlStatus = root.RtlStatus, rtlMapping = root.RtlMapping,
+            rtlArtifactId = root.RtlArtifactId, rtlArtifactSha256 = root.RtlSha256
+        };
+        byte[] receipt = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = CSharpHlsProducerReceiptReader.Schema, status = "CandidateOnly",
+            requestSha256 = Request, snapshotSha256 = Snapshot, companionSha256 = companion,
+            profileId = "hwp-scalar-v1", configuration = "Release", targetFramework = "net11.0", producerVersion = "1",
+            producerImageSha256 = Image, producerSourceSnapshotSha256 = Source,
+            toolchain = new { backendId = "circt" }, root = new { id = "A", module = "ModuleA" },
+            sourceIdentity = new { repository = "fixture", commit = new string('a', 40) },
+            rootResolution = Array.Empty<object>(),
+            designIndex = new { schema = index.Schema, artifactId = CSharpHlsDesignIndexReader.ArtifactId,
+                sha256 = indexSha, defaultRootId = "A", roots = new[] { RootRow(a), RootRow(b) } },
+            sourceClassification = new { artifactId = "csharp-hls-source-classification", sha256 = Snapshot },
+            hwir = new { artifactId = "hwir", previewSha256 = previewSha, canonicalSha256 = rootSha },
+            sourceMap = new { artifactId = "source-map", previewSha256 = Request },
+            rtl = new { status = "CandidateOnly", mapping = "Unmapped", artifactId = "rtl-a", sha256 = rtlSha },
+            verification = new { status = "NotRun", independentlyVerified = false },
+            manifestSha256 = manifestSha, studioSnapshotSha256 = studioSnapshot
+        });
+        var admitted = CSharpHlsProducerReceiptReader.Read(receipt, Request, session, Image, Source);
+        Check(admitted.DefaultRootId == "A" && admitted.RtlCandidatePublished &&
+            admitted.RtlArtifactIds.Count == 2 && admitted.PublicationEvidence is null,
+            "legacy candidate receipt binds distinct preview/canonical and two root RTL pins");
+        void Reject(Action<JsonObject> mutate)
+        {
+            JsonObject changed = JsonNode.Parse(receipt)!.AsObject();
+            mutate(changed);
+            ExpectInvalidData(() => CSharpHlsProducerReceiptReader.Read(
+                JsonSerializer.SerializeToUtf8Bytes(changed), Request, session, Image, Source));
+        }
+        Reject(json => json["companionSha256"] = Source);
+        Reject(json => json["designIndex"]!["schema"] = CSharpHlsDesignIndexReader.SchemaV3);
+        Reject(json => json["root"]!["id"] = "B");
+        Reject(json => json["root"]!["module"] = "ModuleB");
+        Reject(json => json["hwir"]!["canonicalSha256"] = previewSha);
+        Reject(json => json["designIndex"]!["roots"]![1]!["canonicalHwirSha256"] = rootSha);
+        Reject(json => { json["rtl"]!["artifactId"] = "rtl-b"; json["rtl"]!["sha256"] = otherRtlSha; });
+        Reject(json => json["rtl"]!["status"] = "NotRun");
+        Reject(json => { json["rtl"]!["artifactId"] = null; json["rtl"]!["sha256"] = null; });
+        void RejectSession(StudioWorkspaceSession changed) => ExpectInvalidData(() =>
+            CSharpHlsProducerReceiptReader.Read(receipt, Request, changed, Image, Source));
+        RejectSession(session with { CSharpHlsDesignIndex = index with { Roots = [a, a, b] } });
+        StudioArtifactInspection indexInspection = artifacts[0];
+        RejectSession(session with { Artifacts = [.. artifacts, indexInspection with
+            { Artifact = indexInspection.Artifact with { Kind = StudioArtifactKind.HardwareIr } }] });
+        RejectSession(session with { Project = manifest with { Artifacts = [.. manifest.Artifacts,
+            indexInspection.Artifact with { Kind = StudioArtifactKind.HardwareIr }] } });
+        RejectSession(session with { Artifacts = artifacts.Select(item => item.Artifact.Id == "root-b"
+            ? item with { Artifact = item.Artifact with { Sha256 = rootSha } } : item).ToArray() });
+        RejectSession(session with { Project = manifest with { Artifacts = manifest.Artifacts.Select(item =>
+            item.Id == "root-b" ? item with { MediaType = "different/role" } : item).ToArray() } });
+        foreach (string reserved in new[] { CSharpHlsPublicationEvidenceReader.ArtifactId, "csharp-hls-atomic-receipt" })
+        {
+            StudioArtifactInspection wrongKind = Artifact(reserved, StudioArtifactKind.HardwareIr, Source);
+            RejectSession(session with { Artifacts = [.. artifacts, wrongKind],
+                Project = manifest with { Artifacts = [.. manifest.Artifacts, wrongKind.Artifact] } });
+            RejectSession(session with { Project = manifest with { Artifacts = [.. manifest.Artifacts, wrongKind.Artifact] } });
+        }
     }
 
     private static void CheckFrozenRunContext()
