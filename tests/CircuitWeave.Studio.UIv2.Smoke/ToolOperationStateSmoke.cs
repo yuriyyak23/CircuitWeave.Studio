@@ -298,6 +298,83 @@ internal static class ToolOperationStateSmoke
                 inlineOwner.CanStart(ToolOperationKind.Graphviz),
                 "synchronous provider completion inside dispatch unwinds without self-deadlock or premature delivery");
         }
+        // A terminal observer can synchronously start a replacement. The old
+        // delivery must not read the new lane's nullable outcome or payload.
+        foreach (bool replacementCompletesInline in new[] { false, true })
+        using (var reentrantOwner = new ToolOperationCoordinator())
+        {
+            var replacementReturn = new TaskCompletionSource<Observation>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var firstValue = new Observation(ToolRunStatus.CompletedUnqualified);
+            var replacementValue = new Observation(ToolRunStatus.Blocked);
+            Task<ToolOperationDelivery<Observation>>? replacement = null;
+            void Changed()
+            {
+                if (reentrantOwner.Snapshot.Graphviz is not { Phase: OperationPhase.Terminal, RunId: 1 }) return;
+                replacement = reentrantOwner.RunAsync(ToolOperationKind.Graphviz, "replacement",
+                    _ => replacementCompletesInline ? Task.FromResult(replacementValue) : replacementReturn.Task,
+                    value => value.Status, () => true, () => { }, action => { action(); return true; });
+            }
+            var first = await reentrantOwner.RunAsync(ToolOperationKind.Graphviz, "first",
+                _ => Task.FromResult(firstValue), value => value.Status, () => true,
+                Changed, action => { action(); return true; });
+            Check(replacement is not null && first.Outcome == ToolRunStatus.CompletedUnqualified &&
+                first.Result is null && !first.Current && first.Error is null &&
+                reentrantOwner.Snapshot.Graphviz.RunId == 2,
+                "reentrant terminal observer cannot expose old payload or replace old outcome");
+            replacementReturn.TrySetResult(replacementValue);
+            var secondDelivery = await replacement!;
+            Check(secondDelivery.Current && ReferenceEquals(secondDelivery.Result, replacementValue) &&
+                secondDelivery.Outcome == ToolRunStatus.Blocked, "replacement retains its own terminal delivery");
+        }
+
+        // Presentation failure is reported separately from actual provider
+        // cleanup uncertainty; neither notification may erase quarantine.
+        foreach (OperationPhase throwAt in new[] { OperationPhase.CleaningUp, OperationPhase.Terminal })
+        using (var throwingOwner = new ToolOperationCoordinator())
+        {
+            var failure = new InvalidOperationException("TEST-ONLY terminal presentation fault");
+            var delivery = await throwingOwner.RunAsync(ToolOperationKind.Graphviz, "cleanup",
+                _ => Task.FromResult(new Observation(ToolRunStatus.CleanupUnconfirmed)),
+                value => value.Status, () => true, () =>
+                {
+                    if (throwingOwner.Snapshot.Graphviz.Phase == throwAt) throw failure;
+                }, action => { action(); return true; });
+            Check(delivery.Outcome == ToolRunStatus.CleanupUnconfirmed && delivery.Result is null &&
+                !delivery.Current && ReferenceEquals(delivery.Error, failure) &&
+                throwingOwner.Snapshot.HasUnconfirmedCleanup && !throwingOwner.CanStart(ToolOperationKind.Graphviz),
+                "throwing presentation cannot erase cleanup uncertainty or leak payload");
+            await throwingOwner.StopAsync();
+        }
+
+        using (var closingOwner = new ToolOperationCoordinator())
+        {
+            Task? closeDrain = null;
+            var delivery = await closingOwner.RunAsync(ToolOperationKind.Graphviz, "closing",
+                _ => Task.FromResult(new Observation(ToolRunStatus.CompletedUnqualified)),
+                value => value.Status, () => true, () =>
+                {
+                    if (closingOwner.Snapshot.Graphviz.Phase == OperationPhase.Terminal)
+                        closeDrain = closingOwner.StopAsync();
+                }, action => { action(); return true; });
+            Check(closeDrain is not null && closeDrain.IsCompletedSuccessfully &&
+                delivery.Outcome == ToolRunStatus.CompletedUnqualified && !delivery.Current && delivery.Result is null,
+                "terminal observer shutdown suppresses delivery without rewriting committed outcome");
+        }
+
+        using (var custodyOwner = new ToolOperationCoordinator())
+        {
+            var custody = new Observation(ToolRunStatus.CompletedUnqualified, true);
+            var failure = new InvalidOperationException("TEST-ONLY viewer presentation fault");
+            var delivery = await custodyOwner.RunAsync(ToolOperationKind.GtkWaveOpen, "custody",
+                _ => Task.FromResult(custody), value => value.Status, () => true, () =>
+                {
+                    if (custodyOwner.Snapshot.GtkWave.Phase == OperationPhase.Terminal) throw failure;
+                }, action => { action(); return true; }, handedOff: value => value.HandedOff);
+            Check(delivery.HandedOff && ReferenceEquals(delivery.Result, custody) && !delivery.Current &&
+                delivery.Outcome == ToolRunStatus.CompletedUnqualified && ReferenceEquals(delivery.Error, failure),
+                "actual viewer custody remains visible despite terminal presentation failure");
+        }
+
         using var preCancelled = new CancellationTokenSource();
         preCancelled.Cancel();
         int calls = 0;
