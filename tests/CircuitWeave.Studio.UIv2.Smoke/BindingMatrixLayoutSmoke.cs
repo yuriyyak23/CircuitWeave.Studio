@@ -20,6 +20,23 @@ internal static class BindingMatrixLayoutSmoke
         Check(BindingMatrixLayoutProjection.ForWidth(double.NaN) == BindingMatrixLayoutMode.Wide &&
             BindingMatrixLayoutProjection.ForWidth(double.PositiveInfinity) == BindingMatrixLayoutMode.Wide,
             "invalid width keeps stable layout");
+        var compact = BindingMatrixLayoutMode.Compact;
+        var wide = BindingMatrixLayoutMode.Wide;
+        Check(BindingMatrixLayoutProjection.ResolveWidth(759.75, wide) == compact,
+            "fractional crossing from wide to compact is not suppressed");
+        Check(BindingMatrixLayoutProjection.ResolveWidth(760.0, compact) == wide &&
+            BindingMatrixLayoutProjection.ResolveWidth(760.25, compact) == wide,
+            "fractional crossing back to wide includes exact boundary");
+        Check(BindingMatrixLayoutProjection.ResolveWidth(759.99, compact) == compact &&
+            BindingMatrixLayoutProjection.ResolveWidth(760.01, wide) == wide,
+            "valid measurements within the current mode keep the layout");
+        foreach (double invalid in new[] { 0d, -1d, double.NaN,
+                     double.NegativeInfinity, double.PositiveInfinity })
+        {
+            Check(BindingMatrixLayoutProjection.ResolveWidth(invalid, compact) == compact &&
+                BindingMatrixLayoutProjection.ResolveWidth(invalid, wide) == wide,
+                "invalid/unmeasured width preserves either previously measured layout");
+        }
         Check(BindingMatrixLayoutProjection.DeclaredTiming(0, 1) == ("0", "1"),
             "zero latency and declared II are preserved independently");
         Check(BindingMatrixLayoutProjection.DeclaredTiming(3, 1) == ("3", "1") &&

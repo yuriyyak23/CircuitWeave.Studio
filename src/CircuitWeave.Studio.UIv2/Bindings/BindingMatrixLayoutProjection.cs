@@ -15,7 +15,15 @@ internal static class BindingMatrixLayoutProjection
         value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "N/A";
 
     internal static BindingMatrixLayoutMode ForWidth(double widthDip) =>
-        double.IsFinite(widthDip) && widthDip < CompactWidthDip
-            ? BindingMatrixLayoutMode.Compact
-            : BindingMatrixLayoutMode.Wide;
+        ResolveWidth(widthDip, BindingMatrixLayoutMode.Wide);
+
+    // Keep the last measured layout during transient zero/non-finite sizes.
+    // A real fractional DIP crossing is a layout transition, not resize noise.
+    internal static BindingMatrixLayoutMode ResolveWidth(
+        double widthDip, BindingMatrixLayoutMode currentMode) =>
+        double.IsFinite(widthDip) && widthDip > 0
+            ? (widthDip < CompactWidthDip
+                ? BindingMatrixLayoutMode.Compact
+                : BindingMatrixLayoutMode.Wide)
+            : currentMode;
 }
