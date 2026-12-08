@@ -562,15 +562,7 @@ public static partial class CSharpHlsProducerHost
             ValidateProjectOutputTypes(snapshot, depth: 0);
         else if (ContainsProjectOutputType(snapshot, depth: 0))
             throw new InvalidDataException("Project outputType is supported only by Core capture v7 or later.");
-        if (captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v8" or "circuitweave.csharp-hls-sdk-project-capture/v9" or
-            "circuitweave.csharp-hls-sdk-project-capture/v10")
-            CSharpHlsNuGetBuildEffectProfileReaderV1.ValidateTree(snapshot, requireAtLeastOne: true);
-        else if (CSharpHlsNuGetBuildEffectProfileReaderV1.HasProfile(snapshot))
-            throw new InvalidDataException("NuGet build-effect profiles are supported only by Core capture v8.");
-        if (captureSchema == "circuitweave.csharp-hls-sdk-project-capture/v10")
-            CSharpHlsFrameworkReferenceProfileReaderV1.ValidateTree(snapshot, requireAtLeastOne: true);
-        else if (CSharpHlsFrameworkReferenceProfileReaderV1.HasProfileTree(snapshot))
-            throw new InvalidDataException("Framework-reference profiles are supported only by Core capture v10.");
+        ValidateCaptureVersionedProfiles(captureRoot, snapshot, captureSchema);
         if (captureSchema is "circuitweave.csharp-hls-sdk-project-capture/v9" or "circuitweave.csharp-hls-sdk-project-capture/v10")
             ValidateProjectNodeTfmsAndEdges(snapshot, depth: 0);
         else if (ContainsProjectNodeTfmsOrEdges(snapshot, depth: 0))
@@ -579,6 +571,75 @@ public static partial class CSharpHlsProducerHost
             ValidateLegacyProjectNodeTfms(snapshot, targetFramework, depth: 0);
         return (snapshot.GetProperty("sources").GetArrayLength(),
             snapshot.GetProperty("metadataReferences").GetArrayLength());
+    }
+
+    // Shared by captured-project admission and the semantic request-factory input boundary.
+    private static void ValidateCaptureVersionedProfiles(JsonElement envelope, JsonElement snapshot, string schema)
+    {
+        if (schema is "circuitweave.csharp-hls-sdk-project-capture/v8" or
+            "circuitweave.csharp-hls-sdk-project-capture/v9" or "circuitweave.csharp-hls-sdk-project-capture/v10")
+        {
+            CSharpHlsNuGetBuildEffectProfileReaderV1.ValidateTree(snapshot,
+                requireAtLeastOne: schema == "circuitweave.csharp-hls-sdk-project-capture/v8");
+            RequireProfileLocation(envelope, snapshot, "nuGetBuildEffects", generatorInputs: true);
+        }
+        else if (CSharpHlsNuGetBuildEffectProfileReaderV1.HasProfile(snapshot) ||
+            CountProfileFields(envelope, "nuGetBuildEffects") != 0)
+            throw new InvalidDataException("NuGet build-effect profiles are supported only by Core capture v8 or later.");
+        if (schema == "circuitweave.csharp-hls-sdk-project-capture/v10")
+        {
+            CSharpHlsFrameworkReferenceProfileReaderV1.ValidateTree(snapshot, requireAtLeastOne: false);
+            RequireProfileLocation(envelope, snapshot, "frameworkReferenceProfile", generatorInputs: false);
+        }
+        else if (CSharpHlsFrameworkReferenceProfileReaderV1.HasProfileTree(snapshot) ||
+            CountProfileFields(envelope, "frameworkReferenceProfile") != 0)
+            throw new InvalidDataException("Framework-reference profiles are supported only by Core capture v10.");
+        if (schema is "circuitweave.csharp-hls-sdk-project-capture/v9" or "circuitweave.csharp-hls-sdk-project-capture/v10")
+        {
+            if (!snapshot.TryGetProperty("projectReferences", out JsonElement children) ||
+                children.ValueKind != JsonValueKind.Array || children.GetArrayLength() is < 1 or > 64)
+                throw new InvalidDataException("Capture v9+ requires a non-empty bounded ProjectReference graph.");
+        }
+    }
+
+    // Count exact field occurrences, including null and fields at unrecognized locations.
+    // The version-specific profile readers validate their own admitted shapes and byte pins.
+    private static int CountProfileFields(JsonElement element, string name)
+    {
+        int count = 0;
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty property in element.EnumerateObject())
+                count += (property.NameEquals(name) ? 1 : 0) + CountProfileFields(property.Value, name);
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in element.EnumerateArray())
+                count += CountProfileFields(item, name);
+        }
+        return count;
+    }
+
+    private static int CountProjectProfileFields(JsonElement node, string name, bool generatorInputs)
+    {
+        if (node.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Core project node must be an object.");
+        JsonElement owner = node;
+        if (generatorInputs && !node.TryGetProperty("generatorInputs", out owner))
+            owner = default;
+        int count = owner.ValueKind == JsonValueKind.Object && owner.TryGetProperty(name, out _) ? 1 : 0;
+        if (!node.TryGetProperty("projectReferences", out JsonElement children)) return count;
+        if (children.ValueKind != JsonValueKind.Array || children.GetArrayLength() > 64)
+            throw new InvalidDataException("Core projectReferences is outside its bound.");
+        foreach (JsonElement child in children.EnumerateArray())
+            count += CountProjectProfileFields(child, name, generatorInputs);
+        return count;
+    }
+
+    private static void RequireProfileLocation(JsonElement envelope, JsonElement snapshot, string name, bool generatorInputs)
+    {
+        if (CountProfileFields(envelope, name) != CountProjectProfileFields(snapshot, name, generatorInputs))
+            throw new InvalidDataException(name + " appears outside its versioned project-node location.");
     }
 
     private static bool ContainsProjectOutputType(JsonElement node, int depth)

@@ -51,16 +51,29 @@ public static class StudioCSharpHlsRequestCaptureScope
             throw new InvalidDataException("Project outputType is supported only by request v13 or later.");
         if (version is 14 or 15 or 16)
         {
-            CSharpHlsNuGetBuildEffectProfileReaderV1.ValidateTree(snapshot, requireAtLeastOne: true);
+            // v14 identifies a NuGet-effect capture; v15/v16 identify later graph features instead.
+            CSharpHlsNuGetBuildEffectProfileReaderV1.ValidateTree(snapshot, requireAtLeastOne: version == 14);
+            RequireProfileLocation(root, snapshot, "nuGetBuildEffects", generatorInputs: true);
         }
-        else if (CSharpHlsNuGetBuildEffectProfileReaderV1.HasProfile(snapshot))
+        else if (CSharpHlsNuGetBuildEffectProfileReaderV1.HasProfile(snapshot) ||
+            CountProfileFields(root, "nuGetBuildEffects") != 0)
             throw new InvalidDataException("NuGet build-effect profiles are supported only by request v14 or later.");
         if (version == 16)
-            CSharpHlsFrameworkReferenceProfileReaderV1.ValidateTree(snapshot, requireAtLeastOne: true);
-        else if (CSharpHlsFrameworkReferenceProfileReaderV1.HasProfileTree(snapshot))
+        {
+            // Profile is required per netstandard2.0 node, not for unrelated .NET nodes.
+            CSharpHlsFrameworkReferenceProfileReaderV1.ValidateTree(snapshot, requireAtLeastOne: false);
+            RequireProfileLocation(root, snapshot, "frameworkReferenceProfile", generatorInputs: false);
+        }
+        else if (CSharpHlsFrameworkReferenceProfileReaderV1.HasProfileTree(snapshot) ||
+            CountProfileFields(root, "frameworkReferenceProfile") != 0)
             throw new InvalidDataException("Framework-reference profiles are supported only by request v16.");
         if (version >= 15)
+        {
+            if (!snapshot.TryGetProperty("projectReferences", out JsonElement children) ||
+                children.ValueKind != JsonValueKind.Array || children.GetArrayLength() is < 1 or > 64)
+                throw new InvalidDataException("Request v15+ requires a non-empty bounded ProjectReference graph.");
             ValidateProjectNodeTfmsAndEdges(snapshot, root: true, depth: 0);
+        }
         else if (ContainsProjectNodeTfmsOrEdges(snapshot, depth: 0))
             throw new InvalidDataException("Per-node targetFramework and globalPropertiesToRemove require request v15.");
         else
@@ -108,6 +121,46 @@ public static class StudioCSharpHlsRequestCaptureScope
                 if (ContainsIncomingGlobalProperties(item)) return true;
         }
         return false;
+    }
+
+    // Count exact field occurrences, including null and fields at unrecognized locations.
+    // The version-specific profile readers validate their own admitted shapes and byte pins.
+    private static int CountProfileFields(JsonElement element, string name)
+    {
+        int count = 0;
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty property in element.EnumerateObject())
+                count += (property.NameEquals(name) ? 1 : 0) + CountProfileFields(property.Value, name);
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in element.EnumerateArray())
+                count += CountProfileFields(item, name);
+        }
+        return count;
+    }
+
+    private static int CountProjectProfileFields(JsonElement node, string name, bool generatorInputs)
+    {
+        if (node.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Core project node must be an object.");
+        JsonElement owner = node;
+        if (generatorInputs && !node.TryGetProperty("generatorInputs", out owner))
+            owner = default;
+        int count = owner.ValueKind == JsonValueKind.Object && owner.TryGetProperty(name, out _) ? 1 : 0;
+        if (!node.TryGetProperty("projectReferences", out JsonElement children)) return count;
+        if (children.ValueKind != JsonValueKind.Array || children.GetArrayLength() > 64)
+            throw new InvalidDataException("Core projectReferences is outside its bound.");
+        foreach (JsonElement child in children.EnumerateArray())
+            count += CountProjectProfileFields(child, name, generatorInputs);
+        return count;
+    }
+
+    private static void RequireProfileLocation(JsonElement envelope, JsonElement snapshot, string name, bool generatorInputs)
+    {
+        if (CountProfileFields(envelope, name) != CountProjectProfileFields(snapshot, name, generatorInputs))
+            throw new InvalidDataException(name + " appears outside its versioned project-node location.");
     }
 
     private static void ValidateProjectNodeTfmsAndEdges(JsonElement node, bool root, int depth)

@@ -88,10 +88,166 @@ internal static class ContractRequestBoundPolicySmoke
         CheckVerifiedEvidenceReadAtUse();
         CheckDesignIndexRoleIdentity();
         CheckIncomingGlobalVersionBoundary();
+        CheckVersionedProfilePresence();
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute(null) ==
             StudioRunPolicyRouteStatus.LegacyStrictRouteSupported, "legacy omission preserved");
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute((StudioCSharpHlsValidationMode)99) ==
             StudioRunPolicyRouteStatus.InvalidRequestedMode, "invalid mode cannot fall back");
+    }
+
+    private static void CheckVersionedProfilePresence()
+    {
+        // Reuse the already pinned 5.9.0 no-added-input profile from the existing managed smoke.
+        // These are synthetic scope/envelope checks, not SDK evaluation or producer acceptance.
+        const string profileJson = """
+            {"schema":"circuitweave.csharp-hls-nuget-build-effects/v1","profileId":"microsoft-codeanalysis-analyzers-no-added-inputs-v1","packages":[{"packageId":"Microsoft.CodeAnalysis.Analyzers","packageVersion":"5.9.0","archiveSha256":"3a1ff7ec1de65781d47c9c60742f7163a4e9ce9c09c701cd8202ded9a20d4995","archiveSha512":"ktyaB3RA4bupvge2hEB02C8aezUvLXT/JXC5Mn4O7iFGRsp4d2+em4Vt/l+rl1GGB018oZZ3uv9xJjNXqzRFwQ==","propsSha256":"d25190a84a35458f89cf84cec195300b240062949de184bcee55fb17991b4f23","targetsSha256":"235e78ad1fc681ae0d8fe9da3e748a66339914c7be31a6aa39e86e51d22747ba"}],"ruleVersionProperties":[{"name":"MicrosoftCodeAnalysisAnalyzersRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersCorrectnessRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersLibraryRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisCompatibilityRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisCorrectnessRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisDesignRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisDocumentationRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisLocalizationRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisPerformanceRulesVersion","value":""},{"name":"MicrosoftCodeAnalysisAnalyzersMicrosoftCodeAnalysisReleaseTrackingRulesVersion","value":""}],"treatWarningsAsErrors":"false","skipGlobalAnalyzerConfigForPackage":"","skipAddAllResxFilesAsAdditionalFiles":"","embeddedResourceCount":0,"status":"NoAdditionalInputs","addedAnalyzerConfigPaths":[],"addedAdditionalFilePaths":[]}
+            """;
+        byte[] Encode(JsonObject value) => JsonSerializer.SerializeToUtf8Bytes(value);
+        byte[] context = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schemaVersion = "circuitweave.csharp-hls-semantic-context/v1", configuration = "Debug"
+        });
+        JsonObject Node(string tfm) => new()
+        {
+            ["targetFramework"] = tfm,
+            ["languageVersion"] = "15.0",
+            ["outputType"] = "Library",
+            ["nullableMode"] = "disable",
+            ["implicitUsingsMode"] = "disable",
+            ["sources"] = new JsonArray(),
+            ["metadataReferences"] = new JsonArray(),
+            ["projectReferences"] = new JsonArray()
+        };
+        JsonObject SnapshotFor(int requestVersion)
+        {
+            JsonObject snapshot = Node("net11.0");
+            snapshot["coverage"] = "ProjectEvaluated";
+            snapshot["compileItemMode"] = "SdkDefaults";
+            JsonObject child = Node(requestVersion >= 15 ? "net10.0" : "net11.0");
+            child["projectId"] = "child";
+            if (requestVersion >= 15) child["globalPropertiesToRemove"] = new JsonArray();
+            snapshot["projectReferences"] = new JsonArray(child);
+            return snapshot;
+        }
+        JsonObject RequestFor(int version) => new()
+        {
+            ["schemaVersion"] = "circuitweave.csharp-hls-request/v" + version,
+            ["captureSha256"] = Snapshot,
+            ["snapshot"] = SnapshotFor(version)
+        };
+        JsonObject CaptureFor(int version) => new()
+        {
+            ["schemaVersion"] = "circuitweave.csharp-hls-sdk-project-capture/v" + version,
+            ["status"] = "CapturedSdkEvaluatedCompileItems",
+            ["coverage"] = "ProjectEvaluated",
+            ["targetFramework"] = "net11.0",
+            ["configuration"] = "Debug",
+            ["graphRoot"] = "/input/project",
+            ["useSdkRoslynForCompanion"] = false,
+            ["snapshot"] = SnapshotFor(version + 6)
+        };
+        JsonObject Child(JsonObject envelope) => envelope["snapshot"]!["projectReferences"]![0]!.AsObject();
+        void AddProfile(JsonObject envelope)
+        {
+            Child(envelope)["generatorInputs"] = new JsonObject
+            {
+                ["nuGetBuildEffects"] = JsonNode.Parse(profileJson)
+            };
+        }
+        void Refuse(Action read, string expected)
+        {
+            try { read(); }
+            catch (InvalidDataException ex) when (ex.Message.Contains(expected, StringComparison.Ordinal)) { return; }
+            throw new InvalidOperationException("Expected versioned-profile refusal: " + expected);
+        }
+        void ReadRequest(JsonObject request) =>
+            Check(StudioCSharpHlsRequestCaptureScope.Describe(Encode(request))
+                .Contains("2 project node(s)", StringComparison.Ordinal), "profile presence keeps project-node scope");
+        void ReadCapture(JsonObject capture)
+        {
+            _ = CSharpHlsProducerHost.ValidateCaptureEnvelope(Encode(capture), "net11.0", "Debug", "/input/project");
+            CSharpHlsProducerHost.ValidateCaptureSemanticContext(Encode(capture), context);
+        }
+        void RejectCapture(JsonObject capture, string expected)
+        {
+            Refuse(() => CSharpHlsProducerHost.ValidateCaptureEnvelope(Encode(capture), "net11.0", "Debug", "/input/project"), expected);
+            Refuse(() => CSharpHlsProducerHost.ValidateCaptureSemanticContext(Encode(capture), context), expected);
+        }
+
+        for (int version = 14; version <= 16; version++)
+        {
+            JsonObject request = RequestFor(version);
+            JsonObject capture = CaptureFor(version - 6);
+            if (version == 14)
+            {
+                Refuse(() => ReadRequest(request), "missing a pinned NuGet");
+                RejectCapture(capture, "missing a pinned NuGet");
+            }
+            else
+            {
+                ReadRequest(request);
+                ReadCapture(capture);
+            }
+            AddProfile(request);
+            AddProfile(capture);
+            ReadRequest(request);
+            ReadCapture(capture);
+
+            JsonObject badRequest = (JsonObject)request.DeepClone();
+            JsonObject badCapture = (JsonObject)capture.DeepClone();
+            Child(badRequest)["generatorInputs"]!["nuGetBuildEffects"]!["packages"]![0]!["archiveSha256"] = new string('0', 64);
+            Child(badCapture)["generatorInputs"]!["nuGetBuildEffects"]!["packages"]![0]!["archiveSha256"] = new string('0', 64);
+            ExpectInvalidData(() => ReadRequest(badRequest));
+            ExpectInvalidData(() => CSharpHlsProducerHost.ValidateCaptureEnvelope(Encode(badCapture), "net11.0", "Debug", "/input/project"));
+            ExpectInvalidData(() => CSharpHlsProducerHost.ValidateCaptureSemanticContext(Encode(badCapture), context));
+
+            JsonObject misplacedRequest = (JsonObject)request.DeepClone();
+            JsonObject misplacedCapture = (JsonObject)capture.DeepClone();
+            misplacedRequest["nuGetBuildEffects"] = null;
+            misplacedCapture["nuGetBuildEffects"] = null;
+            Refuse(() => ReadRequest(misplacedRequest), "outside its versioned project-node location");
+            RejectCapture(misplacedCapture, "outside its versioned project-node location");
+
+            if (version >= 15)
+            {
+                JsonObject emptyRequest = RequestFor(version);
+                JsonObject emptyCapture = CaptureFor(version - 6);
+                emptyRequest["snapshot"]!["projectReferences"] = new JsonArray();
+                emptyCapture["snapshot"]!["projectReferences"] = new JsonArray();
+                Refuse(() => ReadRequest(emptyRequest), "non-empty bounded ProjectReference graph");
+                RejectCapture(emptyCapture, "non-empty bounded ProjectReference graph");
+
+                JsonObject nullRequest = RequestFor(version);
+                JsonObject nullCapture = CaptureFor(version - 6);
+                Child(nullRequest)["generatorInputs"] = new JsonObject { ["nuGetBuildEffects"] = null };
+                Child(nullCapture)["generatorInputs"] = new JsonObject { ["nuGetBuildEffects"] = null };
+                ExpectInvalidData(() => ReadRequest(nullRequest));
+                ExpectInvalidData(() => CSharpHlsProducerHost.ValidateCaptureEnvelope(Encode(nullCapture), "net11.0", "Debug", "/input/project"));
+                ExpectInvalidData(() => CSharpHlsProducerHost.ValidateCaptureSemanticContext(Encode(nullCapture), context));
+
+                JsonObject wrongFrameworkRequest = RequestFor(version);
+                JsonObject wrongFrameworkCapture = CaptureFor(version - 6);
+                Child(wrongFrameworkRequest)["frameworkReferenceProfile"] = new JsonObject();
+                Child(wrongFrameworkCapture)["frameworkReferenceProfile"] = new JsonObject();
+                ExpectInvalidData(() => ReadRequest(wrongFrameworkRequest));
+                ExpectInvalidData(() => CSharpHlsProducerHost.ValidateCaptureEnvelope(Encode(wrongFrameworkCapture), "net11.0", "Debug", "/input/project"));
+                ExpectInvalidData(() => CSharpHlsProducerHost.ValidateCaptureSemanticContext(Encode(wrongFrameworkCapture), context));
+            }
+        }
+
+        JsonObject standardRequest = RequestFor(16);
+        JsonObject standardCapture = CaptureFor(10);
+        Child(standardRequest)["targetFramework"] = "netstandard2.0";
+        Child(standardCapture)["targetFramework"] = "netstandard2.0";
+        Refuse(() => ReadRequest(standardRequest), "requires frameworkReferenceProfile");
+        RejectCapture(standardCapture, "requires frameworkReferenceProfile");
+
+        JsonObject hiddenFrameworkRequest = RequestFor(16);
+        JsonObject hiddenFrameworkCapture = CaptureFor(10);
+        hiddenFrameworkRequest["frameworkReferenceProfile"] = null;
+        hiddenFrameworkCapture["frameworkReferenceProfile"] = null;
+        Refuse(() => ReadRequest(hiddenFrameworkRequest), "outside its versioned project-node location");
+        RejectCapture(hiddenFrameworkCapture, "outside its versioned project-node location");
     }
 
     private static void CheckIncomingGlobalVersionBoundary()
