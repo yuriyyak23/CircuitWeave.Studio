@@ -307,6 +307,20 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
         Element Cell(string value, int width) =>
             TextBlock(UiSafetyPolicy.Preview(value, dense ? 88 : 120))
                 .Width(width).FontSize(dense ? 11 : 13);
+        string CompactTiming(BindingMatrixRow row)
+        {
+            var timing = BindingMatrixLayoutProjection.DeclaredTiming(
+                row.Entry.Hardware.LatencyCycles, row.Entry.Hardware.InitiationInterval);
+            return timing.Latency + " / " + timing.InitiationInterval + " · protocol N/A";
+        }
+        Element WideTimingCell(BindingMatrixRow row)
+        {
+            var timing = BindingMatrixLayoutProjection.DeclaredTiming(
+                row.Entry.Hardware.LatencyCycles, row.Entry.Hardware.InitiationInterval);
+            // Separate lines keep both declared values visible in the narrow table column.
+            return VStack(1, Cell("L " + timing.Latency, 107),
+                Cell("II " + timing.InitiationInterval, 107), Cell("protocol N/A", 107));
+        }
         Element Heading(string value, string key, int width) =>
             Button(value + (sort == key ? descending ? " ↓" : " ↑" : ""),
                 () => Sort(key)).Width(width)
@@ -322,7 +336,7 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                 TextBlock(T("Provider · ") + UiSafetyPolicy.Preview(row.Provider, 100) +
                     T(" · width ") + UiSafetyPolicy.Preview(row.Width, 24)).FontSize(11),
                 TextBlock(T("Clock / reset · ") + UiSafetyPolicy.Preview(row.ClockReset, 100)).FontSize(11),
-                TextBlock(T("Latency / II · ") + UiSafetyPolicy.Preview(row.Timing, 70) +
+                TextBlock(T("Latency / II · ") + UiSafetyPolicy.Preview(CompactTiming(row), 70) +
                     T(" · lock ") + UiSafetyPolicy.Preview(row.LockState, 70)).FontSize(11),
                 TextBlock(T("Evidence · ") + UiSafetyPolicy.Preview(row.Qualification, 90) +
                     T(" · reason ") + UiSafetyPolicy.Preview(row.ReasonCode, 90)).FontSize(11)
@@ -453,7 +467,7 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                         Cell(row.Provider, 150),
                         Cell(row.Width, 58),
                         Cell(row.ClockReset, 130),
-                        Cell(row.Timing, 107),
+                        WideTimingCell(row),
                         Cell(row.LockState, 90),
                         Cell(T(row.Resolution.ToString()), 90),
                         Cell(row.Qualification, 90)
