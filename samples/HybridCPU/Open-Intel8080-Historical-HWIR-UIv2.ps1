@@ -179,6 +179,33 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
         throw 'Freshest-run Csc generated-output receipt does not match its diagnostic-only zero-file observation.'
     }
     Write-Host 'Freshest-run approved source root, isolated restore, and Csc output receipt pins verified; zero output remains unsigned/unaccepted.'
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'targetResolvedAnalyzerInventory') {
+        $targetInventoryPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.targetResolvedAnalyzerInventory 'Freshest-run target-resolved analyzer inventory'
+        $targetInventory = Get-Content -LiteralPath $targetInventoryPath -Raw | ConvertFrom-Json
+        $latestCscInputsPath = Resolve-ContainedFile $latestRoot $latestManifest.cscInputs.path 'Freshest-run Csc input capture'
+        $latestCscInputsHash = (Get-FileHash -LiteralPath $latestCscInputsPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($latestCscInputsHash -ne $latestManifest.cscInputs.sha256) {
+            throw 'Freshest-run Csc input capture does not match the manifest SHA-256 pin.'
+        }
+        $latestCscInputs = Get-Content -LiteralPath $latestCscInputsPath -Raw | ConvertFrom-Json
+        $cscAnalyzerRows = @($latestCscInputs.analyzers)
+        $unmatchedCscRows = @($cscAnalyzerRows | Where-Object {
+            $cscRow = $_
+            @($targetInventory.analyzers | Where-Object { $_.byteLength -eq $cscRow.bytes -and $_.sha256 -eq $cscRow.Sha256 }).Count -eq 0
+        })
+        if ($targetInventory.schema -ne 'circuitweave.csharp-hls-target-resolved-analyzer-inventory/v1' -or
+            $targetInventory.qualification -ne 'DiagnosticOnly' -or $targetInventory.admission -ne 'NotAdmitted' -or
+            $targetInventory.runId -ne $latestManifest.runId -or
+            $targetInventory.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $targetInventory.projectCaptureSha256 -ne $latestManifest.sdkProjectCapture.sha256 -or
+            $targetInventory.projectAssetsSha256 -ne $latestManifest.projectAssets.sha256 -or
+            $targetInventory.projectAssetsUnchanged -ne $true -or $targetInventory.restoreRequested -ne $false -or
+            $targetInventory.coreCompileRequested -ne $false -or $targetInventory.cscRequested -ne $false -or
+            @($targetInventory.analyzers).Count -ne 11 -or $cscAnalyzerRows.Count -ne 10 -or $unmatchedCscRows.Count -ne 0) {
+            throw 'Freshest-run target-resolved analyzer inventory is not pinned to exact assets or no longer covers every Csc input image hash.'
+        }
+        Write-Host 'Freshest-run target resolution matches all 10 Csc analyzer images by length/SHA among 11 resolved rows; target-only DiagnosticOnly, no Csc execution or admission.'
+    }
     if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'runtimeBindingObservation') {
         $bindingPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.runtimeBindingObservation 'Freshest-run CLR binder event observation'
         $binding = Get-Content -LiteralPath $bindingPath -Raw | ConvertFrom-Json

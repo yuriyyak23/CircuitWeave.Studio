@@ -360,6 +360,14 @@
       "result": "Passed",
       "generatedFiles": 0,
       "acceptedZeroOutput": "NotEstablished"
+    },
+    "targetResolvedAnalyzerInventory": {
+      "path": "artifacts/csharp-hls/capture-verifications/20261208T135056703Z-3108c7684ad5480b90d37dff18d60730/target-resolved-analyzer-inventory-v1.json",
+      "byteLength": 3667,
+      "sha256": "b77bbc06a838124a3dba462568d9e260ee2e255d850ce63465c5c34dad82b03c",
+      "qualification": "DiagnosticOnly",
+      "admission": "NotAdmitted",
+      "scope": "Exact frozen project assets; target-only inventory. Matches Csc analyzer images by length/SHA; does not prove process reads, callbacks, closure, or accepted output."
     }
   }
 }
