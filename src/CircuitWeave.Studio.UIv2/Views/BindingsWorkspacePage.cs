@@ -18,9 +18,17 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
     public override Element Render()
     {
         string T(string text) => BindingsUiStrings.Translate(text, Props.Language);
-        (double viewportWidth, Action<double> setViewportWidth) = UseState(1000d);
-        bool compact = BindingMatrixLayoutProjection.ForWidth(viewportWidth) ==
-            BindingMatrixLayoutMode.Compact;
+        (BindingMatrixLayoutMode layoutMode, Action<BindingMatrixLayoutMode> setLayoutMode) =
+            UseState(BindingMatrixLayoutMode.Wide);
+        bool compact = layoutMode == BindingMatrixLayoutMode.Compact;
+
+        void UpdateViewport(double widthDip)
+        {
+            BindingMatrixLayoutMode nextMode =
+                BindingMatrixLayoutProjection.ResolveWidth(widthDip, layoutMode);
+            if (nextMode != layoutMode)
+                setLayoutMode(nextMode);
+        }
         (int mode, Action<int>? setMode) = UseState(0);
         (string? query, Action<string>? setQuery) = UseState("");
         (string? provider, Action<string>? setProvider) = UseState("");
@@ -44,13 +52,13 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
         if (session is null)
             return VStack(8,
                 WorkspaceChrome.Header(T("Bindings & IP"), T("Read-only contract inspection"), false),
-                WorkspaceChrome.Empty(T("No project"), T("Open a validated studio.project.json.")));
+                WorkspaceChrome.Empty(T("No project"), T("Open a validated studio.project.json."))).OnSizeChanged((_, args) => UpdateViewport(args.NewSize.Width));
 
         if (Props.Stale)
             return VStack(8,
                 WorkspaceChrome.Header(T("Bindings & IP"), T("Previous accepted revision"), true),
                 WorkspaceChrome.Empty(T("STALE · inspect disabled"),
-                    T("Refresh/revalidate the exact project before inspecting or comparing binding identities.")));
+                    T("Refresh/revalidate the exact project before inspecting or comparing binding identities."))).OnSizeChanged((_, args) => UpdateViewport(args.NewSize.Width));
 
         Element Compare() => Component<BindingsLockComparePanel, BindingsCompareProps>(
             new(session, Props.Stale, Props.Revision));
@@ -216,7 +224,7 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                 WorkspaceChrome.Header(T("Bindings & IP"), T("Importer-admitted passive captures"), false),
                 ModePicker(),
                 Component<BindingsPassiveCapturePanel, SessionPageProps>(
-                    new(session, Props.Stale, Props.Revision)));
+                    new(session, Props.Stale, Props.Revision))).OnSizeChanged((_, args) => UpdateViewport(args.NewSize.Width));
 
         if (mode == 2)
             return VStack(7,
@@ -243,13 +251,13 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                             T("Counters are authoring/reader observations only, NOT independently verified constraints."))
                             .FontSize(11).Padding(7)
                     )
-            );
+            ).OnSizeChanged((_, args) => UpdateViewport(args.NewSize.Width));
 
         if (mode == 1)
             return VStack(8,
                 WorkspaceChrome.Header(T("Bindings & IP"), T("Accepted, read-only lock comparison"), false),
                 ModePicker(),
-                Compare());
+                Compare()).OnSizeChanged((_, args) => UpdateViewport(args.NewSize.Width));
 
         if (snapshot is null || snapshot.Availability != BindingMatrixAvailability.Inspected)
         {
@@ -277,7 +285,7 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                     : T("No inspectable manifest/lock pair. Verify the accepted publication and pins."))
                     .FontSize(12),
                 Button(T("Tool Center catalog (passive)"), () => Props.Navigate(WorkbenchView.Tools))
-                    .AutomationName(T("Open read only Tool Center")));
+                    .AutomationName(T("Open read only Tool Center"))).OnSizeChanged((_, args) => UpdateViewport(args.NewSize.Width));
         }
 
         IReadOnlyList<BindingMatrixRow> rows = snapshot.Rows;
@@ -494,11 +502,6 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                 TextBlock(T("IP dependencies: NoData · producer-owned exact provider/edge IDs required"))
                     .FontSize(11)
             ).Padding(5)
-        ).OnSizeChanged((_, args) =>
-        {
-            double nextWidth = args.NewSize.Width;
-            if (double.IsFinite(nextWidth) && Math.Abs(nextWidth - viewportWidth) >= 1)
-                setViewportWidth(nextWidth);
-        });
+        ).OnSizeChanged((_, args) => UpdateViewport(args.NewSize.Width));
     }
 }
