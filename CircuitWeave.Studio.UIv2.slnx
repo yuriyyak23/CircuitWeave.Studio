@@ -3,6 +3,19 @@
     <Platform Name="Any CPU" />
     <Platform Name="x64" />
   </Configurations>
+  <Project Path="src/CircuitWeave.Studio.SourceExport/CircuitWeave.Studio.SourceExport.csproj" />
+  <Project Path="src/CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
+  <Project Path="src/CircuitWeave.Studio.ToolProviders/CircuitWeave.Studio.ToolProviders.csproj" />
+  <Project Path="src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
+  <Project Path="src/CircuitWeave.Studio.EvidenceExplorer/CircuitWeave.Studio.EvidenceExplorer.csproj" />
+  <Project Path="src/CircuitWeave.Studio.BindingsExplorer/CircuitWeave.Studio.BindingsExplorer.csproj" />
+  <Project Path="src/CircuitWeave.Studio.Traces/CircuitWeave.Studio.Traces.csproj" />
+  <Project Path="src/CircuitWeave.Studio.Schematic/CircuitWeave.Studio.Schematic.csproj" />
+  <Project Path="src/CircuitWeave.Studio.Presentation/CircuitWeave.Studio.Presentation.csproj" />
+  <Project Path="src/CircuitWeave.Studio.WaveformViewers/CircuitWeave.Studio.WaveformViewers.csproj" />
+  <Project Path="src/CircuitWeave.Studio.RtlSource/CircuitWeave.Studio.RtlSource.csproj" />
+  <Project Path="src/CircuitWeave.Studio.Model/CircuitWeave.Studio.Model.csproj" />
+  <Project Path="src/CircuitWeave.Studio.Export/CircuitWeave.Studio.Export.csproj" />
   <Project Path="src/CircuitWeave.Studio.UIv2/CircuitWeave.Studio.UIv2.csproj">
     <Platform Solution="*|x64" Project="x64" />
   </Project>

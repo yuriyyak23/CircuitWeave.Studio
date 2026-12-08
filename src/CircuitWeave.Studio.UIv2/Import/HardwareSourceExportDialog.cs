@@ -27,7 +27,7 @@ internal static class HardwareSourceExportDialog
         Func<string, CancellationToken, Task<bool>> openCandidate,
         Func<string, string, byte[], CancellationToken, Task<bool>> openCSharpHls,
         string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed,
-        StudioCSharpHlsValidationMode? requestedMode = null, UiLanguage language = UiLanguage.English)
+        StudioCSharpHlsValidationMode? requestedMode = null)
     {
         if (Interlocked.Exchange(ref _active, 1) != 0) return;
         try
@@ -36,7 +36,7 @@ internal static class HardwareSourceExportDialog
             string? input = await PickInputAsync(owner);
             if (input is null || ownerToken.IsCancellationRequested) return;
             await ShowWorkspaceAsync(owner, input, acceptedPath, openDraft, openCandidate,
-                openCSharpHls, sampleDirectory, ownerToken, reportCleanupUnconfirmed, requestedMode, language);
+                openCSharpHls, sampleDirectory, ownerToken, reportCleanupUnconfirmed, requestedMode);
         }
         catch (Exception ex) when (ex is ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)
         {
@@ -73,7 +73,7 @@ internal static class HardwareSourceExportDialog
         Func<string, CancellationToken, Task<bool>> openCandidate,
         Func<string, string, byte[], CancellationToken, Task<bool>> openCSharpHls,
         string? sampleDirectory, CancellationToken ownerToken, Action reportCleanupUnconfirmed,
-        StudioCSharpHlsValidationMode? requestedMode, UiLanguage language)
+        StudioCSharpHlsValidationMode? requestedMode)
     {
         Window window = new Window { Title = "C# source import — CircuitWeave Studio" };
         var dispatcher = window.DispatcherQueue;
@@ -126,11 +126,7 @@ internal static class HardwareSourceExportDialog
         Button export = new Button { Content = "Export draft", IsEnabled = false };
         Button exportAndRun = new Button { Content = "Export and run Intel 8080 ADD candidate", IsEnabled = false };
         Button cancelBridge = new Button { Content = "Cancel Bridge run", IsEnabled = false };
-        // Freeze the requested route for this dialog; preference changes affect only a new dialog.
-        StudioRunPolicyRouteStatus producerRoute = RunPolicyPresentation.AssessImportProducer(requestedMode);
-        bool producerRouteAvailable = RunPolicyPresentation.CanStartImportProducer(producerRoute);
-        string producerRouteReason = RunPolicyPresentation.ImportProducerReason(producerRoute, language);
-        bool coreHlsProfileFilesPresent = producerRouteAvailable && sampleDirectory is not null &&
+        bool coreHlsProfileFilesPresent = sampleDirectory is not null &&
             File.Exists(Path.Combine(sampleDirectory, "csharp-hls-producer.local.json")) &&
             File.Exists(Path.Combine(sampleDirectory, "external-tools.local.json"));
         Button runCoreHls = new Button { Content = "Build from Core request…", IsEnabled = coreHlsProfileFilesPresent };
@@ -150,21 +146,18 @@ internal static class HardwareSourceExportDialog
         Dictionary<string, CheckBox> projectChecks = new Dictionary<string, CheckBox>(StringComparer.OrdinalIgnoreCase);
         Dictionary<(string Project, string File), CheckBox> fileChecks = new Dictionary<(string Project, string File), CheckBox>();
 
-        foreach (Button producerButton in new[] { exportAndRun, runCoreHls, runCoreProjectHls })
-            AutomationProperties.SetHelpText(producerButton, producerRouteReason);
-
         void UpdateExportState()
         {
             export.IsEnabled = !busy && plan is not null && destination is not null && destinationError is null;
-            exportAndRun.IsEnabled = producerRouteAvailable && export.IsEnabled && plan is not null && PassiveSourceExport.InspectIntel8080Add(plan).Eligible;
+            exportAndRun.IsEnabled = export.IsEnabled && plan is not null && PassiveSourceExport.InspectIntel8080Add(plan).Eligible;
             cancelBridge.IsEnabled = busy && bridgeCancellation is { IsCancellationRequested: false } && !closing;
             cancelCoreHls.IsEnabled = busy && producerCancellation is { IsCancellationRequested: false } && !closing;
-            runCoreHls.IsEnabled = producerRouteAvailable && !busy && coreHlsProfileFilesPresent;
-            runCoreProjectHls.IsEnabled = producerRouteAvailable && !busy && coreProjectCaptureAvailable;
-            coreHlsAvailability.Text = !producerRouteAvailable ? producerRouteReason : coreHlsProfileFilesPresent
+            runCoreHls.IsEnabled = !busy && coreHlsProfileFilesPresent;
+            runCoreProjectHls.IsEnabled = !busy && coreProjectCaptureAvailable;
+            coreHlsAvailability.Text = coreHlsProfileFilesPresent
                 ? "Core HLS host profiles found. Runtime pins and isolation are validated before one-use approval."
                 : "Core producer unavailable: machine-local Core host profile or external-tool sandbox profile is missing.";
-            coreProjectCaptureAvailability.Text = !producerRouteAvailable ? producerRouteReason : coreProjectCaptureAvailable
+            coreProjectCaptureAvailability.Text = coreProjectCaptureAvailable
                 ? "Evaluated project capture is available through the separately hash-pinned Linux SDK/MSBuild and reference-pack runtime."
                 : coreProjectCaptureUnavailableReason;
             exportHint.Text = busy ? "Working…" : destinationError is not null ? destinationError : selected.Count == 0
@@ -319,11 +312,6 @@ internal static class HardwareSourceExportDialog
         }
         // All event bodies are tracked before the first picker/approval await.
         // Do not release ownership merely because the window is no longer visible.
-        Task RunProducerActionAsync(Func<Task> action) => Retired() || busy || actions.CleanupUnconfirmed
-            ? Task.CompletedTask
-            : RunPolicyPresentation.RunImportProducerActionAsync(producerRoute,
-                () => RunActionAsync(action), reason => status.Text = reason, language);
-
         async Task RunActionAsync(Func<Task> action)
         {
             if (Retired() || actions.CleanupUnconfirmed) return;
@@ -493,14 +481,7 @@ internal static class HardwareSourceExportDialog
         });
         async Task ExportAsync(bool runBridge)
         {
-            // Defense in depth for the separate staged ADD path; passive export is not a producer action.
-            if (runBridge && !RunPolicyPresentation.CanStartImportProducer(producerRoute))
-            {
-                if (!Retired()) status.Text = producerRouteReason;
-                return;
-            }
-            if (plan is null || destination is null || Retired()) return;
-            if (runBridge && !PassiveSourceExport.InspectIntel8080Add(plan).Eligible) return;
+            if (plan is null || destination is null) return;
             ValidateDestination();
             if (destinationError is not null) { exportOutcome = "Export blocked: " + destinationError; return; }
             bridgeCancellation = runBridge ? CancellationTokenSource.CreateLinkedTokenSource(token) : null;
@@ -573,9 +554,9 @@ internal static class HardwareSourceExportDialog
             catch (Exception ex) when (ex is not (ToolCleanupUnconfirmedException or WslCleanupUnconfirmedException)) { if (!Retired()) { exportOutcome = "Export failed: " + ex; operationHistory.Add(exportOutcome); resultText.Text = exportOutcome; ShowError(ex); } }
             finally { bridgeCancellation?.Dispose(); bridgeCancellation = null; if (!Retired()) UpdateExportState(); }
         }
-        runCoreHls.Click += (_, _) => _ = RunProducerActionAsync(async () =>
+        runCoreHls.Click += (_, _) => _ = RunActionAsync(async () =>
         {
-            if (sampleDirectory is null || !coreHlsProfileFilesPresent) return;
+            if (sampleDirectory is null) return;
             FileOpenPicker capturePicker = new FileOpenPicker(window.AppWindow.Id);
             capturePicker.FileTypeFilter.Add(".json");
             string? capturePath = (await capturePicker.PickSingleFileAsync())?.Path;
@@ -707,10 +688,9 @@ internal static class HardwareSourceExportDialog
                 if (!Retired()) UpdateExportState();
             }
         });
-        runCoreProjectHls.Click += (_, _) => _ = RunProducerActionAsync(async () =>
+        runCoreProjectHls.Click += (_, _) => _ = RunActionAsync(async () =>
         {
-            // The outer gate rejects busy/reentry before RunActionAsync sets busy for its owned lease.
-            if (sampleDirectory is null || !coreProjectCaptureAvailable) return;
+            if (busy || sampleDirectory is null || !coreProjectCaptureAvailable) return;
             FileOpenPicker projectPicker = new(window.AppWindow.Id);
             projectPicker.FileTypeFilter.Add(".csproj");
             string? selectedProject = (await projectPicker.PickSingleFileAsync())?.Path;
@@ -1009,7 +989,7 @@ internal static class HardwareSourceExportDialog
         });
         cancelCoreHls.Click += (_, _) => RequestActionCancel(producerCancellation);
         export.Click += (_, _) => _ = RunActionAsync(() => ExportAsync(false));
-        exportAndRun.Click += (_, _) => _ = RunProducerActionAsync(() => ExportAsync(true));
+        exportAndRun.Click += (_, _) => _ = RunActionAsync(() => ExportAsync(true));
         cancelBridge.Click += (_, _) => RequestActionCancel(bridgeCancellation);
         void RequestActionCancel(CancellationTokenSource? source)
         {
@@ -1070,21 +1050,20 @@ internal static class HardwareSourceExportDialog
 
         StackPanel header = new StackPanel { Spacing = 6 };
         header.Children.Add(inputText); header.Children.Add(scopeText);
-        string requestedModeLabel = requestedMode is null ? "LegacyStrict" :
-            Enum.IsDefined(requestedMode.Value) ? requestedMode.Value.ToString() : "Invalid";
+        string requestedModeLabel = requestedMode?.ToString() ?? "LegacyStrict";
         string effectiveModeLabel = "NotEstablished until a run receipt is admitted";
         header.Children.Add(new TextBlock
         {
             Text = "Requested validation mode: " + requestedModeLabel +
                 " · effective mode: " + effectiveModeLabel +
-                (producerRouteAvailable ? string.Empty : " · " + producerRouteReason),
+                (requestedMode is null ? string.Empty : " · route Blocked / NotRun; no automatic fallback"),
             TextWrapping = TextWrapping.Wrap
         });
         header.Children.Add(new TextBlock { Text = "Analyze approves the displayed folders for reading. Passive inventory is incomplete; no MSBuild, restore or compiler is run.", TextWrapping = TextWrapping.Wrap });
         header.Children.Add(new TextBlock { Text = "Draft coverage: ExplicitFilesOnly. Full project evaluation is unavailable on this passive route; compile items, conditions, ProjectReference closure, defines, generated sources and package references are not admitted.", TextWrapping = TextWrapping.Wrap });
         header.Children.Add(new TextBlock { Text = "Draft export remains passive and does not capture the evaluated compilation. Build from Core request runs a frozen versioned request. Capture project and build Core C# HLS evaluates a selected .csproj from the approved read root only when a separate hash-pinned Linux SDK/MSBuild/reference-pack runtime is configured; semantic root, intent, target, toolchain and companion bytes come from the selected versioned context. Both actions use explicit one-use approvals and the ordinary publication loader. The Intel 8080 action remains a specialized candidate route.", TextWrapping = TextWrapping.Wrap });
-        header.Children.Add(new TextBlock { Text = RunPolicyPresentation.LegacyRoute(language) + "\n" +
-            RunPolicyPresentation.ReaderOnly(language), TextWrapping = TextWrapping.Wrap });
+        header.Children.Add(new TextBlock { Text = RunPolicyPresentation.LegacyRoute(UiLanguage.English) + "\n" +
+            RunPolicyPresentation.ReaderOnly(UiLanguage.English), TextWrapping = TextWrapping.Wrap });
         header.Children.Add(TwoButtons(chooseInput, chooseRoot)); header.Children.Add(TwoButtons(addRoot, analyze));
         header.Children.Add(status); header.Children.Add(TwoButtons(selectAll, clear));
         header.Children.Add(TwoButtons(previousPage, nextPage)); header.Children.Add(pageText); header.Children.Add(summary);

@@ -45,10 +45,11 @@ try {
             '--self-contained', 'true', '-p:Platform=x64', '-p:PlatformTarget=x64',
             '--no-restore', '-o', $stage)
         if ($Target -ceq 'UIv2') {
-            # No extra executable is admitted by Pack. Only the exact optional
-            # SDK restart helper may be omitted from this disposable candidate.
+            # Pack admits no extra executable. Omit only the exact restored
+            # optional restart/crash-dump helpers from this disposable candidate.
             $assetsPath = Join-Path (Split-Path -Parent $project) 'obj/project.assets.json'
             Remove-EXT15OptionalRestartAgent -Stage $stage -AssetsPath $assetsPath
+            Remove-EXT15OptionalCreateDump -Stage $stage -AssetsPath $assetsPath
         }
         Invoke-Dotnet @('run', '--project', $console, '-c', 'Release', '--no-build', '--',
             'pack', $stage, $repo, $archive, $Version, $expected, $Target)

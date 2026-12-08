@@ -9,6 +9,7 @@
     <Project Path="src/CircuitWeave.Studio.Presentation/CircuitWeave.Studio.Presentation.csproj" />
     <Project Path="src/CircuitWeave.Studio.RtlSource/CircuitWeave.Studio.RtlSource.csproj" />
     <Project Path="src/CircuitWeave.Studio.ToolProviders/CircuitWeave.Studio.ToolProviders.csproj" />
+    <Project Path="src/CircuitWeave.Studio.WaveformViewers/CircuitWeave.Studio.WaveformViewers.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/CircuitWeave.Studio.SourceExport.Tests/CircuitWeave.Studio.SourceExport.Tests.csproj" />
