@@ -45,7 +45,7 @@ internal static class ShellModePreferenceGrammarSmoke
                 "v1 explicit " + canonical);
         }
 
-        foreach (string invalid in new[]
+        foreach (string invalidJsonValue in new[]
         {
             "null", "0", "1", "2", "3", "true", "[]", "{}",
             "\"0\"", "\"1\"", "\"2\"", "\"3\"", "\"4\"", "\"+0\"", "\"-0\"",
@@ -54,10 +54,10 @@ internal static class ShellModePreferenceGrammarSmoke
             "\"LegacyStrict, Prototype\"", "\"\"", "\"Unknown\""
         })
         {
-            Check(Parse(2, Mode(invalid)) == UiCSharpHlsModePreference.Invalid,
-                "v2 refuses " + invalid);
-            Check(Parse(1, Mode(invalid)) == UiCSharpHlsModePreference.Invalid,
-                "v1 refuses explicit " + invalid);
+            Check(Parse(2, Mode(invalidJsonValue)) == UiCSharpHlsModePreference.Invalid,
+                "v2 refuses " + invalidJsonValue);
+            Check(Parse(1, Mode(invalidJsonValue)) == UiCSharpHlsModePreference.Invalid,
+                "v1 refuses explicit " + invalidJsonValue);
         }
 
         Check(Parse(1, ",\"cSharpHlsRequestedMode\":\"Prototype\"") == UiCSharpHlsModePreference.Invalid,
@@ -226,10 +226,10 @@ internal static class ShellModePreferenceGrammarSmoke
             Check(!UiPreferenceStore.TrySave(valid with { Recent = null! }, out _, file) &&
                 File.ReadAllBytes(file).SequenceEqual(original), "invalid payload preserves exact bytes");
 
-            string blocked = Path.Combine(root, "blocked.json");
-            Directory.CreateDirectory(blocked);
-            Check(!UiPreferenceStore.TrySave(valid, out _, blocked) &&
-                Directory.Exists(blocked) && File.ReadAllBytes(file).SequenceEqual(original),
+            string blockedPath = Path.Combine(root, "blocked.json");
+            Directory.CreateDirectory(blockedPath);
+            Check(!UiPreferenceStore.TrySave(valid, out _, blockedPath) &&
+                Directory.Exists(blockedPath) && File.ReadAllBytes(file).SequenceEqual(original),
                 "failed replacement does not alter last-good or destination directory");
             Check(!Directory.EnumerateFiles(root, ".uiv2-*.tmp").Any(), "failed write cleans temporary file");
 
