@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Model.SecureArtifacts;
+using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.ToolProviders.External;
 
 // Isolated synthetic reader cases; no production discovery or shared fixture mutation.
@@ -89,10 +90,97 @@ internal static class ContractRequestBoundPolicySmoke
         CheckDesignIndexRoleIdentity();
         CheckIncomingGlobalVersionBoundary();
         CheckVersionedProfilePresence();
+        CheckApprovedRuntimeBeforeProbeAsync().GetAwaiter().GetResult();
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute(null) ==
             StudioRunPolicyRouteStatus.LegacyStrictRouteSupported, "legacy omission preserved");
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute((StudioCSharpHlsValidationMode)99) ==
             StudioRunPolicyRouteStatus.InvalidRequestedMode, "invalid mode cannot fall back");
+    }
+
+    private static async Task CheckApprovedRuntimeBeforeProbeAsync()
+    {
+        // The real RunAsync uses this same checked invocation seam. The delegate below
+        // invokes the existing fake runner only; no WSL paths or process are required.
+        CSharpHlsProducerHost.ApprovedRuntimePins approved = new(Request, Image, Source, Snapshot, new string('e', 64));
+        string changed = new('f', 64);
+        ToolLaunchSpec spec = new("synthetic-runtime-probe", ".", [], new Dictionary<string, string>(), 1024, "", 0);
+        FixedOutputToolRunner runner = new("synthetic digest inventory");
+        Task Probe(CancellationToken ct) => runner.RunAsync(spec, ct);
+
+        foreach (CSharpHlsProducerHost.ApprovedRuntimePins observed in new[]
+        {
+            approved with { Producer = changed },
+            approved with { Image = changed },
+            approved with { Source = changed },
+            approved with { System = changed },
+            approved with { Firtool = changed },
+            approved with { Firtool = new string('z', 64) },
+            approved with { Producer = "" },
+            default(CSharpHlsProducerHost.ApprovedRuntimePins)
+        })
+        {
+            bool refused = false;
+            try
+            {
+                await CSharpHlsProducerHost.VerifyApprovedRuntimeBeforeProbeAsync(approved, observed, Probe, CancellationToken.None);
+            }
+            catch (InvalidDataException ex) when (ex.Message.StartsWith("STALE:", StringComparison.Ordinal))
+            { refused = true; }
+            Check(refused && runner.Count == 0, "stale or malformed observed runtime pins must not invoke fake runner");
+        }
+
+        bool malformedApproval = false;
+        try
+        {
+            await CSharpHlsProducerHost.VerifyApprovedRuntimeBeforeProbeAsync(
+                approved with { Image = new string('z', 64) }, approved, Probe, CancellationToken.None);
+        }
+        catch (InvalidDataException ex) when (ex.Message.StartsWith("STALE:", StringComparison.Ordinal))
+        { malformedApproval = true; }
+        Check(malformedApproval && runner.Count == 0, "malformed approved runtime pin refuses before probe");
+
+        using CancellationTokenSource cancelled = new();
+        cancelled.Cancel();
+        bool cancelledBefore = false;
+        try
+        {
+            await CSharpHlsProducerHost.VerifyApprovedRuntimeBeforeProbeAsync(approved, approved, Probe, cancelled.Token);
+        }
+        catch (OperationCanceledException) { cancelledBefore = true; }
+        Check(cancelledBefore && runner.Count == 0, "cancelled approved runtime check has zero fake launches");
+
+        await CSharpHlsProducerHost.VerifyApprovedRuntimeBeforeProbeAsync(approved, approved, Probe, CancellationToken.None);
+        Check(runner.Count == 1, "matching approved pins invoke probe exactly once");
+        await CSharpHlsProducerHost.VerifyApprovedRuntimeBeforeProbeAsync(approved,
+            approved with { Producer = approved.Producer.ToUpperInvariant(), Image = approved.Image.ToUpperInvariant() },
+            Probe, CancellationToken.None);
+        Check(runner.Count == 2, "equivalent SHA-256 casing preserves accepted runtime identity");
+
+        using CancellationTokenSource duringProbe = new();
+        StubRunner cancels = new((_, ct) =>
+        {
+            Check(ct == duringProbe.Token, "probe receives the approved invocation cancellation token");
+            duringProbe.Cancel();
+            return Task.FromResult(new ToolProcessResult(0, [], [], false));
+        });
+        bool cancelledAfter = false;
+        try
+        {
+            await CSharpHlsProducerHost.VerifyApprovedRuntimeBeforeProbeAsync(approved, approved,
+                ct => cancels.RunAsync(spec, ct), duringProbe.Token);
+        }
+        catch (OperationCanceledException) { cancelledAfter = true; }
+        Check(cancelledAfter && cancels.Count == 1, "cancellation during probe prevents continuation after it returns");
+
+        StubRunner fails = new((_, _) => Task.FromException<ToolProcessResult>(new InvalidDataException("synthetic probe refused")));
+        bool probeRefused = false;
+        try
+        {
+            await CSharpHlsProducerHost.VerifyApprovedRuntimeBeforeProbeAsync(approved, approved,
+                ct => fails.RunAsync(spec, ct), CancellationToken.None);
+        }
+        catch (InvalidDataException ex) when (ex.Message == "synthetic probe refused") { probeRefused = true; }
+        Check(probeRefused && fails.Count == 1, "probe failure propagates without retry or continuation");
     }
 
     private static void CheckVersionedProfilePresence()
