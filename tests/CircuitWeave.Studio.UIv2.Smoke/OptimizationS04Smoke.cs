@@ -292,6 +292,53 @@ internal static class OptimizationS04DSmoke
         var diff = OptimizationWorkbenchProjector.ComparePage(left, right, 0, 0);
         Check(diff.Available && OptimizationNavigationProjection.ChangedRows(diff) >= 2,
             "only independently admitted previews produce bounded lexical change rows");
+        var alias = right with { Key = right.Key with { ArtifactId = left.Key.ArtifactId } };
+        Check(!OptimizationWorkbenchProjector.ComparePage(left, alias, 0, 0).Available &&
+              !OptimizationNavigationProjection.TryCopyDiffWindow(
+                  diff with { RightKey = alias.Key }, out _),
+            "same artifact ID with contradictory digest is not a distinct comparison");
+        var sameBytes = right with { Key = right.Key with { Sha256 = left.Key.Sha256 },
+            Lines = left.Lines };
+        Check(OptimizationWorkbenchProjector.ComparePage(left, sameBytes, 0, 0).Available,
+            "different artifact IDs with equal inspected digest may still be compared lexically");
+        foreach (var invalid in new[] {
+            left.Key with { ProjectId = "" },
+            left.Key with { AcceptedRevision = -1 },
+            left.Key with { ArtifactId = " " },
+            left.Key with { ArtifactId = null! },
+            left.Key with { ViewKind = "rtl-text" }
+        })
+        {
+            var bad = left with { Key = invalid };
+            var peer = right with { Key = right.Key with {
+                ProjectId = invalid.ProjectId, AcceptedRevision = invalid.AcceptedRevision } };
+            Check(!OptimizationWorkbenchProjector.ComparePage(bad, peer, 0, 0).Available &&
+                  !OptimizationWorkbenchProjector.TryCopyRange(bad, 1, 1, out _) &&
+                  !OptimizationNavigationProjection.TryCopyDiffWindow(diff with {
+                      LeftKey = bad.Key, RightKey = peer.Key }, out _),
+                "invalid accepted MLIR identity refused consistently");
+        }
+        var tab = OptimizationDocumentTabs.Empty.Select(left.Key, [left, right, alias]);
+        Check(tab.PinComparison(right.Key, [left, right, alias]).Comparison is null &&
+              tab.PinComparison(alias.Key, [left, alias]).Comparison is null,
+            "pin refuses contradictory identity even when full keys differ");
+        Check(OptimizationDocumentTabs.Empty.Select(left.Key, [left, right])
+                  .PinComparison(right.Key, [left, right]).Comparison == right.Key,
+            "valid distinct admitted peers still pin");
+        var malformed = left with { Lines = [left.Lines[0] with { Number = 0 }] };
+        Check(!OptimizationWorkbenchProjector.ComparePage(malformed, right, 0, 0).Available &&
+              !OptimizationWorkbenchProjector.TryCopyRange(malformed, 1, 1, out _),
+            "invalid decoded coordinate never becomes a display or copy claim");
+        using (var preCancelled = new CancellationTokenSource())
+        {
+            preCancelled.Cancel();
+            try
+            {
+                OptimizationWorkbenchProjector.ComparePage(left, alias, 0, 0, preCancelled.Token);
+                Check(false, "cancelled invalid comparison must throw");
+            }
+            catch (OperationCanceledException) { Check(true, "cancellation precedes identity refusal"); }
+        }
         var next = OptimizationNavigationProjection.NextChange(diff, 0, true);
         Check(next is not null && next.Kind != "Unchanged text",
             "first text delta navigation returns an unpaired row");
@@ -323,6 +370,25 @@ internal static class OptimizationS04DSmoke
         Check(!OptimizationNavigationProjection.TryCopyDiffWindow(
                 diff with { Available = false }, out _),
             "absent comparison cannot become a valid clipboard export");
+        foreach (var badRow in new[] {
+            new OptimizationDiffRow(1, left.Lines[2], right.Lines[2], "Unchanged text"),
+            new OptimizationDiffRow(1, left.Lines[0] with { Partial = true }, right.Lines[0], "Unchanged text"),
+            new OptimizationDiffRow(1, left.Lines[0], right.Lines[0], "Left only / unpaired"),
+            new OptimizationDiffRow(1, null, null, "Right only / unpaired"),
+            new OptimizationDiffRow(1, left.Lines[0] with { OriginalLength = 0 }, null, "Left only / unpaired"),
+            new OptimizationDiffRow(1, left.Lines[0] with { Number = 0 }, null, "Left only / unpaired")
+        })
+            Check(!OptimizationNavigationProjection.TryCopyDiffWindow(
+                    diff with { Rows = [badRow] }, out _),
+                "malformed lexical row shape, equality or coordinate cannot be exported");
+        Check(!OptimizationNavigationProjection.TryCopyDiffWindow(diff with {
+            Rows = [new(1, left.Lines[0], null, "Left only / unpaired"),
+                new(2, left.Lines[0], null, "Left only / unpaired")] }, out _),
+            "repeated decoded coordinates cannot be exported as a window");
+        Check(OptimizationNavigationProjection.TryCopyDiffWindow(diff with {
+            Rows = [new(1, left.Lines[0] with { Partial = true }, null, "Left only / unpaired")] },
+            out string partialReport) && partialReport.Contains("PARTIAL decoded prefix"),
+            "partial unpaired prefix remains visibly partial");
         var injectedLabel = diff with {
             LeftKey = diff.LeftKey with { ArtifactId = "left\\nFORGED: Verified".Replace("\\n", "\n") }
         };

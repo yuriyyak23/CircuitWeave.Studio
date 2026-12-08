@@ -28,6 +28,40 @@ public static class OptimizationWorkbenchProjector
     public const int MaxHitsPerArtifact = 24;
     public const int MaxCopyLines = 128;
 
+    internal static bool ValidKey(OptimizationViewerKey? key) =>
+        key is not null && !string.IsNullOrWhiteSpace(key.ProjectId) &&
+        key.AcceptedRevision >= 0 && !string.IsNullOrWhiteSpace(key.ArtifactId) &&
+        key.ViewKind == OptimizationViewerKey.MlirText &&
+        OptimizationPreviewProjector.IsSha256(key.Sha256);
+
+    internal static bool ComparableKeys(OptimizationViewerKey? left, OptimizationViewerKey? right) =>
+        left is not null && right is not null && ValidKey(left) && ValidKey(right) &&
+        left.ProjectId == right.ProjectId && left.AcceptedRevision == right.AcceptedRevision &&
+        left.ArtifactId != right.ArtifactId;
+
+    // Decoded display coordinates, never original-byte offsets.
+    internal static bool ValidWindow(IReadOnlyList<OptimizationTextLine> lines, int max)
+    {
+        if (lines.Count > max) return false;
+        OptimizationTextLine? previous = null;
+        foreach (OptimizationTextLine line in lines)
+        {
+            if (line is null || line.Text is null || line.Number < 1 ||
+                line.Number > OptimizationPreviewProjector.MaxLines ||
+                line.Offset < 0 || line.Offset > OptimizationPreviewProjector.MaxCharacters ||
+                line.OriginalLength < line.Text.Length ||
+                line.OriginalLength > OptimizationPreviewProjector.MaxCharacters - line.Offset ||
+                (!line.Partial && line.OriginalLength != line.Text.Length) ||
+                line.Text.Length > OptimizationPreviewProjector.MaxLineCharacters ||
+                line.Text.Contains('\r') || line.Text.Contains('\n') || line.Text.Contains('\0') ||
+                (previous is not null && (line.Number != previous.Number + 1 ||
+                    line.Offset <= previous.Offset + previous.OriginalLength)))
+                return false;
+            previous = line;
+        }
+        return true;
+    }
+
     /// <summary>
     /// Distributes the capped global result budget across independently admitted
     /// document keys. Previously the first four noisy captures could exhaust all
@@ -102,20 +136,20 @@ public static class OptimizationWorkbenchProjector
     {
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
+        cancellationToken.ThrowIfCancellationRequested();
         const string cannot = "Unavailable: both sides must be distinct, inspected, same accepted project/revision MLIR captures.";
-        if (!left.HasText || !right.HasText || left.Key == right.Key ||
-            !string.Equals(left.Key.ProjectId, right.Key.ProjectId, StringComparison.Ordinal) ||
-            left.Key.AcceptedRevision != right.Key.AcceptedRevision ||
-            !string.Equals(left.Key.ViewKind, OptimizationViewerKey.MlirText, StringComparison.Ordinal) ||
-            !string.Equals(right.Key.ViewKind, OptimizationViewerKey.MlirText, StringComparison.Ordinal) ||
-            !OptimizationPreviewProjector.IsSha256(left.Key.Sha256) ||
-            !OptimizationPreviewProjector.IsSha256(right.Key.Sha256))
+        if (!left.HasText || !right.HasText || !ComparableKeys(left.Key, right.Key))
             return new(left.Key, right.Key, [], false, cannot);
 
         // Dynamic programming is limited to one displayed page per side (42x42),
         // so comparing million-byte previews does not allocate an unbounded diff.
         IReadOnlyList<OptimizationTextLine> a = OptimizationPreviewProjector.Page(left, leftPage);
         IReadOnlyList<OptimizationTextLine> b = OptimizationPreviewProjector.Page(right, rightPage);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (a.Count == 0 || b.Count == 0 ||
+            !ValidWindow(a, OptimizationPreviewProjector.PageLines) ||
+            !ValidWindow(b, OptimizationPreviewProjector.PageLines))
+            return new(left.Key, right.Key, [], false, "Unavailable: malformed decoded display window.");
         int[,] lcs = new int[a.Count + 1, b.Count + 1];
         for (int i = a.Count - 1; i >= 0; i--)
             for (int j = b.Count - 1; j >= 0; j--)
@@ -147,6 +181,7 @@ public static class OptimizationWorkbenchProjector
                 rows.Add(new(rows.Count + 1, null, b[y++], "Right only / unpaired"));
             }
         }
+        cancellationToken.ThrowIfCancellationRequested();
         return new(left.Key, right.Key, rows.AsReadOnly(), true,
             "Independent lexical text diff of displayed page windows; no pass relation, semantic equivalence, node correspondence or PPA claim.");
     }
@@ -161,13 +196,11 @@ public static class OptimizationWorkbenchProjector
         result = "";
         if (!doc.HasText || first < 1 || last < first ||
             last > doc.Lines.Count || last - first + 1 > MaxCopyLines ||
-            !OptimizationPreviewProjector.IsSha256(doc.Key.Sha256))
+            !ValidKey(doc.Key))
             return false;
         OptimizationTextLine[] lines = doc.Lines.Skip(first - 1).Take(last - first + 1).ToArray();
-        if (lines.Length > 1 && lines.Any(l => l.Partial) ||
-            lines.Any(l => l.Text.Length > OptimizationPreviewProjector.MaxLineCharacters ||
-                (l.Text.Contains('\r') || l.Text.Contains('\n')) ||
-                l.Offset < 0 || l.OriginalLength < l.Text.Length))
+        if (!ValidWindow(lines, MaxCopyLines) || lines[0].Number != first ||
+            (lines.Length > 1 && lines.Any(l => l.Partial)))
             return false;
         StringBuilder builder = new StringBuilder();
         builder.AppendLine("// UI-DERIVED READ-ONLY MLIR DISPLAY; NOT original bytes or verification");
@@ -204,6 +237,19 @@ public sealed record OptimizationDocumentTabs(
         IReadOnlyList<OptimizationPreviewDocument> documents) =>
         documents.Count(d => d.Key == key) == 1;
 
+    private static bool Comparable(OptimizationViewerKey left, OptimizationViewerKey right,
+        IReadOnlyList<OptimizationPreviewDocument> documents) =>
+        OptimizationWorkbenchProjector.ComparableKeys(left, right) &&
+        Admitted(left, documents) && Admitted(right, documents) &&
+        documents.Count(d => d.Key.ProjectId == left.ProjectId &&
+            d.Key.AcceptedRevision == left.AcceptedRevision &&
+            d.Key.ArtifactId == left.ArtifactId) == 1 &&
+        documents.Count(d => d.Key.ProjectId == right.ProjectId &&
+            d.Key.AcceptedRevision == right.AcceptedRevision &&
+            d.Key.ArtifactId == right.ArtifactId) == 1 &&
+        documents.Any(d => d.Key == left && d.HasText) &&
+        documents.Any(d => d.Key == right && d.HasText);
+
     public OptimizationDocumentTabs Select(OptimizationViewerKey key,
         IReadOnlyList<OptimizationPreviewDocument> documents)
     {
@@ -214,31 +260,20 @@ public sealed record OptimizationDocumentTabs(
             if (open.Count == MaxOpen) open.RemoveAt(0);
             open.Add(key);
         }
-        return new(open.AsReadOnly(), key, Comparison != key &&
-            Comparison is { } peer && Admitted(peer, documents) ? peer : null);
+        return new(open.AsReadOnly(), key,
+            Comparison is { } peer && Comparable(key, peer, documents) ? peer : null);
     }
 
     public OptimizationDocumentTabs PinComparison(OptimizationViewerKey key,
         IReadOnlyList<OptimizationPreviewDocument> documents) =>
-        Active is { } active && active != key && Admitted(active, documents) &&
-        Admitted(key, documents) &&
-        documents.Any(d => d.Key == active && d.HasText) &&
-        documents.Any(d => d.Key == key && d.HasText)
+        Active is { } active && Comparable(active, key, documents)
             ? this with { Comparison = key } : this;
 
     public OptimizationDocumentTabs SwapComparison(
         IReadOnlyList<OptimizationPreviewDocument> documents)
     {
         if (Active is not { } left || Comparison is not { } right ||
-            left.ProjectId != right.ProjectId ||
-            left.AcceptedRevision != right.AcceptedRevision ||
-            !OptimizationPreviewProjector.IsSha256(left.Sha256) ||
-            !OptimizationPreviewProjector.IsSha256(right.Sha256) ||
-            left.ViewKind != OptimizationViewerKey.MlirText ||
-            right.ViewKind != OptimizationViewerKey.MlirText ||
-            !Admitted(left, documents) || !Admitted(right, documents) ||
-            !documents.Any(d => d.Key == left && d.HasText) ||
-            !documents.Any(d => d.Key == right && d.HasText) || left == right)
+            !Comparable(left, right, documents))
             return this;
 
         return Select(right, documents).PinComparison(left, documents);
@@ -249,8 +284,9 @@ public sealed record OptimizationDocumentTabs(
     {
         OptimizationViewerKey[] open = Open.Where(k => k != key && Admitted(k, documents)).ToArray();
         OptimizationViewerKey? active = Active == key ? open.LastOrDefault() : Active;
-        OptimizationViewerKey? comparison = Comparison == key || Comparison == active ||
-            Comparison is { } peer && !Admitted(peer, documents) ? null : Comparison;
+        OptimizationViewerKey? comparison = active is { } current &&
+            Comparison is { } peer && peer != key && Comparable(current, peer, documents)
+            ? peer : null;
         return new(open, active, comparison);
     }
 }
@@ -327,33 +363,36 @@ public static class OptimizationNavigationProjection
         OptimizationTextComparison diff, out string text)
     {
         text = "";
-        if (!diff.Available || diff.LeftKey == diff.RightKey ||
-            diff.LeftKey.ProjectId != diff.RightKey.ProjectId ||
-            diff.LeftKey.AcceptedRevision != diff.RightKey.AcceptedRevision ||
-            !OptimizationPreviewProjector.IsSha256(diff.LeftKey.Sha256) ||
-            !OptimizationPreviewProjector.IsSha256(diff.RightKey.Sha256) ||
-            diff.LeftKey.ViewKind != OptimizationViewerKey.MlirText ||
-            diff.RightKey.ViewKind != OptimizationViewerKey.MlirText ||
+        if (!diff.Available ||
+            !OptimizationWorkbenchProjector.ComparableKeys(diff.LeftKey, diff.RightKey) ||
             diff.Rows.Count == 0 ||
             diff.Rows.Count > 2 * OptimizationPreviewProjector.PageLines)
             return false;
 
-        // Refuse malformed/oversize display rows even when this helper is
-        // called without the normal bounded ComparePage producer.
+        // A public display record is not a trusted producer. Check row shape,
+        // exact lexical equality and both bounded decoded coordinate sequences.
+        List<OptimizationTextLine> leftLines = [];
+        List<OptimizationTextLine> rightLines = [];
         for (int i = 0; i < diff.Rows.Count; i++)
         {
             OptimizationDiffRow row = diff.Rows[i];
-            if (row.Number != i + 1 ||
-                row.Kind is not ("Unchanged text" or "Left only / unpaired" or
-                    "Right only / unpaired") ||
-                row.Left is { } left && (left.Offset < 0 ||
-                    left.Text.Length > OptimizationPreviewProjector.MaxLineCharacters ||
-                    left.Text.Contains('\r') || left.Text.Contains('\n')) ||
-                row.Right is { } right && (right.Offset < 0 ||
-                    right.Text.Length > OptimizationPreviewProjector.MaxLineCharacters ||
-                    right.Text.Contains('\r') || right.Text.Contains('\n')))
-                return false;
+            if (row is null || row.Number != i + 1) return false;
+            bool valid = row.Kind switch
+            {
+                "Unchanged text" => row.Left is { Partial: false } l &&
+                    row.Right is { Partial: false } r &&
+                    string.Equals(l.Text, r.Text, StringComparison.Ordinal),
+                "Left only / unpaired" => row.Left is not null && row.Right is null,
+                "Right only / unpaired" => row.Left is null && row.Right is not null,
+                _ => false
+            };
+            if (!valid) return false;
+            if (row.Left is { } left) leftLines.Add(left);
+            if (row.Right is { } right) rightLines.Add(right);
         }
+        if (!OptimizationWorkbenchProjector.ValidWindow(leftLines, OptimizationPreviewProjector.PageLines) ||
+            !OptimizationWorkbenchProjector.ValidWindow(rightLines, OptimizationPreviewProjector.PageLines))
+            return false;
 
         StringBuilder report = new StringBuilder();
         report.AppendLine("UI-DERIVED independent MLIR text comparison (displayed windows ONLY)");
