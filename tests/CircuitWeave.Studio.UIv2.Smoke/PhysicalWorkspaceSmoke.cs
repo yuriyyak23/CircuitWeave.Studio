@@ -396,6 +396,51 @@ internal static class PhysicalWorkspaceSmoke
                 { RtlPreviews = [new(csharpRtl.Artifact.Id, "test-only/rtl-csharp-add.sv", csharpRtlSha,
                     true, csharpRtlBytes.Length, csharpRtlText.Replace("hls_add", "wrong_top", StringComparison.Ordinal), null)] }, false) is null,
             "S08 selected Core HLS root refuses unknown selection and producer-top/RTL marker mismatch");
+
+        // TEST ONLY: even one valid publication-wide RTL artifact cannot stand
+        // in for a missing, ambiguous, refused or mismatched explicit root.
+        StudioWorkspaceSession singleRootSession = multiRootSession with
+        {
+            Project = Session(csharpRtl).Project,
+            Artifacts = [csharpRtl]
+        };
+        check(PhysicalWorkspaceProjection.FindRtlExperimentInput(singleRootSession, false) is
+                { ProducerRootId: "root-add", ProducerTop: "hls_add" } &&
+              PhysicalWorkspaceProjection.Build(singleRootSession, false).Prerequisites[0].State ==
+                  PhysicalPrerequisiteState.Inspected,
+            "S08 unique exact selected root remains inspectable as a candidate");
+        StudioWorkspaceSession WithPhysicalRoot(StudioCSharpHlsRoot changed) => singleRootSession with
+        {
+            CSharpHlsDesignIndex = singleRootSession.CSharpHlsDesignIndex! with { Roots = [changed] }
+        };
+        foreach (var refusedPhysicalSelection in new[]
+        {
+            singleRootSession with { SelectedCSharpHlsRootId = "unknown-root" },
+            singleRootSession with { CSharpHlsDesignIndex = null },
+            singleRootSession with
+            {
+                CSharpHlsDesignIndex = singleRootSession.CSharpHlsDesignIndex! with
+                    { Roots = [csharpRoot, csharpRoot] }
+            },
+            WithPhysicalRoot(csharpRoot with { Status = "Refused" }),
+            WithPhysicalRoot(csharpRoot with { RtlStatus = "NotRun" }),
+            WithPhysicalRoot(csharpRoot with { RtlSha256 = DigestB }),
+            WithPhysicalRoot(csharpRoot with { ModuleName = "wrong_top" }),
+            singleRootSession with { RtlPreviews = [] }
+        })
+        {
+            PhysicalWorkspaceData refusedPhysical = PhysicalWorkspaceProjection.Build(refusedPhysicalSelection, false);
+            check(PhysicalWorkspaceProjection.FindRtlExperimentInput(refusedPhysicalSelection, false) is null &&
+                  refusedPhysical.Prerequisites[0].State == PhysicalPrerequisiteState.NotSupported &&
+                  refusedPhysical.Prerequisites[0].Detail.Contains("no publication-wide fallback", StringComparison.Ordinal) &&
+                  !refusedPhysical.CanClaimSignoff,
+                "S08 explicit unresolved root refuses without throwing or falling back to unique publication RTL");
+        }
+        check(PhysicalWorkspaceProjection.FindRtlExperimentInput(singleRootSession, true) is null &&
+              PhysicalWorkspaceProjection.Build(singleRootSession, true).Prerequisites[0].State ==
+                  PhysicalPrerequisiteState.Stale,
+            "S08 stale selected root remains stale, not current candidate or signoff");
+
         StudioWorkspaceSession incompleteRtlSession = Session(rtlCandidate) with
         {
             Artifacts = new[] { rtlCandidate }.Concat(Enumerable.Range(0,
