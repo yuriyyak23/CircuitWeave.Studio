@@ -179,6 +179,43 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
         throw 'Freshest-run Csc generated-output receipt does not match its diagnostic-only zero-file observation.'
     }
     Write-Host 'Freshest-run approved source root, isolated restore, and Csc output receipt pins verified; zero output remains unsigned/unaccepted.'
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'runtimeBindingObservation') {
+        $bindingPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.runtimeBindingObservation 'Freshest-run CLR binder event observation'
+        $binding = Get-Content -LiteralPath $bindingPath -Raw | ConvertFrom-Json
+        if ($binding.schema -ne 'circuitweave.8080-csc-binding-event-observation/v1' -or
+            $binding.qualification -ne 'DiagnosticOnly' -or $binding.admission -ne 'NotAdmitted' -or
+            $binding.runId -ne $latestManifest.runId -or
+            $binding.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $binding.request.identity -ne 'System.Memory, Version=4.0.1.2, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51' -or
+            $binding.request.requestingAssembly -ne 'Microsoft.CodeAnalysis.NetAnalyzers, Version=11.0.100.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35' -or
+            $binding.request.resolvedIdentity -ne 'System.Memory, Version=11.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51' -or
+            $binding.request.resolutionEventLoadContext -notmatch 'AnalyzerAssemblyLoader\+DirectoryLoadContext' -or
+            $binding.request.resolvedAssemblyObservedLoadContext -ne 'Default' -or
+            $binding.request.contextInterpretation -notmatch 'separate Assembly.Load inventory' -or
+            $binding.request.success -ne $true -or $binding.request.resolvedImageSha256 -notmatch '^[0-9a-f]{64}$' -or
+            $binding.limits -notcontains 'This covers one observed edge only; it is not complete transitive analyzer closure, full SDK closure, or an authenticated observation.' -or
+            $index.freshestAvailableRun.runtimeBindingObservation.sdkClosureComplete -ne $false) {
+            throw 'Freshest-run CLR binder event observation is not pinned or its diagnostic-only limits changed.'
+        }
+        Write-Host 'Freshest-run CLR binder event verified for one NetAnalyzers System.Memory request; SDK closure remains false.'
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'hardwareBridgeOutputJoin') {
+        $outputJoinPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.hardwareBridgeOutputJoin 'Freshest-run HardwareBridge output receipt join'
+        $outputJoin = Get-Content -LiteralPath $outputJoinPath -Raw | ConvertFrom-Json
+        if ($outputJoin.schema -ne 'circuitweave.8080-hardwarebridge-output-join-researchonly/v1' -or
+            $outputJoin.qualification -ne 'DiagnosticOnly' -or $outputJoin.admission -ne 'NotAdmitted' -or
+            $outputJoin.runId -ne $latestManifest.runId -or
+            $outputJoin.runManifest.sha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $outputJoin.join.result -ne 'Passed' -or $outputJoin.join.exitCode -ne 0 -or
+            $outputJoin.join.generatedFiles -ne 0 -or $outputJoin.join.acceptedZeroOutput -ne 'NotEstablished' -or
+            $outputJoin.probe.generatedOutputReceiptSha256 -ne $latestManifest.generatedOutputCapture.receipt.sha256 -or
+            $outputJoin.limits -notcontains 'HB receipt is unsigned DiagnosticOnly/NotAdmitted.' -or
+            $outputJoin.limits -notcontains 'The HB v1 receipt carries child PID but no child creation FILETIME; caller supplies the run binding.' -or
+            $index.freshestAvailableRun.hardwareBridgeOutputJoin.acceptedZeroOutput -ne 'NotEstablished') {
+            throw 'Freshest-run HardwareBridge output receipt join pins or limitations changed.'
+        }
+        Write-Host 'Freshest-run HardwareBridge output receipt joined to AppContainer child/run pins; accepted zero-output remains NotEstablished.'
+    }
     if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'diagnosticCrosswalkV2') {
         $latestCrosswalkPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.diagnosticCrosswalkV2 'Freshest-run DiagnosticOnly v2 crosswalk'
         $latestReceiptPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.diagnosticCrosswalkReceipt 'Freshest-run DiagnosticOnly v2 receipt'
