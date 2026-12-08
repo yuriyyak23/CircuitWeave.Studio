@@ -26,6 +26,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
 {
     private const double SignalBrowserHeight = 420;
     private CancellationTokenSource? _indexOperation;
+    private SimulationExactPageScope? _exactPageScope;
+    private SimulationExactPageScope? _exactPageRequestScope;
     private CancellationTokenSource? _probeOperation;
     private CancellationTokenSource? _edgeOperation;
     private long _edgeTicket;
@@ -43,8 +45,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     private sealed record IndexedViewport(StudioWorkspaceSession Session, long Revision,
         PinnedVcdIndex Index, WaveformTickWindow Window, string[] SignalNames,
         IReadOnlyList<WaveformIndexedRow> Rows);
-    private sealed record ExactPage(StudioWorkspaceSession Session, long Revision,
-        string Signal, WaveformTickWindow Window, VcdRangePage Page);
+    private sealed record ExactPage(SimulationExactPageScope Scope, VcdRangePage Page);
     private sealed record SignalBrowserPage(StudioWorkspaceSession Session, long Revision,
         StudioSignalCatalog Catalog, string Scope, string Query, int Page,
         WaveformSignalSearchPage Results, string? Error = null);
@@ -414,9 +415,23 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         }
 
         VcdTimescale? timebase = checkedIndex?.Index.Timescale;
-        ExactPage? pageData = exactPage is { } p && current &&
-            ReferenceEquals(p.Session, session) && p.Revision == revision &&
-            p.Signal == active?.HierarchicalName && p.Window == visible ? p : null;
+        SimulationExactPageScope? exactScope = SimulationExactPageScope.Resolve(_exactPageScope,
+            current ? session : null, revision, checkedIndex, active?.HierarchicalName, visible, Props.Stale);
+        _exactPageScope = exactScope;
+        ExactPage? pageData = exactPage is { } p &&
+            SimulationExactPageScope.CanPublish(p.Scope, exactScope, false, Props.Stale) ? p : null;
+
+        UseEffect(() =>
+        {
+            // Cancel a superseded page request, never a shared index build.
+            if (_exactPageRequestScope is not null && !ReferenceEquals(_exactPageRequestScope, _exactPageScope))
+                _indexOperation?.Cancel();
+            return () =>
+            {
+                if (exactScope is not null && ReferenceEquals(_exactPageRequestScope, exactScope))
+                    _indexOperation?.Cancel();
+            };
+        }, exactScope);
 
         SignalBrowserPage? browser = signalResults is { } filtered && current &&
             ReferenceEquals(filtered.Session, session) && filtered.Revision == revision &&
@@ -838,11 +853,17 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
 
         async Task ReadExactAsync(VcdRangeCursor? continuation)
         {
-            if (!current || checkedIndex is null || session is null || active is null ||
+            if (!IsCurrentCapture() || !ReferenceEquals(exactScope, _exactPageScope)) return;
+            if (exactScope is null || checkedIndex is null || session is null || active is null ||
                 _indexOperation is not null)
             { setDiagnostic("Blocked: first load an exact SHA-checked VCD index."); return; }
             CancellationTokenSource op = new CancellationTokenSource();
             _indexOperation = op;
+            _exactPageRequestScope = exactScope;
+            bool CanPublishPage() => ReferenceEquals(_indexOperation, op) &&
+                ReferenceEquals(Props.Session, session) && Props.Revision == revision &&
+                SimulationExactPageScope.CanPublish(exactScope, _exactPageScope,
+                    op.IsCancellationRequested, Props.Stale);
             setBusy(true);
             setExactPage(null);
             try
@@ -851,10 +872,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 WaveformTickWindow capturedWindow = visible;
                 VcdRangePage result = await Task.Run(() => PinnedVcdSummary.ReadSignalPageAsync(
                     checkedIndex, name, capturedWindow.Start, capturedWindow.End, continuation, op.Token), op.Token);
-                if (op.IsCancellationRequested || !ReferenceEquals(Props.Session, session) ||
-                    Props.Revision != revision || Props.Stale ||
-                    !ReferenceEquals(index, checkedIndex)) return;
-                setExactPage(new ExactPage(session, revision, name, capturedWindow, result));
+                if (!CanPublishPage()) return;
+                setExactPage(new ExactPage(exactScope, result));
                 setDiagnostic(result.NextCursor is null
                     ? "Indexed page complete. Earlier unobserved values remain Unknown; not proof."
                     : "Indexed page truncated at 100 events; use Next page. Partial page is NOT the full waveform.");
@@ -862,10 +881,15 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             catch (OperationCanceledException) when (op.IsCancellationRequested) { }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
                 or ArgumentException or NotSupportedException)
-            { if (!op.IsCancellationRequested) setDiagnostic("Indexed read Blocked: " + UiSafetyPolicy.Preview(ex.Message, 200)); }
+            { if (CanPublishPage()) setDiagnostic("Indexed read Blocked: " + UiSafetyPolicy.Preview(ex.Message, 200)); }
             finally
             {
-                if (ReferenceEquals(_indexOperation, op)) { _indexOperation = null; setBusy(false); }
+                if (ReferenceEquals(_indexOperation, op))
+                {
+                    _exactPageRequestScope = null;
+                    _indexOperation = null;
+                    setBusy(false);
+                }
                 op.Dispose();
             }
         }
