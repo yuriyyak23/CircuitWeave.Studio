@@ -2,9 +2,19 @@ namespace CircuitWeave.Studio.UIv2.Bindings;
 
 internal enum BindingMatrixLayoutMode { Compact, Wide }
 
+internal readonly record struct BindingWorkspaceLayout(BindingMatrixLayoutMode Matrix, bool StackTriage);
+
 internal static class BindingMatrixLayoutProjection
 {
     internal const double CompactWidthDip = 760;
+    // Two 485-DIP panels, 10-DIP gap and 20-DIP margin.
+    internal const double SideBySideTriageWidthDip = 1000;
+
+    internal static BindingWorkspaceLayout ResolveWorkspace(
+        double widthDip, BindingWorkspaceLayout current) =>
+        double.IsFinite(widthDip) && widthDip > 0
+            ? new(ResolveWidth(widthDip, current.Matrix), widthDip < SideBySideTriageWidthDip)
+            : current;
 
     // Presentation only: these are independent declarations, not an accepted schedule.
     internal static (string Latency, string InitiationInterval) DeclaredTiming(

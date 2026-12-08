@@ -18,16 +18,17 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
     public override Element Render()
     {
         string T(string text) => BindingsUiStrings.Translate(text, Props.Language);
-        (BindingMatrixLayoutMode layoutMode, Action<BindingMatrixLayoutMode> setLayoutMode) =
-            UseState(BindingMatrixLayoutMode.Wide);
-        bool compact = layoutMode == BindingMatrixLayoutMode.Compact;
+        (BindingWorkspaceLayout layout, Action<BindingWorkspaceLayout> setLayout) =
+            UseState(new BindingWorkspaceLayout(BindingMatrixLayoutMode.Wide, true));
+        bool compact = layout.Matrix == BindingMatrixLayoutMode.Compact;
+        bool stackTriage = layout.StackTriage;
 
         void UpdateViewport(double widthDip)
         {
-            BindingMatrixLayoutMode nextMode =
-                BindingMatrixLayoutProjection.ResolveWidth(widthDip, layoutMode);
-            if (nextMode != layoutMode)
-                setLayoutMode(nextMode);
+            BindingWorkspaceLayout next =
+                BindingMatrixLayoutProjection.ResolveWorkspace(widthDip, layout);
+            if (next != layout)
+                setLayout(next);
         }
         (int mode, Action<int>? setMode) = UseState(0);
         (string? query, Action<string>? setQuery) = UseState("");
@@ -178,7 +179,16 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
         }
 
         Element TriageGroup(BindingTriageGroup group, bool byReason) =>
-            Button(HStack(8,
+            Button(stackTriage ? VStack(2,
+                TextBlock(UiSafetyPolicy.Preview(group.Label, 62)).FontSize(12)
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                byReason ? TextBlock(UiSafetyPolicy.Preview(group.Origin, 70))
+                    .FontSize(10).Opacity(0.7)
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap) : Empty(),
+                TextBlock($"{T("All")} {group.Total} · {T("Blocked")} {group.Blocked} · " +
+                    $"{T("Unknown")} {group.Unknown} · {T("Proposed")} {group.Proposed}")
+                    .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+            ).Padding(3) : HStack(8,
                 (byReason
                     ? VStack(2,
                         TextBlock(UiSafetyPolicy.Preview(group.Label, 62)).FontSize(12),
@@ -201,10 +211,12 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                     "provider:" + group.Key.Length + ":" + group.Key + ":" +
                     (group.ProviderVersion ?? "").Length + ":" + group.ProviderVersion);
 
-        Element TriageColumn(string title, IReadOnlyList<BindingTriageGroup> groups, bool byReason) =>
-            Border(ScrollView(VStack(4,
-                TextBlock(T(title)).Bold().FontSize(14),
-                HStack(8,
+        Element TriageColumn(string title, IReadOnlyList<BindingTriageGroup> groups, bool byReason)
+        {
+            Element content = VStack(4,
+                TextBlock(T(title)).Bold().FontSize(14)
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                stackTriage ? Empty() : HStack(8,
                     TextBlock(T(byReason ? "Reason code" : "Provider ID / version")).Bold().Width(210),
                     TextBlock(T("All")).Bold().Width(44),
                     TextBlock(T("Blocked")).Bold().Width(56),
@@ -217,7 +229,10 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                     ? TextBlock($"{groups.Count - BindingTriageProjection.MaxVisibleGroups} " +
                         T("more groups not shown; ") + T("use Matrix search for exact identities.")).FontSize(11)
                     : Empty()
-            ).Padding(8)).Height(420)).Width(485);
+            ).Padding(8);
+            return stackTriage ? Border(content) :
+                Border(ScrollView(content).Height(420)).Width(485);
+        }
 
         if (mode == 3)
             return VStack(8,
@@ -235,15 +250,25 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
                     ? WorkspaceChrome.Empty(snapshot?.Availability.ToString() ?? "NotRun",
                         UiSafetyPolicy.Preview(snapshot?.Detail ?? "No admitted bindings.", 250))
                     : VStack(7,
-                        HStack(14,
+                        (stackTriage ? VStack(2,
+                            TextBlock($"{T("Rows")} {triage.Total}").Bold(),
+                            TextBlock($"{T("Blocked")} {triage.Blocked} · {T("Unknown")} {triage.Unknown} · " +
+                                $"{T("Proposed")} {triage.Proposed}")
+                                .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                            TextBlock($"{T("Lock issues")} {triage.LockIssues} · {T("No provider ID")} {triage.MissingProviders}")
+                                .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                        ) : HStack(14,
                             TextBlock($"{T("Rows")} {triage.Total}").Bold(),
                             TextBlock($"{T("Blocked")} {triage.Blocked}"),
                             TextBlock($"{T("Unknown")} {triage.Unknown}"),
                             TextBlock($"{T("Proposed")} {triage.Proposed}"),
                             TextBlock($"{T("Lock issues")} {triage.LockIssues}"),
                             TextBlock($"{T("No provider ID")} {triage.MissingProviders}")
-                        ).Padding(7),
-                        HStack(10,
+                        )).Padding(7),
+                        stackTriage ? ScrollView(VStack(10,
+                            TriageColumn("Reason codes · reader vs authoring", triage.Reasons, true),
+                            TriageColumn("Declared provider / version · not qualified IP", triage.Providers, false)
+                        )).Height(420) : HStack(10,
                             TriageColumn("Reason codes · reader vs authoring", triage.Reasons, true),
                             TriageColumn("Declared provider / version · not qualified IP", triage.Providers, false)
                         ),
