@@ -49,6 +49,31 @@ internal static class EvidenceS07Smoke
             altered with { ProjectId = "other-project" }).ExactMatches == 0,
             "S07 different projects never joined by matching names");
 
+        foreach (var incomplete in new[]
+        {
+            matrix with { Truncated = true, TotalRows = 2 },
+            matrix with { InventoryRefused = true },
+            matrix with { TotalRows = 2 }
+        })
+        {
+            var leftIncomplete = EvidenceTableProjection.Compare(incomplete, matrix);
+            var rightIncomplete = EvidenceTableProjection.Compare(matrix, incomplete);
+            check(!leftIncomplete.InventoryComplete && !rightIncomplete.InventoryComplete &&
+                  leftIncomplete.ChangedRows.Count == 0 && rightIncomplete.ChangedRows.Count == 0 &&
+                  leftIncomplete.Explanation.Contains("unavailable", StringComparison.Ordinal),
+                "S07 incomplete inventory never reports whole-snapshot matches or absences");
+        }
+        var manyRows = Enumerable.Range(0, 40).Select(i => row with
+        {
+            Identity = id with { ArtifactId = "delta-" + i }
+        }).ToArray();
+        var many = matrix with { Rows = manyRows, TotalRows = manyRows.Length };
+        var manyChanged = many with { Rows = manyRows.Select(r => r with { Scope = "changed" }).ToArray() };
+        var manyDelta = EvidenceTableProjection.Compare(many, manyChanged);
+        check(manyDelta.InventoryComplete && manyDelta.TotalChangedRows == 40 &&
+              manyDelta.ChangedRows.Count == 32,
+            "S07 metadata delta total is distinct from retained preview");
+
         // Explicit reader exercises actual captured bytes and again checks manifest identity.
         string root = Directory.CreateTempSubdirectory("cws07-test-only-").FullName;
         try
@@ -258,6 +283,60 @@ internal static class EvidenceS07Smoke
                     EvidenceMatrixProjector.Build(changed, 7, false).Rows.All(r =>
                         r.Identity is null && r.Status == EvidenceRowStatus.Blocked),
                     "S07 inconsistent candidate cannot bypass receipt binding through direct raw reader");
+            }
+
+            var manyInspections = Enumerable.Range(0, EvidenceMatrixProjector.MaxRows + 1)
+                .Select(i => inspected with { Artifact = artifact with { Id = $"report-{i:D4}" } })
+                .ToArray();
+            var manySession = session with
+            {
+                Project = project with { Artifacts = manyInspections.Select(x => x.Artifact).ToArray() },
+                Artifacts = manyInspections
+            };
+            var prefix = EvidenceMatrixProjector.Build(manySession, 7, false);
+            check(prefix.Truncated && !prefix.InventoryRefused &&
+                  prefix.TotalRows == EvidenceMatrixProjector.MaxRows + 1 &&
+                  prefix.Rows.Count == EvidenceMatrixProjector.MaxRows &&
+                  prefix.Rows[0].Identity?.ArtifactId == "report-0000" &&
+                  prefix.Rows.All(r => r.Status == EvidenceRowStatus.Unqualified),
+                "S07 deterministic row prefix preserves exact total and unqualified status");
+            var lateDuplicate = manySession with
+            {
+                Artifacts = [..manyInspections, manyInspections[0] with
+                    { Artifact = manyInspections[0].Artifact with { Kind = StudioArtifactKind.HardwareIr } }]
+            };
+            var lateRow = EvidenceMatrixProjector.Build(lateDuplicate, 7, false).Rows[0];
+            check(lateRow.Identity is null && lateRow.Status == EvidenceRowStatus.Blocked &&
+                  RefusesMetadata(prefix.Rows[0].Identity!, lateDuplicate, 7, false),
+                "S07 duplicate cross-role inspection beyond visible prefix refuses first report");
+
+            var filler = receipt with { Id = "non-report" };
+            var fillerInspection = receiptInspection with { Artifact = filler };
+            var atLimit = session with
+            {
+                Project = project with { Artifacts = [artifact, ..Enumerable.Repeat(filler,
+                    EvidenceMatrixProjector.MaxInventoryItems - 1)] },
+                Artifacts = [inspected, ..Enumerable.Repeat(fillerInspection,
+                    EvidenceMatrixProjector.MaxInventoryItems - 1)]
+            };
+            var atLimitRow = EvidenceMatrixProjector.Build(atLimit, 7, false).Rows.Single();
+            check(atLimitRow.Identity?.IsCurrent(atLimit, 7, false) == true &&
+                  atLimitRow.Status == EvidenceRowStatus.Unqualified,
+                "S07 exact inventory ceiling permits a unique report");
+            foreach (var oversized in new[]
+            {
+                atLimit with { Project = atLimit.Project with { Artifacts = [..atLimit.Project.Artifacts, filler] } },
+                atLimit with { Artifacts = [..atLimit.Artifacts, fillerInspection] },
+                session with { FormalRunCandidates = Enumerable.Repeat(candidate,
+                    EvidenceMatrixProjector.MaxInventoryItems + 1).ToArray() }
+            })
+            {
+                var refused = EvidenceMatrixProjector.Build(oversized, 7, false);
+                check(refused.InventoryRefused && refused.Truncated && refused.TotalRows == 0 &&
+                      refused.Rows.Single() is { Identity: null, Status: EvidenceRowStatus.Blocked } &&
+                      RefusesMetadata(selected, oversized, 7, false) &&
+                      !EvidenceTableProjection.Compare(projected, refused).InventoryComplete,
+                    "S07 over-budget manifest, inspections or candidates refuse inventory and direct read");
             }
 
             check(RefusesMetadata(selected, session with

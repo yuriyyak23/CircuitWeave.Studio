@@ -315,13 +315,18 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                 : TextBlock("Baseline revision " + baseline.Revision +
                     " vs current revision " + matrix.Revision),
             comparison is null ? Empty() : VStack(8,
-                TextBlock("Exact identical report identities: " + comparison.ExactMatches),
-                TextBlock("Only baseline: " + comparison.OnlyLeft +
-                    " · only current: " + comparison.OnlyRight),
+                comparison.InventoryComplete ? VStack(3,
+                    TextBlock("Exact identical report identities: " + comparison.ExactMatches),
+                    TextBlock("Only baseline: " + comparison.OnlyLeft +
+                        " · only current: " + comparison.OnlyRight))
+                    : TextBlock("Comparison unavailable · incomplete evidence inventory"),
                 TextBlock(comparison.SameProject ? "Same project ID" :
                     "Different project IDs · no claims joined"),
-                TextBlock("Metadata deltas for exactly matched report bytes: " +
-                    comparison.ChangedRows.Count).FontSize(12),
+                comparison.InventoryComplete
+                    ? TextBlock("Metadata deltas for exactly matched report bytes: " +
+                        Math.Min(12, comparison.ChangedRows.Count) + "/" +
+                        comparison.TotalChangedRows + " shown").FontSize(12)
+                    : Empty(),
                 ForEach(comparison.ChangedRows.Take(12), (difference, index) =>
                     VStack(3,
                         TextBlock("Artifact " +
@@ -444,8 +449,9 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                 ),
                 TextBlock("Artifact: manifest-inspected · Execution: producer claim / Unknown · " +
                     "Evidence: no independent gate · Tool: NotInspected · " +
-                    "indexed " + matrix.Rows.Count + "/" + matrix.TotalRows +
-                    (matrix.Truncated ? " (INCOMPLETE PREVIEW)" : "") +
+                    (matrix.InventoryRefused ? "inventory refused (count unknown)" :
+                        "indexed " + matrix.Rows.Count + "/" + matrix.TotalRows +
+                        (matrix.Truncated ? " (INCOMPLETE PREVIEW)" : "")) +
                     (notice.Length == 0 ? "" : " · " + notice))
                     .FontSize(11).Opacity(0.75)
             ).Padding(6).Grid(row: 1, column: 0),
