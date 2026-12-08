@@ -613,6 +613,95 @@ internal static class PhysicalWorkspaceSmoke
                   previewCandidate, false) is null,
             "S08 physical preview refuses uniqueness scans over an incomplete bounded inventory");
 
+        // The direct preview boundary must reproduce the passive inventory
+        // checks, not rely on the caller's "Inspected" presentation string.
+        foreach (PhysicalReportCandidate forged in new[]
+        {
+            previewCandidate with { Format = "nextpnr/fpga-text/v1" },
+            previewCandidate with { RelativePath = "other/path" },
+            previewCandidate with { DeclaredSha256 = DigestB },
+            previewCandidate with { DeclaredBytes = 17 },
+            previewCandidate with { Inspection = "Inspected bytes only (forged)" }
+        })
+            check(PhysicalWorkspaceProjection.FindCapturedPreview(previewSession, forged, false) is null,
+                "S08 direct report preview refuses contradictory candidate metadata");
+
+        StudioPhysicalReportPreview validPreview = previewSession.PhysicalReportPreviews!.Single();
+        foreach (var conflicting in new[]
+        {
+            validPreview with { Sha256 = DigestB },
+            validPreview with { Size = 17 },
+            validPreview
+        })
+            check(PhysicalWorkspaceProjection.FindCapturedPreview(previewSession with
+                { PhysicalReportPreviews = [validPreview, conflicting] }, previewCandidate, false) is null,
+                "S08 report preview identity must be unique before filtering pins");
+
+        var duplicateDigestSession = Session(report, Artifact("r2", StudioArtifactKind.VerificationReport,
+            "nextpnr/fpga-text/v1")) with { PhysicalReportPreviews = [validPreview] };
+        check(PhysicalWorkspaceProjection.FindCapturedPreview(duplicateDigestSession, previewCandidate, false) is null,
+            "S08 direct preview cannot bypass duplicate physical digest refusal across formats");
+
+        StudioPhysicalReportPreview[] reportPreviewLimit = [validPreview,
+            ..Enumerable.Range(0, PhysicalWorkspaceProjection.MaxPhysicalReportPreviews - 1)
+                .Select(i => validPreview with { ArtifactId = "preview-extra-" + i })];
+        check(PhysicalWorkspaceProjection.FindCapturedPreview(previewSession with
+                { PhysicalReportPreviews = reportPreviewLimit }, previewCandidate, false) == validPreview &&
+              PhysicalWorkspaceProjection.FindCapturedPreview(previewSession with
+                { PhysicalReportPreviews = [..reportPreviewLimit, validPreview with { ArtifactId = "extra" }] },
+                    previewCandidate, false) is null,
+            "S08 exact report preview-slot boundary permits only bounded inventory");
+        check(PhysicalWorkspaceProjection.FindCapturedPreview(previewSession with
+                { PhysicalReportPreviews = [validPreview with { Text = new string('x', 256 * 1024 + 1) }] },
+                    previewCandidate, false) is null &&
+              PhysicalWorkspaceProjection.FindCapturedPreview(previewSession with
+                { PhysicalReportPreviews = [validPreview with { UnavailableReason = "refused" }] },
+                    previewCandidate, false) is null,
+            "S08 direct preview refuses oversized or contradictory decoded text");
+
+        foreach (var conflicting in new[]
+        {
+            netlistSummary with { Sha256 = DigestB },
+            netlistSummary with { Size = 17 },
+            netlistSummary
+        })
+            check(PhysicalWorkspaceProjection.FindUniqueYosysNetlistPreview(summarizedNetlist with
+                { YosysNetlistPreviews = [netlistSummary, conflicting] }, false) is null,
+                "S08 Yosys preview identity must be unique before filtering pins");
+        StudioYosysNetlistPreview[] yosysPreviewLimit = [netlistSummary,
+            ..Enumerable.Range(0, PhysicalWorkspaceProjection.MaxYosysNetlistPreviews - 1)
+                .Select(i => netlistSummary with { ArtifactId = "netlist-extra-" + i })];
+        check(PhysicalWorkspaceProjection.FindUniqueYosysNetlistPreview(summarizedNetlist with
+                { YosysNetlistPreviews = yosysPreviewLimit }, false) == netlistSummary &&
+              PhysicalWorkspaceProjection.FindUniqueYosysNetlistPreview(summarizedNetlist with
+                { YosysNetlistPreviews = [..yosysPreviewLimit, netlistSummary with { ArtifactId = "extra" }] },
+                    false) is null,
+            "S08 exact Yosys preview-slot boundary permits only bounded inventory");
+
+        var manifestOnlyExtra = Enumerable.Range(0, PhysicalWorkspaceProjection.MaxInspectedArtifacts)
+            .Select(i => Artifact("manifest-extra-" + i, StudioArtifactKind.VerificationReport,
+                "application/json").Artifact).ToArray();
+        var oversizedManifestReport = previewSession with
+        {
+            Project = previewSession.Project with { Artifacts = [report.Artifact, ..manifestOnlyExtra] }
+        };
+        var incompleteManifestData = PhysicalWorkspaceProjection.Build(oversizedManifestReport, false);
+        var incompleteManifestSearch = PhysicalWorkspaceProjection.SearchCandidates(
+            oversizedManifestReport, false, "", 0);
+        check(incompleteManifestData.InventoryIncomplete &&
+              incompleteManifestSearch.Incomplete &&
+              incompleteManifestSearch.Rows.Single().Inspection.StartsWith("Unknown", StringComparison.Ordinal) &&
+              PhysicalWorkspaceProjection.FindCapturedPreview(oversizedManifestReport, previewCandidate, false) is null,
+            "S08 oversized manifest alone suppresses report uniqueness and preserves incomplete prefix diagnostic");
+        var oversizedManifestNetlist = summarizedNetlist with
+        {
+            Project = summarizedNetlist.Project with { Artifacts = [netlist.Artifact, ..manifestOnlyExtra] }
+        };
+        check(PhysicalWorkspaceProjection.FindUniqueYosysNetlistPreview(oversizedManifestNetlist, false) is null &&
+              PhysicalWorkspaceProjection.Build(oversizedManifestNetlist, false).Prerequisites[2].State ==
+                  PhysicalPrerequisiteState.Unknown,
+            "S08 oversized manifest alone suppresses Yosys structure");
+
         var badSha = Artifact("wrong-sha", StudioArtifactKind.VerificationReport,
             "opensta/wns-tns-text/v1", observedSha: DigestB);
         var mismatch = PhysicalWorkspaceProjection.Build(Session(badSha), false);
