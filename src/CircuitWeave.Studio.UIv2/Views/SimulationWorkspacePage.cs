@@ -594,6 +594,14 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             }
         }
 
+        void ApplyRevealLayout(bool revealSucceeded)
+        {
+            bool next = SimulationWorkspaceLayoutProjection.ResolveBrowserAfterReveal(
+                compactViewport, showSignalBrowser, revealSucceeded);
+            if (next != showSignalBrowser)
+                setShowSignalBrowser(next);
+        }
+
         void RevealPinned(StudioSignalDescription signal)
         {
             if (!IsCurrentCapture()) return;
@@ -602,6 +610,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             setSelected(signal.HierarchicalName);
             setPinnedPage(index / WaveformIndexedViewport.RowsPerPage);
             setExactPage(null);
+            ApplyRevealLayout(revealSucceeded: true);
         }
 
         void MovePin(string name, bool upward)
@@ -619,6 +628,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         void Pin(StudioSignalDescription signal)
         {
             if (!IsCurrentCapture()) return;
+            bool adding = Array.IndexOf(pinNames, signal.HierarchicalName) < 0;
             WaveformPinUpdate? update = WaveformIndexedViewport.TogglePin(pinNames, signal.HierarchicalName);
             if (update is null)
             {
@@ -629,6 +639,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             setSelected(update.SelectedSignal);
             setPinnedPage(update.Page);
             setExactPage(null);
+            ApplyRevealLayout(revealSucceeded: adding);
         }
 
         void Jump(bool forward)

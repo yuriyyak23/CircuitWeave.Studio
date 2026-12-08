@@ -38,6 +38,20 @@ internal static class SimulationWorkspaceLayoutSmoke
         Check(SimulationWorkspaceLayoutProjection.ResolveCompact(420, true) &&
             !SimulationWorkspaceLayoutProjection.ResolveCompact(1200, false),
             "valid measurements within the same layout preserve it");
+        Check(!SimulationWorkspaceLayoutProjection.ResolveBrowserAfterReveal(true, true, true),
+            "successful compact reveal shows the waveform instead of hiding the selected row");
+        Check(SimulationWorkspaceLayoutProjection.ResolveBrowserAfterReveal(false, true, true),
+            "wide reveal retains the visible signal browser");
+        Check(SimulationWorkspaceLayoutProjection.ResolveBrowserAfterReveal(true, true, false),
+            "compact removal or refused reveal retains the signal browser");
+        Check(SimulationWorkspaceLayoutProjection.ResolveBrowserAfterReveal(false, true, false),
+            "wide removal or refused reveal retains the signal browser");
+        foreach (bool compact in new[] { false, true })
+        {
+            Check(!SimulationWorkspaceLayoutProjection.ResolveBrowserAfterReveal(compact, false, true) &&
+                !SimulationWorkspaceLayoutProjection.ResolveBrowserAfterReveal(compact, false, false),
+                "reveal or removal never reopens a hidden signal browser");
+        }
         return checks;
     }
 }

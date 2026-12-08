@@ -12,4 +12,9 @@ internal static class SimulationWorkspaceLayoutProjection
         double.IsFinite(widthDip) && widthDip > 0
             ? widthDip < CompactWidthDip
             : currentCompact;
+
+    // A successful explicit reveal switches to the waveform in a single-pane
+    // layout. Failed requests, removals and wide-layout navigation retain the browser.
+    internal static bool ResolveBrowserAfterReveal(bool compact, bool browserVisible, bool revealSucceeded) =>
+        browserVisible && (!compact || !revealSucceeded);
 }
