@@ -1,5 +1,6 @@
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.UIv2.Graph;
 
 namespace CircuitWeave.Studio.UIv2.Source;
 
@@ -82,7 +83,13 @@ internal static class SourceAdmissionProjection
                 ? "Not published for selected root"
                 : "Unavailable · inconsistent root status or HWIR pins";
         Add("Published module name", hwirInspected ? root.ModuleName : null);
-        Add("HWIR graph top ID", hwirInspected ? session.Graph.TopModuleId : null);
+        // Inspected HWIR bytes alone do not identify the currently imported graph.
+        // Reuse the HWIR view's bounded structural consistency check. Revision 0
+        // is local to this inspection; no revision-bearing capture escapes here.
+        var graphCapture = hwirInspected ? HwirGraphCapture.Inspect(session, 0).Capture : null;
+        Add("HWIR graph top ID", !hwirInspected ? null : graphCapture is null
+            ? "Unavailable · selected-root graph identity not established"
+            : graphCapture.Graph.TopModuleId);
         Add("HWIR artifact identity", hwir);
         Add("Canonical HWIR SHA-256 (root)", hwirInspected
             ? root.CanonicalHwirSha256 + " · producer-reported canonical domain"

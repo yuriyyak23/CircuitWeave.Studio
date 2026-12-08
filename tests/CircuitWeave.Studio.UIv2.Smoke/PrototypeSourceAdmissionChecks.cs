@@ -19,7 +19,8 @@ internal static class PrototypeSourceAdmissionChecks
         string sha = new('a', 64), other = new('b', 64);
         var artifact = new StudioArtifactReference("hwir", StudioArtifactKind.HardwareIr, "fixture.json", sha, 10);
         var project = new StudioProjectManifest(StudioContractVersions.Project, "fixture", "TEST ONLY", [artifact]);
-        var graph = new StudioGraphSnapshot(StudioContractVersions.Graph, "fixture", "graph-top", "TEST ONLY", [], []);
+        var graph = new StudioGraphSnapshot(StudioContractVersions.Graph, "fixture", "graph-top", "TEST ONLY",
+            [new StudioGraphNode("graph-top", "module", StudioGraphNodeKind.Module)], []);
         var root = new StudioCSharpHlsRoot("root", "CandidateHwirPublished", "CWHLS1017", "TEST ONLY",
             "module", "hwir", sha, other, "NotRun", "Unmapped", null, null, "CWHLS2105", "TEST ONLY");
         var index = new StudioCSharpHlsDesignIndex(CSharpHlsDesignIndexReader.Schema, sha, other, "root", [root]);
@@ -36,6 +37,27 @@ internal static class PrototypeSourceAdmissionChecks
         Check(Value(session, "HWIR artifact identity").Contains("inspected byte identity only") &&
             Value(session, "RTL artifact identity") == "Not published for selected root" &&
             Value(session, "Fresh run / effective mode").StartsWith("Not established"), "partial artifact is not a complete run");
+        // Byte pins remain valid in these synthetic graph mutations. The source
+        // projection must not confuse inspected bytes with the selected graph.
+        var wrongTop = graph with
+        {
+            Nodes = [new StudioGraphNode("graph-top", "sibling-module", StudioGraphNodeKind.Module)]
+        };
+        var wrongGraph = session with { Graph = wrongTop };
+        Check(Value(wrongGraph, "HWIR graph top ID").StartsWith("Unavailable") &&
+            Value(wrongGraph, "HWIR artifact identity").Contains("inspected byte identity only") &&
+            Value(wrongGraph, "Canonical HWIR SHA-256 (root)").StartsWith(other) &&
+            Value(wrongGraph, "RTL artifact identity") == "Not published for selected root",
+            "mismatched graph does not erase byte observations or substitute RTL");
+        Check(Value(session with { Graph = graph with { TopModuleId = "absent" } },
+            "HWIR graph top ID").StartsWith("Unavailable"), "missing graph top refuses");
+        var duplicateTop = graph with { Nodes = [graph.Nodes[0], graph.Nodes[0]] };
+        Check(Value(session with { Graph = duplicateTop }, "HWIR graph top ID").StartsWith("Unavailable"),
+            "ambiguous graph top refuses");
+        Check(Value(session with { Graph = graph with { SchemaVersion = "unknown/v9" } },
+            "HWIR graph top ID").StartsWith("Unavailable"), "unsupported graph contract refuses");
+        Check(Value(session with { Graph = graph with { Nodes = [] } }, "HWIR graph top ID").StartsWith("Unavailable"),
+            "empty graph cannot report a top");
         Check(Value(null, "Core receipt facts") == "Not available" &&
             Value(session with { CSharpHlsProducerReceipt = null }, "Core receipt facts").StartsWith("Not established"),
             "no receipt or raw handoff cannot become a bound receipt");
