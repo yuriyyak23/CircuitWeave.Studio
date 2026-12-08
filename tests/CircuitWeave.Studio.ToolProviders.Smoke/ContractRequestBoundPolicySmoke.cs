@@ -85,10 +85,98 @@ internal static class ContractRequestBoundPolicySmoke
         CheckFrozenRunContext();
         CheckProducerReceiptRootBinding();
         CheckVerifiedEvidenceReadAtUse();
+        CheckDesignIndexRoleIdentity();
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute(null) ==
             StudioRunPolicyRouteStatus.LegacyStrictRouteSupported, "legacy omission preserved");
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute((StudioCSharpHlsValidationMode)99) ==
             StudioRunPolicyRouteStatus.InvalidRequestedMode, "invalid mode cannot fall back");
+    }
+
+    private static void CheckDesignIndexRoleIdentity()
+    {
+        // Canonical synthetic v2/v3 index metadata only. Unmapped roots do not
+        // require opening a HWIR file; this test proves reader identity, not publication.
+        byte[] hwir = [1, 2, 3];
+        byte[] rtl = [4, 5, 6];
+        string hwirSha = Sha(hwir), rtlSha = Sha(rtl), companion = new('e', 64);
+        StudioArtifactInspection Inspect(string id, StudioArtifactKind kind, byte[] bytes)
+        {
+            string relative = id + ".json";
+            var reference = new StudioArtifactReference(id, kind, relative, Sha(bytes), bytes.LongLength);
+            return new(reference, Path.Combine(Path.GetTempPath(), relative), Sha(bytes), true, bytes.LongLength);
+        }
+        byte[] map = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = CSharpHlsDesignIndexReader.LocationMapSchema, snapshotSha256 = Snapshot,
+            companionSha256 = companion, roots = new[]
+            {
+                new
+                {
+                    rootId = "A", status = "Unmapped", reason = "candidate only",
+                    symbolIdentitySha256 = (string?)null, sourcePath = (string?)null, sourceSha256 = (string?)null,
+                    sourceSpanStart = (int?)null, sourceSpanLength = (int?)null, sourceSpanSha256 = (string?)null,
+                    sourceLine = (int?)null, sourceColumn = (int?)null, hwirArtifactId = (string?)null,
+                    canonicalHwirSha256 = (string?)null, hwirOutputNodeId = (string?)null, rtlArtifactId = (string?)null,
+                    rtlArtifactSha256 = (string?)null, rtlModule = (string?)null, rtlSignal = (string?)null,
+                    rtlLine = (int?)null, rtlColumn = (int?)null
+                }
+            }
+        });
+        StudioArtifactInspection mapRow = Inspect(CSharpHlsDesignIndexReader.LocationMapArtifactId,
+            StudioArtifactKind.CandidateRunProvenance, map);
+        StudioArtifactInspection hwirRow = Inspect("root-hwir", StudioArtifactKind.HardwareIr, hwir);
+        StudioArtifactInspection rtlRow = Inspect("root-rtl", StudioArtifactKind.SystemVerilog, rtl);
+        StudioArtifactInspection WrongRole(StudioArtifactInspection row) =>
+            row with { Artifact = row.Artifact with { Kind = StudioArtifactKind.SourceMap } };
+        foreach (bool v3 in new[] { false, true })
+        {
+            string schema = v3 ? CSharpHlsDesignIndexReader.SchemaV3 : CSharpHlsDesignIndexReader.SchemaV2;
+            byte[] index = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                schema, snapshotSha256 = Snapshot, companionSha256 = companion, defaultRootId = "A",
+                roots = new[]
+                {
+                    new
+                    {
+                        rootId = "A", status = "CandidateHwirPublished", code = "ok", message = "candidate",
+                        symbolIdentitySha256 = (string?)null, sourcePath = (string?)null, sourceSha256 = (string?)null,
+                        declarationStart = (int?)null, declarationLength = (int?)null, moduleName = "ModuleA",
+                        designArtifactId = hwirRow.Artifact.Id, designArtifactSha256 = hwirSha,
+                        canonicalHwirSha256 = hwirSha, validatorDigest = (string?)null,
+                        rtlStatus = "CandidateOnly", rtlMapping = "Unmapped", rtlArtifactId = rtlRow.Artifact.Id,
+                        rtlArtifactSha256 = rtlSha, rtlCode = "ok", rtlMessage = "candidate",
+                        diagnostics = (object[]?)null, diagnosticsTruncated = false,
+                        sourceHwirMappingStatus = "Unmapped", sourceHwirMappings = (object[]?)null,
+                        sourceHwirMappingsOmitted = 0
+                    }
+                }, sourceOffsetUnit = "utf16"
+            });
+            StudioArtifactInspection indexRow = Inspect(CSharpHlsDesignIndexReader.ArtifactId,
+                StudioArtifactKind.CandidateRunProvenance, index);
+            StudioArtifactInspection[] rows = v3
+                ? [indexRow, hwirRow, rtlRow, mapRow] : [indexRow, hwirRow, rtlRow];
+            byte[] location = v3 ? map : [];
+            StudioCSharpHlsDesignIndex Read(StudioArtifactInspection[] current) =>
+                CSharpHlsDesignIndexReader.Read(index, current, location);
+            StudioCSharpHlsDesignIndex accepted = Read(rows);
+            Check(accepted.Schema == schema && accepted.DefaultRootId == "A" &&
+                accepted.Roots.Single().HwirArtifactId == hwirRow.Artifact.Id &&
+                accepted.Roots.Single().RtlArtifactId == rtlRow.Artifact.Id,
+                "canonical design-index metadata keeps its unique root and artifact roles");
+            foreach (StudioArtifactInspection row in rows)
+            {
+                ExpectInvalidData(() => Read([.. rows, WrongRole(row)]));
+                ExpectInvalidData(() => Read([WrongRole(row), .. rows]));
+                ExpectInvalidData(() => Read([.. rows, row]));
+                ExpectInvalidData(() => Read(rows.Select(item => item == row ? WrongRole(row) : item).ToArray()));
+            }
+            if (!v3)
+            {
+                // A wrong-kind reserved map is not equivalent to absence in v2.
+                ExpectInvalidData(() => Read([.. rows, WrongRole(mapRow)]));
+                ExpectInvalidData(() => Read([.. rows, mapRow]));
+            }
+        }
     }
 
     private static void CheckVerifiedEvidenceReadAtUse()
