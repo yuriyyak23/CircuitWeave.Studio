@@ -226,6 +226,55 @@ internal static class AcceptedWorkspaceStateSmoke
             OperationTicket afterFailure = reentrantGate.Begin();
             Check(reentrantGate.IsCurrent(afterFailure), "gate accepts a later request after callback failure");
         }
+        // Retiring a source must not dispose it while its own synchronous
+        // cancellation callbacks are still on the stack. Exercise explicit
+        // cancellation and supersession separately; the latest ticket wins.
+        foreach (bool supersede in new[] { false, true })
+        foreach (bool disposeInCallback in new[] { false, true })
+        using (var retirementGate = new ProjectLoadGate())
+        {
+            OperationTicket retiring = retirementGate.Begin();
+            OperationTicket nested = default;
+            bool handleAvailableInside = false;
+            bool remainingCallbackRan = false;
+            using var remaining = retiring.Token.Register(() =>
+            {
+                remainingCallbackRan = retiring.Token.WaitHandle.WaitOne(0);
+            });
+            using var nestedAction = retiring.Token.Register(() =>
+            {
+                if (disposeInCallback) retirementGate.Dispose();
+                else nested = retirementGate.Begin();
+                handleAvailableInside = retiring.Token.WaitHandle.WaitOne(0);
+            });
+            if (supersede) retirementGate.Cancel();
+            else retirementGate.RequestCancellation();
+            Check(handleAvailableInside && remainingCallbackRan &&
+                retirementGate.LastCancellationCallbackFailure is null,
+                "retired cancellation source remains available until all callbacks return");
+            Check(!retirementGate.Owns(retiring) &&
+                (disposeInCallback || retirementGate.IsCurrent(nested)),
+                "reentrant retirement never restores revoked ticket ownership");
+            bool retiredHandleDisposed = false;
+            try { _ = retiring.Token.WaitHandle; }
+            catch (ObjectDisposedException) { retiredHandleDisposed = true; }
+            Check(retiredHandleDisposed, "retired source disposed after outer cancellation returns");
+        }
+
+        using (var retainedGate = new ProjectLoadGate())
+        {
+            OperationTicket retained = retainedGate.Begin();
+            retainedGate.RequestCancellation();
+            Check(retainedGate.Owns(retained) && !retainedGate.IsCurrent(retained) &&
+                retained.Token.WaitHandle.WaitOne(0),
+                "ordinary explicit cancellation retains source and terminal observation ownership");
+            OperationTicket replacement = retainedGate.Begin();
+            bool replacedHandleDisposed = false;
+            try { _ = retained.Token.WaitHandle; }
+            catch (ObjectDisposedException) { replacedHandleDisposed = true; }
+            Check(replacedHandleDisposed && retainedGate.IsCurrent(replacement),
+                "replacement retires previously cancelled source without affecting new ticket");
+        }
         return checks;
     }
 }
