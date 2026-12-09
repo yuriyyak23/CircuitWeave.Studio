@@ -51,6 +51,54 @@ internal static class PrototypeArtifactScopeChecks
             second.IsCurrent(selected, 7), "root/revision replacement invalidates earlier graph identity");
         Check(HwirGraphCapture.Inspect(selected with { Graph = original.Graph }, 7).Capture is null,
             "wrong top name refuses selected-root graph");
+
+        // A module and a different node kind with the same endpoint ID make
+        // the top ambiguous, even though exactly one node is a module.
+        var top = selected.Graph.Nodes.Single();
+        var topCollision = new StudioGraphNode(top.Id, "conflicting endpoint", StudioGraphNodeKind.Register);
+        var ambiguousTop = selected with
+        {
+            Graph = selected.Graph with { Nodes = [top, topCollision] }
+        };
+        var reverseTop = selected with
+        {
+            Graph = selected.Graph with { Nodes = [topCollision, top] }
+        };
+        Check(HwirGraphCapture.Inspect(ambiguousTop, 7).Capture is null &&
+            HwirGraphCapture.Inspect(reverseTop, 7).Capture is null &&
+            !second!.IsCurrent(ambiguousTop, 7),
+            "cross-kind top ID collision refuses capture in either order and retires prior selection");
+        var legacyTop = original.Graph.Nodes.Single();
+        Check(HwirGraphCapture.Inspect(original with
+        {
+            Graph = original.Graph with
+            { Nodes = [legacyTop, new StudioGraphNode(legacyTop.Id, "port", StudioGraphNodeKind.Port)] }
+        }, 7).Capture is null,
+            "legacy publication-wide graph also requires a unique top endpoint");
+        Check(HwirGraphCapture.Inspect(selected with
+        {
+            Graph = selected.Graph with { Nodes = [top, top] }
+        }, 7).Capture is null &&
+            HwirGraphCapture.Inspect(selected with
+        {
+            Graph = selected.Graph with { Nodes = [topCollision] }
+        }, 7).Capture is null,
+            "duplicate modules and non-module-only top are both unsupported");
+        var ambiguousOther = selected with
+        {
+            Graph = selected.Graph with { Nodes = [top,
+                new StudioGraphNode("other", "duplicate A", StudioGraphNodeKind.Register),
+                new StudioGraphNode("other", "duplicate B", StudioGraphNodeKind.Register)] }
+        };
+        Check(HwirGraphCapture.Inspect(ambiguousOther, 7).Capture is not null &&
+            HwirGraphProjection.Index.Create(ambiguousOther.Graph).Find("other") is null,
+            "unrelated ambiguous endpoints retain structural preview without selectable duplicate IDs");
+        Check(HwirGraphCapture.Inspect(selected with
+        {
+            SelectedCSharpHlsRootId = " ",
+            CSharpHlsDesignIndex = idx with { Roots = [root0, root1 with { RootId = " " }] }
+        }, 7).Capture is null,
+            "blank explicitly selected root cannot match a malformed blank index entry");
         Check(HwirGraphCapture.Inspect(selected with { SelectedCSharpHlsRootId = "absent" }, 7).Capture is null &&
             HwirGraphCapture.Inspect(selected with { CSharpHlsDesignIndex = idx with { Roots = [root1, root1] } }, 7).Capture is null,
             "absent or ambiguous root cannot fall back");
