@@ -1,3 +1,5 @@
+using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Bindings;
 
 internal static class BindingMatrixLayoutSmoke
@@ -71,6 +73,53 @@ internal static class BindingMatrixLayoutSmoke
             "missing timing declarations do not become zero or one");
         Check(BindingMatrixLayoutProjection.DeclaredTiming(int.MaxValue, int.MaxValue) ==
             ("2147483647", "2147483647"), "large declared values remain exact");
+        string a = new('a', 64), b = new('b', 64);
+        var firstRef = new StudioArtifactReference("first", StudioArtifactKind.HardwareBindings,
+            "first.json", a, 120);
+        var secondRef = new StudioArtifactReference("second", StudioArtifactKind.HardwareBindings,
+            "second.json", b, 130);
+        var first = new StudioArtifactInspection(firstRef, "first.json", a, true, 120);
+        var second = new StudioArtifactInspection(secondRef, "second.json", b, true, 130);
+        var project = new StudioProjectManifest(StudioContractVersions.Project, "fixture",
+            "TEST ONLY", [firstRef, secondRef]);
+        var graph = new StudioGraphSnapshot(StudioContractVersions.Graph, "fixture",
+            "none", "fixture", [], []);
+        var session = new StudioWorkspaceSession("studio.project.json",
+            project, graph, [first, second], null, null, null, null, []);
+        StudioArtifactInspection[] items = [first, second];
+        var selection = new BindingArtifactPickerSelection(session, 3, second);
+        Check(BindingArtifactPickerSelection.SelectedIndex(session, 3, items, null) == 0 &&
+            BindingArtifactPickerSelection.AtIndex(items, 0) is null,
+            "multiple candidates never select the first implicitly");
+        Check(BindingArtifactPickerSelection.SelectedIndex(session, 3, items, selection) == 2 &&
+            ReferenceEquals(BindingArtifactPickerSelection.AtIndex(items, 2), second),
+            "explicit choice resolves the exact accepted inspection");
+        Check(BindingArtifactPickerSelection.SelectedIndex(session, 3, [second, first], selection) == 1,
+            "reordered inventory preserves identity, not position");
+        Check(BindingArtifactPickerSelection.SelectedIndex(session, 3, [first, second with { }], selection) == 0,
+            "replaced inspection is not the previous explicit choice");
+        Check(BindingArtifactPickerSelection.SelectedIndex(session with { }, 3, items, selection) == 0,
+            "same revision and equal session facts do not preserve old selection");
+        Check(BindingArtifactPickerSelection.SelectedIndex(session, 4, items, selection) == 0,
+            "revision change invalidates explicit choice");
+        Check(BindingArtifactPickerSelection.SelectedIndex(session, 3, [second, second], selection) == 0,
+            "ambiguous reference does not resolve a selection");
+        Check(BindingArtifactPickerSelection.AtIndex(items, -1) is null &&
+            BindingArtifactPickerSelection.AtIndex(items, 3) is null &&
+            BindingArtifactPickerSelection.AtIndex(items, int.MinValue) is null &&
+            BindingArtifactPickerSelection.AtIndex(items, int.MaxValue) is null,
+            "invalid indices never clamp to a real candidate");
+        Check(BindingArtifactPickerSelection.SelectedIndex(session, 3, [first], null) == 0 &&
+            ReferenceEquals(BindingArtifactPickerSelection.AtIndex([first], 0), first) &&
+            BindingArtifactPickerSelection.AtIndex([first], 1) is null,
+            "single candidate remains unambiguous");
+        Check(BindingArtifactPickerSelection.AtIndex([], 0) is null,
+            "absent optional lock never becomes a candidate");
+        StudioArtifactInspection[] oversized = Enumerable.Repeat(first,
+            BindingArtifactSelection.MaxSelectable + 1).ToArray();
+        Check(BindingArtifactPickerSelection.SelectedIndex(session, 3, oversized, selection) == 0 &&
+            BindingArtifactPickerSelection.AtIndex(oversized, 1) is null,
+            "oversized inventory refuses presentation selection");
         return checks;
     }
 }
