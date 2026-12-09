@@ -291,6 +291,38 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
         }
         Write-Host ("Freshest-run v3 observation verified: 290/291 pairs={0}, 292 resolution rows={1}, all run-pinned and DiagnosticOnly." -f $startStopActivityCount, $matchedResolutionCount)
     }
+    $freshestPostCapture = $index.freshestAvailableRun.postCaptureDiagnostics
+    if ($freshestPostCapture -and
+        $freshestPostCapture.PSObject.Properties.Name -contains 'analyzerTimingDiagnostic') {
+        $timingPin = $freshestPostCapture.analyzerTimingDiagnostic
+        $timingPath = Assert-FilePin $latestCoreRoot $timingPin 'Freshest-run compiler-reported analyzer timing diagnostic'
+        $timing = Get-Content -LiteralPath $timingPath -Raw | ConvertFrom-Json
+        if ($timing.schema -ne 'circuitweave.csharp-hls-analyzer-timing-diagnostic/v1' -or
+            $timing.qualification -ne 'CompilerReportedOnly' -or
+            $timing.admission -ne 'NotAdmitted' -or
+            $timing.runId -ne $index.freshestAvailableRun.runId -or
+            $timing.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $timing.buildLogSha256 -ne $index.freshestAvailableRun.buildLog.sha256 -or
+            $timing.cscResponseSha256 -ne $index.freshestAvailableRun.cscLaunchResponse.sha256 -or
+            $timing.cscLaunchObservationSha256 -ne $index.freshestAvailableRun.cscLaunchObservation.sha256 -or
+            $timing.cscInputCaptureSha256 -ne $index.freshestAvailableRun.cscInputs.sha256 -or
+            $timing.buildExitCode -ne 0 -or
+            $timing.cscAnalyzerInputCount -ne $index.freshestAvailableRun.cscInputs.analyzerCount -or
+            $timing.reportAnalyzerSwitchPresent -ne $true -or
+            $timing.generatedFilesOutSwitchPresent -ne $true -or
+            $timing.cscTaskId -ne $timingPin.taskId -or
+            $timing.totalGeneratorTimeRaw -ne $timingPin.totalGeneratorTimeRaw -or
+            @($timing.rows).Count -ne $timingPin.timingRows -or
+            $timing.generatorCallbacks -ne 'NotEstablished' -or
+            $timing.acceptedZeroOutput -ne 'NotEstablished' -or
+            $timing.dependencyClosure -ne 'NotEstablished' -or
+            $timing.sdkClosureComplete -ne $false -or
+            $timing.sourceToRtl -ne 'Unmapped') {
+            throw 'Freshest-run analyzer timing report does not match the manifest, Csc inputs, timing summary, or fail-closed status.'
+        }
+        Write-Host ("Freshest-run compiler timing verified: TaskId {0}, {1} compiler-reported rows, {2}; callback/zero-output acceptance remains NotEstablished." -f
+            $timing.cscTaskId, @($timing.rows).Count, $timing.totalGeneratorTimeRaw)
+    }
     if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'hostSuiteLog') {
         $latestHostLogPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.hostSuiteLog 'Freshest-run isolated host-suite log'
         $latestHostLog = Get-Content -LiteralPath $latestHostLogPath -Raw
@@ -385,8 +417,8 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
                 $strictRecheck.captureSha256 -ne $latestManifest.sdkProjectCapture.sha256 -or
                 $strictRecheck.contextBinding -ne 'NotEstablished' -or
                 $strictRecheck.qualification -ne 'DiagnosticOnly' -or $strictRecheck.admission -ne 'NotAdmitted' -or
-                $strictRecheck.status -ne 'Refused' -or $strictRecheck.exitCode -ne 2 -or
-                $strictRecheck.code -ne 'CWHLS1017' -or $strictRecheck.outputCreated -ne $false -or
+            $strictRecheck.status -ne 'Refused' -or $strictRecheck.expectedCode -ne 'CWHLS1017' -or
+            $strictRecheck.outputsCreated -ne 0 -or
                 $strictRecheck.sourceRevision -ne 'NotEstablished' -or
                 $strictRecheck.companionRebind -ne 'NotEstablished' -or
                 $strictLogText -notmatch '"status":"Refused","code":"CWHLS1017"' -or
@@ -1439,7 +1471,7 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
         }
         Write-Host 'Freshest-run strict bind-companion request refused with CWHLS1017; output absent.'
     }
-    Write-Host ("Freshest available run (not reconciled into the detailed audit): {0}" -f $latestManifest.runId)
+    Write-Host ("Freshest available run (v7 target/role/closure audited separately; legacy detail remains pinned to its own run): {0}" -f $latestManifest.runId)
     Write-Host 'Freshest run qualification: CandidateOnly; HWIR/RTL/publication/ordinary loader NotRun; sourceRevision NotEstablished; sdkClosureComplete=false; Source-to-RTL Unmapped.'
 }
 
@@ -1685,9 +1717,76 @@ if ($OpenHistoricalPublication) {
     $profilePath = [IO.Path]::GetFullPath($ToolProfile)
     if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw "Studio launcher not found: $launcher" }
     if (-not (Test-Path -LiteralPath $profilePath -PathType Leaf)) { throw "Tool profile not found: $profilePath" }
-    Write-Warning 'Opening the separately verified 2026-12-02 historical publication. This does not open or qualify the current 2026-12-07 run.'
+    Write-Warning 'Opening the separately verified 2026-12-02 historical publication. This does not open or qualify freshestAvailableRun.'
     & $launcher --project $historicalManifestPath --external-tools-profile $profilePath
     exit $LASTEXITCODE
+}
+
+if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'v7RuntimeClosureEvidence') {
+    $v7Pin = $index.freshestAvailableRun.v7RuntimeClosureEvidence
+    $v7TargetPath = Assert-FilePin $latestCoreRoot $v7Pin.targetResolvedAnalyzerInventory 'Freshest-run v7 target analyzer inventory'
+    $v7RolePath = Assert-FilePin $latestCoreRoot $v7Pin.analyzerPeRoleClassification 'Freshest-run v7 PE role report'
+    $v7ClosurePath = Assert-FilePin $latestCoreRoot $v7Pin.runtimeBindingClosure 'Freshest-run v7 runtime closure'
+    $v7RoleSetPath = Assert-FilePin $latestCoreRoot $v7Pin.exactRunRoleSet 'Freshest-run v7 exact-run role set'
+    $v7WrongPinLogPath = Assert-FilePin $latestCoreRoot $v7Pin.wrongPinRefusal 'Freshest-run v7 wrong-pin refusal log'
+    $v7WrongPinLog = Get-Content -LiteralPath $v7WrongPinLogPath -Raw
+    $v7Target = Get-Content -LiteralPath $v7TargetPath -Raw | ConvertFrom-Json
+    $v7Role = Get-Content -LiteralPath $v7RolePath -Raw | ConvertFrom-Json
+    $v7Closure = Get-Content -LiteralPath $v7ClosurePath -Raw | ConvertFrom-Json
+    $v7RoleSet = Get-Content -LiteralPath $v7RoleSetPath -Raw | ConvertFrom-Json
+    $v7CscInputPath = Resolve-ContainedFile $latestRoot $latestManifest.cscInputs.path 'Freshest-run v7 Csc inputs'
+    $v7CscInputs = Get-Content -LiteralPath $v7CscInputPath -Raw | ConvertFrom-Json
+    $v7ManifestSha = [string]$index.freshestAvailableRun.runManifest.sha256
+    $v7CscSha = [string]$latestManifest.cscInputs.sha256
+    $unmatchedV7Inputs = @($v7CscInputs.analyzers | Where-Object {
+        $inputRow = $_
+        @($v7Target.analyzers | Where-Object {
+            $_.byteLength -eq $inputRow.bytes -and $_.sha256 -ceq $inputRow.Sha256
+        }).Count -ne 1
+    })
+    $roleCounts = @($v7Role.rows | Group-Object independentPeRole)
+    $diagnosticCount = @($v7Role.rows | Where-Object independentPeRole -eq 'DiagnosticAnalyzer').Count
+    $generatorCount = @($v7Role.rows | Where-Object independentPeRole -eq 'SourceGenerator').Count
+    $unknownCount = @($v7Role.rows | Where-Object independentPeRole -eq 'Unknown').Count
+    if ($v7Pin.qualification -ne 'DiagnosticOnly' -or $v7Pin.admission -ne 'NotAdmitted' -or
+        $v7Target.runId -ne $latestManifest.runId -or $v7Target.runManifestSha256 -ne $v7ManifestSha -or
+        $v7Target.projectCaptureSha256 -ne $latestManifest.sdkProjectCapture.sha256 -or
+        $v7Target.projectAssetsSha256 -ne $latestManifest.projectAssets.sha256 -or
+        @($v7Target.analyzers).Count -ne 10 -or @($v7CscInputs.analyzers).Count -ne 10 -or
+        $unmatchedV7Inputs.Count -ne 0 -or
+        $v7Role.schema -ne 'circuitweave.csharp-hls-analyzer-pe-role-classification-researchonly/v2' -or
+        $v7Role.runId -ne $latestManifest.runId -or $v7Role.runManifestSha256 -ne $v7ManifestSha -or
+        $v7Role.cscInputCaptureSha256 -ne $v7CscSha -or
+        $v7Role.targetResolvedAnalyzerInventorySha256 -ne $v7Pin.targetResolvedAnalyzerInventory.sha256 -or
+        $v7Role.dependencyClosure -ne 'NotEstablished' -or $v7Role.sdkClosureComplete -ne $false -or
+        $v7Role.generatorCallbacks -ne 'NotEstablished' -or $v7Role.acceptedZeroOutput -ne 'NotEstablished' -or
+        @($v7Role.rows).Count -ne 10 -or $diagnosticCount -ne 1 -or $generatorCount -ne 3 -or $unknownCount -ne 6 -or
+        $v7Closure.schema -ne 'circuitweave.csharp-hls-runtime-binding-closure-diagnostic/v1' -or
+        $v7Closure.runId -ne $latestManifest.runId -or $v7Closure.runManifestSha256 -ne $v7ManifestSha -or
+        $v7Closure.cscInputCaptureSha256 -ne $v7CscSha -or
+        $v7Closure.targetInventorySha256 -ne $v7Pin.targetResolvedAnalyzerInventory.sha256 -or
+        $v7Closure.roleReportSha256 -ne $v7Pin.analyzerPeRoleClassification.sha256 -or
+        $v7Closure.status -ne 'Incomplete' -or $v7Closure.closureComplete -ne $false -or
+        $v7Closure.sdkClosureComplete -ne $false -or $v7Closure.generatorCallbacks -ne 'NotEstablished' -or
+        $v7Closure.acceptedZeroOutput -ne 'NotEstablished' -or $v7Closure.rootCount -ne 10 -or
+        $v7Closure.rehashedLoadedImageCount -ne 49 -or $v7Closure.reachableImageCount -ne 33 -or
+        $v7Closure.joinedEdgeCount -ne 75 -or $v7Closure.binderEventCount -ne 666 -or
+        @($v7Closure.incompleteReasons).Count -ne 233 -or
+        $v7RoleSet.schema -ne 'circuitweave.csharp-hls-analyzer-pe-role-set-run-diagnostic/v1' -or
+        $v7RoleSet.runId -ne $latestManifest.runId -or $v7RoleSet.runManifestSha256 -ne $v7ManifestSha -or
+        $v7RoleSet.cscInputCaptureSha256 -ne $v7CscSha -or
+        $v7RoleSet.roleReportSha256 -ne $v7Pin.analyzerPeRoleClassification.sha256 -or
+        $v7RoleSet.runtimeBindingClosureSha256 -ne $v7Pin.runtimeBindingClosure.sha256 -or
+        $v7RoleSet.qualification -ne 'DiagnosticOnly' -or $v7RoleSet.admission -ne 'NotAdmitted' -or
+        $v7RoleSet.completeRoleCount -ne 4 -or $v7RoleSet.partialRoleCount -ne 5 -or
+        $v7RoleSet.unknownRoleCount -ne 1 -or $v7RoleSet.refusedCount -ne 0 -or
+        $v7Pin.wrongPinRefusal.exitCode -eq 0 -or
+        $v7WrongPinLog -notmatch [regex]::Escape([string]$v7Pin.wrongPinRefusal.expectedError) -or
+        $v7Pin.closureComplete -ne $false -or $v7Pin.sdkClosureComplete -ne $false -or
+        $v7Pin.generatorCallbacks -ne 'NotEstablished' -or $v7Pin.acceptedZeroOutput -ne 'NotEstablished') {
+        throw 'Freshest-run v7 target/role/closure/role-set evidence pins or diagnostic-only boundaries changed.'
+    }
+    Write-Host 'Freshest-run v7 closure evidence verified: 10/10 Csc roots, 49 hashed images, 33 reachable, 75 edges, 666 events; closure incomplete and not admitted.'
 }
 
 Write-Host 'No GUI, compiler, MLIR, RTL, or native tool was launched. Pass -OpenHistoricalPublication only to open the historical publication explicitly.'
