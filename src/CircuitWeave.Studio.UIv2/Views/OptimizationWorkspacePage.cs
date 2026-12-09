@@ -24,7 +24,7 @@ internal sealed record OptimizationSearchBatch(
     StudioWorkspaceSession Session, long Revision, OptimizationViewerKey? SelectedKey,
     string Query, bool AllCaptures,
     IReadOnlyList<OptimizationTextHit> LocalHits,
-    IReadOnlyList<OptimizationGlobalHit> GlobalHits);
+    IReadOnlyList<OptimizationGlobalHit> GlobalHits, string? GlobalRefusal);
 
 internal sealed record OptimizationUiState(
     OptimizationDocumentTabs Tabs, string Query = "", bool AllCaptures = false,
@@ -128,11 +128,16 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                 {
                     IReadOnlyList<OptimizationTextHit> localHits = [];
                     IReadOnlyList<OptimizationGlobalHit> globalHits = [];
+                    string? globalRefusal = null;
                     try
                     {
                         if (all)
-                            globalHits = OptimizationWorkbenchProjector.SearchAll(
-                                documents, query, cancellation.Token);
+                        {
+                            var result = OptimizationWorkbenchProjector.SearchCatalog(
+                                documents, query, session.Project.ProjectId, revision, cancellation.Token);
+                            globalHits = result.Hits;
+                            globalRefusal = result.Refusal;
+                        }
                         else if (selected is not null)
                             localHits = OptimizationPreviewProjector.Search(
                                 selected, query, cancellation.Token);
@@ -145,7 +150,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                             ReferenceEquals(Props.Session, session) &&
                             Props.Revision == revision && !Props.Stale)
                             setSearched(new OptimizationSearchBatch(
-                                session, revision, searchKey, query, all, localHits, globalHits));
+                                session, revision, searchKey, query, all, localHits, globalHits, globalRefusal));
                     });
                 }, cancellation.Token);
             }
@@ -441,10 +446,12 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                         ? TextBlock("Enter a query above.").FontSize(11)
                         : !searchCurrent
                             ? TextBlock("Searching bounded decoded previews…").FontSize(11)
-                            : hitCount == 0
-                                ? TextBlock("No matches in accepted displayed prefixes.")
-                                    .FontSize(11)
-                                : Empty(),
+                            : stored.AllCaptures && searched?.GlobalRefusal is { } refusal
+                                ? TextBlock(refusal).FontSize(11)
+                                : hitCount == 0
+                                    ? TextBlock("No matches in accepted displayed prefixes.")
+                                        .FontSize(11)
+                                    : Empty(),
                     HStack(3,
                         Button("◀", () => setState(stored with {
                             HitPage = hitPage - 1

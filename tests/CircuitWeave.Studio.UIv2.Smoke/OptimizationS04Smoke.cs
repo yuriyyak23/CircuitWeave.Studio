@@ -235,8 +235,8 @@ internal static class OptimizationS04Smoke
         Check(OptimizationPreviewProjector.Page(dense, int.MaxValue).Count <=
               OptimizationPreviewProjector.PageLines, "out-of-range page clamped");
         var hits = OptimizationWorkbenchProjector.SearchAll([dense, dense], "hw.module");
-        Check(hits.Count <= OptimizationWorkbenchProjector.MaxGlobalHits,
-            "global search bounded across duplicate-sized captures");
+        Check(hits.Count == 0,
+            "duplicate artifact identity refuses global search rather than picking a capture");
         var mixedHits = OptimizationWorkbenchProjector.SearchAll([dense, docs[1]], "hw.module");
         Check(mixedHits.Any(h => h.Key == docs[1].Key),
             "per-artifact search budget cannot mask later accepted captures");
@@ -617,10 +617,77 @@ internal static class OptimizationS04ESmoke
         var duplicateAndForeign = many.Concat([many[0], many[0] with {
             Key = many[0].Key with { AcceptedRevision = 89 }
         }]).ToArray();
-        var guarded = OptimizationWorkbenchProjector.SearchAll(duplicateAndForeign, "hw.module");
-        Check(guarded.All(hit => hit.Key.AcceptedRevision == 88) &&
-              guarded.Select(h => h.Key).Distinct().Count() == 8,
-            "duplicate keys and foreign revision cannot pollute global search results");
+        OptimizationGlobalSearchResult Search(IEnumerable<OptimizationPreviewDocument> items,
+            string query = "hw.module") =>
+            OptimizationWorkbenchProjector.SearchCatalog(items, query, "exact-test-project", 88);
+        void Refused(IEnumerable<OptimizationPreviewDocument> items, string label)
+        {
+            var result = Search(items);
+            Check(result.Hits.Count == 0 && result.Refusal is not null, label);
+        }
+        Check(OptimizationWorkbenchProjector.SearchAll(duplicateAndForeign, "hw.module").Count == 0 &&
+              OptimizationWorkbenchProjector.SearchAll(duplicateAndForeign.Reverse(), "hw.module").Count == 0,
+            "scope inference never picks first document from mixed or duplicate catalog");
+        Refused(duplicateAndForeign, "mixed and duplicate catalog refused before any hits");
+        Refused(many.Concat([many[0]]), "identical duplicate key is ambiguous for navigation");
+        Refused([many[0], many[0] with { Key = many[0].Key with { Sha256 = shaB } }],
+            "same artifact ID with contradictory digest refused");
+        Refused([many[0], many[0] with { State = OptimizationPreviewState.Unsupported }],
+            "unsupported duplicate cannot hide an ambiguous inspected identity");
+        Refused([many[0] with { Key = many[0].Key with { AcceptedRevision = 89 } }, many[1]],
+            "foreign revision first cannot choose search scope");
+        Refused([many[0], many[1] with { Key = many[1].Key with { ProjectId = "foreign" } }],
+            "mixed project refused independently of order");
+        Refused([many[0] with { Key = many[0].Key with { ArtifactId = null! } }],
+            "missing artifact identity refused");
+        Refused([many[0] with { Lines = [many[0].Lines[0] with { Number = 0 }] }],
+            "invalid decoded coordinate refused before matching");
+        Refused([many[0] with { Markers = [new OptimizationLexicalMarker(0, "marker")] }],
+            "invalid marker coordinate refused");
+        Refused([many[0] with { Markers = [new OptimizationLexicalMarker(1, new string('x', 102))] }],
+            "oversized lexical marker refused");
+        Refused([many[0] with { Lines = Enumerable.Repeat(many[0].Lines[0],
+            OptimizationPreviewProjector.MaxLines + 1).ToArray() }],
+            "oversized decoded line catalog refused");
+        Refused(many.Concat([dense with { Key = dense.Key with { ArtifactId = "ninth" } }]),
+            "ninth decoded preview refused before hits");
+        var unsupported = dense with { State = OptimizationPreviewState.Unsupported,
+            Key = dense.Key with { ArtifactId = "not-decoded" } };
+        var acceptedWithUnsupported = Search(many.Concat([unsupported]));
+        Check(acceptedWithUnsupported.Refusal is null &&
+              acceptedWithUnsupported.Hits.SequenceEqual(fair),
+            "unique unsupported catalog row does not starve valid decoded captures");
+        var noMatches = Search(many, "absent-token");
+        Check(noMatches.Refusal is null && noMatches.Hits.Count == 0,
+            "successful empty search remains distinct from refusal");
+        int enumerated = 0;
+        IEnumerable<OptimizationPreviewDocument> OversizedCatalog()
+        {
+            for (int i = 0; i < OptimizationPreviewProjector.MaxArtifacts + 10; i++)
+            {
+                enumerated++;
+                yield return unsupported with { Key = unsupported.Key with { ArtifactId = "item-" + i } };
+            }
+        }
+        Refused(OversizedCatalog(), "oversized inventory refused instead of searching arbitrary prefix");
+        Check(enumerated == OptimizationPreviewProjector.MaxArtifacts + 1,
+            "inventory preflight enumerates at most budget plus sentinel");
+        using (var duringPreflight = new CancellationTokenSource())
+        {
+            IEnumerable<OptimizationPreviewDocument> CancelDuringCatalog()
+            {
+                yield return many[0];
+                duringPreflight.Cancel();
+                yield return many[1];
+            }
+            try
+            {
+                OptimizationWorkbenchProjector.SearchCatalog(CancelDuringCatalog(), "hw.module",
+                    "exact-test-project", 88, duringPreflight.Token);
+                Check(false, "cancelled catalog enumeration must not return partial hits");
+            }
+            catch (OperationCanceledException) { Check(true, "catalog cancellation refused"); }
+        }
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
         try

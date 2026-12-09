@@ -10,6 +10,10 @@ namespace CircuitWeave.Studio.UIv2.Optimization;
 public sealed record OptimizationGlobalHit(OptimizationViewerKey Key, int Line, int Column,
     string Snippet, string LexicalGroup);
 
+/// <summary>Local display-search result; refusal is not an empty successful search.</summary>
+public sealed record OptimizationGlobalSearchResult(
+    IReadOnlyList<OptimizationGlobalHit> Hits, string? Refusal);
+
 /// <summary>Window-local text alignment, never a producer pass or a semantic node mapping.</summary>
 public sealed record OptimizationDiffRow(int Number, OptimizationTextLine? Left,
     OptimizationTextLine? Right, string Kind);
@@ -40,12 +44,14 @@ public static class OptimizationWorkbenchProjector
         left.ArtifactId != right.ArtifactId;
 
     // Decoded display coordinates, never original-byte offsets.
-    internal static bool ValidWindow(IReadOnlyList<OptimizationTextLine> lines, int max)
+    internal static bool ValidWindow(IReadOnlyList<OptimizationTextLine> lines, int max,
+        CancellationToken cancellationToken = default)
     {
         if (lines.Count > max) return false;
         OptimizationTextLine? previous = null;
         foreach (OptimizationTextLine line in lines)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (line is null || line.Text is null || line.Number < 1 ||
                 line.Number > OptimizationPreviewProjector.MaxLines ||
                 line.Offset < 0 || line.Offset > OptimizationPreviewProjector.MaxCharacters ||
@@ -69,37 +75,91 @@ public static class OptimizationWorkbenchProjector
     /// </summary>
     public static IReadOnlyList<OptimizationGlobalHit> SearchAll(
         IEnumerable<OptimizationPreviewDocument> documents, string? query,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SearchCatalogCore(documents, query, null, null, cancellationToken).Hits;
+
+    public static OptimizationGlobalSearchResult SearchCatalog(
+        IEnumerable<OptimizationPreviewDocument> documents, string? query,
+        string projectId, long acceptedRevision, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(documents);
         cancellationToken.ThrowIfCancellationRequested();
-        if (string.IsNullOrWhiteSpace(query) ||
-            query.Length > OptimizationPreviewProjector.MaxSearchLength) return [];
+        if (string.IsNullOrWhiteSpace(projectId) || acceptedRevision < 0)
+            return new([], "Global search refused: invalid accepted publication identity.");
+        return SearchCatalogCore(documents, query, projectId, acceptedRevision, cancellationToken);
+    }
 
-        List<IReadOnlyList<OptimizationGlobalHit>> buckets = [];
-        HashSet<OptimizationViewerKey> unique = [];
-        OptimizationViewerKey? acceptedScope = null;
-        foreach (OptimizationPreviewDocument? doc in documents.Take(OptimizationPreviewProjector.MaxArtifacts))
+    private static OptimizationGlobalSearchResult SearchCatalogCore(
+        IEnumerable<OptimizationPreviewDocument> documents, string? query,
+        string? projectId, long? acceptedRevision, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(documents);
+        cancellationToken.ThrowIfCancellationRequested();
+        OptimizationGlobalSearchResult Refuse(string reason)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (doc is null || !doc.HasText ||
-                !OptimizationPreviewProjector.IsSha256(doc.Key.Sha256) ||
-                doc.Key.ViewKind != OptimizationViewerKey.MlirText ||
-                string.IsNullOrWhiteSpace(doc.Key.ProjectId) ||
-                doc.Key.AcceptedRevision < 0 ||
-                !unique.Add(doc.Key)) continue;
-            if (acceptedScope is not null &&
-                (acceptedScope.ProjectId != doc.Key.ProjectId ||
-                 acceptedScope.AcceptedRevision != doc.Key.AcceptedRevision))
-                continue;
-            acceptedScope ??= doc.Key;
+            return new([], "Global search refused: " + reason);
+        }
 
+        if (string.IsNullOrWhiteSpace(query)) return new([], null);
+        if (query.Length > OptimizationPreviewProjector.MaxSearchLength)
+            return Refuse("query exceeds display-search budget.");
+
+        // Preflight the entire bounded catalog before producing even the first hit.
+        // Never pick a scope or a duplicate artifact by enumeration order.
+        List<OptimizationPreviewDocument> decoded = [];
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        int catalogCount = 0;
+        foreach (OptimizationPreviewDocument? doc in documents)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (++catalogCount > OptimizationPreviewProjector.MaxArtifacts)
+                return Refuse("catalog exceeds artifact budget.");
+            if (doc is null || !ValidKey(doc.Key))
+                return Refuse("invalid MLIR document identity.");
+
+            projectId ??= doc.Key.ProjectId;
+            acceptedRevision ??= doc.Key.AcceptedRevision;
+            if (doc.Key.ProjectId != projectId || doc.Key.AcceptedRevision != acceptedRevision)
+                return Refuse("mixed or stale accepted project/revision.");
+            if (!ids.Add(doc.Key.ArtifactId))
+                return Refuse("ambiguous MLIR artifact ID.");
+            if (!doc.HasText) continue;
+
+            if (decoded.Count == OptimizationPreviewProjector.MaxDecodedPreviews)
+                return Refuse("catalog exceeds decoded-preview budget.");
+            if (doc.InspectedSize < 0 || doc.InspectedSize > OptimizationPreviewProjector.MaxCharacters ||
+                doc.Lines.Count == 0 ||
+                !ValidWindow(doc.Lines, OptimizationPreviewProjector.MaxLines, cancellationToken) ||
+                doc.Lines[0].Number != 1 || doc.Lines[0].Offset != 0 ||
+                doc.Markers.Count > OptimizationPreviewProjector.MaxMarkers)
+                return Refuse("malformed or oversized decoded preview.");
+
+            int previousMarker = 0;
+            foreach (OptimizationLexicalMarker marker in doc.Markers)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (marker is null || marker.Line <= previousMarker || marker.Line > doc.Lines.Count ||
+                    string.IsNullOrWhiteSpace(marker.Label) || marker.Label.Length > 101 ||
+                    marker.Label.Contains('\r') || marker.Label.Contains('\n') ||
+                    marker.Label.Contains('\0'))
+                    return Refuse("malformed lexical marker coordinates.");
+                previousMarker = marker.Line;
+            }
+            decoded.Add(doc);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+
+        List<IReadOnlyList<OptimizationGlobalHit>> buckets = [];
+        foreach (OptimizationPreviewDocument doc in decoded)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             List<OptimizationGlobalHit> localHits = [];
             int markerIndex = 0;
             string group = "No lexical module marker";
             foreach (OptimizationTextLine line in doc.Lines)
             {
-                if ((line.Number & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
+                cancellationToken.ThrowIfCancellationRequested();
                 while (markerIndex < doc.Markers.Count &&
                        doc.Markers[markerIndex].Line <= line.Number)
                     group = doc.Markers[markerIndex++].Label;
@@ -125,9 +185,11 @@ public static class OptimizationWorkbenchProjector
             foreach (IReadOnlyList<OptimizationGlobalHit> bucket in buckets)
             {
                 if (depth < bucket.Count) result.Add(bucket[depth]);
-                if (result.Count == MaxGlobalHits) return result.AsReadOnly();
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxGlobalHits) return new(result.AsReadOnly(), null);
             }
-        return result.AsReadOnly();
+        cancellationToken.ThrowIfCancellationRequested();
+        return new(result.AsReadOnly(), null);
     }
 
     public static OptimizationTextComparison ComparePage(
