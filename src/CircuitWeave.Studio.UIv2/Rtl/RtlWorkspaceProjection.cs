@@ -90,7 +90,7 @@ public static class RtlWorkspaceProjection
 
     /// <summary>Selected-root availability only; never a run, variant or verification verdict.</summary>
     public static string DescribeScope(StudioWorkspaceSession? session,
-        IReadOnlyList<RtlArtifactDocument> documents, bool stale)
+        IReadOnlyList<RtlArtifactDocument> documents, long acceptedRevision, bool stale)
     {
         if (session is null) return "No accepted project.";
         if (stale) return "Stale · prior snapshot retained.";
@@ -101,7 +101,17 @@ public static class RtlWorkspaceProjection
             return "Blocked · selected root absent, ambiguous or not published.";
         if (root.RtlStatus is "NotRun" or "Refused")
             return root.RtlStatus + " · no RTL for selected root · " + root.RtlCode;
-        if (root.RtlStatus != "CandidateOnly" || documents.Count != 1 || !documents[0].CanDisplay)
+        if (root.RtlStatus != "CandidateOnly" || acceptedRevision < 1 ||
+            documents.Count != 1 || !documents[0].CanDisplay)
+            return "Unavailable · selected root RTL identity or preview not established.";
+
+        // A displayable document alone is not evidence that it is the current
+        // selected-root preview. Re-project the current admitted session (no
+        // file read), using the caller's accepted revision, and compare the
+        // complete bounded document, including its identity, size and text.
+        // Never use a cached document to assert another root's availability.
+        var expected = From(session, acceptedRevision);
+        if (expected.Count != 1 || !expected[0].CanDisplay || expected[0] != documents[0])
             return "Unavailable · selected root RTL identity or preview not established.";
         return "CandidateOnly · selected root RTL bytes · independent proof NotRun.";
     }

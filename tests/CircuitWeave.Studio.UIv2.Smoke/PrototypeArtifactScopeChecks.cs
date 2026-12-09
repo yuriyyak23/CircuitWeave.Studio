@@ -67,7 +67,7 @@ internal static class PrototypeArtifactScopeChecks
         var partial = selected with { CSharpHlsDesignIndex = idx with
             { Roots = [root0, root1 with { RtlStatus = "NotRun", RtlArtifactId = null, RtlSha256 = null }] } };
         Check(RtlWorkspaceProjection.From(partial, 7).Count == 0 &&
-            RtlWorkspaceProjection.DescribeScope(partial, [], false).StartsWith("NotRun") &&
+            RtlWorkspaceProjection.DescribeScope(partial, [], 7, false).StartsWith("NotRun") &&
             HwirGraphCapture.Inspect(partial, 7).Capture is not null,
             "partial HWIR has no substituted RTL");
         var mixedRoot = root1 with { RtlSha256 = c };
@@ -81,8 +81,8 @@ internal static class PrototypeArtifactScopeChecks
         Check(HwirGraphCapture.Inspect(crossKind, 7).Capture is null &&
             SourceAdmissionProjection.BuildForSession(crossKind, false).Single(row => row.Label == "HWIR artifact identity")
                 .Value.StartsWith("Unavailable"), "RTL artifact cannot masquerade as HWIR role");
-        Check(RtlWorkspaceProjection.DescribeScope(selected, docs, true).StartsWith("Stale") &&
-            RtlWorkspaceProjection.DescribeScope(selected, docs, false).Contains("proof NotRun"),
+        Check(RtlWorkspaceProjection.DescribeScope(selected, docs, 7, true).StartsWith("Stale") &&
+            RtlWorkspaceProjection.DescribeScope(selected, docs, 7, false).Contains("proof NotRun"),
             "scope never promotes qualification or stale state");
         var refusedRoot = root1 with
         {
@@ -92,7 +92,7 @@ internal static class PrototypeArtifactScopeChecks
         var refusedIndex = idx with { Roots = [root0, refusedRoot] };
         var refused = selected with { CSharpHlsDesignIndex = refusedIndex };
         Check(RtlWorkspaceProjection.From(refused, 7).Count == 0 &&
-            RtlWorkspaceProjection.DescribeScope(refused, [], false).StartsWith("Refused"),
+            RtlWorkspaceProjection.DescribeScope(refused, [], 7, false).StartsWith("Refused"),
             "refused RTL never substitutes another root");
 
         var duplicateRtl = selected with
@@ -105,7 +105,7 @@ internal static class PrototypeArtifactScopeChecks
 
         var missingRtl = selected with { Artifacts = [Inspect(h0), Inspect(h1), Inspect(r0)] };
         Check(RtlWorkspaceProjection.From(missingRtl, 7).Count == 0 &&
-            RtlWorkspaceProjection.DescribeScope(missingRtl, [], false).StartsWith("Unavailable"),
+            RtlWorkspaceProjection.DescribeScope(missingRtl, [], 7, false).StartsWith("Unavailable"),
             "missing selected artifact never displays sibling RTL");
 
         // A re-selected root is still a new graph view, even at the same UI revision.
@@ -119,6 +119,33 @@ internal static class PrototypeArtifactScopeChecks
             RtlArtifactSelection.Resolve(nextDocs, "fixture", 8, docs[0].Identity, false) is null,
             "new revision refuses prior RTL identity");
 
+        // A header must not advertise CandidateOnly availability merely because
+        // an arbitrary cached document is displayable.
+        var foreignRootDocs = RtlWorkspaceProjection.From(original, 7)
+            .Where(item => item.Identity.ArtifactId == "r0").ToArray();
+        Check(foreignRootDocs.Length == 1 && foreignRootDocs[0].CanDisplay &&
+            RtlWorkspaceProjection.DescribeScope(selected, foreignRootDocs, 7, false).StartsWith("Unavailable"),
+            "foreign root document cannot establish selected-root availability");
+        Check(RtlWorkspaceProjection.DescribeScope(selected, docs, 8, false).StartsWith("Unavailable") &&
+            RtlWorkspaceProjection.DescribeScope(selected, nextDocs, 8, false).Contains("proof NotRun") &&
+            RtlWorkspaceProjection.DescribeScope(selected, docs, 0, false).StartsWith("Unavailable"),
+            "scope uses accepted revision, not cached document revision");
+        var wrongProject = selected with { Project = project with { ProjectId = "foreign-project" } };
+        Check(RtlWorkspaceProjection.DescribeScope(wrongProject, docs, 7, false).StartsWith("Unavailable"),
+            "foreign project document cannot establish scope");
+        var changedText = docs[0] with { Text = "module changed; endmodule" };
+        var changedSize = docs[0] with { Size = docs[0].Size + 1 };
+        Check(RtlWorkspaceProjection.DescribeScope(selected, [changedText], 7, false).StartsWith("Unavailable") &&
+            RtlWorkspaceProjection.DescribeScope(selected, [changedSize], 7, false).StartsWith("Unavailable"),
+            "same identity with different decoded text or size is not the current preview");
+        Check(RtlWorkspaceProjection.DescribeScope(missingRtl, docs, 7, false).StartsWith("Unavailable") &&
+            RtlWorkspaceProjection.DescribeScope(mixed, docs, 7, false).StartsWith("Unavailable") &&
+            RtlWorkspaceProjection.DescribeScope(duplicateRtl, docs, 7, false).StartsWith("Unavailable"),
+            "cached display cannot bypass absent, mixed or duplicate inspected identity");
+        Check(RtlWorkspaceProjection.DescribeScope(refused, docs, 7, false).StartsWith("Refused") &&
+            RtlWorkspaceProjection.DescribeScope(partial, docs, 7, false).StartsWith("NotRun") &&
+            RtlWorkspaceProjection.DescribeScope(selected, docs, 7, true).StartsWith("Stale"),
+            "explicit refusal, missing stage and stale states precede cached preview");
         return count;
     }
 }
