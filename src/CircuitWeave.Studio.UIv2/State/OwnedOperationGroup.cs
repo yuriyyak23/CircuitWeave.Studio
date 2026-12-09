@@ -86,3 +86,28 @@ internal sealed class OwnedOperationGroup
         }
     }
 }
+
+// The final window-close dispatch is not a drain or cleanup receipt.
+// Rejection never falls back to calling the native window inline.
+internal static class ShutdownCloseDelivery
+{
+    internal static bool TrySchedule(Func<Action, bool>? enqueue, Action? requestClose,
+        Action<Exception> closeFailed, out Exception? enqueueFailure)
+    {
+        enqueueFailure = null;
+        if (enqueue is null || requestClose is null) return false;
+        try
+        {
+            return enqueue(() =>
+            {
+                try { requestClose(); }
+                catch (Exception ex) { closeFailed(ex); }
+            });
+        }
+        catch (Exception ex)
+        {
+            enqueueFailure = ex;
+            return false;
+        }
+    }
+}

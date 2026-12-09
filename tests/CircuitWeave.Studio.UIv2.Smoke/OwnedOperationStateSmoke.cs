@@ -133,6 +133,43 @@ internal static class OwnedOperationStateSmoke
             idleWithRegistration.CancellationFailureScopes.Count == 0,
             "idle stop waits for retained callbacks without inventing an active scope");
 
+        // Final dispatch is a separate outcome, not proof of window exit or
+        // cleanup. None of the rejected cases may invoke Close inline.
+        var closeQueue = new Queue<Action>();
+        int closeCalls = 0;
+        var closeFailures = new List<Exception>();
+        void CloseWindow() => closeCalls++;
+        bool EnqueueClose(Action callback) { closeQueue.Enqueue(callback); return true; }
+        Check(ShutdownCloseDelivery.TrySchedule(EnqueueClose, CloseWindow, closeFailures.Add,
+            out var queuedError) && queuedError is null && closeQueue.Count == 1 && closeCalls == 0,
+            "accepted final enqueue does not imply window closed");
+        closeQueue.Dequeue()();
+        Check(closeCalls == 1 && closeFailures.Count == 0, "accepted callback invokes close once");
+
+        Check(!ShutdownCloseDelivery.TrySchedule(null, CloseWindow, closeFailures.Add, out var missingError) &&
+            missingError is null && closeCalls == 1, "missing dispatcher refuses without inline close");
+        Check(!ShutdownCloseDelivery.TrySchedule(EnqueueClose, null, closeFailures.Add, out var targetError) &&
+            targetError is null && closeQueue.Count == 0, "missing native target never queues close");
+        Check(!ShutdownCloseDelivery.TrySchedule(_ => false, CloseWindow, closeFailures.Add, out var rejectedError) &&
+            rejectedError is null && closeCalls == 1 && closeFailures.Count == 0,
+            "rejected final enqueue preserves explicit failure without inline close");
+
+        var dispatchFault = new InvalidOperationException("TEST-ONLY final dispatcher failure");
+        Check(!ShutdownCloseDelivery.TrySchedule(_ => throw dispatchFault, CloseWindow, closeFailures.Add,
+            out var thrownError) && ReferenceEquals(thrownError, dispatchFault) && closeCalls == 1,
+            "throwing final enqueue preserves diagnostic and does not close inline");
+
+        var closeFault = new InvalidOperationException("TEST-ONLY deferred close failure");
+        Check(ShutdownCloseDelivery.TrySchedule(EnqueueClose, () => throw closeFault, closeFailures.Add,
+            out var deferredError) && deferredError is null && closeFailures.Count == 0,
+            "queued close failure is not an enqueue failure");
+        closeQueue.Dequeue()();
+        Check(closeFailures.Count == 1 && ReferenceEquals(closeFailures[0], closeFault),
+            "deferred native close exception is delivered to its owner");
+        Check(root.CleanupUnconfirmed && root.IsStopping && root.TryEnter("retry") is null &&
+            !again.CleanupUnconfirmed && again.IsStopping && again.TryEnter("retry") is null,
+            "close delivery cannot alter cleanup disposition or reopen operation admission");
+
         using var lateCancel = new CancellationTokenSource();
         bool kept = false;
         bool accepted = await CSharpHlsPublicationHandoff.OpenAndKeepAsync(_ =>
