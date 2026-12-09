@@ -326,6 +326,62 @@ internal static class SourceStageFourChecks
             duplicatePartIndex.FindUniqueByKey(selectedLeaf.Key) is null &&
             SourceDocumentIdentity.Capture(duplicatePart, 8, selectedLeaf) is null,
             "duplicate published declaration coordinate appears once and cannot open a document");
+        // Local declared preview fixtures only: never invoke MSBuild or inspect
+        // live project directories. Keep the evaluated graph explicitly unknown.
+        var previewDirectory = Directory.CreateTempSubdirectory("cw-s01-declared-");
+        try
+        {
+            string solutionPath = Path.Combine(previewDirectory.FullName, "Preview.slnx");
+            string projectPath = Path.Combine(previewDirectory.FullName, "Core.csproj");
+            File.WriteAllText(projectPath,
+                """<Project><ItemGroup Condition="'$(Configuration)' == 'Debug'"><PackageReference Include="Conditional"/></ItemGroup></Project>""");
+            var declaredProject = SolutionOutline.Read(projectPath, CancellationToken.None);
+            Check(declaredProject.Kind == SolutionNodeKind.Project &&
+                declaredProject.Children[0].Label == "Declared dependencies" &&
+                declaredProject.Children[0].Children.Single().Label == "Conditional" &&
+                declaredProject.Children[1].Label == "C# files on disk" &&
+                declaredProject.Children.Any(n => n.Kind == SolutionNodeKind.Notice &&
+                    n.Label.Contains("MSBuild not evaluated", StringComparison.Ordinal)),
+                "local declared dependency and disk preview never claims evaluated inputs");
+
+            string[] declarations = Enumerable.Range(0, 48)
+                .Select(i => i == 0 ? """<Project Path="Core.csproj"/>""" :
+                    $"""<Project Path="Missing{i}.csproj"/>""").ToArray();
+            File.WriteAllText(solutionPath, "<Solution>" + string.Concat(declarations) + "</Solution>");
+            var atLimit = SolutionOutline.Read(solutionPath, CancellationToken.None);
+            Check(atLimit.Children.Length == 48 && atLimit.Children[0].Kind == SolutionNodeKind.Project &&
+                !atLimit.Children.Any(n => n.Label == "Preview limit reached"),
+                "exactly 48 declarations do not imply an omitted tail");
+
+            File.WriteAllText(solutionPath, "<Solution>" + string.Concat(declarations) +
+                """<Project Path="./Core.csproj"/></Solution>""");
+            var overLimit = SolutionOutline.Read(solutionPath, CancellationToken.None);
+            Check(overLimit.Children.Length == 1 && overLimit.Children[0].Kind == SolutionNodeKind.Notice &&
+                overLimit.Children[0].Label == "Preview limit reached",
+                "duplicate beyond the declaration budget cannot authorize a project prefix");
+
+            File.WriteAllText(solutionPath, """<Other><Project Path="Core.csproj"/></Other>""");
+            Check(SolutionOutline.Read(solutionPath, CancellationToken.None).Kind == SolutionNodeKind.Notice,
+                "wrong solution XML root cannot produce declared projects");
+            File.WriteAllText(projectPath,
+                """<Other><ItemGroup><PackageReference Include="Wrong"/></ItemGroup></Other>""");
+            Check(SolutionOutline.Read(projectPath, CancellationToken.None).Kind == SolutionNodeKind.Notice,
+                "wrong project XML root cannot produce a project preview");
+            string unsupported = Path.Combine(previewDirectory.FullName, "Preview.txt");
+            File.WriteAllText(unsupported, """Project("{id}") = "Core", "Core.csproj", "{id}" """);
+            Check(SolutionOutline.Read(unsupported, CancellationToken.None).Kind == SolutionNodeKind.Notice,
+                "unsupported extension cannot be silently interpreted as a solution");
+            using var cancelledPreview = new CancellationTokenSource();
+            cancelledPreview.Cancel();
+            bool cancelledBeforeRead = false;
+            try { _ = SolutionOutline.Read(solutionPath, cancelledPreview.Token); }
+            catch (OperationCanceledException) { cancelledBeforeRead = true; }
+            Check(cancelledBeforeRead, "cancelled declared preview stops before reading");
+        }
+        finally
+        {
+            previewDirectory.Delete(recursive: true);
+        }
         return checks;
     }
 }

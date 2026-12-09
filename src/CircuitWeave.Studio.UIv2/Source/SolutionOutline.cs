@@ -12,12 +12,14 @@ internal sealed record SolutionNode(string Label, SolutionNode[] Children, strin
 internal static class SolutionOutline
 {
     private const int MaxFileBytes = 512 * 1024;
+    private const int MaxProjectDeclarations = 48;
     private static readonly Regex SolutionProject = new(
         "^Project\\(\"[^\"]+\"\\)\\s*=\\s*\"([^\"]+)\"\\s*,\\s*\"([^\"]+\\.csproj)\"",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     public static SolutionNode Read(string path, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         string scope = Path.GetDirectoryName(path)!;
         int budget = 500;
         SolutionNode Leaf(string label, string? detail = null) => new(label, [], detail);
@@ -97,6 +99,8 @@ internal static class SolutionOutline
                 if (!Path.GetExtension(file).Equals(".csproj", StringComparison.OrdinalIgnoreCase))
                     return Leaf(label, "Unsupported project type");
                 var xml = ReadXml(file);
+                if (xml.Name.LocalName != "Project")
+                    return Leaf(label + " · unavailable", "Unsupported project XML root");
                 var dependencies = xml.Descendants().Where(e =>
                     e.Name.LocalName is "ProjectReference" or "PackageReference" or "Reference")
                     .TakeWhile(_ => Take()).Select(e => new SolutionNode(
@@ -104,7 +108,9 @@ internal static class SolutionOutline
                         [], e.Name.LocalName, SolutionNodeKind.Reference)).ToArray();
                 var projectDir = Path.GetDirectoryName(file)!;
                 return new(label, [new("Declared dependencies", dependencies, Kind: SolutionNodeKind.Dependencies),
-                    new("C# files on disk", Files(projectDir, 0), Kind: SolutionNodeKind.Folder)],
+                    new("C# files on disk", Files(projectDir, 0), Kind: SolutionNodeKind.Folder),
+                    Leaf("Declared preview only · MSBuild not evaluated",
+                        "Project graph, configuration/TFM, Compile inputs and generated sources are not established by this preview.")],
                     file, SolutionNodeKind.Project);
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
@@ -127,25 +133,42 @@ internal static class SolutionOutline
         try
         {
             string name = Path.GetFileName(path);
-            if (Path.GetExtension(path).Equals(".csproj", StringComparison.OrdinalIgnoreCase))
+            string extension = Path.GetExtension(path);
+            if (extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase))
                 return Project(scope, name);
-            IEnumerable<string> projects = Path.GetExtension(path).Equals(".slnx", StringComparison.OrdinalIgnoreCase)
-                ? ReadXml(path).Descendants("Project").Select(e => (string?)e.Attribute("Path")).OfType<string>()
-                : ReadText(path).Split('\n').Select(line => SolutionProject.Match(line.TrimStart()))
+            IEnumerable<string> projects;
+            if (extension.Equals(".slnx", StringComparison.OrdinalIgnoreCase))
+            {
+                var xml = ReadXml(path);
+                if (xml.Name != "Solution")
+                    return Leaf(name + " · unavailable", "Unsupported solution XML root");
+                projects = xml.Descendants("Project").Select(e => (string?)e.Attribute("Path")).OfType<string>();
+            }
+            else if (extension.Equals(".sln", StringComparison.OrdinalIgnoreCase))
+                projects = ReadText(path).Split('\n').Select(line => SolutionProject.Match(line.TrimStart()))
                     .Where(m => m.Success).Select(m => m.Groups[2].Value);
+            else
+                return Leaf(name + " · unavailable", "Unsupported solution or project type");
             // Keep duplicate declarations visible. Silently collapsing them makes
             // a malformed/ambiguous solution look like a clean project inventory.
-            var declarations = projects.Take(49).ToArray();
+            var declarations = projects.Take(MaxProjectDeclarations + 1).ToArray();
+            token.ThrowIfCancellationRequested();
+            // The omitted tail may contain aliases of any earlier project.
+            // Never open a prefix whose duplicate status cannot be established.
+            if (declarations.Length > MaxProjectDeclarations)
+                return new(name, [Leaf("Preview limit reached",
+                    "More than 48 C# project declarations; duplicate status is incomplete. No project preview opened.")],
+                    path, SolutionNodeKind.Solution);
             HashSet<string> duplicatePaths = declarations
                 .GroupBy(p => CanonicalDeclarationPath(scope, p), StringComparer.OrdinalIgnoreCase)
                 .Where(group => group.Count() > 1)
                 .Select(group => group.Key)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            List<SolutionNode> nodes = declarations.Take(48).Select(p => duplicatePaths.Contains(CanonicalDeclarationPath(scope, p))
+            List<SolutionNode> nodes = declarations.Select(p => duplicatePaths.Contains(CanonicalDeclarationPath(scope, p))
                 ? Leaf(Path.GetFileNameWithoutExtension(p) + " · duplicate reference",
                     "The solution declares this project path more than once; project preview is ambiguous.")
                 : Project(scope, p)).ToList();
-            if (nodes.Count == 48 || budget <= 0) nodes.Add(Leaf("Preview limit reached"));
+            if (budget <= 0) nodes.Add(Leaf("Preview limit reached"));
             if (nodes.Count == 0) nodes.Add(Leaf("No C# projects declared"));
             return new(name, nodes.ToArray(), path, SolutionNodeKind.Solution);
         }
