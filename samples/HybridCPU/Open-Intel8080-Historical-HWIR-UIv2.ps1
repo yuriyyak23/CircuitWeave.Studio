@@ -217,6 +217,38 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
         }
         Write-Host 'Freshest-run source-origin comparison verified: seven handwritten files; project overlay and unsigned archive keep sourceRevision NotEstablished.'
     }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'methodSourceOriginResearch') {
+        $methodOriginPin = $index.freshestAvailableRun.methodSourceOriginResearch
+        $methodOriginPath = Assert-FilePin $latestCoreRoot $methodOriginPin 'Freshest-run method source-origin research v1'
+        $methodOrigin = Get-Content -LiteralPath $methodOriginPath -Raw | ConvertFrom-Json
+        $manifestOrigin = $methodOrigin.runManifest
+        $captureOrigin = $methodOrigin.cscInputCapture
+        $roslynOrigin = $methodOrigin.roslynResult
+        $handoffOrigin = $methodOrigin.candidateHandoff
+        if ($methodOrigin.schema -ne 'circuitweave.8080-method-source-origin-research/v1' -or
+            $methodOrigin.qualification -ne 'ResearchOnly' -or
+            $methodOrigin.admission -ne 'NotAdmitted' -or
+            $methodOrigin.runId -ne $latestManifest.runId -or
+            $manifestOrigin.sha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $captureOrigin.sha256 -ne $latestManifest.cscInputs.sha256 -or
+            $roslynOrigin.sha256 -ne $latestManifest.roslynResult.sha256 -or
+            $handoffOrigin.sha256 -ne $latestManifest.candidateHandoff.sha256 -or
+            $methodOrigin.sourceRevision -ne 'NotEstablished' -or
+            $methodOrigin.selectedMethod -ne 'emu8080.Core.Utils.GetLow(System.UInt16):System.Byte' -or
+            $methodOrigin.selectedMethodSourcePath -ne 'Utils.cs' -or
+            $methodOrigin.selectedMethodSourceSha256 -ne $index.freshestAvailableRun.methodSourceOriginResearch.selectedMethodSourceSha256 -or
+            $methodOrigin.sourceTreeSha256 -ne $index.freshestAvailableRun.sourceTreeSha256 -or
+            $methodOrigin.upstream.revision -ne $index.freshestAvailableRun.methodSourceOriginResearch.upstreamTextMatchRevision -or
+            @($methodOrigin.authoredSourceRows).Count -ne 7 -or
+            @($methodOrigin.generatedCompileRows).Count -ne 2 -or
+            @($methodOrigin.authoredSourceRows | Where-Object { -not $_.normalizedTextMatch }).Count -ne 0 -or
+            $methodOrigin.projectOverlay.matchesUpstreamProjectBytes -ne $false -or
+            $methodOrigin.claimsNotEstablished -notcontains 'whole-project sourceRevision' -or
+            $methodOrigin.claimsNotEstablished -notcontains 'Csc source/reference byte reads or consumption') {
+            throw 'Freshest-run method source-origin research does not bind the exact run, symbol, seven authored rows and explicit gaps.'
+        }
+        Write-Host 'Freshest-run method source-origin research verified: GetLow source and seven authored rows match the local upstream text; project origin and sourceRevision remain unestablished.'
+    }
     if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'cscManagedAssemblyLoadObservation') {
         $managedLoadPin = $index.freshestAvailableRun.cscManagedAssemblyLoadObservation
         $managedLoadPath = Assert-FilePin $latestRoot $managedLoadPin 'Freshest-run managed-load observation v3'
@@ -1789,5 +1821,41 @@ if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'v7RuntimeClo
     Write-Host 'Freshest-run v7 closure evidence verified: 10/10 Csc roots, 49 hashed images, 33 reachable, 75 edges, 666 events; closure incomplete and not admitted.'
 }
 
+if ($index.freshestAvailableRun.v7RuntimeClosureEvidence.PSObject.Properties.Name -contains 'supportDependencyCrosswalk') {
+    $supportPin = $index.freshestAvailableRun.v7RuntimeClosureEvidence.supportDependencyCrosswalk
+    $supportPath = Assert-FilePin $latestCoreRoot $supportPin 'Freshest-run support-dependency crosswalk'
+    $support = Get-Content -LiteralPath $supportPath -Raw | ConvertFrom-Json
+    $wrongClosurePath = Assert-FilePin $latestCoreRoot $supportPin.negativeClosurePinRefusal 'Freshest-run support-crosswalk wrong-closure refusal'
+    $wrongClosureText = Get-Content -LiteralPath $wrongClosurePath -Raw
+    $supportRows = @($support.supportDependencyRows)
+    $supportRow = @($supportRows | Where-Object { $_.targetSha256 -ceq '4fd0ef95741502a1810cf73c55b5409f014608b9b0478a3023481ce3de71e4f4' })
+    $supportBindings = @()
+    if ($supportRow.Count -eq 1) { $supportBindings = @($supportRow[0].bindings) }
+    $supportCliPath = Resolve-ContainedFile $latestCoreRoot $supportPin.currentCliPath 'Freshest-run support-crosswalk CLI'
+    $supportCliBytes = [IO.File]::ReadAllBytes($supportCliPath)
+    if ($support.schema -ne 'circuitweave.csharp-hls-csc-analyzer-invocation-crosswalk-diagnostic/v3' -or
+        $support.qualification -ne 'DiagnosticOnly' -or $support.admission -ne 'NotAdmitted' -or
+        $support.status -ne 'DiagnosticOnly' -or $support.runId -ne $latestManifest.runId -or
+        $support.runManifestSha256 -ne $v7ManifestSha -or
+        $support.runtimeClosureSha256 -ne $v7Pin.runtimeBindingClosure.sha256 -or
+        $support.runtimeClosureStatus -ne 'Incomplete' -or $support.sdkClosureComplete -ne $false -or
+        $support.dependencyClosure -ne 'NotEstablished' -or $support.rawPeRolesPreserved -ne $true -or
+        $support.inferredGeneratorSupportDependencyCount -ne 1 -or
+        $support.refusedOrUnresolvedTargetCount -ne 9 -or $supportRows.Count -ne 10 -or
+        $supportRow.Count -ne 1 -or $supportRow[0].peRole -ne 'Unknown' -or
+        $supportRow[0].targetRoleScan -ne 'Unknown' -or
+        $supportRow[0].disposition -ne 'GeneratorSupportDependency' -or
+        $supportBindings.Count -ne 1 -or $supportBindings[0].successfulEventCount -ne 1 -or
+        $supportBindings[0].requesterContextMatched -ne $true -or
+        $supportBindings[0].admission -ne 'NotAdmitted' -or
+        $supportPin.currentCliByteLength -ne $supportCliBytes.Length -or
+        $supportPin.currentCliSha256 -ne (Get-FileHash -LiteralPath $supportCliPath -Algorithm SHA256).Hash.ToLowerInvariant() -or
+        $supportPin.negativeClosurePinRefusal.exitCode -ne 2 -or
+        $supportPin.negativeClosurePinRefusal.outputCreated -ne $false -or
+        $wrongClosureText -notmatch 'Runtime closure SHA mismatch') {
+        throw 'Freshest-run support-dependency evidence pin, exact target relation, or diagnostic-only boundary changed.'
+    }
+    Write-Host 'Freshest-run support-dependency diagnostic verified: exact byte-pinned relation, raw PE role Unknown preserved, one inferred row, no admission.'
+}
 Write-Host 'No GUI, compiler, MLIR, RTL, or native tool was launched. Pass -OpenHistoricalPublication only to open the historical publication explicitly.'
 exit 0
