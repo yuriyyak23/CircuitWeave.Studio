@@ -20,10 +20,56 @@ internal static class PrototypeCandidateHandoffReaderSmokeEntry
             coreVector.SourceRevision != "NotEstablished" || coreVector.SemanticValidation != "NotPerformedByStudio")
             throw new InvalidDataException("Retained Core vector was not kept as a read-only candidate projection.");
         Console.WriteLine("Retained Core v2 byte vector: CandidateOnly / NotRun projection passed.");
-        if (args.Length > 1)
+        string? actualHandoffPath = null;
+        if (args.Length > 1 && args[1] == "--exact-run" && args.Length != 3)
+            throw new ArgumentException("Usage: --prototype-candidate-handoff-reader --exact-run <run-dir>");
+        if (args.Length == 3 && args[1] == "--exact-run")
+        {
+            string runDirectory = Path.GetFullPath(args[2]);
+            string manifestPath = Path.Combine(runDirectory, "run-manifest.json");
+            string roslynPath = Path.Combine(runDirectory, "roslyn-result.json");
+            string handoffPath = Path.Combine(runDirectory, "candidate-handoff.json");
+            using var manifest = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(manifestPath));
+            using var roslyn = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(roslynPath));
+            var manifestRoot = manifest.RootElement;
+            var roslynRoot = roslyn.RootElement;
+            var handoffPin = manifestRoot.GetProperty("candidateHandoff");
+            var roslynPin = manifestRoot.GetProperty("roslynResult");
+            byte[] handoffBytes = File.ReadAllBytes(handoffPath);
+            byte[] roslynBytes = File.ReadAllBytes(roslynPath);
+            static string Sha256(byte[] bytes) => Convert.ToHexStringLower(
+                System.Security.Cryptography.SHA256.HashData(bytes));
+            string handoffSha = Sha256(handoffBytes);
+            string roslynSha = Sha256(roslynBytes);
+            if (handoffPin.GetProperty("path").GetString() != "candidate-handoff.json" ||
+                handoffPin.GetProperty("sha256").GetString() != handoffSha ||
+                handoffPin.GetProperty("bytes").GetInt64() != handoffBytes.Length ||
+                roslynPin.GetProperty("path").GetString() != "roslyn-result.json" ||
+                roslynPin.GetProperty("sha256").GetString() != roslynSha ||
+                (roslynPin.TryGetProperty("bytes", out var roslynBytesPin) && roslynBytesPin.GetInt64() != roslynBytes.Length) ||
+                roslynRoot.GetProperty("candidateOnly").GetBoolean() != true ||
+                roslynRoot.GetProperty("outcome").GetString() != "Passed" ||
+                roslynRoot.GetProperty("requestSha256").GetString() != expectedCoreVector.RequestSha256 ||
+                roslynRoot.GetProperty("candidateStatus").GetString() != "CandidateOnly" ||
+                roslynRoot.GetProperty("canonicalHwirStatus").GetString() != "NotRun" ||
+                roslynRoot.GetProperty("candidateHandoff").GetProperty("path").GetString() != "candidate-handoff.json" ||
+                roslynRoot.GetProperty("candidateHandoff").GetProperty("sha256").GetString() != handoffSha ||
+                roslynRoot.GetProperty("candidateHandoff").GetProperty("bytes").GetInt64() != handoffBytes.Length ||
+                roslynRoot.GetProperty("candidateHandoff").GetProperty("status").GetString() != "CandidateOnly" ||
+                roslynRoot.GetProperty("candidateHandoff").GetProperty("canonicalHwirStatus").GetString() != "NotRun" ||
+                roslynRoot.GetProperty("prototypeBinding").GetProperty("SelectedSymbolSha256").GetString() != expectedCoreVector.SelectedSymbolSha256)
+                throw new InvalidDataException("Fresh-run manifest/Roslyn-result/handoff pins did not join.");
+            actualHandoffPath = handoffPath;
+            Console.WriteLine("Fresh run join: manifest + Roslyn result + handoff byte SHA/size passed.");
+        }
+        else if (args.Length > 1 && args[1] != "--exact-run")
+        {
+            actualHandoffPath = args[1];
+        }
+        if (actualHandoffPath is not null)
         {
             var actual = CircuitWeave.Studio.Integration.PrototypeCandidateHandoffV2Reader.Read(
-                File.ReadAllBytes(args[1]), expectedCoreVector);
+                File.ReadAllBytes(actualHandoffPath), expectedCoreVector);
             if (actual.Status != "CandidateOnly" || actual.CanonicalHwirStatus != "NotRun")
                 throw new InvalidDataException("Actual candidate handoff was not kept at CandidateOnly / NotRun.");
             Console.WriteLine("Actual Core handoff: read-only CandidateOnly projection passed.");

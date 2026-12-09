@@ -132,6 +132,20 @@ if ($index.schema -ne 'circuitweave.studio.intel8080-run-evidence-index/v1' -or
     throw '8080 evidence index schema, run identity, or fail-closed stage statuses changed.'
 }
 
+if ($index.PSObject.Properties.Name -contains 'supersededFreshestRuns') {
+    $supersededRuns = @($index.supersededFreshestRuns)
+    $prior224 = @($supersededRuns | Where-Object { $_.runId -eq '20261208T224447719Z-913066e4390c4d0ba4128b16705b67a3' })
+    $prior135 = @($supersededRuns | Where-Object { $_.runId -eq '20261208T135056703Z-3108c7684ad5480b90d37dff18d60730' })
+    if ($supersededRuns.Count -lt 2 -or
+        $prior224.Count -ne 1 -or $prior224[0].runManifest.sha256 -ne '7430d47c92db390ac3f8575bb9963c92595a8f07537098b00b2bea5e2fb13071' -or
+        $prior224[0].strictRouteRefusalRecheck.runId -ne $prior224[0].runId -or
+        $prior224[0].generatedOutputCaptureReceipt.status -ne 'EvidenceUnavailable' -or
+        $prior135.Count -ne 1 -or $prior135[0].runManifest.sha256 -ne '4d74ac7a5fb30224ed8e72a811ffc9e740d94930bf8602e5c325d790986ded01') {
+        throw 'Prior freshest 2026-12-08 diagnostic evidence was not retained with its exact original run pins.'
+    }
+    Write-Host 'Prior freshest 2026-12-08 runs remain separately pinned; the older v3 run retains its exact strict refusal and unavailable-output record.'
+}
+
 if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
     $latestCoreRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot $index.coreRepositoryRelativePath))
     $latestRoot = Resolve-ContainedDirectory $latestCoreRoot $index.freshestAvailableRun.runDirectoryRelativePath 'Freshest available run directory'
@@ -151,34 +165,472 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
         $latestManifest.cscAnalyzerCrosswalk.accepted -ne $false) {
         throw 'Freshest available run manifest identity or fail-closed statuses changed.'
     }
-    if ($index.freshestAvailableRun.sourcePinDisposition -ne 'ApprovedSnapshotPin' -or
-        $latestManifest.sourcePinDisposition -ne 'ApprovedSnapshotPin' -or
-        $index.freshestAvailableRun.sourceTreeSha256 -ne '2b683885b75fed35339b020296989d57fab913a8a74824ce872dc40de54d9d21') {
-        throw 'Freshest run no longer identifies the approved full-root source snapshot pin.'
+    if ($index.freshestAvailableRun.qualification -ne 'CandidateOnly' -or
+        $index.freshestAvailableRun.canonicalHwir -ne 'NotRun' -or
+        $index.freshestAvailableRun.rtl -ne 'NotRun' -or
+        $index.freshestAvailableRun.publication -ne 'NotRun' -or
+        $index.freshestAvailableRun.ordinaryStudioLoader -ne 'NotRun' -or
+        $index.freshestAvailableRun.sourceRevision -ne 'NotEstablished' -or
+        $index.freshestAvailableRun.sdkClosureComplete -ne $false -or
+        $index.freshestAvailableRun.stages.nativeGuiGate -ne 'NotRun' -or
+        $index.freshestAvailableRun.stages.sourceToRtl -ne 'Unmapped' -or
+        $index.freshestAvailableRun.stages.strictRoute -notmatch 'CWHLS1017') {
+        throw 'Freshest-run stage statuses overstate the v3 capture, compiler handoff, or downstream qualification.'
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'roslynResult') {
+        $roslynPath = Assert-FilePin $latestRoot $index.freshestAvailableRun.roslynResult 'Freshest-run exact-symbol Roslyn result'
+        $roslynResult = Get-Content -LiteralPath $roslynPath -Raw | ConvertFrom-Json
+        $cscInputPath = Resolve-ContainedFile $latestRoot $latestManifest.cscInputs.path 'Freshest-run Csc source inputs'
+        $cscInputCapture = Get-Content -LiteralPath $cscInputPath -Raw | ConvertFrom-Json
+        $ownedSourceRows = @($cscInputCapture.sourceInputs | Where-Object {
+            $_.Path -eq $roslynResult.prototypeBinding.SourcePath -and
+            $_.Sha256 -eq $roslynResult.prototypeBinding.SourceFileSha256
+        })
+        if ($latestManifest.roslynResult.sha256 -ne $index.freshestAvailableRun.roslynResult.sha256 -or
+            $roslynResult.outcome -ne 'Passed' -or $roslynResult.candidateStatus -ne 'CandidateOnly' -or
+            $roslynResult.canonicalHwirStatus -ne 'NotRun' -or $roslynResult.sourceRevision -ne 'NotEstablished' -or
+            $ownedSourceRows.Count -ne 1 -or
+            $roslynResult.prototypeBinding.DeclaringType -ne 'emu8080.Core.Utils' -or
+            $roslynResult.prototypeBinding.MethodSignature -ne 'GetLow(System.UInt16):System.Byte' -or
+            $roslynResult.candidateHandoff.sha256 -ne $latestManifest.candidateHandoff.sha256) {
+            throw 'Freshest-run Roslyn result does not pin the exact GetLow declaration and CandidateOnly handoff.'
+        }
+        Write-Host 'Freshest-run Roslyn selection verified: emu8080.Core.Utils.GetLow(System.UInt16):System.Byte; CandidateOnly.'
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'sourceOriginRecheck') {
+        $sourceOriginPin = $index.freshestAvailableRun.sourceOriginRecheck
+        $sourceOriginPath = Assert-FilePin $latestCoreRoot $sourceOriginPin 'Freshest-run ResearchOnly source-origin recheck v2'
+        $sourceOrigin = Get-Content -LiteralPath $sourceOriginPath -Raw | ConvertFrom-Json
+        if ($sourceOrigin.schema -ne 'circuitweave.cwint06-8080-source-origin-recheck/v2' -or
+            $sourceOrigin.status -ne 'ResearchOnly' -or
+            $sourceOrigin.qualification -ne 'CandidateOnly' -or
+            $sourceOrigin.runId -ne $latestManifest.runId -or
+            $sourceOrigin.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $sourceOrigin.sourceRevision -ne 'NotEstablished' -or
+            $sourceOrigin.handwrittenSourceFilesMatched -ne 7 -or
+            $sourceOrigin.handwrittenSourceFileCount -ne 7 -or
+            $sourceOrigin.sourceArchive.commitMetadata -ne 'Absent' -or
+            @($sourceOrigin.handwrittenCscSources | Where-Object {
+                -not $_.cscMatchesLocal -or -not $_.localMatchesArchive -or -not $_.upstreamContentMatchesIgnoringEol
+            }).Count -ne 0) {
+            throw 'Freshest-run source-origin research does not bind the run and its seven normalized upstream source comparisons.'
+        }
+        Write-Host 'Freshest-run source-origin comparison verified: seven handwritten files; project overlay and unsigned archive keep sourceRevision NotEstablished.'
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'cscManagedAssemblyLoadObservation') {
+        $managedLoadPin = $index.freshestAvailableRun.cscManagedAssemblyLoadObservation
+        $managedLoadPath = Assert-FilePin $latestRoot $managedLoadPin 'Freshest-run managed-load observation v3'
+        $managedLoad = Get-Content -LiteralPath $managedLoadPath -Raw | ConvertFrom-Json
+        $manifestLoadPin = $latestManifest.cscManagedAssemblyLoadObservation
+        if ($managedLoad.schema -ne 'circuitweave.csc-managed-assembly-load-observation/v3' -or
+            $managedLoad.qualification -ne 'DiagnosticOnly' -or
+            $managedLoad.processId -ne $manifestLoadPin.processId -or
+            $manifestLoadPin.path -ne $managedLoadPin.path -or
+            $manifestLoadPin.sha256 -ne $managedLoadPin.sha256 -or
+            $manifestLoadPin.bytes -ne $managedLoadPin.byteLength -or
+            $managedLoad.terminal.environmentExitCodeAtEvent -ne 0 -or
+            $managedLoad.truncated -ne $false -or $managedLoad.binderEventsTruncated -ne $false -or
+            @($managedLoad.binderEvents).Count -ne $managedLoadPin.binderEventCount -or
+            @($managedLoad.assemblies).Count -ne $managedLoad.assemblyCount -or
+            @($managedLoad.binderEvents | Where-Object { [string]::IsNullOrWhiteSpace($_.activityId) }).Count -ne 0 -or
+            @($managedLoad.binderEvents | Where-Object { $_.activityId -notmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' }).Count -ne 0) {
+            throw 'Freshest-run v3 observation pin, process join, bounds, or ActivityId rows changed.'
+        }
+        $startStopActivityCount = 0
+        $resolutionActivityCount = 0
+        $matchedResolutionCount = 0
+        $duplicateActivityCount = 0
+        foreach ($activityGroup in @($managedLoad.binderEvents | Group-Object activityId)) {
+            $activityRows = @($activityGroup.Group)
+            $startRows = @($activityRows | Where-Object { $_.eventId -eq 290 })
+            $stopRows = @($activityRows | Where-Object { $_.eventId -eq 291 })
+            $resolutionRows = @($activityRows | Where-Object { $_.eventId -eq 292 })
+            if ($startRows.Count -eq 1 -and $stopRows.Count -eq 1) {
+                $startStopActivityCount++
+                $startPayload = @{}
+                $stopPayload = @{}
+                for ($i = 0; $i -lt $startRows[0].payloadNames.Count; $i++) {
+                    $startPayload[[string]$startRows[0].payloadNames[$i]] = [string]$startRows[0].payloadValues[$i]
+                }
+                for ($i = 0; $i -lt $stopRows[0].payloadNames.Count; $i++) {
+                    $stopPayload[[string]$stopRows[0].payloadNames[$i]] = [string]$stopRows[0].payloadValues[$i]
+                }
+                if ($startPayload.AssemblyName -ne $stopPayload.AssemblyName -or
+                    $startPayload.RequestingAssembly -ne $stopPayload.RequestingAssembly -or
+                    $startPayload.AssemblyLoadContext -ne $stopPayload.AssemblyLoadContext -or
+                    $startPayload.RequestingAssemblyLoadContext -ne $stopPayload.RequestingAssemblyLoadContext) {
+                    throw 'ActivityId-matched AssemblyLoadStart/Stop request fields differ.'
+                }
+            } elseif ($startRows.Count -gt 0 -or $stopRows.Count -gt 0) {
+                $duplicateActivityCount++
+            }
+            if ($resolutionRows.Count -gt 0) {
+                $resolutionActivityCount++
+                if ($startRows.Count -eq 1 -and $stopRows.Count -eq 1) {
+                    foreach ($resolution in $resolutionRows) {
+                        $resolutionPayload = @{}
+                        for ($i = 0; $i -lt $resolution.payloadNames.Count; $i++) {
+                            $resolutionPayload[[string]$resolution.payloadNames[$i]] = [string]$resolution.payloadValues[$i]
+                        }
+                        if ($resolutionPayload.AssemblyName -ne $startPayload.AssemblyName -or
+                            $resolutionPayload.AssemblyLoadContext -ne $startPayload.AssemblyLoadContext) {
+                            throw 'ActivityId-matched ResolutionAttempted fields differ from the request start.'
+                        }
+                        $matchedResolutionCount++
+                    }
+                }
+            }
+        }
+        if ($duplicateActivityCount -ne 0 -or
+            $startStopActivityCount -ne $managedLoadPin.uniqueStartActivityIds -or
+            $startStopActivityCount -ne $managedLoadPin.uniqueStopActivityIds -or
+            $startStopActivityCount -ne $managedLoadPin.matchedStartStopActivityIds -or
+            $resolutionActivityCount -ne $managedLoadPin.uniqueResolutionActivityIds -or
+            $matchedResolutionCount -ne $managedLoadPin.resolutionRowsMatchedToStartStop) {
+            throw 'Freshest-run ActivityId correlation counts do not match exact raw binder rows.'
+        }
+        Write-Host ("Freshest-run v3 observation verified: 290/291 pairs={0}, 292 resolution rows={1}, all run-pinned and DiagnosticOnly." -f $startStopActivityCount, $matchedResolutionCount)
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'hostSuiteLog') {
+        $latestHostLogPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.hostSuiteLog 'Freshest-run isolated host-suite log'
+        $latestHostLog = Get-Content -LiteralPath $latestHostLogPath -Raw
+        if ($index.freshestAvailableRun.hostSuiteLog.exitCode -ne 0 -or
+            $latestHostLog -notmatch [regex]::Escape($latestManifest.runId) -or
+            $latestHostLog -notmatch 'APP_CONTAINER_8080_BUILD_RESULT' -or
+            $latestHostLog -notmatch 'APP_CONTAINER_8080_CSC_INPUTS') {
+            throw 'Freshest-run host log does not show the pinned successful isolated Csc/Roslyn run.'
+        }
+        Write-Host 'Freshest-run host log pin verified; the 8080 AppContainer run exited 0.'
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'strictRouteRefusalRecheck') {
+        $strictRecheck = $index.freshestAvailableRun.strictRouteRefusalRecheck
+        $strictReceiptPath = Assert-FilePin $latestCoreRoot $strictRecheck 'Freshest-run strict route refusal recheck'
+        $strictReceipt = Get-Content -LiteralPath $strictReceiptPath -Raw | ConvertFrom-Json
+        $strictEvidenceRoot = Split-Path -Parent $strictReceiptPath
+        if ($strictReceipt.schema -eq 'circuitweave.csharp-hls-strict-refusal-evidence/v1') {
+            $capturePin = [pscustomobject]@{
+                path = $latestManifest.sdkProjectCapture.path
+                byteLength = $latestManifest.sdkProjectCapture.bytes
+                sha256 = $latestManifest.sdkProjectCapture.sha256
+            }
+            $capturePath = Assert-FilePin $latestRoot $capturePin 'Freshest-run strict request capture'
+            $captureSha = (Get-FileHash -LiteralPath $capturePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $contextPin = [pscustomobject]@{
+                path = $strictReceipt.semanticContext.path
+                byteLength = $strictReceipt.semanticContext.bytes
+                sha256 = $strictReceipt.semanticContext.sha256
+            }
+            $contextPath = Assert-FilePin $strictEvidenceRoot $contextPin 'Freshest-run typed semantic context'
+            $semanticContext = Get-Content -LiteralPath $contextPath -Raw | ConvertFrom-Json
+            $companionBytes = [Convert]::FromBase64String([string]$semanticContext.companionBytes)
+            $companion = [Text.Encoding]::UTF8.GetString($companionBytes) | ConvertFrom-Json
+            $cliFullPath = [IO.Path]::GetFullPath((Join-Path $strictEvidenceRoot $strictReceipt.cli.path))
+            $corePrefix = [IO.Path]::GetFullPath($latestCoreRoot).TrimEnd([IO.Path]::DirectorySeparatorChar,
+                [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+            if (-not $cliFullPath.StartsWith($corePrefix, [StringComparison]::OrdinalIgnoreCase) -or
+                -not (Test-Path -LiteralPath $cliFullPath -PathType Leaf)) {
+                throw 'Freshest-run strict refusal CLI path is missing or escapes the pinned Core repository.'
+            }
+            $cliSha = (Get-FileHash -LiteralPath $cliFullPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $strictLogPin = [pscustomobject]@{
+                path = $strictReceipt.requestFromCapture.log.path
+                byteLength = $strictReceipt.requestFromCapture.log.bytes
+                sha256 = $strictReceipt.requestFromCapture.log.sha256
+            }
+            $strictLogPath = Assert-FilePin $strictEvidenceRoot $strictLogPin 'Freshest-run strict request refusal log'
+            $strictLogText = Get-Content -LiteralPath $strictLogPath -Raw
+            $requestOutputPath = [IO.Path]::GetFullPath((Join-Path $latestCoreRoot $strictRecheck.requestOutputPath))
+            if (-not $requestOutputPath.StartsWith($corePrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Freshest-run strict request output path escapes the pinned Core repository.'
+            }
+            if ($strictReceipt.runId -ne $latestManifest.runId -or
+                $strictReceipt.runManifest.sha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+                $strictReceipt.runManifest.bytes -ne $index.freshestAvailableRun.runManifest.byteLength -or
+                $strictReceipt.capture.sha256 -ne $latestManifest.sdkProjectCapture.sha256 -or
+                $strictReceipt.capture.bytes -ne $latestManifest.sdkProjectCapture.bytes -or
+                $captureSha -ne $strictReceipt.capture.sha256 -or
+                $strictReceipt.cscInputCaptureSha256 -ne $latestManifest.cscInputs.sha256 -or
+                $strictReceipt.semanticContext.bindingStatus -ne 'NotEstablished' -or
+                $strictReceipt.semanticContext.sha256 -ne $strictRecheck.contextSha256 -or
+                $semanticContext.schemaVersion -ne 'circuitweave.csharp-hls-semantic-context/v1' -or
+                $semanticContext.profileId -ne 'hwp-scalar-v1' -or
+                $semanticContext.root.metadataType -ne 'emu8080.Core.Utils' -or
+                $semanticContext.root.member -ne 'GetLow' -or
+                @($semanticContext.root.parameterTypes).Count -ne 1 -or
+                $semanticContext.root.parameterTypes[0] -ne 'System.UInt16' -or
+                $semanticContext.root.returnType -ne 'System.Byte' -or
+                $semanticContext.intent.semanticId -ne 'candidate.scalar.low-byte' -or
+                $semanticContext.intent.resultWidth -ne 8 -or
+                $semanticContext.intent.signedness -ne 'unsigned' -or
+                $semanticContext.sourceIdentity.commit -ne 'NotEstablished' -or
+                $companion.schemaVersion -ne 'circuitweave.csharp-hls-companions/v1' -or
+                $companion.snapshotSha256 -notmatch '^0{64}$' -or
+                @($companion.roots).Count -ne 1 -or
+                $strictReceipt.semanticContext.bindingNote -notmatch 'before the companion snapshot digest could be rebound' -or
+                $strictReceipt.cli.sha256 -ne $cliSha -or
+                $strictReceipt.requestFromCapture.exitCode -ne 2 -or
+                $strictReceipt.requestFromCapture.status -ne 'Refused' -or
+                $strictReceipt.requestFromCapture.code -ne 'CWHLS1017' -or
+                $strictReceipt.requestFromCapture.outputFile -ne 'NotCreated' -or
+                $strictReceipt.requestFromCapture.outputFilePresent -ne $false -or
+                $strictReceipt.requestFromCapture.log.sha256 -ne $strictRecheck.logSha256 -or
+                $strictReceipt.generatedOutput.receiptSha256 -ne $latestManifest.generatedOutputCapture.receipt.sha256 -or
+                $strictReceipt.generatedOutput.files -ne 0 -or
+                $strictReceipt.generatedOutput.childExitCode -ne 0 -or
+                $strictReceipt.generatedOutput.qualification -ne 'DiagnosticOnly' -or
+                $strictReceipt.generatedOutput.admission -ne 'NotAdmitted' -or
+                $strictReceipt.generatedOutput.generatorCallbackObservation -ne 'NotEstablished' -or
+                $strictReceipt.generatedOutput.acceptedZeroOutput -ne 'NotEstablished' -or
+                $strictRecheck.runId -ne $latestManifest.runId -or
+                $strictRecheck.captureSha256 -ne $latestManifest.sdkProjectCapture.sha256 -or
+                $strictRecheck.contextBinding -ne 'NotEstablished' -or
+                $strictRecheck.qualification -ne 'DiagnosticOnly' -or $strictRecheck.admission -ne 'NotAdmitted' -or
+                $strictRecheck.status -ne 'Refused' -or $strictRecheck.exitCode -ne 2 -or
+                $strictRecheck.code -ne 'CWHLS1017' -or $strictRecheck.outputCreated -ne $false -or
+                $strictRecheck.sourceRevision -ne 'NotEstablished' -or
+                $strictRecheck.companionRebind -ne 'NotEstablished' -or
+                $strictLogText -notmatch '"status":"Refused","code":"CWHLS1017"' -or
+                (Test-Path -LiteralPath $requestOutputPath)) {
+                throw 'Freshest-run strict refusal evidence no longer joins exact manifest/capture/context/CLI/log pins or companion binding status.'
+            }
+            Write-Host 'Freshest-run request-from-capture refused CWHLS1017 against exact captured bytes; typed context is recorded, companion rebind is NotEstablished, and no request was created.'
+        } elseif ($strictReceipt.schema -eq 'circuitweave.csharp-hls-strict-request-refusal-receipt/v1') {
+            $capturePin = [pscustomobject]@{
+                path = $latestManifest.sdkProjectCapture.path
+                byteLength = $latestManifest.sdkProjectCapture.bytes
+                sha256 = $latestManifest.sdkProjectCapture.sha256
+            }
+            $capturePath = Assert-FilePin $latestRoot $capturePin 'Freshest-run strict request capture'
+            $strictLogPin = [pscustomobject]@{
+                path = [IO.Path]::GetFileName($strictReceipt.logPath)
+                byteLength = $strictReceipt.logBytes
+                sha256 = $strictReceipt.logSha256
+            }
+            $strictEvidenceRoot = Split-Path -Parent $strictReceiptPath
+            $strictLogPath = Assert-FilePin $strictEvidenceRoot $strictLogPin 'Freshest-run strict request refusal log'
+            $strictLogText = Get-Content -LiteralPath $strictLogPath -Raw
+            $strictOutputPath = Join-Path $strictEvidenceRoot 'strict-request.hwir-request.json'
+            if ($strictReceipt.runId -ne $latestManifest.runId -or
+                $strictReceipt.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+                $strictReceipt.captureSha256 -ne $latestManifest.sdkProjectCapture.sha256 -or
+                $strictReceipt.captureSha256 -ne $strictRecheck.captureSha256 -or
+                $strictReceipt.command -ne 'csharp-hls request-from-capture' -or
+                $strictReceipt.exitCode -ne 2 -or $strictReceipt.status -ne 'Refused' -or
+                $strictReceipt.code -ne 'CWHLS1017' -or $strictReceipt.outputCreated -ne $false -or
+                $strictReceipt.qualification -ne 'DiagnosticOnly' -or $strictReceipt.admission -ne 'NotAdmitted' -or
+                $strictRecheck.qualification -ne 'DiagnosticOnly' -or $strictRecheck.admission -ne 'NotAdmitted' -or
+                $strictRecheck.status -ne 'Refused' -or $strictRecheck.exitCode -ne 2 -or
+                $strictRecheck.code -ne 'CWHLS1017' -or $strictRecheck.outputCreated -ne $false -or
+                $strictRecheck.sourceRevision -ne 'NotEstablished' -or
+                $strictLogText -notmatch '"code":"CWHLS1017"' -or
+                (Test-Path -LiteralPath $strictOutputPath) -or
+                $index.freshestAvailableRun.stages.strictRoute -notmatch 'CWHLS1017') {
+                throw 'Freshest-run strict request refusal identity, capture pin, output absence or diagnostic-only status changed.'
+            }
+            Write-Host 'Freshest-run strict request-from-capture refusal verified: CWHLS1017, exit 2, no output, DiagnosticOnly/NotAdmitted.'
+        } else {
+        $strictCapturePin = [pscustomobject]@{
+            path = $latestManifest.sdkProjectCapture.path
+            byteLength = $latestManifest.sdkProjectCapture.bytes
+            sha256 = $latestManifest.sdkProjectCapture.sha256
+        }
+        $strictCapturePath = Assert-FilePin $latestRoot $strictCapturePin 'Freshest-run strict recheck capture'
+        $strictContextPath = Resolve-ContainedFile $latestCoreRoot $strictReceipt.contextPath 'Freshest-run strict recheck context'
+        $strictContextBytes = [IO.File]::ReadAllBytes($strictContextPath)
+        $strictCliPath = Resolve-ContainedFile $latestCoreRoot $strictReceipt.cliPath 'Freshest-run strict recheck CLI'
+        $strictCliBytes = [IO.File]::ReadAllBytes($strictCliPath)
+        if ($strictReceipt.schema -ne 'circuitweave.8080-strict-route-refusal-recheck/v1' -or
+            $strictReceipt.qualification -ne 'DiagnosticOnly' -or $strictReceipt.admission -ne 'NotAdmitted' -or
+            $strictReceipt.runId -ne $latestManifest.runId -or
+            $strictReceipt.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $strictReceipt.captureSha256 -ne $latestManifest.sdkProjectCapture.sha256 -or
+            $strictReceipt.captureByteLength -ne $latestManifest.sdkProjectCapture.bytes -or
+            $strictReceipt.contextSha256 -ne (Get-FileHash -LiteralPath $strictContextPath -Algorithm SHA256).Hash.ToLowerInvariant() -or
+            $strictReceipt.contextByteLength -ne $strictContextBytes.Length -or
+            $strictReceipt.cliSha256 -ne (Get-FileHash -LiteralPath $strictCliPath -Algorithm SHA256).Hash.ToLowerInvariant() -or
+            $strictReceipt.cliByteLength -ne $strictCliBytes.Length -or
+            $strictReceipt.status -ne 'Refused' -or @($strictReceipt.checks).Count -ne 2 -or
+            $strictRecheck.qualification -ne 'DiagnosticOnly' -or $strictRecheck.admission -ne 'NotAdmitted' -or
+            $strictRecheck.status -ne 'Refused' -or $strictRecheck.expectedCode -ne 'CWHLS1017' -or
+            $strictRecheck.checks -ne 2 -or $strictRecheck.outputsCreated -ne 0 -or
+            $strictRecheck.sourceRevision -ne 'NotEstablished' -or $strictRecheck.sdkClosureComplete -ne $false) {
+            throw 'Freshest-run strict refusal recheck identity, pins or diagnostic-only statuses changed.'
+        }
+        foreach ($strictCheck in $strictReceipt.checks) {
+            $strictLogPin = [pscustomobject]@{
+                path = $strictCheck.logPath
+                byteLength = $strictCheck.logByteLength
+                sha256 = $strictCheck.logSha256
+            }
+            $strictLogPath = Assert-FilePin $latestCoreRoot $strictLogPin 'Freshest-run strict refusal log'
+            $strictLogText = Get-Content -LiteralPath $strictLogPath -Raw
+            $strictOutputFullPath = [IO.Path]::GetFullPath((Join-Path $latestCoreRoot $strictCheck.outputPath))
+            $corePrefix = [IO.Path]::GetFullPath($latestCoreRoot).TrimEnd([IO.Path]::DirectorySeparatorChar,
+                [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+            if ($strictCheck.exitCode -ne 2 -or $strictCheck.status -ne 'Refused' -or
+                $strictCheck.code -ne 'CWHLS1017' -or $strictCheck.outputCreated -ne $false -or
+                $strictLogText -notmatch '"code":"CWHLS1017"' -or
+                -not $strictOutputFullPath.StartsWith($corePrefix, [StringComparison]::OrdinalIgnoreCase) -or
+                (Test-Path -LiteralPath $strictOutputFullPath)) {
+                throw 'Freshest-run strict command did not refuse CWHLS1017 without a contained output file.'
+            }
+        }
+        Write-Host 'Freshest-run strict route recheck verified: bind-companion and request-from-capture both refused CWHLS1017 with no output.'
+        }
+    }
+    $approvedSnapshot = $index.freshestAvailableRun.sourcePinDisposition -eq 'ApprovedSnapshotPin'
+    $callerSnapshot = $index.freshestAvailableRun.sourcePinDisposition -eq 'UnapprovedCallerSnapshotPinCandidateOnly'
+    if ((-not $approvedSnapshot -and -not $callerSnapshot) -or
+        $latestManifest.sourcePinDisposition -ne $index.freshestAvailableRun.sourcePinDisposition -or
+        [string]::IsNullOrWhiteSpace([string]$index.freshestAvailableRun.sourceTreeSha256)) {
+        throw 'Freshest run source snapshot pin disposition is missing or differs from its manifest.'
+    }
+    if ($approvedSnapshot -and $index.freshestAvailableRun.sourceTreeSha256 -ne '2b683885b75fed35339b020296989d57fab913a8a74824ce872dc40de54d9d21') {
+        throw 'Approved freshest run no longer identifies the approved full-root source snapshot pin.'
     }
     $latestRestorePath = Assert-FilePin $latestRoot $index.freshestAvailableRun.restoreReceipt 'Freshest-run offline restore receipt'
     $latestRestore = Get-Content -LiteralPath $latestRestorePath -Raw | ConvertFrom-Json
-    if ($latestRestore.sourcePinDisposition -ne 'ApprovedSnapshotPin' -or
+    if ($latestRestore.sourcePinDisposition -ne $index.freshestAvailableRun.sourcePinDisposition -or
         $latestRestore.sourceTreeSha256 -ne $index.freshestAvailableRun.sourceTreeSha256 -or
         $latestRestore.sourceTreeSha256After -ne $index.freshestAvailableRun.sourceTreeSha256 -or
         $latestRestore.ExitCode -ne 0 -or $latestRestore.Status -ne 'CandidateOnly' -or
-        $latestRestore.AppContainerProfileDeleted -ne $true -or $latestRestore.JobClosed -ne $true -or
-        $latestRestore.AclsRestored -ne $true) {
-        throw 'Freshest-run restore receipt does not match the approved source pin and isolated successful restore.'
+        ($approvedSnapshot -and ($latestRestore.AppContainerProfileDeleted -ne $true -or $latestRestore.JobClosed -ne $true -or $latestRestore.AclsRestored -ne $true))) {
+        throw 'Freshest-run restore receipt does not match its source pin and isolated successful restore.'
     }
-    $latestGeneratedReceiptPath = Assert-FilePin $latestRoot $index.freshestAvailableRun.generatedOutputCaptureReceipt 'Freshest-run Csc generated-output receipt'
-    $latestGeneratedReceipt = Get-Content -LiteralPath $latestGeneratedReceiptPath -Raw | ConvertFrom-Json
-    if ($latestManifest.generatedOutputCapture.status -ne 'DiagnosticOnly/NotAdmitted' -or
-        $latestManifest.generatedOutputCapture.receipt.sha256 -ne $index.freshestAvailableRun.generatedOutputCaptureReceipt.sha256 -or
-        $latestGeneratedReceipt.qualification -ne 'DiagnosticOnly' -or
-        $latestGeneratedReceipt.admission -ne 'NotAdmitted' -or
-        $latestGeneratedReceipt.childExitCode -ne 0 -or
-        $latestGeneratedReceipt.executableSha256 -ne '54933132213103c0ae1ce877cc4f4f162402880d66a9a6ca92ba41045bbf55fe' -or
-        @($latestGeneratedReceipt.files).Count -ne 0 -or
-        $index.freshestAvailableRun.generatedOutputCaptureReceipt.acceptedZeroOutput -ne 'NotEstablished') {
-        throw 'Freshest-run Csc generated-output receipt does not match its diagnostic-only zero-file observation.'
+    if ($null -eq $latestManifest.generatedOutputCapture.receipt) {
+        if ($latestManifest.generatedOutputCapture.status -ne 'NotEstablished' -or
+            $latestManifest.generatedOutputCapture.qualification -ne 'DiagnosticOnly' -or
+            $latestManifest.generatedOutputCapture.admission -ne 'NotAdmitted' -or
+            $latestManifest.generatedOutputCapture.generatorCallbackObservation -ne 'NotEstablished' -or
+            $latestManifest.generatedOutputCapture.acceptedZeroOutput -ne 'NotEstablished' -or
+            $index.freshestAvailableRun.generatedOutputCaptureReceipt.status -ne 'EvidenceUnavailable' -or
+            $null -ne $index.freshestAvailableRun.generatedOutputCaptureReceipt.receipt -or
+            $index.freshestAvailableRun.generatedOutputCaptureReceipt.acceptedZeroOutput -ne 'NotEstablished') {
+            throw 'Freshest-run absent generated-output receipt was misrepresented as accepted zero-output evidence.'
+        }
+        Write-Host 'Freshest-run Csc generated-output receipt is unavailable; generator callbacks and accepted zero-output remain NotEstablished.'
+    } else {
+        $latestGeneratedReceiptPath = Assert-FilePin $latestRoot $index.freshestAvailableRun.generatedOutputCaptureReceipt 'Freshest-run Csc generated-output receipt'
+        $latestGeneratedReceipt = Get-Content -LiteralPath $latestGeneratedReceiptPath -Raw | ConvertFrom-Json
+        $latestResponsePath = Resolve-ContainedFile $latestRoot $latestManifest.cscLaunchResponse.path 'Freshest-run captured Csc response'
+        $latestResponseSha = (Get-FileHash -LiteralPath $latestResponsePath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $latestBuildReceiptPath = Resolve-ContainedFile $latestRoot $latestManifest.buildReceipt.path 'Freshest-run isolated build receipt'
+        $latestBuildReceipt = Get-Content -LiteralPath $latestBuildReceiptPath -Raw | ConvertFrom-Json
+        if ($latestManifest.generatedOutputCapture.status -ne 'DiagnosticOnly/NotAdmitted' -or
+            $latestManifest.generatedOutputCapture.receipt.sha256 -ne $index.freshestAvailableRun.generatedOutputCaptureReceipt.sha256 -or
+            $latestGeneratedReceipt.qualification -ne 'DiagnosticOnly' -or
+            $latestGeneratedReceipt.admission -ne 'NotAdmitted' -or
+            $latestGeneratedReceipt.childExitCode -ne 0 -or
+            $latestGeneratedReceipt.executableSha256 -ne '54933132213103c0ae1ce877cc4f4f162402880d66a9a6ca92ba41045bbf55fe' -or
+            $latestGeneratedReceipt.childPid -ne $latestBuildReceipt.cscLoadChildPid -or
+            $latestGeneratedReceipt.responseSha256 -ne $latestManifest.cscLaunchResponse.sha256 -or
+            $latestResponseSha -ne $latestManifest.cscLaunchResponse.sha256 -or
+            $latestManifest.generatedOutputCapture.acceptedZeroOutput -ne 'NotEstablished' -or
+            $latestManifest.generatedOutputCapture.generatorCallbackObservation -ne 'NotEstablished' -or
+            @($latestGeneratedReceipt.files).Count -ne 0 -or
+            $index.freshestAvailableRun.generatedOutputCaptureReceipt.acceptedZeroOutput -ne 'NotEstablished') {
+            throw 'Freshest-run Csc generated-output receipt does not join the captured response/child or overstates zero-output acceptance.'
+        }
+        Write-Host 'Freshest-run Csc output receipt joins the manifest, exact response bytes, and observed Csc child; zero output remains unsigned/unaccepted.'
     }
-    Write-Host 'Freshest-run approved source root, isolated restore, and Csc output receipt pins verified; zero output remains unsigned/unaccepted.'
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 's0SemanticReplay') {
+        $s0Pin = $index.freshestAvailableRun.s0SemanticReplay
+        $s0LogPath = Assert-FilePin $latestCoreRoot $s0Pin 'Freshest-run same-run S0 semantic replay log'
+        $s0Text = Get-Content -LiteralPath $s0LogPath -Raw
+        $expectedS0Identity = "8080 fresh S0 PASS run=$($latestManifest.runId) capture=$($latestManifest.cscInputs.sha256) handoff=$($latestManifest.candidateHandoff.sha256)"
+        if ($s0Pin.status -ne 'Passed' -or $s0Pin.qualification -ne 'CandidateOnly' -or
+            $s0Pin.runId -ne $latestManifest.runId -or
+            $s0Pin.captureSha256 -ne $latestManifest.cscInputs.sha256 -or
+            $s0Pin.handoffSha256 -ne $latestManifest.candidateHandoff.sha256 -or
+            $s0Pin.canonicalHwir -ne 'NotRun' -or
+            $s0Text.IndexOf($expectedS0Identity, [StringComparison]::Ordinal) -lt 0 -or
+            $s0Text.IndexOf('GetLow/GetHigh ushort domains=65536 each', [StringComparison]::Ordinal) -lt 0 -or
+            $s0Text.IndexOf('GetValue byte-pair domain=65536', [StringComparison]::Ordinal) -lt 0 -or
+            ($s0Text.IndexOf('wrong-request mutation refused', [StringComparison]::Ordinal) -lt 0 -and
+             $s0Text.IndexOf('wrong-request-SHA mutations refused', [StringComparison]::Ordinal) -lt 0) -or
+            $s0Text.IndexOf('CandidateOnly/sourceRevision=NotEstablished/canonicalHwir=NotRun', [StringComparison]::Ordinal) -lt 0) {
+            throw 'Freshest-run S0 semantic replay log is not joined to the exact candidate/capture pins or overstates qualification.'
+        }
+        if ($s0Pin.requestArtifactBytes -eq 'Retained') {
+            $requestPin = $index.freshestAvailableRun.roslynRequestArtifact
+            $requestPath = Assert-FilePin $latestRoot $requestPin 'Freshest-run exact Roslyn request artifact'
+            $requestBytes = [IO.File]::ReadAllBytes($requestPath)
+            $requestSha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($requestBytes)).ToLowerInvariant()
+            $receiptPath = Assert-FilePin $latestCoreRoot ([pscustomobject]@{path=$s0Pin.receiptPath;byteLength=$s0Pin.receiptByteLength;sha256=$s0Pin.receiptSha256}) 'Freshest-run S0 replay receipt'
+            $replayReceipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+            if ($requestBytes.Length -ne $replayReceipt.request.byteLength -or
+                $requestSha -ne $replayReceipt.request.sha256 -or
+                $requestSha -ne $replayReceipt.request.requestSha256InRoslynResult -or
+                $requestSha -ne $s0Pin.requestSha256 -or
+                $replayReceipt.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+                $replayReceipt.status -ne 'Passed' -or $replayReceipt.qualification -ne 'CandidateOnly') {
+                throw 'Freshest-run exact Roslyn request bytes do not match the S0 receipt and pinned run manifest.'
+            }
+            Write-Host 'Freshest-run exact Roslyn request bytes and bounded S0 receipt verified; qualification remains CandidateOnly.'
+        }
+        Write-Host 'Freshest-run same-run S0 replay verified: all three scalar domains passed; status remains CandidateOnly and HWIR NotRun.'
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'generatedOutputRunJoinLog') {
+        $outputJoinLogPin = $index.freshestAvailableRun.generatedOutputRunJoinLog
+        $outputJoinLogPath = Assert-FilePin $latestCoreRoot $outputJoinLogPin 'Freshest-run generated-output receipt/run join log'
+        $outputJoinLog = Get-Content -LiteralPath $outputJoinLogPath -Raw
+        $joinIdentity = "run=$($latestManifest.runId); manifest=$($index.freshestAvailableRun.runManifest.sha256)"
+        $joinPayload = "hostReceipt=$($latestManifest.buildReceipt.sha256)"
+        $joinCapture = "projectNode=capture-root:$($latestManifest.sdkProjectCapture.sha256); project=$($latestManifest.sdkProjectCapture.sha256); cscInputs=$($latestManifest.cscInputs.sha256)"
+        $joinOutput = "receipt=$($latestManifest.generatedOutputCapture.receipt.sha256); child=$($latestGeneratedReceipt.childPid); bytes=0; DiagnosticOnly/NotAdmitted"
+        if ($outputJoinLogPin.status -ne 'PassedDiagnosticOnly' -or
+            $outputJoinLogPin.runId -ne $latestManifest.runId -or
+            $outputJoinLogPin.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $outputJoinLogPin.captureSha256 -ne $latestManifest.sdkProjectCapture.sha256 -or
+            $outputJoinLogPin.receiptSha256 -ne $latestManifest.generatedOutputCapture.receipt.sha256 -or
+            $outputJoinLog.IndexOf($joinIdentity, [StringComparison]::Ordinal) -lt 0 -or
+            $outputJoinLog.IndexOf($joinPayload, [StringComparison]::Ordinal) -lt 0 -or
+            $outputJoinLog.IndexOf($joinCapture, [StringComparison]::Ordinal) -lt 0 -or
+            $outputJoinLog.IndexOf($joinOutput, [StringComparison]::Ordinal) -lt 0 -or
+            $outputJoinLog.IndexOf('acceptedZeroOutput=NotEstablished', [StringComparison]::Ordinal) -lt 0) {
+            throw 'Freshest-run generated-output join log does not bind this run, manifest, SDK capture, Csc inputs, child, and receipt.'
+        }
+        Write-Host 'Freshest-run generated-output join log verified across manifest, SDK capture, Csc inputs and child receipt; acceptance remains unestablished.'
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'strictRequestFromCaptureObservation') {
+        $strictObservationPin = $index.freshestAvailableRun.strictRequestFromCaptureObservation
+        $strictObservationPath = Assert-FilePin $latestCoreRoot $strictObservationPin 'Freshest-run strict request refusal observation'
+        $strictObservation = Get-Content -LiteralPath $strictObservationPath -Raw | ConvertFrom-Json
+        $strictLogPin = [pscustomobject]@{
+            path = $strictObservation.log.path
+            byteLength = $strictObservation.log.byteLength
+            sha256 = $strictObservation.log.sha256
+        }
+        $strictLogPath = Assert-FilePin $latestCoreRoot $strictLogPin 'Freshest-run strict request refusal log'
+        $strictLogText = Get-Content -LiteralPath $strictLogPath -Raw
+        $strictOutputFullPath = [IO.Path]::GetFullPath((Join-Path $latestCoreRoot $strictObservation.output.path))
+        $strictCorePrefix = [IO.Path]::GetFullPath($latestCoreRoot).TrimEnd([IO.Path]::DirectorySeparatorChar,
+            [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+        $strictCliPin = [pscustomobject]@{
+            path = $strictObservation.cliAssembly.path
+            byteLength = $strictObservation.cliAssembly.byteLength
+            sha256 = $strictObservation.cliAssembly.sha256
+        }
+        $null = Assert-FilePin $latestCoreRoot $strictCliPin 'Freshest-run strict refusal CLI assembly'
+        if ($strictObservation.runId -ne $latestManifest.runId -or
+            $strictObservation.status -ne 'Refused' -or $strictObservation.code -ne 'CWHLS1017' -or
+            $strictObservation.exitCode -ne 2 -or $strictObservation.qualification -ne 'CandidateOnly' -or
+            $strictObservation.runManifest.sha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $strictObservation.capture.sha256 -ne $latestManifest.sdkProjectCapture.sha256 -or
+            $strictObservation.context.freshCaptureBinding -ne 'NotEstablished' -or
+            $strictObservation.output.exists -ne $false -or
+            -not $strictOutputFullPath.StartsWith($strictCorePrefix, [StringComparison]::OrdinalIgnoreCase) -or
+            (Test-Path -LiteralPath $strictOutputFullPath) -or
+            $strictObservationPin.status -ne 'Refused' -or $strictObservationPin.code -ne 'CWHLS1017' -or
+            $strictObservationPin.exitCode -ne 2 -or
+            $strictObservationPin.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $strictObservationPin.captureSha256 -ne $latestManifest.sdkProjectCapture.sha256 -or
+            $strictObservationPin.contextFreshCaptureBinding -ne 'NotEstablished' -or
+            $strictLogText -notmatch '"status":"Refused","code":"CWHLS1017"') {
+            throw 'Freshest-run strict refusal observation does not match the exact capture, bounded log, and absent output.'
+        }
+        Write-Host 'Freshest-run strict request-from-capture refused CWHLS1017 on the exact capture with no output; context rebinding remains NotEstablished.'
+    }
     if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'targetResolvedAnalyzerInventory') {
         $targetInventoryPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.targetResolvedAnalyzerInventory 'Freshest-run target-resolved analyzer inventory'
         $targetInventory = Get-Content -LiteralPath $targetInventoryPath -Raw | ConvertFrom-Json
@@ -395,7 +847,7 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
             $runtimeClosure.joinedEdgeCount -ne 75 -or $runtimeClosure.binderEventCount -ne 666 -or
             $runtimeClosure.rehashedLoadedImageCount -ne 49 -or @($runtimeClosure.loadedImages).Count -ne 49 -or
             @($runtimeClosure.events).Count -ne 666 -or @($runtimeClosure.analyzerRoots).Count -ne 10 -or
-            @($runtimeClosure.incompleteReasons).Count -ne 274 -or
+            @($runtimeClosure.incompleteReasons).Count -ne 233 -or
             $closureInput.analyzers.Count -ne 10 -or $closureLoad.truncated -ne $false -or
             $closureLoad.binderEventsTruncated -ne $false -or
             $closureJoin.observationSha256 -ne $runtimeClosure.managedLoadObservationSha256 -or
@@ -427,7 +879,7 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
             }
             $rawSuccess = $false
             if ($rawEvent.eventId -eq 291) { $rawSuccess = $payload.Success -eq 'True' }
-            elseif ($rawEvent.eventId -eq 292) { $rawSuccess = $payload.Result -eq '1' }
+            elseif ($rawEvent.eventId -eq 292) { $rawSuccess = $payload.Result -eq '0' }
             if ($graphEvent.EventIndex -ne $eventIndex -or $graphEvent.EventId -ne $rawEvent.eventId -or
                 $graphEvent.EventName -cne $rawEvent.eventName -or
                 $graphEvent.RequesterIdentity -cne [string]$payload.RequestingAssembly -or
@@ -547,6 +999,337 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
         }
         if ($unmatchedInvocationRows.Count -ne 0) { throw 'Invocation crosswalk rows do not exactly join Csc and PE-role rows by ordinal/path/bytes.' }
         Write-Host 'Freshest-run Csc invocation crosswalk verified: 10 exact roots, 2 evaluated matches, 8 missing roots, 6 Unknown roles; closure remains NotEstablished.'
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'analyzerLoadOutputJoin') {
+        $loadOutputJoinPin = $index.freshestAvailableRun.analyzerLoadOutputJoin
+        $loadOutputJoinPath = Assert-FilePin $latestCoreRoot $loadOutputJoinPin 'Freshest-run analyzer load/output join'
+        $loadOutputJoin = Get-Content -LiteralPath $loadOutputJoinPath -Raw | ConvertFrom-Json
+        $loadOutputJoinTestPath = Assert-FilePin $latestCoreRoot $loadOutputJoinPin.focusedTestLog 'Freshest-run analyzer load/output join focused test log'
+        $loadOutputJoinTest = Get-Content -LiteralPath $loadOutputJoinTestPath -Raw
+        $loadOutputJoinCscPath = Resolve-ContainedFile $latestRoot $latestManifest.cscInputs.path 'Freshest-run analyzer load/output join Csc inputs'
+        $loadOutputJoinCsc = Get-Content -LiteralPath $loadOutputJoinCscPath -Raw | ConvertFrom-Json
+        $loadOutputJoinRows = @($loadOutputJoin.LoadedAnalyzerImages)
+        $loadOutputJoinCscRows = @($loadOutputJoinCsc.analyzers)
+        if ($loadOutputJoin.schema -ne 'circuitweave.csc-analyzer-load-output-join-diagnostic/v1' -or
+            $loadOutputJoin.Qualification -ne 'DiagnosticOnly' -or $loadOutputJoin.Admission -ne 'NotAdmitted' -or
+            $loadOutputJoin.RunId -ne $latestManifest.runId -or $loadOutputJoin.RunId -ne $loadOutputJoinPin.runId -or
+            $loadOutputJoin.CscProcessId -ne $loadOutputJoinPin.cscProcessId -or
+            $loadOutputJoin.AnalyzerInputCount -ne 10 -or $loadOutputJoin.LoadedAnalyzerImageCount -ne 10 -or
+            $loadOutputJoinPin.qualification -ne 'DiagnosticOnly' -or $loadOutputJoinPin.admission -ne 'NotAdmitted' -or
+            $loadOutputJoinPin.analyzerInputCount -ne 10 -or $loadOutputJoinPin.loadedAnalyzerImageCount -ne 10 -or
+            $loadOutputJoinRows.Count -ne 10 -or $loadOutputJoinCscRows.Count -ne 10 -or
+            $loadOutputJoin.ClaimLimits -notmatch 'GeneratorCallbackObservation=NotEstablished' -or
+            $loadOutputJoin.ClaimLimits -notmatch 'AcceptedZeroOutput=NotEstablished' -or
+            $loadOutputJoin.ClaimLimits -notmatch 'Assembly.Location file bytes, not mapped images' -or
+            $loadOutputJoin.ClaimLimits -notmatch 'PID only, no creation time' -or
+            $loadOutputJoin.ClaimLimits -notmatch 'FilesystemNotReobservedAfterCapture' -or
+            $loadOutputJoin.ClaimLimits -notmatch 'OutputInventoryProfile=empty only;nonempty receipts unsupported by this reader' -or
+            @($loadOutputJoinPin.claimLimits).Count -ne 6 -or
+            $loadOutputJoinTest -notmatch 'PASS exact run diagnostic join: 10/10 analyzer image hashes matched Csc Assembly.Location observations' -or
+            $loadOutputJoinTest -notmatch 'callback/accepted-zero-output remain NotEstablished') {
+            throw 'Freshest-run analyzer load/output join report, test log, or DiagnosticOnly limits changed.'
+        }
+        $unmatchedLoadOutputRows = @()
+        foreach ($cscRow in $loadOutputJoinCscRows) {
+            $joinedRows = @($loadOutputJoinRows | Where-Object { $_.CscRelativePath -ceq $cscRow.Path })
+            if ($joinedRows.Count -ne 1 -or $joinedRows[0].ByteLength -ne $cscRow.bytes -or
+                $joinedRows[0].Sha256 -cne $cscRow.Sha256 -or @($joinedRows[0].ObservedAssemblyIdentities).Count -lt 1) {
+                $unmatchedLoadOutputRows += $cscRow.Path
+            }
+        }
+        $uniqueLoadOutputPaths = @($loadOutputJoinRows | ForEach-Object { $_.CscRelativePath } | Sort-Object -Unique).Count
+        if ($unmatchedLoadOutputRows.Count -ne 0 -or
+            $uniqueLoadOutputPaths -ne 10) {
+            throw 'Freshest-run analyzer load/output join does not exactly cover ten Csc roots by path/length/SHA.'
+        }
+        Write-Host 'Freshest-run analyzer load/output join verified: 10/10 analyzer file-byte hashes match Assembly.Location observations; callbacks/accepted zero-output remain NotEstablished.'
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'analyzerPeRoleSetV2') {
+        $roleSetPin = $index.freshestAvailableRun.analyzerPeRoleSetV2
+        $roleSetPath = Assert-FilePin $latestCoreRoot $roleSetPin.report 'Freshest-run analyzer PE role-set v2 report'
+        $roleSet = Get-Content -LiteralPath $roleSetPath -Raw | ConvertFrom-Json
+        $roleSetTestPath = Assert-FilePin $latestCoreRoot $roleSetPin.focusedTestLog 'Freshest-run analyzer PE role-set v2 test log'
+        $roleSetTest = Get-Content -LiteralPath $roleSetTestPath -Raw
+        $roleSetRows = @($roleSet.rows)
+        $dualRoleRows = @($roleSetRows | Where-Object { @($_.Roles).Count -eq 2 })
+        if ($roleSet.schema -ne 'circuitweave.csharp-hls-analyzer-pe-role-set-run-diagnostic/v1' -or
+            $roleSet.qualification -ne 'DiagnosticOnly' -or $roleSet.admission -ne 'NotAdmitted' -or
+            $roleSet.runId -ne $latestManifest.runId -or $roleSet.runId -ne $roleSetPin.runId -or
+            $roleSet.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $roleSet.cscInputCaptureSha256 -ne $latestManifest.cscInputs.sha256 -or
+            $roleSet.runtimeBindingClosureSha256 -ne $index.freshestAvailableRun.runtimeBindingClosure.sha256 -or
+            $roleSet.roleReportSha256 -ne $index.freshestAvailableRun.analyzerPeRoleClassification.sha256 -or
+            $roleSet.managedLoadObservationSha256 -ne $latestManifest.cscManagedAssemblyLoadObservation.sha256 -or
+            $roleSet.pinnedRuntimeImages -ne 49 -or $roleSet.observedAliasCount -ne 18 -or
+            $roleSet.completeRoleCount -ne 0 -or $roleSet.partialRoleCount -ne 9 -or
+            $roleSet.unknownRoleCount -ne 1 -or $roleSet.refusedCount -ne 0 -or
+            $roleSetRows.Count -ne 10 -or $dualRoleRows.Count -ne 4 -or
+            $roleSetPin.qualification -ne 'DiagnosticOnly' -or $roleSetPin.admission -ne 'NotAdmitted' -or
+            $roleSetPin.completeRoleCount -ne 0 -or $roleSetPin.partialRoleCount -ne 9 -or
+            $roleSetPin.unknownRoleCount -ne 1 -or $roleSetPin.dualRoleRootCount -ne 4 -or
+            $roleSetPin.pinnedRuntimeImages -ne 49 -or $roleSetPin.observedAliasCount -ne 18 -or
+            @($roleSet.claimLimits).Count -ne 5 -or
+            $roleSet.claimLimits -notcontains 'The runtime closure report itself remains incomplete and does not establish generator callbacks or accepted zero-output.' -or
+            $roleSetTest -notmatch 'PASS exact-run role-set diagnostic run=20261208T135056703Z-3108c7684ad5480b90d37dff18d60730 images=49 aliases=18 complete=0 partial=9 unknown=1 refused=0') {
+            throw 'Freshest-run PE role-set report/test pins or partial diagnostic fields changed.'
+        }
+        Write-Host 'Freshest-run PE role-set verified: 9 Partial, 1 Unknown, 4 dual-role roots; no closure/callback/output/admission claim.'
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'analyzerPeRoleSetV3') {
+        $roleSetV3Pin = $index.freshestAvailableRun.analyzerPeRoleSetV3
+        $roleSetV3Path = Assert-FilePin $latestCoreRoot $roleSetV3Pin.report 'Freshest-run analyzer PE role-set v3 diagnostic report'
+        $roleSetV3 = Get-Content -LiteralPath $roleSetV3Path -Raw | ConvertFrom-Json
+        $roleSetV3LogPath = Assert-FilePin $latestCoreRoot $roleSetV3Pin.focusedTestLog 'Freshest-run analyzer PE role-set v3 exact-run log'
+        $roleSetV3Log = Get-Content -LiteralPath $roleSetV3LogPath -Raw
+        $roleSetV3SyntheticPath = Assert-FilePin $latestCoreRoot $roleSetV3Pin.syntheticTestLog 'Freshest-run analyzer PE role-set v3 synthetic test log'
+        $roleSetV3SyntheticLog = Get-Content -LiteralPath $roleSetV3SyntheticPath -Raw
+        $roleSetV3IndependentPath = Assert-FilePin $latestCoreRoot $roleSetV3Pin.independentRecheckLog 'Freshest-run analyzer PE role-set v3 independent recheck log'
+        $roleSetV3IndependentLog = Get-Content -LiteralPath $roleSetV3IndependentPath -Raw
+        $roleSetV3Rows = @($roleSetV3.rows)
+        $roleSetV3Truncated = @($roleSetV3Rows | Where-Object { $_.UnresolvedEdgesTruncated -eq $true })
+        $roleSetV3EdgeCount = 0
+        foreach ($roleSetV3Row in $roleSetV3Rows) { $roleSetV3EdgeCount += @($roleSetV3Row.UnresolvedEdges).Count }
+        if ($roleSetV3.schema -ne 'circuitweave.csharp-hls-analyzer-pe-role-set-run-diagnostic/v1' -or
+            $roleSetV3.qualification -ne 'DiagnosticOnly' -or $roleSetV3.admission -ne 'NotAdmitted' -or
+            $roleSetV3.runId -ne $latestManifest.runId -or $roleSetV3.runId -ne $roleSetV3Pin.runId -or
+            $roleSetV3.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $roleSetV3.cscInputCaptureSha256 -ne $latestManifest.cscInputs.sha256 -or
+            $roleSetV3.runtimeBindingClosureSha256 -ne $index.freshestAvailableRun.runtimeBindingClosure.sha256 -or
+            $roleSetV3.roleReportSha256 -ne $index.freshestAvailableRun.analyzerPeRoleClassification.sha256 -or
+            $roleSetV3.managedLoadObservationSha256 -ne $latestManifest.cscManagedAssemblyLoadObservation.sha256 -or
+            $roleSetV3Rows.Count -ne 10 -or $roleSetV3.pinnedRuntimeImages -ne 49 -or $roleSetV3.observedAliasCount -ne 18 -or
+            $roleSetV3.completeRoleCount -ne 0 -or $roleSetV3.partialRoleCount -ne 9 -or
+            $roleSetV3.unknownRoleCount -ne 1 -or $roleSetV3.refusedCount -ne 0 -or
+            $roleSetV3Truncated.Count -ne 1 -or $roleSetV3Pin.truncatedRootCount -ne 1 -or
+            $roleSetV3Pin.maximumEdgesPerRoot -ne 512 -or $roleSetV3EdgeCount -le 0 -or
+            @($roleSetV3.claimLimits).Count -ne 6 -or
+            $roleSetV3.claimLimits -notcontains 'Unresolved metadata edges are bounded to 512 per root row; truncation is explicit and never clears unresolved status.' -or
+            $roleSetV3Pin.qualification -ne 'DiagnosticOnly' -or $roleSetV3Pin.admission -ne 'NotAdmitted' -or
+            $roleSetV3Log -notmatch 'PASS exact-run role-set diagnostic run=20261208T135056703Z-3108c7684ad5480b90d37dff18d60730 images=49 aliases=18 complete=0 partial=9 unknown=1 refused=0') {
+            throw 'Freshest-run PE role-set v3 pins, edge diagnostics, truncation bound, or conservative statuses changed.'
+        }
+        if ($roleSetV3SyntheticLog -notmatch 'PASS multi-role PE classifier v2' -or
+            $roleSetV3IndependentLog -notmatch 'PASS v3 report pin and exact-run joins bytes=658129 sha256=e357c3c81c996268ff36649a4eb6e82d3de0940f0ae988d044ec620171378d3f roots=10 unresolvedEdges=1466 truncatedRoots=1 maxRootEdges=512 statuses=0/9/1') {
+            throw 'Freshest-run PE role-set v3 focused tests or independent pin recheck changed.'
+        }
+        Write-Host "Freshest-run PE role-set v3 verified: 9 Partial, 1 Unknown, $roleSetV3EdgeCount bounded unresolved edges; one root truncated at 512, no admission claim."
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'analyzerPeRoleSetV4') {
+        $roleSetV4Pin = $index.freshestAvailableRun.analyzerPeRoleSetV4
+        $roleSetV4Path = Assert-FilePin $latestCoreRoot $roleSetV4Pin.report 'Freshest-run analyzer PE role-set v4 diagnostic report'
+        $roleSetV4 = Get-Content -LiteralPath $roleSetV4Path -Raw | ConvertFrom-Json
+        $roleSetV4SeedPath = Assert-FilePin $latestCoreRoot $roleSetV4Pin.edgeSeedReport 'Freshest-run analyzer PE role-set v4 unresolved-edge seed'
+        $roleSetV4Seed = Get-Content -LiteralPath $roleSetV4SeedPath -Raw | ConvertFrom-Json
+        $roleSetV4LogPath = Assert-FilePin $latestCoreRoot $roleSetV4Pin.exactRunLog 'Freshest-run analyzer PE role-set v4 exact-run log'
+        $roleSetV4Log = Get-Content -LiteralPath $roleSetV4LogPath -Raw
+        $roleSetV4SyntheticPath = Assert-FilePin $latestCoreRoot $roleSetV4Pin.syntheticTestLog 'Freshest-run analyzer PE role-set v4 synthetic test log'
+        $roleSetV4SyntheticLog = Get-Content -LiteralPath $roleSetV4SyntheticPath -Raw
+        $roleSetV4IndependentPath = Assert-FilePin $latestCoreRoot $roleSetV4Pin.independentRecheckLog 'Freshest-run analyzer PE role-set v4 independent recheck log'
+        $roleSetV4IndependentLog = Get-Content -LiteralPath $roleSetV4IndependentPath -Raw
+        $roleSetV4Rows = @($roleSetV4.rows)
+        $roleSetV4Truncated = @($roleSetV4Rows | Where-Object { $_.UnresolvedEdgesTruncated -eq $true })
+        $roleSetV4EdgeCount = 0
+        $roleSetV4MissingCount = 0
+        foreach ($roleSetV4Row in $roleSetV4Rows) {
+            $roleSetV4Edges = @($roleSetV4Row.UnresolvedEdges)
+            $roleSetV4EdgeCount += $roleSetV4Edges.Count
+            $roleSetV4MissingCount += @($roleSetV4Edges | Where-Object { $_.Reason -eq 'MissingExactImage' }).Count
+        }
+        if ($roleSetV4.schema -ne 'circuitweave.csharp-hls-analyzer-pe-role-set-run-diagnostic/v1' -or
+            $roleSetV4.qualification -ne 'DiagnosticOnly' -or $roleSetV4.admission -ne 'NotAdmitted' -or
+            $roleSetV4.runId -ne $latestManifest.runId -or $roleSetV4.runId -ne $roleSetV4Pin.runId -or
+            $roleSetV4.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $roleSetV4.cscInputCaptureSha256 -ne $latestManifest.cscInputs.sha256 -or
+            $roleSetV4.runtimeBindingClosureSha256 -ne $index.freshestAvailableRun.runtimeBindingClosure.sha256 -or
+            $roleSetV4.roleReportSha256 -ne $index.freshestAvailableRun.analyzerPeRoleClassification.sha256 -or
+            $roleSetV4.unresolvedEdgeSeedReportSha256 -ne $roleSetV4Pin.edgeSeedReport.sha256 -or
+            $roleSetV4Seed.runId -ne $roleSetV4.runId -or
+            $roleSetV4Seed.runManifestSha256 -ne $roleSetV4.runManifestSha256 -or
+            $roleSetV4Seed.cscInputCaptureSha256 -ne $roleSetV4.cscInputCaptureSha256 -or
+            $roleSetV4Rows.Count -ne 10 -or $roleSetV4.pinnedRuntimeImages -ne 49 -or
+            $roleSetV4.observedAliasCount -ne 28 -or $roleSetV4.roleReportAliasCount -ne 18 -or
+            $roleSetV4.closureGraphAliasCount -ne 10 -or $roleSetV4.unresolvedMissingAliasPairCount -ne 15 -or
+            $roleSetV4.completeRoleCount -ne 0 -or $roleSetV4.partialRoleCount -ne 9 -or
+            $roleSetV4.unknownRoleCount -ne 1 -or $roleSetV4.refusedCount -ne 0 -or
+            $roleSetV4EdgeCount -ne 1466 -or $roleSetV4MissingCount -ne 156 -or
+            $roleSetV4Truncated.Count -ne 1 -or @($roleSetV4Truncated[0].UnresolvedEdges).Count -ne 512 -or
+            $roleSetV4Pin.totalUnresolvedEdges -ne 1466 -or $roleSetV4Pin.remainingMissingExactImageEdges -ne 156 -or
+            $roleSetV4Pin.maximumAliasCount -ne 64 -or $roleSetV4Pin.qualification -ne 'DiagnosticOnly' -or
+            $roleSetV4Pin.admission -ne 'NotAdmitted' -or @($roleSetV4.claimLimits).Count -ne 7 -or
+            $roleSetV4.claimLimits -notcontains 'The merged alias set adds only closure graph event-291 requester/request pairs present in unresolved MissingExactImage metadata edges; each target path, identity, byte length and SHA-256 must match one exact re-read closure image.' -or
+            $roleSetV4Log -notmatch 'PASS exact-run role-set diagnostic run=20261208T135056703Z-3108c7684ad5480b90d37dff18d60730 images=49 aliases=28 complete=0 partial=9 unknown=1 refused=0' -or
+            $roleSetV4SyntheticLog -notmatch 'PASS multi-role PE classifier v2' -or
+            $roleSetV4IndependentLog -notmatch 'PASS exact-run v4 pin/join bytes=658675 sha256=2aed95462020fbba8ad518fe9d81b3d913bfc68209e6e3d3ea05d93411480092 seedSha256=e357c3c81c996268ff36649a4eb6e82d3de0940f0ae988d044ec620171378d3f aliases=28 \(18 role-report \+ 10 closure\); unresolved candidate pairs=15; edges=1466; MissingExactImage=156; truncated=1x512; statuses=0/9/1') {
+            throw 'Freshest-run PE role-set v4 pins, seed binding, focused aliases, unresolved-edge reduction, truncation or conservative statuses changed.'
+        }
+        Write-Host 'Freshest-run PE role-set v4 verified: 10 exact event aliases were added to 18; MissingExactImage edges fell to 156, with 9 Partial and 1 Unknown unchanged.'
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'analyzerPeRoleSetV5') {
+        $roleSetV5Pin = $index.freshestAvailableRun.analyzerPeRoleSetV5
+        $roleSetV5Path = Assert-FilePin $latestCoreRoot $roleSetV5Pin.report 'Freshest-run analyzer PE role-set v5 diagnostic report'
+        $roleSetV5 = Get-Content -LiteralPath $roleSetV5Path -Raw | ConvertFrom-Json
+        $roleSetV5SeedPath = Assert-FilePin $latestCoreRoot $roleSetV5Pin.edgeSeedReport 'Freshest-run analyzer PE role-set v5 edge seed'
+        $roleSetV5Seed = Get-Content -LiteralPath $roleSetV5SeedPath -Raw | ConvertFrom-Json
+        $roleSetV5LogPath = Assert-FilePin $latestCoreRoot $roleSetV5Pin.exactRunLog 'Freshest-run analyzer PE role-set v5 exact-run log'
+        $roleSetV5Log = Get-Content -LiteralPath $roleSetV5LogPath -Raw
+        $roleSetV5SyntheticPath = Assert-FilePin $latestCoreRoot $roleSetV5Pin.syntheticTestLog 'Freshest-run analyzer PE role-set v5 synthetic test log'
+        $roleSetV5SyntheticLog = Get-Content -LiteralPath $roleSetV5SyntheticPath -Raw
+        $roleSetV5IndependentPath = Assert-FilePin $latestCoreRoot $roleSetV5Pin.independentRecheckLog 'Freshest-run analyzer PE role-set v5 independent recheck log'
+        $roleSetV5IndependentLog = Get-Content -LiteralPath $roleSetV5IndependentPath -Raw
+        $roleSetV5Rows = @($roleSetV5.rows)
+        $roleSetV5Truncated = @($roleSetV5Rows | Where-Object { $_.UnresolvedEdgesTruncated -eq $true })
+        $roleSetV5EdgeCount = 0
+        $roleSetV5MissingCount = 0
+        $roleSetV5DecodedTypeSpecCount = 0
+        $roleSetV5NestedUnsupportedCount = 0
+        $roleSetV5TypeSpecUnsupportedCount = 0
+        foreach ($roleSetV5Row in $roleSetV5Rows) {
+            $roleSetV5Edges = @($roleSetV5Row.UnresolvedEdges)
+            $roleSetV5EdgeCount += $roleSetV5Edges.Count
+            $roleSetV5MissingCount += @($roleSetV5Edges | Where-Object { $_.Reason -eq 'MissingExactImage' }).Count
+            $roleSetV5DecodedTypeSpecCount += $roleSetV5Row.DecodedGenericTypeSpecificationCount
+            $roleSetV5NestedUnsupportedCount += @($roleSetV5Edges | Where-Object { $_.Reason -eq 'NestedScopeUnsupported' }).Count
+            $roleSetV5TypeSpecUnsupportedCount += @($roleSetV5Edges | Where-Object {
+                $_.Reason -in @('UnsupportedTypeSpecificationForm', 'TypeSpecificationSignatureLimit')
+            }).Count
+        }
+        if ($roleSetV5.schema -ne 'circuitweave.csharp-hls-analyzer-pe-role-set-run-diagnostic/v1' -or
+            $roleSetV5.qualification -ne 'DiagnosticOnly' -or $roleSetV5.admission -ne 'NotAdmitted' -or
+            $roleSetV5.runId -ne $latestManifest.runId -or $roleSetV5.runId -ne $roleSetV5Pin.runId -or
+            $roleSetV5.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $roleSetV5.cscInputCaptureSha256 -ne $latestManifest.cscInputs.sha256 -or
+            $roleSetV5.runtimeBindingClosureSha256 -ne $index.freshestAvailableRun.runtimeBindingClosure.sha256 -or
+            $roleSetV5.roleReportSha256 -ne $index.freshestAvailableRun.analyzerPeRoleClassification.sha256 -or
+            $roleSetV5.unresolvedEdgeSeedReportSha256 -ne $roleSetV5Pin.edgeSeedReport.sha256 -or
+            $roleSetV5Seed.runId -ne $roleSetV5.runId -or
+            $roleSetV5Seed.runManifestSha256 -ne $roleSetV5.runManifestSha256 -or
+            $roleSetV5Seed.cscInputCaptureSha256 -ne $roleSetV5.cscInputCaptureSha256 -or
+            $roleSetV5Rows.Count -ne 10 -or $roleSetV5.pinnedRuntimeImages -ne 49 -or
+            $roleSetV5.observedAliasCount -ne 28 -or $roleSetV5.roleReportAliasCount -ne 18 -or
+            $roleSetV5.closureGraphAliasCount -ne 10 -or $roleSetV5.unresolvedMissingAliasPairCount -ne 15 -or
+            $roleSetV5.completeRoleCount -ne 0 -or $roleSetV5.partialRoleCount -ne 9 -or
+            $roleSetV5.unknownRoleCount -ne 1 -or $roleSetV5.refusedCount -ne 0 -or
+            $roleSetV5EdgeCount -ne 1461 -or $roleSetV5MissingCount -ne 160 -or
+            $roleSetV5DecodedTypeSpecCount -ne 740 -or $roleSetV5NestedUnsupportedCount -ne 0 -or
+            $roleSetV5TypeSpecUnsupportedCount -ne 0 -or $roleSetV5Truncated.Count -ne 1 -or
+            @($roleSetV5Truncated[0].UnresolvedEdges).Count -ne 512 -or
+            $roleSetV5Pin.totalUnresolvedEdges -ne 1461 -or $roleSetV5Pin.remainingMissingExactImageEdges -ne 160 -or
+            $roleSetV5Pin.maximumAliasCount -ne 64 -or $roleSetV5Pin.maximumTypeSpecificationSignatureBytes -ne 512 -or
+            $roleSetV5Pin.qualification -ne 'DiagnosticOnly' -or $roleSetV5Pin.admission -ne 'NotAdmitted' -or
+            @($roleSetV5.claimLimits).Count -ne 9 -or
+            $roleSetV5.claimLimits -notcontains 'Only generic-instantiation TypeSpecifications with an exact TypeDef/TypeRef generic definition are lowered; signatures are capped at 512 bytes and all other forms remain unresolved.' -or
+            $roleSetV5.claimLimits -notcontains 'Nested TypeReference scopes are followed only through a bounded parent chain ending at an exact AssemblyReference; unsupported scopes, namespace forms, cycles and depth overflow remain unresolved.' -or
+            $roleSetV5Log -notmatch 'PASS exact-run role-set diagnostic run=20261208T135056703Z-3108c7684ad5480b90d37dff18d60730 images=49 aliases=28 complete=0 partial=9 unknown=1 refused=0' -or
+            $roleSetV5SyntheticLog -notmatch 'PASS multi-role PE classifier v2' -or
+            $roleSetV5IndependentLog -notmatch 'PASS exact-run v5 pin/join bytes=760000 sha256=5536cb5c205086786cfed918489986617e3f8638a6bee37be844c2e0dd78afd2 seedSha256=e357c3c81c996268ff36649a4eb6e82d3de0940f0ae988d044ec620171378d3f aliases=28 decodedGenericTypeSpecificationWalks=740; unresolvedEdges=1461; MissingExactImage=160; nestedScopeUnsupported=0; truncated=1x512; statuses=0/9/1') {
+            throw 'Freshest-run PE role-set v5 pins, seed binding, generic TypeSpecification/nested TypeRef lowering, bounds or conservative statuses changed.'
+        }
+        Write-Host 'Freshest-run PE role-set v5 verified: 740 bounded generic TypeSpecification decodes, nested scope refusals cleared, 9 Partial and 1 Unknown unchanged.'
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'targetCscAnalyzerReconciliation') {
+        $targetCscPin = $index.freshestAvailableRun.targetCscAnalyzerReconciliation
+        $targetCscPath = Assert-FilePin $latestCoreRoot $targetCscPin.report 'Freshest-run target/Csc analyzer reconciliation report'
+        $targetCsc = Get-Content -LiteralPath $targetCscPath -Raw | ConvertFrom-Json
+        $targetCscTestPath = Assert-FilePin $latestCoreRoot $targetCscPin.focusedTestLog 'Freshest-run target/Csc reconciliation focused test log'
+        $targetCscTest = Get-Content -LiteralPath $targetCscTestPath -Raw
+        $targetCscInputPath = Resolve-ContainedFile $latestRoot $latestManifest.cscInputs.path 'Freshest-run target/Csc reconciliation Csc inputs'
+        $targetCscInputs = Get-Content -LiteralPath $targetCscInputPath -Raw | ConvertFrom-Json
+        $targetCscRows = @($targetCsc.rows)
+        $targetCscInputsRows = @($targetCscInputs.analyzers)
+        if ($targetCsc.schema -ne 'circuitweave.csharp-hls-target-csc-analyzer-reconciliation/v1' -or
+            $targetCsc.qualification -ne 'DiagnosticOnly' -or $targetCsc.admission -ne 'NotAdmitted' -or
+            $targetCsc.runId -ne $latestManifest.runId -or $targetCsc.runId -ne $targetCscPin.runId -or
+            $targetCsc.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $targetCsc.projectCaptureSha256 -ne $latestManifest.sdkProjectCapture.sha256 -or
+            $targetCsc.projectAssetsSha256 -ne $latestManifest.projectAssets.sha256 -or
+            $targetCsc.cscInputCaptureSha256 -ne $latestManifest.cscInputs.sha256 -or
+            $targetCsc.targetInventorySha256 -ne $index.freshestAvailableRun.targetResolvedAnalyzerInventory.sha256 -or
+            $targetCsc.cscAnalyzerRootCount -ne 10 -or $targetCsc.targetAnalyzerRowCount -ne 11 -or
+            $targetCsc.cscRootsWithByteMatches -ne 10 -or $targetCsc.cscRootsWithUniqueByteMatches -ne 9 -or
+            $targetCsc.cscRootsWithSuffixPathMatches -ne 10 -or
+            $targetCsc.restoreRequested -ne $false -or $targetCsc.coreCompileRequested -ne $false -or
+            $targetCsc.cscRequested -ne $false -or $targetCsc.cscConsumption -ne 'NotEstablished' -or
+            $targetCscRows.Count -ne 10 -or $targetCscInputsRows.Count -ne 10 -or
+            $targetCscPin.qualification -ne 'DiagnosticOnly' -or $targetCscPin.admission -ne 'NotAdmitted' -or
+            $targetCscPin.cscConsumption -ne 'NotEstablished' -or
+            $targetCsc.claimLimits -notmatch 'No role, callback, dependency-closure, or admission claim is made\.' -or
+            $targetCscTest -notmatch 'PASS target/Csc analyzer diagnostic reconciliation: roots=10/10 have SHA\+length matches, unique=9, suffixPath=10; CoreCompile/Csc not requested') {
+            throw 'Freshest-run target/Csc analyzer reconciliation pins or diagnostic-only fields changed.'
+        }
+        $unmatchedTargetCscRows = @()
+        for ($targetCscIndex = 0; $targetCscIndex -lt 10; $targetCscIndex++) {
+            $targetCscRow = $targetCscRows[$targetCscIndex]
+            $targetCscInputRow = $targetCscInputsRows[$targetCscIndex]
+            if ($targetCscRow.CscRelativePath -cne $targetCscInputRow.Path -or
+                $targetCscRow.ByteLength -ne $targetCscInputRow.bytes -or
+                $targetCscRow.Sha256 -cne $targetCscInputRow.Sha256) {
+                $unmatchedTargetCscRows += $targetCscIndex
+            }
+        }
+        if ($unmatchedTargetCscRows.Count -ne 0) {
+            throw 'Freshest-run target/Csc reconciliation rows no longer exactly match captured Csc analyzer paths/bytes.'
+        }
+        Write-Host 'Freshest-run target/Csc reconciliation verified: 10 roots, 11 rows, 10 byte and suffix matches, 9 unique bytes; no CoreCompile/Csc or consumption claim.'
+    }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'hardwareBridgeRetainedAnalyzerCapture') {
+        $hbRetained = $index.freshestAvailableRun.hardwareBridgeRetainedAnalyzerCapture
+        $hbReceiptPath = Assert-FilePin $latestCoreRoot $hbRetained.receipt 'Freshest-run HardwareBridge retained analyzer receipt'
+        $hbVerificationPath = Assert-FilePin $latestCoreRoot $hbRetained.verification 'Freshest-run Core retained analyzer verification'
+        $hbReceipt = Get-Content -LiteralPath $hbReceiptPath -Raw | ConvertFrom-Json
+        $hbVerification = Get-Content -LiteralPath $hbVerificationPath -Raw | ConvertFrom-Json
+        $hbBundle = Split-Path -Parent $hbReceiptPath
+        $hbRunManifestPath = Resolve-ContainedFile $hbBundle 'run-manifest.json' 'Retained analyzer copied run manifest'
+        $hbCscPath = Resolve-ContainedFile $hbBundle 'csc-input-capture.json' 'Retained analyzer copied Csc inputs'
+        $hbCrossPath = Resolve-ContainedFile $hbBundle 'analyzer-crosswalk.json' 'Retained analyzer copied Csc crosswalk'
+        $hbResponsePath = Resolve-ContainedFile $hbBundle 'csc-response.rsp' 'Retained analyzer copied response'
+        $hbLaunchPath = Resolve-ContainedFile $hbBundle 'csc-launch-observation.jsonl' 'Retained analyzer copied launch observation'
+        $hbRunManifest = Get-Content -LiteralPath $hbRunManifestPath -Raw | ConvertFrom-Json
+        $hbCsc = Get-Content -LiteralPath $hbCscPath -Raw | ConvertFrom-Json
+        $hbCross = Get-Content -LiteralPath $hbCrossPath -Raw | ConvertFrom-Json
+        $originalCscPath = Resolve-ContainedFile $latestRoot $latestManifest.cscInputs.path 'Original retained-run Csc inputs'
+        $originalCsc = Get-Content -LiteralPath $originalCscPath -Raw | ConvertFrom-Json
+        if ($hbReceipt.schema -ne 'hybridcpu.hardwarebridge.csc-analyzer-retained-capture/v1' -or
+            $hbReceipt.status -ne 'RetainedDiagnosticCaptureComplete' -or $hbReceipt.qualification -ne 'DiagnosticOnly' -or
+            $hbReceipt.runId -ne $latestManifest.runId -or $hbReceipt.crosswalkAcceptance -ne 'Refused' -or
+            $hbReceipt.dependencyClosure -ne 'NotEvaluated' -or
+            $hbVerification.schema -ne 'circuitweave.csharp-hls-hb-retained-analyzer-capture-verification/v1' -or
+            $hbVerification.status -ne 'PassedDiagnosticOnly' -or $hbVerification.admission -ne 'NotAdmitted' -or
+            $hbVerification.runId -ne $latestManifest.runId -or $hbVerification.receiptSha256 -ne $hbRetained.receipt.sha256 -or
+            $hbVerification.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+            $hbVerification.cscInputsSha256 -ne $latestManifest.cscInputs.sha256 -or
+            $hbVerification.crosswalkSha256 -ne $latestManifest.cscAnalyzerCrosswalk.sha256 -or
+            $hbVerification.responseSha256 -ne $latestManifest.cscLaunchResponse.sha256 -or
+            $hbVerification.launchObservationSha256 -ne $latestManifest.cscLaunchObservationLog.sha256 -or
+            $hbVerification.cscAnalyzerRowsCoverage -ne 'Complete' -or $hbVerification.crosswalkAcceptance -ne 'Refused' -or
+            $hbVerification.crosswalkAccepted -ne $false -or $hbVerification.dependencyClosure -ne 'NotEvaluated' -or
+            $hbVerification.sdkClosureComplete -ne $false -or $hbVerification.analyzerCount -ne 10 -or
+            $hbVerification.totalAnalyzerBytes -ne 8533512 -or $hbRetained.sdkClosureComplete -ne $false -or
+            $hbRunManifest.runId -ne $latestManifest.runId -or $hbCross.status -ne 'Refused' -or $hbCross.accepted -ne $false -or
+            $hbCross.generatorInputs.DependencyClosure -ne 'NotEvaluated' -or @($hbCsc.analyzers).Count -ne 10 -or
+            @($originalCsc.analyzers).Count -ne 10 -or @($hbCross.generatorInputs.Analyzers).Count -ne 10 -or
+            @($hbReceipt.analyzers).Count -ne 10 -or @($hbVerification.analyzerRows).Count -ne 10) {
+            throw 'Freshest-run retained analyzer bundle/verification pins or DiagnosticOnly limits changed.'
+        }
+        $unmatchedRetainedAnalyzerRows = @()
+        for ($retainedIndex = 0; $retainedIndex -lt 10; $retainedIndex++) {
+            $bundleRow = $hbVerification.analyzerRows[$retainedIndex]
+            $cscRow = $hbCsc.analyzers[$retainedIndex]
+            $originalRow = $originalCsc.analyzers[$retainedIndex]
+            $crossRow = $hbCross.generatorInputs.Analyzers[$retainedIndex]
+            $receiptRow = $hbReceipt.analyzers[$retainedIndex]
+            $artifactPath = Resolve-ContainedFile $hbBundle $bundleRow.artifact 'Retained analyzer image'
+            $artifactSha = (Get-FileHash -LiteralPath $artifactPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $artifactBytes = (Get-Item -LiteralPath $artifactPath).Length
+            if ($bundleRow.ordinal -ne $retainedIndex -or $bundleRow.cscInputPath -cne $cscRow.Path -or
+                $bundleRow.cscInputPath -cne $originalRow.Path -or $bundleRow.byteLength -ne $cscRow.bytes -or
+                $bundleRow.byteLength -ne $originalRow.bytes -or $bundleRow.sha256 -cne $cscRow.Sha256 -or
+                $bundleRow.sha256 -cne $originalRow.Sha256 -or $crossRow.CscPath -cne $cscRow.Path -or
+                $crossRow.ByteLength -ne $cscRow.bytes -or $crossRow.Sha256 -cne $cscRow.Sha256 -or
+                $receiptRow.artifact -cne $bundleRow.artifact -or $receiptRow.artifactSha256 -cne $bundleRow.sha256 -or
+                $artifactBytes -ne $bundleRow.byteLength -or $artifactSha -cne $bundleRow.sha256) { $unmatchedRetainedAnalyzerRows += $retainedIndex }
+        }
+        if ($unmatchedRetainedAnalyzerRows.Count -ne 0) { throw 'Retained analyzer bytes do not exactly join original and copied ordered Csc/Crosswalk rows.' }
+        Write-Host 'Freshest-run HardwareBridge retained capture/Core reader pair verified: exact response and 10 analyzer bytes; crosswalk remains Refused, dependency closure NotEvaluated, execution/output unestablished.'
     }    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'diagnosticCrosswalkV2') {
         $latestCrosswalkPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.diagnosticCrosswalkV2 'Freshest-run DiagnosticOnly v2 crosswalk'
         $latestReceiptPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.diagnosticCrosswalkReceipt 'Freshest-run DiagnosticOnly v2 receipt'
@@ -909,5 +1692,3 @@ if ($OpenHistoricalPublication) {
 
 Write-Host 'No GUI, compiler, MLIR, RTL, or native tool was launched. Pass -OpenHistoricalPublication only to open the historical publication explicitly.'
 exit 0
-
-
