@@ -35,19 +35,9 @@ internal static class Program
 
         bool exactRun = args.Length == 2 && args[0] == "--exact-run";
         if (args.Length != 0 && !exactRun)
-            throw new ArgumentException("Usage: CandidatePublicationBoundary.Smoke [--exact-run <run-dir>]");
+            throw new ArgumentException("Usage: CandidatePublicationBoundary.Smoke [--exact-run <evidence-index.json>]");
 
-        const string freshRunId = "20261209T163336031Z-a4311cf255964b2daf7ecf5508ccbc13";
-        const string freshRequestSha = "fe3eccdde24ab8015202c493d1a8cb79e7175c8e4a94c15298d34cd8c96223ed";
-        const string freshRunManifestSha = "425c07fd84c138fdbe3655f9ae77c14f63f7af70c9cbfec3f4f0b167cb5da2cb";
-        const string freshCandidateHandoffSha = "c4fe355973f8089462b278306d736ad07d1d3e87f0bf0fa5803e81e0ee4d21c5";
-        var expected = exactRun
-            ? new PrototypeCandidateHandoffExpectationV2(freshRequestSha,
-                "66988f2a678119c513af14c995aa9c569d77fc5916e46e06c0eaba0a08400805",
-                "Utils.cs", "emu8080.Core.Utils", "GetLow(System.UInt16):System.Byte",
-                "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6",
-                "d50388f15ecbdc575e326f600416bd6207342a2be8cbc262faefe8dea69a349a")
-            : new PrototypeCandidateHandoffExpectationV2(
+        var expected = new PrototypeCandidateHandoffExpectationV2(
                 "6db19cd061def462749567a598cdfbc02ba36b20f5951df9512f10deaabbbade",
                 "2b683885b75fed35339b020296989d57fab913a8a74824ce872dc40de54d9d21",
                 "emu8080.Core/Utils.cs", "emu8080.Core.Utils", "GetLow(System.UInt16):System.Byte",
@@ -56,7 +46,20 @@ internal static class Program
         byte[] handoffBytes;
         if (exactRun)
         {
-            string runDirectory = Path.GetFullPath(args[1]);
+            string evidenceIndexPath = Path.GetFullPath(args[1]);
+            string indexDirectory = Path.GetDirectoryName(evidenceIndexPath)!;
+            using var evidenceIndex = JsonDocument.Parse(await File.ReadAllBytesAsync(evidenceIndexPath));
+            JsonElement indexRoot = evidenceIndex.RootElement;
+            JsonElement latest = indexRoot.GetProperty("freshestAvailableRun");
+            string runId = latest.GetProperty("runId").GetString() ?? throw new InvalidDataException("Evidence index runId is missing.");
+            string coreRoot = Path.GetFullPath(Path.Combine(indexDirectory,
+                indexRoot.GetProperty("coreRepositoryRelativePath").GetString() ?? throw new InvalidDataException("Core repository path is missing.")));
+            string runDirectory = Path.GetFullPath(Path.Combine(coreRoot,
+                latest.GetProperty("runDirectoryRelativePath").GetString() ?? throw new InvalidDataException("Run directory is missing.")));
+            string relativeRunDirectory = Path.GetRelativePath(coreRoot, runDirectory);
+            if (relativeRunDirectory == ".." || relativeRunDirectory.StartsWith(".." + Path.DirectorySeparatorChar,
+                    StringComparison.Ordinal) || Path.IsPathRooted(relativeRunDirectory))
+                throw new InvalidDataException("Evidence index run directory escapes the pinned Core repository.");
             byte[] manifestBytes = await File.ReadAllBytesAsync(Path.Combine(runDirectory, "run-manifest.json"));
             byte[] roslynBytes = await File.ReadAllBytesAsync(Path.Combine(runDirectory, "roslyn-result.json"));
             byte[] requestBytes = await File.ReadAllBytesAsync(Path.Combine(runDirectory, "roslyn-request.json"));
@@ -67,15 +70,40 @@ internal static class Program
             using var roslyn = JsonDocument.Parse(roslynBytes);
             var manifestRoot = manifest.RootElement;
             var roslynRoot = roslyn.RootElement;
+            JsonElement indexedManifest = latest.GetProperty("runManifest");
+            JsonElement indexedHandoff = latest.GetProperty("candidateHandoff");
+            JsonElement indexedInputs = latest.GetProperty("cscInputs");
+            string runManifestSha = Sha256(manifestBytes);
+            string requestSha = Sha256(requestBytes);
+            string handoffSha = Sha256(handoffBytes);
+            string sourceInventorySha = Sha256(sourceInventoryBytes);
+            string sourceInventoryRelative = indexedInputs.GetProperty("path").GetString()!;
+            JsonElement binding = roslynRoot.GetProperty("prototypeBinding");
+            string sourceSnapshotSha = binding.GetProperty("SourceSnapshotSha256").GetString()!;
+            string sourcePath = binding.GetProperty("SourcePath").GetString()!;
+            string declaringType = binding.GetProperty("DeclaringType").GetString()!;
+            string methodSignature = binding.GetProperty("MethodSignature").GetString()!;
+            string sourceFileSha = binding.GetProperty("SourceFileSha256").GetString()!;
+            string selectedSymbolSha = binding.GetProperty("SelectedSymbolSha256").GetString()!;
+            expected = new PrototypeCandidateHandoffExpectationV2(requestSha, sourceSnapshotSha,
+                sourcePath, declaringType, methodSignature, sourceFileSha, selectedSymbolSha);
+            Check(indexedManifest.GetProperty("path").GetString() == "run-manifest.json" &&
+                indexedManifest.GetProperty("byteLength").GetInt64() == manifestBytes.Length &&
+                indexedManifest.GetProperty("sha256").GetString() == runManifestSha &&
+                manifestRoot.GetProperty("runId").GetString() == runId &&
+                manifestRoot.GetProperty("schema").GetString() == "circuitweave.8080-captured-run/v7" &&
+                requestSha == roslynRoot.GetProperty("requestSha256").GetString(),
+                "latest index manifest and Roslyn request bytes are joined by observed hashes");
+            Check(indexedHandoff.GetProperty("byteLength").GetInt64() == handoffBytes.Length &&
+                indexedHandoff.GetProperty("sha256").GetString() == handoffSha &&
+                indexedInputs.GetProperty("byteLength").GetInt64() == sourceInventoryBytes.Length &&
+                indexedInputs.GetProperty("sha256").GetString() == sourceInventorySha &&
+                sourceInventoryRelative == "csc-inputs/csc-input-capture.json",
+                "latest evidence-index handoff and source-capture pins match actual bytes");
             StudioCSharpHlsCandidatePublicationExpectationV1 publicationPins = new(
-                freshRunId, freshRunManifestSha, freshRequestSha, freshCandidateHandoffSha,
+                runId, runManifestSha, requestSha, handoffSha,
                 expected.SourceSnapshotSha256, expected.SourcePath, expected.DeclaringType,
                 expected.MethodSignature, expected.SourceFileSha256, expected.SelectedSymbolSha256);
-            Check(Sha256(manifestBytes) == freshRunManifestSha &&
-                manifestRoot.GetProperty("runId").GetString() == freshRunId &&
-                Sha256(requestBytes) == freshRequestSha,
-                "exact-run selector, manifest and Roslyn request bytes match caller-owned fresh-run pins");
-            string handoffSha = Sha256(handoffBytes);
             string roslynSha = Sha256(roslynBytes);
             var handoffPin = manifestRoot.GetProperty("candidateHandoff");
             var roslynPin = manifestRoot.GetProperty("roslynResult");
@@ -96,13 +124,13 @@ internal static class Program
             StudioCSharpHlsCandidatePublicationV1 candidatePublication = CSharpHlsCandidatePublicationReaderV1.Read(
                 manifestBytes, requestBytes, sourceInventoryBytes, roslynBytes, handoffBytes, publicationPins);
             Check(candidatePublication.Schema == CSharpHlsCandidatePublicationReaderV1.Schema &&
-                candidatePublication.Status == "CandidateOnly" && candidatePublication.RunId == freshRunId &&
-                candidatePublication.RequestSha256 == freshRequestSha &&
+                candidatePublication.Status == "CandidateOnly" && candidatePublication.RunId == runId &&
+                candidatePublication.RequestSha256 == requestSha &&
                 candidatePublication.SourceInventorySha256 == Sha256(sourceInventoryBytes) &&
-                candidatePublication.CandidateHandoffSha256 == freshCandidateHandoffSha &&
-                candidatePublication.SourcePath == "Utils.cs" &&
-                candidatePublication.MethodSignature == "GetLow(System.UInt16):System.Byte",
-                "exact latest run passes the pinned pre-UI CandidateOnly contract reader");
+                candidatePublication.CandidateHandoffSha256 == handoffSha &&
+                candidatePublication.SourcePath == sourcePath &&
+                candidatePublication.MethodSignature == methodSignature,
+                "latest indexed run passes the pre-UI CandidateOnly contract reader");
             Check(candidatePublication.SourceRevision == "NotEstablished" &&
                 candidatePublication.CanonicalHwirStatus == "NotRun" &&
                 candidatePublication.RtlStatus == "NotRun" && candidatePublication.RtlMapping == "Unmapped" &&
