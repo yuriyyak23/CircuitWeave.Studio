@@ -52,6 +52,52 @@ internal static class SimulationWorkspaceLayoutSmoke
                 !SimulationWorkspaceLayoutProjection.ResolveBrowserAfterReveal(compact, false, false),
                 "reveal or removal never reopens a hidden signal browser");
         }
+        object session = new();
+        object index = new();
+        WaveformTickWindow window = new(0, 100);
+        SimulationExactPageScope? original = SimulationExactPageScope.Resolve(null,
+            session, 1, index, "top.a", window, false);
+        SimulationExactPageScope? unchanged = SimulationExactPageScope.Resolve(original,
+            session, 1, index, "top.a", window, false);
+        Check(original is not null && ReferenceEquals(original, unchanged) &&
+            SimulationExactPageScope.CanPublish(original, unchanged, false, false),
+            "unchanged exact page scope retains the live query token");
+        SimulationExactPageScope? otherSignal = SimulationExactPageScope.Resolve(original,
+            session, 1, index, "top.b", window, false);
+        Check(otherSignal is not null && !SimulationExactPageScope.CanPublish(original, otherSignal, false, false),
+            "signal change refuses previous exact page and diagnostics");
+        SimulationExactPageScope? back = SimulationExactPageScope.Resolve(otherSignal,
+            session, 1, index, "top.a", window, false);
+        Check(back is not null && !SimulationExactPageScope.CanPublish(original, back, false, false),
+            "A-B-A selection does not resurrect the first query");
+        foreach (SimulationExactPageScope? changed in new[]
+        {
+            SimulationExactPageScope.Resolve(original, new object(), 1, index, "top.a", window, false),
+            SimulationExactPageScope.Resolve(original, session, 2, index, "top.a", window, false),
+            SimulationExactPageScope.Resolve(original, session, 1, new object(), "top.a", window, false),
+            SimulationExactPageScope.Resolve(original, session, 1, index, "top.A", window, false),
+            SimulationExactPageScope.Resolve(original, session, 1, index, "top.a", new(1, 100), false),
+            SimulationExactPageScope.Resolve(original, session, 1, index, "top.a", new(0, 101), false)
+        })
+        {
+            Check(changed is not null && !SimulationExactPageScope.CanPublish(original, changed, false, false),
+                "session/revision/index/exact case/window changes reject the old completion");
+        }
+        foreach (SimulationExactPageScope? absent in new[]
+        {
+            SimulationExactPageScope.Resolve(original, null, 1, index, "top.a", window, false),
+            SimulationExactPageScope.Resolve(original, session, 1, null, "top.a", window, false),
+            SimulationExactPageScope.Resolve(original, session, 1, index, null, window, false),
+            SimulationExactPageScope.Resolve(original, session, 1, index, "top.a", window, true)
+        })
+        {
+            Check(absent is null && !SimulationExactPageScope.CanPublish(original, absent, false, false),
+                "missing or stale scope refuses exact page publication");
+        }
+        Check(!SimulationExactPageScope.CanPublish(original, unchanged, true, false) &&
+            !SimulationExactPageScope.CanPublish(original, unchanged, false, true) &&
+            !SimulationExactPageScope.CanPublish(null, null, false, false),
+            "canceled, stale and absent queries cannot publish even on equal scope");
         return checks;
     }
 }
