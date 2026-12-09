@@ -59,11 +59,19 @@ public static class PhysicalWorkspaceProjection
     public const int MaxInspectedArtifacts = 4096;
     public const int MaxVisibleCandidates = 32;
 
+    // Mirror existing loader preview-slot ceilings, not new wire limits.
+    public const int MaxPhysicalReportPreviews = 8;
+    public const int MaxYosysNetlistPreviews = 4;
+    private const int MaxPhysicalReportPreviewBytes = 256 * 1024;
+
+    private static bool WithinInventoryBudget(StudioWorkspaceSession session) =>
+        session.Artifacts.Count <= MaxInspectedArtifacts &&
+        session.Project.Artifacts.Count <= MaxInspectedArtifacts;
+
     public static PhysicalRtlExperimentInput? FindRtlExperimentInput(
         StudioWorkspaceSession? session, bool stale)
     {
-        if (session is null || stale || session.Artifacts.Count > MaxInspectedArtifacts ||
-            session.Project.Artifacts.Count > MaxInspectedArtifacts)
+        if (session is null || stale || !WithinInventoryBudget(session))
             return null;
 
         if (session.SelectedCSharpHlsRootId is { } selectedRootId)
@@ -132,39 +140,58 @@ public static class PhysicalWorkspaceProjection
     public static StudioPhysicalReportPreview? FindCapturedPreview(
         StudioWorkspaceSession? session, PhysicalReportCandidate? candidate, bool stale)
     {
-        if (session is null || candidate is null || stale ||
-            session.Artifacts.Count > MaxInspectedArtifacts ||
-            !candidate.Inspection.StartsWith("Inspected bytes only", StringComparison.Ordinal))
+        if (session is null || candidate is null || stale || !WithinInventoryBudget(session) ||
+            session.PhysicalReportPreviews is not { Count: <= MaxPhysicalReportPreviews } captured)
             return null;
-        StudioArtifactInspection[] matches = session.Artifacts.Take(MaxInspectedArtifacts).Where(x =>
-            x.Artifact.Id == candidate.ArtifactId && IsKnownPhysicalCandidate(x.Artifact) &&
-            x.ActualSize == candidate.ObservedBytes &&
-            string.Equals(x.ActualSha256, candidate.ObservedSha256, StringComparison.OrdinalIgnoreCase) &&
-            HasExactManifestMembership(session, x)).ToArray();
-        if (matches.Length != 1) return null;
-        StudioPhysicalReportPreview[] previews = session.PhysicalReportPreviews?
-            .Where(x => x.ArtifactId == candidate.ArtifactId && x.Size == candidate.ObservedBytes &&
-                string.Equals(x.Sha256, candidate.ObservedSha256, StringComparison.OrdinalIgnoreCase))
-            .Take(2).ToArray() ?? [];
-        return previews.Length == 1 ? previews[0] : null;
+
+        // Resolve by ID across roles before comparing any scalar pins.
+        StudioArtifactInspection[] matches = session.Artifacts.Where(x =>
+            x.Artifact.Id == candidate.ArtifactId).Take(2).ToArray();
+        if (matches.Length != 1 || !IsKnownPhysicalCandidate(matches[0].Artifact) ||
+            !HasExactManifestMembership(session, matches[0]))
+            return null;
+
+        StudioArtifactInspection item = matches[0];
+        // Reconstruct the exact passive row instead of trusting an "Inspected"
+        // string or a matching subset of fields supplied by the caller.
+        if (candidate != Candidate(item, false, false, false, true) ||
+            session.Artifacts.Where(x => IsKnownPhysicalCandidate(x.Artifact) &&
+                string.Equals(x.ActualSha256, item.ActualSha256,
+                    StringComparison.OrdinalIgnoreCase)).Take(2).Count() != 1)
+            return null;
+
+        // Conflicting records with the same ID cannot disappear behind pin filters.
+        StudioPhysicalReportPreview[] previews = captured.Where(x =>
+            x.ArtifactId == item.Artifact.Id).Take(2).ToArray();
+        if (previews.Length != 1 || previews[0].Size != item.ActualSize ||
+            !string.Equals(previews[0].Sha256, item.ActualSha256, StringComparison.OrdinalIgnoreCase))
+            return null;
+        StudioPhysicalReportPreview preview = previews[0];
+        if (preview.Text is { } text &&
+            (preview.UnavailableReason is not null || preview.Size > MaxPhysicalReportPreviewBytes ||
+             text.Length > MaxPhysicalReportPreviewBytes))
+            return null;
+        return preview;
     }
 
     public static StudioYosysNetlistPreview? FindUniqueYosysNetlistPreview(
         StudioWorkspaceSession? session, bool stale)
     {
-        if (session is null || stale || session.Artifacts.Count > MaxInspectedArtifacts) return null;
-        StudioArtifactInspection[] netlists = session.Artifacts.Take(MaxInspectedArtifacts)
+        if (session is null || stale || !WithinInventoryBudget(session) ||
+            session.YosysNetlistPreviews is not { Count: <= MaxYosysNetlistPreviews } captured)
+            return null;
+        StudioArtifactInspection[] netlists = session.Artifacts
             .Where(x => x.Artifact.Kind == StudioArtifactKind.YosysNetlist)
             .Take(2).ToArray();
         if (netlists.Length != 1 ||
             !string.Equals(netlists[0].Artifact.MediaType, "application/json", StringComparison.Ordinal) ||
             !HasExactManifestMembership(session, netlists[0])) return null;
         StudioArtifactInspection netlist = netlists[0];
-        StudioYosysNetlistPreview[] previews = session.YosysNetlistPreviews?
-            .Where(x => x.ArtifactId == netlist.Artifact.Id && x.Size == netlist.ActualSize &&
-                string.Equals(x.Sha256, netlist.ActualSha256, StringComparison.OrdinalIgnoreCase))
-            .Take(2).ToArray() ?? [];
-        return previews.Length == 1 ? previews[0] : null;
+        StudioYosysNetlistPreview[] previews = captured.Where(x =>
+            x.ArtifactId == netlist.Artifact.Id).Take(2).ToArray();
+        return previews.Length == 1 && previews[0].Size == netlist.ActualSize &&
+            string.Equals(previews[0].Sha256, netlist.ActualSha256, StringComparison.OrdinalIgnoreCase)
+                ? previews[0] : null;
     }
 
     public static PhysicalWorkspaceData Build(StudioWorkspaceSession? session, bool stale)
@@ -180,7 +207,7 @@ public static class PhysicalWorkspaceProjection
         // The StudioWorkspaceLoader alone admits this immutable session. Never
         // re-open files, guess a report from a path, or scan an unbounded inventory.
         StudioArtifactInspection[] inspected = session.Artifacts.Take(MaxInspectedArtifacts).ToArray();
-        bool incomplete = session.Artifacts.Count > MaxInspectedArtifacts;
+        bool incomplete = !WithinInventoryBudget(session);
         StudioArtifactInspection[] netlists = inspected.Where(a =>
             a.Artifact.Kind == StudioArtifactKind.YosysNetlist).ToArray();
         StudioArtifactInspection[] rtlCandidates = inspected.Where(a =>
@@ -198,8 +225,8 @@ public static class PhysicalWorkspaceProjection
 
         // Without a producer-published target/run reference, multiple netlists
         // cannot be disambiguated by their individually valid bytes or names.
-        bool uniqueNetlist = netlists.Length == 1 && HasExactManifestMembership(session, netlists[0]);
-        bool uniqueRtlCandidate = rtlCandidates.Length == 1 &&
+        bool uniqueNetlist = !incomplete && netlists.Length == 1 && HasExactManifestMembership(session, netlists[0]);
+        bool uniqueRtlCandidate = !incomplete && rtlCandidates.Length == 1 &&
             HasExactManifestMembership(session, rtlCandidates[0]);
         PhysicalPrerequisiteState netlistState = stale ? PhysicalPrerequisiteState.Stale :
             incomplete ? PhysicalPrerequisiteState.Unknown :
@@ -226,7 +253,7 @@ public static class PhysicalWorkspaceProjection
             .Select(a => Candidate(a, stale, incomplete,
                 duplicateIds.Contains(a.Artifact.Id) ||
                 duplicateHashes.Contains(a.ActualSha256),
-                HasExactManifestMembership(session, a)))
+                !incomplete && HasExactManifestMembership(session, a)))
             .ToArray();
 
         PhysicalPrerequisite[] prerequisiteRows = new[]
@@ -314,10 +341,10 @@ public static class PhysicalWorkspaceProjection
         if (session is null) return new([], 0, 0, false, false);
         string filter = (query ?? "").Trim();
         if (filter.Length > 128)
-            return new([], 0, 0, session.Artifacts.Count > MaxInspectedArtifacts, true);
+            return new([], 0, 0, !WithinInventoryBudget(session), true);
         StudioArtifactInspection[] physical = session.Artifacts.Take(MaxInspectedArtifacts)
             .Where(x => IsKnownPhysicalCandidate(x.Artifact)).ToArray();
-        bool incomplete = session.Artifacts.Count > MaxInspectedArtifacts;
+        bool incomplete = !WithinInventoryBudget(session);
         HashSet<string> repeatedIds = physical.GroupBy(x => x.Artifact.Id, StringComparer.Ordinal)
             .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
         HashSet<string> repeatedHashes = physical.Where(x => IsSha256(x.ActualSha256))
@@ -335,7 +362,7 @@ public static class PhysicalWorkspaceProjection
             .Select(x => Candidate(x, stale, incomplete,
                 repeatedIds.Contains(x.Artifact.Id) ||
                 repeatedHashes.Contains(x.ActualSha256),
-                HasExactManifestMembership(session, x)))
+                !incomplete && HasExactManifestMembership(session, x)))
             .ToArray();
         return new(rows, matching.Length, current, incomplete, false);
     }
@@ -379,7 +406,7 @@ public static class PhysicalWorkspaceProjection
 
     private static bool HasExactManifestMembership(StudioWorkspaceSession session,
         StudioArtifactInspection inspection) =>
-        HasExactManifestIntegrity(inspection) &&
+        WithinInventoryBudget(session) && HasExactManifestIntegrity(inspection) &&
         session.Artifacts.Count(x => string.Equals(x.Artifact.Id, inspection.Artifact.Id,
             StringComparison.Ordinal)) == 1 &&
         session.Project.Artifacts.Count(x => string.Equals(x.Id, inspection.Artifact.Id,
