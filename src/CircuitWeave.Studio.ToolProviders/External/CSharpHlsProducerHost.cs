@@ -772,13 +772,13 @@ public static partial class CSharpHlsProducerHost
                 preview.SystemProfile, cancellationToken).ConfigureAwait(false);
             CSharpHlsFirtoolRuntimeSnapshot firtoolRuntime = await CSharpHlsFirtoolRuntimeSnapshot.CaptureAsync(
                 preview.Profile, cancellationToken).ConfigureAwait(false);
-            await VerifyWslFirtoolRuntimeAsync(processRunner ?? new BoundedProcessRunner(), preview.Profile,
-                firtoolRuntime, cancellationToken).ConfigureAwait(false);
-            if (!EqualDigest(producer.IdentitySha256, preview.ProducerIdentitySha256) ||
-                !EqualDigest(producer.SourceSnapshotSha256, preview.ProducerSourceSnapshotSha256) ||
-                !EqualDigest(system.IdentitySha256, preview.SystemIdentitySha256) ||
-                !EqualDigest(firtoolRuntime.IdentitySha256, preview.FirtoolRuntimeIdentitySha256))
-                throw new InvalidDataException("STALE: Core producer, WSL system, or firtool runtime changed after approval.");
+            await VerifyApprovedRuntimeBeforeProbeAsync(
+                new ApprovedRuntimePins(preview.ProducerIdentitySha256, preview.ProducerImageSha256,
+                    preview.ProducerSourceSnapshotSha256, preview.SystemIdentitySha256, preview.FirtoolRuntimeIdentitySha256),
+                new ApprovedRuntimePins(producer.IdentitySha256, producer.ImageIdentitySha256,
+                    producer.SourceSnapshotSha256, system.IdentitySha256, firtoolRuntime.IdentitySha256),
+                ct => VerifyWslFirtoolRuntimeAsync(processRunner ?? new BoundedProcessRunner(), preview.Profile,
+                    firtoolRuntime, ct), cancellationToken).ConfigureAwait(false);
 
             string runtimeRoot = Path.Combine(stageRoot, "runtime");
             string coreRoot = Path.Combine(runtimeRoot, "core");
@@ -1445,6 +1445,31 @@ public static partial class CSharpHlsProducerHost
         if (sources.Count > WslCgroupProcessRunner.MaximumReadOnlyBindDataSources)
             throw new InvalidDataException("Pinned firtool bind-data closure exceeds the bounded descriptor limit.");
         return Array.AsReadOnly(sources.ToArray());
+    }
+
+    // Internal sequencing seam for the already-approved run only. It does not issue approval,
+    // authorize preparation probes, or establish that a real process is isolated.
+    internal readonly record struct ApprovedRuntimePins(string Producer, string Image, string Source,
+        string System, string Firtool);
+
+    internal static async Task VerifyApprovedRuntimeBeforeProbeAsync(ApprovedRuntimePins approved,
+        ApprovedRuntimePins observed, Func<CancellationToken, Task> probe, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        static bool Matches(string? left, string? right) =>
+            left is { Length: 64 } && right is { Length: 64 } &&
+            left.All(Uri.IsHexDigit) && right.All(Uri.IsHexDigit) && EqualDigest(left, right);
+
+        if (!Matches(approved.Producer, observed.Producer) ||
+            !Matches(approved.Image, observed.Image) ||
+            !Matches(approved.Source, observed.Source) ||
+            !Matches(approved.System, observed.System) ||
+            !Matches(approved.Firtool, observed.Firtool))
+            throw new InvalidDataException("STALE: Core producer, WSL system, or firtool runtime changed after approval.");
+
+        cancellationToken.ThrowIfCancellationRequested();
+        await probe(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
     }
 
     private static async Task VerifyWslFirtoolRuntimeAsync(IToolProcessRunner runner,
