@@ -103,8 +103,19 @@ public static class BindingLockComparisonProjection
             return Block("S02_COMPARE_STALE: a lock does not match its own manifest/toolchain or binding pins.");
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (!ValidEntries(left, cancellationToken) || !ValidEntries(right, cancellationToken))
+        if (!TryOrdinalEntries(left, cancellationToken, out var leftEntries) ||
+            !TryOrdinalEntries(right, cancellationToken, out var rightEntries))
             return Block("S02_COMPARE_BYTES: malformed authoring lock entry pins.");
+
+        // Equal observed raw digests cannot describe contradictory typed facts.
+        // This is a local consistency check, not a byte re-read or execution lock.
+        if (string.Equals(a.ManifestSha256, b.ManifestSha256, StringComparison.OrdinalIgnoreCase) &&
+            (left.ManifestDigest != right.ManifestDigest || left.ToolchainDigest != right.ToolchainDigest))
+            return Block("S02_COMPARE_BYTES: equal raw manifest pins contradict canonical manifest/toolchain facts.");
+
+        if (string.Equals(a.LockSha256, b.LockSha256, StringComparison.OrdinalIgnoreCase) &&
+            !SameLockFacts(left, leftEntries, right, rightEntries, cancellationToken))
+            return Block("S02_COMPARE_BYTES: equal raw lock pins contradict typed lock facts.");
 
         // Local exact-ID context only: no join by source symbol, provider label, filename or HWIR name.
         // Fail closed for forged/mixed row inventories, including duplicate IDs or mismatched digests.
@@ -131,14 +142,14 @@ public static class BindingLockComparisonProjection
                 AuthoredManifestB = indexB.GetValueOrDefault(id)
             });
 
-        IOrderedEnumerable<string> allIds = left.Bindings.Keys.Concat(right.Bindings.Keys)
+        IOrderedEnumerable<string> allIds = leftEntries.Keys.Concat(rightEntries.Keys)
             .Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal);
         foreach (string id in allIds)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!left.Bindings.TryGetValue(id, out BindingLockDetails? before))
-                Add(id, BindingLockChange.Added, "Lock B only", null, right.Bindings[id]);
-            else if (!right.Bindings.TryGetValue(id, out BindingLockDetails? after))
+            if (!leftEntries.TryGetValue(id, out BindingLockDetails? before))
+                Add(id, BindingLockChange.Added, "Lock B only", null, rightEntries[id]);
+            else if (!rightEntries.TryGetValue(id, out BindingLockDetails? after))
                 Add(id, BindingLockChange.Removed, "Lock A only", before, null);
             else
             {
@@ -226,16 +237,42 @@ public static class BindingLockComparisonProjection
         string.Equals(document.TargetDigest, report.TargetDigest, StringComparison.Ordinal) &&
         string.Equals(document.SourceClosureDigest, report.SourceClosureDigest, StringComparison.Ordinal);
 
-    private static bool ValidEntries(BindingsLockDocument document, CancellationToken token)
+    private static bool TryOrdinalEntries(BindingsLockDocument document, CancellationToken token,
+        out Dictionary<string, BindingLockDetails> entries)
     {
+        // IReadOnlyDictionary does not promise its key comparer is ordinal.
+        // Index the enumerated exact IDs, never look them up through caller semantics.
+        entries = new Dictionary<string, BindingLockDetails>(StringComparer.Ordinal);
         foreach (var (id, value) in document.Bindings)
         {
             token.ThrowIfCancellationRequested();
-            if (string.IsNullOrWhiteSpace(id) || value is null ||
+            if (entries.Count >= MaxDiffRows || string.IsNullOrWhiteSpace(id) || value is null ||
                 !IsSha(value.SourceSymbolDigest) || !IsSha(value.SemanticContractDigest) ||
-                !IsSha(value.ImplementationDigest) || string.IsNullOrWhiteSpace(value.DeclaredStatus))
+                !IsSha(value.ImplementationDigest) || string.IsNullOrWhiteSpace(value.DeclaredStatus) ||
+                !entries.TryAdd(id, value))
                 return false;
         }
+        return entries.Count == document.Bindings.Count;
+    }
+
+    private static bool SameLockFacts(BindingsLockDocument left,
+        IReadOnlyDictionary<string, BindingLockDetails> leftEntries,
+        BindingsLockDocument right, IReadOnlyDictionary<string, BindingLockDetails> rightEntries,
+        CancellationToken token)
+    {
+        if (left.ManifestDigest != right.ManifestDigest ||
+            left.ToolchainDigest != right.ToolchainDigest ||
+            left.TargetDigest != right.TargetDigest ||
+            left.SourceClosureDigest != right.SourceClosureDigest ||
+            leftEntries.Count != rightEntries.Count)
+            return false;
+        foreach (var (id, value) in leftEntries)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!rightEntries.TryGetValue(id, out var other) || value != other)
+                return false;
+        }
+        token.ThrowIfCancellationRequested();
         return true;
     }
 
