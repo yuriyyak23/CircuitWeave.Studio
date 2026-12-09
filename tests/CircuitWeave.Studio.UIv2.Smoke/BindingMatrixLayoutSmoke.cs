@@ -37,6 +37,27 @@ internal static class BindingMatrixLayoutSmoke
                 BindingMatrixLayoutProjection.ResolveWidth(invalid, wide) == wide,
                 "invalid/unmeasured width preserves either previously measured layout");
         }
+        var stacked = new BindingWorkspaceLayout(wide, true);
+        var sideBySide = new BindingWorkspaceLayout(wide, false);
+        Check(BindingMatrixLayoutProjection.ResolveWorkspace(420, sideBySide) ==
+            new BindingWorkspaceLayout(compact, true), "narrow matrix and triage stack");
+        Check(BindingMatrixLayoutProjection.ResolveWorkspace(760, sideBySide) == stacked &&
+            BindingMatrixLayoutProjection.ResolveWorkspace(900, sideBySide) == stacked,
+            "wide matrix does not imply enough room for both triage panels");
+        Check(BindingMatrixLayoutProjection.ResolveWorkspace(999.99, sideBySide) == stacked &&
+            BindingMatrixLayoutProjection.ResolveWorkspace(1000, stacked) == sideBySide,
+            "triage uses its own exact fractional boundary");
+        Check(BindingMatrixLayoutProjection.ResolveWorkspace(1200, stacked) == sideBySide,
+            "wide triage keeps both columns");
+        foreach (double invalid in new[] { 0d, -1d, double.NaN,
+                     double.NegativeInfinity, double.PositiveInfinity })
+        {
+            Check(BindingMatrixLayoutProjection.ResolveWorkspace(invalid, stacked) == stacked &&
+                BindingMatrixLayoutProjection.ResolveWorkspace(invalid, sideBySide) == sideBySide &&
+                BindingMatrixLayoutProjection.ResolveWorkspace(invalid, new(compact, true)) ==
+                    new BindingWorkspaceLayout(compact, true),
+                "unmeasured size retains both layout decisions");
+        }
         Check(BindingMatrixLayoutProjection.DeclaredTiming(0, 1) == ("0", "1"),
             "zero latency and declared II are preserved independently");
         Check(BindingMatrixLayoutProjection.DeclaredTiming(3, 1) == ("3", "1") &&
