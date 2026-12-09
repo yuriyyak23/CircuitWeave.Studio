@@ -295,47 +295,80 @@ public sealed record OptimizationDocumentTabs(
     public const int MaxOpen = 8;
     public static OptimizationDocumentTabs Empty { get; } = new([], null, null);
 
-    private static bool Admitted(OptimizationViewerKey key,
+    /// <summary>Resolve one exact key in a bounded accepted catalog. A duplicate
+    /// artifact ID is ambiguous even if its digest or preview state differs.</summary>
+    public static OptimizationPreviewDocument? Resolve(OptimizationViewerKey? key,
+        IReadOnlyList<OptimizationPreviewDocument> documents, string? projectId, long revision)
+    {
+        if (key is null || !OptimizationWorkbenchProjector.ValidKey(key) ||
+            key.ProjectId != projectId || key.AcceptedRevision != revision ||
+            documents.Count > OptimizationPreviewProjector.MaxArtifacts)
+            return null;
+        OptimizationPreviewDocument? match = null;
+        foreach (OptimizationPreviewDocument doc in documents)
+        {
+            if (doc?.Key is not { } candidate ||
+                candidate.ProjectId != projectId || candidate.AcceptedRevision != revision)
+                return null;
+            if (candidate.ArtifactId != key.ArtifactId) continue;
+            if (match is not null || candidate != key) return null;
+            match = doc;
+        }
+        return match;
+    }
+
+    private static OptimizationPreviewDocument? Resolve(OptimizationViewerKey? key,
         IReadOnlyList<OptimizationPreviewDocument> documents) =>
-        documents.Count(d => d.Key == key) == 1;
+        key is null ? null : Resolve(key, documents, key.ProjectId, key.AcceptedRevision);
 
     private static bool Comparable(OptimizationViewerKey left, OptimizationViewerKey right,
         IReadOnlyList<OptimizationPreviewDocument> documents) =>
         OptimizationWorkbenchProjector.ComparableKeys(left, right) &&
-        Admitted(left, documents) && Admitted(right, documents) &&
-        documents.Count(d => d.Key.ProjectId == left.ProjectId &&
-            d.Key.AcceptedRevision == left.AcceptedRevision &&
-            d.Key.ArtifactId == left.ArtifactId) == 1 &&
-        documents.Count(d => d.Key.ProjectId == right.ProjectId &&
-            d.Key.AcceptedRevision == right.AcceptedRevision &&
-            d.Key.ArtifactId == right.ArtifactId) == 1 &&
-        documents.Any(d => d.Key == left && d.HasText) &&
-        documents.Any(d => d.Key == right && d.HasText);
+        Resolve(left, documents) is { HasText: true } &&
+        Resolve(right, documents) is { HasText: true };
+
+    /// <summary>Drop stale/ambiguous tabs and peers. Never silently choose another
+    /// active document during catalog replacement; explicit Close is different.</summary>
+    public OptimizationDocumentTabs Reconcile(IReadOnlyList<OptimizationPreviewDocument> documents,
+        string? projectId, long revision)
+    {
+        if (Open.Count > MaxOpen || documents.Count > OptimizationPreviewProjector.MaxArtifacts)
+            return Empty;
+        var open = Open.Where(k => Resolve(k, documents, projectId, revision) is not null)
+            .Distinct().ToArray();
+        var active = Active is { } a && open.Contains(a) ? a : null;
+        var peer = active is not null && Comparison is { } c &&
+            Comparable(active, c, documents) ? c : null;
+        return new(open, active, peer);
+    }
 
     public OptimizationDocumentTabs Select(OptimizationViewerKey key,
         IReadOnlyList<OptimizationPreviewDocument> documents)
     {
-        if (!Admitted(key, documents)) return this;
-        List<OptimizationViewerKey> open = Open.Where(k => Admitted(k, documents)).Distinct().ToList();
+        if (Resolve(key, documents) is null) return this;
+        var reconciled = Reconcile(documents, key.ProjectId, key.AcceptedRevision);
+        List<OptimizationViewerKey> open = reconciled.Open.ToList();
         if (!open.Contains(key))
         {
-            if (open.Count == MaxOpen) open.RemoveAt(0);
+            if (open.Count >= MaxOpen) open.RemoveAt(0);
             open.Add(key);
         }
         return new(open.AsReadOnly(), key,
-            Comparison is { } peer && Comparable(key, peer, documents) ? peer : null);
+            reconciled.Comparison is { } peer && Comparable(key, peer, documents) ? peer : null);
     }
 
     public OptimizationDocumentTabs PinComparison(OptimizationViewerKey key,
         IReadOnlyList<OptimizationPreviewDocument> documents) =>
-        Active is { } active && Comparable(active, key, documents)
-            ? this with { Comparison = key } : this;
+        Active is { } active && Open.Count <= MaxOpen && Open.Contains(active) &&
+        Comparable(active, key, documents)
+            ? Reconcile(documents, active.ProjectId, active.AcceptedRevision) with { Comparison = key }
+            : this;
 
     public OptimizationDocumentTabs SwapComparison(
         IReadOnlyList<OptimizationPreviewDocument> documents)
     {
         if (Active is not { } left || Comparison is not { } right ||
-            !Comparable(left, right, documents))
+            Open.Count > MaxOpen || !Open.Contains(left) || !Comparable(left, right, documents))
             return this;
 
         return Select(right, documents).PinComparison(left, documents);
@@ -344,12 +377,12 @@ public sealed record OptimizationDocumentTabs(
     public OptimizationDocumentTabs Close(OptimizationViewerKey key,
         IReadOnlyList<OptimizationPreviewDocument> documents)
     {
-        OptimizationViewerKey[] open = Open.Where(k => k != key && Admitted(k, documents)).ToArray();
-        OptimizationViewerKey? active = Active == key ? open.LastOrDefault() : Active;
-        OptimizationViewerKey? comparison = active is { } current &&
-            Comparison is { } peer && peer != key && Comparable(current, peer, documents)
-            ? peer : null;
-        return new(open, active, comparison);
+        var reconciled = Reconcile(documents, key.ProjectId, key.AcceptedRevision);
+        var open = reconciled.Open.Where(k => k != key).ToArray();
+        var active = reconciled.Active == key ? open.LastOrDefault() : reconciled.Active;
+        var peer = active is not null && reconciled.Comparison is { } c &&
+            c != key && Comparable(active, c, documents) ? c : null;
+        return new(open, active, peer);
     }
 }
 

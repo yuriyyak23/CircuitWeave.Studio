@@ -87,8 +87,11 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                             Props.Revision == revision && !Props.Stale)
                         {
                             setPrepared(result);
-                            OptimizationPreviewDocument? first = result.Documents.FirstOrDefault(d => d.HasText) ??
-                                result.Documents.FirstOrDefault();
+                            var selectable = result.Documents.Where(d =>
+                                OptimizationDocumentTabs.Resolve(d.Key, result.Documents,
+                                    session.Project.ProjectId, revision) is not null);
+                            OptimizationPreviewDocument? first = selectable.FirstOrDefault(d => d.HasText) ??
+                                selectable.FirstOrDefault();
                             setState(new OptimizationUiState(first is null
                                 ? OptimizationDocumentTabs.Empty
                                 : OptimizationDocumentTabs.Empty.Select(first.Key, result.Documents)));
@@ -103,11 +106,13 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
             ReferenceEquals(prepared.Session, session) &&
             prepared.Revision == revision && !Props.Stale
                 ? prepared.Documents : Array.Empty<OptimizationPreviewDocument>();
-        OptimizationPreviewDocument? current = documents.FirstOrDefault(
-            d => d.Key == stored.Tabs.Active);
-        OptimizationPreviewDocument? right = documents.FirstOrDefault(
-            d => d.HasText && d.Key == stored.Tabs.Comparison &&
-                 d.Key != current?.Key);
+        var admittedTabs = stored.Tabs.Reconcile(documents, session?.Project.ProjectId, revision);
+        OptimizationPreviewDocument? current = OptimizationDocumentTabs.Resolve(
+            admittedTabs.Active, documents, session?.Project.ProjectId, revision);
+        OptimizationPreviewDocument? right = OptimizationDocumentTabs.Resolve(
+            admittedTabs.Comparison, documents, session?.Project.ProjectId, revision);
+        bool IsCurrentPublication() => session is not null &&
+            ReferenceEquals(Props.Session, session) && Props.Revision == revision && !Props.Stale;
         int leftPage = current is null ? 0 :
             Math.Clamp(stored.LeftPage, 0, OptimizationPreviewProjector.PageCount(current) - 1);
         int rightPage = right is null ? 0 :
@@ -159,7 +164,11 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
 
         void Select(OptimizationViewerKey key, int line = 1)
         {
-            OptimizationDocumentTabs tabs = stored.Tabs.Select(key, documents);
+            if (!IsCurrentPublication()) return;
+            var target = OptimizationDocumentTabs.Resolve(key, documents, session?.Project.ProjectId, revision);
+            if (target is null || line < 1 ||
+                (target.HasText ? line > target.Lines.Count : line != 1)) return;
+            OptimizationDocumentTabs tabs = admittedTabs.Select(key, documents);
             if (tabs.Active != key) return;
             setState(stored with
             {
@@ -175,6 +184,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         }
         void Jump(int line)
         {
+            if (!IsCurrentPublication()) return;
             if (current is null || !current.HasText ||
                 line < 1 || line > current.Lines.Count)
             {
@@ -193,7 +203,8 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         }
         void JumpOffset()
         {
-            if (current is null || Props.Stale ||
+            if (!IsCurrentPublication()) return;
+            if (current is null ||
                 !int.TryParse(stored.DecodedOffset, out int offset))
             {
                 setState(stored with {
@@ -218,7 +229,8 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
         }
         void Copy()
         {
-            if (current is null || Props.Stale ||
+            if (!IsCurrentPublication()) return;
+            if (current is null ||
                 !int.TryParse(stored.CopyFirst, out int first) ||
                 !int.TryParse(stored.CopyLast, out int last) ||
                 !OptimizationWorkbenchProjector.TryCopyRange(current, first, last, out string text))
@@ -295,9 +307,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
             stored.MarkerPage, markers.Count, OptimizationNavigationProjection.MarkerRowsPerPage);
         var visibleMarkers = OptimizationNavigationProjection.Page(
             markers, markerPage, OptimizationNavigationProjection.MarkerRowsPerPage);
-        OptimizationViewerKey[] tabKeys = stored.Tabs.Open.Count == 0 && current is not null
-            ? new[] { current.Key }
-            : stored.Tabs.Open.Where(k => documents.Any(d => d.Key == k)).ToArray();
+        var tabKeys = admittedTabs.Open;
         OptimizationTextComparison? diff = stored.Mode == "Compare" &&
             current is { HasText: true } && right is not null
                 ? OptimizationWorkbenchProjector.ComparePage(current, right,
@@ -321,14 +331,38 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                 : diff.Rows
             : Array.Empty<OptimizationDiffRow>();
 
+        void Pin(OptimizationViewerKey key)
+        {
+            if (!IsCurrentPublication()) return;
+            var tabs = admittedTabs.PinComparison(key, documents);
+            if (tabs.Comparison != key) return;
+            setState(stored with {
+                Tabs = tabs, Mode = "Compare", RightPage = 0, SelectedRow = 0,
+                SelectedDiffRow = 0, DifferencesOnly = false,
+                Notice = "Independent captures only; no pass relation."
+            });
+        }
+
+        void CloseTab(OptimizationViewerKey key)
+        {
+            if (!IsCurrentPublication() || !admittedTabs.Open.Contains(key)) return;
+            setState(stored with {
+                Tabs = admittedTabs.Close(key, documents),
+                Mode = "Text", LeftPage = 0, RightPage = 0,
+                MarkerPage = 0, SelectedRow = 0, SelectedColumn = 0,
+                SelectedDiffRow = 0, DifferencesOnly = false,
+                CopyFirst = "1", CopyLast = "1", GoTo = "", DecodedOffset = ""
+            });
+        }
+
         void SwapDiff()
         {
             if (session is null || !ReferenceEquals(Props.Session, session) ||
                 revision != Props.Revision || Props.Stale)
                 return;
 
-            OptimizationDocumentTabs swapped = stored.Tabs.SwapComparison(documents);
-            if (swapped.Active is not { } newLeft || swapped.Active == stored.Tabs.Active)
+            OptimizationDocumentTabs swapped = admittedTabs.SwapComparison(documents);
+            if (swapped.Active is not { } newLeft || swapped.Active == admittedTabs.Active)
                 return;
             setState(stored with
             {
@@ -342,7 +376,8 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
 
         void CopyDiff()
         {
-            if (Props.Stale || diff is null ||
+            if (!IsCurrentPublication()) return;
+            if (diff is null ||
                 !OptimizationNavigationProjection.TryCopyDiffWindow(diff, out string text))
             {
                 setState(stored with { Notice = "Diff copy blocked: select two admitted captures." });
@@ -427,14 +462,11 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                     UiSafetyPolicy.Preview(document.Key.ArtifactId, 72) +
                                     " exact inspected SHA " + document.Key.Sha256)
                                 .WithKey("open:" + index),
-                            Button("⇄", () => setState(stored with
-                            {
-                                Tabs = stored.Tabs.PinComparison(document.Key, documents),
-                                Mode = "Compare", RightPage = 0, SelectedRow = 0,
-                                SelectedDiffRow = 0, DifferencesOnly = false,
-                                Notice = "Independent captures only; no pass relation."
-                            })).IsEnabled(document.HasText && current?.HasText == true &&
-                                document.Key != current.Key)
+                            Button("⇄", () => Pin(document.Key))
+                                .IsEnabled(current?.HasText == true &&
+                                    OptimizationDocumentTabs.Resolve(document.Key, documents,
+                                        session.Project.ProjectId, revision) is { HasText: true } &&
+                                    OptimizationWorkbenchProjector.ComparableKeys(current.Key, document.Key))
                                 .AutomationName("Pin independent right MLIR artifact " +
                                     UiSafetyPolicy.Preview(document.Key.ArtifactId, 72))
                                 .WithKey("right:" + index)
@@ -505,12 +537,7 @@ internal sealed class OptimizationWorkspacePage : Component<SessionPageProps>
                                     .AutomationName("MLIR document tab " + key.ArtifactId +
                                         " SHA " + key.Sha256)
                                     .WithKey("tab:" + index),
-                                Button("×", () => setState(stored with {
-                                    Tabs = stored.Tabs.Close(key, documents),
-                                    Mode = "Text", LeftPage = 0, RightPage = 0,
-                                    MarkerPage = 0, SelectedRow = 0, SelectedColumn = 0,
-                                    SelectedDiffRow = 0, DifferencesOnly = false
-                                })).AutomationName("Close MLIR document tab " +
+                                Button("×", () => CloseTab(key)).AutomationName("Close MLIR document tab " +
                                     key.ArtifactId).WithKey("close:" + index)
                             ).WithKey(key.ProjectId + ":" + key.AcceptedRevision + ":" +
                                 key.ArtifactId + ":" + key.Sha256))
