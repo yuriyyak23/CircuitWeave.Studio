@@ -211,10 +211,12 @@ public sealed record CSharpHlsHostReceipt(string Schema, string ApprovalNonce, s
 /// <summary>Consumes one exact approval grant and owns the staged run until publication admission.</summary>
 public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
 {
-    private int _approvalIssued;
-    private int _runStarted;
-    private int _transferred;
-    private int _disposed;
+    private enum PreviewState { Pending, Approved, Running, Terminal }
+
+    private readonly object _lifecycle = new();
+    private readonly TaskCompletionSource<Exception?> _terminal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private PreviewState _state;
+    private CSharpHlsRunApproval? _issuedApproval;
 
     internal CSharpHlsProducerRunPreview(string stageRoot, byte[] requestBytes, string requestSha256,
         CSharpHlsProducerRuntimeProfile profile, string producerIdentitySha256, string producerImageSha256,
@@ -265,32 +267,94 @@ public sealed class CSharpHlsProducerRunPreview : IAsyncDisposable
     public string Boundary => WslCgroupProcessRunner.BoundaryDescription +
         " · bubblewrap unshare-all · closed root filesystem · network namespace unshared";
 
-    /// <summary>Creates the only grant usable for this preview; a second approval is refused.</summary>
+    /// <summary>Creates the only grant usable for this live preview instance.</summary>
     public CSharpHlsRunApproval ApproveOnce()
     {
-        if (Interlocked.CompareExchange(ref _approvalIssued, 1, 0) != 0)
-            throw new InvalidOperationException("This C# HLS run preview has already been approved.");
-        return new CSharpHlsRunApproval(PreviewDigest, Guid.NewGuid().ToString("N"));
+        lock (_lifecycle)
+        {
+            if (_state != PreviewState.Pending)
+                throw new InvalidOperationException("This C# HLS run preview is already approved, running, or closed.");
+            CSharpHlsRunApproval approval = new(PreviewDigest, Guid.NewGuid().ToString("N"));
+            _issuedApproval = approval;
+            _state = PreviewState.Approved;
+            return approval;
+        }
     }
 
     internal bool TryBegin(CSharpHlsRunApproval approval)
     {
         ArgumentNullException.ThrowIfNull(approval);
-        if (!approval.Consume(PreviewDigest)) return false;
-        return Interlocked.CompareExchange(ref _runStarted, 1, 0) == 0;
+        lock (_lifecycle)
+        {
+            // A digest identifies content, not the originating preview. A foreign grant
+            // must not be consumed, even when both previews have identical digests.
+            if (_state != PreviewState.Approved || !ReferenceEquals(_issuedApproval, approval) ||
+                !approval.Consume(PreviewDigest))
+                return false;
+            _issuedApproval = null;
+            _state = PreviewState.Running;
+            return true;
+        }
     }
 
-    internal void TransferPublication() => Interlocked.Exchange(ref _transferred, 1);
-
-    public ValueTask DisposeAsync()
+    // Only the admitted run owns the stage while it is active. Its terminal path
+    // releases that ownership, or transfers it to the returned publication object.
+    internal void CompleteRun(bool publicationTransferred, Exception? leaseReleaseFailure = null)
     {
-        if (Interlocked.Exchange(ref _disposed, 1) == 0 && Volatile.Read(ref _transferred) == 0)
-            CSharpHlsProducerHost.RemoveStage(StageRoot);
-        return ValueTask.CompletedTask;
+        lock (_lifecycle)
+        {
+            if (_state != PreviewState.Running)
+                throw new InvalidOperationException("No active C# HLS run owns this preview.");
+            _state = PreviewState.Terminal;
+        }
+        FinishStage(remove: !publicationTransferred, leaseReleaseFailure);
+    }
+
+    private void FinishStage(bool remove, Exception? leaseReleaseFailure = null)
+    {
+        Exception? failure = null;
+        try
+        {
+            // Do not attempt stage deletion after a lease release failure.
+            if (leaseReleaseFailure is not null)
+                throw new ToolCleanupUnconfirmedException("Core C# HLS runtime lease release unconfirmed.", leaseReleaseFailure);
+            if (remove) CSharpHlsProducerHost.RemoveStage(StageRoot);
+        }
+        catch (Exception ex)
+        {
+            failure = ex;
+            throw;
+        }
+        finally
+        {
+            // Store the failure as a result so an undisposed preview does not leave
+            // an unobserved faulted task. Every disposal observer sees the same result.
+            _terminal.TrySetResult(failure);
+        }
+    }
+
+    /// <summary>Closes an idle preview, or waits for the admitted run to finish.
+    /// This does not cancel the run; the caller owns its cancellation token.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        bool remove = false;
+        lock (_lifecycle)
+        {
+            if (_state is PreviewState.Pending or PreviewState.Approved)
+            {
+                _issuedApproval = null;
+                _state = PreviewState.Terminal;
+                remove = true;
+            }
+        }
+        if (remove) FinishStage(remove: true);
+        Exception? failure = await _terminal.Task.ConfigureAwait(false);
+        if (failure is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
     }
 }
 
-/// <summary>A one-use grant tied to one immutable request/runtime/output preview digest.</summary>
+/// <summary>A one-use grant tied to its issuing preview instance and immutable request/runtime/output digest.</summary>
 public sealed class CSharpHlsRunApproval
 {
     private int _consumed;
@@ -298,8 +362,8 @@ public sealed class CSharpHlsRunApproval
     { PreviewDigest = previewDigest; Nonce = nonce; }
     internal string PreviewDigest { get; }
     public string Nonce { get; }
-    internal bool Consume(string digest) => Interlocked.CompareExchange(ref _consumed, 1, 0) == 0 &&
-        string.Equals(PreviewDigest, digest, StringComparison.Ordinal);
+    internal bool Consume(string digest) => string.Equals(PreviewDigest, digest, StringComparison.Ordinal) &&
+        Interlocked.CompareExchange(ref _consumed, 1, 0) == 0;
 }
 
 /// <summary>Successful output is temporary until the caller admits it through Studio's loader.</summary>
@@ -759,13 +823,13 @@ public static partial class CSharpHlsProducerHost
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(preview);
-        if (!preview.TryBegin(approval)) throw new UnauthorizedAccessException("One-use C# HLS approval is invalid, stale, or already consumed.");
-        cancellationToken.ThrowIfCancellationRequested();
         string stageRoot = preview.StageRoot;
         List<PinnedRuntimeLease> leases = new();
         bool success = false;
+        if (!preview.TryBegin(approval)) throw new UnauthorizedAccessException("One-use C# HLS approval is invalid, stale, or already consumed.");
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             CSharpHlsProducerRuntimeSnapshot producer = await CSharpHlsProducerRuntimeSnapshot.CaptureAsync(
                 preview.Profile, cancellationToken).ConfigureAwait(false);
             YosysWslRuntimeSnapshot system = await YosysWslRuntimeSnapshot.CaptureAsync(
@@ -988,16 +1052,20 @@ public static partial class CSharpHlsProducerHost
             leases.Clear();
             Directory.Delete(runtimeRoot, recursive: true);
             Directory.Delete(inputRoot, recursive: true);
-            preview.TransferPublication();
-            success = true;
-            return new CSharpHlsProducerRun(stageRoot, manifestPath, receiptBytes, process.StandardOutput,
+            CSharpHlsProducerRun run = new(stageRoot, manifestPath, receiptBytes, process.StandardOutput,
                 atomicReceiptSha256, hostReceipt);
+            success = true;
+            return run;
         }
         finally
         {
+            Exception? leaseReleaseFailure = null;
             foreach (PinnedRuntimeLease lease in leases.AsEnumerable().Reverse())
-                await lease.DisposeAsync().ConfigureAwait(false);
-            if (!success) RemoveStage(stageRoot);
+            {
+                try { await lease.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception ex) { leaseReleaseFailure ??= ex; }
+            }
+            preview.CompleteRun(success, leaseReleaseFailure);
         }
     }
 

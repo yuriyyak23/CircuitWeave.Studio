@@ -91,10 +91,133 @@ internal static class ContractRequestBoundPolicySmoke
         CheckIncomingGlobalVersionBoundary();
         CheckVersionedProfilePresence();
         CheckApprovedRuntimeBeforeProbeAsync().GetAwaiter().GetResult();
+        CheckPreviewApprovalLifecycleAsync().GetAwaiter().GetResult();
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute(null) ==
             StudioRunPolicyRouteStatus.LegacyStrictRouteSupported, "legacy omission preserved");
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute((StudioCSharpHlsValidationMode)99) ==
             StudioRunPolicyRouteStatus.InvalidRequestedMode, "invalid mode cannot fall back");
+    }
+
+    private static async Task CheckPreviewApprovalLifecycleAsync()
+    {
+        // Only synthetic preview metadata and a private temporary directory. No
+        // actual runtime capture or WSL process is needed for these ownership checks.
+        string root = Path.Combine(Path.GetTempPath(), "cw-preview-ownership-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        CSharpHlsProducerRunPreview NewPreview(string name)
+        {
+            string stage = Directory.CreateDirectory(Path.Combine(root, name)).FullName;
+            CSharpHlsProducerRuntimeProfile producer = new("Ubuntu", stage, Path.Combine(stage, "lock.json"),
+                Request, new string('a', 40), "/usr/bin/firtool", Image, "1.160.0");
+            YosysWslRuntimeProfile system = new("Ubuntu", stage, "synthetic",
+                new Dictionary<string, string>(), Snapshot);
+            return new CSharpHlsProducerRunPreview(stage, [], Request, producer, Snapshot, Image,
+                Source, system, Snapshot, Image, Request);
+        }
+
+        static bool ApproveRefused(CSharpHlsProducerRunPreview preview)
+        {
+            try { _ = preview.ApproveOnce(); return false; }
+            catch (InvalidOperationException) { return true; }
+        }
+
+        try
+        {
+            CSharpHlsProducerRunPreview a = NewPreview("a");
+            CSharpHlsProducerRunPreview b = NewPreview("b");
+            CSharpHlsRunApproval ga = a.ApproveOnce();
+            CSharpHlsRunApproval gb = b.ApproveOnce();
+            Check(a.PreviewDigest == b.PreviewDigest && ga.Nonce != gb.Nonce,
+                "distinct preview instances can have the same digest");
+            Check(ApproveRefused(a), "duplicate approval refused");
+            FixedOutputToolRunner runner = new("unexpected process");
+            bool foreignRefused = false;
+            try { _ = await CSharpHlsProducerHost.RunAsync(b, ga, runner); }
+            catch (UnauthorizedAccessException) { foreignRefused = true; }
+            Check(foreignRefused && runner.Count == 0 && Directory.Exists(b.StageRoot),
+                "foreign same-digest grant cannot begin real host route or delete the target stage");
+            Check(!a.TryBegin(gb), "foreign grant does not consume another preview's approval");
+            Check(a.TryBegin(ga) && b.TryBegin(gb), "both originating grants remain usable after foreign refusal");
+            Check(!a.TryBegin(ga), "a consumed grant cannot begin twice");
+            Task firstDispose = a.DisposeAsync().AsTask();
+            Task secondDispose = a.DisposeAsync().AsTask();
+            Check(!firstDispose.IsCompleted && !secondDispose.IsCompleted && Directory.Exists(a.StageRoot),
+                "active preview disposal waits for the run and preserves staging");
+            a.CompleteRun(publicationTransferred: true);
+            await Task.WhenAll(firstDispose, secondDispose);
+            Check(Directory.Exists(a.StageRoot) && !a.TryBegin(ga) && ApproveRefused(a),
+                "transferred publication survives disposal and terminal preview cannot be reused");
+            b.CompleteRun(publicationTransferred: true);
+            await b.DisposeAsync();
+
+            CSharpHlsProducerRunPreview racing = NewPreview("racing");
+            CSharpHlsRunApproval raceGrant = racing.ApproveOnce();
+            bool[] admitted = await Task.WhenAll(Task.Run(() => racing.TryBegin(raceGrant)),
+                Task.Run(() => racing.TryBegin(raceGrant)));
+            Check(admitted.Count(value => value) == 1, "concurrent run admission has one winner");
+            racing.CompleteRun(publicationTransferred: true);
+            await racing.DisposeAsync();
+
+            CSharpHlsProducerRunPreview retained = NewPreview("lease-failure");
+            Check(retained.TryBegin(retained.ApproveOnce()), "lease failure control owns stage");
+            Task waiter = retained.DisposeAsync().AsTask();
+            bool releaseRefused = false;
+            try { retained.CompleteRun(publicationTransferred: false, new IOException("synthetic lease release failure")); }
+            catch (ToolCleanupUnconfirmedException) { releaseRefused = true; }
+            bool waiterRefused = false;
+            try { await waiter; }
+            catch (ToolCleanupUnconfirmedException) { waiterRefused = true; }
+            Check(releaseRefused && waiterRefused && Directory.Exists(retained.StageRoot),
+                "unconfirmed lease release retains stage and faults all disposal observers");
+            bool repeatRefused = false;
+            try { await retained.DisposeAsync(); }
+            catch (ToolCleanupUnconfirmedException) { repeatRefused = true; }
+            Check(repeatRefused && Directory.Exists(retained.StageRoot),
+                "terminal cleanup failure is not hidden or silently retried by repeated disposal");
+
+            // Production staging removal is Windows-only. Exercise the real cleanup
+            // path there; the portable tests above cover the shared ownership logic.
+            if (OperatingSystem.IsWindows())
+            {
+                CSharpHlsProducerRunPreview idle = NewPreview("idle");
+                CSharpHlsRunApproval idleGrant = idle.ApproveOnce();
+                await idle.DisposeAsync();
+                await idle.DisposeAsync();
+                Check(!Directory.Exists(idle.StageRoot) && !idle.TryBegin(idleGrant) && ApproveRefused(idle),
+                    "disposed idle preview revokes approval and removes its stage once");
+
+                CSharpHlsProducerRunPreview pending = NewPreview("pending");
+                await pending.DisposeAsync();
+                Check(!Directory.Exists(pending.StageRoot) && ApproveRefused(pending),
+                    "disposed unapproved preview cannot issue approval");
+
+                CSharpHlsProducerRunPreview failed = NewPreview("failed");
+                Check(failed.TryBegin(failed.ApproveOnce()), "failure cleanup control owns stage");
+                Task failureWaiter = failed.DisposeAsync().AsTask();
+                Check(!failureWaiter.IsCompleted && Directory.Exists(failed.StageRoot),
+                    "failed run's stage remains until completion");
+                failed.CompleteRun(publicationTransferred: false);
+                await failureWaiter;
+                Check(!Directory.Exists(failed.StageRoot), "failed run performs terminal stage removal");
+
+                CSharpHlsProducerRunPreview cancelled = NewPreview("cancelled");
+                CSharpHlsRunApproval cancelledGrant = cancelled.ApproveOnce();
+                using CancellationTokenSource cts = new();
+                cts.Cancel();
+                bool cancelledRefused = false;
+                try { _ = await CSharpHlsProducerHost.RunAsync(cancelled, cancelledGrant, runner, cts.Token); }
+                catch (OperationCanceledException) { cancelledRefused = true; }
+                Check(cancelledRefused && runner.Count == 0 && !Directory.Exists(cancelled.StageRoot),
+                    "pre-cancelled admitted RunAsync performs real stage cleanup without runner launch");
+                await cancelled.DisposeAsync();
+                Check(!cancelled.TryBegin(cancelledGrant), "cancelled run cannot reuse grant");
+            }
+        }
+        finally
+        {
+            // All preserved/transfer stages above are synthetic, with no external process or lease.
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     private static async Task CheckApprovedRuntimeBeforeProbeAsync()
