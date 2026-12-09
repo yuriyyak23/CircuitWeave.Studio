@@ -1141,14 +1141,21 @@ static int RunModePreferenceScenario(string[] options)
         RequirePinnedFile(profile, profilePin, "explicit profile");
     }
 
-    CheckInputs();
-    if (invalidPreferencePin is not null)
-    {
-        // QA supplies the fixture out-of-band in this disposable account. Never seed or repair it here.
-        string preference = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+    // QA supplies the fixture out-of-band in this disposable account.
+    // Resolve the same path once; never seed, repair or rewrite its bytes.
+    string? invalidPreferencePath = invalidPreferencePin is null ? null :
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "CircuitWeaveStudio", "uiv2-preferences.v1.json");
-        RequirePinnedFile(preference, invalidPreferencePin, "invalid preference before startup");
+    void CheckInvalidPreference(string checkpoint)
+    {
+        if (invalidPreferencePin is not null)
+            RequirePinnedFile(invalidPreferencePath ??
+                throw new InvalidOperationException("Missing pinned invalid preference path."),
+                invalidPreferencePin, "invalid preference " + checkpoint);
     }
+
+    CheckInputs();
+    CheckInvalidPreference("before startup");
     Process[] existing = Process.GetProcessesByName("CircuitWeave.Studio.UIv2");
     try
     {
@@ -1281,8 +1288,11 @@ static int RunModePreferenceScenario(string[] options)
             BlockedModePreferenceScenario.RunDraftCancellation(shell, disposableAccountConfirmed,
                 () => OpenSettings(shell), CaptureKnownEdaProcessInstances, viewportCase, expectedHighContrast);
         else if (scenario == "invalid")
+        {
             BlockedModePreferenceScenario.RunInvalidPreferenceCancellation(shell, disposableAccountConfirmed,
                 () => OpenSettings(shell), CaptureKnownEdaProcessInstances);
+            CheckInvalidPreference("after cancellation");
+        }
         else
             shell = BlockedModePreferenceScenario.RunPersistedRestart(shell, scenario, appPin,
                 disposableAccountConfirmed, OpenSettings, Restart, CaptureKnownEdaProcessInstances);
@@ -1291,7 +1301,12 @@ static int RunModePreferenceScenario(string[] options)
         if (shell.Current.ProcessId != final.Id)
             throw new InvalidOperationException("Final native shell does not match the owned process.");
         CloseOrderly(final);
+        if (scenario == "invalid" && (!final.HasExited || final.ExitCode != 0))
+            throw new InvalidOperationException("Invalid preference case did not observe orderly zero-exit.");
         CheckInputs();
+        CheckInvalidPreference("after orderly close");
+        if (scenario == "invalid")
+            Console.WriteLine("PASS invalid preference pinned bytes matched before startup, after cancellation and after orderly zero-exit.");
         Console.WriteLine("PASS native preference case completed with orderly owned idle close: " + scenario);
         Console.WriteLine("NotRun: live producer, continuous process/OS isolation, import/ADD control acceptance, and release acceptance.");
         return 0;

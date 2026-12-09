@@ -163,6 +163,53 @@ internal static class OptimizationS04Smoke
         Check(tabs.Close(docs[0].Key, docs).Comparison is null,
             "closing pinned peer clears comparison selection");
 
+        var reconciled = tabs.Reconcile([docs[0]], "test-project", 42);
+        Check(reconciled.Open.SequenceEqual([docs[0].Key]) &&
+              reconciled.Active is null && reconciled.Comparison is null,
+            "removed active is not silently replaced during catalog reconciliation");
+        Check(tabs.Close(docs[0].Key, [docs[0]]).Active is null,
+            "closing remaining tab cannot retain an orphan active");
+        var replaced = docs[1] with { Key = docs[1].Key with { Sha256 = shaA } };
+        Check(tabs.Reconcile([docs[0], replaced], "test-project", 42).Active is null &&
+              OptimizationDocumentTabs.Resolve(docs[1].Key, [docs[0], replaced],
+                  "test-project", 42) is null,
+            "same artifact ID with new digest cannot restore stale selection");
+        Check(OptimizationDocumentTabs.Resolve(docs[0].Key, [docs[0], docs[0]],
+                  "test-project", 42) is null,
+            "duplicate exact document key cannot resolve");
+        var conflicting = docs[0] with { Key = docs[0].Key with { Sha256 = shaB },
+            State = OptimizationPreviewState.Unsupported };
+        Check(OptimizationDocumentTabs.Resolve(docs[0].Key, [docs[0], conflicting],
+                  "test-project", 42) is null &&
+              OptimizationDocumentTabs.Empty.Select(docs[0].Key, [docs[0], conflicting]).Active is null,
+            "unsupported same-ID alias still makes selection ambiguous");
+        Check(OptimizationDocumentTabs.Resolve(docs[0].Key, [docs[0], otherRevision],
+                  "test-project", 42) is null &&
+              OptimizationDocumentTabs.Resolve(docs[0].Key, docs, "test-project", 43) is null,
+            "mixed catalog and stale accepted revision refuse exact selection");
+        var unavailable = docs[0] with { State = OptimizationPreviewState.Unsupported };
+        Check(OptimizationDocumentTabs.Resolve(unavailable.Key, [unavailable], "test-project", 42)
+                  == unavailable &&
+              OptimizationDocumentTabs.Empty.Select(unavailable.Key, [unavailable]).Active == unavailable.Key,
+            "unique unsupported artifact remains selectable for refusal details");
+        var orphan = tabs with { Open = [docs[0].Key] };
+        Check(orphan.Reconcile(docs, "test-project", 42).Active is null,
+            "active not in open tabs cannot be revived by matching catalog");
+        var tabCatalog = Enumerable.Range(0, 10).Select(n =>
+            docs[0] with { Key = docs[0].Key with { ArtifactId = "tab-" + n } }).ToArray();
+        var boundedTabs = OptimizationDocumentTabs.Empty;
+        foreach (var item in tabCatalog) boundedTabs = boundedTabs.Select(item.Key, tabCatalog);
+        Check(boundedTabs.Open.Count == OptimizationDocumentTabs.MaxOpen &&
+              boundedTabs.Active == tabCatalog[^1].Key &&
+              !boundedTabs.Open.Contains(tabCatalog[0].Key),
+            "explicit selection preserves eight-tab bound");
+        Check((boundedTabs with { Open = tabCatalog.Select(d => d.Key).ToArray() })
+                .Reconcile(tabCatalog, "test-project", 42).Open.Count == 0,
+            "oversized stored tab state is refused rather than revived");
+        Check(OptimizationDocumentTabs.Resolve(docs[0].Key,
+            Enumerable.Repeat(docs[0], OptimizationPreviewProjector.MaxArtifacts + 1).ToArray(),
+            "test-project", 42) is null, "over-budget catalog refuses selection");
+
         var many = Enumerable.Range(0, 110).Select(i =>
             A() with { ArtifactId = "mlir-" + i }).ToArray();
         var limit = OptimizationPreviewProjector.Capture("test-project", 42, many, []);

@@ -46,7 +46,7 @@ internal static class FpgaQualificationScopeSmoke
             !stale.CanClaimSignoff, "FPGA stale report metadata retained but never current");
         var pins = new PhysicalPinnedRun(session, 1, "report", "netlist", netlist, 20, rtl, "device-a",
             PhysicalImplementationKind.Fpga, "corner", "mode", "run", other, "not-applicable", null, DeviceSha256: other);
-        var report = new PhysicalObservedRun("report", other, "nextpnr/fpga-text/v1", "NextPnr", "test", "test", pins, [], "");
+        var report = new PhysicalObservedRun("report", other, "nextpnr/fpga-text/v1", "NextPnr", "test", "test", pins, [], "", other);
         var reports = new PhysicalObservationData([report], [], false);
         var selected = PhysicalRunSelection.From(report);
         var reportOnly = FpgaQualificationProjection.Build(session, 1, false, input, "top", null, null, reports, selected);

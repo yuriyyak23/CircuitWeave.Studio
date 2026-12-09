@@ -915,16 +915,16 @@ internal static class PhysicalWorkspaceSmoke
         string snapshot = sha('c'), sdc = sha('d'), liberty = sha('e'),
             executable = sha('f'), netlistSha = sha('1'), unitsSha = sha('2');
         var utc = new DateTimeOffset(2026, 11, 17, 0, 0, 0, TimeSpan.Zero);
-        PhysicalReportView ReadSta(string text)
+        PhysicalReportView ReadSta(string text, string? toolSha = null, DateTimeOffset? producedUtc = null)
         {
             byte[] bytes = Encoding.ASCII.GetBytes(text);
             string digest = Convert.ToHexString(SHA256.HashData(bytes));
             var identity = new PhysicalReportIdentity(
                 PhysicalTool.OpenSta, "opensta/wns-tns-text/v1", "chip-A",
-                snapshot, sdc, "opensta-2.6", executable, digest, bytes.Length, utc,
+                snapshot, sdc, "opensta-2.6", toolSha ?? executable, digest, bytes.Length, producedUtc ?? utc,
                 LibertySha256: liberty);
             var host = new PhysicalCurrentTarget(PhysicalTool.OpenSta, "chip-A",
-                snapshot, sdc, "opensta-2.6", executable, digest, bytes.Length, utc,
+                snapshot, sdc, "opensta-2.6", toolSha ?? executable, digest, bytes.Length, producedUtc ?? utc,
                 LibertySha256: liberty);
             return PhysicalReportProjection.Read(bytes, identity, host);
         }
@@ -1142,6 +1142,84 @@ internal static class PhysicalWorkspaceSmoke
         check(PhysicalObservationProjection.Build(session, 7, false,
             [bound1, bound1]).Reports.Count == 0,
             "S08 duplicate host binding cannot retain a selected report");
+
+        // All bindings below are synthetic, but pass through the real EXT13 reader.
+        var conflictingClaim = bound1 with { Pins = scope with { TargetId = "wrong-target" } };
+        foreach (PhysicalBoundReport[] ordered in new PhysicalBoundReport[][]
+        {
+            [bound1, conflictingClaim, bound2],
+            [conflictingClaim, bound1, bound2],
+            [bound1, bound2, bound1, bound1]
+        })
+        {
+            var result = PhysicalObservationProjection.Build(session, 7, false, ordered);
+            check(result.Reports.Count == 1 && result.Reports[0].ReportArtifactId == "sta-2" &&
+                  result.Rejections.Count == ordered.Length - 1 &&
+                  result.Rejections.All(reason => reason.Contains("duplicate host report", StringComparison.Ordinal)),
+                "S08 all ambiguous current associations refused independently of order; unrelated report retained");
+        }
+        var digestAlias = bound1 with { Pins = scope with { ReportArtifactId = "unknown-report" } };
+        check(PhysicalObservationProjection.Build(session, 7, false,
+            [bound1, digestAlias]).Reports.Count == 0,
+            "S08 contradictory digest claim blocks even if its claimed ID cannot validate");
+        var crossedClaim = bound1 with { View = view2 };
+        check(PhysicalObservationProjection.Build(session, 7, false,
+            [bound1, crossedClaim, bound2]).Reports.Count == 0,
+            "S08 crossed report ID/digest claims block both affected associations");
+        foreach (PhysicalBoundReport foreignClaim in new[]
+        {
+            bound1 with { Pins = scope with { AcceptedSession = session with { } } },
+            bound1 with { Pins = scope with { Revision = 6 } }
+        })
+        {
+            var result = PhysicalObservationProjection.Build(session, 7, false, [foreignClaim, bound1]);
+            check(result.Reports.Count == 1 && result.Reports[0].ReportArtifactId == "sta-1" &&
+                  result.Rejections.Count == 1,
+                "S08 foreign or stale association rejected without poisoning current binding");
+        }
+
+        check(admitted.Reports[0].ToolExecutableSha256 == executable &&
+              summary!.Contains(executable, StringComparison.Ordinal) &&
+              summary.Contains(admitted.Reports[0].ReportProducedUtc, StringComparison.Ordinal),
+            "S08 exact EXT13 executable and UTC retained in selected unqualified summary");
+        var otherExecutable = ReadSta(view2.Body, sha('a'));
+        var otherToolModel = PhysicalObservationProjection.Build(session, 7, false,
+            [bound1, bound2 with { View = otherExecutable }]);
+        check(otherToolModel.Reports.Count == 2 &&
+              !PhysicalObservationProjection.Compare(otherToolModel.Reports[0],
+                  otherToolModel.Reports[1], "wns").Comparable,
+            "S08 same version with different executable SHA cannot produce a delta");
+        foreach (PhysicalReportView replacementView in new[]
+        {
+            ReadSta(view1.Body, sha('a')),
+            ReadSta(view1.Body, producedUtc: utc.AddSeconds(1))
+        })
+        {
+            var replacementModel = PhysicalObservationProjection.Build(session, 7, false,
+                [bound1 with { View = replacementView }]);
+            check(replacementModel.Reports.Count == 1 && pick.Resolve(replacementModel, session, 7, false) is null,
+                "S08 same report bytes with changed executable or produced UTC invalidates prior selection");
+        }
+        check(pick.Resolve(PhysicalObservationProjection.Build(session, 7, false, [bound1]),
+                  session, 7, false) is not null &&
+              pick.Resolve(admitted with { Reports = [admitted.Reports[0], admitted.Reports[0]] },
+                  session, 7, false) is null &&
+              pick.Resolve(admitted with { Reports = [admitted.Reports[0],
+                  admitted.Reports[0] with { ToolExecutableSha256 = sha('a') }] },
+                  session, 7, false) is null,
+            "S08 exact re-projection resolves; duplicate and contradictory same-key selections refuse");
+
+        // Direct comparison controls exercise scope equality independently of
+        // the manifest guard (which already rejects contradictory netlist pins).
+        foreach (PhysicalObservedRun changedRun in new[]
+        {
+            admitted.Reports[1] with { Pins = bound2.Pins with { NetlistArtifactId = "other-net" } },
+            admitted.Reports[1] with { Pins = bound2.Pins with { NetlistBytes = 17 } },
+            admitted.Reports[1] with { ToolExecutableSha256 = "" },
+            admitted.Reports[1] with { ReportArtifactId = "sta-1" }
+        })
+            check(!PhysicalObservationProjection.Compare(admitted.Reports[0], changedRun, "wns").Comparable,
+                "S08 direct comparison requires complete distinct report and exact netlist/tool pins");
 
         var differentCorner = PhysicalObservationProjection.Build(session, 7, false,
             [bound1, bound2 with { Pins = bound2.Pins with { Corner = "FF_1p00V_0C" } }]);

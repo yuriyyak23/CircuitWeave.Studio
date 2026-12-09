@@ -268,11 +268,11 @@ internal static class AcceptedWorkspaceStateSmoke
             Check(retainedGate.Owns(retained) && !retainedGate.IsCurrent(retained) &&
                 retained.Token.WaitHandle.WaitOne(0),
                 "ordinary explicit cancellation retains source and terminal observation ownership");
-            OperationTicket retainedReplacementTicket = retainedGate.Begin();
+            OperationTicket replacementTicket = retainedGate.Begin();
             bool replacedHandleDisposed = false;
             try { _ = retained.Token.WaitHandle; }
             catch (ObjectDisposedException) { replacedHandleDisposed = true; }
-            Check(replacedHandleDisposed && retainedGate.IsCurrent(retainedReplacementTicket),
+            Check(replacedHandleDisposed && retainedGate.IsCurrent(replacementTicket),
                 "replacement retires previously cancelled source without affecting new ticket");
         }
         return checks;

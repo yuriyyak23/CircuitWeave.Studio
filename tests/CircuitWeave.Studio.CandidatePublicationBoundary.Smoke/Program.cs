@@ -5,6 +5,8 @@ using CircuitWeave.Studio.UIv2.Bindings;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Services;
 using CircuitWeave.Studio.UIv2.State;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 internal static class Program
 {
@@ -16,16 +18,31 @@ internal static class Program
             checks++;
             if (!condition) throw new InvalidOperationException("Candidate publication boundary: " + message);
         }
+        static string Sha256(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+
+        void Refuses(byte[] manifest, byte[] request, byte[] sourceInventory, byte[] result,
+            byte[] handoff, StudioCSharpHlsCandidatePublicationExpectationV1 identity, string name)
+        {
+            bool refused = false;
+            try
+            {
+                _ = CSharpHlsCandidatePublicationReaderV1.Read(manifest, request, sourceInventory,
+                    result, handoff, identity);
+            }
+            catch (InvalidDataException) { refused = true; }
+            Check(refused, name);
+        }
 
         bool exactRun = args.Length == 2 && args[0] == "--exact-run";
         if (args.Length != 0 && !exactRun)
             throw new ArgumentException("Usage: CandidatePublicationBoundary.Smoke [--exact-run <run-dir>]");
 
-        const string freshRunId = "20261209T023054043Z-67ec44d672404f529b1bc6d17a716125";
+        const string freshRunId = "20261209T163336031Z-a4311cf255964b2daf7ecf5508ccbc13";
         const string freshRequestSha = "fe3eccdde24ab8015202c493d1a8cb79e7175c8e4a94c15298d34cd8c96223ed";
+        const string freshRunManifestSha = "425c07fd84c138fdbe3655f9ae77c14f63f7af70c9cbfec3f4f0b167cb5da2cb";
+        const string freshCandidateHandoffSha = "c4fe355973f8089462b278306d736ad07d1d3e87f0bf0fa5803e81e0ee4d21c5";
         var expected = exactRun
-            ? new PrototypeCandidateHandoffExpectationV2(
-                freshRequestSha,
+            ? new PrototypeCandidateHandoffExpectationV2(freshRequestSha,
                 "66988f2a678119c513af14c995aa9c569d77fc5916e46e06c0eaba0a08400805",
                 "Utils.cs", "emu8080.Core.Utils", "GetLow(System.UInt16):System.Byte",
                 "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6",
@@ -43,15 +60,21 @@ internal static class Program
             byte[] manifestBytes = await File.ReadAllBytesAsync(Path.Combine(runDirectory, "run-manifest.json"));
             byte[] roslynBytes = await File.ReadAllBytesAsync(Path.Combine(runDirectory, "roslyn-result.json"));
             byte[] requestBytes = await File.ReadAllBytesAsync(Path.Combine(runDirectory, "roslyn-request.json"));
+            byte[] sourceInventoryBytes = await File.ReadAllBytesAsync(Path.Combine(runDirectory,
+                "csc-inputs", "csc-input-capture.json"));
             handoffBytes = await File.ReadAllBytesAsync(Path.Combine(runDirectory, "candidate-handoff.json"));
-            using var manifest = System.Text.Json.JsonDocument.Parse(manifestBytes);
-            using var roslyn = System.Text.Json.JsonDocument.Parse(roslynBytes);
+            using var manifest = JsonDocument.Parse(manifestBytes);
+            using var roslyn = JsonDocument.Parse(roslynBytes);
             var manifestRoot = manifest.RootElement;
             var roslynRoot = roslyn.RootElement;
-            static string Sha256(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
-            Check(manifestRoot.GetProperty("runId").GetString() == freshRunId &&
+            StudioCSharpHlsCandidatePublicationExpectationV1 publicationPins = new(
+                freshRunId, freshRunManifestSha, freshRequestSha, freshCandidateHandoffSha,
+                expected.SourceSnapshotSha256, expected.SourcePath, expected.DeclaringType,
+                expected.MethodSignature, expected.SourceFileSha256, expected.SelectedSymbolSha256);
+            Check(Sha256(manifestBytes) == freshRunManifestSha &&
+                manifestRoot.GetProperty("runId").GetString() == freshRunId &&
                 Sha256(requestBytes) == freshRequestSha,
-                "exact-run selector and retained Roslyn request bytes match the externally pinned fresh run");
+                "exact-run selector, manifest and Roslyn request bytes match caller-owned fresh-run pins");
             string handoffSha = Sha256(handoffBytes);
             string roslynSha = Sha256(roslynBytes);
             var handoffPin = manifestRoot.GetProperty("candidateHandoff");
@@ -69,6 +92,56 @@ internal static class Program
                 resultHandoff.GetProperty("status").GetString() == "CandidateOnly" &&
                 resultHandoff.GetProperty("canonicalHwirStatus").GetString() == "NotRun",
                 "latest run manifest, Roslyn result and candidate handoff pins join");
+
+            StudioCSharpHlsCandidatePublicationV1 candidatePublication = CSharpHlsCandidatePublicationReaderV1.Read(
+                manifestBytes, requestBytes, sourceInventoryBytes, roslynBytes, handoffBytes, publicationPins);
+            Check(candidatePublication.Schema == CSharpHlsCandidatePublicationReaderV1.Schema &&
+                candidatePublication.Status == "CandidateOnly" && candidatePublication.RunId == freshRunId &&
+                candidatePublication.RequestSha256 == freshRequestSha &&
+                candidatePublication.SourceInventorySha256 == Sha256(sourceInventoryBytes) &&
+                candidatePublication.CandidateHandoffSha256 == freshCandidateHandoffSha &&
+                candidatePublication.SourcePath == "Utils.cs" &&
+                candidatePublication.MethodSignature == "GetLow(System.UInt16):System.Byte",
+                "exact latest run passes the pinned pre-UI CandidateOnly contract reader");
+            Check(candidatePublication.SourceRevision == "NotEstablished" &&
+                candidatePublication.CanonicalHwirStatus == "NotRun" &&
+                candidatePublication.RtlStatus == "NotRun" && candidatePublication.RtlMapping == "Unmapped" &&
+                candidatePublication.GraphAdmission == "NotPerformed",
+                "candidate projection explicitly admits no graph, canonical HWIR, RTL or source mapping");
+
+            Refuses(manifestBytes, requestBytes, sourceInventoryBytes, roslynBytes, handoffBytes,
+                publicationPins with { RunManifestSha256 = new string('0', 64) },
+                "wrong run-manifest SHA is refused");
+            Refuses(manifestBytes, requestBytes, sourceInventoryBytes, roslynBytes, handoffBytes,
+                publicationPins with { RequestSha256 = new string('0', 64) },
+                "wrong request SHA is refused");
+            Refuses(manifestBytes, requestBytes, sourceInventoryBytes, roslynBytes, handoffBytes,
+                publicationPins with { CandidateHandoffSha256 = new string('0', 64) },
+                "wrong candidate-handoff SHA is refused");
+            Refuses(manifestBytes, requestBytes, sourceInventoryBytes, roslynBytes, handoffBytes,
+                publicationPins with { SourcePath = "Other.cs" },
+                "wrong owned source path is refused");
+
+            byte[] wrongVersion = Rewrite(manifestBytes, root => root["schema"] = "circuitweave.8080-captured-run/v8");
+            Refuses(wrongVersion, requestBytes, sourceInventoryBytes, roslynBytes, handoffBytes,
+                publicationPins with { RunManifestSha256 = Sha256(wrongVersion) },
+                "unsupported run-manifest version is refused even when its changed bytes are pinned");
+            byte[] wrongStatus = Rewrite(manifestBytes, root => root["candidateHandoff"]!["status"] = "Engineering");
+            Refuses(wrongStatus, requestBytes, sourceInventoryBytes, roslynBytes, handoffBytes,
+                publicationPins with { RunManifestSha256 = Sha256(wrongStatus) },
+                "promoted candidate status is refused even when its changed bytes are pinned");
+            byte[] wrongPath = Rewrite(roslynBytes, root => root["candidateHandoff"]!["path"] = "../candidate-handoff.json");
+            byte[] pathManifest = Rewrite(manifestBytes, root => root["roslynResult"]!["sha256"] = Sha256(wrongPath));
+            Refuses(pathManifest, requestBytes, sourceInventoryBytes, wrongPath, handoffBytes,
+                publicationPins with { RunManifestSha256 = Sha256(pathManifest) },
+                "unsafe handoff path is refused after result and manifest pins are consistently recomputed");
+            byte[] wrongInventoryVersion = Rewrite(sourceInventoryBytes,
+                root => root["schema"] = "circuitweave.8080-csc-input-capture/v2");
+            byte[] inventoryManifest = Rewrite(manifestBytes,
+                root => root["cscInputs"]!["sha256"] = Sha256(wrongInventoryVersion));
+            Refuses(inventoryManifest, requestBytes, wrongInventoryVersion, roslynBytes, handoffBytes,
+                publicationPins with { RunManifestSha256 = Sha256(inventoryManifest) },
+                "unsupported source-inventory version is refused after manifest repinning");
         }
         else
         {
@@ -170,6 +243,13 @@ internal static class Program
         string inputLabel = exactRun ? "fresh run-bound handoff" : "retained Core handoff fixture";
         Console.WriteLine($"Candidate handoff boundary: {checks} checks passed; {inputLabel} stays CandidateOnly; real Studio receipt-bound gateway refuses raw handoff bytes before observation; refusal and cancellation preserve last-good sample state. Sample is only a loader control, not GetLow equivalence evidence.");
         return 0;
+    }
+
+    static byte[] Rewrite(byte[] bytes, Action<JsonObject> update)
+    {
+        JsonObject root = JsonNode.Parse(bytes)?.AsObject() ?? throw new InvalidDataException("Fixture must be a JSON object.");
+        update(root);
+        return JsonSerializer.SerializeToUtf8Bytes(root);
     }
 }
 namespace CircuitWeave.Studio.UIv2.Bindings

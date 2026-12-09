@@ -55,49 +55,110 @@ internal static class SimulationWorkspaceLayoutSmoke
         object session = new();
         object index = new();
         WaveformTickWindow window = new(0, 100);
-        SimulationExactPageScope? original = SimulationExactPageScope.Resolve(null,
+        SimulationQueryScope? original = SimulationQueryScope.Resolve(null,
             session, 1, index, "top.a", window, false);
-        SimulationExactPageScope? unchanged = SimulationExactPageScope.Resolve(original,
+        SimulationQueryScope? unchanged = SimulationQueryScope.Resolve(original,
             session, 1, index, "top.a", window, false);
         Check(original is not null && ReferenceEquals(original, unchanged) &&
-            SimulationExactPageScope.CanPublish(original, unchanged, false, false),
+            SimulationQueryScope.CanPublish(original, unchanged, false, false),
             "unchanged exact page scope retains the live query token");
-        SimulationExactPageScope? otherSignal = SimulationExactPageScope.Resolve(original,
+        SimulationQueryScope? otherSignal = SimulationQueryScope.Resolve(original,
             session, 1, index, "top.b", window, false);
-        Check(otherSignal is not null && !SimulationExactPageScope.CanPublish(original, otherSignal, false, false),
+        Check(otherSignal is not null && !SimulationQueryScope.CanPublish(original, otherSignal, false, false),
             "signal change refuses previous exact page and diagnostics");
-        SimulationExactPageScope? back = SimulationExactPageScope.Resolve(otherSignal,
+        SimulationQueryScope? back = SimulationQueryScope.Resolve(otherSignal,
             session, 1, index, "top.a", window, false);
-        Check(back is not null && !SimulationExactPageScope.CanPublish(original, back, false, false),
+        Check(back is not null && !SimulationQueryScope.CanPublish(original, back, false, false),
             "A-B-A selection does not resurrect the first query");
-        foreach (SimulationExactPageScope? changed in new[]
+        foreach (SimulationQueryScope? changed in new[]
         {
-            SimulationExactPageScope.Resolve(original, new object(), 1, index, "top.a", window, false),
-            SimulationExactPageScope.Resolve(original, session, 2, index, "top.a", window, false),
-            SimulationExactPageScope.Resolve(original, session, 1, new object(), "top.a", window, false),
-            SimulationExactPageScope.Resolve(original, session, 1, index, "top.A", window, false),
-            SimulationExactPageScope.Resolve(original, session, 1, index, "top.a", new(1, 100), false),
-            SimulationExactPageScope.Resolve(original, session, 1, index, "top.a", new(0, 101), false)
+            SimulationQueryScope.Resolve(original, new object(), 1, index, "top.a", window, false),
+            SimulationQueryScope.Resolve(original, session, 2, index, "top.a", window, false),
+            SimulationQueryScope.Resolve(original, session, 1, new object(), "top.a", window, false),
+            SimulationQueryScope.Resolve(original, session, 1, index, "top.A", window, false),
+            SimulationQueryScope.Resolve(original, session, 1, index, "top.a", new(1, 100), false),
+            SimulationQueryScope.Resolve(original, session, 1, index, "top.a", new(0, 101), false)
         })
         {
-            Check(changed is not null && !SimulationExactPageScope.CanPublish(original, changed, false, false),
+            Check(changed is not null && !SimulationQueryScope.CanPublish(original, changed, false, false),
                 "session/revision/index/exact case/window changes reject the old completion");
         }
-        foreach (SimulationExactPageScope? absent in new[]
+        foreach (SimulationQueryScope? absent in new[]
         {
-            SimulationExactPageScope.Resolve(original, null, 1, index, "top.a", window, false),
-            SimulationExactPageScope.Resolve(original, session, 1, null, "top.a", window, false),
-            SimulationExactPageScope.Resolve(original, session, 1, index, null, window, false),
-            SimulationExactPageScope.Resolve(original, session, 1, index, "top.a", window, true)
+            SimulationQueryScope.Resolve(original, null, 1, index, "top.a", window, false),
+            SimulationQueryScope.Resolve(original, session, 1, null, "top.a", window, false),
+            SimulationQueryScope.Resolve(original, session, 1, index, null, window, false),
+            SimulationQueryScope.Resolve(original, session, 1, index, "top.a", window, true)
         })
         {
-            Check(absent is null && !SimulationExactPageScope.CanPublish(original, absent, false, false),
+            Check(absent is null && !SimulationQueryScope.CanPublish(original, absent, false, false),
                 "missing or stale scope refuses exact page publication");
         }
-        Check(!SimulationExactPageScope.CanPublish(original, unchanged, true, false) &&
-            !SimulationExactPageScope.CanPublish(original, unchanged, false, true) &&
-            !SimulationExactPageScope.CanPublish(null, null, false, false),
+        Check(!SimulationQueryScope.CanPublish(original, unchanged, true, false) &&
+            !SimulationQueryScope.CanPublish(original, unchanged, false, true) &&
+            !SimulationQueryScope.CanPublish(null, null, false, false),
             "canceled, stale and absent queries cannot publish even on equal scope");
+        SimulationQueryScope? cursorA = SimulationQueryScope.ResolveCursor(null,
+            session, 1, index, "top.a", 10, false);
+        SimulationQueryScope? cursorSame = SimulationQueryScope.ResolveCursor(cursorA,
+            session, 1, index, "top.a", 10, false);
+        object owner = new();
+        Check(cursorA is not null && ReferenceEquals(cursorA, cursorSame) &&
+            SimulationQueryScope.CanCompleteCursor(cursorA, cursorSame, owner, owner, false, false),
+            "unchanged cursor scope and live owner can complete");
+        SimulationQueryScope? cursorB = SimulationQueryScope.ResolveCursor(cursorA,
+            session, 1, index, "top.a", 11, false);
+        SimulationQueryScope? cursorBack = SimulationQueryScope.ResolveCursor(cursorB,
+            session, 1, index, "top.a", 10, false);
+        Check(cursorB is not null && cursorBack is not null &&
+            !SimulationQueryScope.CanCompleteCursor(cursorA, cursorB, owner, owner, false, false) &&
+            !SimulationQueryScope.CanCompleteCursor(cursorA, cursorBack, owner, owner, false, false),
+            "cursor tick ABA cannot publish an earlier probe or edge result");
+        foreach (SimulationQueryScope? changed in new[]
+        {
+            SimulationQueryScope.ResolveCursor(cursorA, new object(), 1, index, "top.a", 10, false),
+            SimulationQueryScope.ResolveCursor(cursorA, session, 2, index, "top.a", 10, false),
+            SimulationQueryScope.ResolveCursor(cursorA, session, 1, new object(), "top.a", 10, false),
+            SimulationQueryScope.ResolveCursor(cursorA, session, 1, index, "top.b", 10, false),
+            SimulationQueryScope.ResolveCursor(cursorA, session, 1, index, "top.A", 10, false),
+            SimulationQueryScope.Resolve(cursorA, session, 1, index, "top.a", new(10, 10), false)
+        })
+        {
+            Check(changed is not null &&
+                !SimulationQueryScope.CanCompleteCursor(cursorA, changed, owner, owner, false, false),
+                "session/revision/index/signal/query kind replacement refuses old cursor completion");
+        }
+        foreach (SimulationQueryScope? absent in new[]
+        {
+            SimulationQueryScope.ResolveCursor(cursorA, null, 1, index, "top.a", 10, false),
+            SimulationQueryScope.ResolveCursor(cursorA, session, 1, null, "top.a", 10, false),
+            SimulationQueryScope.ResolveCursor(cursorA, session, 1, index, null, 10, false),
+            SimulationQueryScope.ResolveCursor(cursorA, session, 1, index, "top.a", 10, true)
+        })
+        {
+            Check(absent is null &&
+                !SimulationQueryScope.CanCompleteCursor(cursorA, absent, owner, owner, false, false),
+                "missing or stale cursor context cannot complete");
+        }
+        Check(!SimulationQueryScope.CanCompleteCursor(cursorA, cursorSame, owner, new object(), false, false) &&
+            !SimulationQueryScope.CanCompleteCursor(cursorA, cursorSame, owner, null, false, false) &&
+            !SimulationQueryScope.CanCompleteCursor(cursorA, cursorSame, null, null, false, false),
+            "retired, replaced and absent owners cannot complete");
+        Check(!SimulationQueryScope.CanCompleteCursor(cursorA, cursorSame, owner, owner, true, false) &&
+            !SimulationQueryScope.CanCompleteCursor(cursorA, cursorSame, owner, owner, false, true),
+            "canceled or stale cursor callbacks cannot complete");
+        Check(SimulationQueryScope.CanStartCursor(cursorA, cursorSame, null, null, null, false),
+            "idle current cursor scope admits a request");
+        Check(!SimulationQueryScope.CanStartCursor(cursorA, cursorSame, owner, null, null, false),
+            "probe owner blocks both cursor actions until retirement");
+        Check(!SimulationQueryScope.CanStartCursor(cursorA, cursorSame, null, owner, null, false),
+            "edge owner blocks both cursor actions until retirement");
+        Check(!SimulationQueryScope.CanStartCursor(cursorA, cursorSame, null, null, owner, false),
+            "index owner blocks cursor admission");
+        Check(!SimulationQueryScope.CanStartCursor(cursorA, cursorB, null, null, null, false) &&
+            !SimulationQueryScope.CanStartCursor(cursorA, cursorSame, null, null, null, true) &&
+            !SimulationQueryScope.CanStartCursor(null, null, null, null, null, false),
+            "superseded, stale or absent cursor scope blocks admission");
         return checks;
     }
 }

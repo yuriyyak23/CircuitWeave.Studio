@@ -42,8 +42,10 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
         (bool providerExact, Action<bool>? setProviderExact) = UseState(false);
         (string? providerVersion, Action<string>? setProviderVersion) = UseState("");
         (bool versionExact, Action<bool>? setVersionExact) = UseState(false);
-        (int chosenManifest, Action<int>? setChosenManifest) = UseState(0);
-        (int chosenLock, Action<int>? setChosenLock) = UseState(0);
+        (BindingArtifactPickerSelection? chosenManifest, Action<BindingArtifactPickerSelection?> setChosenManifest) =
+            UseState<BindingArtifactPickerSelection?>(null);
+        (BindingArtifactPickerSelection? chosenLock, Action<BindingArtifactPickerSelection?> setChosenLock) =
+            UseState<BindingArtifactPickerSelection?>(null);
 
         BindingMatrixSnapshot? snapshot = Props.Matrix;
         // Bounded once per accepted snapshot; no grouping/sort work on unrelated Reactor renders.
@@ -85,68 +87,74 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
             (i + 1) + ". " + UiSafetyPolicy.Preview(x.Artifact.Id, 52) +
             " · " + x.ActualSha256[..Math.Min(12, x.ActualSha256.Length)] +
             " · " + x.ActualSize + " B").ToArray();
-        int selectedManifest = choices.Manifests.Length == 0 ? 0 :
-            Math.Clamp(chosenManifest, 0, choices.Manifests.Length - 1);
-        int selectedLock = choices.Locks.Length == 0 ? 0 :
-            Math.Clamp(chosenLock, 0, choices.Locks.Length - 1);
+        if (choices.Manifests.Length > 1) manifestLabels = ["—", .. manifestLabels];
+        if (choices.Locks.Length > 1) lockLabels = ["—", .. lockLabels];
+
+        long pickerRevision = Props.Revision;
+        int selectedManifest = BindingArtifactPickerSelection.SelectedIndex(
+            session, pickerRevision, choices.Manifests, chosenManifest);
+        int selectedLock = BindingArtifactPickerSelection.SelectedIndex(
+            session, pickerRevision, choices.Locks, chosenLock);
+        var manifestChoice = BindingArtifactPickerSelection.AtIndex(choices.Manifests, selectedManifest);
+        var lockChoice = BindingArtifactPickerSelection.AtIndex(choices.Locks, selectedLock);
+        bool hasExactPair = choices.Refusal is null && manifestChoice is not null &&
+            (choices.Locks.Length == 0 || lockChoice is not null);
+
+        bool PickerContextCurrent() => !Props.Stale &&
+            ReferenceEquals(Props.Session, session) && Props.Revision == pickerRevision;
+
+        void ChangeChoice(int index, int previous,
+            StudioArtifactInspection[] items, Action<BindingArtifactPickerSelection?> setChoice)
+        {
+            if (!PickerContextCurrent() || index == previous) return;
+            var inspection = BindingArtifactPickerSelection.AtIndex(items, index);
+            if (inspection is null && (items.Length <= 1 || index != 0)) return;
+            Props.ChangeArtifactChoice();
+            setChoice(inspection is null ? null : new(session, pickerRevision, inspection));
+        }
+
+        void InspectPair()
+        {
+            if (!PickerContextCurrent() || !ReferenceEquals(Props.Matrix, snapshot) ||
+                Props.ArtifactChoiceBusy || !hasExactPair || manifestChoice is null) return;
+            // Host still owns exact byte admission and all cancellation/operation gates.
+            Props.SelectArtifacts(manifestChoice.Artifact.Id, lockChoice?.Artifact.Id);
+        }
+
         Element ArtifactPicker() => !hasChoices ? Empty() :
             choices.Refusal is not null
                 ? TextBlock(UiSafetyPolicy.Preview(choices.Refusal, 250))
                     .FontSize(12).Padding(6)
                 : (compact ? VStack(7,
                     TextBlock(T("Accepted artifact pair (explicit only)")).Bold().FontSize(11),
-                    ComboBox(manifestLabels, selectedManifest, i =>
-                    {
-                        if (i != selectedManifest) Props.ChangeArtifactChoice();
-                        setChosenManifest(i);
-                    })
+                    ComboBox(manifestLabels, selectedManifest, i => ChangeChoice(i, selectedManifest, choices.Manifests, setChosenManifest))
                         .Header(T("Manifest ID / SHA"))
                         .AutomationName(T("Select exact admitted bindings manifest")),
                     choices.Locks.Length == 0
                         ? TextBlock(T("Lock: none published · unqualified")).FontSize(11)
-                        : ComboBox(lockLabels, selectedLock, i =>
-                        {
-                            if (i != selectedLock) Props.ChangeArtifactChoice();
-                            setChosenLock(i);
-                        })
+                        : ComboBox(lockLabels, selectedLock, i => ChangeChoice(i, selectedLock, choices.Locks, setChosenLock))
                             .Header(T("Lock ID / SHA"))
                             .AutomationName(T("Select exact admitted bindings lock")),
-                    Button(T(Props.ArtifactChoiceBusy ? "Reading…" : "Inspect pair"), () =>
-                        Props.SelectArtifacts(
-                            choices.Manifests[selectedManifest].Artifact.Id,
-                            choices.Locks.Length == 0 ? null :
-                                choices.Locks[selectedLock].Artifact.Id))
-                        .IsEnabled(!Props.ArtifactChoiceBusy)
+                    Button(T(Props.ArtifactChoiceBusy ? "Reading…" : "Inspect pair"), InspectPair)
+                        .IsEnabled(hasExactPair && !Props.ArtifactChoiceBusy)
                         .AutomationName(T("Recheck explicitly chosen manifest and lock bytes")),
-                    Button(T("Cancel read"), Props.CancelArtifactChoice)
+                    Button(T("Cancel read"), () => { if (PickerContextCurrent()) Props.CancelArtifactChoice(); })
                         .IsEnabled(Props.ArtifactChoiceBusy)
                         .AutomationName(T("Cancel explicit binding artifact read and clear old matrix"))
                 ) : HStack(9,
                     TextBlock(T("Accepted artifact pair (explicit only)")).Bold().FontSize(11),
-                    ComboBox(manifestLabels, selectedManifest, i =>
-                    {
-                        if (i != selectedManifest) Props.ChangeArtifactChoice();
-                        setChosenManifest(i);
-                    })
+                    ComboBox(manifestLabels, selectedManifest, i => ChangeChoice(i, selectedManifest, choices.Manifests, setChosenManifest))
                         .Header(T("Manifest ID / SHA")).Width(210)
                         .AutomationName(T("Select exact admitted bindings manifest")),
                     choices.Locks.Length == 0
                         ? TextBlock(T("Lock: none published · unqualified")).FontSize(11)
-                        : ComboBox(lockLabels, selectedLock, i =>
-                        {
-                            if (i != selectedLock) Props.ChangeArtifactChoice();
-                            setChosenLock(i);
-                        })
+                        : ComboBox(lockLabels, selectedLock, i => ChangeChoice(i, selectedLock, choices.Locks, setChosenLock))
                             .Header(T("Lock ID / SHA")).Width(210)
                             .AutomationName(T("Select exact admitted bindings lock")),
-                    Button(T(Props.ArtifactChoiceBusy ? "Reading…" : "Inspect pair"), () =>
-                        Props.SelectArtifacts(
-                            choices.Manifests[selectedManifest].Artifact.Id,
-                            choices.Locks.Length == 0 ? null :
-                                choices.Locks[selectedLock].Artifact.Id))
-                        .IsEnabled(!Props.ArtifactChoiceBusy)
+                    Button(T(Props.ArtifactChoiceBusy ? "Reading…" : "Inspect pair"), InspectPair)
+                        .IsEnabled(hasExactPair && !Props.ArtifactChoiceBusy)
                         .AutomationName(T("Recheck explicitly chosen manifest and lock bytes")),
-                    Button(T("Cancel read"), Props.CancelArtifactChoice)
+                    Button(T("Cancel read"), () => { if (PickerContextCurrent()) Props.CancelArtifactChoice(); })
                         .IsEnabled(Props.ArtifactChoiceBusy)
                         .AutomationName(T("Cancel explicit binding artifact read and clear old matrix"))
                 )).Padding(5);

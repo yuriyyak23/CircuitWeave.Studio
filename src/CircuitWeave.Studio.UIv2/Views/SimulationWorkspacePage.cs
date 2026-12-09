@@ -26,14 +26,14 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
 {
     private const double SignalBrowserHeight = 420;
     private CancellationTokenSource? _indexOperation;
-    private SimulationExactPageScope? _exactPageScope;
-    private SimulationExactPageScope? _exactPageRequestScope;
+    private SimulationQueryScope? _exactPageScope;
+    private SimulationQueryScope? _exactPageRequestScope;
     private CancellationTokenSource? _probeOperation;
     private CancellationTokenSource? _edgeOperation;
-    private long _edgeTicket;
+    private SimulationQueryScope? _cursorScope;
+    private SimulationQueryScope? _cursorRequestScope;
     private long _viewportTicket;
     private long _browserTicket;
-    private long _probeTicket;
     private long _exportTicket;
     private WaveformExportContext? _exportContext;
     private CancellationTokenSource? _gtkWaveOperation;
@@ -45,12 +45,11 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     private sealed record IndexedViewport(StudioWorkspaceSession Session, long Revision,
         PinnedVcdIndex Index, WaveformTickWindow Window, string[] SignalNames,
         IReadOnlyList<WaveformIndexedRow> Rows);
-    private sealed record ExactPage(SimulationExactPageScope Scope, VcdRangePage Page);
+    private sealed record ExactPage(SimulationQueryScope Scope, VcdRangePage Page);
     private sealed record SignalBrowserPage(StudioWorkspaceSession Session, long Revision,
         StudioSignalCatalog Catalog, string Scope, string Query, int Page,
         WaveformSignalSearchPage Results, string? Error = null);
-    private sealed record ExactProbe(StudioWorkspaceSession Session, long Revision,
-        PinnedVcdIndex Index, string Signal, ulong Tick, VcdIndexedCarryIn Observation);
+    private sealed record ExactProbe(SimulationQueryScope Scope, VcdIndexedCarryIn Observation);
 
     public override Element Render()
     {
@@ -136,13 +135,9 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             setRangeEnd(null);
             setSignalResults(null);
             setProbe(null);
-            setProbing(false);
-            setSeekingEdge(false);
-            Interlocked.Increment(ref _edgeTicket);
+            // Canceled cursor reads retain ownership and busy state until their finally.
             _edgeOperation?.Cancel();
-            _edgeOperation = null;
             Interlocked.Increment(ref _browserTicket);
-            Interlocked.Increment(ref _probeTicket);
             Interlocked.Increment(ref _viewportTicket);
             _indexOperation?.Cancel();
             _probeOperation?.Cancel();
@@ -415,11 +410,11 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         }
 
         VcdTimescale? timebase = checkedIndex?.Index.Timescale;
-        SimulationExactPageScope? exactScope = SimulationExactPageScope.Resolve(_exactPageScope,
+        SimulationQueryScope? exactScope = SimulationQueryScope.Resolve(_exactPageScope,
             current ? session : null, revision, checkedIndex, active?.HierarchicalName, visible, Props.Stale);
         _exactPageScope = exactScope;
         ExactPage? pageData = exactPage is { } p &&
-            SimulationExactPageScope.CanPublish(p.Scope, exactScope, false, Props.Stale) ? p : null;
+            SimulationQueryScope.CanPublish(p.Scope, exactScope, false, Props.Stale) ? p : null;
 
         UseEffect(() =>
         {
@@ -524,40 +519,29 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             return () => { op.Cancel(); Interlocked.Increment(ref _viewportTicket); };
         }, session, revision, checkedIndex, visible, string.Join("\u001f", rowNames), Props.Stale);
 
-        // A cursor probe is valid only for the same accepted snapshot, exact
-        // indexed bytes, signal ID and tick. Selection/epoch changes cancel it.
+        // Cursor operations share a render-local scope, independent of the visible window.
+        SimulationQueryScope? cursorScope = SimulationQueryScope.ResolveCursor(_cursorScope,
+            current ? session : null, revision, checkedIndex, active?.HierarchicalName, at, Props.Stale);
+        _cursorScope = cursorScope;
         UseEffect(() =>
         {
-            Interlocked.Increment(ref _probeTicket);
-            _probeOperation?.Cancel();
-            setProbe(null);
-            setProbing(false);
-            return () =>
+            if (_cursorRequestScope is not null && !ReferenceEquals(_cursorRequestScope, _cursorScope))
             {
-                Interlocked.Increment(ref _probeTicket);
                 _probeOperation?.Cancel();
-            };
-        }, session, revision, checkedIndex, active?.HierarchicalName, at, Props.Stale);
-
-        // Edge seek is an explicitly requested, potentially expensive SHA-bound
-        // operation; a different cursor/signal/index/revision must invalidate it.
-        UseEffect(() =>
-        {
-            Interlocked.Increment(ref _edgeTicket);
-            _edgeOperation?.Cancel();
-            _edgeOperation = null;
-            setSeekingEdge(false);
+                _edgeOperation?.Cancel();
+            }
             return () =>
             {
-                Interlocked.Increment(ref _edgeTicket);
-                _edgeOperation?.Cancel();
+                if (cursorScope is not null && ReferenceEquals(_cursorRequestScope, cursorScope))
+                {
+                    _probeOperation?.Cancel();
+                    _edgeOperation?.Cancel();
+                }
             };
-        }, session, revision, checkedIndex, active?.HierarchicalName, at, Props.Stale);
+        }, cursorScope);
 
-        ExactProbe? pinnedProbe = probe is { } observed && current &&
-            ReferenceEquals(observed.Session, session) && observed.Revision == revision &&
-            ReferenceEquals(observed.Index, checkedIndex) &&
-            observed.Signal == active?.HierarchicalName && observed.Tick == at
+        ExactProbe? pinnedProbe = probe is { } observed &&
+            SimulationQueryScope.CanPublish(observed.Scope, cursorScope, false, Props.Stale)
                 ? observed : null;
         WaveformCursorReading cursorReading = active is null ? WaveformCursorReading.Unresolved :
             checkedIndex is null
@@ -673,15 +657,20 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
 
         async Task JumpIndexedAsync(bool forward)
         {
-            if (!current || checkedIndex is null || session is null || active is null ||
-                _edgeOperation is not null || busy || probing)
+            if (!IsCurrentCapture() || !ReferenceEquals(cursorScope, _cursorScope)) return;
+            if (cursorScope is null || checkedIndex is null || session is null || active is null ||
+                !SimulationQueryScope.CanStartCursor(cursorScope, _cursorScope,
+                    _probeOperation, _edgeOperation, _indexOperation, Props.Stale))
             {
                 setDiagnostic("Blocked: selected signal and a current SHA-checked index required.");
                 return;
             }
             CancellationTokenSource op = new();
             _edgeOperation = op;
-            long ticket = Interlocked.Increment(ref _edgeTicket);
+            _cursorRequestScope = cursorScope;
+            bool CanCompleteEdge() => ReferenceEquals(Props.Session, session) && Props.Revision == revision &&
+                SimulationQueryScope.CanCompleteCursor(cursorScope, _cursorScope, op, _edgeOperation,
+                    op.IsCancellationRequested, Props.Stale);
             string exactName = active.HierarchicalName;
             ulong originalTick = at;
             PinnedVcdIndex capturedIndex = checkedIndex;
@@ -691,9 +680,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 VcdIndexedAdjacent result = await Task.Run(() =>
                     PinnedVcdSummary.ReadAdjacentAsync(
                         capturedIndex, exactName, originalTick, forward, op.Token), op.Token);
-                if (op.IsCancellationRequested || ticket != Interlocked.Read(ref _edgeTicket) ||
-                    !ReferenceEquals(Props.Session, session) || Props.Revision != revision ||
-                    Props.Stale || !ReferenceEquals(index, capturedIndex)) return;
+                if (!CanCompleteEdge()) return;
 
                 if (!result.Complete)
                     setDiagnostic("Edge Unresolved: indexed scan exceeded 32 MiB; " +
@@ -714,8 +701,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             catch (Exception ex) when (ex is IOException or InvalidDataException or
                 ArgumentException or UnauthorizedAccessException or NotSupportedException)
             {
-                if (!op.IsCancellationRequested && ticket == Interlocked.Read(ref _edgeTicket) &&
-                    ReferenceEquals(Props.Session, session) && Props.Revision == revision)
+                if (CanCompleteEdge())
                     setDiagnostic("Indexed edge Blocked: " +
                         UiSafetyPolicy.Preview(ex.Message, 180));
             }
@@ -723,6 +709,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             {
                 if (ReferenceEquals(_edgeOperation, op))
                 {
+                    _cursorRequestScope = null;
                     _edgeOperation = null;
                     setSeekingEdge(false);
                 }
@@ -757,15 +744,20 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
 
         async Task ProbeCursorAsync()
         {
-            if (!current || checkedIndex is null || session is null || active is null ||
-                _probeOperation is not null || busy)
+            if (!IsCurrentCapture() || !ReferenceEquals(cursorScope, _cursorScope)) return;
+            if (cursorScope is null || checkedIndex is null || session is null || active is null ||
+                !SimulationQueryScope.CanStartCursor(cursorScope, _cursorScope,
+                    _probeOperation, _edgeOperation, _indexOperation, Props.Stale))
             {
                 setDiagnostic("Blocked: select a signal and load a current SHA-checked index first.");
                 return;
             }
             CancellationTokenSource op = new CancellationTokenSource();
             _probeOperation = op;
-            long ticket = Interlocked.Increment(ref _probeTicket);
+            _cursorRequestScope = cursorScope;
+            bool CanCompleteProbe() => ReferenceEquals(Props.Session, session) && Props.Revision == revision &&
+                SimulationQueryScope.CanCompleteCursor(cursorScope, _cursorScope, op, _probeOperation,
+                    op.IsCancellationRequested, Props.Stale);
             setProbing(true);
             setProbe(null);
             try
@@ -775,12 +767,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 VcdIndexedCarryIn result = await Task.Run(() =>
                     PinnedVcdSummary.ReadCursorAsync(
                         checkedIndex, name, tick, op.Token), op.Token);
-                if (op.IsCancellationRequested ||
-                    Interlocked.Read(ref _probeTicket) != ticket ||
-                    !ReferenceEquals(Props.Session, session) ||
-                    Props.Revision != revision || Props.Stale ||
-                    !ReferenceEquals(index, checkedIndex)) return;
-                setProbe(new ExactProbe(session, revision, checkedIndex, name, tick, result));
+                if (!CanCompleteProbe()) return;
+                setProbe(new ExactProbe(cursorScope, result));
                 setDiagnostic(result.Complete
                     ? "Exact indexed cursor inspected; observation only, NOT verification."
                     : "Cursor probe Unresolved: bounded checkpoint scan limit; no value inferred.");
@@ -789,14 +777,14 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             catch (Exception ex) when (ex is IOException or InvalidDataException or
                 UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                if (!op.IsCancellationRequested && ticket == Interlocked.Read(ref _probeTicket) &&
-                    ReferenceEquals(Props.Session, session) && Props.Revision == revision)
+                if (CanCompleteProbe())
                     setDiagnostic("Cursor probe Blocked: " + UiSafetyPolicy.Preview(ex.Message, 160));
             }
             finally
             {
                 if (ReferenceEquals(_probeOperation, op))
                 {
+                    _cursorRequestScope = null;
                     _probeOperation = null;
                     setProbing(false);
                 }
@@ -862,7 +850,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             _exactPageRequestScope = exactScope;
             bool CanPublishPage() => ReferenceEquals(_indexOperation, op) &&
                 ReferenceEquals(Props.Session, session) && Props.Revision == revision &&
-                SimulationExactPageScope.CanPublish(exactScope, _exactPageScope,
+                SimulationQueryScope.CanPublish(exactScope, _exactPageScope,
                     op.IsCancellationRequested, Props.Stale);
             setBusy(true);
             setExactPage(null);

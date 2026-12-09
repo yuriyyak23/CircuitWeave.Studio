@@ -75,7 +75,7 @@ internal static class AsicQualificationScopeSmoke
             PhysicalImplementationKind.Asic, "tt", "mode", "run", sdc, "not-applicable", null,
             LibertySha256: liberty, TechnologySha256: other);
         var report = new PhysicalObservedRun("report", other, "openroad/placement-text/v1", "OpenRoad",
-            "test", "test", pins, [], "");
+            "test", "test", pins, [], "", other);
         var selection = PhysicalRunSelection.From(report);
         AsicQualificationScope Report(PhysicalObservedRun candidate, PhysicalRunSelection pick,
             StudioWorkspaceSession workspace, long revision = 1, bool isStale = false) =>

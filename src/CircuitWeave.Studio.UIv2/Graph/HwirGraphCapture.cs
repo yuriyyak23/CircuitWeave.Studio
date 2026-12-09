@@ -27,10 +27,16 @@ public sealed record HwirGraphCapture(
             return (null, "Unsupported: missing or incompatible graph contract.");
         if (session.Graph.Nodes.Count > 250_000 || session.Graph.Edges.Count > 500_000)
             return (null, "Blocked: graph exceeds the bounded indexing budget.");
-        if (string.IsNullOrWhiteSpace(session.Graph.TopModuleId) ||
-            session.Graph.Nodes.Count(n => n.Id == session.Graph.TopModuleId &&
-                n.Kind == StudioGraphNodeKind.Module) != 1)
+        if (string.IsNullOrWhiteSpace(session.Graph.TopModuleId))
             return (null, "Unsupported: TopModule is absent or ambiguous.");
+        // Node IDs identify graph endpoints, not (ID, kind) pairs. Counting
+        // only modules would let a register/port with the same ID hide an
+        // ambiguous top from the capture gate and downstream navigation.
+        var topNodes = session.Graph.Nodes.Where(n => n.Id == session.Graph.TopModuleId)
+            .Take(2).ToArray();
+        if (topNodes.Length != 1 || topNodes[0].Kind != StudioGraphNodeKind.Module)
+            return (null, "Unsupported: TopModule is absent or ambiguous.");
+        var top = topNodes[0];
 
         // The loader's canonical override is a separate inspected artifact,
         // never the preview's SHA and never inferred from a module display name.
@@ -43,6 +49,8 @@ public sealed record HwirGraphCapture(
         StudioCSharpHlsRoot? selectedRoot = null;
         if (session.SelectedCSharpHlsRootId is not null)
         {
+            if (string.IsNullOrWhiteSpace(session.SelectedCSharpHlsRootId))
+                return (null, "Blocked: selected root has no unique published HWIR identity.");
             var roots = session.CSharpHlsDesignIndex?.Roots.Where(root =>
                 root.RootId == session.SelectedCSharpHlsRootId).Take(2).ToArray();
             if (roots is not { Length: 1 } ||
@@ -53,8 +61,6 @@ public sealed record HwirGraphCapture(
             selectedRoot = roots[0];
             // The ordinary root selector supplies the imported graph. The name
             // check is only a consistency check, not a byte or semantic proof.
-            var top = session.Graph.Nodes.Single(node =>
-                node.Id == session.Graph.TopModuleId && node.Kind == StudioGraphNodeKind.Module);
             if (string.IsNullOrWhiteSpace(selectedRoot.ModuleName) ||
                 !string.Equals(top.DisplayName, selectedRoot.ModuleName, StringComparison.Ordinal))
                 return (null, "Blocked: selected root and imported graph top disagree.");

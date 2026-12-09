@@ -38,7 +38,7 @@ internal sealed record PhysicalObservedMetric(string Name, double Value, string 
 internal sealed record PhysicalObservedRun(
     string ReportArtifactId, string ReportSha256, string Format, string Tool,
     string ToolVersion, string ReportProducedUtc, PhysicalPinnedRun Pins,
-    IReadOnlyList<PhysicalObservedMetric> Metrics, string Body)
+    IReadOnlyList<PhysicalObservedMetric> Metrics, string Body, string ToolExecutableSha256)
 {
     public string Key => ReportArtifactId + "|" + ReportSha256 + "|" + Pins.RunId;
 
@@ -49,6 +49,8 @@ internal sealed record PhysicalObservedRun(
         [
             "Physical report observation — Unqualified",
             $"Report {ReportArtifactId} · SHA-256 {ReportSha256}",
+            $"Tool {Tool} / {ToolVersion} · executable SHA-256 {ToolExecutableSha256}",
+            $"Produced UTC {ReportProducedUtc}",
             $"Accepted revision {Pins.Revision.ToString(CultureInfo.InvariantCulture)}",
             $"Target {Pins.TargetId} · corner {Pins.Corner} · mode {Pins.Mode} · run {Pins.RunId}",
             $"Snapshot SHA-256 {Pins.SnapshotSha256}",
@@ -60,17 +62,31 @@ internal sealed record PhysicalObservedRun(
     }
 }
 
-internal sealed record PhysicalRunSelection(PhysicalPinnedRun Pins, string Key)
+internal sealed record PhysicalRunSelection(PhysicalPinnedRun Pins, string Key,
+    string Format, string Tool, string ToolVersion, string ToolExecutableSha256, string ReportProducedUtc)
 {
     public static PhysicalRunSelection From(PhysicalObservedRun report) =>
-        new(report.Pins, report.Key);
+        new(report.Pins, report.Key, report.Format, report.Tool, report.ToolVersion,
+            report.ToolExecutableSha256, report.ReportProducedUtc);
 
     public PhysicalObservedRun? Resolve(PhysicalObservationData data,
-        StudioWorkspaceSession? session, long revision, bool stale) =>
-        !stale && ReferenceEquals(Pins.AcceptedSession, session) && Pins.Revision == revision
-            ? data.Reports.FirstOrDefault(report => report.Key == Key &&
-                ReferenceEquals(report.Pins.AcceptedSession, session) && report.Pins == Pins)
-            : null;
+        StudioWorkspaceSession? session, long revision, bool stale)
+    {
+        if (stale || session is null || !ReferenceEquals(Pins.AcceptedSession, session) ||
+            Pins.Revision != revision || data.TooManyBindings ||
+            data.Reports.Count > PhysicalObservationProjection.MaxBindings)
+            return null;
+
+        // A contradictory row with the same key must not disappear behind
+        // a matching-pin filter. Resolve uniqueness before comparing context.
+        PhysicalObservedRun[] matches = data.Reports.Where(report => report.Key == Key).Take(2).ToArray();
+        if (matches.Length != 1) return null;
+        PhysicalObservedRun report = matches[0];
+        return ReferenceEquals(report.Pins.AcceptedSession, session) && report.Pins == Pins &&
+            report.Format == Format && report.Tool == Tool && report.ToolVersion == ToolVersion &&
+            string.Equals(report.ToolExecutableSha256, ToolExecutableSha256, StringComparison.OrdinalIgnoreCase) &&
+            report.ReportProducedUtc == ReportProducedUtc ? report : null;
+    }
 }
 
 internal sealed record PhysicalObservationData(
@@ -108,27 +124,47 @@ internal static class PhysicalObservationProjection
 
         List<PhysicalObservedRun> accepted = new List<PhysicalObservedRun>();
         List<string> rejected = new List<string>();
-        HashSet<string> usedReportIds = new HashSet<string>(StringComparer.Ordinal);
-        HashSet<string> usedReportDigests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Count claims before validation. A contradictory current binding
+        // must not be discarded in a way that makes its peer appear unique.
+        // Foreign sessions/revisions are rejected separately and cannot poison
+        // an otherwise unique current association.
+        HashSet<string> seenIds = new(StringComparer.Ordinal);
+        HashSet<string> seenDigests = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> duplicateIds = new(StringComparer.Ordinal);
+        HashSet<string> duplicateDigests = new(StringComparer.OrdinalIgnoreCase);
+        bool IsCurrentClaim(PhysicalBoundReport? binding) =>
+            binding?.Pins is { } pins && ReferenceEquals(pins.AcceptedSession, session) &&
+            pins.Revision == revision;
         foreach (PhysicalBoundReport binding in bindings)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (!IsCurrentClaim(binding)) continue;
+            string id = binding.Pins.ReportArtifactId;
+            string? digest = binding.View?.Identity.ReportSha256;
+            if (IsId(id) && !seenIds.Add(id)) duplicateIds.Add(id);
+            if (digest is not null && IsSha(digest) && !seenDigests.Add(digest))
+                duplicateDigests.Add(digest);
+        }
+
+        foreach (PhysicalBoundReport binding in bindings)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (IsCurrentClaim(binding) &&
+                (duplicateIds.Contains(binding.Pins.ReportArtifactId) ||
+                 (binding.View?.Identity.ReportSha256 is { } digest && duplicateDigests.Contains(digest))))
+            {
+                rejected.Add("Blocked: duplicate host report ID or digest.");
+                continue;
+            }
             string? reason = Validate(session, revision, binding, out PhysicalObservedRun? report);
             if (reason is not null)
             {
                 rejected.Add(reason);
                 continue;
             }
-            if (!usedReportIds.Add(report!.ReportArtifactId) ||
-                !usedReportDigests.Add(report.ReportSha256))
-            {
-                rejected.Add("Blocked: duplicate host report ID or digest.");
-                accepted.RemoveAll(x => x.ReportArtifactId == report.ReportArtifactId ||
-                    Same(x.ReportSha256, report.ReportSha256));
-                continue;
-            }
-            accepted.Add(report);
+            accepted.Add(report!);
         }
+        cancellationToken.ThrowIfCancellationRequested();
         return new(accepted.AsReadOnly(), rejected.AsReadOnly(), false);
     }
 
@@ -167,14 +203,18 @@ internal static class PhysicalObservationProjection
         if (!ReferenceEquals(a.AcceptedSession, b.AcceptedSession) ||
             a.Revision != b.Revision)
             return Blocked("Different accepted sessions/revisions: independent dual-session comparison is not admitted.");
-        if (Same(left.ReportSha256, right.ReportSha256) || a.RunId == b.RunId)
-            return Blocked("Comparison requires distinct report digests and run IDs.");
+        if (left.ReportArtifactId == right.ReportArtifactId ||
+            Same(left.ReportSha256, right.ReportSha256) || a.RunId == b.RunId)
+            return Blocked("Comparison requires distinct report IDs, digests and run IDs.");
         if (left.Format != right.Format || left.Tool != right.Tool ||
             left.ToolVersion != right.ToolVersion ||
+            !IsSha(left.ToolExecutableSha256) || !IsSha(right.ToolExecutableSha256) ||
+            !Same(left.ToolExecutableSha256, right.ToolExecutableSha256) ||
             a.TargetId != b.TargetId || a.Implementation != b.Implementation ||
             a.Corner != b.Corner || a.Mode != b.Mode ||
             a.TimeUnit != b.TimeUnit ||
             !Same(a.TimeUnitConfigurationSha256, b.TimeUnitConfigurationSha256) ||
+            a.NetlistArtifactId != b.NetlistArtifactId || a.NetlistBytes != b.NetlistBytes ||
             !Same(a.NetlistSha256, b.NetlistSha256) ||
             !Same(a.SnapshotSha256, b.SnapshotSha256) ||
             !Same(a.ConstraintsSha256, b.ConstraintsSha256) ||
@@ -215,7 +255,7 @@ internal static class PhysicalObservationProjection
             !Same(p.ConstraintsSha256, id.ConstraintsSha256))
             return "Blocked: missing/stale snapshot, netlist, target or SDC binding.";
         if (id.ReportBytes is <= 0 or > PhysicalReportProjection.MaximumReportBytes ||
-            !IsSha(id.ReportSha256) || view.IsVerifiedEvidence)
+            !IsSha(id.ReportSha256) || !IsSha(id.ToolExecutableSha256) || view.IsVerifiedEvidence)
             return "Blocked: physical report is not a bounded, unqualified EXT13 observation.";
 
         bool asic = p.Implementation == PhysicalImplementationKind.Asic;
@@ -302,7 +342,8 @@ internal static class PhysicalObservationProjection
         }
         result = new(p.ReportArtifactId, id.ReportSha256, id.Format, id.Tool.ToString(),
             id.ToolVersion, id.ProducedUtc.ToString("O", CultureInfo.InvariantCulture),
-            p, metrics.AsReadOnly(), view.Body[..Math.Min(view.Body.Length, MaxReportBodyPreview)]);
+            p, metrics.AsReadOnly(), view.Body[..Math.Min(view.Body.Length, MaxReportBodyPreview)],
+            id.ToolExecutableSha256);
         return null;
     }
 
