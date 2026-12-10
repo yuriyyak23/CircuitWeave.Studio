@@ -100,6 +100,7 @@ artifacts/
 !/samples/HybridCPU/Intel8080-current-evidence-v1.json
 !/samples/HybridCPU/Open-Intel8080-Historical-HWIR-UIv2.ps1
 !/samples/HybridCPU/Open-Intel8080-UIv2.ps1
+!/samples/HybridCPU/Verify-And-RepairRuntimeTools.ps1
 /samples/HybridCPU/CSharpSample/*
 !/samples/HybridCPU/Intel8080-r6-candidate/**
 !/samples/HybridCPU/Intel8080-r2-candidate/**
