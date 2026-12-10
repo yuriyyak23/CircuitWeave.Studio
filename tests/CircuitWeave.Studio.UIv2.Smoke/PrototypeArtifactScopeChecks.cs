@@ -72,7 +72,7 @@ internal static class PrototypeArtifactScopeChecks
         Check(HwirGraphCapture.Inspect(original with
         {
             Graph = original.Graph with
-            { Nodes = [legacyTop, new StudioGraphNode(legacyTop.Id, "port", StudioGraphNodeKind.Port)] }
+            { Nodes = [legacyTop, new StudioGraphNode(legacyTop.Id, "port", StudioGraphNodeKind.InputPort)] }
         }, 7).Capture is null,
             "legacy publication-wide graph also requires a unique top endpoint");
         Check(HwirGraphCapture.Inspect(selected with

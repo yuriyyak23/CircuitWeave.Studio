@@ -93,10 +93,12 @@ artifacts/
 !/samples/HybridCPU/
 /samples/HybridCPU/*
 !/samples/HybridCPU/CSharpSample/
+!/samples/HybridCPU/Intel8080-r6-candidate/
 !/samples/HybridCPU/Intel8080-current-evidence-v1.json
 !/samples/HybridCPU/Open-Intel8080-Historical-HWIR-UIv2.ps1
 !/samples/HybridCPU/Open-Intel8080-UIv2.ps1
 /samples/HybridCPU/CSharpSample/*
+!/samples/HybridCPU/Intel8080-r6-candidate/**
 !/samples/HybridCPU/CSharpSample/AddWordSample.cs
 !/samples/HybridCPU/CSharpSample/HybridCpu.Sample.csproj
 !/samples/HybridCPU/CSharpSample/sample-captured-sources.json

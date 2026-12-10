@@ -1,0 +1,64 @@
+{
+  "schema": "studio.local-source-inventory/v1",
+  "disposition": "incomplete-unqualified",
+  "project": "emu8080.Core.csproj (captured Csc inputs; local CandidateOnly projection)",
+  "configuration": "Release/net11.0",
+  "semanticReportSha256": "94e2106fdff7ae271b52592a53f2101712ca526cafda06c18daa009272398495",
+  "capturedSourceFiles": [
+    {
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\Intel8080-r6-candidate\\artifacts\\r6-20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa-876af84863fa402190e9fb6f47313f36\\captured-sources\\Bus.cs",
+      "sha256": "929a9079e1833a8e00cd25d6b32f7abc5d7bef036971b21e5e7be11099bd77ac",
+      "length": 402,
+      "relativePath": "Bus.cs"
+    },
+    {
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\Intel8080-r6-candidate\\artifacts\\r6-20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa-876af84863fa402190e9fb6f47313f36\\captured-sources\\Cpu.cs",
+      "sha256": "27ff0a5a94ff2f04cca5e94811e28c82164813e2a8f9172327b83e3aad540f14",
+      "length": 7727,
+      "relativePath": "Cpu.cs"
+    },
+    {
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\Intel8080-r6-candidate\\artifacts\\r6-20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa-876af84863fa402190e9fb6f47313f36\\captured-sources\\Flags.cs",
+      "sha256": "1074eb1636b4ed44bd55689516ad3cc1b00c7b18f106ef7acfff55d33f7239fd",
+      "length": 4007,
+      "relativePath": "Flags.cs"
+    },
+    {
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\Intel8080-r6-candidate\\artifacts\\r6-20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa-876af84863fa402190e9fb6f47313f36\\captured-sources\\Memory.cs",
+      "sha256": "278737b9a909624f3b4555f81ed28b97036b2e45c5d7829e8d720e497e3f764b",
+      "length": 1272,
+      "relativePath": "Memory.cs"
+    },
+    {
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\Intel8080-r6-candidate\\artifacts\\r6-20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa-876af84863fa402190e9fb6f47313f36\\captured-sources\\Ops.cs",
+      "sha256": "b8ec21f18890df180b9c9cbddb54f6bff48cbf0f47759156ef04463c1414b44a",
+      "length": 41943,
+      "relativePath": "Ops.cs"
+    },
+    {
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\Intel8080-r6-candidate\\artifacts\\r6-20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa-876af84863fa402190e9fb6f47313f36\\captured-sources\\Registers.cs",
+      "sha256": "25229be90ff98e669bcef1088e6d77adb69cda0b8388f18df9cd9c4ae236a1f6",
+      "length": 1960,
+      "relativePath": "Registers.cs"
+    },
+    {
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\Intel8080-r6-candidate\\artifacts\\r6-20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa-876af84863fa402190e9fb6f47313f36\\captured-sources\\Utils.cs",
+      "sha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6",
+      "length": 2501,
+      "relativePath": "Utils.cs"
+    },
+    {
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\Intel8080-r6-candidate\\artifacts\\r6-20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa-876af84863fa402190e9fb6f47313f36\\captured-sources\\obj\\Release\\net11.0\\.NETCoreApp,Version=v11.0.AssemblyAttributes.cs",
+      "sha256": "aa3165220a3bd445b4a4350ea3f88f7e10dd1db384613314bda59e985068f205",
+      "length": 200,
+      "relativePath": "obj/Release/net11.0/.NETCoreApp,Version=v11.0.AssemblyAttributes.cs"
+    },
+    {
+      "path": "C:\\Users\\Yuriy\\Desktop\\CircuitWeave-Studio-main\\samples\\HybridCPU\\Intel8080-r6-candidate\\artifacts\\r6-20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa-876af84863fa402190e9fb6f47313f36\\captured-sources\\obj\\Release\\net11.0\\emu8080.Core.AssemblyInfo.cs",
+      "sha256": "56ae719daf80851dc09ee12e2e6dc94063b1e5dcd50028c84437f512fd4a2f52",
+      "length": 971,
+      "relativePath": "obj/Release/net11.0/emu8080.Core.AssemblyInfo.cs"
+    }
+  ],
+  "symbols": []
+}

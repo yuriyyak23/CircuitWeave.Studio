@@ -1,0 +1,26 @@
+{
+  "schema": "circuitweave.studio-candidate-design-set/v1",
+  "qualification": "CandidateOnly",
+  "runId": "20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa",
+  "designSetId": "r6-getlow",
+  "selectedTopModule": "get_low_u16",
+  "topModuleSource": "source-bound canonical HWIR topModule",
+  "modules": [
+    {
+      "moduleId": "get_low_u16",
+      "top": true,
+      "hwir": {
+        "artifactId": "r6-source-bound-hwir",
+        "sha256": "86110730784f46f4cfda973748cd271ae402354537d67692ac791c61c86f79a2"
+      },
+      "rtl": {
+        "artifactId": "r6-candidate-rtl",
+        "sha256": "4635cff87aec65ea443f1de6bb5561ec3dc9b8f30669cc293e837c8d302b193c",
+        "status": "CandidateOnly",
+        "mapping": "Unmapped"
+      }
+    }
+  ],
+  "sourceRevision": "NotEstablished",
+  "producerAdmission": "NotEstablished"
+}

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.Mxc.Sdk" Version="1.0.1" />
+    <PackageReference Include="Microsoft.Mxc.Sdk" Version="1.2.0" />
     <ProjectReference Include="../../src/CircuitWeave.Studio.ToolProviders/CircuitWeave.Studio.ToolProviders.csproj" />
   </ItemGroup>
 </Project>

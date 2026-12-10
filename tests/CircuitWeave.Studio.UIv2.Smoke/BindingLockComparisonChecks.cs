@@ -8,6 +8,7 @@ internal static class BindingLockComparisonChecks
     {
         // S02 TEST-ONLY DTOs. No synthetic lock or manifest constitutes hardware evidence.
         string a = new('a', 64), b = new('b', 64), c = new('c', 64), d = new('d', 64);
+        string conflictingDigest = new('e', 64);
         var old = new BindingLockDetails(a, b, c, "proposed");
         var changed = old with { SemanticContractDigest = d };
         var onlyB = new BindingLockDetails(b, c, d, "blocked");
@@ -97,7 +98,7 @@ internal static class BindingLockComparisonChecks
             } } }).Detail.Contains("equal raw lock pins", StringComparison.Ordinal),
             "E equal raw lock SHA cannot describe different ordinal IDs");
         check(BindingLockComparisonProjection.Compare(sideA, reportA, sideB,
-            reportB with { LockDocument = lockB with { ManifestDigest = d }, ManifestDigest = d })
+            reportB with { LockDocument = lockB with { ManifestDigest = conflictingDigest }, ManifestDigest = conflictingDigest })
             .Detail.Contains("equal raw manifest pins", StringComparison.Ordinal),
             "E equal raw manifest SHA refuses contradictory canonical manifest digest");
         check(BindingLockComparisonProjection.Compare(sideA, reportA, sideB,

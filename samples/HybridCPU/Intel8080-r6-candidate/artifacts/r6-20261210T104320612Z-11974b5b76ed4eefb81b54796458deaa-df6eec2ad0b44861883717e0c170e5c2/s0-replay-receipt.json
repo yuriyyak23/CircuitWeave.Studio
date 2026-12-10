@@ -1,0 +1,22 @@
+{
+  "schema": "circuitweave.local-s0-replay-verification/v1",
+  "qualification": "LocalVerification",
+  "admission": "NotAdmitted",
+  "runId": "20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa",
+  "command": "dotnet run --project tests/CircuitWeave.CWINT06.8080S0/CircuitWeave.CWINT06.8080S0.csproj -c Release --no-restore --no-build -- C:\\Users\\Yuriy\\Desktop\\CircuitWeave-main\\artifacts\\csharp-hls\\runs\\20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa",
+  "sdkVersion": "11.0.101",
+  "exitCode": 0,
+  "cscInputsSha256": "94e2106fdff7ae271b52592a53f2101712ca526cafda06c18daa009272398495",
+  "roslynResultSha256": "9ddf0feca6d8fe6d857de38d00185493e7b636d82c46dc1bdf669d6e36f59152",
+  "requestSha256": "1f45d3c73c566ad3e9d5d70a139ab8a871fb4960a8718ab4ef200e8b2eee2aa5",
+  "candidateHandoffSha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24",
+  "runManifestSha256": "1276613419453b3a240368df37069bd358830db40f930d6926eed0e63bde8948",
+  "logPath": "s0-replay.log",
+  "logBytes": 1202,
+  "logSha256": "ea4541f8fc7e130946f45c9e885cc03375ead71f593591493e793adca8681b70",
+  "status": "CandidateOnly",
+  "sourceRevision": "NotEstablished",
+  "strictAdmission": "NotClaimed",
+  "rtl": "NotRun",
+  "sourceToRtl": "Unmapped"
+}

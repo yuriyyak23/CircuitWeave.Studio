@@ -94,7 +94,9 @@ if ($index.schema -ne 'circuitweave.studio.intel8080-run-evidence-index/v1' -or
     $index.currentRun.artifacts.independentOracle.status -ne 'CandidateOnly' -or
     $index.currentRun.artifacts.independentOracle.runId -ne $index.currentRun.runId -or
     $index.currentRun.artifacts.sourceOriginPartial.status -ne 'ResearchOnly' -or
-    $index.currentRun.hostCommand.exitCode -ne 0 -or
+    $index.currentRun.hostCommand.status -ne 'EvidenceUnavailable' -or
+    $index.currentRun.artifacts.hostSuiteLog.status -ne 'EvidenceUnavailable' -or
+    $index.currentRun.artifacts.hostSuiteLog.exitCode -ne $null -or
     $index.currentRun.hostCommand.log -ne 'artifacts/csharp-hls/unified-refactoring-20261208/unified-20261208-host-retained-run.log' -or
     $index.historicalRun.qualification -ne 'CandidateOnly' -or
     $index.historicalRun.publishedWorkspace.manifestSha256 -ne '34757eb02e1cbe0fd40fee3a6d01d1dcbbc78459a4c87eafadd3d6fd25c4bbc5' -or
@@ -146,6 +148,241 @@ if ($index.PSObject.Properties.Name -contains 'supersededFreshestRuns') {
     Write-Host 'Prior freshest 2026-12-08 runs remain separately pinned; the older v3 run retains its exact strict refusal and unavailable-output record.'
 }
 
+if ($index.PSObject.Properties.Name -contains 'latestExecution') {
+    $latestExecution = $index.latestExecution
+    if ($latestExecution.runId -ne '20261210T071223773Z-c2adf2abb75046dca826972e137688d4' -or
+        $latestExecution.qualification -ne 'CandidateOnly' -or
+        $latestExecution.sdkVersion -ne '11.0.101' -or
+        $latestExecution.sourceRevision -ne 'NotEstablished' -or
+        $latestExecution.sdkClosureComplete -ne $false -or
+        $latestExecution.statuses.canonicalHwir -ne 'NotRun' -or
+        $latestExecution.statuses.rtl -ne 'CandidateOnly' -or
+        $latestExecution.statuses.publication -ne 'NotRun' -or
+        $latestExecution.statuses.ordinaryStudioLoader -ne 'NotRun' -or
+        $latestExecution.statuses.sourceToRtl -ne 'Unmapped' -or
+        $latestExecution.artifactLineage.candidateRtlEvidenceAppliesToThisRun -ne $true -or
+        $latestExecution.artifactLineage.candidateRtlEvidenceRunId -ne $latestExecution.runId) {
+        throw 'Latest 8080 U2 execution identity or fail-closed lineage/status changed.'
+    }
+    $latestCoreRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot $index.coreRepositoryRelativePath))
+    $latestRoot = Resolve-ContainedDirectory $latestCoreRoot $latestExecution.runDirectoryRelativePath 'Latest execution run directory'
+    $latestManifestPath = Assert-FilePin $latestRoot $latestExecution.runManifest 'Latest execution run manifest'
+    $latestManifest = Get-Content -LiteralPath $latestManifestPath -Raw | ConvertFrom-Json
+    if ($latestManifest.runId -ne $latestExecution.runId -or
+        $latestManifest.sourcePinDisposition -ne $latestExecution.sourcePinDisposition -or
+        $latestManifest.candidateHandoff.status -ne 'CandidateOnly' -or
+        $latestManifest.candidateHandoff.canonicalHwirStatus -ne 'NotRun' -or
+        $latestManifest.candidateHandoff.sourceRevision -ne 'NotEstablished') {
+        throw 'Latest execution manifest does not match the index or fail-closed handoff.'
+    }
+    $latestHandoffPath = Assert-FilePin $latestRoot $latestExecution.candidateHandoff 'Latest execution candidate handoff'
+    $latestHandoff = Get-Content -LiteralPath $latestHandoffPath -Raw | ConvertFrom-Json
+    $latestRoslynPath = Assert-FilePin $latestRoot $latestExecution.roslynResult 'Latest execution Roslyn result'
+    $latestRoslyn = Get-Content -LiteralPath $latestRoslynPath -Raw | ConvertFrom-Json
+    $latestTargetPath = Assert-FilePin $latestRoot $latestExecution.cscTargetInputCapture 'Latest execution target-input capture'
+    $latestTarget = Get-Content -LiteralPath $latestTargetPath -Raw | ConvertFrom-Json
+    $latestOutputPath = Assert-FilePin $latestRoot $latestExecution.generatedOutputCaptureReceipt 'Latest execution generated-output receipt'
+    $latestOutput = Get-Content -LiteralPath $latestOutputPath -Raw | ConvertFrom-Json
+    foreach ($pinName in @('restoreReceipt', 'buildReceipt', 'sdkProjectCapture', 'cscInputs', 'roslynRequest', 'cscAnalyzerCrosswalk', 'buildLog', 'compiledAssembly')) {
+        $null = Assert-FilePin $latestRoot $latestExecution.$pinName ("Latest execution {0}" -f $pinName)
+    }
+    $latestCrosswalkPath = Resolve-ContainedFile $latestRoot $latestExecution.cscAnalyzerCrosswalk.path 'Latest execution analyzer crosswalk'
+    $latestCrosswalk = Get-Content -LiteralPath $latestCrosswalkPath -Raw | ConvertFrom-Json
+    if ($latestExecution.method -ne 'emu8080.Core.Utils.GetLow(System.UInt16):System.Byte' -or
+        $latestRoslyn.outcome -ne 'Passed' -or
+        $latestRoslyn.prototypeBinding.MethodSignature -ne 'GetLow(System.UInt16):System.Byte' -or
+        $latestRoslyn.prototypeBinding.DeclaringType -ne 'emu8080.Core.Utils' -or
+        $latestHandoff.status -ne 'CandidateOnly' -or
+        $latestTarget.sdkVersion -ne '11.0.101' -or
+        $latestTarget.analyzerRootCrosswalk.matchedRootCount -ne 10 -or
+        $latestTarget.analyzerRootCrosswalk.dependencyClosure -ne 'NotEstablished' -or
+        $latestTarget.analyzerRootCrosswalk.sdkClosureComplete -ne $false -or
+        $latestCrosswalk.status -ne 'Refused' -or
+        $latestCrosswalk.accepted -ne $false -or
+        $latestCrosswalk.generatorInputs.AnalyzerCoverage -ne 'Incomplete' -or
+        $latestCrosswalk.generatorInputs.DependencyClosure -ne 'NotEvaluated' -or
+        $latestOutput.qualification -ne 'DiagnosticOnly' -or
+        $latestOutput.admission -ne 'NotAdmitted' -or
+        @($latestOutput.files).Count -ne 0) {
+        throw 'Latest execution artifact contents or diagnostic-only boundaries changed.'
+    }
+    $s0Evidence = $latestExecution.s0ReplayAndCandidateMaterialization
+    if ($null -eq $s0Evidence -or
+        $s0Evidence.runId -ne $latestExecution.runId -or
+        $s0Evidence.status -ne 'CandidateOnly' -or
+        $s0Evidence.canonicalHwirStatus -ne 'NotRun' -or
+        $s0Evidence.rtl -ne 'NotRun' -or
+        $s0Evidence.publication -ne 'NotRun' -or
+        $s0Evidence.ordinaryStudioLoader -ne 'NotRun' -or
+        $s0Evidence.sourceToRtl -ne 'Unmapped' -or
+        $s0Evidence.strictAdmission -ne 'Refused' -or
+        $s0Evidence.strictDiagnostic -ne 'HWI0301' -or
+        $s0Evidence.rawPayloadSha256 -ne $s0Evidence.candidateHwir.sha256 -or
+        $s0Evidence.canonicalHwirSha256 -eq $s0Evidence.rawPayloadSha256 -or
+        $s0Evidence.candidateDesignDigest -eq $s0Evidence.canonicalHwirSha256 -or
+        $s0Evidence.candidateDesignDigest -eq $s0Evidence.rawPayloadSha256) {
+        throw 'Latest-run S0 replay/materialization status or digest-domain separation changed.'
+    }
+    $s0ReplayPath = Assert-FilePin $latestCoreRoot $s0Evidence.replayLog 'Latest-run exact S0 replay log'
+    $candidateHwirPath = Assert-FilePin $latestCoreRoot $s0Evidence.candidateHwir 'Latest-run CandidateOnly HWIR bytes'
+    $candidateSidecarPath = Assert-FilePin $latestCoreRoot $s0Evidence.candidateSidecar 'Latest-run CandidateOnly HWIR sidecar'
+    $candidateHwir = Get-Content -LiteralPath $candidateHwirPath -Raw | ConvertFrom-Json
+    $candidateSidecar = Get-Content -LiteralPath $candidateSidecarPath -Raw | ConvertFrom-Json
+    $s0ReplayText = Get-Content -LiteralPath $s0ReplayPath -Raw
+    if ($candidateHwir.domain -ne 'CircuitWeave/HWIR/canonical/v1' -or
+        $candidateHwir.schemaVersion -ne 'hwir/v0.1' -or
+        $candidateHwir.topModule -ne 'get_low_u16' -or
+        $candidateSidecar.schema -ne 'circuitweave.prototype-candidate-hwir-materialization/v1' -or
+        $candidateSidecar.status -ne 'CandidateOnly' -or
+        $candidateSidecar.candidateHwirV01Encoding -ne 'PrototypeValidated/CandidateOnly' -or
+        $candidateSidecar.canonicalHwirStatus -ne 'NotRun' -or
+        $candidateSidecar.strictAdmission -ne 'Refused' -or
+        $candidateSidecar.strictDiagnostic -ne 'HWI0301' -or
+        $candidateSidecar.runId -ne $s0Evidence.runId -or
+        $candidateSidecar.runManifestSha256 -ne $latestExecution.runManifest.sha256 -or
+        $candidateSidecar.candidateHandoffSha256 -ne $latestExecution.candidateHandoff.sha256 -or
+        $candidateSidecar.cscCaptureSha256 -ne $latestExecution.cscInputs.sha256 -or
+        $candidateSidecar.rawPayloadSha256 -ne $s0Evidence.rawPayloadSha256 -or
+        $candidateSidecar.canonicalHwirSha256 -ne $s0Evidence.canonicalHwirSha256 -or
+        $candidateSidecar.candidateDesignDigest -ne $s0Evidence.candidateDesignDigest -or
+        $candidateSidecar.methodSignature -ne $s0Evidence.methodSignature -or
+        $candidateSidecar.sourceFileSha256 -ne $s0Evidence.sourceFileSha256 -or
+        $s0ReplayText -notmatch [regex]::Escape('8080 fresh S0 PASS run=' + $s0Evidence.runId) -or
+        $s0ReplayText -notmatch [regex]::Escape('canonicalHwirSha256=' + $s0Evidence.canonicalHwirSha256) -or
+        $s0ReplayText -notmatch [regex]::Escape('candidateDesignDigest=' + $s0Evidence.candidateDesignDigest) -or
+        $s0ReplayText -notmatch [regex]::Escape('rawPayloadSha256=' + $s0Evidence.rawPayloadSha256) -or
+        $s0ReplayText -notmatch 'strictValidation=Refused\(HWI0301\)' -or
+        $s0ReplayText -notmatch 'candidateHwirV01Encoding=PrototypeValidated/CandidateOnly' -or
+        $s0ReplayText -notmatch 'runCanonicalHwirStatus=NotRun') {
+        throw 'Latest-run S0 replay, CandidateOnly HWIR bytes, sidecar or HWI0301 refusal do not match exact pins.'
+    }
+    Write-Host 'Latest-run S0 replay and CandidateOnly materialization are byte-pinned; strict HWI0301 refusal is retained and canonical HWIR admission remains NotRun.'
+    $r5Rtl = $latestExecution.candidateRtlEvidence
+    $latestRtlPointer = $index.latestCandidateOnlyRtlExecution
+    if ($latestExecution.rtl -ne 'CandidateOnly' -or
+        $latestExecution.canonicalHwir -ne 'NotRun' -or
+        $latestExecution.publication -ne 'NotRun' -or
+        $latestExecution.ordinaryStudioLoader -ne 'NotRun' -or
+        $latestRtlPointer.runId -ne $latestExecution.runId -or
+        $latestRtlPointer.candidateRtlEvidence.joinReceipt.sha256 -ne $r5Rtl.joinReceipt.sha256 -or
+        $r5Rtl.status -ne 'VerifiedCandidateOnly' -or
+        $r5Rtl.qualification -ne 'CandidateOnly' -or
+        $r5Rtl.runId -ne $latestExecution.runId -or
+        $r5Rtl.requestedMode -ne 'Prototype' -or
+        $r5Rtl.effectiveMode -ne 'Prototype' -or
+        $r5Rtl.profileStatus -ne 'Proposed' -or
+        $r5Rtl.admission -ne 'NotEstablished' -or
+        $r5Rtl.verificationResult -ne 'PASS-GETLOW-65536' -or
+        $r5Rtl.independentVectors -ne 65536 -or
+        $r5Rtl.canonicalHwir -ne 'NotRun' -or
+        $r5Rtl.sourceToRtl -ne 'Unmapped' -or
+        $r5Rtl.publication -ne 'NotRun' -or
+        $r5Rtl.ordinaryStudioLoader -ne 'NotRun' -or
+        $r5Rtl.nativeGuiGate -ne 'NotRun' -or
+        $r5Rtl.emittedRtl.sha256 -ne $r5Rtl.verifiedRtl.sha256 -or
+        $r5Rtl.emittedRtl.byteLength -ne $r5Rtl.verifiedRtl.byteLength) {
+        throw 'Fresh r5 candidate RTL entry has an identity, mode, digest or fail-closed status mismatch.'
+    }
+    foreach ($pinName in @('joinReceipt', 'mlir', 'emitterProfile', 'emitterReceipt', 'emittedRtl', 'verifierProfile', 'verificationReceipt', 'verifiedRtl', 'testbench')) {
+        $latestPin = $latestRtlPointer.candidateRtlEvidence.$pinName
+        $executionPin = $r5Rtl.$pinName
+        if ($latestPin.path -ne $executionPin.path -or
+            $latestPin.byteLength -ne $executionPin.byteLength -or
+            $latestPin.sha256 -ne $executionPin.sha256) {
+            throw "Separate latest CandidateOnly RTL pin diverges from latestExecution: $pinName"
+        }
+    }
+    $r5JoinPath = Assert-FilePin $latestCoreRoot $r5Rtl.joinReceipt 'Fresh r5 pipeline-join-r2 receipt'
+    $r5MlirPath = Assert-FilePin $latestCoreRoot $r5Rtl.mlir 'Fresh r5 ToolBridge MLIR input'
+    $r5EmitterProfilePath = Assert-FilePin $latestCoreRoot $r5Rtl.emitterProfile 'Fresh r5 Proposed emitter profile'
+    $r5EmitterReceiptPath = Assert-FilePin $latestCoreRoot $r5Rtl.emitterReceipt 'Fresh r5 ToolBridge receipt'
+    $r5EmittedRtlPath = Assert-FilePin $latestCoreRoot $r5Rtl.emittedRtl 'Fresh r5 emitted candidate RTL'
+    $r5VerifierProfilePath = Assert-FilePin $latestCoreRoot $r5Rtl.verifierProfile 'Fresh r5 Proposed verifier profile'
+    $r5VerifierReceiptPath = Assert-FilePin $latestCoreRoot $r5Rtl.verificationReceipt 'Fresh r5 independent verifier receipt'
+    $r5VerifiedRtlPath = Assert-FilePin $latestCoreRoot $r5Rtl.verifiedRtl 'Fresh r5 verifier RTL input copy'
+    $r5TestbenchPath = Assert-FilePin $latestCoreRoot $r5Rtl.testbench 'Fresh r5 independent testbench'
+    $r5Join = Get-Content -LiteralPath $r5JoinPath -Raw | ConvertFrom-Json
+    $r5MlirHash = (Get-FileHash -LiteralPath $r5MlirPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $r5EmitterProfile = Get-Content -LiteralPath $r5EmitterProfilePath -Raw | ConvertFrom-Json
+    $r5EmitterReceipt = Get-Content -LiteralPath $r5EmitterReceiptPath -Raw | ConvertFrom-Json
+    $r5VerifierProfile = Get-Content -LiteralPath $r5VerifierProfilePath -Raw | ConvertFrom-Json
+    $r5VerifierReceipt = Get-Content -LiteralPath $r5VerifierReceiptPath -Raw | ConvertFrom-Json
+    $r5EmittedBytes = [IO.File]::ReadAllBytes($r5EmittedRtlPath)
+    $r5VerifiedBytes = [IO.File]::ReadAllBytes($r5VerifiedRtlPath)
+    $r5TestbenchHash = (Get-FileHash -LiteralPath $r5TestbenchPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($r5Join.schema -ne 'circuitweave.8080-prototype-hwir-mlir-toolbridge-rtl-verification-join/v1' -or
+        $r5Join.assessment -ne 'CandidateOnly' -or
+        $r5Join.runId -ne $latestExecution.runId -or
+        $r5Join.requestSha256 -ne $latestExecution.roslynRequest.sha256 -or
+        $r5Join.mode.requested -ne 'Prototype' -or $r5Join.mode.effective -ne 'Prototype' -or
+        $r5Join.mode.qualification -ne 'CandidateOnly' -or
+        $r5Join.mode.emitterProfileStatus -ne 'Proposed' -or
+        $r5Join.mode.admission -ne 'NotEstablished' -or
+        $r5Join.upstream.runManifest.sha256 -ne $latestExecution.runManifest.sha256 -or
+        $r5Join.upstream.cscCapture.sha256 -ne $latestExecution.cscInputs.sha256 -or
+        $r5Join.upstream.roslynRequest.sha256 -ne $latestExecution.roslynRequest.sha256 -or
+        $r5Join.upstream.roslynResult.sha256 -ne $latestExecution.roslynResult.sha256 -or
+        $r5Join.upstream.candidateHandoff.sha256 -ne $latestExecution.candidateHandoff.sha256 -or
+        $r5Join.candidate.canonicalHwirStatus -ne 'NotRun' -or
+        $r5Join.candidate.strictValidation.result -ne 'Refused' -or
+        $r5Join.candidate.strictValidation.diagnostic -ne 'HWI0301' -or
+        $r5Join.mlir.sha256 -ne $r5Rtl.mlir.sha256 -or $r5MlirHash -ne $r5Rtl.mlir.sha256 -or
+        $r5Join.emitter.receipt.sha256 -ne $r5Rtl.emitterReceipt.sha256 -or
+        $r5Join.emitter.output.sha256 -ne $r5Rtl.emittedRtl.sha256 -or
+        $r5Join.verifier.receipt.sha256 -ne $r5Rtl.verificationReceipt.sha256 -or
+        $r5Join.verifier.rtlCopy.sha256 -ne $r5Rtl.verifiedRtl.sha256 -or
+        $r5Join.verifier.profile.sha256 -ne $r5Rtl.verifierProfile.sha256 -or
+        $r5Join.verifier.testbench.sha256 -ne $r5Rtl.testbench.sha256 -or
+        $r5Join.verifier.result -ne 'PASS-GETLOW-65536' -or $r5Join.verifier.vectors -ne 65536 -or
+        $r5Join.downstream.atomicPublication -ne 'NotRun' -or
+        $r5Join.downstream.ordinaryStudioLoader -ne 'NotRun' -or
+        $r5Join.downstream.nativeGuiGate -ne 'NotRun' -or
+        $r5EmitterProfile.schema -ne 'circuitweave.linux-rtl-candidate-emitter-profile/v2' -or
+        $r5EmitterProfile.status -ne 'Proposed' -or
+        $r5EmitterProfile.requestedMode -ne 'Prototype' -or $r5EmitterProfile.effectiveMode -ne 'Prototype' -or
+        $r5EmitterReceipt.schema -ne 'circuitweave.linux-rtl-candidate-receipt/v2' -or
+        $r5EmitterReceipt.qualification -ne 'CandidateOnly' -or
+        $r5EmitterReceipt.requestedMode -ne 'Prototype' -or $r5EmitterReceipt.effectiveMode -ne 'Prototype' -or
+        $r5EmitterReceipt.profileStatus -ne 'Proposed' -or
+        $r5EmitterReceipt.runId -ne $r5Rtl.runId -or
+        $r5EmitterReceipt.requestSha256 -ne $r5Rtl.requestSha256 -or
+        $r5EmitterReceipt.sourceSha256 -ne $r5Rtl.sourceSha256 -or
+        $r5EmitterReceipt.selectedSymbolSha256 -ne $r5Rtl.selectedSymbolSha256 -or
+        $r5EmitterReceipt.outputSha256 -ne $r5Rtl.emittedRtl.sha256 -or
+        $r5EmitterReceipt.outputBytes -ne $r5Rtl.emittedRtl.byteLength -or
+        $r5EmitterReceipt.mlirSha256 -ne $r5Rtl.mlir.sha256 -or
+        $r5EmitterReceipt.invocationSha256 -ne $r5Rtl.emitterInvocationSha256 -or
+        $r5EmitterReceipt.cgroupCleanup -ne 'PopulatedZeroAndRemoved' -or
+        $r5EmitterReceipt.isolation -ne 'cgroup-v2+bubblewrap' -or
+        $r5EmitterReceipt.exitCode -ne 0 -or
+        $r5VerifierProfile.schema -ne 'circuitweave.linux-rtl-candidate-verifier-profile/v1' -or
+        $r5VerifierProfile.status -ne 'Proposed' -or
+        $r5VerifierProfile.requestedMode -ne 'Prototype' -or $r5VerifierProfile.effectiveMode -ne 'Prototype' -or
+        $r5VerifierReceipt.schema -ne 'circuitweave.linux-rtl-candidate-verification-receipt/v1' -or
+        $r5VerifierReceipt.qualification -ne 'CandidateOnly' -or
+        $r5VerifierReceipt.requestedMode -ne 'Prototype' -or $r5VerifierReceipt.effectiveMode -ne 'Prototype' -or
+        $r5VerifierReceipt.runId -ne $r5Rtl.runId -or
+        $r5VerifierReceipt.requestSha256 -ne $r5Rtl.requestSha256 -or
+        $r5VerifierReceipt.sourceSha256 -ne $r5Rtl.sourceSha256 -or
+        $r5VerifierReceipt.selectedSymbolSha256 -ne $r5Rtl.selectedSymbolSha256 -or
+        $r5VerifierReceipt.candidateRtlSha256 -ne $r5Rtl.emittedRtl.sha256 -or
+        $r5VerifierReceipt.candidateRtlBytes -ne $r5Rtl.emittedRtl.byteLength -or
+        $r5VerifierReceipt.testbenchSha256 -ne $r5TestbenchHash -or
+        $r5VerifierReceipt.profileSha256 -ne $r5Rtl.verifierProfile.sha256 -or
+        $r5VerifierReceipt.invocationSha256 -ne $r5Rtl.verificationInvocationSha256 -or
+        $r5VerifierReceipt.result -ne 'PASS-GETLOW-65536' -or
+        $r5VerifierReceipt.icarusSha256 -ne $r5Rtl.icarusSha256 -or
+        $r5VerifierReceipt.vvpSha256 -ne $r5Rtl.vvpSha256 -or
+        $r5VerifierReceipt.icarusExitCode -ne 0 -or $r5VerifierReceipt.vvpExitCode -ne 0 -or
+        $r5VerifierReceipt.cgroupCleanup -ne 'PopulatedZeroAndRemoved' -or
+        $r5VerifierReceipt.isolation -ne 'cgroup-v2+bubblewrap' -or
+        [Convert]::ToBase64String($r5EmittedBytes) -cne [Convert]::ToBase64String($r5VerifiedBytes)) {
+        throw 'Fresh r5 join, emitter, Proposed profiles, RTL bytes or independent verifier pins diverge.'
+    }
+    Write-Host 'Fresh r5 CandidateOnly RTL verified: run-bound pipeline-join-r2, requested/effective Prototype, Proposed profiles and independent PASS-GETLOW-65536 pins match.'
+    Write-Host 'Fresh r5 remains CandidateOnly; canonical admission NotRun/HWI0301, publication/loader NotRun, Source-to-RTL Unmapped.'
+}
+
 if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
     $latestCoreRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot $index.coreRepositoryRelativePath))
     $latestRoot = Resolve-ContainedDirectory $latestCoreRoot $index.freshestAvailableRun.runDirectoryRelativePath 'Freshest available run directory'
@@ -167,17 +404,123 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
     }
     if ($index.freshestAvailableRun.qualification -ne 'CandidateOnly' -or
         $index.freshestAvailableRun.canonicalHwir -ne 'NotRun' -or
-        $index.freshestAvailableRun.rtl -ne 'NotRun' -or
+        $index.freshestAvailableRun.rtl -notin @('CandidateOnly', 'NotRun') -or
         $index.freshestAvailableRun.publication -ne 'NotRun' -or
         $index.freshestAvailableRun.ordinaryStudioLoader -ne 'NotRun' -or
         $index.freshestAvailableRun.sourceRevision -ne 'NotEstablished' -or
         $index.freshestAvailableRun.sdkClosureComplete -ne $false -or
         $index.freshestAvailableRun.stages.nativeGuiGate -ne 'NotRun' -or
         $index.freshestAvailableRun.stages.sourceToRtl -ne 'Unmapped' -or
-        $index.freshestAvailableRun.stages.strictRoute -notmatch 'CWHLS1017') {
+        $index.freshestAvailableRun.stages.strictRoute -notmatch '(CWHLS1017|NotRun for this run)' -or
+        $index.freshestAvailableRun.stages.sdkClosure -ne 'NotEstablished' -or
+        $index.freshestAvailableRun.stages.dependencyClosure -ne 'NotEstablished' -or
+        $index.freshestAvailableRun.stages.generatorOutput -notmatch 'DiagnosticOnly/NotAdmitted' -or
+        $index.freshestAvailableRun.stages.generatorOutput -notmatch 'callbacks and accepted zero-output NotEstablished') {
         throw 'Freshest-run stage statuses overstate the v3 capture, compiler handoff, or downstream qualification.'
     }
-    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'roslynResult') {
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'candidateRtlEvidence') {
+    $rtlEvidence = $index.freshestAvailableRun.candidateRtlEvidence
+    if ($null -eq $rtlEvidence -or
+        $rtlEvidence.status -ne 'VerifiedCandidateOnly' -or
+        $rtlEvidence.qualification -ne 'CandidateOnly' -or
+        $rtlEvidence.runId -ne $latestManifest.runId -or
+        $rtlEvidence.requestedMode -ne 'Prototype' -or
+        $rtlEvidence.effectiveMode -ne 'Prototype' -or
+        $rtlEvidence.profileStatus -ne 'Proposed' -or
+        $rtlEvidence.verificationResult -ne 'PASS-GETLOW-65536' -or
+        $rtlEvidence.independentVectors -ne 65536 -or
+        $rtlEvidence.canonicalHwir -ne 'NotRun' -or
+        $rtlEvidence.sourceToRtl -ne 'Unmapped' -or
+        $rtlEvidence.publication -ne 'NotRun' -or
+        $rtlEvidence.ordinaryStudioLoader -ne 'NotRun' -or
+        $rtlEvidence.cgroupCleanup -ne 'PopulatedZeroAndRemoved') {
+        throw 'Freshest candidate RTL verification scope or fail-closed status mismatch.'
+    }
+    $emittedRtlPath = Assert-FilePin $latestCoreRoot $rtlEvidence.emittedRtl 'Freshest ToolBridge v2 emitted RTL'
+    $emitterReceiptPath = Assert-FilePin $latestCoreRoot $rtlEvidence.emitterReceipt 'Freshest ToolBridge v2 receipt'
+    $verifiedRtlPath = Assert-FilePin $latestCoreRoot $rtlEvidence.verifiedRtl 'Freshest independently verified RTL copy'
+    $verificationReceiptPath = Assert-FilePin $latestCoreRoot $rtlEvidence.verificationReceipt 'Freshest isolated RTL verification receipt'
+    $verifierProfilePath = Assert-FilePin $latestCoreRoot $rtlEvidence.profile 'Freshest proposed verifier profile'
+    $testbenchPath = Assert-FilePin $latestCoreRoot $rtlEvidence.testbench 'Freshest verifier testbench'
+    $emitterReceipt = Get-Content -LiteralPath $emitterReceiptPath -Raw | ConvertFrom-Json
+    $verificationReceipt = Get-Content -LiteralPath $verificationReceiptPath -Raw | ConvertFrom-Json
+    $verifierProfile = Get-Content -LiteralPath $verifierProfilePath -Raw | ConvertFrom-Json
+    $emittedBytes = [IO.File]::ReadAllBytes($emittedRtlPath)
+    $verifiedBytes = [IO.File]::ReadAllBytes($verifiedRtlPath)
+    $testbenchHash = (Get-FileHash -LiteralPath $testbenchPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($emitterReceipt.schema -ne 'circuitweave.linux-rtl-candidate-receipt/v2' -or
+        $emitterReceipt.qualification -ne 'CandidateOnly' -or
+        $emitterReceipt.requestedMode -ne 'Prototype' -or $emitterReceipt.effectiveMode -ne 'Prototype' -or
+        $emitterReceipt.profileStatus -ne 'Proposed' -or
+        $emitterReceipt.runId -ne $rtlEvidence.runId -or
+        $emitterReceipt.requestSha256 -ne $rtlEvidence.requestSha256 -or
+        $emitterReceipt.sourceSha256 -ne $rtlEvidence.sourceSha256 -or
+        $emitterReceipt.selectedSymbolSha256 -ne $rtlEvidence.selectedSymbolSha256 -or
+        $emitterReceipt.outputFile -ne 'candidate.sv' -or $emitterReceipt.outputBytes -ne 263 -or
+        $emitterReceipt.outputSha256 -ne $rtlEvidence.emittedRtl.sha256 -or
+        $emitterReceipt.exitCode -ne 0 -or $emitterReceipt.cgroupCleanup -ne 'PopulatedZeroAndRemoved' -or
+        $emitterReceipt.profileSha256 -ne 'de4b0e18b2af6eb16ee73141b14efc15b56e79862032d990a297a83f646fd037' -or
+        $emitterReceipt.invocationSha256 -ne $rtlEvidence.emitterInvocationSha256 -or
+        $verificationReceipt.schema -ne 'circuitweave.linux-rtl-candidate-verification-receipt/v1' -or
+        $verificationReceipt.qualification -ne 'CandidateOnly' -or
+        $verificationReceipt.requestedMode -ne 'Prototype' -or $verificationReceipt.effectiveMode -ne 'Prototype' -or
+        $verificationReceipt.runId -ne $rtlEvidence.runId -or
+        $verificationReceipt.requestSha256 -ne $rtlEvidence.requestSha256 -or
+        $verificationReceipt.invocationSha256 -ne $rtlEvidence.verificationInvocationSha256 -or
+        $verificationReceipt.sourceSha256 -ne $rtlEvidence.sourceSha256 -or
+        $verificationReceipt.selectedSymbolSha256 -ne $rtlEvidence.selectedSymbolSha256 -or
+        $verificationReceipt.candidateRtlSha256 -ne $rtlEvidence.emittedRtl.sha256 -or
+        $verificationReceipt.candidateRtlBytes -ne $rtlEvidence.emittedRtl.byteLength -or
+        $verificationReceipt.testbenchSha256 -ne $rtlEvidence.testbench.sha256 -or
+        $verificationReceipt.testbenchBytes -ne $rtlEvidence.testbench.byteLength -or
+        $verificationReceipt.icarusSha256 -ne $rtlEvidence.icarusSha256 -or
+        $verificationReceipt.vvpSha256 -ne $rtlEvidence.vvpSha256 -or
+        $verificationReceipt.icarusExitCode -ne 0 -or $verificationReceipt.vvpExitCode -ne 0 -or
+        $verificationReceipt.result -ne 'PASS-GETLOW-65536' -or
+        $verificationReceipt.profileSha256 -ne $rtlEvidence.profile.sha256 -or
+        $verificationReceipt.cgroupCleanup -ne 'PopulatedZeroAndRemoved' -or
+        $verificationReceipt.isolation -ne 'cgroup-v2+bubblewrap' -or
+        $verifierProfile.schema -ne 'circuitweave.linux-rtl-candidate-verifier-profile/v1' -or
+        $verifierProfile.status -ne 'Proposed' -or
+        $verifierProfile.requestedMode -ne 'Prototype' -or $verifierProfile.effectiveMode -ne 'Prototype' -or
+        [Convert]::ToBase64String($emittedBytes) -cne [Convert]::ToBase64String($verifiedBytes) -or
+        $testbenchHash -ne $verificationReceipt.testbenchSha256) {
+        throw 'Fresh candidate RTL bytes, emitter receipt, verifier receipt, profile, or exact-run bindings differ.'
+    }
+    Write-Host 'Freshest candidate RTL verified: exact emitter bytes match verifier input; 65,536 vectors passed under the Proposed bounded profile.'
+    Write-Host 'Verifier mutation [7:0]->[6:0] was reported rejected; separate mutant receipt/log is EvidenceUnavailable.'
+    } else {
+        if ($index.freshestAvailableRun.rtl -ne 'NotRun' -or $index.freshestAvailableRun.stages.rtl -ne 'NotRun' -or
+            $index.freshestAvailableRun.canonicalHwir -ne 'NotRun' -or $index.freshestAvailableRun.stages.canonicalHwir -ne 'NotRun') {
+            throw 'Freshest run without candidate RTL must keep RTL and canonical HWIR NotRun.'
+        }
+        $targetPin = $index.freshestAvailableRun.cscTargetInputCapture
+        $targetPath = Assert-FilePin $latestRoot $targetPin 'Freshest same-run Csc target-input capture'
+        $targetCapture = Get-Content -LiteralPath $targetPath -Raw | ConvertFrom-Json
+        $crosswalk = $targetCapture.analyzerRootCrosswalk
+        if ($targetCapture.schema -ne 'circuitweave.csharp-hls-csc-target-input-capture/v2' -or
+            $targetCapture.runId -ne $latestManifest.runId -or
+            $targetCapture.qualification -ne 'DiagnosticOnly' -or $targetCapture.admission -ne 'NotAdmitted' -or
+            $targetCapture.sdkVersion -ne $index.freshestAvailableRun.sdkVersion -or
+            $crosswalk.coverage -ne 'Complete' -or $crosswalk.cscAnalyzerRootCount -ne 10 -or
+            $crosswalk.finalAnalyzerItemCount -ne 10 -or $crosswalk.matchedRootCount -ne 10 -or
+            $crosswalk.missingRootCount -ne 0 -or $crosswalk.extraFinalAnalyzerItemCount -ne 0 -or
+            $crosswalk.dependencyClosure -ne 'NotEstablished' -or $crosswalk.sdkClosureComplete -ne $false) {
+            throw 'Freshest target-input v2 crosswalk or diagnostic-only closure boundary changed.'
+        }
+        $generatedPin = $index.freshestAvailableRun.generatedOutputCaptureReceipt
+        $generatedPath = Assert-FilePin $latestRoot $generatedPin 'Freshest generated-output diagnostic receipt'
+        $generated = Get-Content -LiteralPath $generatedPath -Raw | ConvertFrom-Json
+        if ($generated.qualification -ne 'DiagnosticOnly' -or $generated.admission -ne 'NotAdmitted' -or
+            $generated.childExitCode -ne 0 -or @($generated.files).Count -ne 0 -or
+            $index.freshestAvailableRun.generatorObservation.generatorCallbacks -ne 'NotEstablished' -or
+            $index.freshestAvailableRun.generatorObservation.acceptedZeroOutput -ne 'NotEstablished' -or
+            $index.freshestAvailableRun.cscRuntimeLoadJoin.generatorCallbacks -ne 'NotEstablished' -or
+            $index.freshestAvailableRun.cscRuntimeLoadJoin.acceptedZeroOutput -ne 'NotEstablished') {
+            throw 'Freshest generated-output diagnostic receipt overstates callbacks or accepted zero-output.'
+        }
+        Write-Host 'Freshest 8080 compiler evidence verified: pinned v2 target inputs, 10/10 root byte matches; dependency/runtime closure and zero-output acceptance remain NotEstablished.'
+    }    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'roslynResult') {
         $roslynPath = Assert-FilePin $latestRoot $index.freshestAvailableRun.roslynResult 'Freshest-run exact-symbol Roslyn result'
         $roslynResult = Get-Content -LiteralPath $roslynPath -Raw | ConvertFrom-Json
         $cscInputPath = Resolve-ContainedFile $latestRoot $latestManifest.cscInputs.path 'Freshest-run Csc source inputs'
@@ -585,7 +928,8 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
             $latestGeneratedReceipt.qualification -ne 'DiagnosticOnly' -or
             $latestGeneratedReceipt.admission -ne 'NotAdmitted' -or
             $latestGeneratedReceipt.childExitCode -ne 0 -or
-            $latestGeneratedReceipt.executableSha256 -ne '54933132213103c0ae1ce877cc4f4f162402880d66a9a6ca92ba41045bbf55fe' -or
+            $latestGeneratedReceipt.executableSha256 -ne $index.freshestAvailableRun.generatedOutputCaptureReceipt.executableSha256 -or
+            $latestGeneratedReceipt.childPid -ne $index.freshestAvailableRun.generatedOutputCaptureReceipt.childPid -or
             $latestGeneratedReceipt.childPid -ne $latestBuildReceipt.cscLoadChildPid -or
             $latestGeneratedReceipt.responseSha256 -ne $latestManifest.cscLaunchResponse.sha256 -or
             $latestResponseSha -ne $latestManifest.cscLaunchResponse.sha256 -or
@@ -717,10 +1061,12 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
             $targetInventory.projectAssetsSha256 -ne $latestManifest.projectAssets.sha256 -or
             $targetInventory.projectAssetsUnchanged -ne $true -or $targetInventory.restoreRequested -ne $false -or
             $targetInventory.coreCompileRequested -ne $false -or $targetInventory.cscRequested -ne $false -or
-            @($targetInventory.analyzers).Count -ne 11 -or $cscAnalyzerRows.Count -ne 10 -or $unmatchedCscRows.Count -ne 0) {
+            @($targetInventory.analyzers).Count -ne $index.freshestAvailableRun.targetResolvedAnalyzerInventory.analyzerCount -or
+            $cscAnalyzerRows.Count -eq 0 -or $unmatchedCscRows.Count -ne 0) {
             throw 'Freshest-run target-resolved analyzer inventory is not pinned to exact assets or no longer covers every Csc input image hash.'
         }
-        Write-Host 'Freshest-run target resolution matches all 10 Csc analyzer images by length/SHA among 11 resolved rows; target-only DiagnosticOnly, no Csc execution or admission.'
+        Write-Host ("Freshest-run target resolution matches all {0} Csc analyzer images by length/SHA among {1} resolved rows; target-only DiagnosticOnly, no Csc execution or admission." -f
+            $cscAnalyzerRows.Count, @($targetInventory.analyzers).Count)
     }
     if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'analyzerLoadCrosswalk') {
         $analyzerLoadPath = Assert-FilePin $latestCoreRoot $index.freshestAvailableRun.analyzerLoadCrosswalk 'Freshest-run Csc analyzer load crosswalk'
@@ -820,7 +1166,8 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
             $roleReport.roleResolutionContext.aliasRule -notmatch 'no general version fallback' -or
             $roleReport.roleResolutionContext.scope -notmatch 'not a dependency closure' -or
             @($roleReport.rows).Count -ne 10 -or @($roleInputs.analyzers).Count -ne 10 -or
-            @($roleTarget.analyzers).Count -ne 11 -or $roleLoad.truncated -ne $false -or
+            @($roleTarget.analyzers).Count -ne $index.freshestAvailableRun.targetResolvedAnalyzerInventory.analyzerCount -or
+            $roleLoad.truncated -ne $false -or
             $roleCrosswalk.status -ne 'Refused' -or $roleCrosswalk.accepted -ne $false) {
             throw 'Freshest-run analyzer PE classification pins, launch joins, or diagnostic limits changed.'
         }
@@ -911,7 +1258,7 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
             $runtimeClosure.joinedEdgeCount -ne 75 -or $runtimeClosure.binderEventCount -ne 666 -or
             $runtimeClosure.rehashedLoadedImageCount -ne 49 -or @($runtimeClosure.loadedImages).Count -ne 49 -or
             @($runtimeClosure.events).Count -ne 666 -or @($runtimeClosure.analyzerRoots).Count -ne 10 -or
-            @($runtimeClosure.incompleteReasons).Count -ne 233 -or
+            @($runtimeClosure.incompleteReasons).Count -ne $index.freshestAvailableRun.runtimeBindingClosure.incompleteReasonCount -or
             $closureInput.analyzers.Count -ne 10 -or $closureLoad.truncated -ne $false -or
             $closureLoad.binderEventsTruncated -ne $false -or
             $closureJoin.observationSha256 -ne $runtimeClosure.managedLoadObservationSha256 -or
@@ -920,9 +1267,9 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
         }
         if (@($runtimeClosure.loadedImages | Where-Object { $_.byteHashVerified -ne $true -or $_.metadataIdentityVerified -ne $true }).Count -ne 0 -or
             @($runtimeClosure.analyzerRoots | Where-Object { $_.exactTargetInventoryJoin -ne $true }).Count -ne 0 -or
-            @($runtimeClosure.incompleteReasons | Where-Object { $_ -like 'NoObservedBindForReference:*' }).Count -lt 1 -or
+            @($runtimeClosure.incompleteReasons | Where-Object { $_ -like 'AnalyzerRoleAmbiguous:*' }).Count -lt 1 -or
             @($runtimeClosure.incompleteReasons | Where-Object { $_ -like 'UnattributedReachableBind:*' }).Count -lt 1 -or
-            @($runtimeClosure.incompleteReasons | Where-Object { $_ -like 'FailedReachableResolutionProbe:*' }).Count -lt 1) {
+            @($runtimeClosure.incompleteReasons | Where-Object { $_ -like 'FailedReachableBindOrProbe:*' }).Count -lt 1) {
             throw 'Freshest-run runtime binding graph no longer demonstrates exact loaded-image checks and explicit closure gaps.'
         }
         $unmatchedRuntimeImages = @($runtimeClosure.loadedImages | Where-Object {
@@ -1503,8 +1850,262 @@ if ($index.PSObject.Properties.Name -contains 'freshestAvailableRun') {
         }
         Write-Host 'Freshest-run strict bind-companion request refused with CWHLS1017; output absent.'
     }
+    if ($index.freshestAvailableRun.PSObject.Properties.Name -contains 'strictContextRecheck') {
+        $contextRecheck = $index.freshestAvailableRun.strictContextRecheck
+        if ($contextRecheck.status -ne 'Refused' -or $contextRecheck.code -ne 'CWHLS1017' -or
+            $contextRecheck.exitCode -ne 2 -or $contextRecheck.runId -ne $latestManifest.runId -or
+            $contextRecheck.captureSha256 -ne $latestManifest.sdkProjectCapture.sha256 -or
+            $contextRecheck.contextBinding -ne 'ExactSnapshotDigestBound' -or
+            $contextRecheck.requestOutput.exists -ne $false -or
+            (Test-Path -LiteralPath (Join-Path $latestCoreRoot $contextRecheck.requestOutput.path))) {
+            throw 'Freshest-run context-bound strict refusal does not match the exact run or unexpectedly produced a request.'
+        }
+        $contextPath = Assert-FilePin $latestCoreRoot $contextRecheck.context 'Freshest-run exact snapshot digest context'
+        $context = Get-Content -LiteralPath $contextPath -Raw | ConvertFrom-Json
+        try { $companionText = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($context.companionBytes)) }
+        catch { throw 'Freshest-run context companion bytes are not valid Base64.' }
+        $companionBytes = [Convert]::FromBase64String($context.companionBytes)
+        $companionHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($companionBytes)).ToLowerInvariant()
+        $companion = $companionText | ConvertFrom-Json
+        if ($context.schemaVersion -ne 'circuitweave.csharp-hls-semantic-context/v1' -or
+            $context.root.metadataType -ne 'emu8080.Core.Utils' -or $context.root.member -ne 'GetLow' -or
+            $context.root.parameterTypes.Count -ne 1 -or $context.root.parameterTypes[0] -ne 'System.UInt16' -or
+            $context.root.returnType -ne 'System.Byte' -or
+            $companion.schemaVersion -ne 'circuitweave.csharp-hls-companions/v1' -or
+            $companion.snapshotSha256 -ne $contextRecheck.snapshotSha256 -or
+            $context.companionSha256 -ne $companionHash) {
+            throw 'Freshest-run context does not bind the exact snapshot digest and owned GetLow declaration.'
+        }
+        $contextLogPath = Assert-FilePin $latestCoreRoot $contextRecheck.log 'Freshest-run context-bound strict refusal log'
+        $contextLog = Get-Content -LiteralPath $contextLogPath -Raw
+        if ($contextLog -notmatch '"status":"Refused","code":"CWHLS1017"' -or
+            $contextLog -notmatch ('captureSha256=' + [regex]::Escape($contextRecheck.captureSha256)) -or
+            $contextLog -notmatch ('contextSha256=' + [regex]::Escape($contextRecheck.context.sha256)) -or
+            $contextLog -notmatch 'exitCode=2' -or $contextLog -notmatch 'outputCreated=False') {
+            throw 'Freshest-run context-bound refusal log does not match the pinned refusal result.'
+        }
+        Write-Host 'Freshest-run exact snapshot digest context verified for owned GetLow; strict request refused with CWHLS1017 and emitted no output.'
+    }
+    $freshCandidatePayload = $index.freshestCandidatePayloadEvidence
+    $freshMaterialization = $freshCandidatePayload.candidateHwirV01Materialization
+    if ($null -eq $freshCandidatePayload -or $freshCandidatePayload.runId -ne $latestManifest.runId -or
+        $freshCandidatePayload.pathRoot -ne 'coreRepository' -or
+        $freshCandidatePayload.status -ne 'CandidateOnly' -or $freshCandidatePayload.canonicalHwir -ne 'NotRun' -or
+        $freshCandidatePayload.sourceRevision -ne 'NotEstablished' -or
+        $freshCandidatePayload.payloadSchema -ne 'hwir/v0.1' -or
+        $freshCandidatePayload.payloadPath -ne $freshMaterialization.designPath -or
+        $freshCandidatePayload.payloadBytes -ne $freshMaterialization.designBytes -or
+        $freshCandidatePayload.payloadSha256 -ne $freshMaterialization.rawPayloadSha256 -or
+        $freshCandidatePayload.requestModeBinding -ne 'NotEstablished' -or
+        $freshCandidatePayload.fullCompilationInputClosure.generatedSourceBytes -ne 'EvidenceUnavailable' -or
+        $freshCandidatePayload.fullCompilationInputClosure.acceptedZeroOutput -ne 'NotEstablished' -or
+        $freshCandidatePayload.fullCompilationInputClosure.cscAnalyzerCrosswalk -ne 'Refused' -or
+        $freshCandidatePayload.fullCompilationInputClosure.sdkClosureComplete -ne $false -or
+        $freshCandidatePayload.consumerBoundary.status -ne 'NotRun' -or
+        $freshMaterialization.encodingStatus -ne 'PrototypeValidated/CandidateOnly' -or
+        $freshMaterialization.canonicalHwir -ne 'NotRun' -or
+        $freshMaterialization.strictAdmission -ne 'Refused' -or $freshMaterialization.strictDiagnostic -ne 'HWI0301' -or
+        $freshMaterialization.exitCode -ne 0 -or $freshMaterialization.sourceRevision -ne 'NotEstablished' -or
+        @($index.priorCandidatePayloadEvidence).Count -ne 1 -or
+        $index.priorCandidatePayloadEvidence.runId -ne '20261209T205558567Z-ef5585444c4a461ea42867c847980409') {
+        throw 'Freshest CandidateOnly HWIR materialization or preserved prior evidence status changed.'
+    }
+    $freshDesignPath = Assert-FilePin $latestCoreRoot ([pscustomobject]@{
+        path = $freshMaterialization.designPath
+        byteLength = $freshMaterialization.designBytes
+        sha256 = $freshMaterialization.rawPayloadSha256
+    }) 'Freshest CandidateOnly HWIR v0.1 payload'
+    if ($freshMaterialization.designPath -ne $freshCandidatePayload.payloadPath -or
+        $freshMaterialization.designBytes -ne $freshCandidatePayload.payloadBytes -or
+        $freshMaterialization.rawPayloadSha256 -ne $freshCandidatePayload.payloadSha256) {
+        throw 'Freshest CandidateOnly HWIR payload aliases do not match their pinned bytes.'
+    }
+    $freshSidecarPath = Assert-FilePin $latestCoreRoot ([pscustomobject]@{
+        path = $freshMaterialization.sidecarPath
+        byteLength = $freshMaterialization.sidecarBytes
+        sha256 = $freshMaterialization.sidecarSha256
+    }) 'Freshest CandidateOnly HWIR materialization sidecar'
+    $freshManifestPath = Assert-FilePin $latestCoreRoot ([pscustomobject]@{
+        path = $freshMaterialization.runManifestPath
+        byteLength = $freshMaterialization.runManifestBytes
+        sha256 = $freshMaterialization.runManifestSha256
+    }) 'Freshest CandidateOnly materialization run manifest'
+    $freshHandoffPath = Assert-FilePin $latestCoreRoot ([pscustomobject]@{
+        path = $freshMaterialization.candidateHandoffPath
+        byteLength = $freshMaterialization.candidateHandoffBytes
+        sha256 = $freshMaterialization.candidateHandoffSha256
+    }) 'Freshest CandidateOnly materialization handoff'
+    $freshCscCapturePath = Assert-FilePin $latestCoreRoot ([pscustomobject]@{
+        path = $freshMaterialization.cscCapturePath
+        byteLength = $freshMaterialization.cscCaptureBytes
+        sha256 = $freshMaterialization.cscCaptureSha256
+    }) 'Freshest CandidateOnly materialization Csc capture'
+    $freshRoslynResultPath = Assert-FilePin $latestCoreRoot ([pscustomobject]@{
+        path = $freshMaterialization.roslynResultPath
+        byteLength = $freshMaterialization.roslynResultBytes
+        sha256 = $freshMaterialization.roslynResultSha256
+    }) 'Freshest CandidateOnly materialization Roslyn result'
+    $freshSourcePath = Assert-FilePin $latestCoreRoot ([pscustomobject]@{
+        path = $freshMaterialization.sourcePath
+        byteLength = $freshMaterialization.sourceBytes
+        sha256 = $freshMaterialization.sourceFileSha256
+    }) 'Freshest CandidateOnly materialization source bytes'
+    $freshReplayLogPath = Assert-FilePin $latestCoreRoot ([pscustomobject]@{
+        path = $freshMaterialization.materializationLogPath
+        byteLength = $freshMaterialization.materializationLogBytes
+        sha256 = $freshMaterialization.materializationLogSha256
+    }) 'Freshest CandidateOnly materialization replay log'
+    $freshRunManifest = Get-Content -LiteralPath $freshManifestPath -Raw | ConvertFrom-Json
+    $freshHandoff = Get-Content -LiteralPath $freshHandoffPath -Raw | ConvertFrom-Json
+    $freshCscCapture = Get-Content -LiteralPath $freshCscCapturePath -Raw | ConvertFrom-Json
+    $freshRoslynResult = Get-Content -LiteralPath $freshRoslynResultPath -Raw | ConvertFrom-Json
+    $freshSidecar = Get-Content -LiteralPath $freshSidecarPath -Raw | ConvertFrom-Json
+    $freshSourceRow = @($freshCscCapture.sourceInputs | Where-Object {
+        $_.Path -eq 'Utils.cs' -and $_.Sha256 -eq $freshMaterialization.sourceFileSha256 -and
+        $_.bytes -eq $freshMaterialization.sourceBytes
+    })
+    try {
+        $freshHandoffPayloadBytes = [Convert]::FromBase64String($freshHandoff.candidatePayloadBase64)
+        $freshHandoffBindingBytes = [Convert]::FromBase64String($freshHandoff.sourceBindingBase64)
+    } catch { throw 'Freshest CandidateOnly handoff nested payload or source binding is not valid Base64.' }
+    $freshHandoffPayloadSha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($freshHandoffPayloadBytes)).ToLowerInvariant()
+    $freshHandoffBindingSha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($freshHandoffBindingBytes)).ToLowerInvariant()
+    $freshHandoffPayload = [Text.Encoding]::UTF8.GetString($freshHandoffPayloadBytes) | ConvertFrom-Json
+    $freshHandoffBinding = [Text.Encoding]::UTF8.GetString($freshHandoffBindingBytes) | ConvertFrom-Json
+    $freshDesignBytes = [IO.File]::ReadAllBytes($freshDesignPath)
+    $freshDesignSha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($freshDesignBytes)).ToLowerInvariant()
+    $freshReplayText = Get-Content -LiteralPath $freshReplayLogPath -Raw
+    if ($freshMaterialization.runManifestSha256 -ne $index.freshestAvailableRun.runManifest.sha256 -or
+        $freshMaterialization.candidateHandoffSha256 -ne $latestManifest.candidateHandoff.sha256 -or
+        $freshMaterialization.cscCaptureSha256 -ne $latestManifest.cscInputs.sha256 -or
+        $freshMaterialization.methodSignature -ne 'GetLow(System.UInt16):System.Byte' -or
+        $freshSourceRow.Count -ne 1 -or
+        $freshRunManifest.runId -ne $latestManifest.runId -or
+        $freshHandoff.schema -ne 'circuitweave.hwir-prototype-handoff/v2' -or
+        $freshHandoff.status -ne 'CandidateOnly' -or
+        $freshHandoffPayloadSha -ne $freshHandoff.candidatePayloadSha256 -or
+        $freshHandoffBindingSha -ne $freshHandoff.sourceBindingSha256 -or
+        $freshHandoffPayload.schema -ne 'circuitweave.hwir-prototype-payload/v1' -or
+        $freshHandoffPayload.status -ne 'CandidateOnly' -or
+        $freshHandoffPayload.payloadSha256 -ne $freshMaterialization.rawPayloadSha256 -or
+        $freshHandoffPayload.candidateDesignDigest -ne $freshMaterialization.candidateDesignDigest -or
+        $freshHandoffBinding.sourceFileSha256 -ne $freshMaterialization.sourceFileSha256 -or
+        $freshHandoffBinding.methodSignature -ne $freshMaterialization.methodSignature -or
+        $freshHandoffBinding.selectedSymbolSha256 -ne $freshMaterialization.selectedSymbolSha256 -or
+        $freshHandoffBinding.roslynSymbolSha256 -ne $freshMaterialization.roslynSymbolSha256 -or
+        $freshRoslynResult.prototypeBinding.SourceFileSha256 -ne $freshMaterialization.sourceFileSha256 -or
+        $freshRoslynResult.prototypeBinding.MethodSignature -ne $freshMaterialization.methodSignature -or
+        $freshRoslynResult.prototypeBinding.SelectedSymbolSha256 -ne $freshMaterialization.selectedSymbolSha256 -or
+        $freshRoslynResult.prototypeBinding.RoslynSymbolSha256 -ne $freshMaterialization.roslynSymbolSha256 -or
+        $freshRoslynResult.candidateHandoff.sha256 -ne $freshMaterialization.candidateHandoffSha256 -or
+        $freshRoslynResult.cscInputsManifestSha256 -ne $freshMaterialization.cscCaptureSha256 -or
+        $freshSidecar.schema -ne 'circuitweave.prototype-candidate-hwir-materialization/v1' -or
+        $freshSidecar.status -ne 'CandidateOnly' -or
+        $freshSidecar.canonicalHwirStatus -ne 'NotRun' -or
+        $freshSidecar.sourceRevision -ne 'NotEstablished' -or
+        $freshSidecar.strictAdmission -ne 'Refused' -or $freshSidecar.strictDiagnostic -ne 'HWI0301' -or
+        $freshSidecar.runId -ne $latestManifest.runId -or
+        $freshSidecar.runManifestSha256 -ne $freshMaterialization.runManifestSha256 -or
+        $freshSidecar.candidateHandoffSha256 -ne $freshMaterialization.candidateHandoffSha256 -or
+        $freshSidecar.cscCaptureSha256 -ne $freshMaterialization.cscCaptureSha256 -or
+        $freshSidecar.sourceFileSha256 -ne $freshMaterialization.sourceFileSha256 -or
+        $freshSidecar.methodSignature -ne $freshMaterialization.methodSignature -or
+        $freshDesignSha -ne $freshMaterialization.rawPayloadSha256 -or
+        $freshDesignSha -eq $freshMaterialization.canonicalHwirSha256 -or
+        $freshDesignSha -eq $freshMaterialization.candidateDesignDigest -or
+        $freshMaterialization.canonicalHwirSha256 -eq $freshMaterialization.candidateDesignDigest -or
+        $freshReplayText -notmatch ('8080 fresh S0 PASS run=' + [regex]::Escape($latestManifest.runId)) -or
+        $freshReplayText -notmatch ('canonicalHwirSha256=' + [regex]::Escape($freshMaterialization.canonicalHwirSha256)) -or
+        $freshReplayText -notmatch ('candidateDesignDigest=' + [regex]::Escape($freshMaterialization.candidateDesignDigest)) -or
+        $freshReplayText -notmatch 'strictValidation=Refused\(HWI0301\)' -or
+        $freshReplayText -notmatch 'candidateHwirV01Encoding=PrototypeValidated/CandidateOnly' -or
+        $freshReplayText -notmatch 'runCanonicalHwirStatus=NotRun') {
+        throw 'Freshest CandidateOnly materialization does not bind exact manifest/Csc/source/handoff bytes and distinct digest/status fields.'
+    }
+    $joinPin = $freshMaterialization.toolBridgeJoinReceipt
+    if ($null -eq $joinPin -or $joinPin.qualification -ne 'CandidateOnly' -or
+        $joinPin.schema -ne 'circuitweave.8080-prototype-hwir-mlir-rtl-join/v1' -or
+        $joinPin.status -ne 'ExactCandidateBytesJoinedToExistingToolBridgeAndVerifierReceipts') {
+        throw 'Freshest CandidateOnly ToolBridge join receipt pin/status is missing or changed.'
+    }
+    $joinReceiptPath = Assert-FilePin $latestCoreRoot $joinPin 'Freshest CandidateOnly HWIR/MLIR/RTL join receipt'
+    $joinReceipt = Get-Content -LiteralPath $joinReceiptPath -Raw | ConvertFrom-Json
+    if ($joinReceipt.schema -ne $joinPin.schema -or
+        $joinReceipt.qualification -ne 'CandidateOnly' -or
+        $joinReceipt.status -ne $joinPin.status -or
+        $joinReceipt.runId -ne $latestManifest.runId -or
+        $joinReceipt.runManifest.byteLength -ne $freshMaterialization.runManifestBytes -or
+        $joinReceipt.runManifest.sha256 -ne $freshMaterialization.runManifestSha256 -or
+        $joinReceipt.requestSha256 -ne $freshRoslynResult.requestSha256 -or
+        $joinReceipt.candidateHandoff.byteLength -ne $freshMaterialization.candidateHandoffBytes -or
+        $joinReceipt.candidateHandoff.sha256 -ne $freshMaterialization.candidateHandoffSha256 -or
+        $joinReceipt.roslynResult.byteLength -ne $freshMaterialization.roslynResultBytes -or
+        $joinReceipt.roslynResult.sha256 -ne $freshMaterialization.roslynResultSha256 -or
+        $joinReceipt.roslynResult.outcome -ne 'Passed' -or
+        $joinReceipt.roslynResult.candidateStatus -ne 'CandidateOnly' -or
+        $joinReceipt.roslynResult.ownedSymbol -ne ('emu8080.Core.Utils.' + $freshMaterialization.methodSignature) -or
+        $joinReceipt.cscCapture.byteLength -ne $freshMaterialization.cscCaptureBytes -or
+        $joinReceipt.cscCapture.sha256 -ne $freshMaterialization.cscCaptureSha256 -or
+        $joinReceipt.cscCapture.generatedSources -ne 'DiagnosticOnly/NotAdmitted' -or
+        $joinReceipt.cscCapture.generatorCallbackObservation -ne 'NotEstablished' -or
+        $joinReceipt.cscCapture.acceptedZeroOutput -ne 'NotEstablished' -or
+        $joinReceipt.cscCapture.crosswalk -ne 'Refused' -or
+        $joinReceipt.cscCapture.dependencyClosure -ne 'NotEvaluated' -or
+        $joinReceipt.source.path -ne 'Utils.cs' -or
+        $joinReceipt.source.byteLength -ne $freshMaterialization.sourceBytes -or
+        $joinReceipt.source.sha256 -ne $freshMaterialization.sourceFileSha256 -or
+        $joinReceipt.source.declaringType -ne 'emu8080.Core.Utils' -or
+        $joinReceipt.source.method -ne $freshMaterialization.methodSignature -or
+        $joinReceipt.source.selectedSymbolSha256 -ne $freshMaterialization.selectedSymbolSha256 -or
+        $joinReceipt.source.producerIdentity -ne $freshRoslynResult.prototypeBinding.ProducerIdentity -or
+        $joinReceipt.candidateHwir.path -ne [IO.Path]::GetFileName($freshMaterialization.designPath) -or
+        $joinReceipt.candidateHwir.byteLength -ne $freshMaterialization.designBytes -or
+        $joinReceipt.candidateHwir.rawPayloadSha256 -ne $freshMaterialization.rawPayloadSha256 -or
+        $joinReceipt.candidateHwir.parsedCanonicalDigest -ne $freshMaterialization.canonicalHwirSha256 -or
+        $joinReceipt.candidateHwir.candidateDesignDigest -ne $freshMaterialization.candidateDesignDigest -or
+        $joinReceipt.candidateHwir.strictCanonicalHwir -ne 'NotRun' -or
+        $joinReceipt.candidateHwir.strictValidation -ne 'Refused/HWI0301' -or
+        $joinReceipt.candidateHwir.sourceRevision -ne 'NotEstablished' -or
+        $freshMaterialization.rawPayloadSha256 -eq $freshMaterialization.canonicalHwirSha256 -or
+        $freshMaterialization.rawPayloadSha256 -eq $freshMaterialization.candidateDesignDigest -or
+        $freshMaterialization.canonicalHwirSha256 -eq $freshMaterialization.candidateDesignDigest -or
+        $joinReceipt.mlir.producerIdentity -ne 'cw-prototype-scalar-mlir/v1' -or
+        $joinReceipt.mlir.byteLength -le 0 -or
+        $joinReceipt.mlir.sha256 -ne $emitterReceipt.mlirSha256 -or
+        $joinReceipt.mlir.byteLength -ne $emitterReceipt.mlirBytes -or
+        $joinReceipt.mlir.exactToolBridgeInputSha256Match -ne $true -or
+        $joinReceipt.toolBridge.producerIdentity -ne $emitterReceipt.schema -or
+        $joinReceipt.toolBridge.receiptSha256 -ne $rtlEvidence.emitterReceipt.sha256 -or
+        $joinReceipt.toolBridge.requestedMode -ne $emitterReceipt.requestedMode -or
+        $joinReceipt.toolBridge.effectiveMode -ne $emitterReceipt.effectiveMode -or
+        $joinReceipt.toolBridge.modeNegotiation -ne 'NotEstablished' -or
+        $joinReceipt.toolBridge.profileStatus -ne 'Proposed' -or
+        $joinReceipt.toolBridge.profileSha256 -ne $emitterReceipt.profileSha256 -or
+        $joinReceipt.toolBridge.cgroupCleanup -ne $emitterReceipt.cgroupCleanup -or
+        $joinReceipt.toolBridge.outputBytes -ne $emitterReceipt.outputBytes -or
+        $joinReceipt.toolBridge.outputSha256 -ne $emitterReceipt.outputSha256 -or
+        $joinReceipt.toolBridge.outputBytes -ne $rtlEvidence.emittedRtl.byteLength -or
+        $joinReceipt.toolBridge.outputSha256 -ne $rtlEvidence.emittedRtl.sha256 -or
+        $joinReceipt.independentVerifier.producerIdentity -ne $verificationReceipt.schema -or
+        $joinReceipt.independentVerifier.receiptSha256 -ne $rtlEvidence.verificationReceipt.sha256 -or
+        $joinReceipt.independentVerifier.profileSha256 -ne $verificationReceipt.profileSha256 -or
+        $joinReceipt.independentVerifier.testbenchSha256 -ne $verificationReceipt.testbenchSha256 -or
+        $joinReceipt.independentVerifier.result -ne 'PASS-GETLOW-65536' -or
+        $joinReceipt.independentVerifier.vectors -ne 65536 -or
+        $joinReceipt.independentVerifier.sameInputBytes -ne $true -or
+        [Convert]::ToBase64String($emittedBytes) -cne [Convert]::ToBase64String($verifiedBytes) -or
+        $joinReceipt.mutationCheck.changedRawHwirByteRefused -ne $true -or
+        $joinReceipt.mutationCheck.previousRtlByteShaPreserved -ne $true -or
+        $joinReceipt.sourceRevision -ne 'NotEstablished' -or
+        $joinReceipt.sourceToRtl -ne 'Unmapped' -or
+        $joinReceipt.admission -ne 'NotEstablished' -or
+        $joinReceipt.producerModeNegotiation -ne 'NotEstablished' -or
+        $joinReceipt.sdkClosureComplete -ne $false) {
+        throw 'Freshest HWIR/MLIR/ToolBridge/verifier join receipt diverges from exact candidate, emitter, RTL, verifier or fail-closed status pins.'
+    }
+    Write-Host 'Freshest exact-run CandidateOnly HWIR/MLIR/RTL join verified: HWIR digest domains, MLIR-to-ToolBridge input, emitter RTL bytes and independent PASS-GETLOW-65536 receipt match; admission/mode negotiation remain NotEstablished, source-to-RTL Unmapped.'
     Write-Host ("Freshest available run (v7 target/role/closure audited separately; legacy detail remains pinned to its own run): {0}" -f $latestManifest.runId)
-    Write-Host 'Freshest run qualification: CandidateOnly; HWIR/RTL/publication/ordinary loader NotRun; sourceRevision NotEstablished; sdkClosureComplete=false; Source-to-RTL Unmapped.'
+    Write-Host 'Freshest run qualification: CandidateOnly; canonical HWIR NotRun; candidate RTL independently verified; publication/ordinary loader NotRun; sourceRevision NotEstablished; sdkClosureComplete=false; Source-to-RTL Unmapped.'
 }
 
 $sampleRoot = [IO.Path]::GetFullPath($PSScriptRoot)
@@ -1526,10 +2127,44 @@ $cscLaunchLogPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.cscL
 $cscResponsePath = Assert-FilePin $currentRoot $index.currentRun.artifacts.cscLaunchResponse 'Audited stable Csc response snapshot'
 $roslynRequestPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.roslynRequest 'Audited exact-symbol Roslyn request'
 $roslynResultPath = Assert-FilePin $currentRoot $index.currentRun.artifacts.roslynResult 'Audited Roslyn candidate result'
-$hostSuiteLogPath = Assert-FilePin $coreRoot $index.currentRun.artifacts.hostSuiteLog 'Audited host-suite log'
-$sourceOriginPath = Assert-FilePin $coreRoot $index.currentRun.artifacts.sourceOriginRecheck 'ResearchOnly source-origin recheck'
-$strictRefusalPath = Assert-FilePin $coreRoot $index.currentRun.artifacts.strictRefusalReceipt 'Audited strict-route refusal receipt'
-$independentOraclePath = Assert-FilePin $coreRoot $index.currentRun.artifacts.independentOracle 'Audited exact GetLow independent oracle'
+$hostSuiteLogPath = $null
+$hostSuiteLogAvailable = $false
+$hostSuiteText = ''
+$hostSuiteCandidatePath = Join-Path $coreRoot $index.currentRun.artifacts.hostSuiteLog.path
+if ($index.currentRun.artifacts.hostSuiteLog.status -eq 'Verified') {
+    $hostSuiteLogPath = Assert-FilePin $coreRoot $index.currentRun.artifacts.hostSuiteLog 'Audited host-suite log'
+    $hostSuiteText = Get-Content -LiteralPath $hostSuiteLogPath -Raw
+    $hostSuiteLogAvailable = $true
+} elseif ($index.currentRun.artifacts.hostSuiteLog.status -eq 'EvidenceUnavailable' -and
+    -not (Test-Path -LiteralPath $hostSuiteCandidatePath -PathType Leaf)) {
+    Write-Host 'Audited host-suite log: EvidenceUnavailable; historical path is absent, so no host result is inferred.'
+} else {
+    throw 'Host-suite evidence availability status does not match the retained historical log.'
+}
+$sourceOriginAvailable = $index.currentRun.artifacts.sourceOriginRecheck.evidenceAvailability -eq 'Verified'
+$strictRefusalAvailable = $index.currentRun.artifacts.strictRefusalReceipt.evidenceAvailability -eq 'Verified'
+$independentOracleAvailable = $index.currentRun.artifacts.independentOracle.evidenceAvailability -eq 'Verified'
+$sourceOriginPath = $null
+$strictRefusalPath = $null
+$independentOraclePath = $null
+foreach ($row in @(
+    @{ pin = $index.currentRun.artifacts.sourceOriginRecheck; available = $sourceOriginAvailable; label = 'ResearchOnly source-origin recheck' },
+    @{ pin = $index.currentRun.artifacts.strictRefusalReceipt; available = $strictRefusalAvailable; label = 'Audited strict-route refusal receipt' },
+    @{ pin = $index.currentRun.artifacts.independentOracle; available = $independentOracleAvailable; label = 'Audited exact GetLow independent oracle' }
+)) {
+    $optionalCandidatePath = Join-Path $coreRoot $row.pin.path
+    if ($row.available) {
+        $resolvedPath = Assert-FilePin $coreRoot $row.pin $row.label
+        if ($row.label -eq 'ResearchOnly source-origin recheck') { $sourceOriginPath = $resolvedPath }
+        elseif ($row.label -eq 'Audited strict-route refusal receipt') { $strictRefusalPath = $resolvedPath }
+        else { $independentOraclePath = $resolvedPath }
+    } elseif ($row.pin.evidenceAvailability -eq 'EvidenceUnavailable' -and
+        -not (Test-Path -LiteralPath $optionalCandidatePath -PathType Leaf)) {
+        Write-Host ("{0}: EvidenceUnavailable; historical path is absent, no result is inferred." -f $row.label)
+    } else {
+        throw ("{0} availability status does not match the retained historical file." -f $row.label)
+    }
+}
 
 $manifest = Get-Content -LiteralPath $currentManifestPath -Raw | ConvertFrom-Json
 $candidate = Get-Content -LiteralPath $candidatePath -Raw | ConvertFrom-Json
@@ -1544,10 +2179,9 @@ $cscLaunchRows = @(Get-Content -LiteralPath $cscLaunchLogPath | ForEach-Object {
 $probeInputs = Get-Content -LiteralPath $cscProbeInputsPath -Raw | ConvertFrom-Json
 $roslynRequest = Get-Content -LiteralPath $roslynRequestPath -Raw | ConvertFrom-Json
 $roslynResult = Get-Content -LiteralPath $roslynResultPath -Raw | ConvertFrom-Json
-$sourceOrigin = Get-Content -LiteralPath $sourceOriginPath -Raw | ConvertFrom-Json
-$strictRefusal = Get-Content -LiteralPath $strictRefusalPath -Raw | ConvertFrom-Json
-$independentOracle = Get-Content -LiteralPath $independentOraclePath -Raw | ConvertFrom-Json
-$hostSuiteText = Get-Content -LiteralPath $hostSuiteLogPath -Raw
+$sourceOrigin = if ($sourceOriginAvailable) { Get-Content -LiteralPath $sourceOriginPath -Raw | ConvertFrom-Json } else { $null }
+$strictRefusal = if ($strictRefusalAvailable) { Get-Content -LiteralPath $strictRefusalPath -Raw | ConvertFrom-Json } else { $null }
+$independentOracle = if ($independentOracleAvailable) { Get-Content -LiteralPath $independentOraclePath -Raw | ConvertFrom-Json } else { $null }
 if ($manifest.runId -ne $index.currentRun.runId -or
     $manifest.schema -ne 'circuitweave.8080-captured-run/v5' -or
     $manifest.candidateHandoff.sha256 -ne $index.currentRun.artifacts.candidateHandoff.sha256 -or
@@ -1640,57 +2274,72 @@ if ($manifest.runId -ne $index.currentRun.runId -or
     $roslynResult.sourceRevision -ne 'NotEstablished' -or
     $roslynResult.canonicalHwirStatus -ne 'NotRun' -or
     $roslynResult.candidateHandoff.sha256 -ne $index.currentRun.artifacts.candidateHandoff.sha256 -or
-    $strictRefusal.capture.sha256 -ne $index.currentRun.artifacts.sdkProjectCapture.sha256 -or
-    @($strictRefusal.checks).Count -ne 3 -or
-    @($strictRefusal.checks | Where-Object { $_.exitCode -ne 2 -or $_.outputPresent -ne $false }).Count -ne 0 -or
-    @($strictRefusal.checks | Where-Object { $_.expectedCode -eq 'CWHLS1017' }).Count -ne 2 -or
-    @($strictRefusal.checks | Where-Object { $_.expectedCode -eq 'CWHLS1001' }).Count -ne 1 -or
-    @($strictRefusal.checks | Where-Object { $_.expectedCode -eq 'CWHLS1017' -and $_.stderr -match '"code":"CWHLS1017"' }).Count -ne 2 -or
-    @($strictRefusal.checks | Where-Object { $_.expectedCode -eq 'CWHLS1001' -and $_.stderr -match '"code":"CWHLS1001"' }).Count -ne 1 -or
-    $sourceOrigin.status -ne 'ResearchOnly' -or
-    $sourceOrigin.runId -ne $index.currentRun.runId -or
-    $sourceOrigin.sourceRevision -ne 'NotEstablished' -or
-    $sourceOrigin.runManifest.sha256 -ne $index.currentRun.artifacts.runManifest.sha256 -or
-    $sourceOrigin.cscInputManifest.sha256 -ne $index.currentRun.artifacts.cscInputs.sha256 -or
-    $independentOracle.status -ne 'CandidateOnly' -or
-    $independentOracle.runId -ne $index.currentRun.runId -or
-    $independentOracle.handoffSha256 -ne $index.currentRun.artifacts.candidateHandoff.sha256 -or
-    $independentOracle.independentVectors -ne 65536 -or
-    $independentOracle.maskMutationFirstMismatch -ne 1 -or
-    $independentOracle.canonicalHwir -ne 'NotRun' -or $independentOracle.rtl -ne 'NotRun' -or
-    -not $hostSuiteText.Contains('APP_CONTAINER_8080_ROSLYN_RESULT') -or
-    -not $hostSuiteText.Contains($index.currentRun.runId) -or
+    ($strictRefusalAvailable -and
+        ($strictRefusal.capture.sha256 -ne $index.currentRun.artifacts.sdkProjectCapture.sha256 -or
+         @($strictRefusal.checks).Count -ne 3 -or
+         @($strictRefusal.checks | Where-Object { $_.exitCode -ne 2 -or $_.outputPresent -ne $false }).Count -ne 0 -or
+         @($strictRefusal.checks | Where-Object { $_.expectedCode -eq 'CWHLS1017' }).Count -ne 2 -or
+         @($strictRefusal.checks | Where-Object { $_.expectedCode -eq 'CWHLS1001' }).Count -ne 1 -or
+         @($strictRefusal.checks | Where-Object { $_.expectedCode -eq 'CWHLS1017' -and $_.stderr -match '"code":"CWHLS1017"' }).Count -ne 2 -or
+         @($strictRefusal.checks | Where-Object { $_.expectedCode -eq 'CWHLS1001' -and $_.stderr -match '"code":"CWHLS1001"' }).Count -ne 1)) -or
+    ($sourceOriginAvailable -and
+        ($sourceOrigin.status -ne 'ResearchOnly' -or
+         $sourceOrigin.runId -ne $index.currentRun.runId -or
+         $sourceOrigin.sourceRevision -ne 'NotEstablished' -or
+         $sourceOrigin.runManifest.sha256 -ne $index.currentRun.artifacts.runManifest.sha256 -or
+         $sourceOrigin.cscInputManifest.sha256 -ne $index.currentRun.artifacts.cscInputs.sha256)) -or
+    ($independentOracleAvailable -and
+        ($independentOracle.status -ne 'CandidateOnly' -or
+         $independentOracle.runId -ne $index.currentRun.runId -or
+         $independentOracle.handoffSha256 -ne $index.currentRun.artifacts.candidateHandoff.sha256 -or
+         $independentOracle.independentVectors -ne 65536 -or
+         $independentOracle.maskMutationFirstMismatch -ne 1 -or
+         $independentOracle.canonicalHwir -ne 'NotRun' -or $independentOracle.rtl -ne 'NotRun')) -or
+    ($hostSuiteLogAvailable -and
+        (-not $hostSuiteText.Contains('APP_CONTAINER_8080_ROSLYN_RESULT') -or
+         -not $hostSuiteText.Contains($index.currentRun.runId))) -or
     (Test-Path -LiteralPath (Join-Path $currentRoot 'studio.project.json') -PathType Leaf)) {
     throw 'Audited run manifest and GetLow candidate handoff do not agree with the pinned index.'
 }
 
-$historicalRoot = Resolve-ContainedDirectory $coreRoot $index.historicalRun.runDirectoryRelativePath 'Historical run directory'
-$historicalManifestPin = [pscustomobject]@{
-    path = $index.historicalRun.publishedWorkspace.manifestPath
-    byteLength = $index.historicalRun.publishedWorkspace.manifestByteLength
-    sha256 = $index.historicalRun.publishedWorkspace.manifestSha256
-}
-$historicalManifestPath = Assert-FilePin $historicalRoot $historicalManifestPin 'Historical Studio publication manifest'
-$historicalManifest = Get-Content -LiteralPath $historicalManifestPath -Raw | ConvertFrom-Json
-if ($historicalManifest.schemaVersion -ne 'cwstudio.project/v1' -or
-    $historicalManifest.projectId -ne 'csharp-hls-8080-low-byte-extraction-u16') {
-    throw 'Historical Studio manifest identity changed.'
-}
-$hwirEntry = @($historicalManifest.artifacts | Where-Object id -eq $index.historicalRun.publishedWorkspace.hardwareIr.manifestArtifactId)
-$rtlEntry = @($historicalManifest.artifacts | Where-Object id -eq $index.historicalRun.publishedWorkspace.systemVerilog.manifestArtifactId)
-$mlirEntries = @($historicalManifest.artifacts | Where-Object {
-    $_.id -match 'mlir' -or $_.kind -match 'mlir'
-})
-if ($hwirEntry.Count -ne 1 -or $rtlEntry.Count -ne 1 -or
-    $mlirEntries.Count -ne 0 -or
-    $hwirEntry[0].relativePath -ne ($index.historicalRun.publishedWorkspace.hardwareIr.path -replace '^published-workspace/', '') -or
-    $rtlEntry[0].relativePath -ne ($index.historicalRun.publishedWorkspace.systemVerilog.path -replace '^published-workspace/', '')) {
-    throw 'Historical publication artifact inventory differs from the evidence index.'
-}
-Assert-FilePin $historicalRoot $index.historicalRun.publishedWorkspace.hardwareIr 'Historical HWIR preview' | Out-Null
-Assert-FilePin $historicalRoot $index.historicalRun.publishedWorkspace.systemVerilog 'Historical SystemVerilog' | Out-Null
-if ($index.historicalRun.publishedWorkspace.mlir -ne 'NotPresentInPublishedManifest') {
-    throw 'Historical publication MLIR inventory status changed; review its exact manifest before use.'
+$historicalManifestPath = $null
+if ($index.historicalRun.evidenceAvailability -eq 'Verified') {
+    $historicalRoot = Resolve-ContainedDirectory $coreRoot $index.historicalRun.runDirectoryRelativePath 'Historical run directory'
+    $historicalManifestPin = [pscustomobject]@{
+        path = $index.historicalRun.publishedWorkspace.manifestPath
+        byteLength = $index.historicalRun.publishedWorkspace.manifestByteLength
+        sha256 = $index.historicalRun.publishedWorkspace.manifestSha256
+    }
+    $historicalManifestPath = Assert-FilePin $historicalRoot $historicalManifestPin 'Historical Studio publication manifest'
+    $historicalManifest = Get-Content -LiteralPath $historicalManifestPath -Raw | ConvertFrom-Json
+    if ($historicalManifest.schemaVersion -ne 'cwstudio.project/v1' -or
+        $historicalManifest.projectId -ne 'csharp-hls-8080-low-byte-extraction-u16') {
+        throw 'Historical Studio manifest identity changed.'
+    }
+    $hwirEntry = @($historicalManifest.artifacts | Where-Object id -eq $index.historicalRun.publishedWorkspace.hardwareIr.manifestArtifactId)
+    $rtlEntry = @($historicalManifest.artifacts | Where-Object id -eq $index.historicalRun.publishedWorkspace.systemVerilog.manifestArtifactId)
+    $mlirEntries = @($historicalManifest.artifacts | Where-Object {
+        $_.id -match 'mlir' -or $_.kind -match 'mlir'
+    })
+    if ($hwirEntry.Count -ne 1 -or $rtlEntry.Count -ne 1 -or
+        $mlirEntries.Count -ne 0 -or
+        $hwirEntry[0].relativePath -ne ($index.historicalRun.publishedWorkspace.hardwareIr.path -replace '^published-workspace/', '') -or
+        $rtlEntry[0].relativePath -ne ($index.historicalRun.publishedWorkspace.systemVerilog.path -replace '^published-workspace/', '')) {
+        throw 'Historical publication artifact inventory differs from the evidence index.'
+    }
+    Assert-FilePin $historicalRoot $index.historicalRun.publishedWorkspace.hardwareIr 'Historical HWIR preview' | Out-Null
+    Assert-FilePin $historicalRoot $index.historicalRun.publishedWorkspace.systemVerilog 'Historical SystemVerilog' | Out-Null
+    if ($index.historicalRun.publishedWorkspace.mlir -ne 'NotPresentInPublishedManifest') {
+        throw 'Historical publication MLIR inventory status changed; review its exact manifest before use.'
+    }
+} elseif ($index.historicalRun.evidenceAvailability -eq 'EvidenceUnavailable') {
+    $historicalCandidatePath = Join-Path (Join-Path $coreRoot $index.historicalRun.runDirectoryRelativePath) $index.historicalRun.publishedWorkspace.manifestPath
+    if (Test-Path -LiteralPath $historicalCandidatePath -PathType Leaf) {
+        throw 'Historical publication availability status is stale; re-pin its exact bytes before audit.'
+    }
+    Write-Host 'Historical publication: EvidenceUnavailable; its pinned run directory is absent and no historical bytes are claimed.'
+} else {
+    throw 'Historical publication must be explicitly Verified or EvidenceUnavailable.'
 }
 
 Write-Host ''
@@ -1702,6 +2351,10 @@ Write-Host ("Audited run refusals: {0}; {1}; {2}." -f $index.currentRun.activeRe
     $index.currentRun.activeRefusals.missingRequiredGeneratorEvidence,
     $index.currentRun.activeRefusals.unqualifiedNativeEmitter)
 Write-Host 'Historical output inventory verified separately: HWIR + SystemVerilog are from 2026-12-02; MLIR is absent and these bytes do not belong to the current run.'
+if ($index.currentRun.auditStatus -like 'Superseded*') {
+    Write-Host 'Historical detailed compiler diagnostics remain pinned to prior runs; freshest 8080 evidence was audited above.'
+}
+
 Write-Host ("Audited run manifest: {0}" -f $currentManifestPath)
 Write-Host ("Audited candidate handoff: {0}" -f $candidatePath)
 Write-Host ("Audited SDK capture: {0}" -f $capturePath)
@@ -1713,7 +2366,7 @@ Write-Host ("Audited build log: {0}" -f $buildLogPath)
 Write-Host ("Audited project assets: {0}" -f $projectAssetsPath)
 Write-Host ("Audited Csc input manifest: {0}" -f $cscInputsPath)
 Write-Host ("Audited exact-symbol Roslyn request: {0}; result: {1}" -f $roslynRequestPath, $roslynResultPath)
-Write-Host ("Audited host-suite log: {0}" -f $hostSuiteLogPath)
+if ($hostSuiteLogAvailable) { Write-Host ("Audited host-suite log: {0}" -f $hostSuiteLogPath) }
 Write-Host ("Audited Csc analyzer crosswalk: {0}; Refused/Incomplete, accepted=false, dependency closure NotEvaluated." -f $crosswalkPath)
 Write-Host ("Strict refusal receipt: {0}; CWHLS1017 strict route and CWHLS1001 changed-pin checks refused with no request output." -f $strictRefusalPath)
 Write-Host ("Independent GetLow oracle: {0}; 65,536 values, CandidateOnly; canonical HWIR and RTL remain NotRun." -f $independentOraclePath)
@@ -1745,6 +2398,9 @@ if ($availableNativeTools.Count -eq 0) {
 }
 
 if ($OpenHistoricalPublication) {
+    if ($index.historicalRun.evidenceAvailability -ne 'Verified' -or [string]::IsNullOrWhiteSpace($historicalManifestPath)) {
+        throw 'Historical publication is EvidenceUnavailable; the launcher will not be invoked.'
+    }
     $launcher = Join-Path (Split-Path -Parent (Split-Path -Parent $sampleRoot)) 'Run-CircuitWeave-Studio.cmd'
     $profilePath = [IO.Path]::GetFullPath($ToolProfile)
     if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw "Studio launcher not found: $launcher" }

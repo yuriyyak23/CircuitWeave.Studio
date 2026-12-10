@@ -1,7 +1,7 @@
 {
   "schema": "circuitweave.studio.intel8080-run-evidence-index/v1",
   "updatedUtc": "2026-12-10",
-  "description": "Freshest available run is CandidateOnly diagnostic run 20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f on SDK 11.0.101. Offline restore, bounded Release build and exact GetLow Roslyn symbol selection passed for an unapproved caller-pinned source snapshot; source revision and Prototype mode handshake remain NotEstablished. Same-run target Analyzer roots match 10/10 in DiagnosticOnly/NotAdmitted capture, but dependency closure is incomplete; analyzer crosswalk is refused and generator callbacks/accepted zero-output remain NotEstablished. Canonical HWIR, RTL, publication and ordinary Studio loader remain NotRun; Source-to-RTL remains Unmapped. Detailed currentRun, historical publication, prior freshest runs and candidate-payload evidence remain separately pinned.",
+  "description": "The newest exact Csc observation is run 20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa: capability-free AppContainer build/Csc succeeded with /generatedfilesout, and generated files=[] was observed. The exact-root runtime crosswalk matches 10/10 final Csc roots to target items, retained PE pairs, load locations and runtime-bundle bytes; the project reconciliation finds only 2 of those 10 in GeneratorInputs, so project analyzer coverage remains Incomplete. All these receipts are DiagnosticOnly/NotAdmitted; callbacks, accepted zero-output, dependency closure and SDK closure remain NotEstablished/false. request-from-capture still refuses CWHLS1017. A separate exact-run CWINT06.8080S0 replay joins the r6 Csc capture, request, Roslyn result and CandidateOnly handoff. The separate same-run Studio CandidateOnly derivative now contains validated canonical HWIR, actually emitted and independently checked RTL, pointer-last Studio publication and a successful ordinary StudioWorkspaceLoader smoke; Core producer/Core atomic receipts remain EvidenceUnavailable. canonical admission is NotClaimed, request-mode binding is NotEstablished, sourceRevision is NotEstablished, Source-to-RTL is Unmapped, and native GUI gate is NotRun. latestExecution and latestCandidateOnlyRtlExecution retain the separate r5 CandidateOnly semantic/RTL execution; freshestAvailableRun remains the indexed c3 capture.",
   "coreRepositoryRelativePath": "../../../CircuitWeave-main",
   "currentRun": {
     "runId": "20261207T235833626Z-a5ef955651824a65a1272615f7dfa3eb",
@@ -62,6 +62,7 @@
       },
       "sourceOriginPartial": {
         "status": "ResearchOnly",
+        "evidenceAvailability": "EvidenceUnavailable",
         "path": "artifacts/csharp-hls/unified-refactoring-20261208/retained/source-origin-recheck.json",
         "reason": "Same-source comparison remains outside the retained run and ResearchOnly. The captured project file differs from its local git blob, so sourceRevision remains NotEstablished."
       },
@@ -117,7 +118,8 @@
         "path": "artifacts/csharp-hls/unified-refactoring-20261208/unified-20261208-host-retained-run.log",
         "byteLength": 13961,
         "sha256": "3d45bcc0aa9d24dc2c49a5a5eba66b60ba1ae943cd926578ec102dac57f86c8f",
-        "exitCode": 0
+        "exitCode": null,
+        "status": "EvidenceUnavailable"
       },
       "cscAnalyzerCrosswalk": {
         "path": "csc-analyzer-crosswalk-observation.json",
@@ -144,11 +146,13 @@
         "sha256": "7eb531df1b9a4d12a5a5b1204054ad53a2c61e9746411b070799403a277268b3"
       },
       "sourceOriginRecheck": {
+        "evidenceAvailability": "EvidenceUnavailable",
         "path": "artifacts/csharp-hls/unified-refactoring-20261208/retained/source-origin-recheck.json",
         "byteLength": 4194,
         "sha256": "bcdf7071dc07f24740f374186bad5e37c2f96ba246843ea8a22842a486ca9358"
       },
       "strictRefusalReceipt": {
+        "evidenceAvailability": "EvidenceUnavailable",
         "path": "artifacts/csharp-hls/unified-refactoring-20261208/retained/strict-refusal-receipt.json",
         "byteLength": 3765,
         "sha256": "d87eb63a24b2383ac5f7a6f5c2a7f05544d9321df613094997118d40e2e10338",
@@ -166,6 +170,7 @@
         "outputPresent": false
       },
       "independentOracle": {
+        "evidenceAvailability": "EvidenceUnavailable",
         "path": "artifacts/csharp-hls/unified-refactoring-20261208/retained/getlow-independent-oracle.json",
         "byteLength": 501,
         "sha256": "69cbd84db485a1a9ef8be9b5707202f3870ce5136ebcbfdfc31d7e5a6135d9d7",
@@ -260,12 +265,14 @@
     "hostCommand": {
       "executable": "dotnet",
       "arguments": "run --project tests/CircuitWeave.WindowsAppContainerHost.Tests/CircuitWeave.WindowsAppContainerHost.Tests.csproj -c Release --no-build --no-restore (with CW_RUN_SYNTHETIC_OFFLINE_RESTORE=1 and CW_RUN_8080_OFFLINE_RESTORE=1)",
-      "exitCode": 0,
-      "log": "artifacts/csharp-hls/unified-refactoring-20261208/unified-20261208-host-retained-run.log"
+      "exitCode": null,
+      "log": "artifacts/csharp-hls/unified-refactoring-20261208/unified-20261208-host-retained-run.log",
+      "status": "EvidenceUnavailable"
     },
     "auditStatus": "Superseded; pins describe only the 2026-12-07 run"
   },
   "historicalRun": {
+    "evidenceAvailability": "EvidenceUnavailable",
     "runLabel": "2026-12-02 getlow-u16-live-v2",
     "runDirectoryRelativePath": "artifacts/csharp-hls/m0-8080-capture-20261202/getlow-u16-live-v2",
     "qualification": "CandidateOnly",
@@ -312,14 +319,77 @@
       "generatorOutput": "DiagnosticOnly/NotAdmitted; 0 files observed; callbacks and accepted zero-output NotEstablished",
       "strictRoute": "NotRun for this run",
       "canonicalHwir": "NotRun; sourceRevision is NotEstablished and canonical HWIR v0.1 requires a source commit",
-      "rtl": "NotRun",
+      "rtl": "CandidateOnly; separately emitted and independently verified; not part of captured run manifest",
       "publication": "NotRun",
       "ordinaryStudioLoader": "NotRun",
       "sourceToRtl": "Unmapped",
       "sourceRevision": "NotEstablished",
       "sdkClosureComplete": false,
       "sdkClosure": "NotEstablished",
-      "nativeGuiGate": "NotRun"
+      "nativeGuiGate": "NotRun",
+      "dependencyClosure": "NotEstablished"
+    },
+    "candidateRtlEvidence": {
+      "status": "VerifiedCandidateOnly",
+      "qualification": "CandidateOnly",
+      "runId": "20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f",
+      "requestSha256": "1f45d3c73c566ad3e9d5d70a139ab8a871fb4960a8718ab4ef200e8b2eee2aa5",
+      "sourceSha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6",
+      "selectedSymbolSha256": "d50388f15ecbdc575e326f600416bd6207342a2be8cbc262faefe8dea69a349a",
+      "emitterInvocationSha256": "4d56aa1e82b1c6de8d6a1cd94f864acd8c1a9902436bb84032ad68cc34119574",
+      "verificationInvocationSha256": "3dfc9546b3e6c7b50611c474e9af7ce92701cbf7fbc3b91047124717a8af169a",
+      "verificationResult": "PASS-GETLOW-65536",
+      "independentVectors": 65536,
+      "requestedMode": "Prototype",
+      "effectiveMode": "Prototype",
+      "profileStatus": "Proposed",
+      "isolation": "cgroup-v2+bubblewrap",
+      "cgroupCleanup": "PopulatedZeroAndRemoved",
+      "network": "Disabled",
+      "canonicalHwir": "NotRun",
+      "sourceToRtl": "Unmapped",
+      "publication": "NotRun",
+      "ordinaryStudioLoader": "NotRun",
+      "emittedRtl": {
+        "path": "artifacts/csharp-hls/candidate-outputs/20261210-8080-getlow-toolbridge-v2/GetLow-firtool-1.165.0-run2/candidate.sv",
+        "byteLength": 263,
+        "sha256": "04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e"
+      },
+      "emitterReceipt": {
+        "path": "artifacts/csharp-hls/candidate-outputs/20261210-8080-getlow-toolbridge-v2/GetLow-firtool-1.165.0-run2/toolbridge-candidate-receipt.json",
+        "byteLength": 2299,
+        "sha256": "13dbf8798c441bd100460aa10a161d42694e84a890de33ab5ebcace46ba9fe69"
+      },
+      "verifiedRtl": {
+        "path": "TempEnv/verifier-v1/evidence/8080-getlow-positive-final3/candidate.sv",
+        "byteLength": 263,
+        "sha256": "04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e"
+      },
+      "verificationReceipt": {
+        "path": "TempEnv/verifier-v1/evidence/8080-getlow-positive-final3/verification-receipt.json",
+        "byteLength": 1778,
+        "sha256": "0768dc8c847b37a9fef67098ce23efb6f3a160b570df12a1e838b246a6bdd1bf"
+      },
+      "profile": {
+        "path": "TempEnv/verifier-v1/profile.json",
+        "byteLength": 1404,
+        "sha256": "978ca9e4d4c2932e98b987167a82ca158679bbd5b056f6f5ac07670dd14adf28"
+      },
+      "testbench": {
+        "path": "TempEnv/verifier-v1/evidence/8080-getlow-positive-final3/testbench.sv",
+        "byteLength": 292,
+        "sha256": "c482005176437d5f841e8778b8700cb0c85f6472796d03d1129286e815e05705"
+      },
+      "icarusSha256": "a6681e0b577dcfc4ea83d1591a5714710b0b3535ebb36491ee8177553bab9631",
+      "vvpSha256": "e0a087a4906d5a9cd1b0b85c9b4c2081704c2c9bcd94f224437fc56b15fc440d",
+      "icarusExitCode": 0,
+      "vvpExitCode": 0,
+      "mutant": {
+        "mutation": "[7:0] to [6:0]",
+        "status": "RejectedReported; no separate pinned receipt or log",
+        "published": false,
+        "previousPositiveEvidencePreserved": true
+      }
     },
     "runManifest": {
       "path": "run-manifest.json",
@@ -388,6 +458,29 @@
       "producerIdentity": "CircuitWeave.Frontend.Roslyn/1.0.0.0",
       "canonicalHwir": "NotRun"
     },
+    "strictContextRecheck": {
+      "status": "Refused",
+      "code": "CWHLS1017",
+      "exitCode": 2,
+      "runId": "20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f",
+      "captureSha256": "999c7d674f625d6f833290be6f8358645066dad50de94637e8d9fbb41fa889b5",
+      "snapshotSha256": "d9feb9ce5ec99797bfbb42b313388334495919956fed7a0db7d043a6b36394fe",
+      "contextBinding": "ExactSnapshotDigestBound",
+      "context": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/strict-context-snapshot-digest-r1.json",
+        "byteLength": 1781,
+        "sha256": "82d686c4ea61ec676f4fd8f033b6d19ca90cf75ab9b396c9665337c2667d8bd6"
+      },
+      "log": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/request-from-capture-snapshot-digest-r1.log",
+        "byteLength": 365,
+        "sha256": "31d334b17934004ddbb2cc4ddaf07c885b5021ee3209660a5935eca8e9af2e53"
+      },
+      "requestOutput": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/request-from-capture-snapshot-digest-r1.json",
+        "exists": false
+      }
+    },
     "candidateHandoff": {
       "path": "candidate-handoff.json",
       "byteLength": 10826,
@@ -425,6 +518,21 @@
       "analyzerCoverage": "Incomplete",
       "dependencyClosure": "NotEvaluated"
     },
+    "targetResolvedAnalyzerInventory": {
+      "path": "artifacts/csharp-hls/capture-verifications/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/target-resolved-analyzer-inventory-v3-current.json",
+      "byteLength": 4123,
+      "sha256": "779f9c49a7a023a1a215e3d7dc06f7adaa9d3c07cec1913a1c031396db79db33",
+      "analyzerCount": 10,
+      "qualification": "DiagnosticOnly",
+      "admission": "NotAdmitted"
+    },
+    "analyzerPeRoleClassification": {
+      "path": "artifacts/csharp-hls/capture-verifications/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/analyzer-role-report-v3-current.json",
+      "byteLength": 28191,
+      "sha256": "0ba4f2707173b3a77bf6831f294234128409180843b769b04c85324d160e8c82",
+      "qualification": "DiagnosticOnly",
+      "admission": "NotAdmitted"
+    },
     "cscManagedAssemblyLoadObservation": {
       "path": "csc-managed-assembly-load-observation.json",
       "byteLength": 465358,
@@ -432,6 +540,12 @@
       "status": "DiagnosticOnly",
       "processId": 32184,
       "assemblyCount": 49,
+      "binderEventCount": 666,
+      "uniqueStartActivityIds": 202,
+      "uniqueStopActivityIds": 202,
+      "matchedStartStopActivityIds": 202,
+      "uniqueResolutionActivityIds": 138,
+      "resolutionRowsMatchedToStartStop": 262,
       "truncated": false,
       "binderEventsTruncated": false
     },
@@ -444,6 +558,24 @@
       "observedAnalyzerInputCount": 10,
       "generatorCallbacks": "NotEstablished",
       "acceptedZeroOutput": "NotEstablished"
+    },
+    "runtimeBindingClosure": {
+      "path": "artifacts/csharp-hls/capture-verifications/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/runtime-binding-closure-v3-current-r3.json",
+      "byteLength": 734593,
+      "sha256": "eb95966403497fd454e1db09a9a25972e7727466fd6c38b823da99f7ec6cc40b",
+      "schema": "circuitweave.csharp-hls-runtime-binding-closure-diagnostic/v1",
+      "status": "Incomplete",
+      "qualification": "DiagnosticOnly",
+      "admission": "NotAdmitted",
+      "rootCount": 10,
+      "reachableImageCount": 33,
+      "joinedEdgeCount": 75,
+      "incompleteReasonCount": 232,
+      "sdkClosureComplete": false,
+      "dependencyClosure": "NotEstablished",
+      "generatorCallbacks": "NotEstablished",
+      "acceptedZeroOutput": "NotEstablished",
+      "strictCwhls1017": "Unchanged"
     },
     "generatorObservation": {
       "path": "generator-observation.json",
@@ -464,6 +596,8 @@
       "qualification": "DiagnosticOnly",
       "admission": "NotAdmitted",
       "childExitCode": 0,
+      "executableSha256": "66a4b08bb735117af8009749b55c9f00ece75529249d8ce1e63247c276c72433",
+      "childPid": 32184,
       "files": 0,
       "generatorCallbacks": "NotEstablished",
       "acceptedZeroOutput": "NotEstablished"
@@ -479,12 +613,332 @@
       "sha256": "b1673f84f8073d87c93830e32d6024e9cd617a8449832394e60faa0620a4b609"
     },
     "canonicalHwir": "NotRun",
-    "rtl": "NotRun",
+    "rtl": "CandidateOnly",
     "publication": "NotRun",
     "ordinaryStudioLoader": "NotRun",
     "sourceToRtl": "Unmapped"
   },
   "supersededFreshestRuns": [
+    {
+      "runId": "20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f",
+      "runDirectoryRelativePath": "artifacts/csharp-hls/runs/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f",
+      "qualification": "CandidateOnly",
+      "sourcePinDisposition": "UnapprovedCallerSnapshotPinCandidateOnly",
+      "sourceTreeSha256": "66988f2a678119c513af14c995aa9c569d77fc5916e46e06c0eaba0a08400805",
+      "sourceRevision": "NotEstablished",
+      "sdkVersion": "11.0.101",
+      "sdkClosureComplete": false,
+      "method": "emu8080.Core.Utils.GetLow(System.UInt16):System.Byte",
+      "producerIdentity": "CircuitWeave.Frontend.Roslyn/1.0.0.0",
+      "stages": {
+        "restore": "CandidateOnly; offline restore completed with exit 0; restore provenance/closure NotEstablished",
+        "releaseBuild": "CandidateOnly; capability-free bounded Release build completed with exit 0",
+        "sdkProjectCapture": "Captured v7; 9 compile items; exact Csc source set matches",
+        "roslynCandidate": "CandidateOnly/Passed; exact owned GetLow symbol selected",
+        "prototypeModeHandshake": "NotEstablished; no explicit requested/effective mode pair in this run",
+        "sameRunTargetInputCapture": "DiagnosticOnly/NotAdmitted v2; Analyzer roots 10/10 matched; dependency closure NotEstablished",
+        "cscManagedLoad": "DiagnosticOnly; managed assembly load observation does not attest mapped bytes or generator execution",
+        "generatorOutput": "DiagnosticOnly/NotAdmitted; 0 files observed; callbacks and accepted zero-output NotEstablished",
+        "strictRoute": "NotRun for this run",
+        "canonicalHwir": "NotRun; sourceRevision is NotEstablished and canonical HWIR v0.1 requires a source commit",
+        "rtl": "CandidateOnly; separately emitted and independently verified; not part of captured run manifest",
+        "publication": "NotRun",
+        "ordinaryStudioLoader": "NotRun",
+        "sourceToRtl": "Unmapped",
+        "sourceRevision": "NotEstablished",
+        "sdkClosureComplete": false,
+        "sdkClosure": "NotEstablished",
+        "nativeGuiGate": "NotRun"
+      },
+      "candidateRtlEvidence": {
+        "status": "VerifiedCandidateOnly",
+        "qualification": "CandidateOnly",
+        "runId": "20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f",
+        "requestSha256": "1f45d3c73c566ad3e9d5d70a139ab8a871fb4960a8718ab4ef200e8b2eee2aa5",
+        "sourceSha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6",
+        "selectedSymbolSha256": "d50388f15ecbdc575e326f600416bd6207342a2be8cbc262faefe8dea69a349a",
+        "emitterInvocationSha256": "4d56aa1e82b1c6de8d6a1cd94f864acd8c1a9902436bb84032ad68cc34119574",
+        "verificationInvocationSha256": "3dfc9546b3e6c7b50611c474e9af7ce92701cbf7fbc3b91047124717a8af169a",
+        "verificationResult": "PASS-GETLOW-65536",
+        "independentVectors": 65536,
+        "requestedMode": "Prototype",
+        "effectiveMode": "Prototype",
+        "profileStatus": "Proposed",
+        "isolation": "cgroup-v2+bubblewrap",
+        "cgroupCleanup": "PopulatedZeroAndRemoved",
+        "network": "Disabled",
+        "canonicalHwir": "NotRun",
+        "sourceToRtl": "Unmapped",
+        "publication": "NotRun",
+        "ordinaryStudioLoader": "NotRun",
+        "emittedRtl": {
+          "path": "artifacts/csharp-hls/candidate-outputs/20261210-8080-getlow-toolbridge-v2/GetLow-firtool-1.165.0-run2/candidate.sv",
+          "byteLength": 263,
+          "sha256": "04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e"
+        },
+        "emitterReceipt": {
+          "path": "artifacts/csharp-hls/candidate-outputs/20261210-8080-getlow-toolbridge-v2/GetLow-firtool-1.165.0-run2/toolbridge-candidate-receipt.json",
+          "byteLength": 2299,
+          "sha256": "13dbf8798c441bd100460aa10a161d42694e84a890de33ab5ebcace46ba9fe69"
+        },
+        "verifiedRtl": {
+          "path": "TempEnv/verifier-v1/evidence/8080-getlow-positive-final3/candidate.sv",
+          "byteLength": 263,
+          "sha256": "04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e"
+        },
+        "verificationReceipt": {
+          "path": "TempEnv/verifier-v1/evidence/8080-getlow-positive-final3/verification-receipt.json",
+          "byteLength": 1778,
+          "sha256": "0768dc8c847b37a9fef67098ce23efb6f3a160b570df12a1e838b246a6bdd1bf"
+        },
+        "profile": {
+          "path": "TempEnv/verifier-v1/profile.json",
+          "byteLength": 1404,
+          "sha256": "978ca9e4d4c2932e98b987167a82ca158679bbd5b056f6f5ac07670dd14adf28"
+        },
+        "testbench": {
+          "path": "TempEnv/verifier-v1/evidence/8080-getlow-positive-final3/testbench.sv",
+          "byteLength": 292,
+          "sha256": "c482005176437d5f841e8778b8700cb0c85f6472796d03d1129286e815e05705"
+        },
+        "icarusSha256": "a6681e0b577dcfc4ea83d1591a5714710b0b3535ebb36491ee8177553bab9631",
+        "vvpSha256": "e0a087a4906d5a9cd1b0b85c9b4c2081704c2c9bcd94f224437fc56b15fc440d",
+        "icarusExitCode": 0,
+        "vvpExitCode": 0,
+        "mutant": {
+          "mutation": "[7:0] to [6:0]",
+          "status": "RejectedReported; no separate pinned receipt or log",
+          "published": false,
+          "previousPositiveEvidencePreserved": true
+        }
+      },
+      "runManifest": {
+        "path": "run-manifest.json",
+        "byteLength": 6379,
+        "sha256": "b2a8a2999e5edbf8c71e8a80d7f390f3a36b6b6bd15ec4cbcb168be22cd1092a"
+      },
+      "restoreReceipt": {
+        "path": "8080-restore-receipt.json",
+        "byteLength": 1149,
+        "sha256": "fc71ca83a48621c65daeb8c638481dfa2416f84df8778e21f6b9d030d87f6bdb",
+        "status": "CandidateOnly",
+        "exitCode": 0,
+        "isolation": "AppContainerCapabilityFree",
+        "admission": "NotAdmitted",
+        "sourcePinDisposition": "UnapprovedCallerSnapshotPinCandidateOnly"
+      },
+      "buildReceipt": {
+        "path": "8080-build-receipt.json",
+        "byteLength": 3191,
+        "sha256": "acbb8afd2bc81e8829944c757d7974eb8d954a3df2da7160febbbd9c6c1178c3",
+        "status": "CandidateOnly",
+        "exitCode": 0,
+        "buildPassed": true,
+        "sdkProjectCaptureStatus": "Captured",
+        "sourceCount": 9,
+        "cscSourceRows": 9,
+        "sourceSetMatches": true,
+        "admission": "NotAdmitted"
+      },
+      "sdkProjectCapture": {
+        "path": "sdk-project-capture.json",
+        "byteLength": 23120285,
+        "sha256": "999c7d674f625d6f833290be6f8358645066dad50de94637e8d9fbb41fa889b5",
+        "schema": "circuitweave.csharp-hls-sdk-project-capture/v7",
+        "status": "Captured",
+        "disposition": "CapturedSdkEvaluatedCompileItems",
+        "sourceCount": 9,
+        "sourceSetMatches": true
+      },
+      "cscInputs": {
+        "path": "csc-inputs/csc-input-capture.json",
+        "byteLength": 38883,
+        "sha256": "d3c1ac4901225e0736d8eb9fe7f04aa0401e8a3009340d0b14050c4f8af10f76",
+        "sourceCount": 9,
+        "metadataReferenceCount": 176,
+        "analyzerCount": 10,
+        "defineCount": 19,
+        "targetFramework": "net11.0",
+        "configuration": "Release",
+        "languageVersion": "15.0",
+        "sourceSetMatches": true
+      },
+      "roslynRequest": {
+        "path": "roslyn-request.json",
+        "byteLength": 13677,
+        "sha256": "1f45d3c73c566ad3e9d5d70a139ab8a871fb4960a8718ab4ef200e8b2eee2aa5"
+      },
+      "roslynResult": {
+        "path": "roslyn-result.json",
+        "byteLength": 2602,
+        "sha256": "ecc2ece3ad4c26d0efdcf63a2457289865edd5a644a77d232b663b4e3e83af4e",
+        "outcome": "Passed",
+        "status": "CandidateOnly",
+        "ownedSymbol": "emu8080.Core.Utils.GetLow(System.UInt16):System.Byte",
+        "sourceRevision": "NotEstablished",
+        "producerIdentity": "CircuitWeave.Frontend.Roslyn/1.0.0.0",
+        "canonicalHwir": "NotRun"
+      },
+      "strictContextRecheck": {
+        "status": "Refused",
+        "code": "CWHLS1017",
+        "exitCode": 2,
+        "runId": "20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f",
+        "captureSha256": "999c7d674f625d6f833290be6f8358645066dad50de94637e8d9fbb41fa889b5",
+        "snapshotSha256": "d9feb9ce5ec99797bfbb42b313388334495919956fed7a0db7d043a6b36394fe",
+        "contextBinding": "ExactSnapshotDigestBound",
+        "context": {
+          "path": "artifacts/csharp-hls/capture-verifications/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/strict-context-snapshot-digest-r1.json",
+          "byteLength": 1781,
+          "sha256": "82d686c4ea61ec676f4fd8f033b6d19ca90cf75ab9b396c9665337c2667d8bd6"
+        },
+        "log": {
+          "path": "artifacts/csharp-hls/capture-verifications/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/request-from-capture-snapshot-digest-r1.log",
+          "byteLength": 365,
+          "sha256": "31d334b17934004ddbb2cc4ddaf07c885b5021ee3209660a5935eca8e9af2e53"
+        },
+        "requestOutput": {
+          "path": "artifacts/csharp-hls/capture-verifications/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/request-from-capture-snapshot-digest-r1.json",
+          "exists": false
+        }
+      },
+      "candidateHandoff": {
+        "path": "candidate-handoff.json",
+        "byteLength": 10826,
+        "sha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24",
+        "status": "CandidateOnly",
+        "sourceRevision": "NotEstablished",
+        "canonicalHwirStatus": "NotRun"
+      },
+      "cscTargetInputCapture": {
+        "path": "csc-target-input-capture.json",
+        "byteLength": 39019,
+        "sha256": "5066a5eb294e0e042dee9cc9da584dd3be61816d2de795652d134c67332a7636",
+        "schema": "circuitweave.csharp-hls-csc-target-input-capture/v2",
+        "qualification": "DiagnosticOnly",
+        "admission": "NotAdmitted",
+        "captureBoundary": "same-build-invocation",
+        "sdkVersion": "11.0.101",
+        "matchedRoots": 10,
+        "analyzerRoots": 10,
+        "rootCrosswalkCoverage": "Complete",
+        "dependencyClosure": "NotEstablished",
+        "sdkClosureComplete": false,
+        "completedTargets": [
+          "ResolveLockFileAnalyzers",
+          "ResolveTargetingPackAssets",
+          "BeforeCoreCompile"
+        ]
+      },
+      "cscAnalyzerCrosswalk": {
+        "path": "csc-analyzer-crosswalk-observation.json",
+        "byteLength": 3753,
+        "sha256": "aa2630dace766859d1bad53ed7c2c1b0eb519ebd27fe374d462fb1890cd86d7e",
+        "status": "Refused",
+        "accepted": false,
+        "analyzerCoverage": "Incomplete",
+        "dependencyClosure": "NotEvaluated"
+      },
+      "targetResolvedAnalyzerInventory": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/target-resolved-analyzer-inventory-v3-current.json",
+        "byteLength": 4123,
+        "sha256": "779f9c49a7a023a1a215e3d7dc06f7adaa9d3c07cec1913a1c031396db79db33",
+        "analyzerCount": 10,
+        "qualification": "DiagnosticOnly",
+        "admission": "NotAdmitted"
+      },
+      "analyzerPeRoleClassification": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/analyzer-role-report-v3-current.json",
+        "byteLength": 28191,
+        "sha256": "0ba4f2707173b3a77bf6831f294234128409180843b769b04c85324d160e8c82",
+        "qualification": "DiagnosticOnly",
+        "admission": "NotAdmitted"
+      },
+      "cscManagedAssemblyLoadObservation": {
+        "path": "csc-managed-assembly-load-observation.json",
+        "byteLength": 465358,
+        "sha256": "44d801de497df3d6833bdddb9ee19bcc4901f1c29d7e43c92137c7da1dd3d843",
+        "status": "DiagnosticOnly",
+        "processId": 32184,
+        "assemblyCount": 49,
+        "binderEventCount": 666,
+        "uniqueStartActivityIds": 202,
+        "uniqueStopActivityIds": 202,
+        "matchedStartStopActivityIds": 202,
+        "uniqueResolutionActivityIds": 138,
+        "resolutionRowsMatchedToStartStop": 262,
+        "truncated": false,
+        "binderEventsTruncated": false
+      },
+      "cscRuntimeLoadJoin": {
+        "path": "csc-runtime-load-join.json",
+        "byteLength": 3046,
+        "sha256": "cfad48a8dd1d765538da6dd06194cfdbc0ac68bd443b52c6db561dc7e1580ca4",
+        "status": "DiagnosticOnly",
+        "cscAnalyzerInputCount": 10,
+        "observedAnalyzerInputCount": 10,
+        "generatorCallbacks": "NotEstablished",
+        "acceptedZeroOutput": "NotEstablished"
+      },
+      "runtimeBindingClosure": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/runtime-binding-closure-v3-current-r3.json",
+        "byteLength": 734593,
+        "sha256": "eb95966403497fd454e1db09a9a25972e7727466fd6c38b823da99f7ec6cc40b",
+        "schema": "circuitweave.csharp-hls-runtime-binding-closure-diagnostic/v1",
+        "status": "Incomplete",
+        "qualification": "DiagnosticOnly",
+        "admission": "NotAdmitted",
+        "rootCount": 10,
+        "reachableImageCount": 33,
+        "joinedEdgeCount": 75,
+        "incompleteReasonCount": 232,
+        "sdkClosureComplete": false,
+        "dependencyClosure": "NotEstablished",
+        "generatorCallbacks": "NotEstablished",
+        "acceptedZeroOutput": "NotEstablished",
+        "strictCwhls1017": "Unchanged"
+      },
+      "generatorObservation": {
+        "path": "generator-observation.json",
+        "byteLength": 1222,
+        "sha256": "005ebc340b45d9fe719245a539de154df81330d902cc8a4a90329c94c9092537",
+        "status": "DiagnosticOnly/NotAdmitted",
+        "qualification": "DiagnosticOnly",
+        "admission": "NotAdmitted",
+        "fileCount": 0,
+        "totalBytes": 0,
+        "generatorCallbacks": "NotEstablished",
+        "acceptedZeroOutput": "NotEstablished"
+      },
+      "generatedOutputCaptureReceipt": {
+        "path": "csc-generated-output-capture.receipt.json",
+        "byteLength": 1339,
+        "sha256": "b0f5e4581c5935b5b8574fc45ac0d209ea8aded653be080f783b393b3080754b",
+        "qualification": "DiagnosticOnly",
+        "admission": "NotAdmitted",
+        "childExitCode": 0,
+        "executableSha256": "66a4b08bb735117af8009749b55c9f00ece75529249d8ce1e63247c276c72433",
+        "childPid": 32184,
+        "files": 0,
+        "generatorCallbacks": "NotEstablished",
+        "acceptedZeroOutput": "NotEstablished"
+      },
+      "buildLog": {
+        "path": "8080-build.log",
+        "byteLength": 5585208,
+        "sha256": "f18d96707ee7cb86dea72fc25fc81ad37acc1ed5e20927d4fc528ddd8f50a778"
+      },
+      "compiledAssembly": {
+        "path": "emu8080.Core.dll",
+        "byteLength": 29696,
+        "sha256": "b1673f84f8073d87c93830e32d6024e9cd617a8449832394e60faa0620a4b609"
+      },
+      "canonicalHwir": "NotRun",
+      "rtl": "CandidateOnly",
+      "publication": "NotRun",
+      "ordinaryStudioLoader": "NotRun",
+      "sourceToRtl": "Unmapped"
+    },
     {
       "runId": "20261209T205558567Z-ef5585444c4a461ea42867c847980409",
       "runDirectoryRelativePath": "artifacts/csharp-hls/runs/20261209T205558567Z-ef5585444c4a461ea42867c847980409",
@@ -1739,6 +2193,73 @@
     }
   ],
   "freshestCandidatePayloadEvidence": {
+    "runId": "20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f",
+    "status": "CandidateOnly",
+    "canonicalHwir": "NotRun",
+    "sourceRevision": "NotEstablished",
+    "pathRoot": "coreRepository",
+    "payloadSchema": "hwir/v0.1",
+    "payloadPath": "artifacts/csharp-hls/capture-verifications/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/GetLow.current-tree-candidate-only.hwir.json",
+    "payloadBytes": 5010,
+    "payloadSha256": "eddf7d648792c759ca676c9e0e0248a641e43280d96a0df7b84903135094d2f8",
+    "candidateHwirV01Materialization": {
+      "designPath": "artifacts/csharp-hls/capture-verifications/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/GetLow.current-tree-candidate-only.hwir.json",
+      "designBytes": 5010,
+      "rawPayloadSha256": "eddf7d648792c759ca676c9e0e0248a641e43280d96a0df7b84903135094d2f8",
+      "sidecarPath": "artifacts/csharp-hls/capture-verifications/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/GetLow.current-tree-candidate-only.hwir.json.candidate.json",
+      "sidecarBytes": 1030,
+      "sidecarSha256": "971b80cd7f8eb4487edb078e79b99b5a295a787989806a111fe407cc63ef4be2",
+      "encodingStatus": "PrototypeValidated/CandidateOnly",
+      "canonicalHwir": "NotRun",
+      "canonicalHwirSha256": "ff0dd48cd7f791ce4b642c1473356d8581057eb598427cf6711c87bc032b67f3",
+      "candidateDesignDigest": "2584efebd7b1bc5143b2bfdbbde2904b24bb78a65a79f0189e0c3349148391a4",
+      "strictAdmission": "Refused",
+      "strictDiagnostic": "HWI0301",
+      "sourceRevision": "NotEstablished",
+      "runManifestPath": "artifacts/csharp-hls/runs/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/run-manifest.json",
+      "runManifestBytes": 6379,
+      "runManifestSha256": "b2a8a2999e5edbf8c71e8a80d7f390f3a36b6b6bd15ec4cbcb168be22cd1092a",
+      "candidateHandoffPath": "artifacts/csharp-hls/runs/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/candidate-handoff.json",
+      "candidateHandoffBytes": 10826,
+      "candidateHandoffSha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24",
+      "cscCapturePath": "artifacts/csharp-hls/runs/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/csc-inputs/csc-input-capture.json",
+      "cscCaptureBytes": 38883,
+      "cscCaptureSha256": "d3c1ac4901225e0736d8eb9fe7f04aa0401e8a3009340d0b14050c4f8af10f76",
+      "roslynResultPath": "artifacts/csharp-hls/runs/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/roslyn-result.json",
+      "roslynResultBytes": 2602,
+      "roslynResultSha256": "ecc2ece3ad4c26d0efdcf63a2457289865edd5a644a77d232b663b4e3e83af4e",
+      "sourcePath": "artifacts/csharp-hls/runs/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/csc-inputs/Utils.cs",
+      "sourceBytes": 2501,
+      "sourceFileSha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6",
+      "methodSignature": "GetLow(System.UInt16):System.Byte",
+      "selectedSymbolSha256": "d50388f15ecbdc575e326f600416bd6207342a2be8cbc262faefe8dea69a349a",
+      "roslynSymbolSha256": "94ae99cd1a607793cea44684b79eefb8596379c325331b77cba477cef36b185e",
+      "materializationLogPath": "TempEnv/8080-s0-exact-run-candidate-materialization-replay-r2.log",
+      "materializationLogBytes": 1383,
+      "materializationLogSha256": "e700b7d668212e7e0150e2c9a1cbadc67068cad540697167b06dfbc41635f10b",
+      "exitCode": 0,
+      "toolBridgeJoinReceipt": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/hwir-mlir-rtl-join-r2/receipt.json",
+        "byteLength": 4140,
+        "sha256": "7312253a31df031f8283c6736feee30506a9fc232962558757ed5973f30c1da4",
+        "schema": "circuitweave.8080-prototype-hwir-mlir-rtl-join/v1",
+        "qualification": "CandidateOnly",
+        "status": "ExactCandidateBytesJoinedToExistingToolBridgeAndVerifierReceipts"
+      }
+    },
+    "requestModeBinding": "NotEstablished",
+    "fullCompilationInputClosure": {
+      "generatorOutputCapture": "DiagnosticOnly/NotAdmitted",
+      "generatedSourceBytes": "EvidenceUnavailable",
+      "acceptedZeroOutput": "NotEstablished",
+      "cscAnalyzerCrosswalk": "Refused",
+      "sdkClosureComplete": false
+    },
+    "consumerBoundary": {
+      "status": "NotRun"
+    }
+  },
+  "priorCandidatePayloadEvidence": {
     "runId": "20261209T205558567Z-ef5585444c4a461ea42867c847980409",
     "status": "CandidateOnly",
     "canonicalHwir": "NotRun",
@@ -1816,5 +2337,572 @@
       "ordinaryLoaderPositive": "NotRun",
       "candidateProjectPublication": "NotRun"
     }
+  },
+  "latestExecution": {
+    "runId": "20261210T071223773Z-c2adf2abb75046dca826972e137688d4",
+    "runDirectoryRelativePath": "artifacts/csharp-hls/runs/20261210T071223773Z-c2adf2abb75046dca826972e137688d4",
+    "qualification": "CandidateOnly",
+    "sourcePinDisposition": "UnapprovedCallerSnapshotPinCandidateOnly",
+    "sourceTreeSha256": "66988f2a678119c513af14c995aa9c569d77fc5916e46e06c0eaba0a08400805",
+    "sourceRevision": "NotEstablished",
+    "sdkVersion": "11.0.101",
+    "sdkClosureComplete": false,
+    "method": "emu8080.Core.Utils.GetLow(System.UInt16):System.Byte",
+    "producerIdentity": "CircuitWeave.Frontend.Roslyn/1.0.0.0",
+    "runManifest": {
+      "path": "run-manifest.json",
+      "byteLength": 6378,
+      "sha256": "d5b9fc14f9b377d329468825075c64a12f97cef5019cfee7ab04f5cea9b0bf98"
+    },
+    "restoreReceipt": {
+      "path": "8080-restore-receipt.json",
+      "byteLength": 1149,
+      "sha256": "b97f71274b075cc95412baeb43869bc97eb855f12a2a2467a0521acb3a42ef19"
+    },
+    "buildReceipt": {
+      "path": "8080-build-receipt.json",
+      "byteLength": 3190,
+      "sha256": "3766c5e45a87c4491b057446a87ed328ce576948853b4ba3dfada74f0786214c"
+    },
+    "sdkProjectCapture": {
+      "path": "sdk-project-capture.json",
+      "byteLength": 23120285,
+      "sha256": "c6facb4d8ec5f0935a43bac6a25937b5de57231c48112daedc3fe65eee03b070"
+    },
+    "cscInputs": {
+      "path": "csc-inputs/csc-input-capture.json",
+      "byteLength": 38883,
+      "sha256": "6a6411c5d682981b161975b56e7b28b5333ba70f0eed8e453e6a392a4a683644"
+    },
+    "roslynRequest": {
+      "path": "roslyn-request.json",
+      "byteLength": 13677,
+      "sha256": "1f45d3c73c566ad3e9d5d70a139ab8a871fb4960a8718ab4ef200e8b2eee2aa5"
+    },
+    "roslynResult": {
+      "path": "roslyn-result.json",
+      "byteLength": 2602,
+      "sha256": "7bc13a3e7510c22a226b1cfb70be376042fe810ce7befd8b6503df63c273b724"
+    },
+    "candidateHandoff": {
+      "path": "candidate-handoff.json",
+      "byteLength": 10826,
+      "sha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24"
+    },
+    "cscTargetInputCapture": {
+      "path": "csc-target-input-capture.json",
+      "byteLength": 39018,
+      "sha256": "b49857eda7e5118af25ab02a396fb848f4c575cfcd0bc36386945594ab92b142"
+    },
+    "generatedOutputCaptureReceipt": {
+      "path": "csc-generated-output-capture.receipt.json",
+      "byteLength": 1337,
+      "sha256": "b7c2e004598d21bbc4e59d532423fb1b8488d641542c18ccb6326f67a21c56fd"
+    },
+    "buildLog": {
+      "path": "8080-build.log",
+      "byteLength": 5585688,
+      "sha256": "668fd9ca1ad49e21627f1c573693a54692d715583056671a232eeb278594c9b8"
+    },
+    "compiledAssembly": {
+      "path": "emu8080.Core.dll",
+      "byteLength": 29696,
+      "sha256": "edafa6e3e47a324d147b10ad25601b93ee05f84ea0de9b287c0ba9b911d6cab7"
+    },
+    "statuses": {
+      "restore": "CandidateOnly; isolated restore exit 0; provenance and dependency closure NotEstablished",
+      "releaseBuild": "CandidateOnly; isolated Release build and Csc exit 0",
+      "roslyn": "CandidateOnly/Passed; exact owned GetLow symbol selected",
+      "targetInputCapture": "DiagnosticOnly/NotAdmitted; same-invocation Analyzer roots 10/10 matched; dependency closure NotEstablished",
+      "generatedOutputCapture": "DiagnosticOnly/NotAdmitted; empty files inventory; callbacks and accepted zero-output NotEstablished",
+      "strictRoute": "NotRun for this run",
+      "canonicalHwir": "NotRun",
+      "rtl": "CandidateOnly",
+      "publication": "NotRun",
+      "ordinaryStudioLoader": "NotRun",
+      "sourceToRtl": "Unmapped",
+      "nativeGuiGate": "NotRun",
+      "sourceRevision": "NotEstablished",
+      "sdkClosure": "NotEstablished",
+      "cscAnalyzerCrosswalk": "Refused; analyzer coverage incomplete and dependency closure NotEvaluated",
+      "s0Replay": "Passed; exact request/source/owned-symbol joins and full semantic vector/oracle comparisons",
+      "candidateMaterialization": "PrototypeValidated/CandidateOnly; strict admission Refused(HWI0301); canonical HWIR admission NotRun"
+    },
+    "artifactLineage": {
+      "candidateRtlEvidenceRunId": "20261210T071223773Z-c2adf2abb75046dca826972e137688d4",
+      "candidateRtlEvidenceAppliesToThisRun": true,
+      "note": "RTL candidate/verifier bytes remain bound to the separately indexed 20261210T000430255Z run; this newer U2 run has no admitted HWIR or RTL."
+    },
+    "cscAnalyzerCrosswalk": {
+      "path": "csc-analyzer-crosswalk-observation.json",
+      "byteLength": 3753,
+      "sha256": "4c7dd4b4d6c7dfff1aad95045cae7d5bf09f3eaf19183224c18770a881c79baf"
+    },
+    "s0ReplayAndCandidateMaterialization": {
+      "status": "CandidateOnly",
+      "canonicalHwirStatus": "NotRun",
+      "rtl": "NotRun",
+      "publication": "NotRun",
+      "ordinaryStudioLoader": "NotRun",
+      "sourceToRtl": "Unmapped",
+      "replayLog": {
+        "path": "TempEnv/s0-8080-fresh-r5-current-tree.log",
+        "byteLength": 1202,
+        "sha256": "4d5c6fba1c10ff571818c0792188e2b8f28ffea1be13e4b3581a7c7b12a42cac"
+      },
+      "candidateHwir": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T071223773Z-c2adf2abb75046dca826972e137688d4/GetLow.candidate-only.hwir.json",
+        "byteLength": 5010,
+        "sha256": "eddf7d648792c759ca676c9e0e0248a641e43280d96a0df7b84903135094d2f8"
+      },
+      "candidateSidecar": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T071223773Z-c2adf2abb75046dca826972e137688d4/GetLow.candidate-only.hwir.json.candidate.json",
+        "byteLength": 1030,
+        "sha256": "462665c5fbe8c0c4e54a9c1d2bafbf23161139acbd7cd728c420b238199f77d6"
+      },
+      "rawPayloadSha256": "eddf7d648792c759ca676c9e0e0248a641e43280d96a0df7b84903135094d2f8",
+      "canonicalHwirSha256": "ff0dd48cd7f791ce4b642c1473356d8581057eb598427cf6711c87bc032b67f3",
+      "candidateDesignDigest": "2584efebd7b1bc5143b2bfdbbde2904b24bb78a65a79f0189e0c3349148391a4",
+      "strictAdmission": "Refused",
+      "strictDiagnostic": "HWI0301",
+      "runId": "20261210T071223773Z-c2adf2abb75046dca826972e137688d4",
+      "runManifestSha256": "d5b9fc14f9b377d329468825075c64a12f97cef5019cfee7ab04f5cea9b0bf98",
+      "candidateHandoffSha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24",
+      "cscCaptureSha256": "6a6411c5d682981b161975b56e7b28b5333ba70f0eed8e453e6a392a4a683644",
+      "sourceFileSha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6",
+      "methodSignature": "GetLow(System.UInt16):System.Byte",
+      "encoding": "PrototypeValidated/CandidateOnly"
+    },
+    "candidateRtlEvidence": {
+      "status": "VerifiedCandidateOnly",
+      "qualification": "CandidateOnly",
+      "runId": "20261210T071223773Z-c2adf2abb75046dca826972e137688d4",
+      "requestSha256": "1f45d3c73c566ad3e9d5d70a139ab8a871fb4960a8718ab4ef200e8b2eee2aa5",
+      "sourceSha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6",
+      "selectedSymbolSha256": "d50388f15ecbdc575e326f600416bd6207342a2be8cbc262faefe8dea69a349a",
+      "ownedSymbol": "emu8080.Core.Utils.GetLow(System.UInt16):System.Byte",
+      "requestedMode": "Prototype",
+      "effectiveMode": "Prototype",
+      "profileStatus": "Proposed",
+      "admission": "NotEstablished",
+      "verificationResult": "PASS-GETLOW-65536",
+      "independentVectors": 65536,
+      "isolation": "cgroup-v2+bubblewrap",
+      "cgroupCleanup": "PopulatedZeroAndRemoved",
+      "canonicalHwir": "NotRun",
+      "sourceToRtl": "Unmapped",
+      "publication": "NotRun",
+      "ordinaryStudioLoader": "NotRun",
+      "nativeGuiGate": "NotRun",
+      "joinReceipt": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T071223773Z-c2adf2abb75046dca826972e137688d4/pipeline-join-r2/receipt.json",
+        "byteLength": 12537,
+        "sha256": "4b7198a4c43d801c994092a61f13b187325a1db0dd427c9e6ea7c56d9f966d48"
+      },
+      "mlir": {
+        "path": "artifacts/csharp-hls/candidate-outputs/20261210-8080-getlow-toolbridge-v2/GetLow-firtool-1.165.0-r5-run2/design.mlir",
+        "byteLength": 517,
+        "sha256": "da2f1f92e79855f96f194a711fcae869c16e034762d3e24fb6ec62a9d5ae27f0"
+      },
+      "emitterProfile": {
+        "path": "artifacts/csharp-hls/candidate-outputs/20261210-8080-getlow-toolbridge-v2/GetLow-firtool-1.165.0-r5-run2/profile.json",
+        "byteLength": 2285,
+        "sha256": "0323c888b95dcdfb397b04e1cf5403e84a34084d46c74622a42a1ec5f412701d"
+      },
+      "emitterReceipt": {
+        "path": "artifacts/csharp-hls/candidate-outputs/20261210-8080-getlow-toolbridge-v2/GetLow-firtool-1.165.0-r5-run2/toolbridge-candidate-receipt.json",
+        "byteLength": 2607,
+        "sha256": "29880ee7c27059680c8adac954927c6cddbdb34b82da7df5c3abdd0c7a33c8ba"
+      },
+      "emittedRtl": {
+        "path": "artifacts/csharp-hls/candidate-outputs/20261210-8080-getlow-toolbridge-v2/GetLow-firtool-1.165.0-r5-run2/candidate.sv",
+        "byteLength": 263,
+        "sha256": "04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e"
+      },
+      "verifierProfile": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T071223773Z-c2adf2abb75046dca826972e137688d4/rtl-verification-r2/verifier-profile.json",
+        "byteLength": 1404,
+        "sha256": "978ca9e4d4c2932e98b987167a82ca158679bbd5b056f6f5ac07670dd14adf28"
+      },
+      "verificationReceipt": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T071223773Z-c2adf2abb75046dca826972e137688d4/rtl-verification-r2/verification-receipt.json",
+        "byteLength": 1778,
+        "sha256": "784be25eb188ace30e521989f170c9824bd71474da0cb812dd8129f41352c151"
+      },
+      "verifiedRtl": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T071223773Z-c2adf2abb75046dca826972e137688d4/rtl-verification-r2/candidate.sv",
+        "byteLength": 263,
+        "sha256": "04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e"
+      },
+      "testbench": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T071223773Z-c2adf2abb75046dca826972e137688d4/rtl-verification-r2/testbench.sv",
+        "byteLength": 292,
+        "sha256": "c482005176437d5f841e8778b8700cb0c85f6472796d03d1129286e815e05705"
+      },
+      "emitterInvocationSha256": "3bdab203f9cbb3e891c933dce816d227d36ca265c1edd30adbaa569530f19541",
+      "verificationInvocationSha256": "cc45a02bae55cd8c4c2bed71bbd53842ff5b87af529386ccf29ff5fc1a677d00",
+      "toolchainArchiveSha256": "9ffa53e8159eee87b5aa81e67cd0de8e2efcb614359cab9fed9f454e0dd46ca6",
+      "emitterSha256": "94dba0c5a9e27a9f4c452f252841c24b7b0b3b65080824a4837a396364073704",
+      "icarusSha256": "a6681e0b577dcfc4ea83d1591a5714710b0b3535ebb36491ee8177553bab9631",
+      "vvpSha256": "e0a087a4906d5a9cd1b0b85c9b4c2081704c2c9bcd94f224437fc56b15fc440d",
+      "icarusExitCode": 0,
+      "vvpExitCode": 0,
+      "mutation": "value[7:0]->value[6:0] Refused; no publication; previous positive bytes preserved"
+    },
+    "rtl": "CandidateOnly",
+    "canonicalHwir": "NotRun",
+    "publication": "NotRun",
+    "ordinaryStudioLoader": "NotRun",
+    "sourceToRtl": "Unmapped",
+    "stages": {
+      "restore": "CandidateOnly; isolated restore exit 0; provenance and dependency closure NotEstablished",
+      "releaseBuild": "CandidateOnly; isolated Release build and Csc exit 0",
+      "roslynCandidate": "CandidateOnly/Passed; exact owned GetLow symbol selected",
+      "prototypeModeHandshake": "Prototype requested/effective match recorded in isolated candidate emitter and verifier receipts; qualification CandidateOnly; emitter profile Proposed; admission NotEstablished",
+      "sameRunTargetInputCapture": "DiagnosticOnly/NotAdmitted v2; Analyzer roots 10/10 matched; dependency closure NotEstablished",
+      "generatorOutput": "DiagnosticOnly/NotAdmitted; zero files; callbacks and accepted zero-output NotEstablished",
+      "strictRoute": "NotRun for this run",
+      "canonicalHwir": "NotRun; strict candidate validation refused HWI0301",
+      "rtl": "CandidateOnly; exact ToolBridge output independently verified under Proposed profile",
+      "publication": "NotRun",
+      "ordinaryStudioLoader": "NotRun",
+      "sourceToRtl": "Unmapped",
+      "sourceRevision": "NotEstablished",
+      "sdkClosureComplete": false,
+      "sdkClosure": "NotEstablished",
+      "nativeGuiGate": "NotRun"
+    }
+  },
+  "latestCandidateOnlyRtlExecution": {
+    "runId": "20261210T071223773Z-c2adf2abb75046dca826972e137688d4",
+    "runDirectoryRelativePath": "artifacts/csharp-hls/runs/20261210T071223773Z-c2adf2abb75046dca826972e137688d4",
+    "qualification": "CandidateOnly",
+    "sdkVersion": "11.0.101",
+    "sourceRevision": "NotEstablished",
+    "canonicalHwir": "NotRun",
+    "rtl": "CandidateOnly",
+    "publication": "NotRun",
+    "ordinaryStudioLoader": "NotRun",
+    "sourceToRtl": "Unmapped",
+    "candidateRtlEvidence": {
+      "status": "VerifiedCandidateOnly",
+      "qualification": "CandidateOnly",
+      "runId": "20261210T071223773Z-c2adf2abb75046dca826972e137688d4",
+      "requestSha256": "1f45d3c73c566ad3e9d5d70a139ab8a871fb4960a8718ab4ef200e8b2eee2aa5",
+      "sourceSha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6",
+      "selectedSymbolSha256": "d50388f15ecbdc575e326f600416bd6207342a2be8cbc262faefe8dea69a349a",
+      "ownedSymbol": "emu8080.Core.Utils.GetLow(System.UInt16):System.Byte",
+      "requestedMode": "Prototype",
+      "effectiveMode": "Prototype",
+      "profileStatus": "Proposed",
+      "admission": "NotEstablished",
+      "verificationResult": "PASS-GETLOW-65536",
+      "independentVectors": 65536,
+      "isolation": "cgroup-v2+bubblewrap",
+      "cgroupCleanup": "PopulatedZeroAndRemoved",
+      "canonicalHwir": "NotRun",
+      "sourceToRtl": "Unmapped",
+      "publication": "NotRun",
+      "ordinaryStudioLoader": "NotRun",
+      "nativeGuiGate": "NotRun",
+      "joinReceipt": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T071223773Z-c2adf2abb75046dca826972e137688d4/pipeline-join-r2/receipt.json",
+        "byteLength": 12537,
+        "sha256": "4b7198a4c43d801c994092a61f13b187325a1db0dd427c9e6ea7c56d9f966d48"
+      },
+      "mlir": {
+        "path": "artifacts/csharp-hls/candidate-outputs/20261210-8080-getlow-toolbridge-v2/GetLow-firtool-1.165.0-r5-run2/design.mlir",
+        "byteLength": 517,
+        "sha256": "da2f1f92e79855f96f194a711fcae869c16e034762d3e24fb6ec62a9d5ae27f0"
+      },
+      "emitterProfile": {
+        "path": "artifacts/csharp-hls/candidate-outputs/20261210-8080-getlow-toolbridge-v2/GetLow-firtool-1.165.0-r5-run2/profile.json",
+        "byteLength": 2285,
+        "sha256": "0323c888b95dcdfb397b04e1cf5403e84a34084d46c74622a42a1ec5f412701d"
+      },
+      "emitterReceipt": {
+        "path": "artifacts/csharp-hls/candidate-outputs/20261210-8080-getlow-toolbridge-v2/GetLow-firtool-1.165.0-r5-run2/toolbridge-candidate-receipt.json",
+        "byteLength": 2607,
+        "sha256": "29880ee7c27059680c8adac954927c6cddbdb34b82da7df5c3abdd0c7a33c8ba"
+      },
+      "emittedRtl": {
+        "path": "artifacts/csharp-hls/candidate-outputs/20261210-8080-getlow-toolbridge-v2/GetLow-firtool-1.165.0-r5-run2/candidate.sv",
+        "byteLength": 263,
+        "sha256": "04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e"
+      },
+      "verifierProfile": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T071223773Z-c2adf2abb75046dca826972e137688d4/rtl-verification-r2/verifier-profile.json",
+        "byteLength": 1404,
+        "sha256": "978ca9e4d4c2932e98b987167a82ca158679bbd5b056f6f5ac07670dd14adf28"
+      },
+      "verificationReceipt": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T071223773Z-c2adf2abb75046dca826972e137688d4/rtl-verification-r2/verification-receipt.json",
+        "byteLength": 1778,
+        "sha256": "784be25eb188ace30e521989f170c9824bd71474da0cb812dd8129f41352c151"
+      },
+      "verifiedRtl": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T071223773Z-c2adf2abb75046dca826972e137688d4/rtl-verification-r2/candidate.sv",
+        "byteLength": 263,
+        "sha256": "04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e"
+      },
+      "testbench": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T071223773Z-c2adf2abb75046dca826972e137688d4/rtl-verification-r2/testbench.sv",
+        "byteLength": 292,
+        "sha256": "c482005176437d5f841e8778b8700cb0c85f6472796d03d1129286e815e05705"
+      },
+      "emitterInvocationSha256": "3bdab203f9cbb3e891c933dce816d227d36ca265c1edd30adbaa569530f19541",
+      "verificationInvocationSha256": "cc45a02bae55cd8c4c2bed71bbd53842ff5b87af529386ccf29ff5fc1a677d00",
+      "toolchainArchiveSha256": "9ffa53e8159eee87b5aa81e67cd0de8e2efcb614359cab9fed9f454e0dd46ca6",
+      "emitterSha256": "94dba0c5a9e27a9f4c452f252841c24b7b0b3b65080824a4837a396364073704",
+      "icarusSha256": "a6681e0b577dcfc4ea83d1591a5714710b0b3535ebb36491ee8177553bab9631",
+      "vvpSha256": "e0a087a4906d5a9cd1b0b85c9b4c2081704c2c9bcd94f224437fc56b15fc440d",
+      "icarusExitCode": 0,
+      "vvpExitCode": 0,
+      "mutation": "value[7:0]->value[6:0] Refused; no publication; previous positive bytes preserved"
+    },
+    "runManifest": {
+      "path": "run-manifest.json",
+      "byteLength": 6378,
+      "sha256": "d5b9fc14f9b377d329468825075c64a12f97cef5019cfee7ab04f5cea9b0bf98"
+    },
+    "candidateHandoff": {
+      "path": "candidate-handoff.json",
+      "byteLength": 10826,
+      "sha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24"
+    },
+    "cscInputs": {
+      "path": "csc-inputs/csc-input-capture.json",
+      "byteLength": 38883,
+      "sha256": "6a6411c5d682981b161975b56e7b28b5333ba70f0eed8e453e6a392a4a683644"
+    }
+  },
+  "latestCandidateOnlyStudioBundle": {
+    "schema": "circuitweave.studio.intel8080-candidate-bundle-evidence/v1",
+    "runId": "20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa",
+    "qualification": "CandidateOnly",
+    "requestedMode": "Prototype",
+    "effectiveMode": "Prototype",
+    "modeBindingToPreObservationRequest": "NotEstablished",
+    "requestSha256": "1f45d3c73c566ad3e9d5d70a139ab8a871fb4960a8718ab4ef200e8b2eee2aa5",
+    "cscCaptureSha256": "94e2106fdff7ae271b52592a53f2101712ca526cafda06c18daa009272398495",
+    "ownedSymbol": "emu8080.Core.Utils.GetLow(System.UInt16):System.Byte",
+    "selectedSymbolSha256": "d50388f15ecbdc575e326f600416bd6207342a2be8cbc262faefe8dea69a349a",
+    "sourceRevision": "NotEstablished",
+    "generatedOutput": "DiagnosticOnly/NotAdmitted; callbackObservation=NotEstablished; acceptedZeroOutput=NotEstablished",
+    "strictRequest": "Refused(CWHLS1017); exitCode=2; outputCreated=false",
+    "sdkClosureComplete": false,
+    "canonicalHwir": {
+      "status": "PassedCanonicalValidationAndRoundTrip; CandidateOnlyDerivative",
+      "path": "samples/HybridCPU/Intel8080-r6-candidate/artifacts/r6-20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa-0037bcaf188449b7a1fe596fa148714d/source-bound-hwir.json",
+      "byteLength": 5162,
+      "sha256": "86110730784f46f4cfda973748cd271ae402354537d67692ac791c61c86f79a2",
+      "validatorDigest": "098081c77a559e36a8d89b0e5ddea4a37e0a7b13410f0535efcbe78ec0876384"
+    },
+    "mlir": {
+      "byteLength": 825,
+      "sha256": "7737c941124975d5f8208c65a45ed9bb82cfff23b5a6028f0525a4be206b6e2b"
+    },
+    "rtl": {
+      "status": "CandidateOnly",
+      "byteLength": 245,
+      "sha256": "4635cff87aec65ea443f1de6bb5561ec3dc9b8f30669cc293e837c8d302b193c",
+      "verificationResult": "PASS-GETLOW-65536",
+      "verificationJoinSha256": "4c56b7c82f6a055a533cddb814e873d3f4752cf8855aaf0e42fb7728cee3089a"
+    },
+    "studioPreview": {
+      "byteLength": 245,
+      "sha256": "4635cff87aec65ea443f1de6bb5561ec3dc9b8f30669cc293e837c8d302b193c",
+      "sourceRtlSha256": "4635cff87aec65ea443f1de6bb5561ec3dc9b8f30669cc293e837c8d302b193c"
+    },
+    "studioPublication": {
+      "status": "CandidateOnly; Studio-owned pointer-last transaction",
+      "manifestPath": "samples/HybridCPU/Intel8080-r6-candidate/studio.project.json",
+      "manifestByteLength": 10618,
+      "manifestSha256": "28c17ed589a758d59ce81ddbd31a594736f0f147c8e083301d71c6aab3a30fce",
+      "receiptPath": "samples/HybridCPU/Intel8080-r6-candidate/artifacts/r6-20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa-46fb3a4b5bc847c8b55be0601897505a/studio-candidate-bundle-receipt.json",
+      "receiptByteLength": 13369,
+      "receiptSha256": "354d43d983294f4432769e3c2199654eff340cc4070eed0793661fecb6f1a0ef",
+      "artifactCount": 26,
+      "selectedTop": "r6-source-bound-hwir",
+      "coreProducerReceipt": "EvidenceUnavailable",
+      "coreAtomicReceipt": "EvidenceUnavailable"
+    },
+    "ordinaryStudioLoader": "Passed current StudioWorkspaceLoader smoke; graph top=module:get_low_u16; RTL preview pinned; corrupted RTL refused; cancellation and mutation preserved prior publication",
+    "sourceToRtl": "Unmapped",
+    "nativeGuiGate": "NotRun",
+    "rechecks": {
+      "coreS0Replay": {
+        "path": "../../../CircuitWeave-main/TempEnv/goal-continuation-20261210-r1/s0-r6-replay.log",
+        "byteLength": 1202,
+        "sha256": "ea4541f8fc7e130946f45c9e885cc03375ead71f593591493e793adca8681b70",
+        "exitCode": 0
+      },
+      "studioLoaderReplay": {
+        "path": "TempEnv/goal-continuation-20261210-r2/studio-r6-final-loader-replay.log",
+        "byteLength": 763,
+        "sha256": "9d18c88f9386febbb0ba38ad31edb24596efecb2574f15571ef2a5ac1643b856",
+        "exitCode": 0
+      }
+    },
+    "limits": [
+      "This same-run CandidateOnly derivative/bundle does not alter the original run manifest or generated-output admission.",
+      "Producer admission remains NotEstablished; no Core bounded producer receipt or Core atomic receipt is established.",
+      "The stored Roslyn request has no explicit validation mode; ToolBridge mode fields do not establish pre-observation request mode binding.",
+      "The emitter and verifier profiles are Proposed; sourceRevision remains NotEstablished and signed v3 Source-to-RTL lineage remains Unmapped."
+    ]
+  },
+  "latestCscGeneratedOutputObservation": {
+    "schema": "circuitweave.8080-csc-generated-output-observation-result/v1",
+    "runId": "20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa",
+    "runDirectoryRelativePath": "artifacts/csharp-hls/runs/20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa",
+    "qualification": "DiagnosticOnly",
+    "admission": "NotAdmitted",
+    "sdkVersion": "11.0.101",
+    "isolation": "CapabilityFreeWindowsAppContainer",
+    "sourceTreeSha256": "66988f2a678119c513af14c995aa9c569d77fc5916e46e06c0eaba0a08400805",
+    "sourceRevision": "NotEstablished",
+    "sdkClosureComplete": false,
+    "csc": {
+      "childExitCode": 0,
+      "generatedFilesOutRequested": true,
+      "analyzerRootCount": 10,
+      "finalTargetAnalyzerRootMatchCount": 10,
+      "qualification": "DiagnosticOnly",
+      "admission": "NotAdmitted",
+      "cscInputCapture": {
+        "path": "csc-inputs/csc-input-capture.json",
+        "byteLength": 38883,
+        "sha256": "94e2106fdff7ae271b52592a53f2101712ca526cafda06c18daa009272398495"
+      },
+      "response": {
+        "path": "csc-launch-response.rsp",
+        "byteLength": 38370,
+        "sha256": "94cd2029738c9adb833cf6e78a0b19337fc1b07ea5b2609da6fa0d56ac769e9f"
+      },
+      "targetInputCapture": {
+        "path": "csc-target-input-capture.json",
+        "byteLength": 39019,
+        "sha256": "528e868445ad0d5792c1deaf31b296ff74385feaa442e6bf0a0f8a3ffa2c4dc0"
+      },
+      "runtimeRootCrosswalk": {
+        "schema": "hardwarebridge.csc-final-analyzer-runtime-crosswalk/v1",
+        "path": "csc-final-analyzer-runtime-crosswalk-v2/crosswalk-receipt.json",
+        "byteLength": 7923,
+        "sha256": "10c269e6107186ee2e373a7eebd3885cfa660e266e7cac441c6fecf70e4a6e67",
+        "runId": "20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa",
+        "qualification": "DiagnosticOnly",
+        "admission": "NotAdmitted",
+        "status": "CompleteForExactCscRootsOnly",
+        "cscFinalAnalyzerRoots": 10,
+        "finalTargetAnalyzerItems": 10,
+        "exactRootMatches": 10,
+        "retainedPePairs": 20,
+        "observedLoadLocations": 10,
+        "bundledRuntimeFiles": 10,
+        "projectAnalyzerCoverage": "Incomplete",
+        "dependencyClosure": "NotEstablished",
+        "sdkClosureComplete": false,
+        "generatorCallbacks": "NotEstablished",
+        "acceptedZeroOutput": "NotEstablished"
+      },
+      "projectAnalyzerReconciliation": {
+        "schema": "hardwarebridge.csc-final-analyzer-project-reconciliation/v1",
+        "path": "csc-final-analyzer-runtime-crosswalk-v2/project-analyzer-reconciliation.json",
+        "byteLength": 21738,
+        "sha256": "1c5d50c7ef7b51284dc42ea921d675a25867c58c0e943b9a906c429db2c8de97",
+        "runId": "20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa",
+        "qualification": "DiagnosticOnly",
+        "admission": "NotAdmitted",
+        "status": "ProjectGeneratorInputsDoNotCoverFinalCscAnalyzerRoots",
+        "projectEvaluationCoverage": "ProjectEvaluated",
+        "generatorInputAnalyzerCount": 2,
+        "finalCscAnalyzerRootCount": 10,
+        "matchedGeneratorInputRootCount": 2,
+        "sameInvocationBeforeCoreCompileAnalyzerCount": 10,
+        "projectAnalyzerCoverage": "Incomplete",
+        "dependencyClosure": "NotEstablished",
+        "sdkClosureComplete": false,
+        "generatorCallbacks": "NotEstablished",
+        "acceptedZeroOutput": "NotEstablished"
+      }
+    },
+    "generatedOutput": {
+      "schema": "hybridcpu.csc-generated-output-capture/v1",
+      "qualification": "DiagnosticOnly",
+      "admission": "NotAdmitted",
+      "files": [],
+      "fileCount": 0,
+      "acceptedZeroOutput": "NotEstablished",
+      "callbackObservation": "NotEstablished",
+      "receipt": {
+        "path": "csc-generated-output-capture.receipt.json",
+        "byteLength": 1339,
+        "sha256": "95e3d99cfdef093ec29ba179f31ebf6d23f315387ba351411013fc0379150499"
+      }
+    },
+    "runManifest": {
+      "path": "run-manifest.json",
+      "byteLength": 6379,
+      "sha256": "1276613419453b3a240368df37069bd358830db40f930d6926eed0e63bde8948"
+    },
+    "buildReceipt": {
+      "path": "8080-build-receipt.json",
+      "byteLength": 3191,
+      "sha256": "fc57f176f14a48998763d681fa8ef75c16eee81053fb4d9c6d1b3b176d501dec"
+    },
+    "sdkProjectCapture": {
+      "path": "sdk-project-capture.json",
+      "byteLength": 23120285,
+      "sha256": "bc59d0ffe9f12a840fc19dd0b6a0c950290c93128c10d697a8a2cc343f3e874b"
+    },
+    "strictRequest": {
+      "status": "Refused",
+      "code": "CWHLS1017",
+      "exitCode": 2,
+      "outputCreated": false,
+      "message": "Captured analyzer inputs require generated sources or a zero-output observation with its signed generator attestation.",
+      "log": {
+        "path": "TempEnv/8080-generated-output-csc-observation-20261210-r1/fresh-run-request-refusal.log",
+        "byteLength": 172,
+        "sha256": "427ecfb900212d626e4919bcc7a097ce6b8dc1699570454bf27753652a6c50d2"
+      }
+    },
+    "semanticAndArtifactJoin": {
+      "status": "S0Revalidated",
+      "qualification": "CandidateOnly",
+      "runId": "20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa",
+      "cscCaptureSha256": "94e2106fdff7ae271b52592a53f2101712ca526cafda06c18daa009272398495",
+      "requestSha256": "1f45d3c73c566ad3e9d5d70a139ab8a871fb4960a8718ab4ef200e8b2eee2aa5",
+      "roslynResultSha256": "9ddf0feca6d8fe6d857de38d00185493e7b636d82c46dc1bdf669d6e36f59152",
+      "candidateHandoffSha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24",
+      "runManifestSha256": "1276613419453b3a240368df37069bd358830db40f930d6926eed0e63bde8948",
+      "replayReceipt": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa/current-tree-s0-replay-20261210-r1/verification-receipt.json",
+        "byteLength": 1277,
+        "sha256": "ce56a5db7d00e907fa5e7f5c707bc69ee0c53e927c61986394a68fd930071b7b"
+      },
+      "replayLog": {
+        "path": "artifacts/csharp-hls/capture-verifications/20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa/current-tree-s0-replay-20261210-r1/s0-replay.log",
+        "byteLength": 1202,
+        "sha256": "ea4541f8fc7e130946f45c9e885cc03375ead71f593591493e793adca8681b70"
+      },
+      "requestedEffectiveModePair": "NotEstablished",
+      "requestFreezeTiming": "NotEstablished",
+      "sourceRevision": "NotEstablished",
+      "canonicalHwir": "NotRun",
+      "strictAdmission": "NotClaimed",
+      "rtl": "NotRun",
+      "publication": "NotRun",
+      "ordinaryStudioLoader": "NotRun",
+      "sourceToRtl": "Unmapped",
+      "note": "The exact-run S0 replay verifies the stored request, Csc capture, source, owned-symbol and semantic joins, plus CandidateOnly payload reproduction for r6. It does not establish a pre-observation request envelope or requested/effective mode pair, and does not transfer the separate r5 RTL result to r6."
+    },
+    "dependencyClosure": "NotEstablished",
+    "callbacks": "NotEstablished",
+    "canonicalHwir": "NotRun",
+    "rtl": "NotRun",
+    "publication": "NotRun",
+    "ordinaryStudioLoader": "NotRun",
+    "sourceToRtl": "Unmapped"
   }
 }

@@ -1,0 +1,66 @@
+{
+  "schema": "circuitweave.r6-source-bound-canonical-candidate/v1",
+  "qualification": "CandidateOnly",
+  "runId": "20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa",
+  "pins": {
+    "runManifestSha256": "1276613419453b3a240368df37069bd358830db40f930d6926eed0e63bde8948",
+    "cscCaptureSha256": "94e2106fdff7ae271b52592a53f2101712ca526cafda06c18daa009272398495",
+    "roslynResultSha256": "9ddf0feca6d8fe6d857de38d00185493e7b636d82c46dc1bdf669d6e36f59152",
+    "requestSha256": "1f45d3c73c566ad3e9d5d70a139ab8a871fb4960a8718ab4ef200e8b2eee2aa5",
+    "handoffSha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24",
+    "rawCandidateHwirSha256": "eddf7d648792c759ca676c9e0e0248a641e43280d96a0df7b84903135094d2f8",
+    "candidateSidecarSha256": "d32a47743c46917082c152112be7d1c654f06d1a94f5ef66dbe2d5cdcdd65e54",
+    "sourceOriginAuditSha256": "ecd7687e5c3e64ed213343d05c017b02bdfc9bb973b4213e7b103171d8593d1a",
+    "sourceSnapshotSha256": "66988f2a678119c513af14c995aa9c569d77fc5916e46e06c0eaba0a08400805",
+    "sourceFileSha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6",
+    "selectedSymbolSha256": "d50388f15ecbdc575e326f600416bd6207342a2be8cbc262faefe8dea69a349a",
+    "roslynSymbolSha256": "94ae99cd1a607793cea44684b79eefb8596379c325331b77cba477cef36b185e"
+  },
+  "sourceRevision": {
+    "repository": "https://github.com/mizrael/8080-emulator-net",
+    "commit": "fee1c8b05cc67a148871bb7a6b705ea18ee53c39",
+    "scope": "seven Csc-authored Compile rows exact-mapped to local Git blob bytes; project is a local retargeting overlay",
+    "auditStatus": "ResearchOnly"
+  },
+  "sourceOriginRows": {
+    "capturedAuthoredFiles": 7,
+    "exactRowBytesMatchedR6Csc": true,
+    "normalizedTextMatchedPinnedCommit": true,
+    "generatedCompileRowsRunBoundOnly": 2,
+    "sourceRevisionDisposition": "NotEstablished"
+  },
+  "derivation": {
+    "originRowsRebound": 8,
+    "candidateDesignDigest": "2584efebd7b1bc5143b2bfdbbde2904b24bb78a65a79f0189e0c3349148391a4",
+    "canonicalHwirPath": "GetLow.source-bound.canonical.hwir.json",
+    "canonicalHwirBytes": 5162,
+    "canonicalHwirSha256": "86110730784f46f4cfda973748cd271ae402354537d67692ac791c61c86f79a2",
+    "canonicalValidatorDigest": "098081c77a559e36a8d89b0e5ddea4a37e0a7b13410f0535efcbe78ec0876384",
+    "strictValidation": "Passed",
+    "canonicalRoundTrip": "Passed",
+    "strictAdmission": "NotClaimed",
+    "producerAdmission": "NotEstablished",
+    "sourceRevisionFieldInOriginalRun": "NotEstablished"
+  },
+  "lowering": {
+    "lowerer": "ScalarCirctMlirLowerer.LowerCanonicalToMlir",
+    "methodNameBranching": false,
+    "scalarAdmissionDigest": "cde9ad56e218b3768183c5d4fd4a19c656eeef74b618104ad9a58d5eb7547228",
+    "mlirPath": "generic-lowered.mlir",
+    "mlirBytes": 825,
+    "mlirSha256": "7737c941124975d5f8208c65a45ed9bb82cfff23b5a6028f0525a4be206b6e2b",
+    "deterministicRepeat": true
+  },
+  "generatedOutput": {
+    "qualification": "DiagnosticOnly",
+    "admission": "NotAdmitted",
+    "callbacks": "NotEstablished",
+    "acceptedZeroOutput": "NotEstablished"
+  },
+  "sourceToRtl": "Unmapped",
+  "limits": [
+    "Canonical derivative is CandidateOnly and does not change run manifest or original handoff.",
+    "Local upstream Git object cache remote/authenticity is NotEstablished; project file is a local overlay; sourceRevision remains NotEstablished.",
+    "No producer request admission, zero-output acceptance, RTL emission, publication or Studio load is established by this receipt."
+  ]
+}

@@ -1,5 +1,17 @@
 # Общий импорт C# HLS в CircuitWeave Studio
 
+## Fresh r6 StudioWorkspaceLoader handoff · 2026-12-10 · CandidateOnly
+
+Run `20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa` has a non-WinUI sample bundle at [`Intel8080-r6-candidate`](../../samples/HybridCPU/Intel8080-r6-candidate/README.md). Its ordinary `StudioWorkspaceLoader` smoke built and ran with exit 0, opened the final manifest-backed `CandidateOnly` workspace, selected graph top `get_low_u16` (`r6-source-bound-hwir`), and exposed the pinned RTL preview. The final replay log is 763 bytes / SHA-256 `9d18c88f9386febbb0ba38ad31edb24596efecb2574f15571ef2a5ac1643b856` ([log](../../../TempEnv/goal-continuation-20261210-r2/studio-r6-final-loader-replay.log)). The smoke refused corrupted RTL; cancellation and pre-commit input mutation preserved the prior manifest pointer and readable last-good workspace.
+
+The manifest pins 26 artifacts and is 10,618 bytes / SHA-256 `28c17ed589a758d59ce81ddbd31a594736f0f147c8e083301d71c6aab3a30fce`. The Studio-owned bundle receipt at `artifacts/r6-20261210T104320612Z-11974b5b76ed4eefb81b54796458deaa-46fb3a4b5bc847c8b55be0601897505a/studio-candidate-bundle-receipt.json` is 13,369 bytes / SHA-256 `354d43d983294f4432769e3c2199654eff340cc4070eed0793661fecb6f1a0ef`; it records only the Studio candidate workspace transaction, not Core producer admission or a Core atomic receipt. Core producer admission/receipt remain `EvidenceUnavailable`; `sourceRevision=NotEstablished`; request-mode binding to a pre-observation request is `NotEstablished`; Source→RTL is `Unmapped`. Generated-output evidence remains `DiagnosticOnly/NotAdmitted`, and native GUI gate is `NotRun`.
+
+## Current 8080 candidate join checkpoint · 2026-12-10
+
+For fresh run `20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f`, a test-only join parsed and Prototype-validated 5,010-byte Candidate HWIR (raw SHA-256 `eddf7d648792c759ca676c9e0e0248a641e43280d96a0df7b84903135094d2f8`), lowered it to 517-byte MLIR (SHA-256 `da2f1f92e79855f96f194a711fcae869c16e034762d3e24fb6ec62a9d5ae27f0`) and matched that exact input hash to the existing ToolBridge receipt; the emitter was not rerun. The bounded join receipt is 4,140 bytes / SHA-256 `7312253a31df031f8283c6736feee30506a9fc232962558757ed5973f30c1da4` ([receipt](../../../../CircuitWeave-main/artifacts/csharp-hls/capture-verifications/20261210T000430255Z-c3fd4580e7384d3dae4913ca4c20801f/hwir-mlir-rtl-join-r2/receipt.json)). Joined RTL is 263 bytes / SHA-256 `04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e`, independently `PASS-GETLOW-65536`.
+
+This remains test-only `CandidateOnly`, not accepted Prototype or complete U3. Strict HWIR `NotRun` (`HWI0301`); `CWHLS1017` unresolved, generator closure incomplete (`sdkClosureComplete=false`), requested/effective mode negotiation absent, `sourceRevision=NotEstablished`, Source→RTL `Unmapped`, publication and positive ordinary Studio loader `NotRun`, no U8 qualification. Native GUI gate is `NotRun`. See [Studio STATUS](../../current/STATUS.md) and [Core contract](../../../../CircuitWeave-main/docs/csharp-hls-producer.md#exact-run-candidate-hwirmlirrtl-join--2026-12-10--test-only--candidateonly).
+
 This roadmap records the Studio integration plan and acceptance boundaries. For current evidence, revisions, host pins and open blockers, use [Studio STATUS](../../current/STATUS.md) and [owner blockers](../../current/BLOCKERS.md). The roadmap is not a live completion register.
 
 ## Current 8080 checkpoint · 2026-12-08
