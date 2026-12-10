@@ -1,4 +1,6 @@
 @echo off
 setlocal
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-Actual8080-Candidate.ps1" %*
+set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+if not exist "%PS_EXE%" set "PS_EXE=pwsh.exe"
+"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-Actual8080-Candidate.ps1" %*
 exit /b %ERRORLEVEL%

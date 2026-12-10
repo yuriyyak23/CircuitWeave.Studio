@@ -1,0 +1,19 @@
+{
+  "schema": "hybridcpu.csc-generated-output-capture/v1",
+  "qualification": "DiagnosticOnly",
+  "admission": "NotAdmitted",
+  "probePid": 23280,
+  "childPid": 16776,
+  "childExitCode": 0,
+  "executablePath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Roslyn\\bincore\\csc.exe",
+  "executableSha256": "66a4b08bb735117af8009749b55c9f00ece75529249d8ce1e63247c276c72433",
+  "arguments": [
+    "/noconfig",
+    "@C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\local-app-data\\Packages\\circuitweave.candidate.4a99c53971c24e3294acdc295ae010cb\\AC\\Temp\\MSBuildTempxeks02sz.apn\\tmp5aac097491904359bc58a64aa0597809.rsp"
+  ],
+  "argvSha256": "fb75803ec3f625a81aafffaf3498172273ef4e96a70c6cd4ee243a72670e06ab",
+  "responseSha256": "8289e2aa8e0b7869dd2a13da555d832845e75882be6ad3e37ebcdf6129688d66",
+  "generatedFilesOutRoot": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\output\\8080-build-output\\generated",
+  "captureDirectory": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\output\\8080-build-output\\generated-output-capture\\generated-output-23280-16776-b81a4e225a5147fa935083fdd16ec9f4",
+  "files": []
+}

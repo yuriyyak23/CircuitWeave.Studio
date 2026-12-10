@@ -1,0 +1,21 @@
+{
+  "schema": "circuitweave.studio.actual8080-candidate-design-set/v1",
+  "qualification": "CandidateOnly",
+  "runId": "20261210T221615475Z-5692af86d0554ea5a906c0834368103f",
+  "selectedTop": "module:get_low_u16",
+  "graphArtifactId": "a00-candidate-graph",
+  "graphSha256": "eddf7d648792c759ca676c9e0e0248a641e43280d96a0df7b84903135094d2f8",
+  "rtlArtifactId": "a01-emitted-rtl",
+  "rtlSha256": "04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e",
+  "inputType": "System.UInt16",
+  "inputWidth": 16,
+  "signedness": "unsigned",
+  "operation": "low-byte slice",
+  "outputType": "System.Byte",
+  "outputWidth": 8,
+  "canonicalHwir": "NotRun:Refused(HWI0301)",
+  "sourceRevision": "NotEstablished",
+  "sourceToRtl": "Unmapped",
+  "loaderTrust": "StructuralOnly",
+  "producerAdmission": "NotEstablished"
+}

@@ -22,3 +22,31 @@ This directory pins the freshest available run `20261210T173645206Z-b45dc39d2a10
 For a later fresh run, copy exact run-bound evidence into a new `snapshots/<runId>` directory, generate a new manifest with measured byte lengths and SHA-256 values, verify it, then replace `current.json` via a temp file and same-volume rename. Never overwrite an old snapshot or infer freshness from the folder name. Keep the two open paths distinct until an ordinary loader accepts a compatible publication and that result is recorded against exact bytes.
 
 - Update-Actual8080.ps1 / .cmd compare the evidence index samples/HybridCPU/Intel8080-current-evidence-v1.json against current.json; they verify-and-no-op for this run and refuse a different run until the complete exact evidence inventory is ingested. This is deliberate: no automatic evidence copier is yet authorized to infer candidate bytes or qualification.
+
+## Candidate Studio projects and default launch
+
+UIv2 already supports `.cwsolution` and `.cwproject` with the versioned `cwstudio.solution/v1` reader. `Actual8080.cwsolution` is the default no-argument entrypoint; it uses relative links to the GetLow CandidateOnly publication and the 8080 Core `.csproj`. `Actual8080.cwproject` is the same pinned GetLow view without a C# input list. These are standard UIv2 containers, not replacement project formats.
+
+`samples/Actual8080/Open-Actual8080.cmd` and `Open-Actual8080-Candidate.cmd` with no arguments validate the index and all pins, then call the ordinary non-WinUI UIv2 launcher with an absolute path to `Actual8080.cwsolution`. The default is GetLow, explicitly `CandidateOnly / StructuralOnly`; canonical HWIR remains `NotRun:Refused(HWI0301)`. To choose another method, pass `GetHigh` or `GetValue`; that route opens the selected pinned `studio.project.json` directly. `-Container cwproject` selects the standard `.cwproject` container for the GetLow default. Add `-VerifyOnly` to validate pins without launching UI.
+
+The three separate manifests are under `candidate-projects/GetLow`, `GetHigh`, and `GetValue`. Each graph artifact is the exact raw candidate graph payload; GetHigh/GetValue wrappers are pinned separately as `payload-envelope.bin`, their base64 was decoded, and the inner SHA-256 was compared to `payloadSha256` before the graph pin was made. Their decoded graph schema is `hwir/v0.1`. These graph bytes are candidate evidence and are not represented as canonical HWIR. Each project pins its exact RTL, MLIR, source inventory/snapshot, run manifest/capture/handoff, ToolBridge receipt and method verifier receipt. All three pass through the normal `StudioWorkspaceLoader` as `StructuralOnly`.
+
+Candidate index `candidate-projects/index.json` pins each project manifest by exact size/SHA and records the graph hash and status. No root `current.json` or evidence snapshot pointer is changed by these loader-native projections.
+
+## Path validation
+
+Both Actual8080 openers use separator-aware canonical path containment checks and refuse any existing reparse-point component (including the allowed root and final path). Run `pwsh -NoProfile -File tests/Actual8080PathSafety.Tests.ps1` to exercise relative, absolute, UNC, sibling-prefix, traversal, and injected reparse-point cases.
+
+## Physical design runtime status · 2026-12-11
+
+The latest Studio physical-design attempt is blocked before synthesis: the configured WSL Yosys runtime under `samples/HybridCPU/yosys-wsl-runtime` is incomplete (`usr/bin` is missing), and the configured OpenROAD WSL runtime directory is absent. The Yosys lock lists 304 files; the available runtime tree does not satisfy those pins. No Yosys/OpenROAD result was produced, and this note does not claim an EDA run.
+
+Keep `yosys-wsl-runtime.lock.json`, the OpenROAD runtime lock, and all expected hashes unchanged. The toolchain owner must recover the exact pinned package/source, restore the configured runtime directories, and verify every locked path, byte length, and SHA-256 before retrying. Do not substitute system/WSL binaries or refresh pins from them. Once restored, `pwsh -NoProfile -File samples/HybridCPU/Run-YosysWslExperiment.ps1` checks the Yosys runtime lock and runs its separate structural smoke fixture; it is not the Actual8080 physical-design flow. Retry that flow from Studio only after both configured Yosys and OpenROAD runtimes pass their existing lock and identity checks. Until then, physical-design synthesis and implementation remain `Blocked` / `NotRun`.
+
+## Fresh GetLow default and historical method candidates · 2026-12-11
+
+No-argument `Open-Actual8080.cmd` now opens the fresh GetLow project through `Actual8080-b107.cwsolution`; passing `-Container cwproject` selects `Actual8080-b107.cwproject`, which points to the same project. These new ordinary UIv2 containers resolve to `candidate-projects/GetLowPostB107/studio.project.json`, whose manifest pins the full fresh candidate bundle. Its RTL is 263 B / SHA-256 `04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e`; independent verification passed all 65,536 `UInt16` inputs and refused a width mutation while preserving the previous candidate and receipt. The original `Actual8080.cwsolution`, `Actual8080.cwproject`, and v1 `candidate-projects/index.json` remain byte-for-byte unchanged because the root historical evidence manifest pins them.
+
+The additive `candidate-projects/index-b107.json` v2 index records a run ID and evidence scope per method. GetLow is the fresh Core run `20261210T221615475Z-5692af86d0554ea5a906c0834368103f`. Explicit `GetHigh` and `GetValue` selections still open their unchanged immutable project folders and are identified as historical run `20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd`.
+
+All three projects remain `CandidateOnly` / `StructuralOnly`. The fresh GetLow canonical HWIR route is `NotRun:Refused(HWI0301)`, source revision is `NotEstablished`, and Source→RTL is `Unmapped`. These states are not promoted by the new default route. The root `current.json`, evidence `manifest.json`, and the two original container files remain on their historical `EvidenceOnly` snapshot with `studioLoadable=false`; they are not refreshed by the candidate index.

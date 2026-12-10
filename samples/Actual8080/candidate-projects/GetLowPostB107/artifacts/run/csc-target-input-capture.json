@@ -1,0 +1,529 @@
+{
+  "schema": "circuitweave.csharp-hls-csc-target-input-capture/v2",
+  "qualification": "DiagnosticOnly",
+  "admission": "NotAdmitted",
+  "captureBoundary": "same-build-invocation",
+  "runId": "20261210T221615475Z-5692af86d0554ea5a906c0834368103f",
+  "nodeKey": "emu8080.Core/net11.0/Release",
+  "project": {
+    "path": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\restore-input\\8080-source\\emu8080.Core.csproj",
+    "capturedPath": "inputs/project",
+    "byteLength": 258,
+    "sha256": "88ca3e5ac5d4b53b55305e3d1a368e32b5a0f55a0aa42be834419351470b31e6"
+  },
+  "projectAssets": {
+    "path": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\restore-input\\8080-source\\obj\\project.assets.json",
+    "capturedPath": "inputs/project.assets.json",
+    "byteLength": 31120,
+    "sha256": "d0257a61160c2ff34369d3d000dd7c3f4f013594c94a8df1b29144e749b55a10"
+  },
+  "targetFramework": "net11.0",
+  "configuration": "Release",
+  "sdkVersion": "11.0.101",
+  "producerIdentity": {
+    "id": "hardwarebridge.csc-launch-probe/v1",
+    "path": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\output\\csc-launch-probe\\CscLaunchProbe.exe",
+    "capturedPath": "inputs/csc-launch-probe.exe",
+    "byteLength": 73728,
+    "sha256": "9597afa8879aba1e0cf6572f07c0fdaf91f361396f795cdae748950812bb79b5"
+  },
+  "targets": [
+    {
+      "name": "ResolveLockFileAnalyzers",
+      "startSequence": 1,
+      "completionSequence": 2,
+      "result": "Success",
+      "exitCode": 0,
+      "outputsComplete": true,
+      "items": [
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\targets\\..\\analyzers\\Microsoft.CodeAnalysis.CSharp.NetAnalyzers.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\analyzers\\Microsoft.CodeAnalysis.CSharp.NetAnalyzers.dll",
+          "capturedPath": "inputs/target-00-item-0000.bin",
+          "byteLength": 337704,
+          "sha256": "c40977200b14acaededeceaea2cd6915ebd1bb9a16471d3637729ecd2b2d0ac8"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\targets\\..\\analyzers\\Microsoft.CodeAnalysis.NetAnalyzers.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\analyzers\\Microsoft.CodeAnalysis.NetAnalyzers.dll",
+          "capturedPath": "inputs/target-00-item-0001.bin",
+          "byteLength": 5998416,
+          "sha256": "26b848298ff40318e6f9490e9ba547e557acbf846c28c9ff169e0bccc0cc05b2"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\output\\8080-restore-packages\\microsoft.extensions.logging.abstractions\\11.0.0\\analyzers\\dotnet\\roslyn4.4\\cs\\Microsoft.Extensions.Logging.Generators.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\output\\8080-restore-packages\\microsoft.extensions.logging.abstractions\\11.0.0\\analyzers\\dotnet\\roslyn4.4\\cs\\Microsoft.Extensions.Logging.Generators.dll",
+          "capturedPath": "inputs/target-00-item-0002.bin",
+          "byteLength": 108840,
+          "sha256": "ab6b9e584c6b26d8dd1f57ac641a98e311b652fcab717a31368c226aa48d4301"
+        }
+      ]
+    },
+    {
+      "name": "ResolveTargetingPackAssets",
+      "startSequence": 3,
+      "completionSequence": 4,
+      "result": "Success",
+      "exitCode": 0,
+      "outputsComplete": true,
+      "items": [
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\targets\\..\\analyzers\\Microsoft.CodeAnalysis.CSharp.NetAnalyzers.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\analyzers\\Microsoft.CodeAnalysis.CSharp.NetAnalyzers.dll",
+          "capturedPath": "inputs/target-01-item-0000.bin",
+          "byteLength": 337704,
+          "sha256": "c40977200b14acaededeceaea2cd6915ebd1bb9a16471d3637729ecd2b2d0ac8"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\targets\\..\\analyzers\\Microsoft.CodeAnalysis.NetAnalyzers.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\analyzers\\Microsoft.CodeAnalysis.NetAnalyzers.dll",
+          "capturedPath": "inputs/target-01-item-0001.bin",
+          "byteLength": 5998416,
+          "sha256": "26b848298ff40318e6f9490e9ba547e557acbf846c28c9ff169e0bccc0cc05b2"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\output\\8080-restore-packages\\microsoft.extensions.logging.abstractions\\11.0.0\\analyzers\\dotnet\\roslyn4.4\\cs\\Microsoft.Extensions.Logging.Generators.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\output\\8080-restore-packages\\microsoft.extensions.logging.abstractions\\11.0.0\\analyzers\\dotnet\\roslyn4.4\\cs\\Microsoft.Extensions.Logging.Generators.dll",
+          "capturedPath": "inputs/target-01-item-0002.bin",
+          "byteLength": 108840,
+          "sha256": "ab6b9e584c6b26d8dd1f57ac641a98e311b652fcab717a31368c226aa48d4301"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/Microsoft.Extensions.Logging.Generators.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Extensions.Logging.Generators.dll",
+          "capturedPath": "inputs/target-01-item-0003.bin",
+          "byteLength": 108840,
+          "sha256": "966574f69772bc135ebee3f046e4b02ca889f0f2641ae968ae574f0165297bfc"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/Microsoft.Extensions.Options.SourceGeneration.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Extensions.Options.SourceGeneration.dll",
+          "capturedPath": "inputs/target-01-item-0004.bin",
+          "byteLength": 159528,
+          "sha256": "6eabbdf93828cf07e997b73339e1fe9a860fcff4d6a73db9d3b92c5934e04d21"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/Microsoft.Interop.ComInterfaceGenerator.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.ComInterfaceGenerator.dll",
+          "capturedPath": "inputs/target-01-item-0005.bin",
+          "byteLength": 347472,
+          "sha256": "75a168cf7242ae519202d9a25f43fc51f35d8f9764e6396e715c5ee4998c368e"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/Microsoft.Interop.JavaScript.JSImportGenerator.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.JavaScript.JSImportGenerator.dll",
+          "capturedPath": "inputs/target-01-item-0006.bin",
+          "byteLength": 137040,
+          "sha256": "4534cb42a9f3f10d8564bd3ab1381d2f93d9a5783e5970d4d7e8b05345979db4"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/Microsoft.Interop.LibraryImportGenerator.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.LibraryImportGenerator.dll",
+          "capturedPath": "inputs/target-01-item-0007.bin",
+          "byteLength": 277328,
+          "sha256": "33f5044cca0e60a473b845a67568d06e8999b7ea1573a3fc6765269c1695bae3"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/Microsoft.Interop.SourceGeneration.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.SourceGeneration.dll",
+          "capturedPath": "inputs/target-01-item-0008.bin",
+          "byteLength": 492840,
+          "sha256": "c2bfecd01440ab2dc154b8661ff755342bcdb0161e2deab53354513b73dfd44a"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/System.Text.Json.SourceGeneration.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\System.Text.Json.SourceGeneration.dll",
+          "capturedPath": "inputs/target-01-item-0009.bin",
+          "byteLength": 281384,
+          "sha256": "93a3ffee00f84327e2a3ff2b0cd35be43b687f6a25ce2a69658bd0175069d2f9"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/System.Text.RegularExpressions.Generator.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\System.Text.RegularExpressions.Generator.dll",
+          "capturedPath": "inputs/target-01-item-0010.bin",
+          "byteLength": 393552,
+          "sha256": "098869ba265baaea76b4ae381bc3a89b3bfe625395d6ad2dd3ff16e142485786"
+        }
+      ]
+    },
+    {
+      "name": "BeforeCoreCompile",
+      "startSequence": 5,
+      "completionSequence": 6,
+      "result": "Success",
+      "exitCode": 0,
+      "outputsComplete": true,
+      "items": [
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\targets\\..\\analyzers\\Microsoft.CodeAnalysis.CSharp.NetAnalyzers.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\analyzers\\Microsoft.CodeAnalysis.CSharp.NetAnalyzers.dll",
+          "capturedPath": "inputs/target-02-item-0000.bin",
+          "byteLength": 337704,
+          "sha256": "c40977200b14acaededeceaea2cd6915ebd1bb9a16471d3637729ecd2b2d0ac8",
+          "nuGetPackageId": "",
+          "nuGetPackageVersion": ""
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\targets\\..\\analyzers\\Microsoft.CodeAnalysis.NetAnalyzers.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\analyzers\\Microsoft.CodeAnalysis.NetAnalyzers.dll",
+          "capturedPath": "inputs/target-02-item-0001.bin",
+          "byteLength": 5998416,
+          "sha256": "26b848298ff40318e6f9490e9ba547e557acbf846c28c9ff169e0bccc0cc05b2",
+          "nuGetPackageId": "",
+          "nuGetPackageVersion": ""
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/Microsoft.Extensions.Logging.Generators.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Extensions.Logging.Generators.dll",
+          "capturedPath": "inputs/target-02-item-0002.bin",
+          "byteLength": 108840,
+          "sha256": "966574f69772bc135ebee3f046e4b02ca889f0f2641ae968ae574f0165297bfc",
+          "nuGetPackageId": "Microsoft.NETCore.App.Ref",
+          "nuGetPackageVersion": "11.0.1"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/Microsoft.Extensions.Options.SourceGeneration.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Extensions.Options.SourceGeneration.dll",
+          "capturedPath": "inputs/target-02-item-0003.bin",
+          "byteLength": 159528,
+          "sha256": "6eabbdf93828cf07e997b73339e1fe9a860fcff4d6a73db9d3b92c5934e04d21",
+          "nuGetPackageId": "Microsoft.NETCore.App.Ref",
+          "nuGetPackageVersion": "11.0.1"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/Microsoft.Interop.ComInterfaceGenerator.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.ComInterfaceGenerator.dll",
+          "capturedPath": "inputs/target-02-item-0004.bin",
+          "byteLength": 347472,
+          "sha256": "75a168cf7242ae519202d9a25f43fc51f35d8f9764e6396e715c5ee4998c368e",
+          "nuGetPackageId": "Microsoft.NETCore.App.Ref",
+          "nuGetPackageVersion": "11.0.1"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/Microsoft.Interop.JavaScript.JSImportGenerator.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.JavaScript.JSImportGenerator.dll",
+          "capturedPath": "inputs/target-02-item-0005.bin",
+          "byteLength": 137040,
+          "sha256": "4534cb42a9f3f10d8564bd3ab1381d2f93d9a5783e5970d4d7e8b05345979db4",
+          "nuGetPackageId": "Microsoft.NETCore.App.Ref",
+          "nuGetPackageVersion": "11.0.1"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/Microsoft.Interop.LibraryImportGenerator.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.LibraryImportGenerator.dll",
+          "capturedPath": "inputs/target-02-item-0006.bin",
+          "byteLength": 277328,
+          "sha256": "33f5044cca0e60a473b845a67568d06e8999b7ea1573a3fc6765269c1695bae3",
+          "nuGetPackageId": "Microsoft.NETCore.App.Ref",
+          "nuGetPackageVersion": "11.0.1"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/Microsoft.Interop.SourceGeneration.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.SourceGeneration.dll",
+          "capturedPath": "inputs/target-02-item-0007.bin",
+          "byteLength": 492840,
+          "sha256": "c2bfecd01440ab2dc154b8661ff755342bcdb0161e2deab53354513b73dfd44a",
+          "nuGetPackageId": "Microsoft.NETCore.App.Ref",
+          "nuGetPackageVersion": "11.0.1"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/System.Text.Json.SourceGeneration.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\System.Text.Json.SourceGeneration.dll",
+          "capturedPath": "inputs/target-02-item-0008.bin",
+          "byteLength": 281384,
+          "sha256": "93a3ffee00f84327e2a3ff2b0cd35be43b687f6a25ce2a69658bd0175069d2f9",
+          "nuGetPackageId": "Microsoft.NETCore.App.Ref",
+          "nuGetPackageVersion": "11.0.1"
+        },
+        {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/System.Text.RegularExpressions.Generator.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\System.Text.RegularExpressions.Generator.dll",
+          "capturedPath": "inputs/target-02-item-0009.bin",
+          "byteLength": 393552,
+          "sha256": "098869ba265baaea76b4ae381bc3a89b3bfe625395d6ad2dd3ff16e142485786",
+          "nuGetPackageId": "Microsoft.NETCore.App.Ref",
+          "nuGetPackageVersion": "11.0.1"
+        }
+      ]
+    }
+  ],
+  "analyzerRootCrosswalk": {
+    "schema": "circuitweave.hardwarebridge.csc-final-analyzer-root-crosswalk/v1",
+    "qualification": "DiagnosticOnly",
+    "admission": "NotAdmitted",
+    "coverage": "Complete",
+    "cscAnalyzerRootCount": 10,
+    "finalAnalyzerItemCount": 10,
+    "matchedRootCount": 10,
+    "missingRootCount": 0,
+    "extraFinalAnalyzerItemCount": 0,
+    "dependencyClosure": "NotEstablished",
+    "sdkClosureComplete": false,
+    "rows": [
+      {
+        "cscRootPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\analyzers\\Microsoft.CodeAnalysis.CSharp.NetAnalyzers.dll",
+        "cscRootByteLength": 337704,
+        "cscRootSha256": "c40977200b14acaededeceaea2cd6915ebd1bb9a16471d3637729ecd2b2d0ac8",
+        "finalAnalyzerItemMatchCount": 1,
+        "status": "Complete",
+        "finalAnalyzerItem": {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\targets\\..\\analyzers\\Microsoft.CodeAnalysis.CSharp.NetAnalyzers.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\analyzers\\Microsoft.CodeAnalysis.CSharp.NetAnalyzers.dll",
+          "capturedPath": "inputs/target-02-item-0000.bin",
+          "byteLength": 337704,
+          "sha256": "c40977200b14acaededeceaea2cd6915ebd1bb9a16471d3637729ecd2b2d0ac8",
+          "nuGetPackageId": "",
+          "nuGetPackageVersion": ""
+        }
+      },
+      {
+        "cscRootPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\analyzers\\Microsoft.CodeAnalysis.NetAnalyzers.dll",
+        "cscRootByteLength": 5998416,
+        "cscRootSha256": "26b848298ff40318e6f9490e9ba547e557acbf846c28c9ff169e0bccc0cc05b2",
+        "finalAnalyzerItemMatchCount": 1,
+        "status": "Complete",
+        "finalAnalyzerItem": {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\targets\\..\\analyzers\\Microsoft.CodeAnalysis.NetAnalyzers.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\analyzers\\Microsoft.CodeAnalysis.NetAnalyzers.dll",
+          "capturedPath": "inputs/target-02-item-0001.bin",
+          "byteLength": 5998416,
+          "sha256": "26b848298ff40318e6f9490e9ba547e557acbf846c28c9ff169e0bccc0cc05b2",
+          "nuGetPackageId": "",
+          "nuGetPackageVersion": ""
+        }
+      },
+      {
+        "cscRootPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Extensions.Logging.Generators.dll",
+        "cscRootByteLength": 108840,
+        "cscRootSha256": "966574f69772bc135ebee3f046e4b02ca889f0f2641ae968ae574f0165297bfc",
+        "finalAnalyzerItemMatchCount": 1,
+        "status": "Complete",
+        "finalAnalyzerItem": {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/Microsoft.Extensions.Logging.Generators.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Extensions.Logging.Generators.dll",
+          "capturedPath": "inputs/target-02-item-0002.bin",
+          "byteLength": 108840,
+          "sha256": "966574f69772bc135ebee3f046e4b02ca889f0f2641ae968ae574f0165297bfc",
+          "nuGetPackageId": "Microsoft.NETCore.App.Ref",
+          "nuGetPackageVersion": "11.0.1"
+        }
+      },
+      {
+        "cscRootPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Extensions.Options.SourceGeneration.dll",
+        "cscRootByteLength": 159528,
+        "cscRootSha256": "6eabbdf93828cf07e997b73339e1fe9a860fcff4d6a73db9d3b92c5934e04d21",
+        "finalAnalyzerItemMatchCount": 1,
+        "status": "Complete",
+        "finalAnalyzerItem": {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/Microsoft.Extensions.Options.SourceGeneration.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Extensions.Options.SourceGeneration.dll",
+          "capturedPath": "inputs/target-02-item-0003.bin",
+          "byteLength": 159528,
+          "sha256": "6eabbdf93828cf07e997b73339e1fe9a860fcff4d6a73db9d3b92c5934e04d21",
+          "nuGetPackageId": "Microsoft.NETCore.App.Ref",
+          "nuGetPackageVersion": "11.0.1"
+        }
+      },
+      {
+        "cscRootPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.ComInterfaceGenerator.dll",
+        "cscRootByteLength": 347472,
+        "cscRootSha256": "75a168cf7242ae519202d9a25f43fc51f35d8f9764e6396e715c5ee4998c368e",
+        "finalAnalyzerItemMatchCount": 1,
+        "status": "Complete",
+        "finalAnalyzerItem": {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/Microsoft.Interop.ComInterfaceGenerator.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.ComInterfaceGenerator.dll",
+          "capturedPath": "inputs/target-02-item-0004.bin",
+          "byteLength": 347472,
+          "sha256": "75a168cf7242ae519202d9a25f43fc51f35d8f9764e6396e715c5ee4998c368e",
+          "nuGetPackageId": "Microsoft.NETCore.App.Ref",
+          "nuGetPackageVersion": "11.0.1"
+        }
+      },
+      {
+        "cscRootPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.JavaScript.JSImportGenerator.dll",
+        "cscRootByteLength": 137040,
+        "cscRootSha256": "4534cb42a9f3f10d8564bd3ab1381d2f93d9a5783e5970d4d7e8b05345979db4",
+        "finalAnalyzerItemMatchCount": 1,
+        "status": "Complete",
+        "finalAnalyzerItem": {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/Microsoft.Interop.JavaScript.JSImportGenerator.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.JavaScript.JSImportGenerator.dll",
+          "capturedPath": "inputs/target-02-item-0005.bin",
+          "byteLength": 137040,
+          "sha256": "4534cb42a9f3f10d8564bd3ab1381d2f93d9a5783e5970d4d7e8b05345979db4",
+          "nuGetPackageId": "Microsoft.NETCore.App.Ref",
+          "nuGetPackageVersion": "11.0.1"
+        }
+      },
+      {
+        "cscRootPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.LibraryImportGenerator.dll",
+        "cscRootByteLength": 277328,
+        "cscRootSha256": "33f5044cca0e60a473b845a67568d06e8999b7ea1573a3fc6765269c1695bae3",
+        "finalAnalyzerItemMatchCount": 1,
+        "status": "Complete",
+        "finalAnalyzerItem": {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/Microsoft.Interop.LibraryImportGenerator.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.LibraryImportGenerator.dll",
+          "capturedPath": "inputs/target-02-item-0006.bin",
+          "byteLength": 277328,
+          "sha256": "33f5044cca0e60a473b845a67568d06e8999b7ea1573a3fc6765269c1695bae3",
+          "nuGetPackageId": "Microsoft.NETCore.App.Ref",
+          "nuGetPackageVersion": "11.0.1"
+        }
+      },
+      {
+        "cscRootPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.SourceGeneration.dll",
+        "cscRootByteLength": 492840,
+        "cscRootSha256": "c2bfecd01440ab2dc154b8661ff755342bcdb0161e2deab53354513b73dfd44a",
+        "finalAnalyzerItemMatchCount": 1,
+        "status": "Complete",
+        "finalAnalyzerItem": {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/Microsoft.Interop.SourceGeneration.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.SourceGeneration.dll",
+          "capturedPath": "inputs/target-02-item-0007.bin",
+          "byteLength": 492840,
+          "sha256": "c2bfecd01440ab2dc154b8661ff755342bcdb0161e2deab53354513b73dfd44a",
+          "nuGetPackageId": "Microsoft.NETCore.App.Ref",
+          "nuGetPackageVersion": "11.0.1"
+        }
+      },
+      {
+        "cscRootPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\System.Text.Json.SourceGeneration.dll",
+        "cscRootByteLength": 281384,
+        "cscRootSha256": "93a3ffee00f84327e2a3ff2b0cd35be43b687f6a25ce2a69658bd0175069d2f9",
+        "finalAnalyzerItemMatchCount": 1,
+        "status": "Complete",
+        "finalAnalyzerItem": {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/System.Text.Json.SourceGeneration.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\System.Text.Json.SourceGeneration.dll",
+          "capturedPath": "inputs/target-02-item-0008.bin",
+          "byteLength": 281384,
+          "sha256": "93a3ffee00f84327e2a3ff2b0cd35be43b687f6a25ce2a69658bd0175069d2f9",
+          "nuGetPackageId": "Microsoft.NETCore.App.Ref",
+          "nuGetPackageVersion": "11.0.1"
+        }
+      },
+      {
+        "cscRootPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\System.Text.RegularExpressions.Generator.dll",
+        "cscRootByteLength": 393552,
+        "cscRootSha256": "098869ba265baaea76b4ae381bc3a89b3bfe625395d6ad2dd3ff16e142485786",
+        "finalAnalyzerItemMatchCount": 1,
+        "status": "Complete",
+        "finalAnalyzerItem": {
+          "itemKind": "Analyzer",
+          "itemIdentity": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers/dotnet/cs/System.Text.RegularExpressions.Generator.dll",
+          "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\System.Text.RegularExpressions.Generator.dll",
+          "capturedPath": "inputs/target-02-item-0009.bin",
+          "byteLength": 393552,
+          "sha256": "098869ba265baaea76b4ae381bc3a89b3bfe625395d6ad2dd3ff16e142485786",
+          "nuGetPackageId": "Microsoft.NETCore.App.Ref",
+          "nuGetPackageVersion": "11.0.1"
+        }
+      }
+    ]
+  },
+  "cscInvocation": {
+    "nodeKey": "emu8080.Core/net11.0/Release",
+    "startSequence": 7,
+    "pid": 16776,
+    "childExitCode": 0,
+    "responseSha256": "8289e2aa8e0b7869dd2a13da555d832845e75882be6ad3e37ebcdf6129688d66",
+    "analyzerRootCount": 10,
+    "analyzerRoots": [
+      {
+        "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\analyzers\\Microsoft.CodeAnalysis.CSharp.NetAnalyzers.dll",
+        "capturedPath": "inputs/csc-analyzer-root-0000.bin",
+        "byteLength": 337704,
+        "sha256": "c40977200b14acaededeceaea2cd6915ebd1bb9a16471d3637729ecd2b2d0ac8"
+      },
+      {
+        "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\sdk\\11.0.101\\Sdks\\Microsoft.NET.Sdk\\analyzers\\Microsoft.CodeAnalysis.NetAnalyzers.dll",
+        "capturedPath": "inputs/csc-analyzer-root-0001.bin",
+        "byteLength": 5998416,
+        "sha256": "26b848298ff40318e6f9490e9ba547e557acbf846c28c9ff169e0bccc0cc05b2"
+      },
+      {
+        "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Extensions.Logging.Generators.dll",
+        "capturedPath": "inputs/csc-analyzer-root-0002.bin",
+        "byteLength": 108840,
+        "sha256": "966574f69772bc135ebee3f046e4b02ca889f0f2641ae968ae574f0165297bfc"
+      },
+      {
+        "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Extensions.Options.SourceGeneration.dll",
+        "capturedPath": "inputs/csc-analyzer-root-0003.bin",
+        "byteLength": 159528,
+        "sha256": "6eabbdf93828cf07e997b73339e1fe9a860fcff4d6a73db9d3b92c5934e04d21"
+      },
+      {
+        "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.ComInterfaceGenerator.dll",
+        "capturedPath": "inputs/csc-analyzer-root-0004.bin",
+        "byteLength": 347472,
+        "sha256": "75a168cf7242ae519202d9a25f43fc51f35d8f9764e6396e715c5ee4998c368e"
+      },
+      {
+        "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.JavaScript.JSImportGenerator.dll",
+        "capturedPath": "inputs/csc-analyzer-root-0005.bin",
+        "byteLength": 137040,
+        "sha256": "4534cb42a9f3f10d8564bd3ab1381d2f93d9a5783e5970d4d7e8b05345979db4"
+      },
+      {
+        "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.LibraryImportGenerator.dll",
+        "capturedPath": "inputs/csc-analyzer-root-0006.bin",
+        "byteLength": 277328,
+        "sha256": "33f5044cca0e60a473b845a67568d06e8999b7ea1573a3fc6765269c1695bae3"
+      },
+      {
+        "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\Microsoft.Interop.SourceGeneration.dll",
+        "capturedPath": "inputs/csc-analyzer-root-0007.bin",
+        "byteLength": 492840,
+        "sha256": "c2bfecd01440ab2dc154b8661ff755342bcdb0161e2deab53354513b73dfd44a"
+      },
+      {
+        "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\System.Text.Json.SourceGeneration.dll",
+        "capturedPath": "inputs/csc-analyzer-root-0008.bin",
+        "byteLength": 281384,
+        "sha256": "93a3ffee00f84327e2a3ff2b0cd35be43b687f6a25ce2a69658bd0175069d2f9"
+      },
+      {
+        "fullPath": "C:\\Users\\Yuriy\\AppData\\Local\\Temp\\cw-appcontainer-daf8485db6c84fcf9a67fd5ffed1abac\\staged-sdk-closure\\packs\\Microsoft.NETCore.App.Ref\\11.0.1\\analyzers\\dotnet\\cs\\System.Text.RegularExpressions.Generator.dll",
+        "capturedPath": "inputs/csc-analyzer-root-0009.bin",
+        "byteLength": 393552,
+        "sha256": "098869ba265baaea76b4ae381bc3a89b3bfe625395d6ad2dd3ff16e142485786"
+      }
+    ]
+  }
+}

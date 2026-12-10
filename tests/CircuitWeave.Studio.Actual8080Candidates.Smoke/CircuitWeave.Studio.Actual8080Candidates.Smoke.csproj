@@ -9,4 +9,8 @@
   <ItemGroup>
     <ProjectReference Include="../../src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageId.cs" Link="StageId.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/StudioSolutionFile.cs" Link="StudioSolutionFile.cs" />
+  </ItemGroup>
 </Project>

@@ -1,0 +1,66 @@
+{
+  "schema": "circuitweave.studio.actual8080-candidate-project-index/v2",
+  "defaultMethod": "GetLow",
+  "entries": [
+    {
+      "method": "GetLow",
+      "runId": "20261210T221615475Z-5692af86d0554ea5a906c0834368103f",
+      "evidenceScope": "FreshCurrentRun",
+      "project": "candidate-projects/GetLowPostB107/studio.project.json",
+      "projectByteLength": 9709,
+      "projectSha256": "506202721162862f046acfba6a6711fc5b8fad5b6d6e3ad944706c06ed4c2d5f",
+      "projectId": "actual8080-getlow-b107-candidateonly",
+      "runManifestArtifactId": "a15-run-manifest",
+      "selectedGraphArtifactId": "a00-candidate-graph",
+      "selectedGraphSha256": "eddf7d648792c759ca676c9e0e0248a641e43280d96a0df7b84903135094d2f8",
+      "artifactCount": 31,
+      "qualification": "CandidateOnly",
+      "loaderTrust": "StructuralOnly",
+      "canonicalHwir": "NotRun:Refused(HWI0301)"
+    },
+    {
+      "method": "GetHigh",
+      "runId": "20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd",
+      "evidenceScope": "HistoricalSnapshot",
+      "project": "candidate-projects/GetHigh/studio.project.json",
+      "projectByteLength": 6274,
+      "projectSha256": "9411c30afc147e9d999edcedfa87fb8b1b193b4dea4ce90fd9a04fd76b4fa2d9",
+      "projectId": "actual8080-gethigh-candidateonly",
+      "runManifestArtifactId": "a09-run-manifest",
+      "selectedGraphArtifactId": "a00-candidate-graph",
+      "selectedGraphSha256": "c28d7e9652627985f6eb0a310d4b5c2cf821085199fbf507f434b205d5fc956d",
+      "artifactCount": 20,
+      "qualification": "CandidateOnly",
+      "loaderTrust": "StructuralOnly",
+      "canonicalHwir": "NotRun"
+    },
+    {
+      "method": "GetValue",
+      "runId": "20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd",
+      "evidenceScope": "HistoricalSnapshot",
+      "project": "candidate-projects/GetValue/studio.project.json",
+      "projectByteLength": 6280,
+      "projectSha256": "7924b933bedfc5fb982562f744ea64f8626185d5e7f99f2d7ba7d9eade1ac645",
+      "projectId": "actual8080-getvalue-candidateonly",
+      "runManifestArtifactId": "a09-run-manifest",
+      "selectedGraphArtifactId": "a00-candidate-graph",
+      "selectedGraphSha256": "e2c18a613c8a4055d90052fd5bac2e9b3b277a6aca820318b8af5acfc852fe40",
+      "artifactCount": 20,
+      "qualification": "CandidateOnly",
+      "loaderTrust": "StructuralOnly",
+      "canonicalHwir": "NotRun"
+    }
+  ],
+  "containers": [
+    {
+      "path": "Actual8080-b107.cwsolution",
+      "byteLength": 337,
+      "sha256": "8ffbd1676c082bd3cb549b406561b4713a90886cbea3164f33994ddb993cc435"
+    },
+    {
+      "path": "Actual8080-b107.cwproject",
+      "byteLength": 243,
+      "sha256": "905cb4513f2ede76a7a02d17c451364e69033d2a1e6fb4145e56cef05203fe37"
+    }
+  ]
+}

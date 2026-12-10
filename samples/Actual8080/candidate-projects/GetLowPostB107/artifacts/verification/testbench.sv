@@ -1,0 +1,1 @@
+module cw_getlow_tb; logic [15:0] value; wire [7:0] result; integer i; get_low_u16 dut(value,result); initial begin for(i=0;i<65536;i=i+1) begin value=i; #1; if(result !== (i & 255)) $fatal(1,"mismatch %0d got %0d",i,result); end $display("CW_RTL_PASS vectors=65536"); $finish; end endmodule

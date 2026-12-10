@@ -1,0 +1,21 @@
+{
+  "schema": "circuitweave.studio.actual8080-candidate-evidence-index/v1",
+  "qualification": "CandidateOnly",
+  "runId": "20261210T221615475Z-5692af86d0554ea5a906c0834368103f",
+  "requestSha256": "1f45d3c73c566ad3e9d5d70a139ab8a871fb4960a8718ab4ef200e8b2eee2aa5",
+  "selectedSymbolSha256": "d50388f15ecbdc575e326f600416bd6207342a2be8cbc262faefe8dea69a349a",
+  "sourceSha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6",
+  "canonicalHwirStatus": "NotRun:Refused(HWI0301)",
+  "sourceRevision": "NotEstablished",
+  "sourceToRtl": "Unmapped",
+  "sdkClosureComplete": false,
+  "generatedOutputStatus": "DiagnosticOnly/NotAdmitted",
+  "generatorCallbacks": "NotEstablished",
+  "toolProfileStatus": "Proposed",
+  "toolbridgeReceipt": "artifacts/toolbridge/toolbridge-candidate-receipt.json",
+  "toolbridgeReceiptSha256": "66fe8021d9a3c41d030aad83014163686a72ab8790937a8c2a1427654e7bd620",
+  "verifierReceipt": "artifacts/verification/verification-receipt.json",
+  "verifierReceiptSha256": "4e78166e0a4a050aaac224cc112f8703f81c880923cf5f0ef2d46024bdc1d279",
+  "verificationResult": "PASS-GETLOW-65536",
+  "rtlSha256": "04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e"
+}

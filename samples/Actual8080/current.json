@@ -2,7 +2,7 @@
   "schema": "circuitweave.studio.actual8080-current/v1",
   "runId": "20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd",
   "manifest": "manifest.json",
-  "manifestSha256": "38d32b848ffa5396038b5b3e6ef7b9246c8613505bb1a347049731464822cbcb",
+  "manifestSha256": "5f96a9e1f0d8abf941e02f047c0398cc71e3a3dd8d69b76833ed7eb8895c2a23",
   "status": "EvidenceOnly",
   "studioLoadable": false
 }

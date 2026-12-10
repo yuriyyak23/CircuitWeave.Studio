@@ -1,0 +1,54 @@
+{
+  "schema": "circuitweave.studio.actual8080-source-snapshot-inventory/v1",
+  "runId": "20261210T221615475Z-5692af86d0554ea5a906c0834368103f",
+  "capture": "artifacts/run/sdk-project-capture.json",
+  "captureSha256": "d66da2c139131050263b28d10f80e087f33ee8dc12186a8190c2b378351644f0",
+  "sourceRevision": "NotEstablished",
+  "sources": [
+    {
+      "path": "Bus.cs",
+      "byteLength": 402,
+      "sha256": "929a9079e1833a8e00cd25d6b32f7abc5d7bef036971b21e5e7be11099bd77ac"
+    },
+    {
+      "path": "Cpu.cs",
+      "byteLength": 7727,
+      "sha256": "27ff0a5a94ff2f04cca5e94811e28c82164813e2a8f9172327b83e3aad540f14"
+    },
+    {
+      "path": "Flags.cs",
+      "byteLength": 4007,
+      "sha256": "1074eb1636b4ed44bd55689516ad3cc1b00c7b18f106ef7acfff55d33f7239fd"
+    },
+    {
+      "path": "Memory.cs",
+      "byteLength": 1272,
+      "sha256": "278737b9a909624f3b4555f81ed28b97036b2e45c5d7829e8d720e497e3f764b"
+    },
+    {
+      "path": "Ops.cs",
+      "byteLength": 41943,
+      "sha256": "b8ec21f18890df180b9c9cbddb54f6bff48cbf0f47759156ef04463c1414b44a"
+    },
+    {
+      "path": "Registers.cs",
+      "byteLength": 1960,
+      "sha256": "25229be90ff98e669bcef1088e6d77adb69cda0b8388f18df9cd9c4ae236a1f6"
+    },
+    {
+      "path": "Utils.cs",
+      "byteLength": 2501,
+      "sha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6"
+    },
+    {
+      "path": "sdk-generated/Release/net11.0/.NETCoreApp,Version=v11.0.AssemblyAttributes.cs",
+      "byteLength": 200,
+      "sha256": "aa3165220a3bd445b4a4350ea3f88f7e10dd1db384613314bda59e985068f205"
+    },
+    {
+      "path": "sdk-generated/Release/net11.0/emu8080.Core.AssemblyInfo.cs",
+      "byteLength": 971,
+      "sha256": "56ae719daf80851dc09ee12e2e6dc94063b1e5dcd50028c84437f512fd4a2f52"
+    }
+  ]
+}
