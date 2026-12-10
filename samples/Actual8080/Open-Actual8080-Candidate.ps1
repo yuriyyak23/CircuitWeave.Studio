@@ -35,7 +35,12 @@ foreach ($pinned in $rootManifest.files) {
     if ($file.Length -ne [long]$pinned.byteLength -or $sha -ne $pinned.sha256) { throw "Root evidence pin mismatch: $($pinned.path)" }
 }
 
-$indexPath = Join-Path $base 'candidate-projects/index-b107.json'
+$indexPath = Get-ContainedFullPath -Path (Join-Path $base 'candidate-projects/index-b107.json') -Root $base -Description 'Fresh candidate project index'
+$indexInfo = Get-Item -LiteralPath $indexPath
+$indexHash = (Get-FileHash -LiteralPath $indexPath -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($indexInfo.Length -ne 2798 -or $indexHash -cne '10daa67e10460b27a34208350007499cef392b0e1e2afb0939d0e9de0cb3f5d8') {
+    throw 'Fresh b107 candidate index size/SHA-256 pin mismatch.'
+}
 $index = Get-Content -LiteralPath $indexPath -Raw | ConvertFrom-Json
 if ($index.schema -cne 'circuitweave.studio.actual8080-candidate-project-index/v2' -or $index.defaultMethod -cne 'GetLow') {
     throw 'Actual8080 candidate index schema/default mismatch.'
