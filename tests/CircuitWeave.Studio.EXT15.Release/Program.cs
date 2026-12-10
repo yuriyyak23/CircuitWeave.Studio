@@ -92,7 +92,7 @@ static void SelfTest()
         File.Copy(dll, Path.Combine(src, "native.dll"));
         File.Copy(dll, Path.Combine(src, "native-runtime"));
         var repo = FindRepository();
-        var first = ReleasePackage.Pack(src, repo, package, version, "11.0.100");
+        var first = ReleasePackage.Pack(src, repo, package, version, "11.0.101");
         Assert(ReleasePackage.Verify(first).Files.Any(f => f.Path == "app/sample.js"), "web file inventoried");
         Assert(ReleasePackage.Verify(first).Files.Any(f => f.Path == "app/native.dll"), "native file pinned");
         Assert(ReleasePackage.Verify(first).Files.Any(f => f.Path == "app/native-runtime"), "extensionless native DLL retained");
@@ -101,12 +101,12 @@ static void SelfTest()
         Assert(ReleasePackage.Verify(first).RequiresUserLaunch, "launch requires explicit action");
         Assert(File.ReadAllText(package + ".sha256").Contains("  candidate.zip"), "archive sidecar recorded");
         var second = Path.Combine(baseDir, "candidate2.zip");
-        ReleasePackage.Pack(src, repo, second, version, "11.0.100");
+        ReleasePackage.Pack(src, repo, second, version, "11.0.101");
         Assert(Hash(package) == Hash(second), "same input produces byte-identical ZIP");
-        Reject(() => ReleasePackage.Pack(src, repo, package, version, "11.0.100"), "existing archive not overwritten");
+        Reject(() => ReleasePackage.Pack(src, repo, package, version, "11.0.101"), "existing archive not overwritten");
         Assert(Hash(package) == Hash(second), "existing archive preserved");
         Reject(() => ReleasePackage.Pack(src, repo, Path.Combine(baseDir, "missing-target.zip"),
-            version, "11.0.100", "UIv2"), "explicit UIv2 target refuses legacy-only payload");
+            version, "11.0.101", "UIv2"), "explicit UIv2 target refuses legacy-only payload");
         var uiV2Source = Path.Combine(baseDir, "uiv2-publish");
         Directory.CreateDirectory(uiV2Source);
         foreach (var file in Directory.EnumerateFiles(src))
@@ -115,7 +115,7 @@ static void SelfTest()
         const string entryName = "CircuitWeave.Studio.UIv2.dll";
         string entryPath = Path.Combine(uiV2Source, entryName);
         RejectContaining(() => ReleasePackage.Pack(uiV2Source, repo, Path.Combine(baseDir, "no-entry.zip"),
-            version, "11.0.100", "UIv2"), "Required UIv2 managed entry", "UIv2 entry assembly mandatory");
+            version, "11.0.101", "UIv2"), "Required UIv2 managed entry", "UIv2 entry assembly mandatory");
         string fixture = Path.Combine(AppContext.BaseDirectory, "fixtures", entryName);
         byte[] managed = File.ReadAllBytes(fixture);
         int coffOffset;
@@ -138,7 +138,7 @@ static void SelfTest()
         }
         File.WriteAllBytes(entryPath, managed);
         var uiV2Package = ReleasePackage.Pack(uiV2Source, repo, Path.Combine(baseDir, "uiv2.zip"),
-            version, "11.0.100", "UIv2");
+            version, "11.0.101", "UIv2");
         Assert(ReleasePackage.Verify(uiV2Package).AppHost == "CircuitWeave.Studio.UIv2.exe",
             "explicit UIv2 candidate has exact apphost");
         Assert(ReleasePackage.Verify(uiV2Package).Files.Any(f => f.Path == "app/" + entryName &&
@@ -156,7 +156,7 @@ static void SelfTest()
             string refusedZip = Path.Combine(baseDir, label + "-pack.zip");
             try
             {
-                RejectContaining(() => ReleasePackage.Pack(uiV2Source, repo, refusedZip, version, "11.0.100", "UIv2"),
+                RejectContaining(() => ReleasePackage.Pack(uiV2Source, repo, refusedZip, version, "11.0.101", "UIv2"),
                     packReason, label + " at pack");
                 Assert(!File.Exists(refusedZip) && !File.Exists(refusedZip + ".sha256"),
                     label + " failed pack publishes no output");
@@ -239,7 +239,7 @@ static void SelfTest()
         Assert(!Directory.Exists(expectedInstall), "UIv2 fixture uninstalled");
 
         Reject(() => ReleasePackage.Pack(uiV2Source, repo, Path.Combine(baseDir, "legacy-missing.zip"),
-            version, "11.0.100"), "legacy default does not silently select UIv2");
+            version, "11.0.101"), "legacy default does not silently select UIv2");
         File.WriteAllText(second + ".sha256", new string('0', 64) + "  candidate2.zip\n");
         Reject(() => ReleasePackage.Verify(second), "tampered SHA256 sidecar");
 
@@ -310,7 +310,7 @@ static void SelfTest()
         SignSidecar(missingAsset);
         Reject(() => ReleasePackage.Verify(missingAsset), "missing pinned ZIP asset refused");
         var badVersion = Path.Combine(baseDir, "invalid-version.zip");
-        Reject(() => ReleasePackage.Pack(src, repo, badVersion, "../escape", "11.0.100"),
+        Reject(() => ReleasePackage.Pack(src, repo, badVersion, "../escape", "11.0.101"),
             "path traversal version refused");
         Assert(!File.Exists(badVersion) && !File.Exists(badVersion + ".sha256"), "failed pack publishes no output");
 
@@ -320,14 +320,14 @@ static void SelfTest()
             var toolPath = Path.Combine(src, tool);
             File.Copy(pe, toolPath);
             Reject(() => ReleasePackage.Pack(src, repo, Path.Combine(baseDir, tool + ".zip"),
-                version, "11.0.100"), $"silent {tool} bundling denied");
+                version, "11.0.101"), $"silent {tool} bundling denied");
             File.Delete(toolPath);
         }
 
         var extensionlessTool = Path.Combine(src, "renamed-worker");
         File.Copy(pe, extensionlessTool);
         RejectContaining(() => ReleasePackage.Pack(src, repo, Path.Combine(baseDir, "extensionless-tool.zip"),
-            version, "11.0.100"), "External EDA executable must not be bundled", "extensionless PE executable denied at pack");
+            version, "11.0.101"), "External EDA executable must not be bundled", "extensionless PE executable denied at pack");
         File.Delete(extensionlessTool);
 
         foreach (var tool in new[] { "circt-opt.exe", "slang-server.exe", "renamed-worker.exe", "renamed-worker" })

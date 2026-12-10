@@ -31,7 +31,7 @@ public static class ReleasePackage
     private const string LicenseName = "LICENSE";
     private const string NoticeName = "NOTICE.txt";
     private const string SbomName = "sbom.spdx.json";
-    private const string Sdk = "11.0.100";
+    private const string Sdk = "11.0.101";
     private const long EntryLimit = 1024L * 1024 * 1024;
     private const long TotalLimit = 4L * EntryLimit;
     private const int ManifestLimit = 16 * 1024 * 1024;

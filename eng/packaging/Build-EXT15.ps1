@@ -35,8 +35,8 @@ Push-Location $repo
 try {
     $expected = (Get-Content -LiteralPath 'global.json' -Raw | ConvertFrom-Json).sdk.version
     $actual = (& $DotnetPath --version).Trim()
-    if ($LASTEXITCODE -ne 0 -or $expected -cne '11.0.100' -or $actual -cne $expected) {
-        throw "SDK mismatch: expected 11.0.100, observed '$actual'."
+    if ($LASTEXITCODE -ne 0 -or $expected -cne '11.0.101' -or $actual -cne $expected) {
+        throw "SDK mismatch: expected 11.0.101, observed '$actual'."
     }
     $stage = Join-Path ([IO.Path]::GetTempPath()) ("cw-ext15-publish-" + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage | Out-Null

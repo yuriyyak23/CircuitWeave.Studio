@@ -7,7 +7,7 @@ This guide starts from a source checkout. UIv2 is a Windows x64 desktop applicat
 | Component | Requirement / purpose |
 |---|---|
 | Windows | Windows x64; UIv2 targets Windows SDK 10.0.22621.0 and declares minimum platform 10.0.19041.0. Use Windows 11 for the installer workflow documented below. |
-| .NET SDK | Exact stable **11.0.100**; [global.json](../../global.json) disables roll-forward and prerelease. Install an SDK, not only a runtime. |
+| .NET SDK | Exact stable **11.0.101**; [global.json](../../global.json) disables roll-forward and prerelease. Install an SDK, not only a runtime. |
 | Development tools | Git, Visual Studio with WinUI/Windows desktop build tooling and the matching Windows SDK; access to NuGet for restore. |
 | Python | Python 3.12+ for the external-tools installer on each OS where it is run. Git is needed for source profiles. |
 | WSL 2 | Needed for the documented WSL-based physical experiments, not for passive UI or every native provider. Virtualization and the Windows WSL components must be available. |
@@ -26,7 +26,7 @@ dotnet --list-sdks
 dotnet --version
 ```
 
-Run the last command from the repository root so `global.json` applies. It must resolve to 11.0.100. Install the pinned SDK and reopen the terminal if it is absent; changing the pin locally does not establish a tested configuration. See [Microsoft .NET downloads](https://dotnet.microsoft.com/download).
+Run the last command from the repository root so `global.json` applies. It must resolve to 11.0.101. Install the pinned SDK and reopen the terminal if it is absent; changing the pin locally does not establish a tested configuration. See [Microsoft .NET downloads](https://dotnet.microsoft.com/download).
 
 ## 3. Restore, build and start Studio
 
