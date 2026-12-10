@@ -89,7 +89,7 @@ Start with the [installation and setup manual](docs/manuals/INSTALLATION.md). It
 
 | What you want to do | What to prepare |
 |---|---|
-| Launch UIv2 and inspect a publication | Windows x64, .NET SDK 11.0.100 and WinUI build tooling. External EDA tools and WSL are not required for passive inspection. |
+| Launch UIv2 and inspect a publication | Windows x64, .NET SDK 11.0.101 and compatible WinUI build tooling. External EDA tools and WSL are not required for passive inspection. |
 | Install optional external tools | Python 3.12+, network access and the [installer](CircuitWeave_External_Tools_Install/README.md). Inspect the plan before explicitly installing a profile. A broad selection may need **about 20 GB** as a planning estimate, plus space for WSL, caches, extraction and outputs; actual consumption varies. |
 | Run supported WSL physical experiments | WSL 2 and a suitable Ubuntu environment, plus the action-specific pinned Linux runtime, collateral and isolation prerequisites in the [provider matrix](docs/architecture/PROVIDERS.md#stage-8-wsl-experiments). |
 | Capture a C# project and request Core HLS | Separately configured Core producer, capture/SDK/generator route locks, trusted key and host-budget prerequisites. See [C# project to publication](docs/architecture/FILE_PUBLICATION_AND_LAUNCH.md#c-project-to-core-publication) and [current blockers](docs/current/BLOCKERS.md). |
@@ -98,7 +98,7 @@ Installing a tool does not register or authorize it in Studio. Review the [local
 
 ## Build and launch
 
-Install the exact stable .NET SDK **11.0.100** from [global.json](global.json). The SDK pin disables roll-forward and prerelease. UIv2 targets `net11.0-windows10.0.22621.0` with a declared minimum platform version of `10.0.19041.0`. It uses Microsoft.UI.Reactor **0.1.0-preview.18** and Windows App SDK **2.7.0** in an unpackaged `win-x64` configuration with the Windows App SDK self-contained.
+Install the exact stable .NET SDK **11.0.101** from [global.json](global.json). The SDK pin disables roll-forward and prerelease. For IDE builds targeting `net11.0`, use Visual Studio 2026 **18.12 or later**; `dotnet` CLI uses MSBuild bundled with the pinned SDK. Visual Studio 2022's MSBuild 17.14 cannot resolve this SDK and reports `NETSDK1141`. UIv2 targets `net11.0-windows10.0.22621.0` with a declared minimum platform version of `10.0.19041.0`. It uses Microsoft.UI.Reactor **0.1.0-preview.18** and Windows App SDK **2.7.2** in an unpackaged `win-x64` configuration with the Windows App SDK self-contained.
 
 From the repository root, build and exercise the portable libraries with the [Core solution](CircuitWeave.Studio.Core.slnx):
 
@@ -108,7 +108,7 @@ dotnet build CircuitWeave.Studio.Core.slnx --no-restore -c Release
 dotnet run --project tests/CircuitWeave.Studio.Smoke -c Release
 ```
 
-On Windows x64, use the [UIv2 solution](CircuitWeave.Studio.UIv2.slnx) with WinUI build tooling. In Visual Studio, select the UIv2 startup project and x64 configuration.
+On Windows x64, use the [UIv2 solution](CircuitWeave.Studio.UIv2.slnx) with Visual Studio 2026 18.12+ or the `dotnet` CLI. In Visual Studio, select the UIv2 startup project and x64 configuration. The separate `CircuitWeave.Studio.WinUI` project is outside this build guidance.
 
 ```powershell
 dotnet restore CircuitWeave.Studio.UIv2.slnx -p:Platform=x64

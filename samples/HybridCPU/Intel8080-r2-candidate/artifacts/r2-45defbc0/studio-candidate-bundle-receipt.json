@@ -1,0 +1,289 @@
+{
+  "schema": "circuitweave.studio-candidate-bundle-transaction/v1",
+  "qualification": "CandidateOnly",
+  "status": "CandidateOnly",
+  "transactionType": "Studio-owned structural-only CandidateOnly bundle receipt; not a Core producer/atomic receipt",
+  "commitProtocol": "write immutable artifact set and verify SHA/length, then atomically replace studio.project.json as last pointer",
+  "runId": "20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd",
+  "producerIdentity": "CircuitWeave.Frontend.Roslyn/1.0.0.0",
+  "requestSha256": "1f45d3c73c566ad3e9d5d70a139ab8a871fb4960a8718ab4ef200e8b2eee2aa5",
+  "cscCapture": {
+    "byteLength": 38883,
+    "sha256": "dc820474119cbdd30100e22e57b596bff3ac4dc94ade7d57ac7e31b2f03c8e3a"
+  },
+  "candidateHandoff": {
+    "byteLength": 10826,
+    "sha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24"
+  },
+  "runEvidenceReceipt": {
+    "byteLength": 6323,
+    "sha256": "937dd62aa4e42587967bd21791020a9300cd85f140ffd4e446256ae71bf469a4"
+  },
+  "sourceRevision": "NotEstablished",
+  "sourceInventory": {
+    "artifactId": "r2-source-inventory",
+    "byteLength": 3404,
+    "sha256": "80b231703ed5b9bb9d885b2a784730dd018c573e352b7e5c68ff2771c38a40ab",
+    "disposition": "incomplete-unqualified"
+  },
+  "capturedSources": {
+    "artifactId": "r2-captured-sources",
+    "byteLength": 83454,
+    "sha256": "d7b9825a8f77e30648913f3609cdf260d33069033da415e140c516bcd9a14ec2"
+  },
+  "designSet": {
+    "artifactId": "r2-design-set",
+    "byteLength": 1445,
+    "sha256": "b3f49723a391a4e074fbacac861e05c84a6c45ca4aac6f4a6fc70204ca20bc58",
+    "designSetId": "r2-getlow",
+    "selectedTopModule": "get_low_u16",
+    "candidateHwirPayload": {
+      "artifactId": "r2-prototype-candidate-hwir",
+      "byteLength": 5010,
+      "sha256": "eddf7d648792c759ca676c9e0e0248a641e43280d96a0df7b84903135094d2f8",
+      "schema": "hwir/v0.1",
+      "status": "CandidateOnly"
+    },
+    "canonicalHwir": {
+      "status": "NotRun",
+      "byteLength": null,
+      "sha256": null
+    },
+    "validatorDigest": {
+      "status": "NotEstablished",
+      "digest": null
+    },
+    "preview": {
+      "status": "NotPresent",
+      "byteLength": null,
+      "sha256": null
+    },
+    "rtl": {
+      "artifactId": "r2-candidate-rtl",
+      "byteLength": 263,
+      "sha256": "04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e",
+      "status": "CandidateOnly"
+    }
+  },
+  "requestedEffectiveCoreModePair": "NotEstablished",
+  "emitterStage": {
+    "requestedMode": "Prototype",
+    "effectiveMode": "Prototype",
+    "profileStatus": "Proposed",
+    "profileSha256": "1a527754c7f5133ef8cd50948d5429a2388c8ffb8f35da9f3d5bf40c2c1216f0",
+    "receiptSha256": "c92c4b197ca8c73e0c1cf0c4be9088c714c001a1bb48d3519307886d6a78e7ad"
+  },
+  "verifierStage": {
+    "profileStatus": "Proposed",
+    "profileSha256": "040eb75fc81811f8a5ec66d3828376e36518329fb74487cd602264202c33cc1c",
+    "receiptSha256": "3176cc76d930307cd09e06f7dcd9699515a3221e0abcb9306aa030eb7ccb2c93"
+  },
+  "verification": {
+    "result": "PASS-GETLOW-65536",
+    "vectors": 65536,
+    "qualification": "CandidateOnly",
+    "receiptSha256": "3176cc76d930307cd09e06f7dcd9699515a3221e0abcb9306aa030eb7ccb2c93"
+  },
+  "sourceToRtl": "Unmapped",
+  "coreProducerReceipt": "EvidenceUnavailable",
+  "coreAtomicReceipt": "EvidenceUnavailable",
+  "producerAdmission": "NotEstablished",
+  "sdkClosureComplete": false,
+  "generatorCallbacks": "NotEstablished",
+  "acceptedZeroOutput": "NotEstablished",
+  "studioLoader": "StructuralOnly/CandidateOnly",
+  "nativeGuiGate": "NotRun",
+  "files": [
+    {
+      "artifactId": "r2-run-manifest",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/run-manifest.json",
+      "role": "run-manifest",
+      "byteLength": 6379,
+      "sha256": "19d09bbf1592274fc1a69d4410250bb78da276c4e6ea41c4cab0011cbeb9d8ef"
+    },
+    {
+      "artifactId": "r2-csc-input-capture",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/csc-input-capture.json",
+      "role": "csc-input-capture",
+      "byteLength": 38883,
+      "sha256": "dc820474119cbdd30100e22e57b596bff3ac4dc94ade7d57ac7e31b2f03c8e3a"
+    },
+    {
+      "artifactId": "r2-candidate-handoff",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/candidate-handoff.json",
+      "role": "candidate-handoff",
+      "byteLength": 10826,
+      "sha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24"
+    },
+    {
+      "artifactId": "r2-s0-replay-receipt",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/s0-replay-receipt.json",
+      "role": "semantic-replay",
+      "byteLength": 3020,
+      "sha256": "71ad5df246734e8d5bd11e0fbde2cbc1dc100b6b25e9de77843414c29ccfa2eb"
+    },
+    {
+      "artifactId": "r2-run-evidence-receipt",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/candidateonly-run-evidence.json",
+      "role": "run-evidence",
+      "byteLength": 6323,
+      "sha256": "937dd62aa4e42587967bd21791020a9300cd85f140ffd4e446256ae71bf469a4"
+    },
+    {
+      "artifactId": "r2-prototype-candidate-hwir",
+      "kind": "hardwareIr",
+      "relativePath": "artifacts/r2-45defbc0/prototype-candidate-hwir.json",
+      "role": "prototype-candidate-hwir",
+      "byteLength": 5010,
+      "sha256": "eddf7d648792c759ca676c9e0e0248a641e43280d96a0df7b84903135094d2f8"
+    },
+    {
+      "artifactId": "r2-toolbridge-receipt",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/toolbridge-candidate-receipt.json",
+      "role": "toolbridge-emission-receipt",
+      "byteLength": 2518,
+      "sha256": "c92c4b197ca8c73e0c1cf0c4be9088c714c001a1bb48d3519307886d6a78e7ad"
+    },
+    {
+      "artifactId": "r2-emitter-profile",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/toolbridge-profile.json",
+      "role": "proposed-emitter-profile",
+      "byteLength": 2348,
+      "sha256": "1a527754c7f5133ef8cd50948d5429a2388c8ffb8f35da9f3d5bf40c2c1216f0"
+    },
+    {
+      "artifactId": "r2-verification-receipt",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/rtl-verification-receipt.json",
+      "role": "independent-rtl-verification",
+      "byteLength": 1778,
+      "sha256": "3176cc76d930307cd09e06f7dcd9699515a3221e0abcb9306aa030eb7ccb2c93"
+    },
+    {
+      "artifactId": "r2-verifier-profile",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/verification-profile.json",
+      "role": "proposed-verifier-profile",
+      "byteLength": 1600,
+      "sha256": "040eb75fc81811f8a5ec66d3828376e36518329fb74487cd602264202c33cc1c"
+    },
+    {
+      "artifactId": "r2-candidate-rtl",
+      "kind": "systemVerilog",
+      "relativePath": "artifacts/r2-45defbc0/candidate.sv",
+      "role": "emitted-candidate-rtl",
+      "byteLength": 263,
+      "sha256": "04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e"
+    },
+    {
+      "artifactId": "r2-source-00-Bus-cs",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources/Bus.cs",
+      "role": "authored-csc-source",
+      "byteLength": 402,
+      "sha256": "929a9079e1833a8e00cd25d6b32f7abc5d7bef036971b21e5e7be11099bd77ac"
+    },
+    {
+      "artifactId": "r2-source-01-Cpu-cs",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources/Cpu.cs",
+      "role": "authored-csc-source",
+      "byteLength": 7727,
+      "sha256": "27ff0a5a94ff2f04cca5e94811e28c82164813e2a8f9172327b83e3aad540f14"
+    },
+    {
+      "artifactId": "r2-source-02-Flags-cs",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources/Flags.cs",
+      "role": "authored-csc-source",
+      "byteLength": 4007,
+      "sha256": "1074eb1636b4ed44bd55689516ad3cc1b00c7b18f106ef7acfff55d33f7239fd"
+    },
+    {
+      "artifactId": "r2-source-03-Memory-cs",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources/Memory.cs",
+      "role": "authored-csc-source",
+      "byteLength": 1272,
+      "sha256": "278737b9a909624f3b4555f81ed28b97036b2e45c5d7829e8d720e497e3f764b"
+    },
+    {
+      "artifactId": "r2-source-04-Ops-cs",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources/Ops.cs",
+      "role": "authored-csc-source",
+      "byteLength": 41943,
+      "sha256": "b8ec21f18890df180b9c9cbddb54f6bff48cbf0f47759156ef04463c1414b44a"
+    },
+    {
+      "artifactId": "r2-source-05-Registers-cs",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources/Registers.cs",
+      "role": "authored-csc-source",
+      "byteLength": 1960,
+      "sha256": "25229be90ff98e669bcef1088e6d77adb69cda0b8388f18df9cd9c4ae236a1f6"
+    },
+    {
+      "artifactId": "r2-source-06-Utils-cs",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources/Utils.cs",
+      "role": "authored-csc-source",
+      "byteLength": 2501,
+      "sha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6"
+    },
+    {
+      "artifactId": "r2-source-07-obj-Release-net11-0--NETCoreApp-Version-v11-0-AssemblyAttributes-cs",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources/generated-07.cs",
+      "role": "run-bound-generated-compile-row",
+      "byteLength": 200,
+      "sha256": "aa3165220a3bd445b4a4350ea3f88f7e10dd1db384613314bda59e985068f205"
+    },
+    {
+      "artifactId": "r2-source-08-obj-Release-net11-0-emu8080-Core-AssemblyInfo-cs",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources/generated-08.cs",
+      "role": "run-bound-generated-compile-row",
+      "byteLength": 971,
+      "sha256": "56ae719daf80851dc09ee12e2e6dc94063b1e5dcd50028c84437f512fd4a2f52"
+    },
+    {
+      "artifactId": "r2-source-inventory",
+      "kind": "sourceInventory",
+      "relativePath": "artifacts/r2-45defbc0/source-inventory.json",
+      "role": "incomplete-unqualified-source-inventory",
+      "byteLength": 3404,
+      "sha256": "80b231703ed5b9bb9d885b2a784730dd018c573e352b7e5c68ff2771c38a40ab"
+    },
+    {
+      "artifactId": "r2-captured-sources",
+      "kind": "capturedSources",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources.json",
+      "role": "captured-source-bytes",
+      "byteLength": 83454,
+      "sha256": "d7b9825a8f77e30648913f3609cdf260d33069033da415e140c516bcd9a14ec2"
+    },
+    {
+      "artifactId": "r2-design-set",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/design-set.json",
+      "role": "design-set-and-selected-top",
+      "byteLength": 1445,
+      "sha256": "b3f49723a391a4e074fbacac861e05c84a6c45ca4aac6f4a6fc70204ca20bc58"
+    }
+  ],
+  "limits": [
+    "The loader imported the hwir/v0.1 prototype payload structurally; canonical HWIR validation was not run and no canonical HWIR bytes or validator digest are present.",
+    "The Studio RTL preview is an ephemeral view of the manifest-pinned RTL; no separate preview artifact or preview SHA is published.",
+    "The source inventory includes nine exact Csc Compile rows; two obj rows are run-bound only and do not claim accepted generator output.",
+    "The ToolBridge Prototype mode pair applies only to the emitter stage; the Core request mode pair remains NotEstablished.",
+    "No Core producer admission, Core atomic publication, source-to-RTL lineage, source revision, or qualification is claimed."
+  ]
+}

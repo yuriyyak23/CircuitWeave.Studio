@@ -89,9 +89,12 @@ project.fragment.lock.json
 artifacts/
 .artifacts/
 /samples/*
+!/samples/Actual8080/
+!/samples/Actual8080/**
 !/samples/CSharpSample/
 !/samples/HybridCPU/
 /samples/HybridCPU/*
+!/samples/HybridCPU/Intel8080-r2-candidate/
 !/samples/HybridCPU/CSharpSample/
 !/samples/HybridCPU/Intel8080-r6-candidate/
 !/samples/HybridCPU/Intel8080-current-evidence-v1.json
@@ -99,6 +102,7 @@ artifacts/
 !/samples/HybridCPU/Open-Intel8080-UIv2.ps1
 /samples/HybridCPU/CSharpSample/*
 !/samples/HybridCPU/Intel8080-r6-candidate/**
+!/samples/HybridCPU/Intel8080-r2-candidate/**
 !/samples/HybridCPU/CSharpSample/AddWordSample.cs
 !/samples/HybridCPU/CSharpSample/HybridCpu.Sample.csproj
 !/samples/HybridCPU/CSharpSample/sample-captured-sources.json

@@ -1,0 +1,200 @@
+{
+  "schemaVersion": "cwstudio.project/v1",
+  "projectId": "intel8080-current-r2-candidate",
+  "title": "Intel 8080 GetLow current r2 \u2014 CandidateOnly / StructuralOnly",
+  "defaultGraphArtifactId": "r2-prototype-candidate-hwir",
+  "artifacts": [
+    {
+      "id": "r2-run-manifest",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/run-manifest.json",
+      "mediaType": "application/json",
+      "sha256": "19d09bbf1592274fc1a69d4410250bb78da276c4e6ea41c4cab0011cbeb9d8ef",
+      "byteLength": 6379
+    },
+    {
+      "id": "r2-csc-input-capture",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/csc-input-capture.json",
+      "mediaType": "application/json",
+      "sha256": "dc820474119cbdd30100e22e57b596bff3ac4dc94ade7d57ac7e31b2f03c8e3a",
+      "byteLength": 38883
+    },
+    {
+      "id": "r2-candidate-handoff",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/candidate-handoff.json",
+      "mediaType": "application/json",
+      "sha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24",
+      "byteLength": 10826
+    },
+    {
+      "id": "r2-s0-replay-receipt",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/s0-replay-receipt.json",
+      "mediaType": "application/json",
+      "sha256": "71ad5df246734e8d5bd11e0fbde2cbc1dc100b6b25e9de77843414c29ccfa2eb",
+      "byteLength": 3020
+    },
+    {
+      "id": "r2-run-evidence-receipt",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/candidateonly-run-evidence.json",
+      "mediaType": "application/json",
+      "sha256": "937dd62aa4e42587967bd21791020a9300cd85f140ffd4e446256ae71bf469a4",
+      "byteLength": 6323
+    },
+    {
+      "id": "r2-prototype-candidate-hwir",
+      "kind": "hardwareIr",
+      "relativePath": "artifacts/r2-45defbc0/prototype-candidate-hwir.json",
+      "mediaType": "application/json",
+      "sha256": "eddf7d648792c759ca676c9e0e0248a641e43280d96a0df7b84903135094d2f8",
+      "byteLength": 5010
+    },
+    {
+      "id": "r2-toolbridge-receipt",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/toolbridge-candidate-receipt.json",
+      "mediaType": "application/json",
+      "sha256": "c92c4b197ca8c73e0c1cf0c4be9088c714c001a1bb48d3519307886d6a78e7ad",
+      "byteLength": 2518
+    },
+    {
+      "id": "r2-emitter-profile",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/toolbridge-profile.json",
+      "mediaType": "application/json",
+      "sha256": "1a527754c7f5133ef8cd50948d5429a2388c8ffb8f35da9f3d5bf40c2c1216f0",
+      "byteLength": 2348
+    },
+    {
+      "id": "r2-verification-receipt",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/rtl-verification-receipt.json",
+      "mediaType": "application/json",
+      "sha256": "3176cc76d930307cd09e06f7dcd9699515a3221e0abcb9306aa030eb7ccb2c93",
+      "byteLength": 1778
+    },
+    {
+      "id": "r2-verifier-profile",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/verification-profile.json",
+      "mediaType": "application/json",
+      "sha256": "040eb75fc81811f8a5ec66d3828376e36518329fb74487cd602264202c33cc1c",
+      "byteLength": 1600
+    },
+    {
+      "id": "r2-candidate-rtl",
+      "kind": "systemVerilog",
+      "relativePath": "artifacts/r2-45defbc0/candidate.sv",
+      "mediaType": "text/x-systemverilog",
+      "sha256": "04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e",
+      "byteLength": 263
+    },
+    {
+      "id": "r2-source-00-Bus-cs",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources/Bus.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "929a9079e1833a8e00cd25d6b32f7abc5d7bef036971b21e5e7be11099bd77ac",
+      "byteLength": 402
+    },
+    {
+      "id": "r2-source-01-Cpu-cs",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources/Cpu.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "27ff0a5a94ff2f04cca5e94811e28c82164813e2a8f9172327b83e3aad540f14",
+      "byteLength": 7727
+    },
+    {
+      "id": "r2-source-02-Flags-cs",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources/Flags.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "1074eb1636b4ed44bd55689516ad3cc1b00c7b18f106ef7acfff55d33f7239fd",
+      "byteLength": 4007
+    },
+    {
+      "id": "r2-source-03-Memory-cs",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources/Memory.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "278737b9a909624f3b4555f81ed28b97036b2e45c5d7829e8d720e497e3f764b",
+      "byteLength": 1272
+    },
+    {
+      "id": "r2-source-04-Ops-cs",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources/Ops.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "b8ec21f18890df180b9c9cbddb54f6bff48cbf0f47759156ef04463c1414b44a",
+      "byteLength": 41943
+    },
+    {
+      "id": "r2-source-05-Registers-cs",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources/Registers.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "25229be90ff98e669bcef1088e6d77adb69cda0b8388f18df9cd9c4ae236a1f6",
+      "byteLength": 1960
+    },
+    {
+      "id": "r2-source-06-Utils-cs",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources/Utils.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6",
+      "byteLength": 2501
+    },
+    {
+      "id": "r2-source-07-obj-Release-net11-0--NETCoreApp-Version-v11-0-AssemblyAttributes-cs",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources/generated-07.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "aa3165220a3bd445b4a4350ea3f88f7e10dd1db384613314bda59e985068f205",
+      "byteLength": 200
+    },
+    {
+      "id": "r2-source-08-obj-Release-net11-0-emu8080-Core-AssemblyInfo-cs",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources/generated-08.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "56ae719daf80851dc09ee12e2e6dc94063b1e5dcd50028c84437f512fd4a2f52",
+      "byteLength": 971
+    },
+    {
+      "id": "r2-source-inventory",
+      "kind": "sourceInventory",
+      "relativePath": "artifacts/r2-45defbc0/source-inventory.json",
+      "mediaType": "application/json",
+      "sha256": "80b231703ed5b9bb9d885b2a784730dd018c573e352b7e5c68ff2771c38a40ab",
+      "byteLength": 3404
+    },
+    {
+      "id": "r2-captured-sources",
+      "kind": "capturedSources",
+      "relativePath": "artifacts/r2-45defbc0/captured-sources.json",
+      "mediaType": "application/json",
+      "sha256": "d7b9825a8f77e30648913f3609cdf260d33069033da415e140c516bcd9a14ec2",
+      "byteLength": 83454
+    },
+    {
+      "id": "r2-design-set",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/design-set.json",
+      "mediaType": "application/json",
+      "sha256": "b3f49723a391a4e074fbacac861e05c84a6c45ca4aac6f4a6fc70204ca20bc58",
+      "byteLength": 1445
+    },
+    {
+      "id": "r2-studio-candidate-bundle-receipt",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/r2-45defbc0/studio-candidate-bundle-receipt.json",
+      "mediaType": "application/json",
+      "sha256": "abdfd36db54dfe9852de78e092491765cf91e33b0a272359421a7572e9c3a2aa",
+      "byteLength": 11995
+    }
+  ]
+}

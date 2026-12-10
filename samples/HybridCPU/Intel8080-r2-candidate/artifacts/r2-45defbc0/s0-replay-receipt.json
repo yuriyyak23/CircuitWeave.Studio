@@ -1,0 +1,56 @@
+{
+  "schema": "circuitweave.local-s0-replay-verification/v1",
+  "qualification": "LocalVerification",
+  "admission": "NotAdmitted",
+  "runId": "20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd",
+  "command": "dotnet run --project tests/CircuitWeave.CWINT06.8080S0/CircuitWeave.CWINT06.8080S0.csproj -c Release --no-restore --no-build -- <exact run directory>",
+  "sdkVersion": "11.0.101",
+  "exitCode": 0,
+  "cscInputsSha256": "dc820474119cbdd30100e22e57b596bff3ac4dc94ade7d57ac7e31b2f03c8e3a",
+  "roslynResultSha256": "c5bfaa18f9355413b5cae8282675d0cf50a28be2c793d0e6b5d0a45e04d49a55",
+  "requestSha256": "1f45d3c73c566ad3e9d5d70a139ab8a871fb4960a8718ab4ef200e8b2eee2aa5",
+  "candidateHandoffSha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24",
+  "runManifestSha256": "19d09bbf1592274fc1a69d4410250bb78da276c4e6ea41c4cab0011cbeb9d8ef",
+  "logPath": "s0-replay.log",
+  "logBytes": 1202,
+  "logSha256": "3fbbb284d4d2242ae1e4ef680698e91d9a3f9d6d8c83fca3a833e4bb9d5284df",
+  "status": "CandidateOnly",
+  "sourceRevision": "NotEstablished",
+  "strictAdmission": "NotClaimed",
+  "rtl": "NotRun",
+  "sourceToRtl": "Unmapped",
+  "additionalChecks": [
+    "wrong-request-SHA refusal passed",
+    "S0 semantic replay and exact Csc/candidate joins passed"
+  ],
+  "pins": {
+    "artifacts\\csharp-hls\\capture-verifications\\20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd\\current-tree-s0-replay-r1\\strict-request-refusal.log": {
+      "bytes": 1076,
+      "sha256": "83670cd861a6f8e78772049f6d81cb31143bad8c7aba40f6fc4d045d891f9a9e"
+    },
+    "artifacts\\csharp-hls\\runs\\20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd\\candidate-handoff.json": {
+      "bytes": 10826,
+      "sha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24"
+    },
+    "artifacts\\csharp-hls\\capture-verifications\\20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd\\current-tree-s0-replay-r1\\s0-replay.log": {
+      "bytes": 1202,
+      "sha256": "3fbbb284d4d2242ae1e4ef680698e91d9a3f9d6d8c83fca3a833e4bb9d5284df"
+    },
+    "artifacts\\csharp-hls\\runs\\20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd\\run-manifest.json": {
+      "bytes": 6379,
+      "sha256": "19d09bbf1592274fc1a69d4410250bb78da276c4e6ea41c4cab0011cbeb9d8ef"
+    },
+    "artifacts\\csharp-hls\\runs\\20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd\\csc-inputs\\csc-input-capture.json": {
+      "bytes": 38883,
+      "sha256": "dc820474119cbdd30100e22e57b596bff3ac4dc94ade7d57ac7e31b2f03c8e3a"
+    },
+    "artifacts\\csharp-hls\\runs\\20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd\\roslyn-request.json": {
+      "bytes": 13677,
+      "sha256": "1f45d3c73c566ad3e9d5d70a139ab8a871fb4960a8718ab4ef200e8b2eee2aa5"
+    },
+    "artifacts\\csharp-hls\\runs\\20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd\\roslyn-result.json": {
+      "bytes": 2602,
+      "sha256": "c5bfaa18f9355413b5cae8282675d0cf50a28be2c793d0e6b5d0a45e04d49a55"
+    }
+  }
+}

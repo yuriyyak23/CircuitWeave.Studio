@@ -1,0 +1,46 @@
+{
+  "schema": "circuitweave.studio-candidate-design-set/v1",
+  "qualification": "CandidateOnly",
+  "runId": "20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd",
+  "designSetId": "r2-getlow",
+  "selectedTopModule": "get_low_u16",
+  "topModuleSource": "prototype candidate payload hwir/v0.1; structural import only",
+  "modules": [
+    {
+      "moduleId": "get_low_u16",
+      "top": true,
+      "prototypeCandidateHwir": {
+        "artifactId": "r2-prototype-candidate-hwir",
+        "byteLength": 5010,
+        "sha256": "eddf7d648792c759ca676c9e0e0248a641e43280d96a0df7b84903135094d2f8",
+        "semanticAdmission": "CandidateOnly"
+      },
+      "canonicalHwir": {
+        "status": "NotRun",
+        "artifactId": null,
+        "byteLength": null,
+        "sha256": null
+      },
+      "canonicalValidatorDigest": {
+        "status": "NotEstablished",
+        "digest": null
+      },
+      "previewArtifact": {
+        "status": "NotPresent",
+        "artifactId": null,
+        "byteLength": null,
+        "sha256": null
+      },
+      "rtl": {
+        "artifactId": "r2-candidate-rtl",
+        "byteLength": 263,
+        "sha256": "04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e",
+        "status": "CandidateOnly",
+        "mapping": "Unmapped"
+      }
+    }
+  ],
+  "sourceRevision": "NotEstablished",
+  "sourceToRtl": "Unmapped",
+  "producerAdmission": "NotEstablished"
+}

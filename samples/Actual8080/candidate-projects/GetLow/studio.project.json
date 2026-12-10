@@ -1,0 +1,176 @@
+{
+  "schemaVersion": "cwstudio.project/v1",
+  "projectId": "actual8080-getlow-candidateonly",
+  "title": "Intel 8080 GetLow — CandidateOnly / StructuralOnly",
+  "defaultGraphArtifactId": "a00-candidate-graph",
+  "artifacts": [
+    {
+      "id": "a00-candidate-graph",
+      "kind": "hardwareIr",
+      "relativePath": "artifacts/method/candidate-graph.json",
+      "mediaType": "application/json",
+      "sha256": "eddf7d648792c759ca676c9e0e0248a641e43280d96a0df7b84903135094d2f8",
+      "byteLength": 5010
+    },
+    {
+      "id": "a01-candidateonly-run-evidence",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/method/candidateonly-run-evidence.json",
+      "mediaType": "application/json",
+      "sha256": "937dd62aa4e42587967bd21791020a9300cd85f140ffd4e446256ae71bf469a4",
+      "byteLength": 6323
+    },
+    {
+      "id": "a02-GetLow",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/method/GetLow.mlir",
+      "mediaType": "text/plain",
+      "sha256": "da2f1f92e79855f96f194a711fcae869c16e034762d3e24fb6ec62a9d5ae27f0",
+      "byteLength": 517
+    },
+    {
+      "id": "a03-GetLow",
+      "kind": "systemVerilog",
+      "relativePath": "artifacts/method/GetLow.sv",
+      "mediaType": "text/x-systemverilog",
+      "sha256": "04d821940c7e5cdcdd17ba62e62a2d8305c82b2f248daab5e9a3369601217b4e",
+      "byteLength": 263
+    },
+    {
+      "id": "a04-payload-envelope",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/method/payload-envelope.bin",
+      "mediaType": "application/octet-stream",
+      "sha256": "eddf7d648792c759ca676c9e0e0248a641e43280d96a0df7b84903135094d2f8",
+      "byteLength": 5010
+    },
+    {
+      "id": "a05-toolbridge-receipt",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/method/toolbridge-receipt.json",
+      "mediaType": "application/json",
+      "sha256": "c92c4b197ca8c73e0c1cf0c4be9088c714c001a1bb48d3519307886d6a78e7ad",
+      "byteLength": 2518
+    },
+    {
+      "id": "a06-verification-receipt",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/method/verification-receipt.json",
+      "mediaType": "application/json",
+      "sha256": "3176cc76d930307cd09e06f7dcd9699515a3221e0abcb9306aa030eb7ccb2c93",
+      "byteLength": 1778
+    },
+    {
+      "id": "a07-candidate-handoff",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/run/candidate-handoff.json",
+      "mediaType": "application/json",
+      "sha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24",
+      "byteLength": 10826
+    },
+    {
+      "id": "a08-captured-sources",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/run/captured-sources.json",
+      "mediaType": "application/json",
+      "sha256": "05a34c76cfae7570292cdecbe2a38e11b6d4361069fa418a3c776632d4514734",
+      "byteLength": 84310
+    },
+    {
+      "id": "a09-csc-input-capture",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/run/csc-input-capture.json",
+      "mediaType": "application/json",
+      "sha256": "dc820474119cbdd30100e22e57b596bff3ac4dc94ade7d57ac7e31b2f03c8e3a",
+      "byteLength": 38883
+    },
+    {
+      "id": "a10-run-manifest",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/run/run-manifest.json",
+      "mediaType": "application/json",
+      "sha256": "19d09bbf1592274fc1a69d4410250bb78da276c4e6ea41c4cab0011cbeb9d8ef",
+      "byteLength": 6379
+    },
+    {
+      "id": "a11-source-inventory",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/run/source-inventory.json",
+      "mediaType": "application/json",
+      "sha256": "628383e4a175027990210d0dd2193dbd9cb0d605942d2b7067d7b75e3451643a",
+      "byteLength": 4260
+    },
+    {
+      "id": "a12-Bus",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/source/Bus.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "929a9079e1833a8e00cd25d6b32f7abc5d7bef036971b21e5e7be11099bd77ac",
+      "byteLength": 402
+    },
+    {
+      "id": "a13-Cpu",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/source/Cpu.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "27ff0a5a94ff2f04cca5e94811e28c82164813e2a8f9172327b83e3aad540f14",
+      "byteLength": 7727
+    },
+    {
+      "id": "a14-Flags",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/source/Flags.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "1074eb1636b4ed44bd55689516ad3cc1b00c7b18f106ef7acfff55d33f7239fd",
+      "byteLength": 4007
+    },
+    {
+      "id": "a15-Memory",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/source/Memory.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "278737b9a909624f3b4555f81ed28b97036b2e45c5d7829e8d720e497e3f764b",
+      "byteLength": 1272
+    },
+    {
+      "id": "a16-Ops",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/source/Ops.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "b8ec21f18890df180b9c9cbddb54f6bff48cbf0f47759156ef04463c1414b44a",
+      "byteLength": 41943
+    },
+    {
+      "id": "a17-Registers",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/source/Registers.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "25229be90ff98e669bcef1088e6d77adb69cda0b8388f18df9cd9c4ae236a1f6",
+      "byteLength": 1960
+    },
+    {
+      "id": "a18-Utils",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/source/Utils.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6",
+      "byteLength": 2501
+    },
+    {
+      "id": "a19-.NETCoreApp-Version-v11.0.AssemblyAttributes",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/source/obj/Release/net11.0/.NETCoreApp,Version=v11.0.AssemblyAttributes.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "aa3165220a3bd445b4a4350ea3f88f7e10dd1db384613314bda59e985068f205",
+      "byteLength": 200
+    },
+    {
+      "id": "a20-emu8080.Core.AssemblyInfo",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/source/obj/Release/net11.0/emu8080.Core.AssemblyInfo.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "56ae719daf80851dc09ee12e2e6dc94063b1e5dcd50028c84437f512fd4a2f52",
+      "byteLength": 971
+    }
+  ]
+}

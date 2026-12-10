@@ -1,0 +1,168 @@
+{
+  "schemaVersion": "cwstudio.project/v1",
+  "projectId": "actual8080-gethigh-candidateonly",
+  "title": "Intel 8080 GetHigh — CandidateOnly / StructuralOnly",
+  "defaultGraphArtifactId": "a00-candidate-graph",
+  "artifacts": [
+    {
+      "id": "a00-candidate-graph",
+      "kind": "hardwareIr",
+      "relativePath": "artifacts/method/candidate-graph.json",
+      "mediaType": "application/json",
+      "sha256": "c28d7e9652627985f6eb0a310d4b5c2cf821085199fbf507f434b205d5fc956d",
+      "byteLength": 8001
+    },
+    {
+      "id": "a01-GetHigh",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/method/GetHigh.mlir",
+      "mediaType": "text/plain",
+      "sha256": "910755929b0a0653c9a10046aab9b03dc03a15606a15478dbc51291b443032ad",
+      "byteLength": 796
+    },
+    {
+      "id": "a02-GetHigh",
+      "kind": "systemVerilog",
+      "relativePath": "artifacts/method/GetHigh.sv",
+      "mediaType": "text/x-systemverilog",
+      "sha256": "633f62deb04373bcde707de7929debf83157fef080fa39a66f87783660c934a8",
+      "byteLength": 266
+    },
+    {
+      "id": "a03-payload-envelope",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/method/payload-envelope.bin",
+      "mediaType": "application/octet-stream",
+      "sha256": "d94ed70964f2d7aacd5a82c8d2932560465e922aff22724f1868b6e0c44a6a1d",
+      "byteLength": 11023
+    },
+    {
+      "id": "a04-toolbridge-receipt",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/method/toolbridge-receipt.json",
+      "mediaType": "application/json",
+      "sha256": "ecfafb5e872581c4faf03dd1585b4f695c93486e7413976477cf16acfaf7271c",
+      "byteLength": 2519
+    },
+    {
+      "id": "a05-verification-receipt",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/method/verification-receipt.json",
+      "mediaType": "application/json",
+      "sha256": "3c74a1efa54fd63749de28c261c10d6e9fb7b45d9fbb28f44f0c5528193e33fc",
+      "byteLength": 3578
+    },
+    {
+      "id": "a06-candidate-handoff",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/run/candidate-handoff.json",
+      "mediaType": "application/json",
+      "sha256": "897ccab42752744bd9e9658c56fe1fd932892156bd4a1696f0275b82831ecc24",
+      "byteLength": 10826
+    },
+    {
+      "id": "a07-captured-sources",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/run/captured-sources.json",
+      "mediaType": "application/json",
+      "sha256": "05a34c76cfae7570292cdecbe2a38e11b6d4361069fa418a3c776632d4514734",
+      "byteLength": 84310
+    },
+    {
+      "id": "a08-csc-input-capture",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/run/csc-input-capture.json",
+      "mediaType": "application/json",
+      "sha256": "dc820474119cbdd30100e22e57b596bff3ac4dc94ade7d57ac7e31b2f03c8e3a",
+      "byteLength": 38883
+    },
+    {
+      "id": "a09-run-manifest",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/run/run-manifest.json",
+      "mediaType": "application/json",
+      "sha256": "19d09bbf1592274fc1a69d4410250bb78da276c4e6ea41c4cab0011cbeb9d8ef",
+      "byteLength": 6379
+    },
+    {
+      "id": "a10-source-inventory",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/run/source-inventory.json",
+      "mediaType": "application/json",
+      "sha256": "628383e4a175027990210d0dd2193dbd9cb0d605942d2b7067d7b75e3451643a",
+      "byteLength": 4260
+    },
+    {
+      "id": "a11-Bus",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/source/Bus.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "929a9079e1833a8e00cd25d6b32f7abc5d7bef036971b21e5e7be11099bd77ac",
+      "byteLength": 402
+    },
+    {
+      "id": "a12-Cpu",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/source/Cpu.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "27ff0a5a94ff2f04cca5e94811e28c82164813e2a8f9172327b83e3aad540f14",
+      "byteLength": 7727
+    },
+    {
+      "id": "a13-Flags",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/source/Flags.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "1074eb1636b4ed44bd55689516ad3cc1b00c7b18f106ef7acfff55d33f7239fd",
+      "byteLength": 4007
+    },
+    {
+      "id": "a14-Memory",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/source/Memory.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "278737b9a909624f3b4555f81ed28b97036b2e45c5d7829e8d720e497e3f764b",
+      "byteLength": 1272
+    },
+    {
+      "id": "a15-Ops",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/source/Ops.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "b8ec21f18890df180b9c9cbddb54f6bff48cbf0f47759156ef04463c1414b44a",
+      "byteLength": 41943
+    },
+    {
+      "id": "a16-Registers",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/source/Registers.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "25229be90ff98e669bcef1088e6d77adb69cda0b8388f18df9cd9c4ae236a1f6",
+      "byteLength": 1960
+    },
+    {
+      "id": "a17-Utils",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/source/Utils.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6",
+      "byteLength": 2501
+    },
+    {
+      "id": "a18-.NETCoreApp-Version-v11.0.AssemblyAttributes",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/source/obj/Release/net11.0/.NETCoreApp,Version=v11.0.AssemblyAttributes.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "aa3165220a3bd445b4a4350ea3f88f7e10dd1db384613314bda59e985068f205",
+      "byteLength": 200
+    },
+    {
+      "id": "a19-emu8080.Core.AssemblyInfo",
+      "kind": "candidateRunProvenance",
+      "relativePath": "artifacts/source/obj/Release/net11.0/emu8080.Core.AssemblyInfo.cs",
+      "mediaType": "text/x-csharp",
+      "sha256": "56ae719daf80851dc09ee12e2e6dc94063b1e5dcd50028c84437f512fd4a2f52",
+      "byteLength": 971
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "schema": "cwstudio.solution/v1",
+  "publication": "candidate-projects/GetLow/studio.project.json",
+  "cSharpInputs": [],
+  "tabs": [
+    "Overview",
+    "Hwir",
+    "Rtl",
+    "Verification"
+  ],
+  "activeTab": "Hwir"
+}
