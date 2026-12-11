@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/CircuitWeave.Studio.Contracts/CircuitWeave.Studio.Contracts.csproj" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Panels/ObjectInspectorProjection.cs" Link="ObjectInspectorProjection.cs" />
+  </ItemGroup>
+</Project>
