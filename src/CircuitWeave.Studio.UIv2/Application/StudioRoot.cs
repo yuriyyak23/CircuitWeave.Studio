@@ -2384,7 +2384,8 @@ internal sealed class StudioRoot : Component
         Element explorer = Component<ProjectExplorerPanel, ProjectExplorerProps>(new(
             workspace, Open, SelectNode, selectedNode,
             docs.ActiveArtifact is null && docs.Active == WorkbenchView.Hwir,
-            () => setLayout(layout with { ExplorerVisible = false })));
+            () => setLayout(layout with { ExplorerVisible = false }), docs.Revision, stale,
+            preferences.Language, OpenArtifact));
         Element inspector = Component<ObjectInspectorPanel, ObjectInspectorProps>(new(
             workspace, docs.ActiveArtifact is null ? selectedNode : null,
             docs.ActiveArtifact is null ? selectedSource : null, docs.Revision, docs.Active,

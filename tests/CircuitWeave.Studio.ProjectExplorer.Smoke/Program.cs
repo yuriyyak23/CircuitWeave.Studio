@@ -1,4 +1,5 @@
 using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Panels;
 
 int checks = 0;
@@ -69,6 +70,42 @@ try
 {
     ProjectExplorerProjection.Read(nodes, "", 0, cancel.Token);
     throw new InvalidOperationException("cancelled scan produced a page");
+}
+catch (OperationCanceledException) { checks++; }
+string digest = new('a', 64);
+var declarations = Enumerable.Range(0, 95).Select(i =>
+    new StudioArtifactReference($"artifact:{i:D3}", StudioArtifactKind.SystemVerilog, $"rtl/{i}.sv", digest, 10)).ToList();
+var inspections = declarations.Select(a => new StudioArtifactInspection(a, "TEST-ONLY/" + a.RelativePath,
+    digest, true, 10)).ToList();
+var duplicate = new StudioArtifactReference("duplicate", StudioArtifactKind.Mlir, "a.mlir", digest, 10);
+declarations.Add(duplicate);
+declarations.Add(duplicate with { RelativePath = "b.mlir" });
+var missing = new StudioArtifactReference("missing", StudioArtifactKind.SourceMap, "source.json", digest, 10);
+declarations.Add(missing);
+inspections.Add(inspections[0]); // duplicate inspection of otherwise unique declaration
+var artifactSession = new StudioWorkspaceSession("TEST-ONLY/project.json",
+    new StudioProjectManifest(StudioContractVersions.Project, "explorer", "TEST-ONLY", declarations),
+    new StudioGraphSnapshot(StudioContractVersions.Graph, "explorer", "top", "TEST-ONLY", [], []),
+    inspections, null, null, null, null, []);
+var artifactPage = ArtifactExplorerProjection.Read(artifactSession, 1, "", 0);
+Check(artifactPage.Rows.Count == ProjectExplorerProjection.PageSize &&
+    artifactPage.Matches == 96 && artifactPage.Excluded == 2, "bounded artifact inventory");
+Check(artifactPage.Rows[0].Identity is null && artifactPage.Rows[1].Identity is not null,
+    "duplicate inspection refused; other exact artifact admitted");
+var tail = ArtifactExplorerProjection.Read(artifactSession, 1, "RTL/94.SV", 0);
+Check(tail.Rows.Single().Identity?.ArtifactId == "artifact:094", "path search finds exact tail artifact");
+Check(ArtifactExplorerProjection.Read(artifactSession, 1, "SourceMap", 0).Rows.Single().Identity is null,
+    "declared but uninspected artifact cannot open");
+Check(ArtifactExplorerProjection.Read(artifactSession, 1, "duplicate", 0).Matches == 0,
+    "duplicate declarations excluded");
+Check(ArtifactExplorerProjection.Read(artifactSession, 0, "artifact:094", 0).Rows.Single().Identity is null,
+    "unaccepted revision does not admit artifact");
+Check(ArtifactExplorerProjection.Read(artifactSession, 1, "", int.MaxValue).Rows.Count == 0,
+    "oversized artifact page does not substitute");
+try
+{
+    ArtifactExplorerProjection.Read(artifactSession, 1, "", 0, cancel.Token);
+    throw new InvalidOperationException("cancelled inventory delivered");
 }
 catch (OperationCanceledException) { checks++; }
 Console.WriteLine($"Project Explorer synthetic projection: {checks} checks passed; native UI and performance NotRun.");
