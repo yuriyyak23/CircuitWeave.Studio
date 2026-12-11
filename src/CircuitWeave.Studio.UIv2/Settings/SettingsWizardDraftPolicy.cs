@@ -18,6 +18,39 @@ internal static class SettingsWizardDraftPolicy
         !string.Equals(baseline.ReportPath, draft.ReportPath, StringComparison.Ordinal) ||
         !string.Equals(baseline.InstallRoot, draft.InstallRoot, StringComparison.Ordinal);
 
+    // A semantic match is not a disk receipt. Only the sole writer may supply
+    // confirmedDurable, after a successful write or an independently accepted read.
+    internal static bool MatchesPersistedValues(UiUserPreferences expected, UiUserPreferences? confirmedDurable) =>
+        confirmedDurable is not null && !HasChanges(expected, confirmedDurable) &&
+        expected.Recent is not null && confirmedDurable.Recent is not null &&
+        expected.Recent.SequenceEqual(confirmedDurable.Recent, StringComparer.Ordinal);
+
+    internal static UiUserPreferences ResetAppearance(UiUserPreferences draft) => draft with
+    {
+        Language = UiUserPreferences.Default.Language,
+        Theme = UiUserPreferences.Default.Theme,
+        Density = UiUserPreferences.Default.Density,
+        ReducedMotion = UiUserPreferences.Default.ReducedMotion
+    };
+
+    internal static UiUserPreferences ClearPathHint(UiUserPreferences draft, string kind) => kind switch
+    {
+        "profile" => draft with { ProfilePath = null },
+        "report" => draft with { ReportPath = null },
+        "root" => draft with { InstallRoot = null },
+        _ => draft
+    };
+
+    // Projection only: existing owner must check ticket/epoch under its write gate.
+    // A stale completion is never authority to advance baseline or close a tab.
+    internal static SettingsCommitCompletion? ConfirmCompletion(SettingsCommitPlan plan,
+        UiUserPreferences? confirmedDurable, bool ownerStillCurrent, bool closeAfterSave)
+    {
+        if (!ownerStillCurrent || !plan.CanCommit || plan.Candidate is not { } expected ||
+            !MatchesPersistedValues(expected, confirmedDurable)) return null;
+        return new SettingsCommitCompletion(confirmedDurable!, closeAfterSave);
+    }
+
     /// <summary>Pure three-way plan for the sole preference writer. Recompute under
     /// its existing write gate; never persist or grant approval here. Recent comes from current.</summary>
     internal static SettingsCommitPlan PlanCommit(UiUserPreferences baseline,
@@ -54,7 +87,15 @@ internal sealed record SettingsCommitPlan(UiUserPreferences? Candidate,
     IReadOnlyList<string> Conflicts, bool RequiresWrite)
 {
     internal bool CanCommit => Candidate is not null && Conflicts.Count == 0;
+
+    // RequiresWrite compares the candidate to current *session* values only.
+    // This separate predicate is usable only with owner-confirmed durable values.
+    internal bool CanSkipPersistence(UiUserPreferences? confirmedDurable) =>
+        CanCommit && Candidate is { } candidate &&
+        SettingsWizardDraftPolicy.MatchesPersistedValues(candidate, confirmedDurable);
 }
+
+internal sealed record SettingsCommitCompletion(UiUserPreferences Baseline, bool CloseSettings);
 
 
 // The existing shell owns the integer selection and draft lifetime. Keep the
@@ -65,10 +106,10 @@ internal static class SettingsCategoryPolicy
     private static readonly (int Id, string English, string Russian, string Terms)[] Categories =
     [
         (0, "General", "Общие", "published hardware open publication публикация открытие"),
-        (1, "Appearance", "Внешний вид", "theme system light dark language english russian density reduced motion тема светлая тёмная системная язык плотность анимация уменьшение"),
+        (1, "Appearance", "Внешний вид", "theme system light dark language english russian density reduced motion reset appearance defaults тема светлая тёмная системная язык плотность анимация уменьшение сброс внешнего вида"),
         (2, "Projects", "Проекты", "accepted project recent publications revalidate проект недавние публикации проверка"),
         (5, "C# / HLS", "C# / HLS", "requested mode legacy strict prototype engineering qualification run policy compatibility режим политика совместимость"),
-        (3, "External Tools", "Внешние инструменты", "profile pins report installation root instructions external-tools.local.json installation-report.json профиль пины отчёт корень установка инструкции"),
+        (3, "External Tools", "Внешние инструменты", "profile pins report installation root clear path hint instructions external-tools.local.json installation-report.json профиль пины отчёт корень установка очистить путь инструкции"),
         (4, "Advanced", "Дополнительно", "passive diagnostics inspect profile downloaded declared configured approval launch copy pin command пассивная диагностика проверка профиль скачано объявлено настроено запуск разрешение команда")
     ];
 
@@ -79,6 +120,29 @@ internal static class SettingsCategoryPolicy
         var item = Categories.First(item => item.Id == Normalize(category));
         return language == UiLanguage.Russian ? item.Russian : item.English;
     }
+
+    internal static string ConflictLabel(string field, UiLanguage language) =>
+        (field, language == UiLanguage.Russian) switch
+        {
+            (nameof(UiUserPreferences.Language), true) => "Язык",
+            (nameof(UiUserPreferences.Language), false) => "Language",
+            (nameof(UiUserPreferences.Theme), true) => "Тема",
+            (nameof(UiUserPreferences.Theme), false) => "Theme",
+            (nameof(UiUserPreferences.Density), true) => "Плотность интерфейса",
+            (nameof(UiUserPreferences.Density), false) => "Visual density",
+            (nameof(UiUserPreferences.ReducedMotion), true) => "Уменьшение анимации",
+            (nameof(UiUserPreferences.ReducedMotion), false) => "Reduced motion",
+            (nameof(UiUserPreferences.CSharpHlsRequestedMode), true) => "Запрошенный режим C# HLS",
+            (nameof(UiUserPreferences.CSharpHlsRequestedMode), false) => "C# HLS requested mode",
+            (nameof(UiUserPreferences.ProfilePath), true) => "Путь профиля",
+            (nameof(UiUserPreferences.ProfilePath), false) => "Profile path",
+            (nameof(UiUserPreferences.ReportPath), true) => "Путь отчёта",
+            (nameof(UiUserPreferences.ReportPath), false) => "Report path",
+            (nameof(UiUserPreferences.InstallRoot), true) => "Корень установки",
+            (nameof(UiUserPreferences.InstallRoot), false) => "Installation root",
+            (_, true) => "Неизвестное поле настроек",
+            _ => "Unknown settings field"
+        };
 
     internal static bool UseSidebar(double viewportWidth) =>
         double.IsFinite(viewportWidth) && viewportWidth >= 740;

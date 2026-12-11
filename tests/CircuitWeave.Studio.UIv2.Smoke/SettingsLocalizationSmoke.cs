@@ -140,6 +140,54 @@ internal static class SettingsLocalizationSmoke
             SettingsCategoryPolicy.Search("startup").Count == 0 &&
             SettingsCategoryPolicy.BoundQuery(new string('x', 127) + "😀").Length == 127,
             "Russian spelling, unsupported startup and bounded Unicode search");
+        Check(!same.RequiresWrite && !same.CanSkipPersistence(null) && !same.CanSkipPersistence(baseline) &&
+            same.CanSkipPersistence(draft),
+            "session equality alone is not evidence of persistence; exact confirmed values may skip write");
+        Check(!plan.CanSkipPersistence(plan.Candidate! with { Recent = new[] { "stale" } }) &&
+            plan.CanSkipPersistence(plan.Candidate! with { Recent = current.Recent.ToArray() }),
+            "durable comparison includes ordered Recent values without list-reference dependence");
+        Check(SettingsWizardDraftPolicy.ConfirmCompletion(plan, null, true, false) is null &&
+            SettingsWizardDraftPolicy.ConfirmCompletion(plan, plan.Candidate, false, false) is null &&
+            SettingsWizardDraftPolicy.ConfirmCompletion(conflict, draft, true, true) is null,
+            "missing confirmation, stale delivery and conflict cannot advance baseline or close");
+        Check(SettingsWizardDraftPolicy.ConfirmCompletion(plan, baseline, true, true) is null &&
+            SettingsWizardDraftPolicy.ConfirmCompletion(plan,
+                plan.Candidate! with { Recent = new[] { "stale" } }, true, true) is null,
+            "mismatched confirmed durable candidate cannot advance baseline");
+        var applied = SettingsWizardDraftPolicy.ConfirmCompletion(plan, plan.Candidate, true, false);
+        var savedResult = SettingsWizardDraftPolicy.ConfirmCompletion(plan, plan.Candidate, true, true);
+        Check(applied is { CloseSettings: false } && savedResult is { CloseSettings: true } &&
+            applied.Baseline.Theme == UiThemeChoice.Dark &&
+            !SettingsWizardDraftPolicy.HasChanges(applied.Baseline, plan.Candidate!),
+            "successful Apply advances baseline without close; Save requests close");
+        Check(applied is not null && SettingsWizardDraftPolicy.SelectDraft(false,
+            applied.Baseline with { Theme = UiThemeChoice.Light }, applied.Baseline).Theme == UiThemeChoice.Dark,
+            "Cancel/reopen from owner-confirmed Apply baseline discards later staged edits");
+        var customised = invalid with { Language = UiLanguage.Russian, Theme = UiThemeChoice.Dark,
+            Density = VisualDensity.Compact, ReducedMotion = !baseline.ReducedMotion,
+            ProfilePath = "profile", ReportPath = "report", InstallRoot = "root", Recent = new[] { "recent" } };
+        var reset = SettingsWizardDraftPolicy.ResetAppearance(customised);
+        Check(reset.Language == baseline.Language && reset.Theme == baseline.Theme &&
+            reset.Density == baseline.Density && reset.ReducedMotion == baseline.ReducedMotion &&
+            reset.CSharpHlsRequestedMode == UiCSharpHlsModePreference.Invalid &&
+            reset.ProfilePath == customised.ProfilePath && reset.ReportPath == customised.ReportPath &&
+            reset.InstallRoot == customised.InstallRoot && reset.Recent.SequenceEqual(customised.Recent),
+            "appearance reset never changes HLS intent, paths or Recent");
+        var cleared = SettingsWizardDraftPolicy.ClearPathHint(customised, "profile");
+        Check(cleared.ProfilePath is null && cleared.ReportPath == customised.ReportPath &&
+            cleared.InstallRoot == customised.InstallRoot &&
+            SettingsWizardDraftPolicy.ClearPathHint(customised, "report").ReportPath is null &&
+            SettingsWizardDraftPolicy.ClearPathHint(customised, "root").InstallRoot is null &&
+            ReferenceEquals(SettingsWizardDraftPolicy.ClearPathHint(customised, "unknown"), customised) &&
+            cleared.CSharpHlsRequestedMode == customised.CSharpHlsRequestedMode,
+            "clear stages only the chosen local hint and unknown kind is a no-op");
+        Check(SettingsCategoryPolicy.ConflictLabel(nameof(UiUserPreferences.Theme), UiLanguage.Russian) == "Тема" &&
+            SettingsCategoryPolicy.ConflictLabel(nameof(UiUserPreferences.ProfilePath), UiLanguage.English) == "Profile path" &&
+            SettingsCategoryPolicy.ConflictLabel("untrusted", UiLanguage.English) == "Unknown settings field",
+            "conflict names are localized from fixed field identifiers only");
+        Check(SettingsCategoryPolicy.Search("сброс внешнего вида").SequenceEqual(new[] { 1 }) &&
+            SettingsCategoryPolicy.Search("clear path hint").SequenceEqual(new[] { 3 }),
+            "search finds actual new staged actions");
         return checks;
     }
 }
