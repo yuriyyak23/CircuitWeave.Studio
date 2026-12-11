@@ -38,6 +38,9 @@ internal static class BlockedModePreferenceScenario
             AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
         }
         Checkpoint();
+        string preferencePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "CircuitWeaveStudio", "uiv2-preferences.v1.json");
+        var savedBytes = ObservePreferenceBytes(preferencePath);
         OpenPreferences(shell, openSettings, exerciseSearch: true);
         AssertSelection(shell, LegacyEn, false, false);
         if (viewportCase is not null)
@@ -83,6 +86,15 @@ internal static class BlockedModePreferenceScenario
         // Repeat the English picker to observe that another browse is possible.
         CancelPublicationPickerWithDraft(shell, "Qualification", false, 2, Checkpoint);
         NavigateCategory(shell, "Appearance", "Interface preferences", russian: false);
+        var appearance = ObserveAppearance(shell);
+        string draftTheme = appearance.Theme == "Dark" ? "Light" : "Dark";
+        string draftDensity = appearance.Density == "Compact" ? "Comfortable" : "Compact";
+        SelectAppearanceItem(shell, "Theme", appearance.Theme, draftTheme);
+        SelectAppearanceItem(shell, "Visual density", appearance.Density, draftDensity);
+        if (ObserveAppearance(shell) != (draftTheme, draftDensity))
+            throw new InvalidOperationException("Staged appearance selectors did not retain both choices.");
+        Checkpoint();
+        RequirePreferenceBytes(preferencePath, savedBytes, "appearance draft");
         SelectRussianLanguage(shell);
         NavigateCategory(shell, "C# / HLS", "Запрашиваемый маршрут C# HLS · только локальная настройка", russian: true);
         AssertSelection(shell, "Qualification", true, true);
@@ -100,13 +112,19 @@ internal static class BlockedModePreferenceScenario
         Invoke(shell, "Отменить изменения настройки; сохранить принятую публикацию");
         RequireSettingsClosed(shell);
         Checkpoint();
+        RequirePreferenceBytes(preferencePath, savedBytes, "RU draft cancellation");
 
         // Reopening, not merely seeing the old status bar, checks draft discard.
         OpenPreferences(shell, openSettings);
         AssertSelection(shell, LegacyEn, false, false);
+        NavigateCategory(shell, "Appearance", "Interface preferences", russian: false);
+        if (ObserveAppearance(shell) != appearance)
+            throw new InvalidOperationException("Cancel failed to restore saved appearance selection.");
         Invoke(shell, "Discard setup changes; preserve accepted publication");
         RequireSettingsClosed(shell);
         Checkpoint();
+        RequirePreferenceBytes(preferencePath, savedBytes, "reopen and discard");
+        Console.WriteLine("INFO native appearance draft Theme/Density selections restored after Cancel and reopen; local preference byte identity unchanged at checkpoints. No rendered-theme or restart claim.");
         Console.WriteLine("PASS scoped English mode-row keyboard traversal/activation after UIA anchor, EN/RU UIA draft and cancellation, sample status-bar retention; no new known EDA process at checkpoints.");
         if (expectedHighContrast is bool verifiedContrast)
             Console.WriteLine("PASS scoped EN/RU mode-row UIA semantic checks with observed system High Contrast=" + verifiedContrast + " at checkpoints.");
@@ -579,6 +597,110 @@ internal static class BlockedModePreferenceScenario
         WaitUntil(() => SettingsSearch(shell).Current.Value == "" &&
             categories.All(category => CountCategory(category) == 1), "category click restores unfiltered navigation");
         Console.WriteLine("INFO Settings category search: negative result, exact HLS result, direct selection and restored category list.");
+    }
+
+    // Read-only, bounded observation after initial sample admission. A missing
+    // file is distinct from an unreadable or oversized one. No fixture creation,
+    // permission change, file repair, or preference writer in the QA helper.
+    private sealed record PreferenceBytes(bool Exists, long Length, string? Sha256);
+
+    private static PreferenceBytes ObservePreferenceBytes(string path)
+    {
+        try
+        {
+            using FileStream stream = File.OpenRead(path);
+            if (stream.Length is < 0 or > 16 * 1024)
+                throw new InvalidDataException("Preference file outside bounded QA observation.");
+            byte[] bytes = new byte[checked((int)stream.Length)];
+            stream.ReadExactly(bytes);
+            if (stream.ReadByte() != -1)
+                throw new InvalidDataException("Preference file changed during observation.");
+            return new(true, bytes.Length, Convert.ToHexString(SHA256.HashData(bytes)));
+        }
+        catch (FileNotFoundException) { return new(false, 0, null); }
+        catch (DirectoryNotFoundException) { return new(false, 0, null); }
+    }
+
+    private static void RequirePreferenceBytes(string path, PreferenceBytes expected, string checkpoint)
+    {
+        if (ObservePreferenceBytes(path) != expected)
+            throw new InvalidOperationException("Local preference bytes changed during " + checkpoint);
+        Console.WriteLine("INFO preference byte checkpoint: " + checkpoint +
+            "; exists=" + expected.Exists + "; length=" + expected.Length + "; SHA-256=" +
+            (expected.Sha256 ?? "Absent"));
+    }
+
+    private static AutomationElement AppearanceCombo(AutomationElement shell, string name)
+    {
+        RequireForeground(shell);
+        AutomationElement[] combos = NamedControls(shell, ControlType.ComboBox, name);
+        if (combos.Length != 1 || !combos[0].Current.IsEnabled)
+            throw new InvalidOperationException("Expected unique enabled native appearance selector: " + name);
+        return combos[0];
+    }
+
+    private static string SelectedAppearanceItem(AutomationElement shell, string name)
+    {
+        AutomationElement combo = AppearanceCombo(shell, name);
+        if (!combo.TryGetCurrentPattern(SelectionPattern.Pattern, out object pattern))
+            throw new InvalidOperationException("Missing native SelectionPattern: " + name);
+        AutomationElement[] selected = ((SelectionPattern)pattern).Current.GetSelection();
+        if (selected.Length != 1 || selected[0].Current.ProcessId != shell.Current.ProcessId ||
+            !selected[0].TryGetCurrentPattern(SelectionItemPattern.Pattern, out object item) ||
+            !((SelectionItemPattern)item).Current.IsSelected)
+            throw new InvalidOperationException("Expected one actual selected appearance item: " + name);
+        return selected[0].Current.Name;
+    }
+
+    private static (string Theme, string Density) ObserveAppearance(AutomationElement shell)
+    {
+        RequireCategory(shell, "Appearance", "Interface preferences", russian: false);
+        string theme = SelectedAppearanceItem(shell, "Theme");
+        string density = SelectedAppearanceItem(shell, "Visual density");
+        if (theme is not ("System" or "Light" or "Dark") ||
+            density is not ("Comfortable" or "Balanced" or "Compact"))
+            throw new InvalidOperationException("Unexpected appearance selection vocabulary.");
+        return (theme, density);
+    }
+
+    private static void SelectAppearanceItem(AutomationElement shell, string name, string before, string after)
+    {
+        RequireForeground(shell);
+        if (before == after || SelectedAppearanceItem(shell, name) != before)
+            throw new InvalidOperationException("Appearance selector baseline changed: " + name);
+        AutomationElement combo = AppearanceCombo(shell, name);
+        if (combo.Current.IsOffscreen && combo.TryGetCurrentPattern(ScrollItemPattern.Pattern, out object scroll))
+            ((ScrollItemPattern)scroll).ScrollIntoView();
+        RequireForeground(shell);
+        if (combo.Current.IsOffscreen || !combo.Current.IsEnabled ||
+            !combo.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out object expand) ||
+            ((ExpandCollapsePattern)expand).Current.ExpandCollapseState != ExpandCollapseState.Collapsed)
+            throw new InvalidOperationException("Expected reachable collapsed appearance ComboBox: " + name);
+        ((ExpandCollapsePattern)expand).Expand();
+        WaitUntil(() => NamedControls(combo, ControlType.ListItem, after).Length == 1,
+            "exact appearance item " + name + "/" + after);
+        AutomationElement item = NamedControls(combo, ControlType.ListItem, after).Single();
+        RequireForeground(shell);
+        if (!item.Current.IsEnabled || item.Current.IsOffscreen ||
+            !item.TryGetCurrentPattern(SelectionItemPattern.Pattern, out object selection))
+            throw new InvalidOperationException("Appearance item not reachable/selectable: " + name);
+        ((SelectionItemPattern)selection).Select();
+        WaitUntil(() => SelectedAppearanceItem(shell, name) == after,
+            "actual selected appearance item " + name + "/" + after);
+        // Some providers leave the drop-down open after UIA selection. Close only
+        // the same owned selector, never send a global key or use another control.
+        AutomationElement live = AppearanceCombo(shell, name);
+        if (!live.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out object liveExpand))
+            throw new InvalidOperationException("Appearance selector lost expansion pattern.");
+        var state = (ExpandCollapsePattern)liveExpand;
+        if (state.Current.ExpandCollapseState == ExpandCollapseState.Expanded)
+        {
+            RequireForeground(shell);
+            state.Collapse();
+        }
+        WaitUntil(() => AppearanceCombo(shell, name).TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out object p) &&
+            ((ExpandCollapsePattern)p).Current.ExpandCollapseState == ExpandCollapseState.Collapsed &&
+            SelectedAppearanceItem(shell, name) == after, "closed selected appearance ComboBox");
     }
 
     private static void SelectRussianLanguage(AutomationElement shell)
