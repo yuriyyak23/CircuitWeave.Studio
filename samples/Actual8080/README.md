@@ -2,6 +2,10 @@
 
 This directory pins the freshest available run `20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd` and its three current ToolBridge RTL candidates (GetLow, GetHigh, GetValue). It is an **evidence-only CandidateOnly snapshot**, not an imported/qualified Studio project.
 
+## Separate current GetLow project
+
+The latest [Studio-owned GetLow project](../../artifacts/csharp-hls/actual8080/20261210T235016015Z-741b85c47a574195bf773a40a6e57e14/studio.project.json) was assembled from Core run `20261210T235016015Z-741b85c47a574195bf773a40a6e57e14`. The ordinary StudioWorkspaceLoader accepted it as `CandidateOnly / StructuralOnly` with selected top `get_low_u16`. The [loader recheck](../../artifacts/csharp-hls/actual8080/20261210T235016015Z-741b85c47a574195bf773a40a6e57e14-loader-recheck.json) pins the manifest and all 30 artifacts and records refusal, cancellation and last-good replay. The project is addressed by its own manifest. The default sample opener still resolves the separately pinned b107 project below.
+
 ## State
 
 - Fresh source tree SHA-256: `66988f2a678119c513af14c995aa9c569d77fc5916e46e06c0eaba0a08400805`; captured `Utils.cs`: 2,501 bytes, SHA-256 `1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6`.
@@ -39,9 +43,9 @@ Both Actual8080 openers use separator-aware canonical path containment checks an
 
 ## Physical design runtime status · 2026-12-11
 
-The latest Studio physical-design attempt is blocked before synthesis: the configured WSL Yosys runtime under `samples/HybridCPU/yosys-wsl-runtime` is incomplete (`usr/bin` is missing), and the configured OpenROAD WSL runtime directory is absent. The Yosys lock lists 304 files; the available runtime tree does not satisfy those pins. No Yosys/OpenROAD result was produced, and this note does not claim an EDA run.
+The pinned-runtime audit and repair preflight both exited 2. Windows CIRCT and Icarus executable/runtime pins matched. The WSL Yosys lock matched 27 of 304 files, with 18 missing and 259 differing in both length and SHA-256. The WSL nextpnr lock pin and the Windows nextpnr Python-tree digest differed. The configured WSL OpenROAD and OpenSTA runtime directories were unavailable. See the [audit](../../artifacts/runtime-tools-audit/20261211-8080-eb3c836/u0-20261211-audit.json) and [repair preflight](../../artifacts/runtime-tools-audit/20261211-8080-eb3c836/u0-20261211-repair-preflight.json).
 
-Keep `yosys-wsl-runtime.lock.json`, the OpenROAD runtime lock, and all expected hashes unchanged. The toolchain owner must recover the exact pinned package/source, restore the configured runtime directories, and verify every locked path, byte length, and SHA-256 before retrying. Do not substitute system/WSL binaries or refresh pins from them. Once restored, `pwsh -NoProfile -File samples/HybridCPU/Run-YosysWslExperiment.ps1` checks the Yosys runtime lock and runs its separate structural smoke fixture; it is not the Actual8080 physical-design flow. Retry that flow from Studio only after both configured Yosys and OpenROAD runtimes pass their existing lock and identity checks. Until then, physical-design synthesis and implementation remain `Blocked` / `NotRun`.
+Runtime repair remains `EvidenceUnavailable`. The external-toolchain owner needs the exact packages with the expected archive SHA-256 and full per-file length/SHA-256 maps. Retry the runtime audit after restoration, then run target-specific synthesis, implementation and timing with the applicable constraints. The Yosys structural smoke command `pwsh -NoProfile -File samples/HybridCPU/Run-YosysWslExperiment.ps1` has its own fixture. Actual8080 physical design remains `Blocked`, and its synthesis and implementation are `NotRun`.
 
 ## Fresh GetLow default and historical method candidates · 2026-12-11
 

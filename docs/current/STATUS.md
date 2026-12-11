@@ -1,5 +1,11 @@
 # Current Studio status
 
+## Current GetLow candidate loader recheck · 2026-12-11
+
+The ordinary StudioWorkspaceLoader on Studio `1f120496` accepted the new [immutable project](../../artifacts/csharp-hls/actual8080/20261210T235016015Z-741b85c47a574195bf773a40a6e57e14/studio.project.json) for Core run `20261210T235016015Z-741b85c47a574195bf773a40a6e57e14` as `StructuralOnly`. It pinned 30 artifacts, selected `get_low_u16` and verified the exact 263 B ToolBridge RTL. The 11,644 B manifest SHA-256 is `8fd43b3b3acaa4c74753e31bf44bee756ec0cb9fd951f169748e63347b35ce19`. Corrupt RTL was refused, cancellation propagated, and the previous accepted publication reopened with its identical manifest. All five earlier sample pointer pins matched. See the [loader recheck](../../artifacts/csharp-hls/actual8080/20261210T235016015Z-741b85c47a574195bf773a40a6e57e14-loader-recheck.json).
+
+Studio owns this CandidateOnly publication. The production Core receipt is `EvidenceUnavailable` and Core atomic publication is `NotRun`. Canonical HWIR is `NotRun` after strict `HWI0301`, source revision is `NotEstablished`, signed Source→RTL is `Unmapped`, and the native GUI gate is `NotRun`.
+
 ## Fresh 8080 exact Csc capture · 2026-12-10
 
 The freshest indexed exact Csc capture is `20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd` on SDK 11.0.101, selecting `emu8080.Core.Utils.GetLow(System.UInt16):System.Byte` as CandidateOnly. The exact S0 replay passed; analyzer crosswalk remains Refused/Incomplete, accepted zero-output and generator callbacks are NotEstablished, and strict mode still refuses with CWHLS1017 (exit 2, no request). Canonical HWIR remains NotRun. A separate fresh run-bound CandidateOnly RTL emission and independent verification now exist, as recorded below. Core publication remains NotRun; the ordinary Studio loader returned `StructuralOnly` for a separate r2 project projection, also recorded below. The [8080 evidence index](../../samples/HybridCPU/Intel8080-current-evidence-v1.json) retains the separate r6 published bundle as historical.

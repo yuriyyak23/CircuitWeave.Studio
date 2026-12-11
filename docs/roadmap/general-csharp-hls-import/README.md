@@ -46,6 +46,14 @@ Studio lets a user select a C# solution or project, configuration and HLS profil
 | CircuitWeave Studio | Wizard, host launch, contract reading and opening the atomic publication through the ordinary loader. |
 | HardwareBridge | Capture/inventory adapter where compatible with the approved shared contract. |
 
+## Семантическая граница
+
+HardwareBridge records observed project/compiler inputs and capture coverage. Core reconstructs the exact Roslyn compilation from frozen bytes, binds the owned symbol, applies typed hardware intent and companions, and owns semantic lowering. Studio reads and presents versioned Core outputs. Syntax navigation and source display do not make Studio a second compiler; capture metadata does not establish C# meaning or admission.
+
+Behavioral, effect, temporal, and schedule representations discussed for future phases are Core-owned design work. An internal Behavioral IR would not by itself create a public interchange schema. Any consumer-facing projection needs a versioned contract and reader compatibility decision before a writer/host rollout. The existing HWIR contract and strict legacy route remain in force until an explicit decision changes them. Unknown required versions or requested/effective mode mismatches refuse; cancellation or refusal preserves the last accepted Studio workspace.
+
+Source-to-RTL links are presented only when producer evidence binds the exact declaration and endpoint to the published bytes. Missing links remain `Unmapped`; Studio does not infer them from method names or reconstructed syntax.
+
 ## План работ
 
 Фазовые документы описывают acceptance criteria и остаются планом. Предложенный roadmap M0–M14 помогает упорядочить задачи, но сам по себе не утверждает архитектурные изменения.
@@ -65,5 +73,7 @@ Studio lets a user select a C# solution or project, configuration and HLS profil
 Публикация пригодна к передаче только если единые manifest и bounded receipt связывают request SHA, producer identity, captured sources и inventory, canonical HWIR digest, фактически созданный RTL candidate и все artifact digests. Canonical HWIR digest и preview SHA — разные домены. Отсутствующие или неоднозначные lineage links остаются `Unmapped`. Успех producer не означает независимую проверку RTL или пригодность target.
 
 Для M2–M4 и M10–M14 сначала проверять действующие ADR. Предлагать новый IR, timing, memory, scheduling, cache или архитектурную миграцию через ADR с invariants, совместимостью, отказами и критериями проверки.
+
+Studio displays benchmark evidence with its pinned publication, tool identity, and declared scope. Loader/render/replay timing is separate from Core semantic correctness and hardware performance. Source-shape equivalence and non-8080 benchmark criteria belong to the [Core semantic-slice plan](../../../../CircuitWeave-main/docs/roadmap/unified-refactoring/02_HARDWAREBRIDGE.md); raw graph hashes need match only where a declared normal form promises that identity. These are acceptance criteria, not claims about current implementation or approved architecture.
 
 Для Studio acceptance использовать non-WinUI ToolProviders, Integration readers и Smoke gates.
