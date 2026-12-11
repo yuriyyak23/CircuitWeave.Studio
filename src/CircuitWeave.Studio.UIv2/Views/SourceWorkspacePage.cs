@@ -222,8 +222,13 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             });
         }
 
+        var selectionSession = Props.Session;
+        long selectionRevision = Props.Revision;
         void Select(SourceOutlineEntry entry)
         {
+            if (!ReferenceEquals(selectionSession, Props.Session) ||
+                selectionRevision != Props.Revision)
+                return;
             if (Props.Stale)
             {
                 setNotice("Stale publication: revalidate before a new file selection.");
@@ -244,11 +249,16 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
                 }
                 : editor.OpenDocument(openedIdentity, entry);
             Save(next);
-            if (openedIdentity is not null &&
-                next.ActiveDocumentKey != SourceOpenDocument.KeyFor(openedIdentity))
-                return; // The bounded tab limit refused this file; preserve old inspector.
+            string? requestedDocumentKey = openedIdentity is null
+                ? null : SourceOpenDocument.KeyFor(openedIdentity);
+            if (requestedDocumentKey is not null &&
+                (next.ActiveDocumentKey != requestedDocumentKey || next.SelectedKey != entry.Key))
+                return; // Exact file/member open refused; preserve old inspector and outline.
             Props.ShowSourceDetails(SourceWorkspaceSelection.Capture(
-                Props.Session, Props.Revision, entry));
+                selectionSession, selectionRevision, entry));
+            if (SourceWorkspaceLayoutProjection.ShouldRevealEditorAfterOpen(viewportWidth,
+                requestedDocumentKey, next.ActiveDocumentKey, entry.Key, next.SelectedKey))
+                setCompactOutlineSelected(false);
         }
 
         void ActivateTab(SourceOpenDocument tab)

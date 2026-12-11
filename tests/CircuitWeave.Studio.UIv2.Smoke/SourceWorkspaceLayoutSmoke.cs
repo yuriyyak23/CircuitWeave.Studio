@@ -49,6 +49,18 @@ internal static class SourceWorkspaceLayoutSmoke
         Check(!SourceWorkspaceLayoutProjection.TryResizePreference(300, 300.25, 1200, out _) &&
             SourceWorkspaceLayoutProjection.TryResizePreference(300, 308, 1200, out double keyboard) &&
             keyboard == 308, "subpixel noise ignored but keyboard step persists");
+        Check(SourceWorkspaceLayoutProjection.ShouldRevealEditorAfterOpen(420,
+                "file-key", "file-key", "member-A", "member-A") &&
+            !SourceWorkspaceLayoutProjection.ShouldRevealEditorAfterOpen(760,
+                "file-key", "file-key", "member-A", "member-A"),
+            "only compact layout reveals editor after exact file/member open");
+        Check(!SourceWorkspaceLayoutProjection.ShouldRevealEditorAfterOpen(420,
+                null, null, "member-A", "member-A") &&
+            !SourceWorkspaceLayoutProjection.ShouldRevealEditorAfterOpen(420,
+                "new-file", "old-file", "member-A", "member-A") &&
+            !SourceWorkspaceLayoutProjection.ShouldRevealEditorAfterOpen(420,
+                "file-key", "file-key", "member-A", "member-B"),
+            "metadata-only, refused file and wrong member retain outline");
         return checks;
     }
 }
