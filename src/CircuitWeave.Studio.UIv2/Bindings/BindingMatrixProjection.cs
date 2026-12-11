@@ -58,16 +58,27 @@ public sealed record BindingRowSelection(ArtifactDocumentIdentity Document, stri
     public BindingMatrixRow? Resolve(BindingMatrixSnapshot? snapshot, long revision)
     {
         if (snapshot is null || snapshot.Availability != BindingMatrixAvailability.Inspected ||
-            ViewKind != "bindings-contract" ||
+            snapshot.Rows.Count > BindingMatrixProjection.MaxRows ||
+            string.IsNullOrWhiteSpace(BindingId) || ViewKind != "bindings-contract" ||
             !Document.IsCurrent(snapshot.ProjectId, revision,
                 snapshot.ManifestArtifactId, snapshot.ManifestSha256) ||
             !string.Equals(LockArtifactId, snapshot.LockArtifactId, StringComparison.Ordinal) ||
             !string.Equals(LockSha256, snapshot.LockSha256, StringComparison.OrdinalIgnoreCase))
             return null;
-        return snapshot.Rows.SingleOrDefault(row =>
-            string.Equals(row.BindingId, BindingId, StringComparison.Ordinal) &&
-            string.Equals(row.ManifestArtifactId, Document.ArtifactId, StringComparison.Ordinal) &&
-            string.Equals(row.ManifestSha256, Document.Sha256, StringComparison.OrdinalIgnoreCase));
+        // A malformed display projection must not throw or pick the first duplicate.
+        // Every row belongs to this one accepted manifest, even unrelated rows.
+        BindingMatrixRow? match = null;
+        foreach (BindingMatrixRow row in snapshot.Rows)
+        {
+            if (row is null ||
+                !string.Equals(row.ManifestArtifactId, Document.ArtifactId, StringComparison.Ordinal) ||
+                !string.Equals(row.ManifestSha256, Document.Sha256, StringComparison.OrdinalIgnoreCase))
+                return null;
+            if (!string.Equals(row.BindingId, BindingId, StringComparison.Ordinal)) continue;
+            if (match is not null) return null;
+            match = row;
+        }
+        return match;
     }
 }
 

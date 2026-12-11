@@ -68,6 +68,22 @@ internal static class BindingMatrixChecks
             "S02 changing accepted lock SHA clears exact Inspector selection");
         check((selection with { Document = selection.Document with { Sha256 = b } })
             .Resolve(matrix, 3) is null, "S02 wrong manifest hash refused");
+        var selectedRow = matrix.Rows[0];
+        check(selection.Resolve(matrix with { Rows = [selectedRow, selectedRow] }, 3) is null,
+            "S02 duplicate selected rows refuse instead of throwing");
+        check(selection.Resolve(matrix with { Rows = [selectedRow,
+            selectedRow with { ManifestSha256 = b }] }, 3) is null,
+            "S02 duplicate binding ID in another digest domain refuses");
+        var unrelatedRow = selectedRow with
+        { Entry = selectedRow.Entry with { BindingId = "other" } };
+        check(selection.Resolve(matrix with { Rows = [selectedRow, unrelatedRow] }, 3) == selectedRow &&
+            selection.Resolve(matrix with { Rows = [selectedRow,
+                unrelatedRow with { ManifestArtifactId = "other-manifest" }] }, 3) is null,
+            "S02 valid sibling permits selection but mixed manifest sibling refuses");
+        check(selection.Resolve(matrix with { Rows = Enumerable.Repeat(selectedRow,
+                BindingMatrixProjection.MaxRows + 1).ToArray() }, 3) is null &&
+            (selection with { BindingId = "" }).Resolve(matrix, 3) is null,
+            "S02 over-budget and blank selection refuse");
         check(Load(report with { ManifestContentSha256 = b }).Availability ==
             BindingMatrixAvailability.Stale, "S02 manifest re-read drift blocked");
         check(Load(report with { LockContentSha256 = a }).Availability ==
