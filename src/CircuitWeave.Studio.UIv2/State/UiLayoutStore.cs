@@ -165,6 +165,7 @@ public static class UiLayoutStore
     public static bool TrySave(UiLayoutProfile profile)
     {
         string? temporary = null;
+        bool ownsTemporary = false;
         try
         {
             if (!IsValid(profile)) return false;
@@ -179,6 +180,7 @@ public static class UiLayoutStore
                 ".uiv2-docs-" + Guid.NewGuid().ToString("N") + ".tmp");
             using (FileStream stream = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
+                ownsTemporary = true;
                 byte[] bytes = new UTF8Encoding(false, true).GetBytes(json);
                 stream.Write(bytes);
             }
@@ -192,7 +194,7 @@ public static class UiLayoutStore
         { return false; }
         finally
         {
-            if (temporary is not null)
+            if (ownsTemporary && temporary is not null)
                 try { File.Delete(temporary); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
                     System.Security.SecurityException) { }
