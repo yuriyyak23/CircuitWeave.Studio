@@ -127,7 +127,12 @@ internal static class NativeNoProjectScenario
         {
             Owner();
             Search().SetValue(value);
-            Wait(() => Search().Current.Value == value, "exact command query");
+            Wait(() =>
+            {
+                AutomationElement? edit = Named(ControlType.Edit, SearchName);
+                return edit is not null && edit.TryGetCurrentPattern(ValuePattern.Pattern, out object pattern) &&
+                    ((ValuePattern)pattern).Current.Value == value;
+            }, "exact command query");
         }
         void RequireCommand(string query, bool enabled)
         {
