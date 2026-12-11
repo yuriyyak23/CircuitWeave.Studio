@@ -1,5 +1,45 @@
 # 09 — Живая матрица остатка и доказательств
 
+## Shared-seam integration review · 2026-12-11 UTC
+
+Studio `f2a12fb99ac16fefed38a1474d3e4026fd224caa`, tree `5875580b753e668438af64e7f9db58e2263097ce`, Core `4e63e4fb995906f4b5d0f14f380a015b0fe70ef2`, HB `30a230584249baeb53481a320b131bedbc1901c3`. #283 merged dd27f249ceec6a40877ab1f2571fb161426db013. All #271–289 merged, every changed path's blob SHA compared with the combined tree: 53/53 exact matches, no overwritten candidate files. This is retention, not proof of correct execution.
+
+| PR | Existing scope / implementation reviewed | Retained files / evidence |
+|---|---|---|
+| #271 | S01 width preference under clamped viewport | 3/3; registered layout smoke |
+| #272 | UX1/2 density + bilingual trust | 4/4; common smoke uninvoked |
+| #273 | S08 passive report memo + membership | 3/3; registered physical smoke |
+| #274 | TOOL bounded passive batch + typed observations | 3/3; registered profile smoke, root seam absent |
+| #275 | QA RTL/waveform benchmark | 1/1; two helper methods not invoked |
+| #276 | S03 last-window scan and cancellation | 2/2; registered graph smoke |
+| #277 | QA passive Tool Center scenario | 1/1; helper not invoked |
+| #278 | S05 indexed coverage and column bound | 2/2; registered RTL smoke |
+| #279 | SET three-way plan, optional Apply, native selectors | 3/3; registered Settings smoke, root seam absent |
+| #280 | S06 waveform export picker ownership | 3/3; registered waveform smoke |
+| #281 | OPS bounded diagnostics and exact lane projection | 4/4; OPS smoke uninvoked, root seam absent |
+| #282 | DESIGN theme observer lifetime/HC fallback | 1/1; native lifecycle NotRun |
+| #283 | COORD previous evidence and owner handoffs | 3/3; docs only |
+| #284 | SHELL command availability and visible Enter | 4/4; registered overview smoke; prior presentation issue addressed |
+| #285 | S02 duplicate/mixed binding selection refusal | 2/2; registered binding smoke |
+| #286 | WORKSPACE current object/stage inspector | 4/4; standalone smoke not invoked in inspected workflows |
+| #287 | WORKSPACE history/split/focus normalization | 6/6; standalone smoke not invoked in inspected workflows |
+| #288 | QA direct category selectors and actual tab closure | 1/1; existing entrypoint, no old wizard Next/Back |
+| #289 | S07 report read owner/cancel/scope | 3/3; registered evidence smoke |
+
+CI evidence: prior bf3fa816 [Windows run 48890572573/job 150355713391](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/48890572573/job/150355713391) Passed, including native harness compile; [external 48890572539](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/48890572539) Cancelled. Current exact [Windows 48893664064](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/48893664064) and [external 48893663691](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/48893663691) queued at observation. Do not transfer PASS. Upstream pins unchanged; earlier CI blockers remain open. No new native execution, independent producer receipt, or measured speedup.
+
+Cross-slice findings on exact combined source (static, not reproduced runtime failures):
+- Settings: [root L2321–2326](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/f2a12fb99ac16fefed38a1474d3e4026fd224caa/src/CircuitWeave.Studio.UIv2/Application/StudioRoot.cs#L2321-L2326) does not supply optional SettingsCommitControls from #279; L361–372 saves whole draft; L1122–1123 and L1853–1856 independently save Recent/profile. Thus real Apply and conflict-aware durable commit not yet active. Need one authoritative preference write boundary, baseline/current, successful durable completion, latest external fields and failure/close handling. #292 local follow-up open; do not duplicate.
+- OPS: root L2410 supplies only Session/Message; optional Operations/RequestCancel/Language never connected. Build from existing exact lane state, check live MatchesCancelable and dispatch existing cancel callback; no new runner.
+- TOOL: root L1550–1570/L2304–2305 retains per-pin InspectPinnedAsync; #274 bounded batch remains a local seam, no root action. Use existing InspectPin lane, profile epoch, explicit user action, cancellation/deadlines, exact identity/terminal delivery; no active probe or approval.
+- LIFE: root L1998–2055 sequential cancellation may short-circuit remaining owners; unbounded drain and physical dispatcher rejection L1257–1296 unresolved. Explorer/Output/Inspector dispatch TryEnqueue results unclassified. Preserve UI thread and quarantine, separate local delivery retry/retirement from shared lifecycle; no claim of cleanup before actual terminal evidence.
+- DESIGN: #272 DensityMetrics present; Settings L56–57 still local spacing switch; StatusBar L8–21 hardcoded EN, root lacks language. Coordinate #291 shared palette and consumer work with QA; no trust/authority change.
+- BASE: default pure Program lacks CommonUiLocalizationSmoke (158 planned checks) and OperationPresentationSmoke; pure csproj lacks linked actual OperationPresentation.cs. Three isolated ProjectExplorer/ObjectInspector/DocumentWorkspace Smoke projects not invoked in ui-v2-windows.yml or external-tools-gates.yml. Link actual production projection and test bridge, do not duplicate logic. Preserve negative checks, explicitly run and record each suite. Previous isolation receipt registration gap also remains to recheck.
+- QA: #288 source now uses exact category/selected tab/closure; SelectRussianLanguage L584–620 handles old button or #279 native ComboBox uniquely. Static regression recovery, not native PASS. Shared NativeE2E Program lacks calls to startup, HWIR, unmapped-definition, RTL, waveform and passive Tool Center helpers (six cases). Explicit opt-in registrations and exact pinned Windows evidence required.
+- EXT15: [selector L30–31](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/f2a12fb99ac16fefed38a1474d3e4026fd224caa/eng/packaging/Select-EXT15UiV2Payload.ps1#L30-L31) requires 2.7.0; [UIv2 csproj L17](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/f2a12fb99ac16fefed38a1474d3e4026fd224caa/src/CircuitWeave.Studio.UIv2/CircuitWeave.Studio.UIv2.csproj#L17) pins 2.7.2. Prior failure job 150223310944; current packaging job 150366512610 queued. Strict exact restored identity/selftest fix by BASE, not wildcard or dependency rollback.
+
+Six existing owner threads updated (links in 11); no new work-package ID, no cross-owner production writes, no I/R grant. Current review did not execute builds or native tests independently.
+
 ## Post-merge code review · 2026-12-11 UTC
 
 Studio `bf3fa8169bc67a60878c3faa27b1e399f83edf1b`, tree `77f64a7af15a22eb941ed878b75aa2a19a50d6a2`; Core `4e63e4fb995906f4b5d0f14f380a015b0fe70ef2`; HB `30a230584249baeb53481a320b131bedbc1901c3`. #264 merged at bd6ffbc9203acaa42001b796a03300132b06d458. Compared each PR file's blob SHA with the recursive tree; 23/23 exact matches across these disjoint PRs, no overwrite of their changed files at this head. This is byte-retention evidence, not proof of correct behavior.
