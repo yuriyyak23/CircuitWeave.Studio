@@ -194,7 +194,7 @@ internal static class HwirDirectedLayout
     }
 
     internal static Viewport Fit(HwirGraphProjection.Slice slice,
-        double availableWidth, double availableHeight)
+        double availableWidth, double availableHeight, bool compactOverview = false)
     {
         if (slice.Nodes.Count == 0) return new(1, 0, 0);
         availableWidth = double.IsFinite(availableWidth) && availableWidth > 0 ? availableWidth : 980;
@@ -202,6 +202,16 @@ internal static class HwirDirectedLayout
         double minX = slice.Nodes.Min(n => n.X), minY = slice.Nodes.Min(n => n.Y);
         double maxX = slice.Nodes.Max(n => n.X + NodeWidth);
         double maxY = slice.Nodes.Max(n => n.Y + NodeHeight);
+        // Fit the same bounded routed polylines as Draw, not only node cards.
+        // Include hidden overview edges conservatively so revealing them does not clip.
+        foreach (HwirGraphProjection.PlacedEdge edge in slice.Edges)
+            foreach (Point point in Route(edge, compactOverview))
+            {
+                minX = Math.Min(minX, point.X);
+                minY = Math.Min(minY, point.Y);
+                maxX = Math.Max(maxX, point.X);
+                maxY = Math.Max(maxY, point.Y);
+            }
         double width = maxX - minX, height = maxY - minY;
         double horizontalMargin = Math.Min(38, availableWidth * 0.15);
         double verticalMargin = Math.Min(38, availableHeight * 0.15);
