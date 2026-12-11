@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.UIv2.Bindings;
 using CircuitWeave.Studio.UIv2.Navigation;
@@ -19,48 +20,117 @@ internal sealed record ObjectInspectorProps(
     SourceWorkspaceSelection? Source, long Revision, WorkbenchView Active,
     BindingMatrixSnapshot? Bindings, BindingRowSelection? SelectedBinding, bool Stale);
 
-internal sealed record ObjectInspectorSelectionIdentity(
-    StudioWorkspaceSession? Session, string? NodeId);
-
 internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
 {
+    private sealed record GraphRequest(StudioWorkspaceSession Session, long Revision, string NodeId);
+    private sealed record GraphResult(GraphRequest Request, ObjectInspectorProjection.Facts? Facts,
+        ExactSourceTarget? Association, ExactSourceTarget? Definition, string? Error);
+
+    private readonly ConditionalWeakTable<StudioWorkspaceSession, object> _scopes = new();
+    private readonly SemaphoreSlim _graphGate = new(1, 1);
+    private GraphRequest? _activeRequest;
+
     public override Element Render()
     {
-        // Memoized for the accepted session and exact selected ID: no whole graph
-        // scans on unrelated UI renders, no filesystem reads or guessed relations.
-        ObjectInspectorSelectionIdentity selectionIdentity = UseMemo(
-            () => new ObjectInspectorSelectionIdentity(Props.Session, Props.NodeId),
-            Props.Session, Props.NodeId);
-        (StudioGraphNode? Node, bool Ambiguous, StudioGraphEdge[] Edges, ExactSourceTarget? Association) facts = UseMemo(() =>
+        StudioWorkspaceSession? session = Props.Session;
+        object? scope = session is null ? null : _scopes.GetValue(session, static _ => new object());
+        long revision = Props.Revision;
+        string? nodeId = Props.NodeId;
+        bool graphActive = Props.Active == WorkbenchView.Hwir && !Props.Stale &&
+            session is not null && revision >= 0 && !string.IsNullOrWhiteSpace(nodeId);
+        GraphRequest? request = UseMemo(() => graphActive && session is not null && nodeId is not null
+            ? new GraphRequest(session, revision, nodeId) : null,
+            scope, revision, nodeId, graphActive);
+        (GraphResult? graphResult, Action<GraphResult?> setGraphResult) = UseState<GraphResult?>(null);
+
+        UseEffect(() =>
         {
-            StudioGraphSnapshot? graph = Props.Session?.Graph;
-            StudioGraphNode[] matches = graph?.Nodes.Where(n => n.Id == Props.NodeId).Take(2).ToArray()
-                ?? Array.Empty<StudioGraphNode>();
-            StudioGraphNode? node = matches.Length == 1 ? matches[0] : null;
-            StudioGraphEdge[] incident = node is null ? Array.Empty<StudioGraphEdge>()
-                : graph!.Edges.Where(e => e.FromId == node.Id || e.ToId == node.Id)
-                    .Take(17).ToArray();
-            ExactSourceTarget? association = node is null || Props.Session is null || Props.Stale
-                ? null : ExactSourceTargets.Resolve(Props.Session, Props.Revision, node.Id);
-            return (Node: node, Ambiguous: matches.Length > 1,
-                Edges: incident, Association: association);
-        }, selectionIdentity, Props.Revision, Props.Stale);
+            _activeRequest = request;
+            setGraphResult(null);
+            if (request is null) return () => { };
+            CancellationTokenSource stop = new();
+            CancellationToken token = stop.Token;
+            Task work = Task.Run(async () =>
+            {
+                ObjectInspectorProjection.Facts? facts = null;
+                ExactSourceTarget? association = null, definition = null;
+                string? error = null;
+                try
+                {
+                    await _graphGate.WaitAsync(token);
+                    try
+                    {
+                        facts = ObjectInspectorProjection.Read(request.Session.Graph,
+                            request.NodeId, false, token);
+                        if (facts.Node is not null)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            association = ExactSourceTargets.Resolve(request.Session,
+                                request.Revision, request.NodeId);
+                            token.ThrowIfCancellationRequested();
+                            // F12 is stricter than a structural association.
+                            // Resolve once per request, never again from Render.
+                            if (association is not null)
+                                definition = ExactSourceTargets.Resolve(request.Session,
+                                    request.NodeId, request.Revision, false);
+                            token.ThrowIfCancellationRequested();
+                        }
+                    }
+                    finally { _graphGate.Release(); }
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+                catch (Exception ex) { error = ex.GetType().Name; }
+
+                if (token.IsCancellationRequested) return;
+                ReactorApp.UIDispatcher?.TryEnqueue(() =>
+                {
+                    if (!token.IsCancellationRequested &&
+                        ReferenceEquals(_activeRequest, request) &&
+                        ReferenceEquals(Props.Session, request.Session) &&
+                        Props.Revision == request.Revision && !Props.Stale &&
+                        Props.Active == WorkbenchView.Hwir &&
+                        string.Equals(Props.NodeId, request.NodeId, StringComparison.Ordinal))
+                        setGraphResult(new GraphResult(request, facts, association, definition, error));
+                });
+            });
+            return () =>
+            {
+                if (ReferenceEquals(_activeRequest, request)) _activeRequest = null;
+                stop.Cancel();
+                _ = work.ContinueWith(completed =>
+                {
+                    _ = completed.Exception;
+                    stop.Dispose();
+                }, TaskScheduler.Default);
+            };
+        }, request);
 
         // Source facts are bounded but may scan the accepted symbol inventory.
         // Recompute only when the selected immutable snapshot or its revision changes.
         SourceSymbolFacts? cachedSourceFacts = UseMemo(() =>
-            Props.Active == WorkbenchView.Sources && Props.Session is { } sourceSession &&
+            !Props.Stale && Props.Active == WorkbenchView.Sources && Props.Session is { } sourceSession &&
             Props.Source is { } sourceSelection &&
             sourceSelection.IsCurrent(sourceSession, Props.Revision)
                 ? SourceSymbolFacts.Capture(sourceSession, Props.Revision,
                     sourceSelection.Entry, Props.Stale)
                 : null,
-            Props.Active, Props.Session, Props.Source, Props.Revision, Props.Stale);
+            Props.Active, scope, Props.Source, Props.Revision, Props.Stale);
+
+        // A retained last-good publication is not a current inspector context.
+        if (Props.Stale)
+            return VStack(6,
+                TextBlock("OBJECT INSPECTOR").Bold().FontSize(13).Padding(12),
+                TextBlock("STALE · previous accepted publication. Object facts and cross-probes are unavailable until revalidation.")
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap).Padding(10));
+        if (session is null)
+            return VStack(6,
+                TextBlock("OBJECT INSPECTOR").Bold().FontSize(13).Padding(12),
+                TextBlock("Open a publication to inspect objects.").Padding(10));
 
         if (Props.Active == WorkbenchView.Bindings)
         {
-            BindingMatrixRow? row = Props.Stale ? null :
-                Props.SelectedBinding?.Resolve(Props.Bindings, Props.Revision);
+            BindingMatrixRow? row = Props.Bindings?.ProjectId == session.Project.ProjectId ?
+                Props.SelectedBinding?.Resolve(Props.Bindings, Props.Revision) : null;
             BindingInspectorEntry? entry = row?.Entry;
             string AcceptedSize(string? id, string? sha)
             {
@@ -235,8 +305,26 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
             );
         }
 
+        if (Props.Active != WorkbenchView.Hwir)
+            return VStack(6,
+                TextBlock("OBJECT INSPECTOR").Bold().FontSize(13).Padding(12),
+                TextBlock("No object inspector for this stage. Published HWIR selection is not a selection in another stage.")
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap).Padding(10));
+
+        GraphResult? current = request is not null && ReferenceEquals(graphResult?.Request, request)
+            ? graphResult : null;
+        if (request is not null && current is null)
+            return VStack(6,
+                TextBlock("INSPECTOR · HWIR").Bold().FontSize(13).Padding(10),
+                TextBlock("Reading published object facts…").Padding(10));
+        if (current?.Error is { } failure)
+            return VStack(6,
+                TextBlock("INSPECTOR · HWIR").Bold().FontSize(13).Padding(10),
+                TextBlock("Object facts unavailable: " + failure).Padding(10));
+
+        ObjectInspectorProjection.Facts facts = current?.Facts ?? new(null, false, []);
         StudioGraphNode? node = facts.Node;
-        ExactSourceTarget? map = facts.Association;
+        ExactSourceTarget? map = current?.Association;
         StudioGraphSnapshot? graphSnapshot = Props.Session?.Graph;
         string selected = UiSafetyPolicy.Preview(Props.NodeId, 130);
         return VStack(8,
@@ -259,9 +347,7 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                             UiSafetyPolicy.Preview(graphSnapshot?.Provenance?.HwirDigest, 90))
                             .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                         TextBlock("Source metadata").Bold(),
-                        TextBlock(Props.Session is not null &&
-                            ExactSourceTargets.Resolve(Props.Session, Props.NodeId,
-                                Props.Revision, Props.Stale) is { } definition
+                        TextBlock(current?.Definition is { } definition
                             ? "F12 Exact available: " + UiSafetyPolicy.Preview(definition.RelativePath, 90) +
                                 ":" + definition.Line + " · structural only"
                             : "F12 Blocked: no unique digest-pinned source-map/default graph/location.")
@@ -294,10 +380,10 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                                 .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)),
                         TextBlock("Cross-stage source/RTL navigation is blocked without a unique, exact accepted relation and target identity.")
                             .FontSize(11).Opacity(0.7).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
-                        TextBlock("Directed published edges (" +
-                            (facts.Edges.Length > 16 ? "first 16+" : facts.Edges.Length.ToString()) + ")")
+                        TextBlock("Raw directed edge observations (not resolved connectivity; " +
+                            (facts.Edges.Length > ObjectInspectorProjection.VisibleEdgeLimit ? "first 16+" : facts.Edges.Length.ToString()) + ")")
                             .Bold(),
-                        ForEach(facts.Edges.Take(16), edge =>
+                        ForEach(facts.Edges.Take(ObjectInspectorProjection.VisibleEdgeLimit), (edge, i) =>
                             TextBlock((edge.ToId == node.Id ? "IN ← " : "OUT → ") +
                                 UiSafetyPolicy.Preview(edge.Id, 58) + " [" + edge.Kind + "] " +
                                 UiSafetyPolicy.Preview(edge.FromId, 70) + " → " +
@@ -305,7 +391,7 @@ internal sealed class ObjectInspectorPanel : Component<ObjectInspectorProps>
                                 (edge.Label is null ? "" : " (" +
                                     UiSafetyPolicy.Preview(edge.Label, 45) + ")"))
                                 .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
-                                .WithKey("edge:" + edge.Id)),
+                                .WithKey("edge-observation:" + i)),
                         TextBlock("Node properties (published, not proof)").Bold(),
                         ForEach((node.Properties ?? new Dictionary<string, string>())
                             .Take(24).ToArray(), prop =>
