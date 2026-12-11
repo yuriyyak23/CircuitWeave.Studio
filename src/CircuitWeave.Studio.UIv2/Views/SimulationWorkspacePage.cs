@@ -34,8 +34,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     private SimulationQueryScope? _cursorRequestScope;
     private long _viewportTicket;
     private long _browserTicket;
-    private long _exportTicket;
-    private WaveformExportContext? _exportContext;
+    private readonly WaveformExportGate _exportGate = new();
+    private bool _exportMounted;
     private CancellationTokenSource? _gtkWaveOperation;
     private sealed record Prepared(StudioWorkspaceSession Session, long Revision,
         WaveformPreviewIndex Index, WaveformSignalHierarchy Hierarchy);
@@ -82,6 +82,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         (IndexedViewport? viewport, Action<IndexedViewport?> setViewport) =
             UseState<IndexedViewport?>(null);
         (bool details, Action<bool> setDetails) = UseState(false);
+        (bool exportBusy, Action<bool> setExportBusy) = UseState(false);
         (GtkWavePreviewSelection? gtkWaveSelection, Action<GtkWavePreviewSelection?> setGtkWaveSelection) =
             UseState<GtkWavePreviewSelection?>(null);
         (string? gtkWaveDiagnostic, Action<string?> setGtkWaveDiagnostic) = UseState<string?>(null);
@@ -108,6 +109,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         UseEffect(() =>
         {
             CancellationTokenSource cancellation = new CancellationTokenSource();
+            _exportMounted = true;
+            setExportBusy(_exportGate.Busy);
             setPrepared(null);
             setError(null);
             setQuery("");
@@ -175,7 +178,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             }
             return () =>
             {
-                Interlocked.Increment(ref _exportTicket);
+                _exportMounted = false;
+                _exportGate.Invalidate();
                 cancellation.Cancel();
                 _indexOperation?.Cancel();
                 _probeOperation?.Cancel();
@@ -330,15 +334,11 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             : checkedIndex is null ? previewPlots : [];
         WaveformIndexedRow? indexedActive = exact?.Rows.FirstOrDefault(r =>
             r.Signal.HierarchicalName == active?.HierarchicalName);
-        WaveformExportContext nextExportContext = new(exact, active?.HierarchicalName);
-        if (_exportContext != nextExportContext)
-        {
-            _exportContext = nextExportContext;
-            Interlocked.Increment(ref _exportTicket);
-        }
+        WaveformExportGate.Scope? exportScope = _exportGate.Resolve(exact, active?.HierarchicalName);
         void CopyVisibleTransitions(bool svg)
         {
-            if (Props.Stale || !ReferenceEquals(Props.Session, session) || Props.Revision != revision ||
+            if (!_exportMounted || !_exportGate.CanBegin(exportScope, Props.Stale) ||
+                !ReferenceEquals(Props.Session, session) || Props.Revision != revision ||
                 indexedActive is null || artifact is null || exact is null ||
                 !string.Equals(exact.Index.ObservedSha256, artifact.ActualSha256, StringComparison.OrdinalIgnoreCase))
                 return;
@@ -367,7 +367,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
 
         async Task SaveVisibleTransitionsAsync(bool svg)
         {
-            if (Props.Stale || !ReferenceEquals(Props.Session, session) || Props.Revision != revision ||
+            if (!_exportMounted || !_exportGate.CanBegin(exportScope, Props.Stale) ||
+                !ReferenceEquals(Props.Session, session) || Props.Revision != revision ||
                 indexedActive is null || artifact is null || exact is null || session is null ||
                 !string.Equals(exact.Index.ObservedSha256, artifact.ActualSha256, StringComparison.OrdinalIgnoreCase))
                 return;
@@ -379,8 +380,13 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 setDiagnostic("Export unavailable: the selected window is incomplete or outside export bounds.");
                 return;
             }
-            long ticket = Interlocked.Increment(ref _exportTicket);
-            WaveformExportContext context = _exportContext;
+            object? exportOwner = _exportGate.TryBegin(exportScope, Props.Stale);
+            if (exportOwner is null) return;
+            setExportBusy(true);
+            bool CurrentExport() => _exportMounted &&
+                _exportGate.CanComplete(exportScope, exportOwner, Props.Stale) &&
+                ReferenceEquals(Props.Session, session) && Props.Revision == revision &&
+                string.Equals(exact.Index.ObservedSha256, artifact.ActualSha256, StringComparison.OrdinalIgnoreCase);
             string extension = svg ? ".svg" : ".csv";
             try
             {
@@ -394,18 +400,20 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 picker.FileTypeChoices.Add(svg ? "SVG" : "CSV", new List<string> { extension });
                 string? destination = (await picker.PickSaveFileAsync())?.Path;
                 if (destination is null) return;
-                if (Interlocked.Read(ref _exportTicket) != ticket || Props.Stale ||
-                    !ReferenceEquals(Props.Session, session) || Props.Revision != revision ||
-                    _exportContext != context ||
-                    !string.Equals(exact.Index.ObservedSha256, artifact.ActualSha256, StringComparison.OrdinalIgnoreCase))
-                    return;
+                if (!CurrentExport()) return;
                 WaveformFileExport.WriteNew(destination, session.ProjectPath, extension, text);
                 setDiagnostic("Saved UI-derived transitions. Observation remains Unqualified.");
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
                 InvalidOperationException or ArgumentException or System.Runtime.InteropServices.COMException)
             {
-                setDiagnostic("Export failed. Choose a new local file outside the publication; existing files are not replaced.");
+                if (CurrentExport())
+                    setDiagnostic("Export failed. Choose a new local file outside the publication; existing files are not replaced.");
+            }
+            finally
+            {
+                if (_exportGate.Finish(exportOwner) && _exportMounted)
+                    setExportBusy(false);
             }
         }
 
@@ -1008,25 +1016,27 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 : "Time-range selection: not set").FontSize(11)),
                                         ToolRow(
                                             Button("Copy visible transitions as CSV", () => CopyVisibleTransitions(false))
-                                                .IsEnabled(indexedActive is { PageComplete: true } csvRow &&
+                                                .IsEnabled(!exportBusy && indexedActive is { PageComplete: true } csvRow &&
                                                     csvRow.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
                                                 .AutomationName("Copy current indexed signal transitions with source SHA"),
                                             Button("Copy transition SVG markup", () => CopyVisibleTransitions(true))
-                                                .IsEnabled(indexedActive is { PageComplete: true } svgRow &&
+                                                .IsEnabled(!exportBusy && indexedActive is { PageComplete: true } svgRow &&
                                                     svgRow.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
                                                 .AutomationName("Copy static indexed transition SVG markup with source SHA"),
                                             TextBlock("Clipboard includes the selected signal name and SHA-256. " +
                                                 "UI-derived, Unqualified.").FontSize(11)),
                                         ToolRow(
                                             Button("Save transitions CSV…", () => _ = SaveVisibleTransitionsAsync(false))
-                                                .IsEnabled(indexedActive is { PageComplete: true } saveCsv &&
+                                                .IsEnabled(!exportBusy && indexedActive is { PageComplete: true } saveCsv &&
                                                     saveCsv.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
                                                 .AutomationName("Save current indexed signal transitions as CSV"),
                                             Button("Save transition SVG…", () => _ = SaveVisibleTransitionsAsync(true))
-                                                .IsEnabled(indexedActive is { PageComplete: true } saveSvg &&
+                                                .IsEnabled(!exportBusy && indexedActive is { PageComplete: true } saveSvg &&
                                                     saveSvg.ObservedPage.Count is > 0 and <= WaveformIndexedViewport.MaxCsvTransitions)
                                                 .AutomationName("Save current indexed signal transitions as SVG"),
-                                            TextBlock("Includes signal name and SHA-256; new local file only. UI-derived, Unqualified.")
+                                            TextBlock(exportBusy
+                                                ? "Export destination picker pending; dismiss it before another export."
+                                                : "Includes signal name and SHA-256; new local file only. UI-derived, Unqualified.")
                                                 .FontSize(11)),
                                             textFallback
                                             ? TransitionTable(active, indexedActive, pageData, plots) : Empty())),
