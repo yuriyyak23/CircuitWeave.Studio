@@ -75,4 +75,46 @@ foreach (int preferred in new[] { int.MinValue, 30, 50, 70, int.MaxValue })
         layout.EffectivePercent >= 30 && layout.EffectivePercent <= 70, "bounded panes without overflow");
 }
 Check(DocumentSplitViewport.Resolve(1200, 50).PrimaryWidth == 600, "equal reset");
-Console.WriteLine($"Document workspace synthetic state and viewport: {checks} checks passed; native focus/resize NotRun.");
+var profile = UiLayoutStore.Capture(mixed.PinArtifact(keyA).ToggleArtifactSplit(), new UiLayoutState());
+var parsed = UiLayoutStore.Parse(UiLayoutStore.Serialize(profile));
+Check(parsed is not null, "valid v1 profile round trips");
+var restored = UiLayoutStore.Restore(next, session, parsed);
+Check(restored.Artifacts.Tabs.Count == 2 && restored.Artifacts.Tabs[0].Pinned &&
+    restored.Artifacts.Tabs.All(t => t.Key.Revision == next.Revision) &&
+    restored.ActiveArtifact?.ArtifactId == keyB.ArtifactId &&
+    restored.Artifacts.Secondary?.ArtifactId == keyA.ArtifactId,
+    "exact restore re-admits at current revision and retains order, pin, split");
+foreach (var malformed in new[]
+{
+    profile with { Version = 2 },
+    profile with { Artifacts = [profile.Artifacts[0], profile.Artifacts[0]] },
+    profile with { Artifacts = [null!] },
+    profile with { ActiveId = "missing" },
+    profile with { SecondaryId = profile.ActiveId },
+    profile with { Artifacts = [profile.Artifacts[0] with { ViewKind = "999" }] },
+    profile with { ProjectId = "foreign" },
+    profile with { Artifacts = Enumerable.Range(0, 17)
+        .Select(i => profile.Artifacts[0] with { ArtifactId = i.ToString() }).ToArray() }
+})
+{
+    var refused = UiLayoutStore.Restore(mixed, session, malformed);
+    Check(refused.Artifacts.Tabs.Count == 0 && refused.ActiveArtifact is null &&
+        refused.Artifacts.Secondary is null && refused.DocumentMru.All(m => m.Artifact is null),
+        "malformed direct profile fails closed and clears old MRU");
+}
+Check(UiLayoutStore.Parse(UiLayoutStore.Serialize(profile with { ActiveId = "missing" })) is null,
+    "parser rejects dangling active identity");
+Check(UiLayoutStore.Parse(UiLayoutStore.Serialize(profile with { SecondaryId = profile.ActiveId })) is null,
+    "parser rejects same primary and secondary");
+Check(UiLayoutStore.Parse(UiLayoutStore.Serialize(profile with { Artifacts = [null!] })) is null,
+    "parser rejects null row");
+var stageProfile = profile with { ActiveId = null };
+var restoredStage = UiLayoutStore.Restore(docs, session, stageProfile);
+Check(restoredStage.ActiveArtifact is null && restoredStage.DocumentMru[0].Stage?.View == docs.Active,
+    "restoring stage-active profile keeps stage first in MRU");
+var wrongDigest = profile with { Artifacts = profile.Artifacts.Select((x, i) =>
+    i == 1 ? x with { Sha256 = new string('c', 64) } : x).ToArray() };
+Check(UiLayoutStore.Restore(mixed, session, wrongDigest).Artifacts.Tabs.Count == 0,
+    "late mismatch rolls back entire artifact restore");
+Check(UiLayoutStore.Parse(new string(' ', 8193)) is null, "oversize refused");
+Console.WriteLine($"Document workspace synthetic state, viewport and restore: {checks} checks passed; native focus/resize NotRun.");

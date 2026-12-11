@@ -7,5 +7,7 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/ArtifactTabState.cs" Link="ArtifactTabState.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/DocumentSplitViewport.cs" Link="DocumentSplitViewport.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ArtifactDocumentIdentity.cs" Link="ArtifactDocumentIdentity.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/UiLayoutStore.cs" Link="UiLayoutStore.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/UiLayoutState.cs" Link="UiLayoutState.cs" />
   </ItemGroup>
 </Project>
