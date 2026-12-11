@@ -1,0 +1,178 @@
+{
+  "schema": "circuitweave.getvalue-r3-candidate-evidence/v1",
+  "qualification": "CandidateOnly",
+  "runId": "20261211T123149282Z-98eb9a1c3b044d849bd0dabd57046b0f",
+  "runManifestSha256": "1d1ca9b9c9bb03e40e9012c9c4bcbbdf1b6969b755a6a43a661137f0c3fb16ac",
+  "cscCaptureSha256": "0c23620c228834b307968ac4c2d717c8d235ea0a9fefc6387c8635e38fb4eb7e",
+  "requestSha256": "84fcf10fe1191b2bd8ae4ba39ef8a23710cbb48923b7a53f5b852c8b220a9e35",
+  "sourceSnapshotSha256": "e51e2a25c13ca4d3c5b15299e6591a7661608cfdd9bc11ae1983105c5ead4007",
+  "sourceRevision": "NotEstablished",
+  "selectedSymbol": "emu8080.Core.Utils.GetValue(System.Byte,System.Byte):System.UInt16",
+  "selectedSymbolSha256": "11d484ac03a2ceec5c28182789645ab4e30a626102d82be1d9b5656e759a2fd3",
+  "strictLegacy": "NotRun",
+  "strictCanonicalHwir": "Refused(HWI0301)",
+  "canonicalHwir": "NotRun",
+  "sourceToRtl": "Unmapped",
+  "producerEffectiveMode": "NotEstablished",
+  "toolBridgeRequestedMode": "Prototype",
+  "toolBridgeEffectiveMode": "Prototype",
+  "toolBridgeIsolation": "cgroup-v2+bubblewrap",
+  "toolBridgeProfileStatus": "Proposed",
+  "toolBridgeProfileSha256": "5d63b34e1723541135b319db6b644211a7cfef12faa05c2d17f6e468564fcd1c",
+  "rtlSha256": "75ac12d3a76b244713041b62728c5061ad793b50848fecd0c32df43b325250de",
+  "rtlBytes": 349,
+  "emitterReceiptFileSha256": "4c6215693c3d10fefdbbcadf0cb12528757657ff401a0825ce4655e56e8a0336",
+  "verification": {
+    "positive": "PASS",
+    "vectors": 65536,
+    "compileExit": 0,
+    "simulationExit": 0,
+    "mutation": "ExpectedRefusal",
+    "mutationCompileExit": 0,
+    "mutationSimulationExit": 1,
+    "scriptSha256": "972a438cb01055bc13e6e77b02909b4b3c542a61b1272889e7be0b3acb9a06dd",
+    "logSha256": "db6d52d157bee18cee516f4e7b21744867e53f2eaefb4a7f1d654d24f24936c3"
+  },
+  "artifacts": [
+    {
+      "path": "source-inventory.json",
+      "bytes": 2012,
+      "sha256": "e51e2a25c13ca4d3c5b15299e6591a7661608cfdd9bc11ae1983105c5ead4007"
+    },
+    {
+      "path": "input/candidate-handoff.json",
+      "bytes": 17714,
+      "sha256": "88e9595481ae5c3b0c50ffc512cf9e2baedaff5cee8d1e4c4a946392c494d759"
+    },
+    {
+      "path": "input/design.mlir",
+      "bytes": 870,
+      "sha256": "8c80d6743acdf027e4c17908fd1b59ebc0f4dac4d744ac405038d22e85af2e77"
+    },
+    {
+      "path": "input/expected.mem",
+      "bytes": 327680,
+      "sha256": "96a14b508683114bf2b4d0be4b421196193c73d3abafc24d680d02adc59a92da"
+    },
+    {
+      "path": "input/input-pins.json",
+      "bytes": 2418,
+      "sha256": "b82950db98c112ad851f762e9bfd917c0ec8fe141f5061bbebee3fe6bdf82c2b"
+    },
+    {
+      "path": "input/oracle.vectors",
+      "bytes": 131072,
+      "sha256": "281f79f89f0121c31db2bea5d7151db246349b25f5901c114505c18bfaa50ba1"
+    },
+    {
+      "path": "input/prototype-candidate-hwir.bin",
+      "bytes": 12179,
+      "sha256": "5943fa056dcea5bd0ac43a7f7d23351e4db71b45a2312a1c0b446cb04f85264a"
+    },
+    {
+      "path": "input/request.json",
+      "bytes": 43754,
+      "sha256": "84fcf10fe1191b2bd8ae4ba39ef8a23710cbb48923b7a53f5b852c8b220a9e35"
+    },
+    {
+      "path": "input/testbench.sv",
+      "bytes": 494,
+      "sha256": "c631dfda0b8dbe38349eb16312c038fb91b12c9911773a4e4727ee2f9f5a9811"
+    },
+    {
+      "path": "rtl-emission/candidate.sv",
+      "bytes": 349,
+      "sha256": "75ac12d3a76b244713041b62728c5061ad793b50848fecd0c32df43b325250de"
+    },
+    {
+      "path": "rtl-emission/emission-receipt.json",
+      "bytes": 2527,
+      "sha256": "4c6215693c3d10fefdbbcadf0cb12528757657ff401a0825ce4655e56e8a0336"
+    },
+    {
+      "path": "rtl-emission/toolbridge-candidate-receipt.json",
+      "bytes": 2527,
+      "sha256": "b9887d73897238a229b74f46e28a7430190a0e5cce0c31fcdd36e3d92e3e2769"
+    },
+    {
+      "path": "sources/Bus.cs",
+      "bytes": 402,
+      "sha256": "929a9079e1833a8e00cd25d6b32f7abc5d7bef036971b21e5e7be11099bd77ac"
+    },
+    {
+      "path": "sources/Cpu.cs",
+      "bytes": 7727,
+      "sha256": "27ff0a5a94ff2f04cca5e94811e28c82164813e2a8f9172327b83e3aad540f14"
+    },
+    {
+      "path": "sources/emu8080.Core.csproj",
+      "bytes": 258,
+      "sha256": "88ca3e5ac5d4b53b55305e3d1a368e32b5a0f55a0aa42be834419351470b31e6"
+    },
+    {
+      "path": "sources/Flags.cs",
+      "bytes": 4007,
+      "sha256": "1074eb1636b4ed44bd55689516ad3cc1b00c7b18f106ef7acfff55d33f7239fd"
+    },
+    {
+      "path": "sources/Memory.cs",
+      "bytes": 1272,
+      "sha256": "278737b9a909624f3b4555f81ed28b97036b2e45c5d7829e8d720e497e3f764b"
+    },
+    {
+      "path": "sources/Ops.cs",
+      "bytes": 41943,
+      "sha256": "b8ec21f18890df180b9c9cbddb54f6bff48cbf0f47759156ef04463c1414b44a"
+    },
+    {
+      "path": "sources/Registers.cs",
+      "bytes": 1960,
+      "sha256": "25229be90ff98e669bcef1088e6d77adb69cda0b8388f18df9cd9c4ae236a1f6"
+    },
+    {
+      "path": "sources/Utils.cs",
+      "bytes": 2501,
+      "sha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6"
+    },
+    {
+      "path": "sources/obj/Release/net11.0/.NETCoreApp,Version=v11.0.AssemblyAttributes.cs",
+      "bytes": 200,
+      "sha256": "aa3165220a3bd445b4a4350ea3f88f7e10dd1db384613314bda59e985068f205"
+    },
+    {
+      "path": "sources/obj/Release/net11.0/emu8080.Core.AssemblyInfo.cs",
+      "bytes": 971,
+      "sha256": "56ae719daf80851dc09ee12e2e6dc94063b1e5dcd50028c84437f512fd4a2f52"
+    },
+    {
+      "path": "verification-inputs/mutation/candidate.sv",
+      "bytes": 349,
+      "sha256": "f50a26cd1176f683c3590d6a5af46925a29d358ca01c44b7d6036cdf15277980"
+    },
+    {
+      "path": "verification-inputs/mutation/expected.mem",
+      "bytes": 327680,
+      "sha256": "96a14b508683114bf2b4d0be4b421196193c73d3abafc24d680d02adc59a92da"
+    },
+    {
+      "path": "verification-inputs/mutation/testbench.sv",
+      "bytes": 494,
+      "sha256": "c631dfda0b8dbe38349eb16312c038fb91b12c9911773a4e4727ee2f9f5a9811"
+    },
+    {
+      "path": "verification-inputs/positive/candidate.sv",
+      "bytes": 349,
+      "sha256": "75ac12d3a76b244713041b62728c5061ad793b50848fecd0c32df43b325250de"
+    },
+    {
+      "path": "verification-inputs/positive/expected.mem",
+      "bytes": 327680,
+      "sha256": "96a14b508683114bf2b4d0be4b421196193c73d3abafc24d680d02adc59a92da"
+    },
+    {
+      "path": "verification-inputs/positive/testbench.sv",
+      "bytes": 494,
+      "sha256": "c631dfda0b8dbe38349eb16312c038fb91b12c9911773a4e4727ee2f9f5a9811"
+    }
+  ]
+}

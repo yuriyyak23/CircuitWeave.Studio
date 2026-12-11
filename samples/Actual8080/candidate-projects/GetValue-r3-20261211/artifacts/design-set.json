@@ -1,0 +1,9 @@
+{
+  "schema": "cwstudio.design-set/candidate/v1",
+  "status": "CandidateOnly",
+  "runId": "20261211T123149282Z-98eb9a1c3b044d849bd0dabd57046b0f",
+  "top": "candidate_8080_getvalue",
+  "graphArtifact": "a00-candidate-graph",
+  "rtlArtifact": "a01-candidate-rtl",
+  "note": "Consumer-side grouping only; not a Core publisher design set or canonical HWIR validation."
+}

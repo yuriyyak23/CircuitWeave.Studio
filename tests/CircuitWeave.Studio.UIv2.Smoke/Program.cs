@@ -20,6 +20,7 @@ using System.Text;
 using CircuitWeave.Studio.UIv2.Traceability;
 using CircuitWeave.Studio.UIv2.Qa;
 using CircuitWeave.Studio.UIv2.Import;
+using CircuitWeave.Studio.UIv2.Bindings;
 
 bool runPolicyCompatibilityOnly = args.Length == 1 && args[0] == "--run-policy-compatibility";
 bool processIsolationReceiptOnly = args.Length == 1 && args[0] == "--process-isolation-receipt-v1";
@@ -28,10 +29,12 @@ bool toolOperationStateOnly = args.Length == 1 && args[0] == "--tool-operation-s
 bool physicalOperationStateOnly = args.Length == 1 && args[0] == "--physical-operation-state";
 bool workspaceLoadCoordinatorOnly = args.Length == 1 && args[0] == "--workspace-load-coordinator";
 bool freshGetHighLastGood = args.Length == 4 && args[0] == "--fresh-gethigh-r3-last-good";
+
+bool freshGetValueRetention = args.Length == 4 && args[0] == "--fresh-getvalue-r3-workspace-retention";
 bool acceptedWorkspaceStateOnly = args.Length == 1 && args[0] == "--accepted-workspace-state";
 bool traceabilityPublication = args.Length == 2 && args[0] == "--traceability-publication";
 bool csharpHlsPublicationHandoff = args.Length == 1 && args[0] == "--csharp-hls-publication-handoff";
-if (args.Length != 0 && !traceabilityPublication && !csharpHlsPublicationHandoff && !acceptedWorkspaceStateOnly && !workspaceLoadCoordinatorOnly && !freshGetHighLastGood && !physicalOperationStateOnly && !toolOperationStateOnly && !ownedOperationStateOnly && !runPolicyCompatibilityOnly && !processIsolationReceiptOnly)
+if (args.Length != 0 && !traceabilityPublication && !csharpHlsPublicationHandoff && !acceptedWorkspaceStateOnly && !workspaceLoadCoordinatorOnly && !freshGetHighLastGood && !freshGetValueRetention && !physicalOperationStateOnly && !toolOperationStateOnly && !ownedOperationStateOnly && !runPolicyCompatibilityOnly && !processIsolationReceiptOnly)
 {
     throw new ArgumentException("Usage: run without arguments for contract fixtures, --accepted-workspace-state for isolated UI-STATE-03 checks, --workspace-load-coordinator for isolated UI-STATE-04 checks, --fresh-gethigh-r3-last-good <studio.project.json> <loader-receipt.json> <new-isolation-root> for pinned r3 refusal/cancellation retention checks, --physical-operation-state for isolated UI-STATE-05 checks, --tool-operation-state for isolated UI-STATE-06 checks, --owned-operation-state for isolated UI-STATE-07 checks, --run-policy-compatibility for isolated UI-MODE-01/UI-COMPAT-01 checks, --csharp-hls-publication-handoff for project-open handoff checks, or --traceability-publication <studio.project.json> to inspect a real publication through StudioWorkspaceLoader and TraceabilityProjector.");
 }
@@ -77,6 +80,13 @@ if (workspaceLoadCoordinatorOnly)
 {
     int coordinatorChecks = await WorkspaceLoadCoordinatorSmoke.RunAsync();
     Console.WriteLine($"UI-STATE-04 smoke passed: {coordinatorChecks} checks.");
+    return;
+}
+
+if (freshGetValueRetention)
+{
+    int freshChecks = await FreshGetValueR3WorkspaceSmoke.RunAsync(args[1], args[2], args[3]);
+    Console.WriteLine($"Fresh GetValue r3 workspace retention smoke passed: {freshChecks} checks.");
     return;
 }
 
@@ -1512,3 +1522,58 @@ if (traceabilityPublication)
     Console.WriteLine($"Real publication traceability: project={session.Project.ProjectId}; map={session.SourceMap.Mappings.Count}; projected={traceability.TotalRows}; ExactPublished map rows={exact}; Source artifact links=Unmapped; Ambiguous={ambiguousCount}; Unmapped graph rows={unmapped}; NotAvailable={notAvailable}; RTL candidate endpoint rows={rtlEndpointRows}; F12 rows={f12Samples.Length}.");
 }
 Console.WriteLine("UIv2 pure contract smoke: " + checks + " checks passed (no Windows GUI tested).");
+
+internal static class FreshGetValueR3WorkspaceSmoke
+{
+    public static async Task<int> RunAsync(string manifestPath, string loaderReceiptPath, string isolatedRootPath)
+    {
+        int checks = 0;
+        void Check(bool ok, string name) { checks++; if (!ok) throw new InvalidOperationException("Fresh GetValue r3 retention: " + name); Console.WriteLine("PASS: " + name); }
+        static string Hash(byte[] b) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(b));
+        const string manifestSha = "5d44ecfd3724f1f95c29bb6293581c1c5a82a2e8114281ad1dad0fcaf9c97697";
+        const string receiptSha = "86483d07bf1e95bd9e2cd43101756e61b81c31005850da4ea8ed5600d12a15bd";
+        string m = Path.GetFullPath(manifestPath), rp = Path.GetFullPath(loaderReceiptPath), root = Path.GetFullPath(isolatedRootPath);
+        if (Directory.Exists(root) || File.Exists(root)) throw new IOException("Isolation root must be new.");
+        byte[] mb = await File.ReadAllBytesAsync(m), rb = await File.ReadAllBytesAsync(rp);
+        Check(mb.Length == 6325 && Hash(mb) == manifestSha, "exact GetValue manifest bytes");
+        Check(rb.Length == 18455 && Hash(rb) == receiptSha, "exact positive loader receipt bytes");
+        using var doc = System.Text.Json.JsonDocument.Parse(mb);
+        var arts = doc.RootElement.GetProperty("artifacts").EnumerateArray().ToArray();
+        Check(arts.Length == 20, "manifest contains all 20 exact artifact pins");
+        Directory.CreateDirectory(root);
+        async Task<string> Copy(string folder, bool corrupt)
+        {
+            string dst = Path.Combine(root, folder); Directory.CreateDirectory(dst);
+            foreach (var a in arts)
+            {
+                string rel = a.GetProperty("relativePath").GetString()!;
+                string src = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(m)!, rel));
+                byte[] b = await File.ReadAllBytesAsync(src);
+                Check(b.Length == a.GetProperty("byteLength").GetInt32() && Hash(b) == a.GetProperty("sha256").GetString(), "source pin " + a.GetProperty("id").GetString());
+                if (corrupt && rel == "artifacts/candidate-graph.json") b = [.. b, 0];
+                string outp = Path.GetFullPath(Path.Combine(dst, rel)); Directory.CreateDirectory(Path.GetDirectoryName(outp)!); await File.WriteAllBytesAsync(outp,b);
+            }
+            string outm=Path.Combine(dst,"studio.project.json"); await File.WriteAllBytesAsync(outm,mb); return outm;
+        }
+        var gateway=new ReadOnlyProjectGateway();
+        var load=await gateway.OpenAsync(m,CancellationToken.None);
+        Check(load.Success && load.Value is not null && load.Value.Project.ProjectId=="actual8080-getvalue-r3-candidateonly-20261211" && load.Value.Artifacts.Count==20,"ordinary loader accepts exact fresh GetValue project");
+        var session=load.Value!;
+        var bindings=BindingMatrixSnapshot.Empty(session.Project.ProjectId,BindingMatrixAvailability.NoArtifact,"Pinned candidate has no binding artifact.");
+        var documents=DocumentWorkspace.Initial.NewSnapshot(session.Project.ProjectId).Open(WorkbenchView.Hwir);
+        using var gate=new ProjectLoadGate(); var ticket=gate.Begin();
+        var accepted=AcceptedWorkspaceState.Initial.TryAccept(AcceptedWorkspaceState.Initial.Identity,gate,ticket,ticket.Token,session,bindings,documents) ?? throw new InvalidOperationException("accept failed");
+        var coordinator=new WorkspaceLoadCoordinator(gateway.OpenAsync,gateway.OpenCSharpHlsAsync,(s,_)=>Task.FromResult(BindingMatrixSnapshot.Empty(s.Project.ProjectId,BindingMatrixAvailability.NoArtifact,"No binding artifact.")));
+        string refusalPath=await Copy("refusal",true); var refusalTicket=gate.Begin();
+        var refusal=await coordinator.PrepareAsync(new(refusalPath),documents,[],refusalTicket.Token);
+        Check(refusal.Status==WorkspaceLoadStatus.Refused && refusal.Prepared is null,"mutated copied graph refused");
+        Check(ReferenceEquals(accepted.TryRetainAfterUnprepared(accepted.Identity,gate,refusalTicket,refusal),accepted),"refusal preserves accepted object");
+        string cancelPath=await Copy("cancel",false); var entered=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously); var release=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cc=new WorkspaceLoadCoordinator(gateway.OpenAsync,gateway.OpenCSharpHlsAsync,async(s,_)=>{entered.TrySetResult(true); await release.Task; return BindingMatrixSnapshot.Empty(s.Project.ProjectId,BindingMatrixAvailability.NoArtifact,"No binding artifact.");});
+        var ct=gate.Begin(); var pending=cc.PrepareAsync(new(cancelPath),documents,[],ct.Token); await entered.Task.WaitAsync(TimeSpan.FromSeconds(30)); gate.RequestCancellation(); release.TrySetResult(true);
+        var cancelled=(await pending.WaitAsync(TimeSpan.FromSeconds(30))).AtDelivery(gate.Owns(ct),ct.Token);
+        Check(cancelled.Status==WorkspaceLoadStatus.Cancelled && cancelled.Prepared is null,"binding barrier cancellation");
+        Check(ReferenceEquals(accepted.TryRetainAfterUnprepared(accepted.Identity,gate,ct,cancelled),accepted) && ReferenceEquals(accepted.Session,session) && ReferenceEquals(accepted.Documents,documents) && ReferenceEquals(accepted.Bindings,bindings) && accepted.Identity.Revision==documents.Revision && !accepted.IsStale,"cancellation preserves exact session/documents/bindings/revision/freshness");
+        Console.WriteLine($"PIN manifest={mb.Length}/{manifestSha}; loaderReceipt={rb.Length}/{receiptSha}; isolated={root}"); return checks;
+    }
+}

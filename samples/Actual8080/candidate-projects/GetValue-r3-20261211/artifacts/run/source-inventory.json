@@ -1,0 +1,60 @@
+{
+  "schema": "circuitweave.candidateonly-csc-source-inventory/v1",
+  "qualification": "CandidateOnly",
+  "runId": "20261211T123149282Z-98eb9a1c3b044d849bd0dabd57046b0f",
+  "runManifestSha256": "1d1ca9b9c9bb03e40e9012c9c4bcbbdf1b6969b755a6a43a661137f0c3fb16ac",
+  "cscCaptureSha256": "0c23620c228834b307968ac4c2d717c8d235ea0a9fefc6387c8635e38fb4eb7e",
+  "project": {
+    "path": "emu8080.Core.csproj",
+    "bytes": 258,
+    "sha256": "88ca3e5ac5d4b53b55305e3d1a368e32b5a0f55a0aa42be834419351470b31e6"
+  },
+  "compileSources": [
+    {
+      "Path": "Bus.cs",
+      "bytes": 402,
+      "sha256": "929a9079e1833a8e00cd25d6b32f7abc5d7bef036971b21e5e7be11099bd77ac"
+    },
+    {
+      "Path": "Cpu.cs",
+      "bytes": 7727,
+      "sha256": "27ff0a5a94ff2f04cca5e94811e28c82164813e2a8f9172327b83e3aad540f14"
+    },
+    {
+      "Path": "Flags.cs",
+      "bytes": 4007,
+      "sha256": "1074eb1636b4ed44bd55689516ad3cc1b00c7b18f106ef7acfff55d33f7239fd"
+    },
+    {
+      "Path": "Memory.cs",
+      "bytes": 1272,
+      "sha256": "278737b9a909624f3b4555f81ed28b97036b2e45c5d7829e8d720e497e3f764b"
+    },
+    {
+      "Path": "Ops.cs",
+      "bytes": 41943,
+      "sha256": "b8ec21f18890df180b9c9cbddb54f6bff48cbf0f47759156ef04463c1414b44a"
+    },
+    {
+      "Path": "Registers.cs",
+      "bytes": 1960,
+      "sha256": "25229be90ff98e669bcef1088e6d77adb69cda0b8388f18df9cd9c4ae236a1f6"
+    },
+    {
+      "Path": "Utils.cs",
+      "bytes": 2501,
+      "sha256": "1f8e84a067973e2629bf33d8ae128984a25ade69bab9c21fec1e0b114caf77b6"
+    },
+    {
+      "Path": "obj/Release/net11.0/.NETCoreApp,Version=v11.0.AssemblyAttributes.cs",
+      "bytes": 200,
+      "sha256": "aa3165220a3bd445b4a4350ea3f88f7e10dd1db384613314bda59e985068f205"
+    },
+    {
+      "Path": "obj/Release/net11.0/emu8080.Core.AssemblyInfo.cs",
+      "bytes": 971,
+      "sha256": "56ae719daf80851dc09ee12e2e6dc94063b1e5dcd50028c84437f512fd4a2f52"
+    }
+  ],
+  "sourceRevision": "NotEstablished"
+}
