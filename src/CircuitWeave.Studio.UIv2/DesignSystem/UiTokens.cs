@@ -13,7 +13,6 @@ public static class UiTokens
     public const int TileHeight = 126;
     public const int TitleSize = 24;
     public const int BodySize = 13;
-    public const int Gap = 8;
-    public const int Padding = 16;
+    public const int Gap = DensityMetrics.BalancedGap;
+    public const int Padding = DensityMetrics.BalancedPadding;
 }
-

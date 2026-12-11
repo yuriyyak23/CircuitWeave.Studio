@@ -1,3 +1,5 @@
+using CircuitWeave.Studio.UIv2.Safety;
+
 namespace CircuitWeave.Studio.UIv2.Localization;
 
 public enum UiLanguage { English, Russian }
@@ -63,4 +65,31 @@ public static class UiStrings
 
     public static string OpenValidatedPublication(UiLanguage language) =>
         Label("Open validated CircuitWeave publication", "Открыть проверенную публикацию CircuitWeave", language);
+
+    // Existing DisplayTrust is presentation-only; it is not an execution result.
+    // Keep its English wording as the single source and translate only the
+    // closed UI vocabulary. In particular, unknown values cannot imply success.
+    public static string TrustLabel(DisplayTrust status, UiLanguage language) =>
+        language != UiLanguage.Russian ? TrustPresentation.Label(status) : status switch
+        {
+            DisplayTrust.NoProject => "Нет проекта",
+            DisplayTrust.StructuralOnly => "Только структурные данные",
+            DisplayTrust.Unqualified => "Без квалификации",
+            DisplayTrust.NotRun => "Не запускалось",
+            DisplayTrust.Blocked => "Заблокировано",
+            DisplayTrust.Stale => "Устаревший снимок",
+            _ => "Неизвестно"
+        };
+
+    public static string TrustDetail(DisplayTrust status, UiLanguage language) =>
+        language != UiLanguage.Russian ? TrustPresentation.Detail(status) : status switch
+        {
+            DisplayTrust.NoProject => "Проверенный studio.project.json не загружен.",
+            DisplayTrust.StructuralOnly => "Доступна опубликованная структура, а не независимая верификация.",
+            DisplayTrust.Unqualified => "Захваченный артефакт или receipt не является аппаратным доказательством.",
+            DisplayTrust.NotRun => "Квалифицированный запуск не наблюдался.",
+            DisplayTrust.Blocked => "Требуемая возможность или проверка безопасности недоступна.",
+            DisplayTrust.Stale => "Может отображаться только предыдущий принятый снимок.",
+            _ => "Полномочия отсутствуют"
+        };
 }
