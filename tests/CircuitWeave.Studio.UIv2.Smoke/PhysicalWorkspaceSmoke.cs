@@ -867,6 +867,35 @@ internal static class PhysicalWorkspaceSmoke
             PdnStripeSegmentCount: 1, TapCellPowerGroundConnectionCount: 1,
             TapCellSpecialNetDefWildcardMappingCount: 2);
 
+        var routeSession = Session(Artifact("sample-rtl", StudioArtifactKind.SystemVerilog));
+        var input = new PhysicalRtlExperimentInput("sample-rtl", DigestA, 16);
+        var gate = new PhysicalRouteExportGate();
+        var scope = gate.Resolve(routeSession, 7, false, input, result.Top, result);
+        check(scope is not null && ReferenceEquals(scope, gate.Resolve(routeSession, 7, false, input, result.Top, result)) &&
+              gate.IsCurrent(scope, routeSession, 7, false, result),
+            "S08 route export scope pins exact current result and session");
+        var owner = gate.TryBegin(scope)!;
+        check(owner is not null && gate.Busy && gate.TryBegin(scope) is null && gate.Owns(owner),
+            "S08 route export admits exactly one pending picker");
+        check(gate.Resolve(routeSession, 7, false, input, "different_top", result) is null &&
+              !gate.IsCurrent(scope, routeSession, 7, false, result) && gate.Busy,
+            "S08 top replacement invalidates pending export without releasing owner");
+        var again = gate.Resolve(routeSession, 7, false, input, result.Top, result);
+        check(!ReferenceEquals(scope, again) && !gate.IsCurrent(scope, routeSession, 7, false, result) &&
+              gate.TryBegin(again) is null && !gate.Finish(new object()) && gate.Finish(owner),
+            "S08 A-B-A export cannot revive old picker and only owner releases it");
+        check(!gate.IsCurrent(again, routeSession with { }, 7, false, result) &&
+              !gate.IsCurrent(again, routeSession, 8, false, result) &&
+              !gate.IsCurrent(again, routeSession, 7, true, result) &&
+              !gate.IsCurrent(again, routeSession, 7, false, result with { }),
+            "S08 route export rejects same-looking session/result replacement and stale revision");
+        check(gate.Resolve(routeSession, 7, false, input with { Sha256 = DigestB }, result.Top, result) is null &&
+              gate.Resolve(routeSession, 7, false, input, result.Top, result with { Status = ToolRunStatus.Blocked }) is null,
+            "S08 wrong input digest and noncompleted receipt cannot export");
+        gate.Invalidate();
+        check(!gate.IsCurrent(again, routeSession, 7, false, result),
+            "S08 unmount invalidates route export scope");
+
         string archivePath = Path.Combine(outputDirectory, "route.zip");
         OpenRoadRouteBundleExporter.WriteNew(archivePath, projectPath, result);
         using ZipArchive archive = ZipFile.OpenRead(archivePath);
