@@ -785,6 +785,40 @@ internal static class PhysicalWorkspaceSmoke
         check(PhysicalWorkspaceProjection.SearchCandidates(Session(report), false,
                 new string('x', 129), 0).QueryTooLong,
             "S08 overlong filter rejected");
+        var inventorySession = Session(report, sameHash);
+        var inventoryKey = new PhysicalProjectionKey(inventorySession, 7, false);
+        var sameInventoryKey = new PhysicalProjectionKey(inventorySession, 7, false);
+        check(inventoryKey.Equals(sameInventoryKey) && ((object)inventoryKey).Equals(sameInventoryKey) &&
+              inventoryKey.GetHashCode() == sameInventoryKey.GetHashCode(),
+            "S08 passive inventory memo key stable for same accepted identity");
+        check(!inventoryKey.Equals(new PhysicalProjectionKey(inventorySession with { }, 7, false)) &&
+              !inventoryKey.Equals(new PhysicalProjectionKey(inventorySession, 8, false)) &&
+              !inventoryKey.Equals(new PhysicalProjectionKey(inventorySession, 7, true)) &&
+              !inventoryKey.Equals(new PhysicalProjectionKey(null, 7, false)),
+            "S08 passive inventory memo key invalidates replacement, epoch, stale, no project");
+        var indexedInventory = inventoryKey.BuildInventory();
+        check(indexedInventory.Search("r2", 0).Rows.Single().Inspection.Contains("ambiguous", StringComparison.Ordinal) &&
+              indexedInventory.Search("", 99).TotalMatches == 2 &&
+              indexedInventory.Search("not-present", 0).Rows.Count == 0 &&
+              indexedInventory.Search(new string('x', 129), 0).QueryTooLong,
+            "S08 reusable inventory preserves global duplicate and query semantics across pages");
+        var mixedId = Artifact(report.Artifact.Id, StudioArtifactKind.SystemVerilog, "text/plain");
+        check(PhysicalWorkspaceProjection.BuildCandidateInventory(Session(report, mixedId), false)
+                .Search("", 0).Rows.Single().Inspection.Contains("not an exact unique", StringComparison.Ordinal),
+            "S08 indexed membership detects duplicate identity outside physical candidates");
+        var duplicateManifest = inventorySession with
+        {
+            Project = inventorySession.Project with { Artifacts = [report.Artifact, report.Artifact, sameHash.Artifact] }
+        };
+        check(PhysicalWorkspaceProjection.BuildCandidateInventory(
+                duplicateManifest with { Artifacts = [report] }, false).Search("", 0).Rows.Single()
+                .Inspection.Contains("not an exact unique", StringComparison.Ordinal),
+            "S08 indexed membership rejects manifest-only duplicate");
+        var staleInventory = new PhysicalProjectionKey(inventorySession, 7, true).BuildInventory();
+        check(staleInventory.Search("", 0).Rows.All(r => r.Inspection.StartsWith("Stale", StringComparison.Ordinal)) &&
+              !new PhysicalProjectionKey(inventorySession, 7, true).BuildSummary().CanClaimSignoff &&
+              new PhysicalProjectionKey(null, 7, false).BuildInventory().Search("", 0).Rows.Count == 0,
+            "S08 stale and missing inventory cannot retain admitted observations");
         var selected = new PhysicalCandidateSelection(withNetlist, 7, "test-key");
         check(!selected.IsCurrent(Session(netlist), 7, false, null) &&
               !selected.IsCurrent(withNetlist, 8, false, null) &&

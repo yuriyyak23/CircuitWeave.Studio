@@ -136,7 +136,9 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             UseState<(PhysicalRunSelection Selection, string Message)?>(null);
 
         PhysicalPane pane = (PhysicalPane)Math.Clamp(paneIndex, 0, panes.Length - 1);
-        PhysicalWorkspaceData data = PhysicalWorkspaceProjection.Build(Props.Session, Props.Stale);
+        var projectionKey = new PhysicalProjectionKey(Props.Session, Props.Revision, Props.Stale);
+        PhysicalWorkspaceData data = UseMemo(() => projectionKey.BuildSummary(), new object?[] { projectionKey });
+        var candidateInventory = UseMemo(() => projectionKey.BuildInventory(), new object?[] { projectionKey });
         StudioYosysNetlistPreview? yosysPreview =
             PhysicalWorkspaceProjection.FindUniqueYosysNetlistPreview(Props.Session, Props.Stale);
         string ToolStatus(string id)
@@ -173,8 +175,8 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
         bool CanInspectNextpnrVersion() => NextpnrVersionActionPolicy.CanRun(
             Props.ToolProfile, Props.ToolsLoading || Props.ToolInspecting,
             Props.InspectNextpnrVersion is not null);
-        PhysicalCandidatePage candidates =
-            PhysicalWorkspaceProjection.SearchCandidates(Props.Session, Props.Stale, search, page);
+        PhysicalCandidatePage candidates = UseMemo(() => candidateInventory.Search(search, page),
+            new object?[] { candidateInventory, search, page });
         PhysicalObservationData allObserved = PhysicalObservationProjection.Build(
             Props.Session, Props.Revision, Props.Stale, Props.BoundReports);
         PhysicalObservationData observed = allObserved with
@@ -330,6 +332,8 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 TextBlock(title).Bold().FontSize(17),
                 TextBlock(L("Observed / Unqualified · exact pinned EXT13 report values. No signoff."))
                     .FontSize(12).Opacity(0.75),
+                rows.Length == 0 ? TextBlock(L("No resource measurements available"))
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap) : Empty(),
                 HStack(8,
                     TextBlock(L("METRIC")).Width(105).Bold(),
                     TextBlock(L("VALUE")).Width(110).Bold(),

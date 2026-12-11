@@ -54,6 +54,23 @@ public sealed record PhysicalWorkspaceData(
     public bool CanClaimSignoff => false;
 }
 
+/// <summary>Component-local dependency for passive accepted metadata only.</summary>
+internal readonly struct PhysicalProjectionKey(StudioWorkspaceSession? session, long revision, bool stale)
+    : IEquatable<PhysicalProjectionKey>
+{
+    public bool Equals(PhysicalProjectionKey other) =>
+        ReferenceEquals(Session, other.Session) && Revision == other.Revision && Stale == other.Stale;
+    public override bool Equals(object? obj) => obj is PhysicalProjectionKey other && Equals(other);
+    public override int GetHashCode() => HashCode.Combine(
+        Session is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Session), Revision, Stale);
+    private StudioWorkspaceSession? Session { get; } = session;
+    private long Revision { get; } = revision;
+    private bool Stale { get; } = stale;
+    internal PhysicalWorkspaceData BuildSummary() => PhysicalWorkspaceProjection.Build(Session, Stale);
+    internal PhysicalWorkspaceProjection.CandidateInventory BuildInventory() =>
+        PhysicalWorkspaceProjection.BuildCandidateInventory(Session, Stale);
+}
+
 public static class PhysicalWorkspaceProjection
 {
     public const int MaxInspectedArtifacts = 4096;
@@ -339,32 +356,58 @@ public static class PhysicalWorkspaceProjection
         StudioWorkspaceSession? session, bool stale, string? query, int page)
     {
         if (session is null) return new([], 0, 0, false, false);
-        string filter = (query ?? "").Trim();
-        if (filter.Length > 128)
+        if ((query ?? "").Trim().Length > 128)
             return new([], 0, 0, !WithinInventoryBudget(session), true);
-        StudioArtifactInspection[] physical = session.Artifacts.Take(MaxInspectedArtifacts)
-            .Where(x => IsKnownPhysicalCandidate(x.Artifact)).ToArray();
+        return BuildCandidateInventory(session, stale).Search(query, page);
+    }
+
+    /// <summary>Bounded passive inventory; search and paging do not repeat manifest joins.</summary>
+    internal sealed class CandidateInventory(
+        bool hasProject, bool incomplete,
+        IReadOnlyList<(PhysicalReportCandidate Row, string? MediaType)> rows)
+    {
+        internal PhysicalCandidatePage Search(string? query, int page)
+        {
+            if (!hasProject) return new([], 0, 0, false, false);
+            string filter = (query ?? "").Trim();
+            if (filter.Length > 128) return new([], 0, 0, incomplete, true);
+            var matching = rows.Where(x => filter.Length == 0 ||
+                x.Row.ArtifactId.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                (x.MediaType?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false)).ToArray();
+            int last = Math.Max(0, (matching.Length - 1) / MaxVisibleCandidates);
+            int current = Math.Clamp(page, 0, last);
+            return new(matching.Skip(current * MaxVisibleCandidates).Take(MaxVisibleCandidates)
+                .Select(x => x.Row).ToArray(), matching.Length, current, incomplete, false);
+        }
+    }
+
+    internal static CandidateInventory BuildCandidateInventory(StudioWorkspaceSession? session, bool stale)
+    {
+        if (session is null) return new(false, false, []);
         bool incomplete = !WithinInventoryBudget(session);
-        HashSet<string> repeatedIds = physical.GroupBy(x => x.Artifact.Id, StringComparer.Ordinal)
+        StudioArtifactInspection[] inspected = session.Artifacts.Take(MaxInspectedArtifacts).ToArray();
+        StudioArtifactInspection[] physical = inspected.Where(x => IsKnownPhysicalCandidate(x.Artifact)).ToArray();
+        var repeatedIds = physical.GroupBy(x => x.Artifact.Id, StringComparer.Ordinal)
             .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
-        HashSet<string> repeatedHashes = physical.Where(x => IsSha256(x.ActualSha256))
+        var repeatedHashes = physical.Where(x => IsSha256(x.ActualSha256))
             .GroupBy(x => x.ActualSha256, StringComparer.OrdinalIgnoreCase)
-            .Where(g => g.Count() > 1).Select(g => g.Key)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        StudioArtifactInspection[] matching = physical.Where(x => filter.Length == 0 ||
-            x.Artifact.Id.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
-            (x.Artifact.MediaType?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false))
-            .OrderBy(x => x.Artifact.Id, StringComparer.Ordinal).ToArray();
-        int last = Math.Max(0, (matching.Length - 1) / MaxVisibleCandidates);
-        int current = Math.Clamp(page, 0, last);
-        PhysicalReportCandidate[] rows = matching.Skip(current * MaxVisibleCandidates)
-            .Take(MaxVisibleCandidates)
-            .Select(x => Candidate(x, stale, incomplete,
-                repeatedIds.Contains(x.Artifact.Id) ||
-                repeatedHashes.Contains(x.ActualSha256),
-                !incomplete && HasExactManifestMembership(session, x)))
-            .ToArray();
-        return new(rows, matching.Length, current, incomplete, false);
+            .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // Membership is global, including nonphysical artifacts; never infer it
+        // from the visible page. Do not enumerate an over-budget manifest.
+        var inspections = incomplete ? null : inspected.ToLookup(x => x.Artifact.Id, StringComparer.Ordinal);
+        var manifest = incomplete ? null : session.Project.Artifacts.ToLookup(x => x.Id, StringComparer.Ordinal);
+        bool ExactMember(StudioArtifactInspection inspection) =>
+            inspections is not null && manifest is not null && HasExactManifestIntegrity(inspection) &&
+            inspections[inspection.Artifact.Id].Count() == 1 &&
+            manifest[inspection.Artifact.Id].Count() == 1 &&
+            manifest[inspection.Artifact.Id].Single() == inspection.Artifact;
+
+        var rows = physical.OrderBy(x => x.Artifact.Id, StringComparer.Ordinal)
+            .Select(x => (Candidate(x, stale, incomplete,
+                repeatedIds.Contains(x.Artifact.Id) || repeatedHashes.Contains(x.ActualSha256),
+                ExactMember(x)), x.Artifact.MediaType)).ToArray();
+        return new(true, incomplete, rows);
     }
 
     private static PhysicalReportCandidate Candidate(StudioArtifactInspection x,
