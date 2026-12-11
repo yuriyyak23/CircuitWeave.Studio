@@ -3,10 +3,57 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using CircuitWeave.Studio.Contracts;
+using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.ToolProviders;
 using CircuitWeave.Studio.ToolProviders.External;
 
 namespace CircuitWeave.Studio.UIv2.Physical;
+
+/// <summary>Local export custody only; the existing exporter still verifies exact bytes.</summary>
+internal sealed class PhysicalRouteExportGate
+{
+    internal sealed class Scope(StudioWorkspaceSession session, long revision, OpenRoadWslPhysicalResult result)
+    {
+        internal StudioWorkspaceSession Session { get; } = session;
+        internal long Revision { get; } = revision;
+        internal OpenRoadWslPhysicalResult Result { get; } = result;
+    }
+
+    private Scope? _scope;
+    private object? _owner;
+    internal bool Busy => _owner is not null;
+    internal Scope? Resolve(StudioWorkspaceSession? session, long revision, bool stale,
+        PhysicalRtlExperimentInput? input, string top, OpenRoadWslPhysicalResult? result)
+    {
+        if (stale || session is null || input is null || result is null ||
+            result.Status != ToolRunStatus.CompletedUnqualified ||
+            result.RoutingDefText is null || result.RoutingDefSha256 is null ||
+            input.ArtifactId != result.ArtifactId || top != result.Top ||
+            !string.Equals(input.Sha256, result.SourceSha256, StringComparison.OrdinalIgnoreCase))
+            return _scope = null;
+        if (_scope is null || !ReferenceEquals(_scope.Session, session) ||
+            _scope.Revision != revision || !ReferenceEquals(_scope.Result, result))
+            _scope = new Scope(session, revision, result);
+        return _scope;
+    }
+
+    internal void Invalidate() => _scope = null;
+    internal bool IsCurrent(Scope? captured, StudioWorkspaceSession? session, long revision,
+        bool stale, OpenRoadWslPhysicalResult? result) =>
+        captured is not null && ReferenceEquals(captured, _scope) && !stale &&
+        ReferenceEquals(captured.Session, session) && captured.Revision == revision &&
+        ReferenceEquals(captured.Result, result);
+    internal object? TryBegin(Scope? captured) =>
+        captured is not null && ReferenceEquals(captured, _scope) && _owner is null
+            ? _owner = new object() : null;
+    internal bool Owns(object? owner) => owner is not null && ReferenceEquals(owner, _owner);
+    internal bool Finish(object owner)
+    {
+        if (!Owns(owner)) return false;
+        _owner = null;
+        return true;
+    }
+}
 
 internal static class OpenRoadRouteBundleExporter
 {

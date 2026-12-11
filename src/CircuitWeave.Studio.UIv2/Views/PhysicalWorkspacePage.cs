@@ -51,6 +51,8 @@ internal enum PhysicalPane { Overview, Timing, Area, Power, Placement, Routing, 
 internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
 {
     private readonly PhysicalProgressDialog _progressDialog = new();
+    private readonly PhysicalRouteExportGate _routeExport = new();
+    private bool _routeMounted;
     private static readonly string[] EnglishPanes =
         ["Overview", "Timing", "Area", "Power", "Placement", "Routing", "DRC/LVS", "Reports"];
     private static readonly string[] RussianPanes =
@@ -117,7 +119,10 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             : (fpga ? EnglishFpgaPanes : EnglishPanes);
         (int paneIndex, Action<int>? setPane) = UseState(0);
         (string search, Action<string>? setSearch) = UseState("");
-        (string? routeDefCopyStatus, Action<string?>? setRouteDefCopyStatus) = UseState<string?>(null);
+        ((PhysicalRouteExportGate.Scope Scope, string Message)? routeDefCopyStatus,
+            Action<(PhysicalRouteExportGate.Scope Scope, string Message)?>? setRouteDefCopyStatus) =
+            UseState<(PhysicalRouteExportGate.Scope, string)?>(null);
+        (bool routeBusy, Action<bool> setRouteBusy) = UseState(false);
         (int page, Action<int>? setPage) = UseState(0);
         (int metricPage, Action<int>? setMetricPage) = UseState(0);
         ((StudioWorkspaceSession? Session, long Revision, string Top) experiment,
@@ -221,18 +226,47 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
             }
         }
 
+        PhysicalRtlExperimentInput? experimentInput =
+            PhysicalWorkspaceProjection.FindRtlExperimentInput(Props.Session, Props.Stale);
+        UseEffect(() =>
+        {
+            if (Props.Handoff?.IsCurrent(Props.Session, Props.Revision, Props.Stale) == true)
+                setExperiment?.Invoke((Props.Session, Props.Revision, Props.Handoff.TopHint));
+            return static () => { };
+        }, Props.Handoff, Props.Session, Props.Revision, Props.Stale);
+        string experimentTop = ReferenceEquals(experiment.Session, Props.Session) &&
+            experiment.Revision == Props.Revision ? experiment.Top :
+            experimentInput?.ProducerTop ??
+            (Props.Handoff?.IsCurrent(Props.Session, Props.Revision, Props.Stale) == true
+                ? Props.Handoff.TopHint : "");
+        UseEffect(() =>
+        {
+            _routeMounted = true;
+            return () => { _routeMounted = false; _routeExport.Invalidate(); };
+        }, Array.Empty<object?>());
+        var routeScope = _routeExport.Resolve(Props.Session, Props.Revision, Props.Stale || fpga,
+            experimentInput, experimentTop, Props.OpenRoadResult);
+        bool RouteCurrent(OpenRoadWslPhysicalResult result) => _routeMounted &&
+            _routeExport.IsCurrent(routeScope, Props.Session, Props.Revision, Props.Stale, Props.OpenRoadResult) &&
+            ReferenceEquals(routeScope?.Result, result);
+        void RouteNotice(string message)
+        {
+            if (routeScope is not null) setRouteDefCopyStatus?.Invoke((routeScope, message));
+        }
+
         void CopyOpenRoadRouteDef(OpenRoadWslPhysicalResult result)
         {
+            if (!RouteCurrent(result) || _routeExport.Busy) return;
             if (result.Status != ToolRunStatus.CompletedUnqualified || result.RoutingDefText is null ||
                 result.RoutingDefSha256 is null)
             {
-                setRouteDefCopyStatus?.Invoke("No completed routed DEF is available to copy.");
+                RouteNotice("No completed routed DEF is available to copy.");
                 return;
             }
             string observedSha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(result.RoutingDefText)));
             if (!string.Equals(observedSha, result.RoutingDefSha256, StringComparison.OrdinalIgnoreCase))
             {
-                setRouteDefCopyStatus?.Invoke("Routed DEF integrity check failed; clipboard was not changed.");
+                RouteNotice("Routed DEF integrity check failed; clipboard was not changed.");
                 return;
             }
             try
@@ -240,40 +274,48 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 DataPackage package = new();
                 package.SetText(result.RoutingDefText);
                 Clipboard.SetContent(package);
-                setRouteDefCopyStatus?.Invoke("Exact routed DEF copied · SHA-256 " + observedSha);
+                RouteNotice("Exact routed DEF copied · SHA-256 " + observedSha);
             }
             catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
             {
-                setRouteDefCopyStatus?.Invoke("Clipboard unavailable; routed DEF was not copied.");
+                RouteNotice("Clipboard unavailable; routed DEF was not copied.");
             }
         }
 
         async Task SaveOpenRoadRouteBundle(OpenRoadWslPhysicalResult result)
         {
-            if (Props.Stale || Props.Session is null || result.Status != ToolRunStatus.CompletedUnqualified)
-            {
-                setRouteDefCopyStatus?.Invoke(L("Save refused: a current completed OpenROAD result is required."));
-                return;
-            }
+            if (!RouteCurrent(result) || routeScope is null) return;
+            object? owner = _routeExport.TryBegin(routeScope);
+            if (owner is null) return;
+            bool CurrentSave() => RouteCurrent(result) && _routeExport.Owns(owner);
             try
             {
+                setRouteBusy(true);
                 string? path = await ProjectPicker.PickPhysicalRouteBundleOutputAsync();
+                if (!CurrentSave()) return;
                 if (path is null)
                 {
-                    setRouteDefCopyStatus?.Invoke(L("Route bundle save cancelled."));
+                    RouteNotice(L("Route bundle save cancelled."));
                     return;
                 }
-                OpenRoadRouteBundleExporter.WriteNew(path, Props.Session.ProjectPath, result);
-                setRouteDefCopyStatus?.Invoke(L("Route bundle saved") + " · " + Path.GetFullPath(path) +
+                OpenRoadRouteBundleExporter.WriteNew(path, routeScope.Session.ProjectPath, result);
+                RouteNotice(L("Route bundle saved") + " · " + Path.GetFullPath(path) +
                     " · routed DEF SHA-256 " + result.RoutingDefSha256);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
                 System.Security.SecurityException or InvalidDataException or ArgumentException or
                 InvalidOperationException or System.Runtime.InteropServices.COMException)
             {
-                string detail = ex.Message.Length <= 180 ? ex.Message : ex.Message[..180];
-                setRouteDefCopyStatus?.Invoke(L("Route bundle save refused") + " (" + ex.GetType().Name + "): " +
-                    detail + ". Choose a new local file outside the publication.");
+                if (CurrentSave())
+                {
+                    string detail = UiSafetyPolicy.Preview(ex.Message, 180);
+                    RouteNotice(L("Route bundle save refused") + " (" + ex.GetType().Name + "): " +
+                        detail + ". Choose a new local file outside the publication.");
+                }
+            }
+            finally
+            {
+                if (_routeExport.Finish(owner) && _routeMounted) setRouteBusy(false);
             }
         }
         IReadOnlyList<PhysicalRunComparison> comparisons =
@@ -363,19 +405,7 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                     : Empty());
         }
 
-        PhysicalRtlExperimentInput? experimentInput =
-            PhysicalWorkspaceProjection.FindRtlExperimentInput(Props.Session, Props.Stale);
-        UseEffect(() =>
-        {
-            if (Props.Handoff?.IsCurrent(Props.Session, Props.Revision, Props.Stale) == true)
-                setExperiment?.Invoke((Props.Session, Props.Revision, Props.Handoff.TopHint));
-            return static () => { };
-        }, Props.Handoff, Props.Session, Props.Revision, Props.Stale);
-        string experimentTop = ReferenceEquals(experiment.Session, Props.Session) &&
-            experiment.Revision == Props.Revision ? experiment.Top :
-            experimentInput?.ProducerTop ??
-            (Props.Handoff?.IsCurrent(Props.Session, Props.Revision, Props.Stale) == true
-                ? Props.Handoff.TopHint : "");
+
         bool coreHlsPhysicalTargetMissing = experimentInput?.ProducerRootId is not null;
         FpgaQualificationScope fpgaScope = FpgaQualificationProjection.Build(Props.Session,
             Props.Revision, Props.Stale, experimentInput, experimentTop, Props.YosysResult,
@@ -558,16 +588,13 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 InspectorLine(L("Experimental route coverage SHA"), openRoadRun.RoutingGuideCoverageSha256),
                 InspectorLine(L("OpenROAD router DRC metric SHA (not independent DRC)"), openRoadRun.RoutingDrcMetricSummarySha256))),
                 Button(L("Copy exact routed DEF"), () => CopyOpenRoadRouteDef(openRoadRun))
-                    .IsEnabled(openRoadRun.Status == ToolRunStatus.CompletedUnqualified &&
-                        openRoadRun.RoutingDefText is not null && openRoadRun.RoutingDefSha256 is not null)
+                    .IsEnabled(routeScope is not null && !routeBusy)
                     .AutomationName(L("Copy exact OpenROAD routed DEF for independent diagnostics")),
                 Button(L("Save routed DEF and receipt bundle"), () => _ = SaveOpenRoadRouteBundle(openRoadRun))
-                    .IsEnabled(!Props.Stale && Props.Session is not null &&
-                        openRoadRun.Status == ToolRunStatus.CompletedUnqualified &&
-                        openRoadRun.RoutingDefText is not null && openRoadRun.RoutingDefSha256 is not null)
+                    .IsEnabled(routeScope is not null && !routeBusy)
                     .AutomationName(L("Save bounded OpenROAD route and receipt ZIP bundle")),
-                routeDefCopyStatus is { } routeDefStatus
-                    ? TextBlock(L(routeDefStatus)).AutomationName("Routed DEF export status: " + routeDefStatus)
+                routeDefCopyStatus is { } routeDefStatus && ReferenceEquals(routeDefStatus.Scope, routeScope)
+                    ? TextBlock(L(routeDefStatus.Message)).AutomationName("Routed DEF export status: " + routeDefStatus.Message)
                         .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
                     : Empty());
         }
