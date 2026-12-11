@@ -38,7 +38,7 @@ internal static class BlockedModePreferenceScenario
             AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
         }
         Checkpoint();
-        OpenPreferences(shell, openSettings);
+        OpenPreferences(shell, openSettings, exerciseSearch: true);
         AssertSelection(shell, LegacyEn, false, false);
         if (viewportCase is not null)
         {
@@ -82,7 +82,9 @@ internal static class BlockedModePreferenceScenario
         // Actual picker cancel while a blocked preference is still a draft.
         // Repeat the English picker to observe that another browse is possible.
         CancelPublicationPickerWithDraft(shell, "Qualification", false, 2, Checkpoint);
-        Choose(shell, "Русский", false);
+        NavigateCategory(shell, "Appearance", "Interface preferences", russian: false);
+        SelectRussianLanguage(shell);
+        NavigateCategory(shell, "C# / HLS", "Запрашиваемый маршрут C# HLS · только локальная настройка", russian: true);
         AssertSelection(shell, "Qualification", true, true);
         foreach (string mode in ExplicitModes.Reverse())
         {
@@ -96,35 +98,32 @@ internal static class BlockedModePreferenceScenario
         AssertSelection(shell, "Prototype", true, true);
         CancelPublicationPickerWithDraft(shell, "Prototype", true, 1, Checkpoint);
         Invoke(shell, "Отменить изменения настройки; сохранить принятую публикацию");
-        RequireWizardClosed(shell);
+        RequireSettingsClosed(shell);
         Checkpoint();
 
         // Reopening, not merely seeing the old status bar, checks draft discard.
         OpenPreferences(shell, openSettings);
         AssertSelection(shell, LegacyEn, false, false);
         Invoke(shell, "Discard setup changes; preserve accepted publication");
-        RequireWizardClosed(shell);
+        RequireSettingsClosed(shell);
         Checkpoint();
         Console.WriteLine("PASS scoped English mode-row keyboard traversal/activation after UIA anchor, EN/RU UIA draft and cancellation, sample status-bar retention; no new known EDA process at checkpoints.");
         if (expectedHighContrast is bool verifiedContrast)
             Console.WriteLine("PASS scoped EN/RU mode-row UIA semantic checks with observed system High Contrast=" + verifiedContrast + " at checkpoints.");
         else Console.WriteLine("NotRun: no explicit High Contrast host case supplied.");
         Console.WriteLine("PASS owned publication picker cancellation (two EN, one RU), actual focus restored, accepted path and snapshot labels retained, blocked draft retained before explicit discard.");
-        Console.WriteLine("NotRun: close while picker pending, timed loader cancellation, superseded ticket, actual Narrator speech, visual contrast/focus rendering, keyboard-only entry/exit of full wizard, RU keyboard traversal, central stage viewport and full DPI/resize matrix, full process lifetime/isolation, persisted restart, artifact-byte retention, live producer and release acceptance.");
+        Console.WriteLine("NotRun: close while picker pending, timed loader cancellation, superseded ticket, actual Narrator speech, visual contrast/focus rendering, keyboard-only entry/exit of full Settings document, RU keyboard traversal, central stage viewport and full DPI/resize matrix, full process lifetime/isolation, persisted restart, artifact-byte retention, live producer and release acceptance.");
     }
 
     private static void CancelPublicationPickerWithDraft(AutomationElement shell,
         string requestedMode, bool russian, int repetitions, Action checkpoint)
     {
         AssertSelection(shell, requestedMode, russian, true);
-        string next = russian ? "Следующий шаг настройки" : "Next setup step";
-        string back = russian ? "Предыдущий шаг настройки" : "Previous setup step";
         string picker = russian ? "Выбрать публикацию через Windows…" : "Choose publication with Windows picker…";
         string pathPrefix = russian ? "Принятый проект: " : "Accepted project: ";
-        string step3 = russian ? "Шаг настройки 3 из 6" : "Setup step 3 of 6";
-        string step2 = russian ? "Шаг настройки 2 из 6" : "Setup step 2 of 6";
-        Invoke(shell, next);
-        RequireName(shell, step3);
+        string projects = russian ? "Проекты" : "Projects";
+        string projectsBody = russian ? "Проект и недавние публикации" : "Project location & recent publications";
+        NavigateCategory(shell, projects, projectsBody, russian);
         string acceptedPath = ReadAcceptedPathLabel(shell, pathPrefix);
         for (int attempt = 1; attempt <= repetitions; attempt++)
         {
@@ -133,14 +132,15 @@ internal static class BlockedModePreferenceScenario
             FocusModeButton(shell, picker);
             NativePickerCancellationProbe.CancelOwnedPicker(shell, () => Invoke(shell, picker));
             WaitFocusedButton(shell, picker);
-            RequireName(shell, step3);
+            RequireCategory(shell, projects, projectsBody, russian);
             if (!ReadAcceptedPathLabel(shell, pathPrefix).Equals(acceptedPath, StringComparison.Ordinal))
                 throw new InvalidOperationException("Accepted path label changed after cancelled picker.");
             checkpoint();
             Console.WriteLine($"INFO owned publication picker cancelled ({(russian ? "RU" : "EN")} {attempt}/{repetitions}); invoking button focus returned and accepted path label unchanged.");
         }
-        Invoke(shell, back);
-        RequireName(shell, step2);
+        NavigateCategory(shell, "C# / HLS", russian ?
+            "Запрашиваемый маршрут C# HLS · только локальная настройка" :
+            "C# HLS requested route · local preference only", russian);
         AssertSelection(shell, requestedMode, russian, true);
         checkpoint();
     }
@@ -168,8 +168,7 @@ internal static class BlockedModePreferenceScenario
         AssertSelection(shell, LegacyEn, false, false);
         Choose(shell, "Qualification", false);
         AssertSelection(shell, "Qualification", false, true);
-        Invoke(shell, "Next setup step");
-        RequireName(shell, "Setup step 3 of 6");
+        NavigateCategory(shell, "Projects", "Project location & recent publications", russian: false);
         string path = ReadAcceptedPathLabel(shell, "Accepted project: ");
         const string picker = "Choose publication with Windows picker…";
         FocusModeButton(shell, picker);
@@ -399,7 +398,7 @@ internal static class BlockedModePreferenceScenario
         OpenPreferences(shell, () => openSettings(shell));
         AssertSelection(shell, LegacyEn, false, false);
         Invoke(shell, "Discard setup changes; preserve accepted publication");
-        RequireWizardClosed(shell);
+        RequireSettingsClosed(shell);
         AssertAcceptedSample(shell);
         AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
         Console.WriteLine("PASS reader-only " + requestedMode + " preference survived verified process replacement; explicit LegacyStrict restoration survived a second replacement.");
@@ -423,11 +422,11 @@ internal static class BlockedModePreferenceScenario
         Choose(shell, LegacyEn, false);
         AssertSelection(shell, LegacyEn, false, false);
         Invoke(shell, "Discard setup changes; preserve accepted publication");
-        RequireWizardClosed(shell);
+        RequireSettingsClosed(shell);
         OpenPreferences(shell, openSettings);
         AssertInvalidSelection(shell);
         Invoke(shell, "Discard setup changes; preserve accepted publication");
-        RequireWizardClosed(shell);
+        RequireSettingsClosed(shell);
         AssertAcceptedSample(shell);
         AssertNoNewObservedProcesses(baseline, captureKnownProcesses);
         Console.WriteLine("PASS invalid persisted preference requires explicit choice; cancel did not convert it to LegacyStrict in the UI.");
@@ -472,35 +471,156 @@ internal static class BlockedModePreferenceScenario
         Console.WriteLine("INFO apphost image file SHA-256=" + actual);
     }
 
-    private static void OpenPreferences(AutomationElement shell, Action openSettings)
+    private static void OpenPreferences(AutomationElement shell, Action openSettings, bool exerciseSearch = false)
     {
-        RequireWizardClosed(shell);
+        RequireSettingsClosed(shell);
+        RequireForeground(shell);
         openSettings();
-        RequireName(shell, "Setup step 1 of 6");
-        Invoke(shell, "Next setup step");
-        RequireName(shell, "Setup step 2 of 6");
+        WaitUntil(() => SettingsTabState(shell, open: true), "actual selected Settings document tab");
+        RequireCategory(shell, "General", "General · published hardware", russian: false);
+        if (exerciseSearch) ExerciseCategorySearch(shell);
+        else NavigateCategory(shell, "C# / HLS", "C# HLS requested route · local preference only", russian: false);
     }
 
     private static void SaveEnglishPreference(AutomationElement shell, string mode, bool blocked)
     {
-        for (int step = 3; step <= 6; step++)
-        {
-            Invoke(shell, "Next setup step");
-            RequireName(shell, $"Setup step {step} of 6");
-        }
-        RequireName(shell, "Requested C# HLS route: " + mode + " · " +
-            (blocked ? "Blocked · NotRun" :
-                "Supported C# HLS route: existing strict semantics; pinned runtime and explicit approval still required. Not a Qualification result."));
+        RequireCategory(shell, "C# / HLS", "C# HLS requested route · local preference only", russian: false);
+        AssertSelection(shell, mode, false, blocked);
         Invoke(shell, "Save local UI preferences only");
-        RequireWizardClosed(shell);
+        RequireSettingsClosed(shell);
     }
 
-    private static void RequireWizardClosed(AutomationElement shell) =>
-        WaitUntil(() => shell.FindFirst(TreeScope.Descendants,
-            new OrCondition(
-                new PropertyCondition(AutomationElement.NameProperty, "Settings & Setup Wizard"),
-                new PropertyCondition(AutomationElement.NameProperty, "Настройки и мастер установки"))) is null,
-            "settings wizard closed");
+    private static AutomationElement[] NamedControls(AutomationElement root, ControlType type, string name) =>
+        root.FindAll(TreeScope.Descendants, new AndCondition(Automation.ControlViewCondition,
+            new PropertyCondition(AutomationElement.ControlTypeProperty, type),
+            new PropertyCondition(AutomationElement.NameProperty, name)))
+            .Cast<AutomationElement>().Where(e => e.Current.ProcessId == root.Current.ProcessId).ToArray();
+
+    private static bool SettingsTabState(AutomationElement shell, bool open)
+    {
+        AutomationElement[] hosts = NamedControls(shell, ControlType.Tab, "Engineering document tabs");
+        if (hosts.Length != 1) return false;
+        AutomationElement[] settings = NamedControls(hosts[0], ControlType.TabItem, "Settings");
+        if (!open)
+            return settings.Length == 0 &&
+                NamedControls(shell, ControlType.Button, "Save local UI preferences only").Length == 0 &&
+                NamedControls(shell, ControlType.Button, "Сохранить только локальные настройки интерфейса").Length == 0 &&
+                NamedControls(shell, ControlType.Button, "Discard setup changes; preserve accepted publication").Length == 0 &&
+                NamedControls(shell, ControlType.Button, "Отменить изменения настройки; сохранить принятую публикацию").Length == 0;
+        return settings.Length == 1 &&
+            settings[0].TryGetCurrentPattern(SelectionItemPattern.Pattern, out object pattern) &&
+            ((SelectionItemPattern)pattern).Current.IsSelected;
+    }
+
+    private static void RequireSettingsClosed(AutomationElement shell) =>
+        WaitUntil(() => SettingsTabState(shell, open: false), "Settings tab and Save/Cancel controls absent");
+
+    private static string CategoryName(string label, bool russian, bool selected) =>
+        (russian ? "Выбрать " : "Choose ") + label +
+        (selected ? russian ? ", выбрано" : ", selected" : "");
+
+    private static void RequireCategory(AutomationElement shell, string category, string heading, bool russian) =>
+        WaitUntil(() => SettingsTabState(shell, open: true) &&
+            NamedControls(shell, ControlType.Button, CategoryName(category, russian, true)).Length == 1 &&
+            NamedControls(shell, ControlType.Button, CategoryName(category, russian, false)).Length == 0 &&
+            NamedControls(shell, ControlType.Text, heading).Length == 1,
+            "selected Settings category and actual content: " + category);
+
+    private static void NavigateCategory(AutomationElement shell, string category, string heading, bool russian)
+    {
+        RequireForeground(shell);
+        WaitUntil(() => SettingsTabState(shell, open: true) &&
+            NamedControls(shell, ControlType.Button, CategoryName(category, russian, true)).Length +
+            NamedControls(shell, ControlType.Button, CategoryName(category, russian, false)).Length == 1,
+            "unique category control " + category);
+        if (NamedControls(shell, ControlType.Button, CategoryName(category, russian, false)).Length == 1)
+            Invoke(shell, CategoryName(category, russian, false));
+        RequireCategory(shell, category, heading, russian);
+    }
+
+    private static ValuePattern SettingsSearch(AutomationElement shell)
+    {
+        RequireForeground(shell);
+        AutomationElement[] edits = NamedControls(shell, ControlType.Edit, "Search settings");
+        if (edits.Length != 1 || !edits[0].Current.IsEnabled)
+            throw new InvalidOperationException("Expected unique enabled Settings search.");
+        if (edits[0].Current.IsOffscreen &&
+            edits[0].TryGetCurrentPattern(ScrollItemPattern.Pattern, out object scroll))
+            ((ScrollItemPattern)scroll).ScrollIntoView();
+        if (edits[0].Current.IsOffscreen ||
+            !edits[0].TryGetCurrentPattern(ValuePattern.Pattern, out object pattern) ||
+            ((ValuePattern)pattern).Current.IsReadOnly)
+            throw new InvalidOperationException("Settings search is not accessible through writable UIA ValuePattern.");
+        return (ValuePattern)pattern;
+    }
+
+    private static void ExerciseCategorySearch(AutomationElement shell)
+    {
+        string[] categories = ["General", "Appearance", "Projects", "C# / HLS", "External Tools", "Advanced"];
+        int CountCategory(string category) =>
+            NamedControls(shell, ControlType.Button, CategoryName(category, false, false)).Length +
+            NamedControls(shell, ControlType.Button, CategoryName(category, false, true)).Length;
+        WaitUntil(() => categories.All(category => CountCategory(category) == 1), "six unfiltered categories");
+        if (SettingsSearch(shell).Current.Value != "")
+            throw new InvalidOperationException("Expected fresh empty Settings search.");
+        const string noMatch = "qa-no-settings-match-7dc49f9d1c5b";
+        SettingsSearch(shell).SetValue(noMatch);
+        WaitUntil(() => SettingsSearch(shell).Current.Value == noMatch &&
+            NamedControls(shell, ControlType.Text, "No matching settings.").Length == 1 &&
+            categories.All(category => CountCategory(category) == 0),
+            "negative Settings search hides every category");
+        AssertAcceptedSample(shell);
+        SettingsSearch(shell).SetValue("qualification");
+        WaitUntil(() => SettingsSearch(shell).Current.Value == "qualification" &&
+            CountCategory("C# / HLS") == 1 &&
+            categories.Where(category => category != "C# / HLS").All(category => CountCategory(category) == 0),
+            "exact HLS category via qualification search");
+        NavigateCategory(shell, "C# / HLS", "C# HLS requested route · local preference only", russian: false);
+        WaitUntil(() => SettingsSearch(shell).Current.Value == "" &&
+            categories.All(category => CountCategory(category) == 1), "category click restores unfiltered navigation");
+        Console.WriteLine("INFO Settings category search: negative result, exact HLS result, direct selection and restored category list.");
+    }
+
+    private static void SelectRussianLanguage(AutomationElement shell)
+    {
+        // Current direct Settings uses buttons. The separately reviewed native
+        // selector modernization may expose a ComboBox instead. Require exactly
+        // one supported shape, and never retry with a different shape after an
+        // unsuccessful action. Both must produce the actual RU category/body.
+        const string label = "Language · UI only";
+        WaitUntil(() => NamedControls(shell, ControlType.Button, "Choose Русский").Length +
+            NamedControls(shell, ControlType.ComboBox, label).Length == 1, "unique language selector");
+        RequireForeground(shell);
+        if (NamedControls(shell, ControlType.Button, "Choose Русский").Length == 1)
+        {
+            RequireName(shell, "Choose English, selected");
+            Choose(shell, "Русский", false);
+            Console.WriteLine("INFO language selection through named Settings choice button.");
+        }
+        else
+        {
+            AutomationElement combo = NamedControls(shell, ControlType.ComboBox, label).Single();
+            if (!combo.Current.IsEnabled || !combo.TryGetCurrentPattern(SelectionPattern.Pattern, out object selection) ||
+                ((SelectionPattern)selection).Current.GetSelection() is not { Length: 1 } initial ||
+                initial[0].Current.Name != "English" ||
+                !combo.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out object expand))
+                throw new InvalidOperationException("Expected English selection and expandable native language selector.");
+            if (combo.Current.IsOffscreen && combo.TryGetCurrentPattern(ScrollItemPattern.Pattern, out object scroll))
+                ((ScrollItemPattern)scroll).ScrollIntoView();
+            RequireForeground(shell);
+            if (combo.Current.IsOffscreen) throw new InvalidOperationException("Language selector not reachable.");
+            ((ExpandCollapsePattern)expand).Expand();
+            WaitUntil(() => NamedControls(combo, ControlType.ListItem, "Русский").Length == 1,
+                "same selector's Russian language item");
+            AutomationElement item = NamedControls(combo, ControlType.ListItem, "Русский").Single();
+            RequireForeground(shell);
+            if (!item.Current.IsEnabled || !item.TryGetCurrentPattern(SelectionItemPattern.Pattern, out object choice))
+                throw new InvalidOperationException("Russian language item not selectable.");
+            ((SelectionItemPattern)choice).Select();
+            Console.WriteLine("INFO language selection through native Settings ComboBox.");
+        }
+        RequireCategory(shell, "Внешний вид", "Настройки интерфейса", russian: true);
+    }
 
     // Caller opens actual import window using existing source picker; no launch.
     internal static void AssertLegacyImportWindow(AutomationElement wizard)
@@ -573,14 +693,17 @@ internal static class BlockedModePreferenceScenario
 
     private static void Invoke(AutomationElement root, string name)
     {
+        RequireForeground(root);
         AutomationElement element = FindButton(root, name);
         if (!element.Current.IsEnabled || !element.Current.IsKeyboardFocusable)
             throw new InvalidOperationException("Native action disabled or not keyboard focusable: " + name);
         if (element.Current.IsOffscreen &&
             element.TryGetCurrentPattern(ScrollItemPattern.Pattern, out object scroll))
             ((ScrollItemPattern)scroll).ScrollIntoView();
-        if (!element.TryGetCurrentPattern(InvokePattern.Pattern, out object invoke))
-            throw new InvalidOperationException("Missing UIA InvokePattern: " + name);
+        RequireForeground(root);
+        if (element.Current.ProcessId != root.Current.ProcessId || !element.Current.IsEnabled ||
+            !element.TryGetCurrentPattern(InvokePattern.Pattern, out object invoke))
+            throw new InvalidOperationException("Missing owned enabled UIA InvokePattern: " + name);
         ((InvokePattern)invoke).Invoke();
     }
 
@@ -615,10 +738,8 @@ internal static class BlockedModePreferenceScenario
         AutomationElement? match = null;
         WaitUntil(() =>
         {
-            AutomationElementCollection matches = root.FindAll(TreeScope.Descendants,
-                new AndCondition(new PropertyCondition(AutomationElement.NameProperty, name),
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)));
-            if (matches.Count != 1) return false;
+            AutomationElement[] matches = NamedControls(root, ControlType.Button, name);
+            if (matches.Length != 1) return false;
             match = matches[0];
             return true;
         }, "exactly one UIA button named " + name);
