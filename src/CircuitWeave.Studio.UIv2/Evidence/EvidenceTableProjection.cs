@@ -27,6 +27,44 @@ internal readonly struct EvidenceProjectionKey(StudioWorkspaceSession? session, 
          QualificationScopeProjector.Build(Session, Revision, Stale));
 }
 
+/// <summary>Rendered selection identity for one local report read; not an admission grant.</summary>
+internal sealed class EvidenceReadScope
+{
+    private readonly EvidenceProjectionKey _key;
+    private readonly EvidenceInspectorSelection _selection;
+    private readonly EvidenceMatrixRow _row;
+
+    private EvidenceReadScope(EvidenceProjectionKey key, EvidenceInspectorSelection selection, EvidenceMatrixRow row)
+    {
+        _key = key;
+        _selection = selection;
+        _row = row;
+    }
+
+    internal static EvidenceReadScope? Resolve(EvidenceReadScope? previous, EvidenceProjectionKey key,
+        EvidenceInspectorSelection? selection, EvidenceMatrixRow? row)
+    {
+        if (key.Stale || key.Session is null || selection is null || row is null ||
+            !ReferenceEquals(selection.Session, key.Session) || selection.Revision != key.Revision ||
+            !string.Equals(selection.Key, row.Key, StringComparison.Ordinal))
+            return null;
+        return previous is not null && previous._key.Equals(key) &&
+            ReferenceEquals(previous._selection, selection) && ReferenceEquals(previous._row, row)
+            ? previous : new EvidenceReadScope(key, selection, row);
+    }
+
+    internal static bool IsCurrent(EvidenceReadScope? captured, EvidenceReadScope? current, bool stale) =>
+        captured is not null && ReferenceEquals(captured, current) && !stale;
+
+    internal static bool CanStart(EvidenceReadScope? captured, EvidenceReadScope? current,
+        object? owner, bool stale) => owner is null && IsCurrent(captured, current, stale);
+
+    internal static bool CanComplete(EvidenceReadScope? captured, EvidenceReadScope? current,
+        object? owner, object? activeOwner, bool canceled, bool stale) =>
+        owner is not null && ReferenceEquals(owner, activeOwner) && !canceled &&
+        IsCurrent(captured, current, stale);
+}
+
 /// <summary>Bounded matrix paging; sorting/search never changes proof status or reads files.</summary>
 public sealed record EvidenceTablePage(IReadOnlyList<EvidenceMatrixRow> Rows,
     int Matches, int Page, int Pages);

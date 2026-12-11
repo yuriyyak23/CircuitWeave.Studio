@@ -129,6 +129,37 @@ internal static class EvidenceS07Smoke
                   missingMemoProjection.Qualification.Gate == "Blocked",
                 "S07 missing session does not retain previous evidence or qualification");
 
+            var readRow = memoProjection.Matrix.Rows.Single();
+            var readSelection = new EvidenceInspectorSelection(session, 7, readRow.Key);
+            var readA = EvidenceReadScope.Resolve(null, memoKey, readSelection, readRow);
+            check(readA is not null && ReferenceEquals(readA,
+                  EvidenceReadScope.Resolve(readA, memoKey, readSelection, readRow)) &&
+                  EvidenceReadScope.CanStart(readA, readA, null, false),
+                "S07 unchanged rendered report selection can start a read");
+            object readOwner = new();
+            check(!EvidenceReadScope.CanStart(readA, readA, readOwner, false) &&
+                  EvidenceReadScope.CanComplete(readA, readA, readOwner, readOwner, false, false),
+                "S07 one report owner until completion");
+            var readB = EvidenceReadScope.Resolve(readA, memoKey, readSelection with { }, readRow);
+            var readAgainA = EvidenceReadScope.Resolve(readB, memoKey, readSelection, readRow);
+            check(!ReferenceEquals(readA, readB) && !ReferenceEquals(readA, readAgainA) &&
+                  !EvidenceReadScope.CanComplete(readA, readAgainA, readOwner, readOwner, false, false),
+                "S07 A-B-A or equal-looking re-selection cannot revive a late report");
+            check(EvidenceReadScope.Resolve(readA, replacementMemoKey, readSelection, readRow) is null &&
+                  EvidenceReadScope.Resolve(readA, new EvidenceProjectionKey(session, 8, false), readSelection, readRow) is null &&
+                  EvidenceReadScope.Resolve(readA, new EvidenceProjectionKey(session, 7, true), readSelection, readRow) is null,
+                "S07 stale or replaced accepted context invalidates report scope");
+            check(!EvidenceReadScope.CanComplete(readA, readA, readOwner, readOwner, true, false) &&
+                  !EvidenceReadScope.CanComplete(readA, readA, readOwner, new object(), false, false) &&
+                  !EvidenceReadScope.CanComplete(readA, null, readOwner, readOwner, false, false),
+                "S07 canceled, foreign owner and unmounted completion refused");
+            var unknownMatrix = matrix with { Rows = [row with { Method = EvidenceMethod.Unknown, Status = EvidenceRowStatus.Unknown }] };
+            check(EvidenceTableProjection.Select(unknownMatrix, EvidenceMethod.Unknown, EvidenceRowStatus.Unknown,
+                  "", "Claim", 0).Matches == 1 &&
+                  EvidenceTableProjection.Select(unknownMatrix, null, EvidenceRowStatus.Qualified,
+                  "", "Claim", 0).Matches == 0,
+                "S07 Unknown method/status remains filterable, not qualified");
+
             var blockedSession = session with
             {
                 Artifacts = [inspected with { ActualSha256 = otherSha }]
