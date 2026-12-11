@@ -5,6 +5,8 @@ using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Waveforms;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hooks;
+using Microsoft.UI.Xaml.Controls;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Views;
@@ -37,16 +39,18 @@ internal sealed class SimulationStagePage : Component<SessionPageProps>
 }
 
 internal sealed record RetirePrepared(
-    StudioWorkspaceSession Session, long Revision, RetireObservationSnapshot Snapshot);
+    StudioWorkspaceSession Session, long Revision, RetireObservationSnapshot Snapshot, object Epoch);
 internal sealed record RetirePageBatch(
     StudioWorkspaceSession Session, long Revision, RetireObservationSnapshot Snapshot,
-    RetireQuery Query, RetireQueryPage Page);
+    RetireQuery Query, RetireQueryPage Page, object Epoch);
 
 /// <summary>Independent candidate retire documents; never an RTL/Golden clock join.</summary>
 internal sealed class RetireWorkspacePage : Component<SessionPageProps>
 {
     private long _captureTicket;
     private long _queryTicket;
+    private object? _captureEpoch;
+    private object? _queryEpoch;
 
     public override Element Render()
     {
@@ -67,49 +71,63 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
         ((RetireObservationSnapshot? Snapshot, int? TraceOrdinal, string Text) exact,
             Action<(RetireObservationSnapshot?, int?, string)> setExact) =
             UseState<(RetireObservationSnapshot?, int?, string)>((null, null, ""));
-        (string? selectedKey, Action<string?> setSelectedKey) = UseState<string?>(null);
+        ((object? Epoch, string? Key) selection, Action<(object?, string?)> setSelection) =
+            UseState<(object?, string?)>((null, null));
+        void ClearSelection() => setSelection((null, null));
+        object captureEpoch = _captureEpoch = UseMemo(() => new object(),
+            new object?[] { new RetireViewKey(session, revision, Props.Stale) });
 
         UseEffect(() =>
         {
-            CancellationTokenSource stop = new();
+            RetireWorkLease stop = new();
+            var token = stop.Token;
             long ticket = Interlocked.Increment(ref _captureTicket);
             setPrepared(null);
             setQueried(null);
-            setSelectedKey(null);
+            ClearSelection();
+            setTerm("");
+            setSource(0);
+            setDocument(0);
+            setContext("");
+            setMode(0);
+            setIncomplete(false);
+            setPage(0);
+            setReverse((null, null));
+            setExact((null, null, ""));
             if (session is not null && !Props.Stale)
             {
                 _ = Task.Run(() =>
                 {
                     RetireObservationSnapshot captured;
                     try { captured = RetireObservationProjection.Capture(
-                        session.Graph, session.RetireTraces, stop.Token); }
-                    catch (OperationCanceledException) { return; }
-                    if (stop.IsCancellationRequested) return;
+                        session.Graph, session.RetireTraces, token); }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+                    finally { stop.Dispose(); }
+                    if (token.IsCancellationRequested) return;
                     ReactorApp.UIDispatcher?.TryEnqueue(() =>
                     {
-                        if (ticket == Interlocked.Read(ref _captureTicket) &&
+                        if (ticket == Interlocked.Read(ref _captureTicket) && ReferenceEquals(captureEpoch, _captureEpoch) &&
                             RetireObservationProjection.CanCommit(
                                 new(session, revision), new(Props.Session, Props.Revision),
-                                stop.IsCancellationRequested, Props.Stale))
-                            setPrepared(new RetirePrepared(session, revision, captured));
+                                token.IsCancellationRequested, Props.Stale))
+                            setPrepared(new RetirePrepared(session, revision, captured, captureEpoch));
                     });
-                }, stop.Token);
+                });
             }
-            return () => { stop.Cancel(); Interlocked.Increment(ref _captureTicket); };
-        }, session, revision, Props.Stale);
+            else stop.Dispose();
+            return () => { Interlocked.Increment(ref _captureTicket); stop.Cancel(); };
+        }, new object?[] { captureEpoch });
 
         RetireObservationSnapshot? snapshot =
             prepared is not null && session is not null && !Props.Stale &&
-            ReferenceEquals(prepared.Session, session) && prepared.Revision == revision
+            ReferenceEquals(prepared.Session, session) && prepared.Revision == revision &&
+            ReferenceEquals(prepared.Epoch, captureEpoch)
                 ? prepared.Snapshot : null;
         string? sourceKind = source switch { 1 => "golden", 2 => "rtl", _ => null };
-        int? traceOrdinal = snapshot is not null && document > 0 &&
-            document <= snapshot.Documents.Count
-                ? snapshot.Documents[document - 1].Ordinal : null;
-        bool contextValid = string.IsNullOrWhiteSpace(context) ||
-            (int.TryParse(context, out int contextValue) && contextValue is >= 0 and <= 1023);
-        int? contextId = !string.IsNullOrWhiteSpace(context) && contextValid
-            ? int.Parse(context) : null;
+        var sourceDocuments = RetireObservationProjection.DocumentsForSource(snapshot, sourceKind);
+        bool documentValid = document == 0 || (document > 0 && document <= sourceDocuments.Count);
+        int? traceOrdinal = document > 0 && documentValid ? sourceDocuments[document - 1].Ordinal : null;
+        bool contextValid = RetireObservationProjection.TryContext(context, out int? contextId);
         bool canReverse = mode == 0 && traceOrdinal.HasValue;
         bool newestFirst = canReverse && ReferenceEquals(reverse.Snapshot, snapshot) &&
             reverse.TraceOrdinal == traceOrdinal;
@@ -123,44 +141,54 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
         RetireQuery filter = new(sourceKind, traceOrdinal, contextId, term,
             mode == 1, incomplete, page, newestFirst, parsedSequence ? sequence : null);
 
+        bool filterValid = documentValid && contextValid && sequenceValid;
+        object queryEpoch = _queryEpoch = UseMemo(() => new object(),
+            new object?[] { captureEpoch, new RetireViewKey(snapshot, revision, !filterValid || Props.Stale, filter) });
         UseEffect(() =>
         {
-            CancellationTokenSource stop = new();
+            RetireWorkLease stop = new();
+            var token = stop.Token;
             long ticket = Interlocked.Increment(ref _queryTicket);
             setQueried(null);
-            setSelectedKey(null);
-            if (session is not null && snapshot is not null && !Props.Stale && contextValid && sequenceValid)
+            ClearSelection();
+            if (session is not null && snapshot is not null && !Props.Stale && filterValid)
             {
                 _ = Task.Run(() =>
                 {
                     RetireQueryPage result;
-                    try { result = RetireObservationProjection.Query(snapshot, filter, stop.Token); }
-                    catch (OperationCanceledException) { return; }
-                    if (stop.IsCancellationRequested) return;
+                    try { result = RetireObservationProjection.Query(snapshot, filter, token); }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+                    finally { stop.Dispose(); }
+                    if (token.IsCancellationRequested) return;
                     ReactorApp.UIDispatcher?.TryEnqueue(() =>
                     {
                         if (ticket == Interlocked.Read(ref _queryTicket) &&
-                            ReferenceEquals(prepared?.Snapshot, snapshot) &&
+                            ReferenceEquals(captureEpoch, _captureEpoch) && ReferenceEquals(queryEpoch, _queryEpoch) &&
                             RetireObservationProjection.CanCommit(
                                 new(session, revision), new(Props.Session, Props.Revision),
-                                stop.IsCancellationRequested, Props.Stale))
-                            setQueried(new RetirePageBatch(session, revision, snapshot, filter, result));
+                                token.IsCancellationRequested, Props.Stale))
+                            setQueried(new RetirePageBatch(session, revision, snapshot, filter, result, queryEpoch));
                     });
-                }, stop.Token);
+                });
             }
-            return () => { stop.Cancel(); Interlocked.Increment(ref _queryTicket); };
-        }, session, revision, snapshot, source, document, context, term, mode,
-            incomplete, page, newestFirst, contextValid, sequenceText, Props.Stale);
+            else stop.Dispose();
+            return () => { Interlocked.Increment(ref _queryTicket); stop.Cancel(); };
+        }, new object?[] { queryEpoch });
 
-        RetireQueryPage? result = contextValid && sequenceValid && queried is not null && snapshot is not null &&
+        RetireQueryPage? result = filterValid && queried is not null && snapshot is not null &&
             ReferenceEquals(queried.Session, session) && queried.Revision == revision &&
-            ReferenceEquals(queried.Snapshot, snapshot) && queried.Query == filter && !Props.Stale
+            ReferenceEquals(queried.Snapshot, snapshot) && queried.Query == filter && !Props.Stale &&
+            ReferenceEquals(queried.Epoch, queryEpoch)
                 ? queried.Page : null;
-        RetireObservedRow? selected = result?.Rows.FirstOrDefault(row => row.Key == selectedKey);
+        RetireObservedRow? selected = ReferenceEquals(selection.Epoch, queryEpoch)
+            ? result?.Rows.FirstOrDefault(row => row.Key == selection.Key) : null;
+        bool CurrentQuery() => ReferenceEquals(queryEpoch, _queryEpoch) &&
+            ReferenceEquals(captureEpoch, _captureEpoch) &&
+            RetireObservationProjection.CanCommit(new(session, revision), new(Props.Session, Props.Revision), false, Props.Stale);
         int golden = snapshot?.Documents.Where(d => d.SourceKind == "golden").Sum(d => d.EventCount) ?? 0;
         int rtl = snapshot?.Documents.Where(d => d.SourceKind == "rtl").Sum(d => d.EventCount) ?? 0;
         string[] documents = snapshot is null ? ["All accepted documents"] :
-            ["All accepted documents", ..snapshot.Documents.Select(d =>
+            ["All accepted documents", ..sourceDocuments.Select(d =>
                 d.SourceKind + " · document #" + (d.Ordinal + 1) + " (" + d.EventCount + " events)")];
 
         if (session is null)
@@ -188,18 +216,19 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
                 "No published clock/timebase, retire-to-VCD relation, or qualified Golden/RTL correspondence. " +
                 "First mismatch, cycle alignment and waveform jump: Blocked.")
                 .FontSize(12).Opacity(0.8),
-            HStack(8,
-                TextBox(term, value => { setTerm(value); setPage(0); },
+            ScrollView(HStack(8,
+                TextBox(term, value => { setTerm(value[..Math.Min(value.Length, 65)]); setPage(0); },
                     placeholderText: "PC / instruction / sequence (max 64)")
                     .Width(280).AutomationName("Filter raw retire PC, instruction or sequence"),
                 ComboBox(new[] { "All source kinds", "golden", "rtl" }, source,
                     value => { setSource(value); setDocument(0); setPage(0); setReverse((null, null)); setExact((null, null, "")); })
                     .Header("Source kind").Width(146).AutomationName("Retire source kind"),
-                ComboBox(documents, Math.Clamp(document, 0, documents.Length - 1),
+                ComboBox(documents, documentValid ? document : -1,
                     value => { setDocument(value); setPage(0); setReverse((null, null)); setExact((null, null, "")); })
-                    .Header("Document").Width(250).AutomationName("Trace-local document")),
-            HStack(8,
-                TextBox(context, value => { setContext(value); setPage(0); },
+                    .Header("Document").Width(250).AutomationName("Trace-local document")))
+                .ContentOrientation(ScrollingContentOrientation.Horizontal).HorizontalScrollMode(ScrollingScrollMode.Enabled),
+            ScrollView(HStack(8,
+                TextBox(context, value => { setContext(value[..Math.Min(value.Length, 5)]); setPage(0); },
                     placeholderText: "Observed context ID")
                     .Width(165).AutomationName("Filter observed retire context (not lane ID)"),
                 ComboBox(new[] { "Event table", "Trace-local cycles" }, mode,
@@ -213,7 +242,8 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
                         setReverse(newestFirst ? (null, null) : (snapshot, traceOrdinal));
                         setPage(0);
                     }).AutomationName(newestFirst ? "Sort by increasing trace-local sequence" :
-                        "Sort by decreasing trace-local sequence") : Empty()),
+                        "Sort by decreasing trace-local sequence") : Empty()))
+                .ContentOrientation(ScrollingContentOrientation.Horizontal).HorizontalScrollMode(ScrollingScrollMode.Enabled),
             canReverse ? TextBox(sequenceText, value =>
                 {
                     if (RetireObservationProjection.CanCommit(new(session, revision),
@@ -224,7 +254,9 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
                     }
                 }, placeholderText: "Exact decimal sequence")
                 .Width(220).AutomationName("Find exact sequence in selected retire document") : Empty(),
-            !contextValid
+            !documentValid
+                ? TextBlock("Blocked: select a document in the current source inventory.").FontSize(12)
+                : !contextValid
                 ? TextBlock("Blocked: context ID must be 0–1023 or empty.").FontSize(12)
                 : !sequenceValid
                     ? TextBlock("Blocked: enter a nonnegative decimal sequence.").FontSize(12)
@@ -234,7 +266,7 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
                         .FontSize(12)
                     : TextBlock("Sequence is source-document-local; context ID is NOT a typed lane. Missing cycle = Unknown.")
                         .FontSize(12),
-            !contextValid || !sequenceValid ? Empty() :
+            !filterValid ? Empty() :
             result?.Blocked is not null
                 ? WorkspaceChrome.Empty("Filter blocked", result.Blocked)
                 : result is null
@@ -259,14 +291,14 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
                                 TextBlock(row.Pc).Width(130),
                                 TextBlock(row.Instruction).Width(135),
                                 TextBlock(row.Cycle?.ToString() ?? "Unknown").Width(100)),
-                                () => setSelectedKey(row.Key))
+                                () => { if (CurrentQuery()) setSelection((queryEpoch, row.Key)); })
                                 .AutomationName("Inspect retire " + row.SourceKind + " document " +
                                     (row.TraceOrdinal + 1) + " event " + row.EventOrdinal)
                                 .WithKey(row.Key)),
                         HStack(8,
-                            Button("Previous", () => { setPage(Math.Max(0, page - 1)); setSelectedKey(null); })
+                            Button("Previous", () => { if (CurrentQuery()) { setPage(Math.Max(0, page - 1)); ClearSelection(); } })
                                 .IsEnabled(page > 0).AutomationName("Previous bounded retire page"),
-                            Button("Next", () => { setPage(page + 1); setSelectedKey(null); })
+                            Button("Next", () => { if (CurrentQuery()) { setPage(page + 1); ClearSelection(); } })
                                 .IsEnabled(result.HasMore).AutomationName("Next bounded retire page")),
                         selected is null
                             ? TextBlock("Choose an observed event for original fields and exact document-local index.")
@@ -296,6 +328,7 @@ internal sealed class RetireWorkspacePage : Component<SessionPageProps>
 internal sealed class CpuInspectorPage : Component<SessionPageProps>
 {
     private long _ticket;
+    private object? _epoch;
 
     public override Element Render()
     {
@@ -304,9 +337,12 @@ internal sealed class CpuInspectorPage : Component<SessionPageProps>
         (RetirePrepared? prepared, Action<RetirePrepared?> setPrepared) = UseState<RetirePrepared?>(null);
         (int page, Action<int> setPage) = UseState(0);
         (string? nodeId, Action<string?> setNodeId) = UseState<string?>(null);
+        object epoch = _epoch = UseMemo(() => new object(),
+            new object?[] { new RetireViewKey(session, revision, Props.Stale) });
         UseEffect(() =>
         {
-            CancellationTokenSource stop = new();
+            RetireWorkLease stop = new();
+            var token = stop.Token;
             long ticket = Interlocked.Increment(ref _ticket);
             setPrepared(null);
             setPage(0);
@@ -317,24 +353,27 @@ internal sealed class CpuInspectorPage : Component<SessionPageProps>
                 {
                     RetireObservationSnapshot captured;
                     try { captured = RetireObservationProjection.Capture(
-                        session.Graph, null, stop.Token); }
-                    catch (OperationCanceledException) { return; }
-                    if (stop.IsCancellationRequested) return;
+                        session.Graph, null, token); }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+                    finally { stop.Dispose(); }
+                    if (token.IsCancellationRequested) return;
                     ReactorApp.UIDispatcher?.TryEnqueue(() =>
                     {
-                        if (ticket == Interlocked.Read(ref _ticket) &&
+                        if (ticket == Interlocked.Read(ref _ticket) && ReferenceEquals(epoch, _epoch) &&
                             RetireObservationProjection.CanCommit(
                                 new(session, revision), new(Props.Session, Props.Revision),
-                                stop.IsCancellationRequested, Props.Stale))
-                            setPrepared(new(session, revision, captured));
+                                token.IsCancellationRequested, Props.Stale))
+                            setPrepared(new(session, revision, captured, epoch));
                     });
-                }, stop.Token);
+                });
             }
-            return () => { stop.Cancel(); Interlocked.Increment(ref _ticket); };
-        }, session, revision, Props.Stale);
+            else stop.Dispose();
+            return () => { Interlocked.Increment(ref _ticket); stop.Cancel(); };
+        }, new object?[] { epoch });
 
         RetireObservationSnapshot? data = prepared is not null && !Props.Stale &&
-            ReferenceEquals(prepared.Session, session) && prepared.Revision == revision
+            ReferenceEquals(prepared.Session, session) && prepared.Revision == revision &&
+            ReferenceEquals(prepared.Epoch, epoch)
                 ? prepared.Snapshot : null;
         if (session is null || Props.Stale)
             return VStack(6, WorkspaceChrome.Header("CPU Inspector", "NotAvailable", Props.Stale),
@@ -364,7 +403,8 @@ internal sealed class CpuInspectorPage : Component<SessionPageProps>
                 TextBlock("Page " + (shownPage + 1) + " / " + (last + 1))),
             ForEach(data.CpuBlocks.Skip(shownPage * pageSize).Take(pageSize), block =>
                 Button(block.Kind + " · " + UiSafetyPolicy.Preview(block.Name, 100),
-                    () => setNodeId(block.Id))
+                    () => { if (ReferenceEquals(epoch, _epoch) && !Props.Stale &&
+                        ReferenceEquals(Props.Session, session) && Props.Revision == revision) setNodeId(block.Id); })
                     .AutomationName("Inspect exact published HWIR node " +
                         UiSafetyPolicy.Preview(block.Id, 100))
                     .WithKey(block.Id)),

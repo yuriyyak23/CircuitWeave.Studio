@@ -38,6 +38,21 @@ public sealed record RetireQueryPage(
 /// </summary>
 public static class RetireObservationProjection
 {
+    internal static IReadOnlyList<RetireDocumentView> DocumentsForSource(
+        RetireObservationSnapshot? capture, string? source) =>
+        capture?.Documents.Where(d => source is null || d.SourceKind == source).ToArray() ?? [];
+
+    internal static bool TryContext(string text, out int? context)
+    {
+        context = null;
+        if (string.IsNullOrWhiteSpace(text)) return true;
+        if (text.Length > 4 || !text.All(char.IsAsciiDigit) ||
+            !int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int value) ||
+            value > 1023) return false;
+        context = value;
+        return true;
+    }
+
     public const int PageSize = 40;
     public const int MaxTraces = 8;
     public const int MaxEvents = 200_000;
@@ -208,3 +223,42 @@ public static class RetireObservationProjection
 /// <summary>UI-only epoch capture; never serialized into publication data.</summary>
 public sealed record StudioWorkspaceSessionIdentity(
     CircuitWeave.Studio.Integration.StudioWorkspaceSession? Session, long Revision);
+
+// Local UI dependency, never an admission grant. Object reference identity
+// matters even when accepted session/snapshot records have equal values.
+internal readonly struct RetireViewKey(object? subject, long revision, bool stale, RetireQuery? query = null)
+    : IEquatable<RetireViewKey>
+{
+    private object? Subject { get; } = subject;
+    private long Revision { get; } = revision;
+    private bool Stale { get; } = stale;
+    private RetireQuery? Query { get; } = query;
+    public bool Equals(RetireViewKey other) => ReferenceEquals(Subject, other.Subject) &&
+        Revision == other.Revision && Stale == other.Stale && Query == other.Query;
+    public override bool Equals(object? obj) => obj is RetireViewKey other && Equals(other);
+    public override int GetHashCode() => HashCode.Combine(Subject is null ? 0 :
+        System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Subject), Revision, Stale, Query);
+}
+
+/// <summary>Worker owns its CTS until finally; cleanup can race disposal safely.</summary>
+internal sealed class RetireWorkLease : IDisposable
+{
+    private readonly object _sync = new();
+    private readonly CancellationTokenSource _source = new();
+    private bool _disposed;
+    internal CancellationToken Token { get; }
+    internal RetireWorkLease() => Token = _source.Token;
+    internal void Cancel()
+    {
+        lock (_sync) { if (!_disposed) _source.Cancel(); }
+    }
+    public void Dispose()
+    {
+        lock (_sync)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _source.Dispose();
+        }
+    }
+}
