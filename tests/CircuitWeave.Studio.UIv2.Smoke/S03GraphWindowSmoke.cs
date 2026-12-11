@@ -94,6 +94,39 @@ internal static class S03GraphWindowSmoke
             far.Nodes.Any(n => n.Node.Id == e.Edge.ToId)),
             "no cross-window phantom endpoint or invented wire");
 
+        int visited = 0;
+        var counted = index.Project(null, null, HwirGraphProjection.GroupBy.Module,
+            collapsed, 1, false, false, nodeFilter: _ => { visited++; return true; },
+            windowOffset: int.MaxValue);
+        Check(visited == 10_001 && counted.WindowStart == far.WindowStart &&
+            counted.Nodes.Select(n => n.Node.Id).SequenceEqual(far.Nodes.Select(n => n.Node.Id)),
+            "out-of-range navigation counts and clamps with one candidate scan");
+        int exactPageVisits = 0;
+        var exactPage = index.Project(null, null, HwirGraphProjection.GroupBy.Module,
+            collapsed, 1, false, false, nodeFilter: _ => ++exactPageVisits <= HwirGraphProjection.MaxVisibleNodes,
+            windowOffset: HwirGraphProjection.MaxVisibleNodes);
+        Check(exactPage.WindowStart == 0 && exactPage.MatchedNodes == HwirGraphProjection.MaxVisibleNodes &&
+            exactPage.Nodes.Count == HwirGraphProjection.MaxVisibleNodes &&
+            exactPageVisits == 10_001, "offset equal to match count clamps to full prior window");
+        using (var rejectCancellation = new CancellationTokenSource())
+        {
+            int rejected = 0;
+            try
+            {
+                _ = index.Project(null, null, HwirGraphProjection.GroupBy.Module, collapsed, 1,
+                    false, false, nodeFilter: _ =>
+                    {
+                        if (++rejected == 2) rejectCancellation.Cancel();
+                        return false;
+                    }, cancellationToken: rejectCancellation.Token);
+                Check(false, "cancelled rejecting filter must not complete");
+            }
+            catch (OperationCanceledException)
+            {
+                Check(rejected == 2, "cancellation is observed even when every candidate is rejected");
+            }
+        }
+
         var laidOut = HwirDirectedLayout.Arrange(far);
         Check(laidOut.WindowStart == far.WindowStart &&
             laidOut.MatchedNodes == far.MatchedNodes &&
