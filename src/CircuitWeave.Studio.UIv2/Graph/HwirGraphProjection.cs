@@ -309,7 +309,13 @@ internal static class HwirGraphProjection
                 }
             }
 
-            IEnumerable<StudioGraphNode> filtered = _orderedNodes[groupBy];
+            // Check cancellation on candidates, not only matches: a narrow or
+            // empty filter may otherwise traverse the admitted graph unchecked.
+            IEnumerable<StudioGraphNode> filtered = _orderedNodes[groupBy].Where(n =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return true;
+            });
             if (nodeFilter is not null) filtered = filtered.Where(nodeFilter);
             if (reachable is not null) filtered = filtered.Where(n => reachable.Contains(n.Id));
             if (!string.IsNullOrWhiteSpace(query))
@@ -335,11 +341,18 @@ internal static class HwirGraphProjection
             int requestedStart = Math.Max(0, windowOffset) /
                 MaxVisibleNodes * MaxVisibleNodes;
             List<StudioGraphNode> window = new(MaxVisibleNodes);
+            // Keep at most one preceding page to clamp without re-enumerating filters.
+            List<StudioGraphNode> previousWindow = new(MaxVisibleNodes);
             foreach (StudioGraphNode node in filtered)
             {
                 if ((totalMatches & 255) == 0)
                     cancellationToken.ThrowIfCancellationRequested();
-                if (totalMatches >= requestedStart && window.Count < MaxVisibleNodes)
+                if (totalMatches < requestedStart)
+                {
+                    if (totalMatches % MaxVisibleNodes == 0) previousWindow.Clear();
+                    previousWindow.Add(node);
+                }
+                else if (window.Count < MaxVisibleNodes)
                     window.Add(node);
                 totalMatches++;
             }
@@ -351,19 +364,7 @@ internal static class HwirGraphProjection
             // page. Clamp to the real last window, rather than showing
             // a misleading empty diagram despite available published nodes.
             if (actualStart != requestedStart)
-            {
-                window.Clear();
-                int position = 0;
-                foreach (StudioGraphNode node in filtered)
-                {
-                    if ((position & 255) == 0)
-                        cancellationToken.ThrowIfCancellationRequested();
-                    if (position >= actualStart && window.Count < MaxVisibleNodes)
-                        window.Add(node);
-                    position++;
-                    if (window.Count == MaxVisibleNodes) break;
-                }
-            }
+                window = previousWindow;
             StudioGraphNode[] visible = window.ToArray();
             PlacedNode[] placed = visible.Select((n, i) =>
                 new PlacedNode(n, Group(n, groupBy), 24 + (i % 4) * 214,
