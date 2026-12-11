@@ -22,5 +22,45 @@ public static class UiStrings
 
     public static string NoArtifact(UiLanguage language) =>
         Label("No published artifact", "Нет опубликованного артефакта", language);
-}
 
+    // Common presentation labels only. The caller owns the actual state and
+    // must not use a label to imply admission, execution or verification.
+    public static string NoPublication(UiLanguage language) =>
+        Label("No publication", "Нет публикации", language);
+
+    public static string Loading(UiLanguage language) =>
+        Label("Loading", "Загрузка", language);
+
+    public static string SnapshotRevision(long revision, UiLanguage language) =>
+        Label("Snapshot ", "Снимок ", language) +
+        revision.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    public static string StructuralOnlyNotVerified(UiLanguage language) =>
+        Label("Structural only · not verified", "Только структурные данные · не верифицировано", language);
+
+    public static string InventoryOnly(UiLanguage language) =>
+        Label("Inventory only", "Только инвентаризация", language);
+
+    public static string ApprovalNotRun(UiLanguage language) =>
+        Label("Approval: NotRun", "Допуск: NotRun", language);
+
+    public static string PreviousPage(UiLanguage language) =>
+        Label("Previous page", "Предыдущая страница", language);
+
+    public static string NextPage(UiLanguage language) =>
+        Label("Next page", "Следующая страница", language);
+
+    // Translate the UI-owned prefix, not the supplied stage, node or document
+    // identity. Producer values are never looked up as localization keys.
+    public static string OpenEngineeringStage(string stage, UiLanguage language) =>
+        Label("Open engineering stage ", "Открыть инженерный этап ", language) + stage;
+
+    public static string InspectPublishedGraphNode(string id, UiLanguage language) =>
+        Label("Inspect published graph node ", "Просмотреть опубликованный узел графа ", language) + id;
+
+    public static string CloseDocument(string name, UiLanguage language) =>
+        Label("Close document ", "Закрыть документ ", language) + name;
+
+    public static string OpenValidatedPublication(UiLanguage language) =>
+        Label("Open validated CircuitWeave publication", "Открыть проверенную публикацию CircuitWeave", language);
+}
