@@ -39,8 +39,16 @@ internal sealed class DiagnosticBrowser : Component<DiagnosticBrowserProps>
     private sealed record Draft(object? Scope, string Query);
     private sealed record Filter(object? Scope, string Query, int Page, long Generation = 0,
         bool Paused = false, DiagnosticSearchIndex? Index = null);
-    private sealed record Request(StudioWorkspaceSession Session, long? Revision, bool? Stale,
-        string Query, int Page, bool Paused, DiagnosticSearchIndex? Index);
+    // Reference identity also distinguishes identical-query retry requests.
+    private sealed class Request(StudioWorkspaceSession session, string query, int page,
+        bool paused, DiagnosticSearchIndex? index)
+    {
+        internal StudioWorkspaceSession Session { get; } = session;
+        internal string Query { get; } = query;
+        internal int Page { get; } = page;
+        internal bool Paused { get; } = paused;
+        internal DiagnosticSearchIndex? Index { get; } = index;
+    }
     private sealed record Result(Request Request, DiagnosticDisplayPage? Page,
         DiagnosticSearchIndex? Index, string? Error);
     private sealed record Detail(Request Request, int Ordinal, string Text);
@@ -59,6 +67,7 @@ internal sealed class DiagnosticBrowser : Component<DiagnosticBrowserProps>
         (Draft draft, Action<Draft> setDraft) = UseState(new Draft(null, ""));
         (Filter filter, Action<Filter> setFilter) = UseState(new Filter(null, "", 0));
         (Result? result, Action<Result?> setResult) = UseState<Result?>(null);
+        (Request? ready, Action<Request?> setReady) = UseState<Request?>(null);
         (Detail? detail, Action<Detail?> setDetail) = UseState<Detail?>(null);
         string L(string en, string ru) => UiStrings.Label(en, ru, Props.Language);
 
@@ -70,7 +79,7 @@ internal sealed class DiagnosticBrowser : Component<DiagnosticBrowserProps>
         DiagnosticSearchIndex? reuse = sameScope ? filter.Index : null;
         string searchText = ReferenceEquals(draft.Scope, scope) ? draft.Query : "";
         Request? request = UseMemo(() => session is null ? null :
-            new Request(session, revision, stale, query, pageIndex, paused, reuse),
+            new Request(session, query, pageIndex, paused, reuse),
             scope, query, pageIndex, generation, paused);
 
         bool ContextCurrent() => session is not null && ReferenceEquals(session, Props.Session) &&
@@ -79,6 +88,11 @@ internal sealed class DiagnosticBrowser : Component<DiagnosticBrowserProps>
         UseEffect(() =>
         {
             _activeRequest = request;
+            // Publish a distinct request marker even when result/detail are
+            // already null, so pending Cancel/Find become enabled.
+            setReady(request);
+            if (!sameScope && filter.Index is not null)
+                setFilter(new Filter(scope, "", 0));
             setResult(null);
             setDetail(null);
             if (request is null || request.Paused) return () =>
@@ -129,7 +143,7 @@ internal sealed class DiagnosticBrowser : Component<DiagnosticBrowserProps>
         }, request);
 
         bool RequestCurrent() => request is not null && ContextCurrent() &&
-            ReferenceEquals(_activeRequest, request);
+            ReferenceEquals(_activeRequest, request) && ReferenceEquals(ready, request);
         bool ResultCurrent() => RequestCurrent() && ReferenceEquals(result?.Request, request);
         bool Pending() => RequestCurrent() && !paused && !ResultCurrent();
 
@@ -174,8 +188,8 @@ internal sealed class DiagnosticBrowser : Component<DiagnosticBrowserProps>
         DiagnosticDisplayPage? page = ResultCurrent() ? result?.Page : null;
         Detail? selected = ResultCurrent() && ReferenceEquals(detail?.Request, request) ? detail : null;
         Element rows = paused
-            ? TextBlock(L("Diagnostic search cancelled. Find starts a new search.",
-                "Поиск диагностик отменён. Нажмите «Найти» для нового поиска."))
+            ? TextBlock(L("Search cancelled for this view; its result is discarded. Find starts a new search.",
+                "Поиск для этого представления отменён; его результат не применяется. Нажмите «Найти» для нового поиска."))
                 .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
             : !ResultCurrent()
                 ? TextBlock(L("Reading diagnostics…", "Чтение диагностик…"))

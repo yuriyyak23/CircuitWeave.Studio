@@ -124,8 +124,10 @@ internal static class OperationPresentationSmoke
             "clamped last page without rescan");
         var replacement = new CountingDiagnostics(Enumerable.Range(0, 120)
             .Select(i => "same diagnostic " + i).ToArray());
-        try { _ = page(replacement, 0, default); Check(false, "replacement refused"); }
-        catch (InvalidOperationException) { Check(replacement.Reads == 0, "different list refused before reads"); }
+        bool replacementRefused = false;
+        try { _ = page(replacement, 0, default); }
+        catch (InvalidOperationException) { replacementRefused = true; }
+        Check(replacementRefused && replacement.Reads == 0, "different list refused before reads");
         using CancellationTokenSource stop = new();
         stop.Cancel();
         try { _ = page(rows, 0, stop.Token); Check(false, "cancel refused"); }
