@@ -52,6 +52,19 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
         BindingTriageSnapshot triage = UseMemo(
             () => BindingTriageProjection.Build(snapshot), new object[] { snapshot! });
         StudioWorkspaceSession? session = Props.Session;
+        long matrixRevision = Props.Revision;
+        bool matrixAvailable = session is not null && !Props.Stale && mode == 0;
+        // Unconditional hooks; viewport, density, selection and pagination do not re-sort.
+        IReadOnlyList<BindingMatrixRow> orderedRows = UseMemo(
+            () => BindingMatrixProjection.PrepareRows(matrixAvailable ? snapshot : null,
+                query, filter, sort, provider, descending, reasonCode, providerExact,
+                providerVersion, versionExact),
+            new object[] { session!, snapshot!, matrixRevision, matrixAvailable,
+                query!, filter!, sort!, provider!, descending, reasonCode!, providerExact,
+                providerVersion!, versionExact });
+        BindingMatrixPage matrixPage = UseMemo(
+            () => BindingMatrixProjection.GetPage(orderedRows, page),
+            new object[] { orderedRows, page });
         if (session is null)
             return VStack(8,
                 WorkspaceChrome.Header(T("Bindings & IP"), T("Read-only contract inspection"), false),
@@ -322,21 +335,24 @@ internal sealed class BindingsWorkspacePage : Component<BindingsPageProps>
         }
 
         IReadOnlyList<BindingMatrixRow> rows = snapshot.Rows;
-        int matches = BindingMatrixProjection.Count(rows, query, filter, provider, reasonCode,
-            providerExact, providerVersion, versionExact);
-        int pages = Math.Max(1, (matches + BindingMatrixProjection.PageSize - 1) /
-            BindingMatrixProjection.PageSize);
-        int currentPage = Math.Clamp(page, 0, pages - 1);
-        IReadOnlyList<BindingMatrixRow> visible = BindingMatrixProjection.Filter(
-            rows, query, filter, sort, currentPage, provider, descending, reasonCode, providerExact,
-            providerVersion, versionExact);
-        BindingMatrixRow? selected = Props.Selected?.Resolve(snapshot, Props.Revision);
+        int matches = matrixPage.MatchCount;
+        int pages = matrixPage.PageCount;
+        int currentPage = matrixPage.Index;
+        IReadOnlyList<BindingMatrixRow> visible = matrixPage.Rows;
+        BindingMatrixRow? selected = Props.Selected?.Resolve(snapshot, matrixRevision);
 
-        void Choose(BindingMatrixRow row) =>
+        void Choose(BindingMatrixRow row)
+        {
+            // Never mix a captured row with a newer revision; the root retains its live gate.
+            if (Props.Stale || Props.ArtifactChoiceBusy ||
+                !ReferenceEquals(Props.Session, session) ||
+                !ReferenceEquals(Props.Matrix, snapshot) || Props.Revision != matrixRevision)
+                return;
             Props.Select(new BindingRowSelection(new ArtifactDocumentIdentity(
-                snapshot.ProjectId, Props.Revision, row.ManifestArtifactId,
+                snapshot.ProjectId, matrixRevision, row.ManifestArtifactId,
                 row.ManifestSha256), row.BindingId, LockArtifactId: snapshot.LockArtifactId,
                 LockSha256: snapshot.LockSha256));
+        }
 
         void Sort(string column)
         {

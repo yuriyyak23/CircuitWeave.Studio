@@ -132,6 +132,47 @@ internal static class BindingMatrixChecks
                 .All(x => x.ReasonOrigin.Contains("Producer-authored", StringComparison.Ordinal)),
             "S02 producer free text is not independently validated");
 
+        // Cached order and bounded pages retain the legacy filter/sort semantics.
+        var prepared = BindingMatrixProjection.PrepareRows(large, "", "All", "Source");
+        var firstPage = BindingMatrixProjection.GetPage(prepared, -1);
+        var lastPage = BindingMatrixProjection.GetPage(prepared, int.MaxValue);
+        check(firstPage.MatchCount == 2000 && firstPage.PageCount == 58 &&
+            firstPage.Index == 0 && firstPage.Rows.SequenceEqual(
+                BindingMatrixProjection.Filter(large.Rows, "", "All", "Source", 0)),
+            "S02 prepared rows preserve first page and clamp negative index");
+        check(lastPage.Index == 57 && lastPage.Rows.Count == 5 &&
+            lastPage.Rows.SequenceEqual(BindingMatrixProjection.Filter(
+                large.Rows, "", "All", "Source", 57)),
+            "S02 prepared rows preserve last page and clamp excessive index");
+        var preparedWidths = BindingMatrixProjection.PrepareRows(large, "", "All", "Width",
+            descending: true);
+        check(BindingMatrixProjection.GetPage(preparedWidths, 1).Rows.SequenceEqual(
+            BindingMatrixProjection.Filter(large.Rows, "", "All", "Width", 1, descending: true)),
+            "S02 prepared rows preserve descending numeric sort and tie break");
+        var emptyPage = BindingMatrixProjection.GetPage(
+            BindingMatrixProjection.PrepareRows(large, "", "Qualified", "Source"), 7);
+        check(emptyPage.MatchCount == 0 && emptyPage.PageCount == 1 &&
+            emptyPage.Index == 0 && emptyPage.Rows.Count == 0,
+            "S02 prepared Qualified filter cannot invent qualification");
+        check(BindingMatrixProjection.GetPage(
+            BindingMatrixProjection.PrepareRows(matrix, "", "All", "Source"), 8).Rows.Count == 1,
+            "S02 replacement single-row matrix clamps prior page");
+        check(BindingMatrixProjection.PrepareRows(null, "", "All", "Source").Count == 0 &&
+            BindingMatrixProjection.PrepareRows(large with
+            { Availability = BindingMatrixAvailability.Stale }, "", "All", "Source").Count == 0,
+            "S02 no or stale snapshot cannot prepare rows");
+        var atLimit = Load(report with { Bindings = Enumerable.Range(0, BindingMatrixProjection.MaxRows)
+            .Select(i => entry with { BindingId = $"limit-{i:0000}" }).ToArray() });
+        var preparedLimit = BindingMatrixProjection.PrepareRows(atLimit, "", "All", "Source");
+        check(preparedLimit.Count == BindingMatrixProjection.MaxRows &&
+            BindingMatrixProjection.GetPage(preparedLimit, int.MaxValue).Rows.Count == 1,
+            "S02 exactly 4096 rows retain the final bounded page");
+        var overBudget = preparedLimit.Concat(preparedLimit.Take(1)).ToArray();
+        check(BindingMatrixProjection.PrepareRows(atLimit with { Rows = overBudget },
+            "", "All", "Source").Count == 0 &&
+            BindingMatrixProjection.GetPage(overBudget, 0).Rows.Count == 0,
+            "S02 direct projection refuses over-budget inputs");
+
         // Same displayed provider ID is not a proof of unique IP provider identity.
         var providerCollision = Load(report with { Bindings =
         [
@@ -160,6 +201,11 @@ internal static class BindingMatrixChecks
         check(BindingMatrixProjection.Count(providerCollision.Rows, "", "All", "candidate",
             exactProvider: true, providerVersion: "not-a-version", exactVersion: true) == 0,
             "S02 missing provider version cannot silently join another declared version");
+        check(BindingMatrixProjection.PrepareRows(providerCollision, "", "All", "Source",
+            "candidate", exactProvider: true, providerVersion: "1.0", exactVersion: true)
+            .SequenceEqual(BindingMatrixProjection.Filter(providerCollision.Rows, "", "All",
+                "Source", 0, "candidate", exactProvider: true, providerVersion: "1.0",
+                exactVersion: true)), "S02 prepared rows preserve exact provider/version filter");
 
 
 
