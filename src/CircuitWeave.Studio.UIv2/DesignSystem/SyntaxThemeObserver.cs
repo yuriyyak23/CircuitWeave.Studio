@@ -77,6 +77,7 @@ internal sealed class SyntaxThemeObserver
                 timer.Interval = TimeSpan.FromSeconds(1);
                 timer.Tick += observation.TimerTick;
                 timer.Start();
+                observation.ContrastTimerStarted = true;
             }
         }
         catch (COMException)
@@ -127,8 +128,8 @@ internal sealed class SyntaxThemeObserver
     {
         try
         {
-            if (observation.Accessibility is not { } accessibility ||
-                accessibility.HighContrast)
+            if ((!observation.ContrastSubscribed && !observation.ContrastTimerStarted) ||
+                observation.Accessibility is not { } accessibility || accessibility.HighContrast)
                 return null;
 
             ElementTheme theme = observation.Element.ActualTheme;
@@ -178,6 +179,7 @@ internal sealed class SyntaxThemeObserver
         public AccessibilitySettings? Accessibility;
         public DispatcherQueueTimer? ContrastTimer;
         public bool ContrastSubscribed;
+        public bool ContrastTimerStarted;
         public int UpdatePending;
         public bool HasTheme;
         public ElementTheme? LastTheme;
