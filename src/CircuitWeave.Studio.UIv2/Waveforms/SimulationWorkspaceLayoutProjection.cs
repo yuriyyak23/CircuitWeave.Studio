@@ -77,3 +77,25 @@ internal sealed class SimulationQueryScope
         capturedOwner is not null && ReferenceEquals(capturedOwner, activeOwner) &&
         CanPublish(captured, current, canceled, stale);
 }
+
+// Local UI handoff scope only. The existing GTKWave host remains the sole
+// preview/launch authority. Reference changes invalidate even equal-looking pins.
+internal sealed class GtkWaveUiScope(object session, long revision, object artifact, object profile, string profileIdentity)
+{
+    internal static GtkWaveUiScope? Resolve(GtkWaveUiScope? previous, object? session, long revision,
+        object? artifact, object? profile, string? profileIdentity, bool eligible)
+    {
+        if (!eligible || session is null || artifact is null || profile is null || profileIdentity is null)
+            return null;
+        return previous is not null && previous.Matches(session, revision, artifact, profile, profileIdentity)
+            ? previous : new(session, revision, artifact, profile, profileIdentity);
+    }
+    private bool Matches(object s, long r, object a, object p, string id) =>
+        ReferenceEquals(session, s) && revision == r && ReferenceEquals(artifact, a) &&
+        ReferenceEquals(profile, p) && profileIdentity == id;
+    internal static bool CanStart(GtkWaveUiScope? captured, GtkWaveUiScope? current, object? owner) =>
+        captured is not null && ReferenceEquals(captured, current) && owner is null;
+    internal static bool CanComplete(GtkWaveUiScope? captured, GtkWaveUiScope? current,
+        object? owner, object? activeOwner) => captured is not null &&
+        ReferenceEquals(captured, current) && owner is not null && ReferenceEquals(owner, activeOwner);
+}

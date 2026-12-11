@@ -159,6 +159,30 @@ internal static class SimulationWorkspaceLayoutSmoke
             !SimulationQueryScope.CanStartCursor(cursorA, cursorSame, null, null, null, true) &&
             !SimulationQueryScope.CanStartCursor(null, null, null, null, null, false),
             "superseded, stale or absent cursor scope blocks admission");
+        object artifact = new();
+        object profile = new();
+        var gtk = GtkWaveUiScope.Resolve(null, session, 1, artifact, profile, "pin", true);
+        Check(gtk is not null && ReferenceEquals(gtk,
+            GtkWaveUiScope.Resolve(gtk, session, 1, artifact, profile, "pin", true)) &&
+            GtkWaveUiScope.CanStart(gtk, gtk, null),
+            "unchanged GTKWave scope admits one local action");
+        Check(!GtkWaveUiScope.CanStart(gtk, gtk, owner) &&
+            GtkWaveUiScope.CanComplete(gtk, gtk, owner, owner) &&
+            !GtkWaveUiScope.CanComplete(gtk, gtk, owner, new object()),
+            "pending GTKWave owner blocks another action; exact owner alone completes");
+        var changedProfile = GtkWaveUiScope.Resolve(gtk, session, 1, artifact, new object(), "pin", true);
+        var backProfile = GtkWaveUiScope.Resolve(changedProfile, session, 1, artifact, profile, "pin", true);
+        Check(changedProfile is not null && backProfile is not null &&
+            !GtkWaveUiScope.CanComplete(gtk, backProfile, owner, owner) &&
+            !GtkWaveUiScope.CanStart(backProfile, backProfile, owner),
+            "equal-looking profile replacement and ABA cannot revive or release GTKWave owner");
+        Check(GtkWaveUiScope.Resolve(gtk, session, 1, artifact, profile, "pin", false) is null &&
+            !GtkWaveUiScope.CanComplete(gtk, null, owner, owner),
+            "stale or uninspected GTKWave scope cannot publish");
+        Check(!ReferenceEquals(gtk, GtkWaveUiScope.Resolve(gtk, session, 2, artifact, profile, "pin", true)) &&
+            !ReferenceEquals(gtk, GtkWaveUiScope.Resolve(gtk, session, 1, new object(), profile, "pin", true)) &&
+            !ReferenceEquals(gtk, GtkWaveUiScope.Resolve(gtk, session, 1, artifact, profile, "new-pin", true)),
+            "GTKWave revision, artifact and profile identity replacements invalidate local scope");
         return checks;
     }
 }
