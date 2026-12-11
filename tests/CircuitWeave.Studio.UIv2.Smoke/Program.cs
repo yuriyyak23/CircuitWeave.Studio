@@ -27,12 +27,13 @@ bool ownedOperationStateOnly = args.Length == 1 && args[0] == "--owned-operation
 bool toolOperationStateOnly = args.Length == 1 && args[0] == "--tool-operation-state";
 bool physicalOperationStateOnly = args.Length == 1 && args[0] == "--physical-operation-state";
 bool workspaceLoadCoordinatorOnly = args.Length == 1 && args[0] == "--workspace-load-coordinator";
+bool freshGetHighLastGood = args.Length == 4 && args[0] == "--fresh-gethigh-r3-last-good";
 bool acceptedWorkspaceStateOnly = args.Length == 1 && args[0] == "--accepted-workspace-state";
 bool traceabilityPublication = args.Length == 2 && args[0] == "--traceability-publication";
 bool csharpHlsPublicationHandoff = args.Length == 1 && args[0] == "--csharp-hls-publication-handoff";
-if (args.Length != 0 && !traceabilityPublication && !csharpHlsPublicationHandoff && !acceptedWorkspaceStateOnly && !workspaceLoadCoordinatorOnly && !physicalOperationStateOnly && !toolOperationStateOnly && !ownedOperationStateOnly && !runPolicyCompatibilityOnly && !processIsolationReceiptOnly)
+if (args.Length != 0 && !traceabilityPublication && !csharpHlsPublicationHandoff && !acceptedWorkspaceStateOnly && !workspaceLoadCoordinatorOnly && !freshGetHighLastGood && !physicalOperationStateOnly && !toolOperationStateOnly && !ownedOperationStateOnly && !runPolicyCompatibilityOnly && !processIsolationReceiptOnly)
 {
-    throw new ArgumentException("Usage: run without arguments for contract fixtures, --accepted-workspace-state for isolated UI-STATE-03 checks, --workspace-load-coordinator for isolated UI-STATE-04 checks, --physical-operation-state for isolated UI-STATE-05 checks, --tool-operation-state for isolated UI-STATE-06 checks, --owned-operation-state for isolated UI-STATE-07 checks, --run-policy-compatibility for isolated UI-MODE-01/UI-COMPAT-01 checks, --csharp-hls-publication-handoff for project-open handoff checks, or --traceability-publication <studio.project.json> to inspect a real publication through StudioWorkspaceLoader and TraceabilityProjector.");
+    throw new ArgumentException("Usage: run without arguments for contract fixtures, --accepted-workspace-state for isolated UI-STATE-03 checks, --workspace-load-coordinator for isolated UI-STATE-04 checks, --fresh-gethigh-r3-last-good <studio.project.json> <loader-receipt.json> <new-isolation-root> for pinned r3 refusal/cancellation retention checks, --physical-operation-state for isolated UI-STATE-05 checks, --tool-operation-state for isolated UI-STATE-06 checks, --owned-operation-state for isolated UI-STATE-07 checks, --run-policy-compatibility for isolated UI-MODE-01/UI-COMPAT-01 checks, --csharp-hls-publication-handoff for project-open handoff checks, or --traceability-publication <studio.project.json> to inspect a real publication through StudioWorkspaceLoader and TraceabilityProjector.");
 }
 
 int checks = 0;
@@ -76,6 +77,14 @@ if (workspaceLoadCoordinatorOnly)
 {
     int coordinatorChecks = await WorkspaceLoadCoordinatorSmoke.RunAsync();
     Console.WriteLine($"UI-STATE-04 smoke passed: {coordinatorChecks} checks.");
+    return;
+}
+
+if (freshGetHighLastGood)
+{
+    int freshChecks = await WorkspaceLoadCoordinatorSmoke.RunFreshGetHighR3Async(
+        args[1], args[2], args[3]);
+    Console.WriteLine($"Fresh GetHigh r3 last-good smoke passed: {freshChecks} checks.");
     return;
 }
 
