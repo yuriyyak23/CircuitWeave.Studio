@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Pages/ArtifactDocumentViewRequest.cs" Link="ArtifactDocumentViewRequest.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ArtifactDocumentIdentity.cs" Link="ArtifactDocumentIdentity.cs" />
+  </ItemGroup>
+</Project>
