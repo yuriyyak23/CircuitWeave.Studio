@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/CircuitWeave.Studio.Integration/CircuitWeave.Studio.Integration.csproj" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/StageId.cs" Link="StageId.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/DocumentWorkspace.cs" Link="DocumentWorkspace.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/ArtifactTabState.cs" Link="ArtifactTabState.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Navigation/DocumentSplitViewport.cs" Link="DocumentSplitViewport.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ArtifactDocumentIdentity.cs" Link="ArtifactDocumentIdentity.cs" />
+  </ItemGroup>
+</Project>

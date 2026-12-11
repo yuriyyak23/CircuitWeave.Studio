@@ -51,7 +51,7 @@ public sealed record ArtifactTabState(
         }).EnsureSplit();
     }
 
-    public ArtifactTabState Deactivate() => this with { Active = null };
+    public ArtifactTabState Deactivate() => Active is null ? this : this with { Active = null };
 
     public ArtifactTabState Close(ArtifactDocumentIdentity key)
     {
@@ -76,6 +76,7 @@ public sealed record ArtifactTabState(
     }
 
     public ArtifactTabState Pin(ArtifactDocumentIdentity key) =>
+        !Tabs.Any(t => t.Key == key) ? this :
         this with { Tabs = Tabs.Select(t => t.Key == key
             ? t with { Pinned = !t.Pinned } : t).ToArray() };
 
@@ -87,7 +88,7 @@ public sealed record ArtifactTabState(
         ArtifactDocumentTab item = ordered[old];
         ordered.RemoveAt(old);
         ordered.Insert(index, item);
-        return this with { Tabs = ordered };
+        return this with { Tabs = ordered.ToArray() };
     }
 
     public ArtifactTabState ToggleSplit()
@@ -95,17 +96,18 @@ public sealed record ArtifactTabState(
         if (Secondary is not null) return this with { Secondary = null };
         ArtifactDocumentIdentity? other = Tabs.Select(t => t.Key)
             .FirstOrDefault(k => k != Active);
-        return this with { Secondary = other };
+        return other is null ? this : this with { Secondary = other };
     }
 
     public ArtifactTabState ShowSecondary(ArtifactDocumentIdentity key) =>
-        Tabs.Any(t => t.Key == key) && key != Active
+        Tabs.Any(t => t.Key == key) && key != Active && key != Secondary
             ? this with { Secondary = key } : this;
 
     public ArtifactTabState SelectLine(ArtifactDocumentIdentity key,
         int line, int lineCount)
     {
-        if ((key != Active && key != Secondary) || line < 1 || line > lineCount)
+        if ((key != Active && key != Secondary) || !Tabs.Any(t => t.Key == key) ||
+            line < 1 || line > lineCount || LineFor(key) == line)
             return this;
         Dictionary<ArtifactDocumentIdentity, int> lines = SelectedLines.ToDictionary(x => x.Key, x => x.Value);
         lines[key] = line;
