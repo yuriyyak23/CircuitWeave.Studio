@@ -134,6 +134,30 @@ internal static class S03GraphWindowSmoke
                 far.Edges.Select(e => e.Edge.Id)),
             "directed layout preserves pagination metadata and published edges");
 
+        // A self-loop extends beyond the node card. Fit must keep its routed
+        // geometry inside the viewport in both drawing modes.
+        var fitNode = laidOut.Nodes[0];
+        var loop = new HwirGraphProjection.PlacedEdge(
+            new StudioGraphEdge("fit-loop", fitNode.Node.Id, fitNode.Node.Id, StudioGraphEdgeKind.Data),
+            fitNode, fitNode);
+        var fitSlice = laidOut with { Nodes = [fitNode], Edges = [loop] };
+        foreach (bool compactFit in new[] { false, true })
+        {
+            var fit = HwirDirectedLayout.Fit(fitSlice, 200, 150, compactFit);
+            var route = HwirDirectedLayout.Route(loop, compactFit);
+            Check(route.All(point =>
+                point.X * fit.Zoom + fit.PanX >= 0 &&
+                point.X * fit.Zoom + fit.PanX <= 200 &&
+                point.Y * fit.Zoom + fit.PanY >= 0 &&
+                point.Y * fit.Zoom + fit.PanY <= 150),
+                "fit includes self-loop routing in normal and compact modes");
+            Check(fitNode.X * fit.Zoom + fit.PanX >= 0 &&
+                (fitNode.X + HwirDirectedLayout.NodeWidth) * fit.Zoom + fit.PanX <= 200 &&
+                fitNode.Y * fit.Zoom + fit.PanY >= 0 &&
+                (fitNode.Y + HwirDirectedLayout.NodeHeight) * fit.Zoom + fit.PanY <= 150,
+                "fit preserves entire node card with routed edge");
+        }
+
         var moduleOnly = Window(0, "top");
         Check(moduleOnly.MatchedNodes == 10_000 &&
             moduleOnly.Nodes.All(n => n.Node.ModuleId == "top"),

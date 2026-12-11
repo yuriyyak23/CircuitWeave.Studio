@@ -403,7 +403,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
         {
             if (view is not null && autoFit && mode == 0)
             {
-                HwirDirectedLayout.Viewport fit = HwirDirectedLayout.Fit(view, viewportWidth, viewportHeight);
+                HwirDirectedLayout.Viewport fit = HwirDirectedLayout.Fit(view, viewportWidth, viewportHeight, compact);
                 setZoom(fit.Zoom);
                 setPanX(fit.PanX);
                 setPanY(fit.PanY);
@@ -425,7 +425,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
         void Fit()
         {
             if (view is null) return;
-            HwirDirectedLayout.Viewport fit = HwirDirectedLayout.Fit(view, viewportWidth, viewportHeight);
+            HwirDirectedLayout.Viewport fit = HwirDirectedLayout.Fit(view, viewportWidth, viewportHeight, compact);
             setAutoFit(true);
             setZoom(fit.Zoom);
             setPanX(fit.PanX);
