@@ -79,6 +79,67 @@ internal static class SettingsLocalizationSmoke
             SettingsCategoryPolicy.BoundQuery(new string('x', 500)).Length == SettingsCategoryPolicy.MaxQueryLength &&
             SettingsCategoryPolicy.Search(null).Count == 6,
             "search handles no results, bounded input and null");
+        var baseline = UiUserPreferences.Default;
+        var draft = baseline with { Theme = UiThemeChoice.Dark };
+        Check(!SettingsWizardDraftPolicy.HasChanges(baseline, baseline with { Recent = new[] { "different" } }) &&
+            SettingsWizardDraftPolicy.HasChanges(baseline, draft) &&
+            !SettingsWizardDraftPolicy.HasChanges(baseline, draft with { Theme = baseline.Theme }),
+            "dirty state tracks editable values, ignores external Recent and clears on revert");
+        var current = baseline with { Language = UiLanguage.Russian, Recent = new[] { "current" } };
+        var plan = SettingsWizardDraftPolicy.PlanCommit(baseline, draft, current);
+        Check(plan.CanCommit && plan.RequiresWrite && plan.Candidate is { } merged &&
+            merged.Theme == UiThemeChoice.Dark && merged.Language == UiLanguage.Russian &&
+            merged.Recent.SequenceEqual(current.Recent),
+            "disjoint external edit and latest Recent survive commit planning");
+        var conflict = SettingsWizardDraftPolicy.PlanCommit(baseline, draft,
+            baseline with { Theme = UiThemeChoice.Light });
+        Check(!conflict.CanCommit && !conflict.RequiresWrite && conflict.Candidate is null &&
+            conflict.Conflicts.SequenceEqual(new[] { nameof(UiUserPreferences.Theme) }),
+            "divergent same-field edits are refused rather than silently overwritten");
+        var same = SettingsWizardDraftPolicy.PlanCommit(baseline, draft, draft);
+        Check(same.CanCommit && !same.RequiresWrite && same.Conflicts.Count == 0,
+            "same edit made elsewhere is idempotent");
+        var clean = SettingsWizardDraftPolicy.PlanCommit(baseline, baseline, current);
+        Check(clean.CanCommit && !clean.RequiresWrite && clean.Candidate!.Recent.SequenceEqual(current.Recent),
+            "clean draft does not overwrite external state");
+        var profile = baseline with { ProfilePath = "A" };
+        var profileDraft = profile with { ProfilePath = "B" };
+        var profileConflict = SettingsWizardDraftPolicy.PlanCommit(profile, profileDraft,
+            profile with { ProfilePath = "C" });
+        Check(!profileConflict.CanCommit &&
+            profileConflict.Conflicts.SequenceEqual(new[] { nameof(UiUserPreferences.ProfilePath) }) &&
+            SettingsWizardDraftPolicy.HasChanges(profile, profile with { ProfilePath = "a" }),
+            "profile conflict is explicit and exact serialized path changes are not ignored");
+        var invalid = baseline with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Invalid };
+        var invalidPlan = SettingsWizardDraftPolicy.PlanCommit(invalid,
+            invalid with { Theme = UiThemeChoice.Dark }, invalid);
+        Check(invalidPlan.CanCommit && invalidPlan.Candidate!.CSharpHlsRequestedMode == UiCSharpHlsModePreference.Invalid,
+            "unrelated edit never promotes invalid requested mode");
+        var changedMode = SettingsWizardDraftPolicy.PlanCommit(invalid,
+            invalid with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Prototype }, invalid);
+        Check(changedMode.CanCommit && changedMode.RequiresWrite &&
+            changedMode.Candidate!.CSharpHlsRequestedMode == UiCSharpHlsModePreference.Prototype,
+            "explicit requested mode remains a local preference only");
+        var modeConflict = SettingsWizardDraftPolicy.PlanCommit(invalid,
+            invalid with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Qualification },
+            invalid with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Engineering });
+        Check(!modeConflict.CanCommit &&
+            modeConflict.Conflicts.Contains(nameof(UiUserPreferences.CSharpHlsRequestedMode)),
+            "competing requested modes do not downgrade or promote each other");
+        var choices = new[] { UiThemeChoice.System, UiThemeChoice.Light, UiThemeChoice.Dark };
+        Check(!SettingsCategoryPolicy.TrySelect(choices, -1, UiThemeChoice.System, out var ignored) &&
+            ignored == UiThemeChoice.System &&
+            !SettingsCategoryPolicy.TrySelect(choices, 3, UiThemeChoice.System, out _) &&
+            !SettingsCategoryPolicy.TrySelect(choices, 0, UiThemeChoice.System, out _) &&
+            SettingsCategoryPolicy.TrySelect(choices, 2, UiThemeChoice.System, out var selected) &&
+            selected == UiThemeChoice.Dark, "native selection ignores rebinding and invalid indices");
+        Check(!SettingsCategoryPolicy.UseSidebar(double.NaN) && !SettingsCategoryPolicy.UseSidebar(double.PositiveInfinity) &&
+            !SettingsCategoryPolicy.UseSidebar(739) && SettingsCategoryPolicy.UseSidebar(740),
+            "responsive layout switches only at a finite supported viewport");
+        Check(SettingsCategoryPolicy.Search("темная").SequenceEqual(new[] { 1 }) &&
+            SettingsCategoryPolicy.Search("startup").Count == 0 &&
+            SettingsCategoryPolicy.BoundQuery(new string('x', 127) + "😀").Length == 127,
+            "Russian spelling, unsupported startup and bounded Unicode search");
         return checks;
     }
 }
