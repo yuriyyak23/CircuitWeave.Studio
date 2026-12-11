@@ -1,3 +1,4 @@
+using CircuitWeave.Studio.Contracts;
 using System.Text;
 using System.Text.Json;
 using CircuitWeave.Studio.Integration;
@@ -46,24 +47,37 @@ public static class UiLayoutStore
                 if (!Exact(item, "ArtifactId", "Sha256", "ViewKind", "Pinned"))
                     return null;
             UiLayoutProfile? profile = JsonSerializer.Deserialize<UiLayoutProfile>(json);
-            if (profile is null || profile.Version != 1 ||
-                profile.ProjectId is not { Length: > 0 and <= 128 } ||
-                profile.Artifacts is null || profile.Layout is null ||
-                profile.Artifacts.Any(x =>
-                    x.ArtifactId is not { Length: > 0 and <= 256 } ||
-                    x.Sha256 is not { Length: 64 } ||
-                    !x.Sha256.All(char.IsAsciiHexDigit) ||
-                    string.IsNullOrWhiteSpace(x.ViewKind)) ||
-                profile.Artifacts.Select(x => x.ArtifactId).Distinct(StringComparer.Ordinal)
-                    .Count() != profile.Artifacts.Count ||
-                profile.ActiveId is { Length: > 256 } ||
-                profile.SecondaryId is { Length: > 256 })
-                return null;
-            return profile with { Layout = profile.Layout.Normalize() };
+            if (!IsValid(profile)) return null;
+            return profile! with { Layout = profile.Layout.Normalize() };
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException or
             ArgumentException or OverflowException)
         { return null; }
+    }
+
+    // The same validation applies to deserialized and directly supplied profiles.
+    private static bool IsValid(UiLayoutProfile? profile)
+    {
+        if (profile is null || profile.Version != 1 ||
+            profile.ProjectId is not { Length: > 0 and <= 128 } ||
+            string.IsNullOrWhiteSpace(profile.ProjectId) ||
+            profile.Artifacts is null || profile.Layout is null ||
+            profile.Artifacts.Count > ArtifactTabState.MaxTabs)
+            return false;
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        foreach (UiArtifactTabPreference item in profile.Artifacts)
+        {
+            if (item is null || item.ArtifactId is not { Length: > 0 and <= 256 } ||
+                string.IsNullOrWhiteSpace(item.ArtifactId) ||
+                item.Sha256 is not { Length: 64 } || !item.Sha256.All(char.IsAsciiHexDigit) ||
+                !Enum.TryParse(item.ViewKind, false, out StudioArtifactKind kind) ||
+                !Enum.IsDefined(kind) || item.ViewKind != kind.ToString() ||
+                !ids.Add(item.ArtifactId))
+                return false;
+        }
+        return (profile.ActiveId is null || ids.Contains(profile.ActiveId)) &&
+            (profile.SecondaryId is null || ids.Contains(profile.SecondaryId)) &&
+            (profile.ActiveId is null || profile.ActiveId != profile.SecondaryId);
     }
 
     private static bool Exact(JsonElement value, params string[] names) =>
@@ -84,24 +98,36 @@ public static class UiLayoutStore
     public static DocumentWorkspace Restore(
         DocumentWorkspace docs, StudioWorkspaceSession? session, UiLayoutProfile? profile)
     {
-        DocumentWorkspace fallback = docs with { Artifacts = ArtifactTabState.Empty };
-        if (profile is null || session is null ||
+        StageTabKey stage = new(docs.ProjectId, docs.Revision, docs.Active);
+        DocumentTabMruEntry current = DocumentTabMruEntry.ForStage(stage);
+        DocumentWorkspace fallback = docs with
+        {
+            Artifacts = ArtifactTabState.Empty,
+            DocumentMru = [current, .. docs.DocumentMru.Where(entry =>
+                entry.Artifact is null && entry.Stage is { } key && key != stage &&
+                key.IsCurrent(docs.ProjectId, docs.Revision) && docs.Tabs.Contains(key.View))
+                .Distinct().Take(DocumentWorkspace.MaxTabs - 1)]
+        };
+        if (!IsValid(profile) || session is null || docs.Revision < 1 ||
             docs.ProjectId != session.Project.ProjectId ||
-            profile.ProjectId != docs.ProjectId) return fallback;
+            profile!.ProjectId != docs.ProjectId) return fallback;
         DocumentWorkspace next = fallback;
         foreach (UiArtifactTabPreference saved in profile.Artifacts)
         {
             ArtifactDocumentIdentity key = new ArtifactDocumentIdentity(docs.ProjectId!, docs.Revision,
                 saved.ArtifactId, saved.Sha256.ToLowerInvariant(), saved.ViewKind);
             if (!key.IsAdmitted(session, docs.Revision)) return fallback;
+            int before = next.Artifacts.Tabs.Count;
             next = next.OpenArtifact(session, key);
+            if (next.Artifacts.Tabs.Count != before + 1 || next.ActiveArtifact != key)
+                return fallback;
             if (saved.Pinned) next = next.PinArtifact(key);
         }
         ArtifactDocumentIdentity? active = next.Artifacts.Tabs.Select(t => t.Key)
             .SingleOrDefault(x => x.ArtifactId == profile.ActiveId);
         if (profile.ActiveId is not null && active is null) return fallback;
         next = active is null
-            ? next with { Artifacts = next.Artifacts.Deactivate() }
+            ? next.Activate(next.Active)
             : next.ActivateArtifact(session, active);
         ArtifactDocumentIdentity? secondary = next.Artifacts.Tabs.Select(t => t.Key)
             .SingleOrDefault(x => x.ArtifactId == profile.SecondaryId);
@@ -115,10 +141,21 @@ public static class UiLayoutStore
         try
         {
             string path = PathName;
-            if (!SafePath(path) ||
-                !File.Exists(path) || new FileInfo(path).Length > MaxBytes)
-                return null;
-            return Parse(File.ReadAllText(path, Encoding.UTF8));
+            if (!SafePath(path) || !File.Exists(path)) return null;
+            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (stream.Length > MaxBytes) return null;
+            // Do not allocate an unbounded string if a file grows after Length.
+            byte[] buffer = new byte[MaxBytes + 1];
+            int read = 0;
+            while (read < buffer.Length)
+            {
+                int count = stream.Read(buffer, read, buffer.Length - read);
+                if (count == 0) break;
+                read += count;
+            }
+            if (read > MaxBytes) return null;
+            int start = read >= 3 && buffer[0] == 0xef && buffer[1] == 0xbb && buffer[2] == 0xbf ? 3 : 0;
+            return Parse(new UTF8Encoding(false, true).GetString(buffer, start, read - start));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
             ArgumentException or NotSupportedException or System.Security.SecurityException)
@@ -130,8 +167,9 @@ public static class UiLayoutStore
         string? temporary = null;
         try
         {
+            if (!IsValid(profile)) return false;
             string json = Serialize(profile);
-            if (Encoding.UTF8.GetByteCount(json) > MaxBytes) return false;
+            if (Encoding.UTF8.GetByteCount(json) > MaxBytes || Parse(json) is null) return false;
             string path = PathName;
             string directory = Path.GetDirectoryName(path)!;
             if (!SafePath(path)) return false;
@@ -139,13 +177,18 @@ public static class UiLayoutStore
             if (IsLink(directory) || IsLink(path)) return false;
             temporary = Path.Combine(directory,
                 ".uiv2-docs-" + Guid.NewGuid().ToString("N") + ".tmp");
-            File.WriteAllText(temporary, json, new UTF8Encoding(false, true));
+            using (FileStream stream = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                byte[] bytes = new UTF8Encoding(false, true).GetBytes(json);
+                stream.Write(bytes);
+            }
+            if (!SafePath(path) || IsLink(temporary)) return false;
             File.Move(temporary, path, overwrite: true);
             temporary = null;
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
-            ArgumentException or NotSupportedException or System.Security.SecurityException)
+            ArgumentException or NotSupportedException or System.Security.SecurityException or JsonException)
         { return false; }
         finally
         {
