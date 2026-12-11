@@ -65,6 +65,20 @@ internal sealed class EvidenceReadScope
         IsCurrent(captured, current, stale);
 }
 
+/// <summary>Stage-local layout only. No selection, evidence or authority changes.</summary>
+internal static class EvidenceWorkspaceLayout
+{
+    internal const double CompactWidthDip = 850;
+    internal const double InspectorWidthDip = 290;
+
+    internal static bool ResolveCompact(double widthDip, bool current) =>
+        double.IsFinite(widthDip) && widthDip > 0 ? widthDip < CompactWidthDip : current;
+
+    internal static bool ShowInlineInspector(bool compact, bool inspectorOpen) => compact && inspectorOpen;
+    internal static double SideInspectorWidth(bool compact, bool inspectorOpen) =>
+        !compact && inspectorOpen ? InspectorWidthDip : 0;
+}
+
 /// <summary>Bounded matrix paging; sorting/search never changes proof status or reads files.</summary>
 public sealed record EvidenceTablePage(IReadOnlyList<EvidenceMatrixRow> Rows,
     int Matches, int Page, int Pages);

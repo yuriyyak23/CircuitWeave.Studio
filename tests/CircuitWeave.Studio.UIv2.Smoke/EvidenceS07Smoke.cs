@@ -160,6 +160,19 @@ internal static class EvidenceS07Smoke
                   "", "Claim", 0).Matches == 0,
                 "S07 Unknown method/status remains filterable, not qualified");
 
+            check(EvidenceWorkspaceLayout.ResolveCompact(849.9, false) &&
+                  !EvidenceWorkspaceLayout.ResolveCompact(850, true) &&
+                  EvidenceWorkspaceLayout.ResolveCompact(0, true) &&
+                  !EvidenceWorkspaceLayout.ResolveCompact(double.NaN, false),
+                "S07 exact DIP threshold and invalid measurement retention");
+            check(EvidenceWorkspaceLayout.ShowInlineInspector(true, true) &&
+                  !EvidenceWorkspaceLayout.ShowInlineInspector(true, false) &&
+                  !EvidenceWorkspaceLayout.ShowInlineInspector(false, true),
+                "S07 compact inspector replaces content only when explicitly open");
+            check(EvidenceWorkspaceLayout.SideInspectorWidth(true, true) == 0 &&
+                  EvidenceWorkspaceLayout.SideInspectorWidth(false, false) == 0 &&
+                  EvidenceWorkspaceLayout.SideInspectorWidth(false, true) == 290,
+                "S07 wide inspector reserves width only while open");
             var blockedSession = session with
             {
                 Artifacts = [inspected with { ActualSha256 = otherSha }]

@@ -44,6 +44,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         (S07LoadedReport? loaded, Action<S07LoadedReport?>? setLoaded) = UseState<S07LoadedReport?>(null);
         (bool busy, Action<bool>? setBusy) = UseState(false);
         (bool inspectorOpen, Action<bool> setInspectorOpen) = UseState(false);
+        (bool compact, Action<bool> setCompact) = UseState(false);
         (string? notice, Action<string>? setNotice) = UseState("");
         (EvidenceMatrixSnapshot? baseline, Action<EvidenceMatrixSnapshot?>? setBaseline) = UseState<EvidenceMatrixSnapshot?>(null);
 
@@ -105,8 +106,9 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         // must not rebuild the inventory or turn a previous session into authority.
         var (matrix, qualification) = UseMemo(() => projectionKey.Build(),
             new object?[] { projectionKey });
-        EvidenceTablePage table = EvidenceTableProjection.Select(matrix,
-            methodFilter, statusFilter, query, sort, page);
+        EvidenceTablePage table = UseMemo(() => EvidenceTableProjection.Select(matrix,
+            methodFilter, statusFilter, query, sort, page),
+            new object?[] { projectionKey, methodFilter, statusFilter, query, sort, page });
         EvidenceMatrixRow? current = selected?.Resolve(matrix, session, revision, Props.Stale);
         EvidenceReadScope? readScope = _readScope = EvidenceReadScope.Resolve(_readScope,
             projectionKey, selected, current);
@@ -133,6 +135,9 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                 _readOperation.Cancel();
                 setNotice("Report read cancellation requested on view change.");
             }
+            // A deliberate navigation returns to stage content in compact mode;
+            // it does not discard the selected row or change its identity.
+            if (compact) setInspectorOpen(false);
             setMode(target);
         }
 
@@ -262,6 +267,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
         Element Field(string name, string? value) => VStack(2,
             TextBlock(name).Bold().FontSize(11),
             TextBlock(UiSafetyPolicy.Preview(value, 170)).FontSize(12)
+                .TextWrapping(TextWrapping.Wrap)
         ).Padding(4);
 
         Element Detail(EvidenceMatrixRow? row) => row is null
@@ -450,14 +456,24 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             _ => MatrixView()
         };
 
+        Element Inspector() => ScrollView(mode == "Traceability"
+            ? VStack(8,
+                TextBlock("TRACE INSPECTOR").Bold(),
+                TextBlock("Only one admitted SourceMap and default HWIR SHA pair enables Exact.").TextWrapping(TextWrapping.Wrap),
+                TextBlock("A candidate RTL label never authorizes RTL or physical cross-probe.").TextWrapping(TextWrapping.Wrap),
+                TextBlock("F12 requires a uniquely identified node and line in the current accepted revision.").TextWrapping(TextWrapping.Wrap),
+                TextBlock("Reports remain Unqualified without independently admitted evidence.").TextWrapping(TextWrapping.Wrap))
+                .Padding(8)
+            : Detail(current));
+
         return Grid(
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Star()],
-            HStack(10,
+            VStack(3,
                 TextBlock("Verification / Evidence").Bold().FontSize(19),
                 TextBlock(Props.Stale ? "STALE · prior accepted capture" :
                     "Q Blocked · independent decision NotEstablished")
-                    .FontSize(12).Opacity(0.75)
+                    .FontSize(12).Opacity(0.75).TextWrapping(TextWrapping.Wrap)
             ).Padding(8).Grid(row: 0, column: 0),
             VStack(5,
                 ScrollView(HStack(6,
@@ -518,7 +534,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                     "Use File > Open to validate studio.project.json; no report is inferred.")
                     .Grid(row: 2, column: 0)
                 : Grid(
-                    columns: [GridSize.Star(), GridSize.Px(inspectorOpen ? 290 : 0)],
+                    columns: [GridSize.Star(), GridSize.Px(EvidenceWorkspaceLayout.SideInspectorWidth(compact, inspectorOpen))],
                     rows: [GridSize.Star()],
                     Grid(
                         columns: [GridSize.Star()],
@@ -539,25 +555,24 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                                 .AutomationName("Read selected manifest-bound verification report"),
                             Button("Cancel read", CancelRead)
                                 .IsEnabled(busy).AutomationName("Cancel current report read"),
-                            Button("Pin baseline", () => setBaseline(matrix))
+                            Button("Pin baseline", () => { if (CurrentView() && !Props.Stale) setBaseline(matrix); })
                                 .IsEnabled(!Props.Stale)
                                 .AutomationName("Pin immutable evidence identity baseline"),
-                            Button(inspectorOpen ? "Hide inspector" : "Show inspector",
+                            Button(inspectorOpen ? (compact ? "Back to evidence" : "Hide inspector") : "Show inspector",
                                 () => setInspectorOpen(!inspectorOpen))
+                                .AutomationName(inspectorOpen ? (compact ? "Return to evidence content" : "Hide evidence inspector") :
+                                    "Show evidence inspector")
                         ).Padding(6)).ContentOrientation(ScrollingContentOrientation.Horizontal)
                             .HorizontalScrollMode(ScrollingScrollMode.Enabled).Grid(row: 0, column: 0),
-                        Main().Grid(row: 1, column: 0)
+                        (EvidenceWorkspaceLayout.ShowInlineInspector(compact, inspectorOpen)
+                            ? Inspector() : Main()).Grid(row: 1, column: 0)
                     ).Grid(row: 0, column: 0),
-                    inspectorOpen ? ScrollView(mode == "Traceability"
-                        ? VStack(8,
-                            TextBlock("TRACE INSPECTOR").Bold(),
-                            TextBlock("Only one admitted SourceMap and default HWIR SHA pair enables Exact."),
-                            TextBlock("A candidate RTL label never authorizes RTL or physical cross-probe."),
-                            TextBlock("F12 requires a uniquely identified node and line in the current accepted revision."),
-                            TextBlock("Reports remain Unqualified without independently admitted evidence."))
-                            .Padding(8)
-                        : Detail(current)).Grid(row: 0, column: 1) : Empty()
+                    !compact && inspectorOpen ? Inspector().Grid(row: 0, column: 1) : Empty()
                 ).Grid(row: 2, column: 0)
-        );
+        ).OnSizeChanged((_, args) =>
+        {
+            bool next = EvidenceWorkspaceLayout.ResolveCompact(args.NewSize.Width, compact);
+            if (next != compact) setCompact(next);
+        });
     }
 }
