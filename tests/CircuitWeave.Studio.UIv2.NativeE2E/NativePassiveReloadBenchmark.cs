@@ -68,9 +68,26 @@ internal static class NativePassiveReloadBenchmark
             RequirePin(profilePath, profileSha256, "profile");
         }
 
-        (long Revision, bool Loading) Observe()
+        (int Width, int Height, uint Dpi) Viewport()
         {
             RequireOwner();
+            uint dpi = GetDpiForWindow(hwnd);
+            if (dpi == 0 || !GetClientRect(hwnd, out NativeRect rect) ||
+                rect.Right <= rect.Left || rect.Bottom <= rect.Top)
+                throw new InvalidOperationException("Cannot observe actual client size/DPI.");
+            return (rect.Right - rect.Left, rect.Bottom - rect.Top, dpi);
+        }
+
+        var viewport = Viewport();
+        void CheckViewport()
+        {
+            if (Viewport() != viewport)
+                throw new InvalidOperationException("Client size or DPI changed during reload series.");
+        }
+
+        (long Revision, bool Loading) Observe()
+        {
+            CheckViewport();
             CheckProcesses();
             string[] labels = shell.FindAll(TreeScope.Descendants,
                 new AndCondition(Automation.ControlViewCondition,
@@ -84,7 +101,7 @@ internal static class NativePassiveReloadBenchmark
                 !labels.Contains(SampleTitle, StringComparer.Ordinal) ||
                 !labels.Contains(Trust, StringComparer.Ordinal) ||
                 labels.Any(n => n.Contains("STALE · previous accepted snapshot", StringComparison.Ordinal) ||
-                    n.StartsWith("REFUSED:", StringComparison.Ordinal)))
+                    n.StartsWith("REFUSED:", StringComparison.Ordinal) || n == "STALE"))
                 throw new InvalidOperationException("Expected unambiguous admitted sample revision/trust without stale/refused labels.");
             return (revision, labels.Contains("Loading", StringComparer.Ordinal));
         }
@@ -95,7 +112,9 @@ internal static class NativePassiveReloadBenchmark
             throw new InvalidOperationException("Benchmark requires a fresh admitted, idle Snapshot 1.");
         Emit(new { kind = "reload-benchmark-start", run, pid, startTime, os = Environment.OSVersion.ToString(),
             runtime = Environment.Version.ToString(), apphostSha256, manifestSha256, profileSha256,
+            clientWidthPx = viewport.Width, clientHeightPx = viewport.Height, dpi = viewport.Dpi,
             warmupCount, sampleCount, observation = "UIA exact snapshot, sampled known-EDA checks",
+            cache = "Uncontrolled; pin hashing outside timed interval may warm caches",
             memoryScope = "apphost endpoints and process lifetime peak; not tree or per-action peak" });
 
         List<double> samples = [];
@@ -104,16 +123,20 @@ internal static class NativePassiveReloadBenchmark
         {
             bool warmup = i < warmupCount;
             int index = warmup ? i + 1 : i - warmupCount + 1;
-            var before = Observe();
-            if (before.Revision != current || before.Loading)
-                throw new InvalidOperationException("Reload benchmark baseline changed between samples.");
-            ownedProcess.Refresh();
-            long beforeWorkingSet = ownedProcess.WorkingSet64;
-            long beforePrivate = ownedProcess.PrivateMemorySize64;
             long expected = checked(current + 1);
-            Stopwatch timer = Stopwatch.StartNew();
+            string phase = "preflight";
+            Stopwatch? timer = null;
             try
             {
+                CheckPins();
+                var before = Observe();
+                if (before.Revision != current || before.Loading)
+                    throw new InvalidOperationException("Reload benchmark baseline changed between samples.");
+                ownedProcess.Refresh();
+                long beforeWorkingSet = ownedProcess.WorkingSet64;
+                long beforePrivate = ownedProcess.PrivateMemorySize64;
+                phase = "reload";
+                timer = Stopwatch.StartNew();
                 invokeRefresh();
                 bool observed = false;
                 while (timer.Elapsed < ObservationLimit)
@@ -131,22 +154,29 @@ internal static class NativePassiveReloadBenchmark
                 timer.Stop();
                 if (!observed)
                     throw new TimeoutException("Next admitted idle snapshot not observed within reload observation limit.");
-                RequireOwner();
+                phase = "postflight";
+                CheckViewport();
                 CheckProcesses();
                 ownedProcess.Refresh();
+                long afterWorkingSet = ownedProcess.WorkingSet64;
+                long afterPrivate = ownedProcess.PrivateMemorySize64;
+                long lifetimePeak = ownedProcess.PeakWorkingSet64;
+                CheckPins();
+                var after = Observe();
+                if (after.Revision != expected || after.Loading)
+                    throw new InvalidOperationException("Reload snapshot changed during postflight.");
                 Emit(new { kind = "reload-sample", run, warmup, index, fromRevision = current,
                     toRevision = expected, elapsedMs = timer.Elapsed.TotalMilliseconds,
-                    beforeWorkingSet, afterWorkingSet = ownedProcess.WorkingSet64,
-                    beforePrivate, afterPrivate = ownedProcess.PrivateMemorySize64,
-                    lifetimePeakWorkingSet = ownedProcess.PeakWorkingSet64, observed = true });
+                    beforeWorkingSet, afterWorkingSet, beforePrivate, afterPrivate,
+                    lifetimePeakWorkingSet = lifetimePeak, observed = true });
                 if (!warmup) samples.Add(timer.Elapsed.TotalMilliseconds);
                 current = expected;
             }
             catch (Exception error)
             {
-                timer.Stop();
-                Emit(new { kind = "reload-sample-failed", run, warmup, index, fromRevision = current,
-                    expectedRevision = expected, elapsedMs = timer.Elapsed.TotalMilliseconds,
+                timer?.Stop();
+                Emit(new { kind = "reload-sample-failed", run, warmup, index, phase, fromRevision = current,
+                    expectedRevision = expected, elapsedMs = timer?.Elapsed.TotalMilliseconds,
                     errorType = error.GetType().Name });
                 throw; // no retry, fallback, partial summary or cleanup-as-success
             }
@@ -182,6 +212,14 @@ internal static class NativePassiveReloadBenchmark
     }
 
     private static void Emit<T>(T record) => Console.WriteLine(JsonSerializer.Serialize(record));
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetClientRect(IntPtr hwnd, out NativeRect rect);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
