@@ -37,6 +37,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     private readonly WaveformExportGate _exportGate = new();
     private bool _exportMounted;
     private CancellationTokenSource? _gtkWaveOperation;
+    private GtkWaveUiScope? _gtkWaveScope;
+    private GtkWaveUiScope? _gtkWaveSelectionScope;
     private sealed record Prepared(StudioWorkspaceSession Session, long Revision,
         WaveformPreviewIndex Index, WaveformSignalHierarchy Hierarchy);
     private const int SignalColumnWidth = 225;
@@ -130,9 +132,9 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             setDetails(false);
             setGtkWaveSelection(null);
             setGtkWaveDiagnostic(null);
-            setGtkWaveBusy(false);
+            setGtkWaveBusy(_gtkWaveOperation is not null);
+            _gtkWaveSelectionScope = null;
             _gtkWaveOperation?.Cancel();
-            _gtkWaveOperation = null;
             setBookmarks([]);
             setRangeStart(null);
             setRangeEnd(null);
@@ -199,83 +201,110 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         bool associated = artifact is not null;
         ToolProfileSnapshot toolProfile = Props.ToolProfile ?? ToolProfileSnapshot.NotLoaded;
         string? gtkWaveProfileIdentity = GtkWaveActionPolicy.ProfileIdentity(toolProfile);
+        GtkWaveUiScope? gtkWaveScope = _gtkWaveScope = GtkWaveUiScope.Resolve(_gtkWaveScope,
+            session, revision, artifact, toolProfile, gtkWaveProfileIdentity,
+            current && GtkWaveActionPolicy.CanPrepare(toolProfile, Props.ToolsLoading, true, false));
         UseEffect(() =>
         {
             _gtkWaveOperation?.Cancel();
-            _gtkWaveOperation = null;
+            _gtkWaveSelectionScope = null;
             setGtkWaveSelection(null);
             setGtkWaveDiagnostic(null);
-            setGtkWaveBusy(false);
-        }, gtkWaveProfileIdentity, session, revision);
-        bool gtkWaveCanPrepare = artifact is not null && Props.PrepareGtkWave is not null &&
-            GtkWaveActionPolicy.CanPrepare(toolProfile, Props.ToolsLoading,
-                currentWorkspace: current && !busy, running: gtkWaveBusy);
-        bool gtkWavePreviewCurrent = GtkWaveActionPolicy.IsCurrent(gtkWaveSelection,
-            session, revision, Props.Stale, artifact, toolProfile);
+            setGtkWaveBusy(_gtkWaveOperation is not null);
+            return () =>
+            {
+                if (ReferenceEquals(_gtkWaveScope, gtkWaveScope)) _gtkWaveScope = null;
+                _gtkWaveSelectionScope = null;
+                _gtkWaveOperation?.Cancel();
+            };
+        }, new object?[] { gtkWaveScope });
+        bool CurrentGtkWave() => gtkWaveScope is not null &&
+            ReferenceEquals(gtkWaveScope, _gtkWaveScope) && !Props.Stale &&
+            ReferenceEquals(Props.Session, session) && Props.Revision == revision &&
+            ReferenceEquals(Props.ToolProfile, toolProfile) &&
+            GtkWaveActionPolicy.CanPrepare(toolProfile, Props.ToolsLoading, true, false);
+        bool gtkWaveCanPrepare = gtkWaveScope is not null && Props.PrepareGtkWave is not null &&
+            !busy && GtkWaveUiScope.CanStart(gtkWaveScope, _gtkWaveScope, _gtkWaveOperation);
+        bool gtkWavePreviewCurrent = gtkWaveScope is not null &&
+            ReferenceEquals(_gtkWaveSelectionScope, gtkWaveScope) &&
+            GtkWaveActionPolicy.IsCurrent(gtkWaveSelection, session, revision, Props.Stale, artifact, toolProfile);
+
+        bool OwnGtkWave(CancellationTokenSource operation) => CurrentGtkWave() &&
+            GtkWaveUiScope.CanComplete(gtkWaveScope, _gtkWaveScope, operation, _gtkWaveOperation);
+        void FinishGtkWave(CancellationTokenSource operation)
+        {
+            if (ReferenceEquals(_gtkWaveOperation, operation))
+            {
+                _gtkWaveOperation = null;
+                if (_gtkWaveScope is not null) setGtkWaveBusy(false);
+            }
+            operation.Dispose();
+        }
+
         async Task PrepareGtkWaveAsync()
         {
-            if (!gtkWaveCanPrepare || session is null || artifact is null || gtkWaveProfileIdentity is null ||
+            if (!gtkWaveCanPrepare || !CurrentGtkWave() ||
+                !GtkWaveUiScope.CanStart(gtkWaveScope, _gtkWaveScope, _gtkWaveOperation) ||
+                session is null || artifact is null || gtkWaveProfileIdentity is null ||
                 Props.PrepareGtkWave is not { } prepare) return;
-            _gtkWaveOperation?.Cancel();
             CancellationTokenSource operation = new();
             _gtkWaveOperation = operation;
-            setGtkWaveBusy(true);
-            setGtkWaveSelection(null);
-            setGtkWaveDiagnostic("Checking the exact GTKWave runtime and VCD bytes; no process will be launched.");
             try
             {
+                setGtkWaveBusy(true);
+                _gtkWaveSelectionScope = null;
+                setGtkWaveSelection(null);
+                setGtkWaveDiagnostic("Checking the exact GTKWave runtime and VCD bytes; no process will be launched.");
                 ViewerOpenResult result = await prepare(session, revision, artifact.AbsolutePath,
                     artifact.ActualSha256, operation.Token);
-                if (operation.IsCancellationRequested || !ReferenceEquals(Props.Session, session) ||
-                    Props.Revision != revision || !ReferenceEquals(Props.ToolProfile, toolProfile)) return;
+                if (!OwnGtkWave(operation)) return;
+                if (operation.IsCancellationRequested)
+                {
+                    setGtkWaveDiagnostic("GTKWave preview preparation canceled.");
+                    return;
+                }
                 if (result.Preview is { } preview)
+                {
+                    _gtkWaveSelectionScope = gtkWaveScope;
                     setGtkWaveSelection(new GtkWavePreviewSelection(session, revision,
                         artifact.Artifact.Id, artifact.ActualSha256, gtkWaveProfileIdentity, preview));
+                }
                 setGtkWaveDiagnostic(result.Diagnostic);
             }
-            catch (OperationCanceledException) when (operation.IsCancellationRequested) { }
-            finally
+            catch (OperationCanceledException) when (operation.IsCancellationRequested)
             {
-                if (ReferenceEquals(_gtkWaveOperation, operation))
-                {
-                    _gtkWaveOperation = null;
-                    setGtkWaveBusy(false);
-                }
-                operation.Dispose();
+                if (OwnGtkWave(operation)) setGtkWaveDiagnostic("GTKWave preview preparation canceled.");
             }
+            finally { FinishGtkWave(operation); }
         }
         async Task OpenGtkWaveAsync()
         {
-            if (!gtkWavePreviewCurrent || gtkWaveSelection is null || session is null ||
-                Props.OpenGtkWave is not { } open) return;
+            if (!gtkWavePreviewCurrent || !CurrentGtkWave() ||
+                !GtkWaveUiScope.CanStart(gtkWaveScope, _gtkWaveScope, _gtkWaveOperation) ||
+                gtkWaveSelection is null || session is null ||
+                !GtkWaveActionPolicy.IsCurrent(gtkWaveSelection, Props.Session, Props.Revision,
+                    Props.Stale, artifact, toolProfile) || Props.OpenGtkWave is not { } open) return;
             GtkWavePreviewSelection selection = gtkWaveSelection;
-            _gtkWaveOperation?.Cancel();
             CancellationTokenSource operation = new();
             _gtkWaveOperation = operation;
-            setGtkWaveBusy(true);
-            setGtkWaveDiagnostic("Opening the exact reviewed VCD in the pinned GTKWave profile…");
             try
             {
+                setGtkWaveBusy(true);
+                // The exact reviewed preview is one UI intent; a new action requires preparation.
+                _gtkWaveSelectionScope = null;
+                setGtkWaveSelection(null);
+                setGtkWaveDiagnostic("Opening the exact reviewed VCD in the pinned GTKWave profile…");
                 ViewerOpenResult result = await open(session, revision, selection.Preview, operation.Token);
-                if (ReferenceEquals(_gtkWaveOperation, operation) &&
-                    (!operation.IsCancellationRequested || result.StartedAndRunning) &&
-                    ReferenceEquals(Props.Session, session) &&
-                    Props.Revision == revision && ReferenceEquals(Props.ToolProfile, toolProfile))
-                {
-                    setGtkWaveSelection(null);
-                    setGtkWaveDiagnostic(result.Diagnostic);
-                }
+                if (OwnGtkWave(operation))
+                    setGtkWaveDiagnostic(!operation.IsCancellationRequested || result.StartedAndRunning
+                        ? result.Diagnostic : "GTKWave launch cancellation returned; viewer handoff is not established by this UI.");
             }
-            catch (OperationCanceledException) when (operation.IsCancellationRequested) { }
-            finally
+            catch (OperationCanceledException) when (operation.IsCancellationRequested)
             {
-                if (ReferenceEquals(_gtkWaveOperation, operation))
-                {
-                    _gtkWaveOperation = null;
-                    setGtkWaveBusy(false);
-                }
-                operation.Dispose();
+                if (OwnGtkWave(operation))
+                    setGtkWaveDiagnostic("GTKWave launch cancellation returned; viewer handoff is not established by this UI.");
             }
+            finally { FinishGtkWave(operation); }
         }
         StudioGraphNode? graphNode = Props.SelectedHwirNode is { } selectedId
             ? session?.Graph.Nodes.Where(node => node.Id == selectedId).Take(2).ToArray()
@@ -980,8 +1009,9 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 gtkWaveBusy
                                                     ? Button("Cancel", () =>
                                                     {
+                                                        if (!CurrentGtkWave() || _gtkWaveOperation is null) return;
                                                         setGtkWaveDiagnostic("Cancellation requested · waiting for launch task; viewer handoff may already have occurred.");
-                                                        _gtkWaveOperation?.Cancel();
+                                                        _gtkWaveOperation.Cancel();
                                                     })
                                                         .AutomationName("Cancel GTKWave preview or launch")
                                                     : Empty()),
