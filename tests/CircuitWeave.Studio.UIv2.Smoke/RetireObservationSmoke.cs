@@ -86,6 +86,41 @@ internal static class RetireObservationSmoke
             !RetireObservationProjection.CanCommit(
                 new(workspace, 5), new(other, 5), cancelled: false, stale: false),
             "S06 cancelled/stale retire callback cannot replace a newer snapshot");
+        var captureKey = new RetireViewKey(workspace, 5, false);
+        check(captureKey.Equals(new RetireViewKey(workspace, 5, false)) &&
+              !captureKey.Equals(new RetireViewKey(workspace with { }, 5, false)) &&
+              !captureKey.Equals(new RetireViewKey(workspace, 6, false)) &&
+              !captureKey.Equals(new RetireViewKey(workspace, 5, true)),
+            "S06 retire capture memo uses exact session reference, revision and freshness");
+        var queryKey = new RetireViewKey(accepted, 5, false, new RetireQuery());
+        check(queryKey.Equals(new RetireViewKey(accepted, 5, false, new RetireQuery())) &&
+              !queryKey.Equals(new RetireViewKey(accepted with { }, 5, false, new RetireQuery())) &&
+              !queryKey.Equals(new RetireViewKey(accepted, 5, false, new RetireQuery(Page: 1))) &&
+              !queryKey.Equals(new RetireViewKey(accepted, 5, true, new RetireQuery())),
+            "S06 retire query invalidates exact snapshot, page and validity");
+        check(RetireObservationProjection.DocumentsForSource(accepted, "rtl").Single().Ordinal == 1 &&
+              RetireObservationProjection.DocumentsForSource(accepted, "golden").Single().Ordinal == 0 &&
+              RetireObservationProjection.DocumentsForSource(null, "rtl").Count == 0,
+            "S06 source-specific selector preserves original trace-local ordinal");
+        check(RetireObservationProjection.TryContext("1023", out var contextId) && contextId == 1023 &&
+              RetireObservationProjection.TryContext("", out var absentContext) && absentContext is null &&
+              !RetireObservationProjection.TryContext("1024", out _) &&
+              !RetireObservationProjection.TryContext("+1", out _) &&
+              !RetireObservationProjection.TryContext("00000", out _),
+            "S06 context input is bounded invariant decimal, no implicit sign");
+        var lease = new RetireWorkLease();
+        var token = lease.Token;
+        lease.Cancel();
+        lease.Dispose();
+        lease.Cancel();
+        lease.Dispose();
+        check(token.IsCancellationRequested, "S06 canceled worker token stays readable after terminal disposal");
+        var finished = new RetireWorkLease();
+        var finishedToken = finished.Token;
+        finished.Dispose();
+        finished.Cancel();
+        check(!finishedToken.IsCancellationRequested,
+            "S06 cleanup after terminal disposal never accesses disposed CTS");
         // Existing WaveformSmoke.Run already asserts cancelled VCD viewport reads,
         // mutated VCD SHA rejection, and cancelled signal browsing.
     }
