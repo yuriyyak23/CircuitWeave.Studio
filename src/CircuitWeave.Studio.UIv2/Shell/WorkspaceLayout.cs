@@ -17,9 +17,10 @@ internal sealed record WorkspaceLayoutProps(
     Element Inspector, Element Output, Element Status,
     UiLayoutState Layout,
     Element Palette, bool PaletteVisible, Action<WorkspaceShortcut> Shortcut,
-    Action<UiLayoutState> SetLayout, ElementTheme RequestedTheme, UiLanguage Language);
+    Action<UiLayoutState> SetLayout, ElementTheme RequestedTheme, UiLanguage Language,
+    Element? Toolbar = null);
 
-/// <summary>Conventional desktop IDE layout; no extra nested ActivityBar/breadcrumb toolbar.</summary>
+/// <summary>Conventional desktop IDE layout: one menu, one toolbar and one document host.</summary>
 internal sealed class WorkspaceLayout : Component<WorkspaceLayoutProps>
 {
     private const int HandleSize = 8;
@@ -199,17 +200,18 @@ internal sealed class WorkspaceLayout : Component<WorkspaceLayoutProps>
 
         return Grid(
             columns: [GridSize.Star()],
-            rows: [GridSize.Auto,GridSize.Auto,GridSize.Star(),
+            rows: [GridSize.Auto,GridSize.Auto,GridSize.Auto,GridSize.Star(),
                 GridSize.Px(outputVisible ? HandleSize : 0),
                 GridSize.Px(outputVisible ? layout.OutputHeight : 0),GridSize.Auto],
             Props.Menu.Grid(row:0,column:0),
-            Props.PaletteVisible ? Props.Palette.Grid(row:1,column:0) : Empty(),
-            responsiveContent.Grid(row:2,column:0),
+            Props.Toolbar is { } toolbar ? toolbar.Grid(row:1,column:0) : Empty(),
+            Props.PaletteVisible ? Props.Palette.Grid(row:2,column:0) : Empty(),
+            responsiveContent.Grid(row:3,column:0),
             outputVisible ? ResizeHandle(UiLayoutPane.Output, layout.OutputHeight)
-                .Grid(row:3,column:0) : Empty(),
-            outputVisible ? Border(Props.Output).Background(Theme.CardBackground)
                 .Grid(row:4,column:0) : Empty(),
-            Props.Status.Grid(row:5,column:0)
+            outputVisible ? Border(Props.Output).Background(Theme.CardBackground)
+                .Grid(row:5,column:0) : Empty(),
+            Props.Status.Grid(row:6,column:0)
         ).RequestedTheme(Props.RequestedTheme)
             .Background(Theme.SolidBackground)
             .OnPreviewKeyDown(OnPreviewShortcut)

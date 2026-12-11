@@ -2,6 +2,7 @@ using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Graph;
 using CircuitWeave.Studio.UIv2.State;
+using CircuitWeave.Studio.UIv2.Settings;
 
 namespace CircuitWeave.Studio.UIv2.Navigation;
 
@@ -162,4 +163,14 @@ public static class StageOverviewProjector
         StageId.Verification => "Publish a report; independent verification remains separate.",
         _ => "Inspect the read-only stage prerequisites."
     };
+}
+
+/// <summary>Bounded display of persisted local hints, not admission or path validation.
+/// The existing preference store and validated loader own their respective boundaries.</summary>
+public static class OverviewRecentHints
+{
+    public static IReadOnlyList<string> Project(IReadOnlyList<string>? recent) =>
+        recent is null ? [] : recent.Take(UiPreferenceStore.MaxRecent)
+            .Where(hint => !string.IsNullOrWhiteSpace(hint))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 }

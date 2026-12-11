@@ -3,6 +3,7 @@ using CircuitWeave.Studio.UIv2.State;
 using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Localization;
+using CircuitWeave.Studio.UIv2.Tooling;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
@@ -20,7 +21,10 @@ internal sealed record OverviewProps(StudioWorkspaceSession? Session,
     Action<string>? SelectCSharpHlsRoot = null,
     Action<StudioCSharpHlsRoot>? OpenCSharpHlsSource = null,
     Action<StudioCSharpHlsRoot>? OpenCSharpHlsHwirEndpoint = null,
-    Action<StudioCSharpHlsRoot>? OpenCSharpHlsRtlEndpoint = null);
+    Action<StudioCSharpHlsRoot>? OpenCSharpHlsRtlEndpoint = null,
+    Action? ImportCSharp = null, IReadOnlyList<string>? RecentPublications = null,
+    Action<string>? OpenRecentPublication = null, ToolProfileSnapshot? ToolProfile = null,
+    bool ToolsLoading = false);
 
 /// <summary>Four independent status axes; only accepted, read-only inputs are surfaced.</summary>
 internal sealed class ProjectOverviewPage : Component<OverviewProps>
@@ -190,6 +194,38 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
         IReadOnlyList<StageOverviewRow> rows = StageOverviewProjector.Build(
             session, Props.Stale, revision);
         string T(string text) => OverviewUiStrings.Translate(text, Props.Language);
+        string L(string en, string ru) => UiStrings.Label(en, ru, Props.Language);
+        IReadOnlyList<string> recent = OverviewRecentHints.Project(Props.RecentPublications);
+
+        Element RecentPublications() => VStack(4,
+            TextBlock(UiStrings.Recent(Props.Language)).Bold(),
+            TextBlock(L("Untrusted path hints · each open revalidates the publication.",
+                "Непроверенные пути · при открытии публикация проверяется заново."))
+                .FontSize(11).TextWrapping(TextWrapping.Wrap),
+            recent.Count == 0
+                ? TextBlock(L("No recent publications.", "Нет недавних публикаций.")).FontSize(12)
+                : VStack(4, ForEach(recent, hint => VStack(2,
+                    TextBlock(UiSafetyPolicy.Preview(hint, 180)).FontSize(12).TextWrapping(TextWrapping.Wrap),
+                    Button(L("Revalidate & open", "Проверить и открыть"), () =>
+                    {
+                        if (OverviewRecentHints.Project(Props.RecentPublications).Contains(hint, StringComparer.Ordinal))
+                            Props.OpenRecentPublication?.Invoke(hint);
+                    }).IsEnabled(Props.OpenRecentPublication is not null)
+                        .AutomationName(L("Revalidate recent publication ", "Проверить недавнюю публикацию ") +
+                            UiSafetyPolicy.Preview(hint, 180))
+                ).WithKey(hint)))
+        );
+
+        Element ToolInventory() => VStack(3,
+            TextBlock(L("Tool environment · passive inventory", "Инструментальная среда · пассивная инвентаризация")).Bold(),
+            TextBlock(Props.ToolsLoading ? UiStrings.Loading(Props.Language)
+                : Props.ToolProfile is { } profile
+                    ? profile.Readiness + " · " + profile.ReasonCode
+                    : L("Not inspected", "Не проверено")).FontSize(12).TextWrapping(TextWrapping.Wrap),
+            TextBlock(UiStrings.ApprovalNotRun(Props.Language)).FontSize(11),
+            Button(L("Open Tool Center", "Открыть центр инструментов"), () => Props.Navigate(WorkbenchView.Tools))
+                .AutomationName(L("Open passive Tool Center", "Открыть пассивный центр инструментов"))
+        );
         string StageTitle(StageOverviewRow item) => OverviewUiStrings.StageTitle(item.Stage.Id, Props.Language);
 
         Element Row(StageOverviewRow item)
@@ -245,8 +281,14 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
 
         return ScrollView(VStack(10,
             TextBlock(T("Project Overview")).Bold().FontSize(24),
+            Props.ImportCSharp is not null
+                ? Button(L("Import C# Solution / Project (draft)…", "Импорт C# решения / проекта (черновик)…"),
+                    () => Props.ImportCSharp?.Invoke())
+                    .AutomationName(L("Open C# project import draft", "Открыть черновик импорта проекта C#"))
+                : Empty(),
             Button(T("Import C# Template… (local new file)"), Props.ImportTemplate)
                 .AutomationName(T("Explicitly open local C sharp authoring template wizard")),
+            ToolInventory(),
             Props.Session is null
                 ? Border(VStack(7,
                     TextBlock(T("Start with a published Studio project")).Bold().FontSize(17),
@@ -254,7 +296,9 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                     Button(T("Open published studio.project.json"), Props.OpenPublication)
                         .AutomationName(T("Open validated Studio project manifest"))
                         .Ref(overviewFocusRef),
-                    Button(T("Settings & Setup · Recent publications"), Props.OpenSetup)
+                    Props.RecentPublications is not null ? RecentPublications() : Empty(),
+                    Button(Props.RecentPublications is null ? T("Settings & Setup · Recent publications") :
+                        UiStrings.Settings(Props.Language), Props.OpenSetup)
                         .AutomationName(T("Open accessible setup wizard and recent publications")),
                     Props.RepositorySamplePath is { } samplePath
                         ? VStack(5,
