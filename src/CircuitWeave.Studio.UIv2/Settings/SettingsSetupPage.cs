@@ -3,6 +3,8 @@ using CircuitWeave.Studio.UIv2.DesignSystem;
 using CircuitWeave.Studio.UIv2.Safety;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hooks;
+using Microsoft.UI.Xaml;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace CircuitWeave.Studio.UIv2.Settings;
@@ -15,11 +17,15 @@ internal sealed record SettingsSetupProps(
     Action Inspect, Action CopyPin, Action OpenInstructions,
     Action Finish, Action Cancel);
 
-/// <summary>A single shell tab; all choices staged until Finish. No disk access in Render.</summary>
+/// <summary>A single Settings document; categories are independent and all edits are staged until Save. No disk access in Render.</summary>
 internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
 {
     public override Element Render()
     {
+        var (query, setQuery) = UseState("");
+        var (viewportWidth, setViewportWidth) = UseState(0d);
+        int category = SettingsCategoryPolicy.Normalize(Props.Step);
+        IReadOnlyList<int> matches = SettingsCategoryPolicy.Search(query);
         UiUserPreferences d = Props.Draft;
         string T(string en, string ru) => UiStrings.Label(en, ru, d.Language);
         void Change(UiUserPreferences updated) => Props.SetDraft(updated);
@@ -36,12 +42,12 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
                 Button(T("Choose with Windows picker…", "Выбрать через Windows…"),
                     () => Props.PickPath(kind)).AutomationName(SettingsUiStrings.PathPickerAutomationName(title, d.Language)));
 
-        Element body = Props.Step switch
+        Element body = category switch
         {
             0 => VStack(spacing,
-                TextBlock(T("Welcome · published hardware", "Добро пожаловать · публикации HW")).Bold().FontSize(20),
-                TextBlock(T("Studio inspects existing publications. Setup never compiles, downloads, installs or launches tools.",
-                    "Studio просматривает готовые публикации. Мастер не компилирует, не скачивает и не запускает инструменты.")),
+                TextBlock(T("General · published hardware", "Общие · публикации HW")).Bold().FontSize(20),
+                TextBlock(T("Studio inspects existing publications. Settings never compiles, downloads, installs or launches tools.",
+                    "Studio просматривает готовые публикации. Настройки не компилируют, не скачивают и не запускают инструменты.")),
                 Button(T("Open published studio.project.json…", "Открыть опубликованный studio.project.json…"),
                     Props.OpenPublication).AutomationName(SettingsUiStrings.AutomationName("Open validated publication with Windows picker", d.Language)),
                 TextBlock(T("Open uses the single StudioWorkspaceLoader and rechecks published bytes.",
@@ -57,11 +63,11 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
                     Choice(T("System", "Системная"), d.Theme == UiThemeChoice.System, () => Change(d with { Theme = UiThemeChoice.System })),
                     Choice(T("Light", "Светлая"), d.Theme == UiThemeChoice.Light, () => Change(d with { Theme = UiThemeChoice.Light })),
                     Choice(T("Dark", "Тёмная"), d.Theme == UiThemeChoice.Dark, () => Change(d with { Theme = UiThemeChoice.Dark }))),
-                TextBlock(T("The workspace previews the theme immediately. Finish saves it for later.",
-                    "Тема применяется в предпросмотре сразу. Сохраните её кнопкой «Готово»."))
+                TextBlock(T("The workspace previews the theme immediately. Save stores it for later.",
+                    "Тема применяется в предпросмотре сразу. Сохраните её кнопкой «Сохранить»."))
                     .FontSize(12),
                 TextBlock(T("Visual density", "Плотность интерфейса")).Bold(),
-                HStack(6,
+                VStack(6,
                     Choice(T("Comfortable", "Свободная"), d.Density == VisualDensity.Comfortable,
                         () => Change(d with { Density = VisualDensity.Comfortable })),
                     Choice(T("Balanced", "Сбалансированная"), d.Density == VisualDensity.Balanced,
@@ -72,22 +78,6 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
                     T("Reduced motion: OFF", "Уменьшение анимации: ВЫКЛ"),
                     () => Change(d with { ReducedMotion = !d.ReducedMotion }))
                     .AutomationName(SettingsUiStrings.AutomationName("Toggle reduced motion preference", d.Language)),
-                TextBlock(T("C# HLS requested route · local preference only", "Запрашиваемый маршрут C# HLS · только локальная настройка")).Bold(),
-                TextBlock(T("A preference is not evidence or approval. P/E/Q remain blocked until a compatible Core/HardwareBridge route is published; no automatic fallback.",
-                    "Настройка не является доказательством или разрешением. P/E/Q заблокированы до совместимого маршрута Core/HardwareBridge; автоматического перехода нет.")).FontSize(12),
-                HStack(6,
-                    Choice(T("Legacy strict", "Старый строгий маршрут"),
-                        d.CSharpHlsRequestedMode == UiCSharpHlsModePreference.LegacyStrict,
-                        () => Change(d with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.LegacyStrict })),
-                    Choice("Prototype", d.CSharpHlsRequestedMode == UiCSharpHlsModePreference.Prototype,
-                        () => Change(d with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Prototype })),
-                    Choice("Engineering", d.CSharpHlsRequestedMode == UiCSharpHlsModePreference.Engineering,
-                        () => Change(d with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Engineering })),
-                    Choice("Qualification", d.CSharpHlsRequestedMode == UiCSharpHlsModePreference.Qualification,
-                        () => Change(d with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Qualification }))),
-                TextBlock(T("Selected request: ", "Выбранный запрос: ") +
-                    RunPolicyPresentation.RequestedMode(d.CSharpHlsRequestedMode, d.Language) +
-                    " · " + RunPolicyPresentation.RequestedAvailability(d.CSharpHlsRequestedMode, d.Language)),
                 TextBlock(T("Only shell labels and presentation change. C#, SystemVerilog and tool receipts remain verbatim.",
                     "Меняются только подписи и отображение. C#, SystemVerilog и отчёты инструментов неизменны."))
                     .FontSize(12)),
@@ -100,8 +90,8 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
                     "Недавние · недоверенные пути; каждый выбор проходит полную проверку")).Bold(),
                 Props.Recent.Count == 0 ? TextBlock(T("No recent publications.", "Нет недавних публикаций.")) :
                     VStack(5, ForEach(Props.Recent.Take(6), path =>
-                        HStack(10,
-                            TextBlock(UiSafetyPolicy.Preview(path, 116)).Width(460),
+                        VStack(4,
+                            TextBlock(UiSafetyPolicy.Preview(path, 116)).TextWrapping(TextWrapping.Wrap),
                             Button(T("Revalidate & open", "Проверить и открыть"), () => Props.OpenRecent(path))
                                 .AutomationName(SettingsUiStrings.AutomationName("Revalidate recent publication", d.Language)))
                         .WithKey(path)))),
@@ -136,58 +126,90 @@ internal sealed class SettingsSetupPage : Component<SettingsSetupProps>
                 TextBlock(T("Report from profile: ", "Отчёт из профиля: ") +
                     (Props.Inspection.ReportPath.Length == 0 ? SettingsUiStrings.InspectionCopy("Not inspected", d.Language) : Props.Inspection.ReportPath)),
                 TextBlock(Props.Inspection.Guidance).FontSize(12),
-                TextBlock(T("C# HLS run-policy compatibility", "Совместимость политики C# HLS")).Bold(),
-                TextBlock(RunPolicyPresentation.LegacyRoute(d.Language)).FontSize(12),
-                TextBlock(RunPolicyPresentation.ReaderOnly(d.Language)).FontSize(12),
-                ForEach(RunPolicyPresentation.Modes, mode => VStack(3,
-                    TextBlock(mode.ToString() + " · " + RunPolicyPresentation.Availability(mode, d.Language)).Bold(),
-                    TextBlock(RunPolicyPresentation.ModePurpose(mode, d.Language)).FontSize(12)).WithKey(mode.ToString())),
-                TextBlock(RunPolicyPresentation.ExecutionVocabulary(d.Language)).FontSize(12)),
-            _ => VStack(spacing,
-                TextBlock(T("Summary · Finish or Cancel", "Итог · Завершить или отменить")).Bold().FontSize(20),
-                TextBlock(T("Language: ", "Язык: ") +
-                    (d.Language == UiLanguage.Russian ? "Русский" : "English") +
-                    " · " + T("Theme: ", "Тема: ") + SettingsUiStrings.ThemeValue(d.Theme, d.Language) +
-                    " · " + T("Density: ", "Плотность: ") + SettingsUiStrings.DensityValue(d.Density, d.Language) +
-                    " · " + T("Reduced motion: ", "Уменьшение анимации: ") +
-                    SettingsUiStrings.BooleanValue(d.ReducedMotion, d.Language)),
-                TextBlock(T("Requested C# HLS route: ", "Запрошенный маршрут C# HLS: ") +
-                    RunPolicyPresentation.RequestedMode(d.CSharpHlsRequestedMode, d.Language) +
-                    " · " + RunPolicyPresentation.RequestedAvailability(d.CSharpHlsRequestedMode, d.Language)),
-                TextBlock(T("Selected installation root: ", "Выбранный корень установки: ") +
-                    (d.InstallRoot ?? SettingsUiStrings.EmptyPathValue("Not selected", d.Language))),
-                TextBlock(T("Local profile: ", "Локальный профиль: ") +
-                    (d.ProfilePath ?? SettingsUiStrings.EmptyPathValue("Default hint", d.Language))),
-                TextBlock(Props.Inspection.Status),
                 TextBlock(Props.Inspection.PinCommand is null ?
                     T("Setup scripts unavailable here (or no installation root selected). Use a source checkout.",
                       "Скрипты установки недоступны здесь (либо не выбран корень). Нужен исходный checkout.") :
                     Props.Inspection.PinCommand),
                 Props.Inspection.PinCommand is null ? Empty() :
                     Button(T("Copy pin-generation command", "Копировать команду генерации пинов"), Props.CopyPin)
-                        .AutomationName(SettingsUiStrings.AutomationName("Copy command, do not execute", d.Language)),
-                TextBlock(T("Finish saves UI hints only. Cancel discards all staged changes; existing publication stays accepted.",
-                    "Завершить сохраняет только настройки интерфейса. Отмена не меняет принятую публикацию."))
-                    .FontSize(12))
+                        .AutomationName(SettingsUiStrings.AutomationName("Copy command, do not execute", d.Language))),
+            _ => VStack(spacing,
+                TextBlock(T("C# / HLS", "C# / HLS")).Bold().FontSize(20),
+                TextBlock(T("C# HLS requested route · local preference only", "Запрашиваемый маршрут C# HLS · только локальная настройка")).Bold(),
+                TextBlock(T("A preference is not evidence or approval. P/E/Q remain blocked until a compatible Core/HardwareBridge route is published; no automatic fallback.",
+                    "Настройка не является доказательством или разрешением. P/E/Q заблокированы до совместимого маршрута Core/HardwareBridge; автоматического перехода нет.")).FontSize(12),
+                VStack(6,
+                    Choice(T("Legacy strict", "Старый строгий маршрут"),
+                        d.CSharpHlsRequestedMode == UiCSharpHlsModePreference.LegacyStrict,
+                        () => Change(d with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.LegacyStrict })),
+                    Choice("Prototype", d.CSharpHlsRequestedMode == UiCSharpHlsModePreference.Prototype,
+                        () => Change(d with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Prototype })),
+                    Choice("Engineering", d.CSharpHlsRequestedMode == UiCSharpHlsModePreference.Engineering,
+                        () => Change(d with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Engineering })),
+                    Choice("Qualification", d.CSharpHlsRequestedMode == UiCSharpHlsModePreference.Qualification,
+                        () => Change(d with { CSharpHlsRequestedMode = UiCSharpHlsModePreference.Qualification }))),
+                TextBlock(T("Selected request: ", "Выбранный запрос: ") +
+                    RunPolicyPresentation.RequestedMode(d.CSharpHlsRequestedMode, d.Language) +
+                    " · " + RunPolicyPresentation.RequestedAvailability(d.CSharpHlsRequestedMode, d.Language)),
+                TextBlock(T("C# HLS run-policy compatibility", "Совместимость политики C# HLS")).Bold(),
+                TextBlock(RunPolicyPresentation.LegacyRoute(d.Language)).FontSize(12),
+                TextBlock(RunPolicyPresentation.ReaderOnly(d.Language)).FontSize(12),
+                ForEach(RunPolicyPresentation.Modes, mode => VStack(3,
+                    TextBlock(mode.ToString() + " · " + RunPolicyPresentation.Availability(mode, d.Language)).Bold(),
+                    TextBlock(RunPolicyPresentation.ModePurpose(mode, d.Language)).FontSize(12)).WithKey(mode.ToString())),
+                TextBlock(RunPolicyPresentation.ExecutionVocabulary(d.Language)).FontSize(12))
         };
+        Element CategoryButton(int id)
+        {
+            string label = SettingsCategoryPolicy.Label(id, d.Language);
+            return Button((id == category ? "● " : "○ ") + label, () =>
+                {
+                    Props.GoToStep(id);
+                    setQuery("");
+                })
+                .AutomationName(SettingsUiStrings.ChoiceAutomationName(label, id == category, d.Language))
+                .WithKey("settings-category-" + id);
+        }
+
+        Element navigation = VStack(5,
+            TextBlock(T("Categories", "Категории")).Bold(),
+            TextBox(query, value => setQuery(SettingsCategoryPolicy.BoundQuery(value)),
+                placeholderText: T("Search settings", "Поиск настроек"))
+                .AutomationName(T("Search settings", "Поиск настроек")),
+            matches.Count == 0
+                ? TextBlock(T("No matching settings.", "Настройки не найдены.")).TextWrapping(TextWrapping.Wrap)
+                : VStack(4, ForEach(matches, CategoryButton)));
+        Element selected = matches.Contains(category)
+            ? Border(body).Padding(12).Background(Theme.CardBackground)
+            : TextBlock(T("Choose a matching category to view its settings.",
+                "Выберите найденную категорию, чтобы открыть настройки.")).TextWrapping(TextWrapping.Wrap);
+        Element layout = viewportWidth >= 740
+            ? Grid(columns: [GridSize.Auto, GridSize.Star()], rows: [GridSize.Auto],
+                navigation.Grid(row: 0, column: 0),
+                selected.Grid(row: 0, column: 1))
+            : VStack(12, navigation, selected);
+
         return ScrollView(VStack(12,
-            TextBlock(T("Settings & Setup Wizard", "Настройки и мастер установки")).Bold().FontSize(24),
-            TextBlock($"{Props.Step + 1}/6 · " +
-                T("Only user-interface settings; no execution consent.", "Только UI-настройки; без разрешения на запуск."))
-                .AutomationName(SettingsUiStrings.StepAutomationName(Props.Step + 1, d.Language)),
-            Border(body).Padding(12).Background(Theme.CardBackground),
+            TextBlock(T("Settings", "Настройки")).Bold().FontSize(24),
+            TextBlock(T("Only user-interface settings; no execution consent.",
+                "Только UI-настройки; без разрешения на запуск.")).TextWrapping(TextWrapping.Wrap),
+            layout,
             Props.Message.Length == 0 ? Empty() : TextBlock(Props.Message).Bold()
+                .TextWrapping(TextWrapping.Wrap)
                 .AutomationName(SettingsUiStrings.AutomationName("Setup feedback", d.Language)),
-            HStack(9,
-                Button(T("Back", "Назад"), () => Props.GoToStep(Math.Max(0, Props.Step - 1)))
-                    .IsEnabled(Props.Step > 0).AutomationName(SettingsUiStrings.AutomationName("Previous setup step", d.Language)),
-                Props.Step < 5
-                    ? Button(T("Next", "Далее"), () => Props.GoToStep(Math.Min(5, Props.Step + 1)))
-                        .AutomationName(SettingsUiStrings.AutomationName("Next setup step", d.Language))
-                    : Button(T("Finish · save UI settings", "Готово · сохранить UI-настройки"), Props.Finish)
-                        .AutomationName(SettingsUiStrings.AutomationName("Save local UI preferences only", d.Language)),
+            TextBlock(T("Save stores UI hints only. Cancel discards staged changes; existing publication stays accepted.",
+                "Сохранить — только настройки интерфейса. Отмена не меняет принятую публикацию."))
+                .FontSize(12).TextWrapping(TextWrapping.Wrap),
+            VStack(6,
+                Button(T("Save · local UI settings", "Сохранить · настройки интерфейса"), Props.Finish)
+                    .AutomationName(SettingsUiStrings.AutomationName("Save local UI preferences only", d.Language)),
                 Button(T("Cancel · discard changes", "Отмена · не сохранять"), Props.Cancel)
                     .AutomationName(SettingsUiStrings.AutomationName("Discard setup changes; preserve accepted publication", d.Language)))
-        ).Padding(14));
+        ).Padding(14)).OnSizeChanged((_, args) =>
+        {
+            double nextWidth = args.NewSize.Width;
+            if (double.IsFinite(nextWidth) && Math.Abs(nextWidth - viewportWidth) >= 1)
+                setViewportWidth(nextWidth);
+        });
     }
 }

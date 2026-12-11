@@ -59,6 +59,26 @@ internal static class SettingsLocalizationSmoke
             "unknown producer status is preserved verbatim");
         Check(SettingsUiStrings.InspectionCopy(producerStatus, UiLanguage.Russian) == producerStatus,
             "unknown inspection/profile state is preserved verbatim");
+        Check(SettingsCategoryPolicy.Search("").SequenceEqual(new[] { 0, 1, 2, 5, 3, 4 }) &&
+            SettingsCategoryPolicy.Search("   ").SequenceEqual(new[] { 0, 1, 2, 5, 3, 4 }),
+            "all six independently selectable categories in stable order");
+        Check(SettingsCategoryPolicy.Normalize(-1) == 0 && SettingsCategoryPolicy.Normalize(6) == 0 &&
+            SettingsCategoryPolicy.Search("").All(id => SettingsCategoryPolicy.Normalize(id) == id),
+            "invalid category falls back to General; all valid category IDs remain stable");
+        Check(SettingsCategoryPolicy.Label(1, UiLanguage.English) == "Appearance" &&
+            SettingsCategoryPolicy.Label(1, UiLanguage.Russian) == "Внешний вид",
+            "category labels follow language without changing identity");
+        Check(SettingsCategoryPolicy.Search("ТЕМА").SequenceEqual(new[] { 1 }) &&
+            SettingsCategoryPolicy.Search("dark theme").SequenceEqual(new[] { 1 }) &&
+            SettingsCategoryPolicy.Search("Qualification").SequenceEqual(new[] { 5 }),
+            "bilingual search finds Appearance and HLS independently");
+        Check(SettingsCategoryPolicy.Search("installation-report.json").SequenceEqual(new[] { 3 }) &&
+            SettingsCategoryPolicy.Search("пассивная диагностика").SequenceEqual(new[] { 4 }),
+            "tool path hints and passive diagnostics searchable independently");
+        Check(SettingsCategoryPolicy.Search("not-an-existing-setting").Count == 0 &&
+            SettingsCategoryPolicy.BoundQuery(new string('x', 500)).Length == SettingsCategoryPolicy.MaxQueryLength &&
+            SettingsCategoryPolicy.Search(null).Count == 6,
+            "search handles no results, bounded input and null");
         return checks;
     }
 }
