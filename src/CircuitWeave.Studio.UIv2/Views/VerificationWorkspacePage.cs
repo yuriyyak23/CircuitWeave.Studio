@@ -131,7 +131,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             {
                 _readScope = null;
                 _readOperation.Cancel();
-                setNotice("Report read cancellation requested; waiting for completion.");
+                setNotice("Report read cancellation requested on view change.");
             }
             setMode(target);
         }
@@ -207,10 +207,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                     setNotice("Exact report page captured and checked · UNQUALIFIED / not proof.");
                 }
             }
-            catch (OperationCanceledException) when (stop.IsCancellationRequested)
-            {
-                if (CurrentRead(false)) setNotice("Report read canceled.");
-            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
             catch (Exception ex) when (ex is InvalidDataException or IOException or
                 UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
@@ -224,8 +221,13 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             {
                 if (ReferenceEquals(_readOperation, stop))
                 {
+                    bool canceledCurrent = stop.IsCancellationRequested && CurrentRead(false);
                     _readOperation = null;
-                    if (_readMounted) setBusy(false);
+                    if (_readMounted)
+                    {
+                        setBusy(false);
+                        if (canceledCurrent) setNotice("Report read canceled.");
+                    }
                 }
                 stop.Dispose();
             }
