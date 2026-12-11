@@ -12,6 +12,16 @@ internal static class SourceWorkspaceLayoutProjection
     internal static bool IsCompact(double widthDip) =>
         double.IsFinite(widthDip) && widthDip < CompactWidthDip;
 
+    // A compact outline and editor share one area. Switch only after the
+    // requested exact file/member was opened, not on metadata-only or refused selection.
+    internal static bool ShouldRevealEditorAfterOpen(double widthDip,
+        string? requestedDocumentKey, string? activeDocumentKey,
+        string requestedEntryKey, string? selectedEntryKey) =>
+        IsCompact(widthDip) && !string.IsNullOrEmpty(requestedDocumentKey) &&
+        string.Equals(requestedDocumentKey, activeDocumentKey, StringComparison.Ordinal) &&
+        !string.IsNullOrEmpty(requestedEntryKey) &&
+        string.Equals(requestedEntryKey, selectedEntryKey, StringComparison.Ordinal);
+
     // The compact layout hides the divider. A temporary narrow viewport must not
     // overwrite the user's preferred width, which can be restored when it grows.
     internal static double OutlineMaximumWidthDip(double viewportWidthDip) =>
