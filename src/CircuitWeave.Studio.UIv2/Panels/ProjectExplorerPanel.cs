@@ -25,6 +25,7 @@ internal sealed class ProjectExplorerPanel : Component<ProjectExplorerProps>
     private readonly ConditionalWeakTable<StudioWorkspaceSession, object> _scopes = new();
     // At most one scan per mounted panel. No WaitHandle is allocated; pending waits cancel.
     private readonly SemaphoreSlim _scanGate = new(1, 1);
+    private Request? _activeRequest;
 
     public override Element Render()
     {
@@ -46,6 +47,8 @@ internal sealed class ProjectExplorerPanel : Component<ProjectExplorerProps>
 
         UseEffect(() =>
         {
+            _activeRequest = request;
+            setResult(null);
             if (request is null) return () => { };
             CancellationTokenSource stop = new();
             CancellationToken token = stop.Token;
@@ -71,12 +74,14 @@ internal sealed class ProjectExplorerPanel : Component<ProjectExplorerProps>
                 ReactorApp.UIDispatcher?.TryEnqueue(() =>
                 {
                     if (!token.IsCancellationRequested && Props.ShowGraphNodes &&
+                        ReferenceEquals(_activeRequest, request) &&
                         ReferenceEquals(request.Session, Props.Session))
                         setResult(new Result(request, page, error));
                 });
             });
             return () =>
             {
+                if (ReferenceEquals(_activeRequest, request)) _activeRequest = null;
                 stop.Cancel();
                 // Dispose only after the worker leaves its cancellable wait/scan.
                 _ = work.ContinueWith(completed =>
@@ -90,13 +95,17 @@ internal sealed class ProjectExplorerPanel : Component<ProjectExplorerProps>
         bool Current() => session is not null && ReferenceEquals(session, Props.Session);
         bool GraphCurrent() => Current() && Props.ShowGraphNodes;
         bool ResultCurrent() => request is not null && ReferenceEquals(result?.Request, request);
+        bool CanUseResult() => GraphCurrent() && ResultCurrent() &&
+            ReferenceEquals(_activeRequest, request);
 
         void Search(string text)
         {
-            if (!GraphCurrent() || scope is null) return;
+            if (!GraphCurrent() || scope is null || !ReferenceEquals(_activeRequest, request)) return;
             string bounded = ProjectExplorerProjection.BoundQuery(text);
             setDraft(new Draft(scope, bounded));
-            setFilter(new Filter(scope, bounded.Trim(), 0));
+            string nextQuery = bounded.Trim();
+            if (nextQuery != query || pageIndex != 0) _activeRequest = null;
+            setFilter(new Filter(scope, nextQuery, 0));
         }
 
         Element GraphRows()
@@ -124,21 +133,27 @@ internal sealed class ProjectExplorerPanel : Component<ProjectExplorerProps>
                                 HStack(4,
                                     Button("‹", () =>
                                     {
-                                        if (GraphCurrent() && ResultCurrent() && page.Index > 0)
+                                        if (CanUseResult() && page.Index > 0)
+                                        {
+                                            _activeRequest = null;
                                             setFilter(new Filter(scope, query, page.Index - 1));
+                                        }
                                     }).IsEnabled(page.Index > 0)
                                         .AutomationName("Previous Explorer node page"),
                                     Button("›", () =>
                                     {
-                                        if (GraphCurrent() && ResultCurrent() && page.Index + 1 < page.PageCount)
+                                        if (CanUseResult() && page.Index + 1 < page.PageCount)
+                                        {
+                                            _activeRequest = null;
                                             setFilter(new Filter(scope, query, page.Index + 1));
+                                        }
                                     }).IsEnabled(page.Index + 1 < page.PageCount)
                                         .AutomationName("Next Explorer node page")),
                                 ForEach(page.Nodes, node =>
                                     Button((Props.SelectedNode == node.Id ? "● " : "  ") +
                                         UiSafetyPolicy.Preview(node.DisplayName, 68), () =>
                                         {
-                                            if (GraphCurrent() && ResultCurrent())
+                                            if (CanUseResult())
                                                 Props.SelectNode(node.Id);
                                         })
                                         .ToolTip(UiSafetyPolicy.Preview(node.DisplayName, 512) +
