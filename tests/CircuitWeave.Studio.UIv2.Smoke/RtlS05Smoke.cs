@@ -291,6 +291,32 @@ internal static class RtlS05Smoke
               RtlArtifactSelection.Resolve(items, "test-only", 2,
                   items[0].Identity, false)?.CanDisplay == true,
             "no exact mapping means no jump; exact current selection remains available");
+        var selectedRtlRow = items[0];
+        var conflictingRtlRow = selectedRtlRow with
+        { Identity = selectedRtlRow.Identity with { Sha256 = DigestB } };
+        Check(RtlArtifactSelection.Resolve([selectedRtlRow, conflictingRtlRow], "test-only", 2,
+                  selectedRtlRow.Identity, false) is null &&
+              RtlArtifactSelection.Resolve([selectedRtlRow, selectedRtlRow], "test-only", 2,
+                  null, false, allowInitialSelection: true) is null,
+            "duplicate RTL IDs refuse even across digests or on initial selection");
+        var otherRtlRow = selectedRtlRow with
+        { Identity = selectedRtlRow.Identity with { ArtifactId = "other-rtl" } };
+        Check(RtlArtifactSelection.Resolve([selectedRtlRow, otherRtlRow], "test-only", 2,
+                  otherRtlRow.Identity, false) == otherRtlRow &&
+              RtlArtifactSelection.Resolve([selectedRtlRow, otherRtlRow with
+              { Identity = otherRtlRow.Identity with { Revision = 3 } }], "test-only", 2,
+                  selectedRtlRow.Identity, false) is null,
+            "unique current RTL siblings remain selectable; mixed revisions refuse");
+        var oversizedRtlCatalog = Enumerable.Range(0, RtlWorkspaceProjection.MaxDocuments + 1)
+            .Select(i => selectedRtlRow with
+            { Identity = selectedRtlRow.Identity with { ArtifactId = "rtl-" + i } }).ToArray();
+        Check(RtlArtifactSelection.Resolve(oversizedRtlCatalog, "test-only", 2,
+                  null, false, allowInitialSelection: true) is null,
+            "oversized RTL catalog cannot select a prefix");
+        var unavailableRtlRow = selectedRtlRow with { Text = null, UnavailableReason = "test refusal" };
+        Check(RtlArtifactSelection.Resolve([unavailableRtlRow, otherRtlRow], "test-only", 2,
+                  null, false, allowInitialSelection: true) == unavailableRtlRow,
+            "initial selection retains first unavailable candidate instead of hiding refusal");
         Check(RtlWorkspaceProjection.From(null, 1).Count == 0, "NoProject");
         Check(RtlWorkspaceProjection.From(session, 0).Count == 0, "no accepted revision");
         Check(!RtlWorkspaceProjection.From(session with { RtlPreviews = null }, 2)[0].CanDisplay,
