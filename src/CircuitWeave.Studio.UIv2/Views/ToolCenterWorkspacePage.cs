@@ -1,4 +1,4 @@
-using CircuitWeave.Studio.UIv2.Integrations;
+using CircuitWeave.Studio.UIv2.DesignSystem;
 using CircuitWeave.Studio.UIv2.Pages;
 using CircuitWeave.Studio.UIv2.Safety;
 using CircuitWeave.Studio.UIv2.Tooling;
@@ -18,7 +18,18 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
         bool compact = ToolCenterLayoutProjection.ForWidth(viewportWidth) == ToolCenterLayoutMode.Compact;
         (ToolProfileDetailsSelection? selection, Action<ToolProfileDetailsSelection?> setSelection) =
             UseState<ToolProfileDetailsSelection?>(null);
+        var (query, setQuery) = UseState("");
+        var (statusFilter, setStatusFilter) = UseState(0);
+        var (sortIndex, setSortIndex) = UseState(0);
+        ToolReadiness[] statuses = Enum.GetValues<ToolReadiness>();
+        string[] statusLabels = ["All readiness states", .. statuses.Select(s => s.ToString())];
+        string[] sortLabels = ["Catalog order", "Tool name", "Readiness"];
+        ToolReadiness? readiness = statusFilter > 0 && statusFilter <= statuses.Length
+            ? statuses[statusFilter - 1] : null;
         ToolProfileSnapshot snapshot = Props.Profile;
+        var catalog = ToolCatalogProjection.Build(snapshot);
+        var visible = ToolCatalogProjection.Apply(catalog, query, readiness,
+            (ToolCatalogSort)Math.Clamp(sortIndex, 0, sortLabels.Length - 1));
         var settings = snapshot.CurrentSettings;
         ToolProfileRow? selected = selection?.Resolve(snapshot);
         int lastPage = selected is null ? 0 : ToolProfileDetailsSelection.LastPage(selected);
@@ -85,7 +96,20 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
             ? VStack(6, ChooseProfile, Refresh, OpenSetup, CancelInspection)
             : HStack(9, ChooseProfile, Refresh, OpenSetup, CancelInspection);
 
-        Element PinRow(ToolProfileRow pin)
+        Element Search() => TextBox(query,
+            text => setQuery(ToolCatalogProjection.BoundQuery(text)),
+            placeholderText: "Search tool, stage, status or diagnostic")
+            .AutomationName("Search Tool Center inventory");
+        Element Filter() => ComboBox(statusLabels, Math.Clamp(statusFilter, 0, statusLabels.Length - 1),
+            i => setStatusFilter(Math.Clamp(i, 0, statusLabels.Length - 1)))
+            .AutomationName("Filter passive tool readiness");
+        Element Sort() => ComboBox(sortLabels, Math.Clamp(sortIndex, 0, sortLabels.Length - 1),
+            i => setSortIndex(Math.Clamp(i, 0, sortLabels.Length - 1)))
+            .AutomationName("Sort Tool Center inventory");
+        Element filters = compact ? VStack(6, Search(), Filter(), Sort())
+            : HStack(UiTokens.Gap, Search(), Filter(), Sort());
+
+        Element PinActions(ToolProfileRow pin)
         {
             Element details = Button("Details", () =>
                 {
@@ -109,39 +133,34 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                     .AutomationName("Explicitly run pinned nextpnr-ice40 with fixed --version arguments once")
                 : Empty();
 
-            if (compact)
-            {
-                return Border(VStack(5,
-                    TextBlock(PathText(pin.Id)).Bold()
-                        .AutomationName("Tool pin " + pin.Id),
-                    TextBlock("Version: " + PathText(pin.Version)).FontSize(12),
-                    TextBlock("Readiness: " + pin.Readiness + " · " + pin.ReasonCode)
-                        .FontSize(12),
-                    HStack(8, details, inspect, version)
-                ).Padding(6)).Background(Theme.CardBackground).WithKey(pin.Id);
-            }
-
-            return HStack(10,
-                TextBlock(PathText(pin.Id)).Width(135).Bold(),
-                TextBlock(PathText(pin.Version)).Width(95).FontSize(12),
-                TextBlock(pin.Readiness + " · " + pin.ReasonCode).Width(275).FontSize(12),
-                details,
-                inspect,
-                version
-            ).Padding(5).WithKey(pin.Id);
+            return compact ? VStack(5, details, inspect, version)
+                : HStack(UiTokens.Gap, details, inspect, version);
         }
 
-        Element CatalogRow(ToolRouteDefinition tool) => compact
-            ? Border(VStack(4,
-                TextBlock(tool.Name).Bold(),
-                TextBlock("Stages: " + tool.Stages).FontSize(12),
-                TextBlock(tool.Policy).FontSize(12).Opacity(0.7)
-            ).Padding(6)).Background(Theme.CardBackground).WithKey(tool.Id)
-            : HStack(12,
-                TextBlock(tool.Name).Width(175).Bold(),
-                TextBlock(tool.Stages).Width(140),
-                TextBlock(tool.Policy).FontSize(12).Opacity(0.7)
-            ).Padding(6).WithKey(tool.Id);
+        Element CatalogRow(ToolCatalogRow row)
+        {
+            string component = PathText(row.ComponentId);
+            string version = row.Pin is null ? "(no observed pin)" : PathText(row.Pin.Version);
+            Element actions = row.Pin is { } pin ? PinActions(pin) : Empty();
+            Element summary = compact
+                ? VStack(3,
+                    TextBlock(PathText(row.Name) + " · " + component).Bold()
+                        .AutomationName("Tool inventory " + component),
+                    TextBlock("Stage: " + row.Stages).FontSize(12),
+                    TextBlock("Declared version: " + version).FontSize(12),
+                    TextBlock("Readiness: " + row.Readiness).FontSize(12))
+                : HStack(UiTokens.Gap,
+                    TextBlock(PathText(row.Name)).Width(150).Bold(),
+                    TextBlock(component).Width(128).FontSize(12),
+                    TextBlock(row.Stages).Width(105).FontSize(12),
+                    TextBlock(version).Width(110).FontSize(12),
+                    TextBlock(row.Readiness.ToString()).FontSize(12));
+            return Border(VStack(4,
+                summary,
+                TextBlock("Diagnostic: " + PathText(row.ReasonCode)).FontSize(12),
+                TextBlock("Route (descriptive): " + row.Policy).FontSize(12).Opacity(0.7),
+                actions).Padding(6)).Background(Theme.CardBackground).WithKey(row.Key);
+        }
 
         return VStack(7,
             WorkspaceChrome.Header("Tool Center", "Machine-local profile & passive capability inspection", false),
@@ -170,8 +189,23 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                     settings?.Problem ?? "None", 300)).FontSize(12),
                 TextBlock("Configured pins: " + snapshot.Pins.Count +
                 " · version probes require an explicit action; design execution remains unavailable").Bold().FontSize(12),
+                TextBlock("Tool inventory · catalog and local pins").Bold(),
+                filters,
+                TextBlock("Showing " + visible.Count + " of " + catalog.Count +
+                    " component rows · missing pin is not proof of missing installation").FontSize(12),
+                (snapshot.Settings?.Profile?.Tools.Count ?? 0) > snapshot.Pins.Count
+                    ? TextBlock("Profile exceeds the displayed pin limit; unprojected entries are unknown.")
+                        .FontSize(12).Bold()
+                    : Empty(),
+                !compact ? HStack(UiTokens.Gap,
+                    TextBlock("Tool").Width(150).Bold(),
+                    TextBlock("Profile component").Width(128).Bold(),
+                    TextBlock("Stage").Width(105).Bold(),
+                    TextBlock("Declared version").Width(110).Bold(),
+                    TextBlock("Readiness").Bold()).Padding(6) : Empty(),
                 Details(),
-                ForEach(snapshot.Pins, PinRow),
+                visible.Count == 0 ? TextBlock("No matching inventory rows. Clear the search or filter.").FontSize(12) : Empty(),
+                ForEach(visible, CatalogRow),
                 TextBlock("Setup guidance · commands for operator, not executable buttons").Bold(),
                 TextBlock("First run Install-ExternalTools.ps1 -Profile core (plan-only). " +
                     "Use -Install only as an explicit external operator action. Then run " +
@@ -184,8 +218,6 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                     "one-use approval, fixed argv, cancellation. Verible lint/format, Yosys, Slang, CIRCT, " +
                     "Graphviz and GTKWave remain no-launch here; HDL source execution is Blocked.")
                     .FontSize(12),
-                TextBlock("Catalog (descriptive only; no registry)").Bold(),
-                ForEach(ToolRouteCatalog.All, CatalogRow),
                 WorkspaceChrome.Disclaimer()
             ).Padding(12))
         ).OnSizeChanged((_, args) =>
