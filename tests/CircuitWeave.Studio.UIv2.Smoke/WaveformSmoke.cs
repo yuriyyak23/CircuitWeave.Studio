@@ -31,6 +31,32 @@ internal static class WaveformSmoke
             check(new WaveformExportContext(page, "top.a") != new WaveformExportContext(page, "top.b") &&
                 new WaveformExportContext(page, "top.a") != new WaveformExportContext(new object(), "top.a"),
                 "S06 export context changes with selected signal or indexed viewport");
+            var exportGate = new WaveformExportGate();
+            var exportA = exportGate.Resolve(page, "top.a");
+            check(exportA is not null && ReferenceEquals(exportA, exportGate.Resolve(page, "top.a")) &&
+                  exportGate.CanBegin(exportA, false) && !exportGate.CanBegin(exportA, true),
+                "S06 exact export scope survives unchanged render but refuses stale");
+            var exportOwner = exportGate.TryBegin(exportA, false)!;
+            check(exportOwner is not null && exportGate.Busy &&
+                  exportGate.TryBegin(exportA, false) is null && exportGate.CanComplete(exportA, exportOwner, false),
+                "S06 pending picker admits a single owner and current result");
+            var exportB = exportGate.Resolve(page, "top.b");
+            var exportAgainA = exportGate.Resolve(page, "top.a");
+            check(!ReferenceEquals(exportA, exportAgainA) && !ReferenceEquals(exportA, exportB) &&
+                  !exportGate.CanComplete(exportA, exportOwner, false) &&
+                  !exportGate.CanBegin(exportAgainA, false) && exportGate.Busy,
+                "S06 A-B-A export invalidates stale callback without releasing pending picker");
+            check(!exportGate.Finish(new object()) && exportGate.Busy && exportGate.Finish(exportOwner) &&
+                  exportGate.CanBegin(exportAgainA, false),
+                "S06 only actual terminal picker owner releases export custody");
+            var nextOwner = exportGate.TryBegin(exportAgainA, false)!;
+            check(!exportGate.CanComplete(exportAgainA, nextOwner, true) &&
+                  !exportGate.CanComplete(exportAgainA, exportOwner, false),
+                "S06 export completion rejects stale state and retired owner");
+            exportGate.Invalidate();
+            check(!exportGate.CanComplete(exportAgainA, nextOwner, false) && exportGate.Busy &&
+                  exportGate.Resolve(null, "top.a") is null && exportGate.Finish(nextOwner) && !exportGate.Busy,
+                "S06 unmount or missing viewport invalidates result and retains owner through finally");
             string project = Path.Combine(exportRoot, "publication", "studio.project.json");
             string output = Path.Combine(exportRoot, "observed.csv");
             WaveformFileExport.WriteNew(output, project, ".csv", "bounded");
