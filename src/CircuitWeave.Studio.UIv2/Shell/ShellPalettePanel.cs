@@ -30,10 +30,20 @@ internal sealed class ShellPalettePanel : Component<ShellPaletteProps>
         var (searchRef, focusSearch) = this.UseElementFocus();
         UseEffect(() => focusSearch(), Props.Mode);
 
+        string T(string en, string ru) => UiStrings.Label(en, ru, Props.Language);
         IReadOnlyList<WorkbenchView> routes = Props.Mode == ShellPaletteMode.QuickOpen
-            ? CommandPaletteIndex.Find(Props.Query) : [];
+            ? CommandPaletteIndex.Find(Props.Query, Props.Language)
+                .Take(CommandPaletteIndex.VisibleResultLimit).ToArray() : [];
         IReadOnlyList<StudioCommandId> commands = Props.Mode == ShellPaletteMode.Commands
-            ? CommandPaletteIndex.FindCommands(Props.Query, Props.Language) : [];
+            ? CommandPaletteIndex.FindVisibleCommands(Props.Query, Props.Language) : [];
+
+        bool Enabled(StudioCommandId command) =>
+            CommandPaletteIndex.IsPresentationEnabled(command, Props.HasProject, Props.Loading);
+
+        void ExecuteIfEnabled(StudioCommandId command)
+        {
+            if (Enabled(command)) Props.Execute(command);
+        }
 
         void EnterFirst(object _, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs args)
         {
@@ -49,9 +59,11 @@ internal sealed class ShellPalettePanel : Component<ShellPaletteProps>
                     Props.Navigate(routes[0]);
                     args.Handled = true;
                 }
-                else if (Props.Mode == ShellPaletteMode.Commands && commands.Count != 0)
+                else if (Props.Mode == ShellPaletteMode.Commands)
                 {
-                    Props.Execute(commands[0]);
+                    var first = CommandPaletteIndex.FirstEnabledVisibleCommand(
+                        commands, Props.HasProject, Props.Loading);
+                    if (first is { } command) ExecuteIfEnabled(command);
                     args.Handled = true;
                 }
             }
@@ -60,38 +72,39 @@ internal sealed class ShellPalettePanel : Component<ShellPaletteProps>
         return Border(VStack(7,
             HStack(8,
                 TextBlock(Props.Mode == ShellPaletteMode.QuickOpen
-                    ? "Quick Open · published workspaces" : "UI Commands · read-only shell")
+                    ? T("Quick Open · published workspaces", "Быстрое открытие · опубликованные области") : T("UI Commands · read-only shell", "Команды интерфейса · только чтение"))
                     .Bold().FontSize(15),
-                Button("Close (Esc)", Props.Close).AutomationName("Close quick navigation")
+                Button(T("Close (Esc)", "Закрыть (Esc)"), Props.Close).AutomationName(T("Close quick navigation", "Закрыть быструю навигацию"))
             ),
             TextBox(Props.Query,
                 value => Props.SetQuery(value.Length > 128 ? value[..128] : value),
                 placeholderText: Props.Mode == ShellPaletteMode.QuickOpen
-                    ? "Search stage or utility view" : "Search permitted Studio UI action")
+                    ? T("Search stage or utility view", "Найти этап или служебную область") : T("Search permitted Studio UI action", "Найти доступную команду Studio"))
                 .MinHeight(35)
-                .AutomationName("Search quick navigation; Enter selects first match")
-                .HelpText("Only existing Studio views and approved UI actions are searchable; no file or process search.")
+                .AutomationName(T("Search quick navigation; Enter selects first match", "Поиск быстрой навигации; Enter выбирает первый доступный результат"))
+                .HelpText(T("Enter selects the first enabled visible match. Only existing Studio views and UI actions are searchable; no file or process search.", "Enter выбирает первый доступный видимый результат. Поиск только по областям и командам Studio, без поиска файлов или процессов."))
                 .OnKeyDown(EnterFirst).Ref(searchRef),
             ScrollView(VStack(3,
                 Props.Mode == ShellPaletteMode.QuickOpen
-                    ? ForEach(routes.Take(8), view =>
-                        Button(StageCatalog.Label(view), () => Props.Navigate(view))
-                            .AutomationName("Open read-only workspace " + StageCatalog.Label(view))
+                    ? ForEach(routes, view =>
+                        Button(CommandPaletteIndex.RouteLabel(view, Props.Language), () => Props.Navigate(view))
+                            .AutomationName(T("Open read-only workspace ", "Открыть область только для чтения ") +
+                                CommandPaletteIndex.RouteLabel(view, Props.Language))
                             .WithKey(view.ToString()))
-                    : ForEach(commands.Take(8), cmd =>
-                        Button(StudioCommandDescriptions.Name(cmd, Props.Language), () => Props.Execute(cmd))
-                            .IsEnabled(cmd != StudioCommandId.RefreshPublication ||
-                                       Props.HasProject && !Props.Loading)
-                            .AutomationName("Perform UI action " + StudioCommandDescriptions.Name(cmd))
+                    : ForEach(commands, cmd =>
+                        Button(StudioCommandDescriptions.Name(cmd, Props.Language), () => ExecuteIfEnabled(cmd))
+                            .IsEnabled(Enabled(cmd))
+                            .AutomationName(T("Perform UI action ", "Выполнить команду интерфейса ") +
+                                StudioCommandDescriptions.Name(cmd, Props.Language))
                             .WithKey(cmd.ToString())),
                 routes.Count == 0 && commands.Count == 0
-                    ? TextBlock("No matching UI routes or commands. No source files or tool binaries were searched.")
+                    ? TextBlock(T("No matching UI routes or commands. No source files or tool binaries were searched.", "Нет подходящих областей или команд. Поиск исходников и инструментов не выполнялся."))
                         .FontSize(12).Opacity(0.7)
                     : Empty()
             )).Height(160),
-            TextBlock("Navigation only · published data remains unqualified · no implicit EDA launch")
+            TextBlock(T("Navigation only · published data remains unqualified · no implicit EDA launch", "Только навигация · данные не квалифицированы · без неявного запуска EDA"))
                 .FontSize(11).Opacity(0.7)
         ).Padding(9)).Background(Theme.CardBackground)
-            .AutomationName("Studio quick navigation panel");
+            .AutomationName(T("Studio quick navigation panel", "Панель быстрой навигации Studio"));
     }
 }

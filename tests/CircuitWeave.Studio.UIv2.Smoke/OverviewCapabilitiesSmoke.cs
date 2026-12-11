@@ -1,6 +1,7 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Navigation;
+using CircuitWeave.Studio.UIv2.Commands;
 using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.UIv2.Services;
 
@@ -15,6 +16,51 @@ internal static class OverviewCapabilitiesSmoke
             count++;
             if (!ok) throw new InvalidOperationException("UXV2 P0 smoke: " + name);
         }
+
+        foreach (bool hasProject in new[] { false, true })
+        foreach (bool loading in new[] { false, true })
+        {
+            Check(CommandPaletteIndex.IsPresentationEnabled(StudioCommandId.RefreshPublication, hasProject, loading)
+                == (hasProject && !loading), "refresh presentation matches project/load context");
+            Check(CommandPaletteIndex.IsPresentationEnabled(StudioCommandId.CancelLoad, hasProject, loading)
+                == loading, "cancel presentation matches load context");
+            Check(CommandPaletteIndex.IsPresentationEnabled(StudioCommandId.OpenPublication, hasProject, loading),
+                "explicit open remains available for load supersession");
+            Check(!CommandPaletteIndex.IsPresentationEnabled(StudioCommandId.Find, hasProject, loading) &&
+                  !CommandPaletteIndex.IsPresentationEnabled((StudioCommandId)999, hasProject, loading),
+                "non-allowlisted commands cannot be selected");
+        }
+        StudioCommandId[] loadCommands = [StudioCommandId.RefreshPublication, StudioCommandId.CancelLoad];
+        Check(CommandPaletteIndex.FirstEnabledVisibleCommand(loadCommands, false, false) is null,
+            "Enter cannot dispatch either disabled load command without a project");
+        Check(CommandPaletteIndex.FirstEnabledVisibleCommand(loadCommands, true, false) ==
+              StudioCommandId.RefreshPublication, "Enter selects visible enabled refresh");
+        Check(CommandPaletteIndex.FirstEnabledVisibleCommand(loadCommands, true, true) ==
+              StudioCommandId.CancelLoad, "Enter skips disabled refresh while loading");
+        Check(CommandPaletteIndex.FirstEnabledVisibleCommand(loadCommands, false, true) ==
+              StudioCommandId.CancelLoad, "initial load can be cancelled without accepted project");
+        Check(CommandPaletteIndex.FirstEnabledVisibleCommand([], true, false) is null,
+            "empty palette has no Enter action");
+        var hiddenMatch = Enumerable.Repeat(StudioCommandId.CancelLoad, CommandPaletteIndex.VisibleResultLimit)
+            .Append(StudioCommandId.OpenSettings).ToArray();
+        Check(CommandPaletteIndex.FirstEnabledVisibleCommand(hiddenMatch, true, false) is null,
+            "Enter never selects a command beyond the displayed limit");
+        var visible = CommandPaletteIndex.FindVisibleCommands("");
+        Check(visible.Count == CommandPaletteIndex.VisibleResultLimit &&
+              visible.SequenceEqual(CommandPaletteIndex.FindCommands("").Take(CommandPaletteIndex.VisibleResultLimit)),
+            "keyboard and rendered command ordering use one bounded projection");
+        Check(CommandPaletteIndex.Find("Исходники", UiLanguage.Russian).SequenceEqual([WorkbenchView.Sources]) &&
+              CommandPaletteIndex.Find("systemverilog", UiLanguage.Russian).SequenceEqual([WorkbenchView.Rtl]) &&
+              CommandPaletteIndex.Find("Диагностика", UiLanguage.Russian).SequenceEqual([WorkbenchView.Diagnostics]),
+            "localized routes and English engineering names remain searchable in Russian");
+        Check(CommandPaletteIndex.FindCommands("Открыть публикацию", UiLanguage.Russian)
+                .Contains(StudioCommandId.OpenPublication) &&
+              CommandPaletteIndex.FindCommands("Open publication", UiLanguage.Russian)
+                .Contains(StudioCommandId.OpenPublication),
+            "localized and English command search preserve identity");
+        Check(CommandPaletteIndex.Find(new string(' ', 129)).Count == 0 &&
+              CommandPaletteIndex.FindVisibleCommands(new string(' ', 129)).Count == 0,
+            "overlong input is rejected before trimming");
 
         var empty = StageOverviewProjector.Build(null, false, 0);
         Check(empty.Count == 8 && empty.All(x =>
