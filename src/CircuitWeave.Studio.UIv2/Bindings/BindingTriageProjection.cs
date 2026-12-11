@@ -33,20 +33,36 @@ public static class BindingTriageProjection
 
         IReadOnlyList<BindingMatrixRow> rows = matrix.Rows;
         // Bounded by the existing accepted matrix budget. Refuse a forged, unbounded projection.
-        if (rows.Count > BindingMatrixProjection.MaxRows ||
-            rows.Any(row => string.IsNullOrWhiteSpace(row.BindingId)) ||
-            rows.Select(row => row.BindingId).Distinct(StringComparer.Ordinal).Count() != rows.Count)
+        if (rows.Count > BindingMatrixProjection.MaxRows)
             return BindingTriageSnapshot.Empty;
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        foreach (BindingMatrixRow row in rows)
+        {
+            if (row is null || string.IsNullOrWhiteSpace(row.BindingId) ||
+                string.IsNullOrWhiteSpace(row.ReasonCode) ||
+                !string.Equals(row.ManifestArtifactId, matrix.ManifestArtifactId, StringComparison.Ordinal) ||
+                !string.Equals(row.ManifestSha256, matrix.ManifestSha256, StringComparison.OrdinalIgnoreCase) ||
+                row.Resolution is not (BindingMatrixResolution.Blocked or
+                    BindingMatrixResolution.Unknown or BindingMatrixResolution.Proposed) ||
+                !ids.Add(row.BindingId))
+                return BindingTriageSnapshot.Empty;
+        }
 
         BindingTriageGroup Group(string key, string label, string origin,
             IEnumerable<BindingMatrixRow> members)
         {
-            BindingMatrixRow[] items = members.OrderBy(x => x.BindingId, StringComparer.Ordinal).ToArray();
-            return new(key, label, items.Length,
-                items.Count(x => x.Resolution == BindingMatrixResolution.Blocked),
-                items.Count(x => x.Resolution == BindingMatrixResolution.Unknown),
-                items.Count(x => x.Resolution == BindingMatrixResolution.Proposed),
-                origin, items.Length == 0 ? "" : items[0].BindingId);
+            int total = 0, blocked = 0, unknown = 0, proposed = 0;
+            string? first = null;
+            foreach (BindingMatrixRow row in members)
+            {
+                total++;
+                if (row.Resolution == BindingMatrixResolution.Blocked) blocked++;
+                else if (row.Resolution == BindingMatrixResolution.Unknown) unknown++;
+                else proposed++;
+                if (first is null || string.CompareOrdinal(row.BindingId, first) < 0)
+                    first = row.BindingId;
+            }
+            return new(key, label, total, blocked, unknown, proposed, origin, first ?? "");
         }
 
         BindingTriageGroup[] reasons = rows
