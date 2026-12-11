@@ -19,7 +19,7 @@ internal sealed record VerificationPageProps(StudioWorkspaceSession? Session, bo
     Action<TraceabilitySnapshot?> PinTraceBaseline);
 
 internal sealed record S07LoadedReport(StudioWorkspaceSession Session, long Revision,
-    EvidenceReportPage Page);
+    EvidenceInspectorSelection Selection, EvidenceReportPage Page);
 
 /// <summary>
 /// Native evidence workbench over immutable, loader-accepted metadata and explicit
@@ -28,6 +28,8 @@ internal sealed record S07LoadedReport(StudioWorkspaceSession Session, long Revi
 internal sealed class VerificationWorkspacePage : Component<VerificationPageProps>
 {
     private CancellationTokenSource? _readOperation;
+    private EvidenceReadScope? _readScope;
+    private bool _readMounted;
 
     public override Element Render()
     {
@@ -47,22 +49,35 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
 
         StudioWorkspaceSession? session = Props.Session;
         long revision = Props.Revision;
+        var projectionKey = new EvidenceProjectionKey(session, revision, Props.Stale);
         UseEffect(() =>
         {
+            _readMounted = true;
+            _readScope = null;
             _readOperation?.Cancel();
             setSelected(null);
             setLoaded(null);
-            setBusy(false);
+            // A cancellation request is not terminal completion.
+            setBusy(_readOperation is not null);
             setPage(0);
             setMode("Matrix");
             setNotice("");
-            return () => _readOperation?.Cancel();
-        }, session, revision, Props.Stale);
+            return () =>
+            {
+                _readMounted = false;
+                _readScope = null;
+                _readOperation?.Cancel();
+            };
+        }, new object?[] { projectionKey });
 
         UseEffect(() =>
         {
             if (Props.DefinitionTarget?.IsCurrent(Props.Session, Props.Revision, Props.Stale) == true)
+            {
+                _readScope = null;
+                _readOperation?.Cancel();
                 setMode("Traceability");
+            }
             return () => { };
         }, Props.DefinitionTarget);
 
@@ -72,6 +87,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             "Golden-vs-RTL" => EvidenceMethod.GoldenVsRtl,
             "Coverage" => EvidenceMethod.Coverage,
             "Equivalence" => EvidenceMethod.Equivalence,
+            "Unknown" => EvidenceMethod.Unknown,
             _ => null
         };
         EvidenceRowStatus? statusFilter = status switch
@@ -81,33 +97,58 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             "Failed" => EvidenceRowStatus.Failed,
             "Unqualified" => EvidenceRowStatus.Unqualified,
             "Qualified" => EvidenceRowStatus.Qualified,
+            "Unknown" => EvidenceRowStatus.Unknown,
             _ => null
         };
         // Both projections are bounded, inert metadata. Reuse them only for the
         // exact accepted session instance, revision and freshness; local view state
         // must not rebuild the inventory or turn a previous session into authority.
-        var projectionKey = new EvidenceProjectionKey(session, revision, Props.Stale);
         var (matrix, qualification) = UseMemo(() => projectionKey.Build(),
             new object?[] { projectionKey });
         EvidenceTablePage table = EvidenceTableProjection.Select(matrix,
             methodFilter, statusFilter, query, sort, page);
         EvidenceMatrixRow? current = selected?.Resolve(matrix, session, revision, Props.Stale);
+        EvidenceReadScope? readScope = _readScope = EvidenceReadScope.Resolve(_readScope,
+            projectionKey, selected, current);
         bool canRead = current?.Identity?.IsCurrent(session, revision, Props.Stale) == true &&
             current.Bytes is > 0 and <= EvidenceReportReader.MaxReportBytes;
         EvidenceReportPage? report = loaded is { } captured &&
             ReferenceEquals(captured.Session, session) &&
             captured.Revision == revision && !Props.Stale &&
+            ReferenceEquals(captured.Selection, selected) &&
             current?.Identity?.SameSelection(captured.Page.Identity, session) == true
                 ? captured.Page : null;
         EvidenceSnapshotDifference? comparison = baseline is null ? null :
             EvidenceTableProjection.Compare(baseline, matrix);
 
+        bool CurrentView() => _readMounted && projectionKey.Equals(
+            new EvidenceProjectionKey(Props.Session, Props.Revision, Props.Stale));
+
+        void Navigate(string target)
+        {
+            if (!CurrentView()) return;
+            if (_readOperation is not null && target != mode)
+            {
+                _readScope = null;
+                _readOperation.Cancel();
+                setNotice("Report read cancellation requested on view change.");
+            }
+            setMode(target);
+        }
+
+        void CancelRead()
+        {
+            if (!CurrentView() || _readOperation is null) return;
+            _readOperation.Cancel();
+            setNotice("Report read cancellation requested; waiting for completion.");
+        }
+
         void Choose(EvidenceMatrixRow row)
         {
-            if (session is null || Props.Stale || !ReferenceEquals(Props.Session, session) ||
-                Props.Revision != revision)
+            if (session is null || Props.Stale || !CurrentView())
                 return;
 
+            _readScope = null;
             _readOperation?.Cancel();
             setLoaded(null);
             setSelected(new(session, revision, row.Key));
@@ -119,6 +160,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
 
         void CopyDiagnostic()
         {
+            if (!CurrentView() || !EvidenceReadScope.IsCurrent(readScope, _readScope, Props.Stale)) return;
             string? diagnostic = selected?.PrepareDiagnosticCopy(
                 matrix, Props.Session, Props.Revision, Props.Stale);
             if (diagnostic is null)
@@ -140,24 +182,27 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
 
         async Task InspectAsync(int offset)
         {
-            if (!canRead || current?.Identity is not { } identity || session is null) return;
-            _readOperation?.Cancel();
+            if (!canRead || current?.Identity is not { } identity || session is null ||
+                selected is null || !CurrentView() ||
+                !EvidenceReadScope.CanStart(readScope, _readScope, _readOperation, Props.Stale) ||
+                !identity.IsCurrent(Props.Session, Props.Revision, Props.Stale)) return;
+            var readSelection = selected;
             CancellationTokenSource stop = new CancellationTokenSource();
             _readOperation = stop;
-            setBusy(true);
-            setNotice("Reading selected bounded report; no tools are executed.");
+            bool CurrentRead(bool canceled) => CurrentView() &&
+                EvidenceReadScope.CanComplete(readScope, _readScope, stop, _readOperation,
+                    canceled, Props.Stale) &&
+                identity.IsCurrent(Props.Session, Props.Revision, Props.Stale);
             try
             {
+                setBusy(true);
+                setNotice("Reading selected bounded report; no tools are executed.");
                 EvidenceReportPage observed = await Task.Run(() =>
                     EvidenceReportReader.ReadAsync(session, identity, revision,
-                        Props.Stale, offset, stop.Token), stop.Token);
-                if (!stop.IsCancellationRequested &&
-                    ReferenceEquals(_readOperation, stop) &&
-                    ReferenceEquals(Props.Session, session) &&
-                    Props.Revision == revision && !Props.Stale &&
-                    identity.IsCurrent(Props.Session, Props.Revision, Props.Stale))
+                        projectionKey.Stale, offset, stop.Token), stop.Token);
+                if (CurrentRead(stop.IsCancellationRequested))
                 {
-                    setLoaded(new S07LoadedReport(session, revision, observed));
+                    setLoaded(new S07LoadedReport(session, revision, readSelection, observed));
                     setMode("Report");
                     setNotice("Exact report page captured and checked · UNQUALIFIED / not proof.");
                 }
@@ -166,7 +211,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             catch (Exception ex) when (ex is InvalidDataException or IOException or
                 UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                if (!stop.IsCancellationRequested && ReferenceEquals(_readOperation, stop))
+                if (CurrentRead(stop.IsCancellationRequested))
                 {
                     setLoaded(null);
                     setNotice("Blocked: " + UiSafetyPolicy.Preview(ex.Message, 240));
@@ -176,8 +221,13 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             {
                 if (ReferenceEquals(_readOperation, stop))
                 {
+                    bool canceledCurrent = stop.IsCancellationRequested && CurrentRead(false);
                     _readOperation = null;
-                    setBusy(false);
+                    if (_readMounted)
+                    {
+                        setBusy(false);
+                        if (canceledCurrent) setNotice("Report read canceled.");
+                    }
                 }
                 stop.Dispose();
             }
@@ -410,7 +460,7 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                     .FontSize(12).Opacity(0.75)
             ).Padding(8).Grid(row: 0, column: 0),
             VStack(5,
-                HStack(6,
+                ScrollView(HStack(6,
                     TextBox(query, value =>
                     {
                         setQuery(value.Length > EvidenceTableProjection.MaxQuery
@@ -438,19 +488,23 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                             "Formal" => "Coverage",
                             "Coverage" => "Equivalence",
                             "Equivalence" => "Golden-vs-RTL",
+                            "Golden-vs-RTL" => "Unknown",
                             _ => "All"
                         });
                         setPage(0);
                     }).AutomationName("Cycle evidence method filter")
-                ),
-                HStack(6,
+                )).ContentOrientation(ScrollingContentOrientation.Horizontal)
+                    .HorizontalScrollMode(ScrollingScrollMode.Enabled),
+                ScrollView(HStack(6,
                     FilterButton("All", status, setStatus),
                     FilterButton("NotRun", status, setStatus),
                     FilterButton("Blocked", status, setStatus),
                     FilterButton("Failed", status, setStatus),
                     FilterButton("Unqualified", status, setStatus),
-                    FilterButton("Qualified", status, setStatus)
-                ),
+                    FilterButton("Qualified", status, setStatus),
+                    FilterButton("Unknown", status, setStatus)
+                )).ContentOrientation(ScrollingContentOrientation.Horizontal)
+                    .HorizontalScrollMode(ScrollingScrollMode.Enabled),
                 TextBlock("Artifact: manifest-inspected · Execution: producer claim / Unknown · " +
                     "Evidence: no independent gate · Tool: NotInspected · " +
                     (matrix.InventoryRefused ? "inventory refused (count unknown)" :
@@ -470,19 +524,21 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
                         columns: [GridSize.Star()],
                         rows: [GridSize.Auto, GridSize.Star()],
                         ScrollView(HStack(6,
-                            Button("Matrix", () => setMode("Matrix"))
+                            Button("Matrix", () => Navigate("Matrix"))
                                 .AutomationName("Show evidence matrix"),
-                            Button("Qualification", () => setMode("Qualification"))
+                            Button("Qualification", () => Navigate("Qualification"))
                                 .AutomationName("Inspect blocked qualification obligations"),
-                            Button("Report", () => setMode("Report"))
+                            Button("Report", () => Navigate("Report"))
                                 .AutomationName("Show report text"),
-                            Button("Traceability", () => setMode("Traceability"))
+                            Button("Traceability", () => Navigate("Traceability"))
                                 .AutomationName("Inspect admitted source-map relations"),
-                            Button("Compare", () => setMode("Compare"))
+                            Button("Compare", () => Navigate("Compare"))
                                 .AutomationName("Compare pinned evidence sets"),
                             Button("Read report", () => _ = InspectAsync(0))
                                 .IsEnabled(canRead && !busy)
                                 .AutomationName("Read selected manifest-bound verification report"),
+                            Button("Cancel read", CancelRead)
+                                .IsEnabled(busy).AutomationName("Cancel current report read"),
                             Button("Pin baseline", () => setBaseline(matrix))
                                 .IsEnabled(!Props.Stale)
                                 .AutomationName("Pin immutable evidence identity baseline"),
