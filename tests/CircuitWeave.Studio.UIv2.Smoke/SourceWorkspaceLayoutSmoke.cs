@@ -33,6 +33,22 @@ internal static class SourceWorkspaceLayoutSmoke
             SourceWorkspaceLayoutProjection.ClampOutlineWidth(600, double.NaN) == 600 &&
             SourceWorkspaceLayoutProjection.OutlineMaximumWidthDip(0) == 200,
             "invalid widths and hidden divider remain bounded");
+        Check(!SourceWorkspaceLayoutProjection.TryResizePreference(600, 432, 760, out double unchanged) &&
+            unchanged == 600 &&
+            !SourceWorkspaceLayoutProjection.TryResizePreference(600, 464, 760, out double saturated) &&
+            saturated == 600,
+            "no-op pointer release and saturated resize retain wider preference");
+        Check(SourceWorkspaceLayoutProjection.TryResizePreference(600, 400, 760, out double resized) &&
+            resized == 400 && SourceWorkspaceLayoutProjection.ClampOutlineWidth(resized, 1200) == 400,
+            "intentional visible resize updates preferred width");
+        Check(!SourceWorkspaceLayoutProjection.TryResizePreference(600, 300, 420, out double compact) &&
+            compact == 600 &&
+            !SourceWorkspaceLayoutProjection.TryResizePreference(600, double.NaN, 1200, out _) &&
+            !SourceWorkspaceLayoutProjection.TryResizePreference(600, 300, double.NaN, out _),
+            "compact and invalid viewport or input cannot overwrite preference");
+        Check(!SourceWorkspaceLayoutProjection.TryResizePreference(300, 300.25, 1200, out _) &&
+            SourceWorkspaceLayoutProjection.TryResizePreference(300, 308, 1200, out double keyboard) &&
+            keyboard == 308, "subpixel noise ignored but keyboard step persists");
         return checks;
     }
 }

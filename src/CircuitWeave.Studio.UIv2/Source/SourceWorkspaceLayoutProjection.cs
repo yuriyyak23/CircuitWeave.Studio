@@ -20,6 +20,24 @@ internal static class SourceWorkspaceLayoutProjection
                 MinOutlineWidthDip, MaxOutlineWidthDip)
             : MaxOutlineWidthDip;
 
+    // Persist only an actual visible resize. A temporarily constrained viewport,
+    // a saturated keyboard step or a zero-distance pointer release must not
+    // replace the wider preferred width with the transient rendered value.
+    internal static bool TryResizePreference(double preferredWidthDip, double desiredWidthDip,
+        double viewportWidthDip, out double next)
+    {
+        next = preferredWidthDip;
+        if (!double.IsFinite(desiredWidthDip) || !double.IsFinite(viewportWidthDip) ||
+            IsCompact(viewportWidthDip))
+            return false;
+        double current = ClampOutlineWidth(preferredWidthDip, viewportWidthDip);
+        double candidate = ClampOutlineWidth(desiredWidthDip, viewportWidthDip);
+        if (Math.Abs(candidate - current) < 0.5)
+            return false;
+        next = candidate;
+        return true;
+    }
+
     internal static double ClampOutlineWidth(double desiredWidthDip, double viewportWidthDip)
     {
         double desired = double.IsFinite(desiredWidthDip) ? desiredWidthDip : DefaultOutlineWidthDip;

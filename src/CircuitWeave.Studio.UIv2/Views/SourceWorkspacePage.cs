@@ -89,9 +89,8 @@ internal sealed class SourceWorkspacePage : Component<SourcePageProps>
             SourceEditorUiState current = Props.EditorState;
             if (!current.IsCurrent(Props.Session?.Project.ProjectId, Props.Revision))
                 current = editor;
-            double width = SourceWorkspaceLayoutProjection.ClampOutlineWidth(desired, viewportWidth);
-            if (!double.IsFinite(current.OutlineWidthDip) ||
-                Math.Abs(width - current.OutlineWidthDip) >= 0.5)
+            if (SourceWorkspaceLayoutProjection.TryResizePreference(
+                current.OutlineWidthDip, desired, viewportWidth, out double width))
                 Props.SaveEditorState(current with { OutlineWidthDip = width });
         }
         var (projectNotice, setProjectNoticeState) = UseState("");
