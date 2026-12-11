@@ -15,7 +15,8 @@ public static class RtlArtifactSelection
         bool allowInitialSelection = false)
     {
         ArgumentNullException.ThrowIfNull(documents);
-        if (stale || string.IsNullOrWhiteSpace(projectId) || revision < 1)
+        if (stale || string.IsNullOrWhiteSpace(projectId) || revision < 1 ||
+            documents.Count > RtlWorkspaceProjection.MaxDocuments)
             return null;
 
         bool InScope(RtlArtifactDocument document) =>
@@ -24,17 +25,25 @@ public static class RtlArtifactSelection
             document.Identity.Revision == revision &&
             string.Equals(document.Identity.ProjectId, projectId, StringComparison.Ordinal);
 
+        // A catalog represents one accepted revision and one document per artifact ID.
+        // Do not hide duplicate IDs by filtering for a requested digest first.
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        RtlArtifactDocument? match = null;
+        foreach (RtlArtifactDocument document in documents)
+        {
+            if (document is null || document.Identity is null || !InScope(document) ||
+                string.IsNullOrWhiteSpace(document.Identity.ArtifactId) ||
+                !ids.Add(document.Identity.ArtifactId))
+                return null;
+            if (requested is null)
+                match ??= document; // keep first unavailable candidate visible; no fallback
+            else if (document.Identity == requested)
+                match = document;
+        }
+
         if (requested is null)
-            return allowInitialSelection
-                ? documents.FirstOrDefault(InScope) : null;
-
-        if (!requested.HasExactIdentity(projectId, revision,
-                requested.ArtifactId, requested.Sha256, "Code"))
-            return null;
-
-        RtlArtifactDocument[] matches = documents
-            .Where(d => InScope(d) && d.Identity == requested)
-            .Take(2).ToArray();
-        return matches.Length == 1 ? matches[0] : null;
+            return allowInitialSelection ? match : null;
+        return requested.HasExactIdentity(projectId, revision, requested.ArtifactId,
+            requested.Sha256, "Code") ? match : null;
     }
 }
