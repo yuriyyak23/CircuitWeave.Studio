@@ -45,7 +45,17 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                 TextBlock("Selected profile pin · " + PathText(selected.Id)).Bold(),
                 TextBlock("Executable: " + PathText(selected.ExecutablePath)).FontSize(12),
                 TextBlock("Declared version: " + PathText(selected.Version)).FontSize(12),
-                TextBlock("Executable SHA-256: " + selected.ExecutableSha256).FontSize(11),
+                TextBlock("Declared executable SHA-256: " + selected.ExecutableSha256).FontSize(11),
+                TextBlock("Observed CLI version: NotRun in passive inspection").FontSize(12),
+                selected.ExecutableDiagnostic is { } observation
+                    ? VStack(3,
+                        TextBlock("Executable observation: " + observation.Outcome + " · " +
+                            observation.ReasonCode).FontSize(12),
+                        TextBlock("Last check (UTC): " + (observation.CheckedUtc?.ToString("u") ?? "NotRun")).FontSize(12),
+                        TextBlock("Observed SHA-256: " + PathText(observation.ObservedSha256)).FontSize(11),
+                        TextBlock("Windows x64 PE: " + (observation.WindowsX64Pe?.ToString() ?? "NotRun") +
+                            " · bytes: " + (observation.ObservedBytes?.ToString() ?? "NotRun")).FontSize(12))
+                    : TextBlock("Executable observation: NotRun").FontSize(12),
                 TextBlock("Runtime directory: " + PathText(selected.RuntimeDirectory)).FontSize(12),
                 TextBlock("Runtime identity SHA-256: " + PathText(selected.RuntimeIdentity)).FontSize(11),
                 selected.EmbeddedRuntimeSummary is { } embeddedRuntime
@@ -77,7 +87,7 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                             .IsEnabled(page < lastPage)
                             .AutomationName("Next page of declared runtime pins"))
                     : Empty(),
-                TextBlock("Approval: NotRun · existing approved host unavailable in UIv2; Inspect never approves.")
+                TextBlock("Approval: NotRun for passive inspection · active actions require separate existing host approval.")
                     .Bold().FontSize(12));
 
         Element ChooseProfile = Button("Choose profile JSON…", Props.BrowseProfile)
@@ -158,6 +168,10 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
             return Border(VStack(4,
                 summary,
                 TextBlock("Diagnostic: " + PathText(row.ReasonCode)).FontSize(12),
+                row.Pin?.ExecutableDiagnostic is { } diagnostic && row.Readiness != ToolReadiness.Stale
+                    ? TextBlock("Executable: " + diagnostic.Outcome + " · " +
+                        (diagnostic.CheckedUtc?.ToString("u") ?? "NotRun")).FontSize(12)
+                    : TextBlock("Executable observation: NotRun").FontSize(12),
                 TextBlock("Route (descriptive): " + row.Policy).FontSize(12).Opacity(0.7),
                 actions).Padding(6)).Background(Theme.CardBackground).WithKey(row.Key);
         }
@@ -188,7 +202,8 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                 TextBlock("Startup diagnostics: " + UiSafetyPolicy.Preview(
                     settings?.Problem ?? "None", 300)).FontSize(12),
                 TextBlock("Configured pins: " + snapshot.Pins.Count +
-                " · version probes require an explicit action; design execution remains unavailable").Bold().FontSize(12),
+                " · executable observations " + snapshot.Pins.Count(pin => pin.ExecutableDiagnostic is not null) +
+                " · active probes require a separate explicit action").Bold().FontSize(12),
                 TextBlock("Tool inventory · catalog and local pins").Bold(),
                 filters,
                 TextBlock("Showing " + visible.Count + " of " + catalog.Count +

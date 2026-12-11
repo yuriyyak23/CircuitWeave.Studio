@@ -10,7 +10,8 @@ public sealed record ToolProfileRow(
     IReadOnlyList<KeyValuePair<string, string>> RuntimePins,
     string? EmbeddedRuntimeSummary = null,
     string? TargetDataIdentity = null,
-    IReadOnlyList<KeyValuePair<string, string>>? TargetDataPins = null);
+    IReadOnlyList<KeyValuePair<string, string>>? TargetDataPins = null,
+    ToolExecutableDiagnostic? ExecutableDiagnostic = null);
 
 public sealed record ToolProfileSnapshot(
     ExternalToolStartupSettings? Settings, ToolReadiness Readiness, string ReasonCode,
@@ -94,7 +95,8 @@ public static class PassiveToolProfile
             Pins = current.Pins.Select(p => p with
             {
                 Readiness = ToolReadiness.Stale,
-                ReasonCode = "TOOL_PIN_STALE"
+                ReasonCode = "TOOL_PIN_STALE",
+                ExecutableDiagnostic = null
             }).ToArray()
         };
 
@@ -114,7 +116,8 @@ public static class PassiveToolProfile
         return ReplaceRow(current, row with
         {
             Readiness = matches ? ToolReadiness.Inspected : ToolReadiness.Blocked,
-            ReasonCode = matches ? "TOOL_SHA_PE_INSPECTED_NO_APPROVAL" : "TOOL_SHA_OR_PE_MISMATCH"
+            ReasonCode = matches ? "TOOL_SHA_PE_INSPECTED_NO_APPROVAL" : "TOOL_SHA_OR_PE_MISMATCH",
+            ExecutableDiagnostic = ToolExecutableDiagnostic.FromObservation(pin, observation)
         });
     }
 
@@ -126,7 +129,9 @@ public static class PassiveToolProfile
             string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase));
         return row is null ? current : ReplaceRow(current, row with
         {
-            Readiness = ToolReadiness.Blocked, ReasonCode = reasonCode
+            Readiness = ToolReadiness.Blocked, ReasonCode = reasonCode,
+            ExecutableDiagnostic = ToolExecutableDiagnostic.Failure(row.Id,
+                ToolExecutableOutcome.ReadFailed, reasonCode)
         });
     }
 
@@ -177,5 +182,198 @@ public static class PassiveToolProfile
 
         return (data.IdentitySha256,
             data.FileSha256.OrderBy(x => x.Key, StringComparer.Ordinal).ToArray());
+    }
+}
+
+
+/// <summary>Passive executable evidence only, not a CLI version, loader closure or execution grant.</summary>
+public enum ToolExecutableOutcome
+{
+    NotRun, Matched, IdentityMismatch, UnsupportedPe, NotFound,
+    AccessDenied, ReadFailed, TimedOut, Cancelled
+}
+
+public sealed record ToolExecutableDiagnostic(string Id, ToolExecutableOutcome Outcome,
+    string ReasonCode, DateTimeOffset? CheckedUtc, long? ObservedBytes = null,
+    string? ObservedSha256 = null, bool? WindowsX64Pe = null)
+{
+    internal static ToolExecutableDiagnostic FromObservation(ExternalToolProfileEntry pin,
+        DeclaredExecutableObservation observed)
+    {
+        bool identity = ExternalToolProfileReader.MatchesObservation(pin, pin.Id, observed);
+        var outcome = !identity ? ToolExecutableOutcome.IdentityMismatch
+            : !observed.WindowsX64Pe ? ToolExecutableOutcome.UnsupportedPe : ToolExecutableOutcome.Matched;
+        string reason = outcome switch
+        {
+            ToolExecutableOutcome.IdentityMismatch => "TOOL_EXECUTABLE_IDENTITY_MISMATCH",
+            ToolExecutableOutcome.UnsupportedPe => "TOOL_EXECUTABLE_NOT_WINDOWS_X64_PE",
+            _ => "TOOL_EXECUTABLE_SHA_PE_MATCHED_NO_APPROVAL"
+        };
+        return new(pin.Id, outcome, reason, DateTimeOffset.UtcNow, observed.Bytes,
+            observed.Sha256, observed.WindowsX64Pe);
+    }
+
+    internal static ToolExecutableDiagnostic Failure(string id, ToolExecutableOutcome outcome, string reason) =>
+        new(id, outcome, reason, outcome == ToolExecutableOutcome.NotRun ? null : DateTimeOffset.UtcNow);
+}
+
+/// <summary>Immutable exact-snapshot work request. The existing SHELL operation owner owns admission,
+/// deduplication, epoch, dispatcher, cancellation and drain. This is not a second coordinator.</summary>
+internal sealed class PassiveToolInspectionPlan
+{
+    internal const int MaximumPins = 32;
+    internal ToolProfileSnapshot Snapshot { get; }
+    internal IReadOnlyList<ExternalToolProfileEntry> Entries { get; }
+
+    private PassiveToolInspectionPlan(ToolProfileSnapshot snapshot, ExternalToolProfileEntry[] entries)
+    {
+        Snapshot = snapshot;
+        Entries = Array.AsReadOnly(entries);
+    }
+
+    internal static PassiveToolInspectionPlan? Create(ToolProfileSnapshot snapshot, string? selectedId = null)
+    {
+        if (snapshot.CurrentSettings?.Profile is not { } profile ||
+            snapshot.Readiness is not (ToolReadiness.Configured or ToolReadiness.Blocked) ||
+            snapshot.Pins.Count is 0 or > MaximumPins || profile.Tools.Count > MaximumPins ||
+            profile.Tools.Count != snapshot.Pins.Count ||
+            snapshot.Pins.Select(p => p.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != snapshot.Pins.Count ||
+            profile.Tools.Select(p => p.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != profile.Tools.Count)
+            return null;
+
+        var entries = new List<ExternalToolProfileEntry>();
+        foreach (ToolProfileRow row in snapshot.Pins)
+        {
+            var entry = profile.Tools.SingleOrDefault(p =>
+                string.Equals(p.Id, row.Id, StringComparison.OrdinalIgnoreCase));
+            // Bind to exact provider-supplied pin, not a path supplied by a UI event or install report.
+            if (entry is null || !string.Equals(entry.Id, row.Id, StringComparison.Ordinal) ||
+                !string.Equals(entry.ExecutablePath, row.ExecutablePath, StringComparison.Ordinal) ||
+                !string.Equals(entry.ExecutableSha256, row.ExecutableSha256, StringComparison.Ordinal) ||
+                !string.Equals(entry.Version, row.Version, StringComparison.Ordinal) ||
+                entry.ExecutableSha256 is not { Length: 64 } || !entry.ExecutableSha256.All(Uri.IsHexDigit) ||
+                !Path.IsPathFullyQualified(entry.ExecutablePath))
+                return null;
+            if (selectedId is null || string.Equals(selectedId, row.Id, StringComparison.OrdinalIgnoreCase))
+                entries.Add(entry);
+        }
+        return entries.Count == 0 ? null : new(snapshot, entries.ToArray());
+    }
+}
+
+internal sealed record PassiveToolInspectionProgress(PassiveToolInspectionPlan Plan,
+    ToolExecutableDiagnostic Diagnostic);
+
+internal sealed record PassiveToolInspectionResult(PassiveToolInspectionPlan Plan,
+    IReadOnlyList<ToolExecutableDiagnostic> Rows, bool Cancelled, bool DeadlineExpired)
+{
+    // Do not merge a completed or partial result into a different snapshot, even with the same IDs.
+    internal bool IsCurrent(ToolProfileSnapshot snapshot) =>
+        ReferenceEquals(Plan.Snapshot, snapshot) && snapshot.Readiness != ToolReadiness.Stale;
+
+    internal int Completed => Rows.Count(row => row.Outcome is not
+        (ToolExecutableOutcome.NotRun or ToolExecutableOutcome.Cancelled));
+}
+
+/// <summary>Bounded read-only batch body. No process APIs, profile mutation, host approval,
+/// UI dispatch or detached work. Cooperative deadlines do not claim completed cleanup until await returns.</summary>
+internal static class PassiveToolInspectionBatch
+{
+    internal const int MaximumConcurrency = 2;
+    internal static readonly TimeSpan PerPinTimeout = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan BatchTimeout = TimeSpan.FromMinutes(2);
+
+    internal static Task<PassiveToolInspectionResult> RunAsync(PassiveToolInspectionPlan plan,
+        IProgress<PassiveToolInspectionProgress>? progress, CancellationToken token) =>
+        RunAsync(plan, DeclaredExecutableInspector.InspectAsync, progress, token,
+            PerPinTimeout, BatchTimeout);
+
+    // Injectable passive reader and deadlines for deterministic managed tests only.
+    internal static async Task<PassiveToolInspectionResult> RunAsync(PassiveToolInspectionPlan plan,
+        Func<string, CancellationToken, Task<DeclaredExecutableObservation>> inspect,
+        IProgress<PassiveToolInspectionProgress>? progress, CancellationToken token,
+        TimeSpan pinTimeout, TimeSpan batchTimeout)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(inspect);
+        using var batchDeadline = new CancellationTokenSource(batchTimeout);
+        using var batchStop = CancellationTokenSource.CreateLinkedTokenSource(token, batchDeadline.Token);
+        var rows = plan.Entries.Select(entry => ToolExecutableDiagnostic.Failure(entry.Id,
+            ToolExecutableOutcome.NotRun, "TOOL_INSPECTION_NOT_RUN")).ToArray();
+
+        // Each slot is written by exactly one worker. Do not cancel the scheduler itself:
+        // return explicit NotRun rows for unstarted items and await all admitted readers.
+        await Parallel.ForEachAsync(Enumerable.Range(0, rows.Length),
+            new ParallelOptions { MaxDegreeOfParallelism = MaximumConcurrency },
+            async (index, _) =>
+            {
+                if (batchStop.IsCancellationRequested) return;
+                ExternalToolProfileEntry entry = plan.Entries[index];
+                using var pinDeadline = new CancellationTokenSource(pinTimeout);
+                using var stop = CancellationTokenSource.CreateLinkedTokenSource(batchStop.Token, pinDeadline.Token);
+
+                ToolExecutableDiagnostic Interrupted() => token.IsCancellationRequested
+                    ? ToolExecutableDiagnostic.Failure(entry.Id, ToolExecutableOutcome.Cancelled, "TOOL_INSPECTION_CANCELLED")
+                    : ToolExecutableDiagnostic.Failure(entry.Id, ToolExecutableOutcome.TimedOut, "TOOL_INSPECTION_TIMEOUT");
+                ToolExecutableDiagnostic diagnostic;
+                try
+                {
+                    stop.Token.ThrowIfCancellationRequested();
+                    var observed = await inspect(entry.ExecutablePath, stop.Token).ConfigureAwait(false);
+                    diagnostic = stop.IsCancellationRequested ? Interrupted()
+                        : ToolExecutableDiagnostic.FromObservation(entry, observed);
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                { diagnostic = Interrupted(); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                    System.Security.SecurityException or ArgumentException or InvalidDataException or
+                    NotSupportedException or System.Security.Cryptography.CryptographicException)
+                {
+                    var outcome = ex switch
+                    {
+                        FileNotFoundException or DirectoryNotFoundException => ToolExecutableOutcome.NotFound,
+                        UnauthorizedAccessException or System.Security.SecurityException => ToolExecutableOutcome.AccessDenied,
+                        _ => ToolExecutableOutcome.ReadFailed
+                    };
+                    diagnostic = stop.IsCancellationRequested ? Interrupted()
+                        : ToolExecutableDiagnostic.Failure(entry.Id, outcome, outcome switch
+                        {
+                            ToolExecutableOutcome.NotFound => "TOOL_EXECUTABLE_NOT_FOUND",
+                            ToolExecutableOutcome.AccessDenied => "TOOL_EXECUTABLE_ACCESS_DENIED",
+                            _ => "TOOL_EXECUTABLE_READ_REFUSED"
+                        });
+                }
+                rows[index] = diagnostic;
+                // The caller must marshal progress and reject old plan/epoch callbacks.
+                progress?.Report(new(plan, diagnostic));
+            }).ConfigureAwait(false);
+
+        return new(plan, Array.AsReadOnly(rows), token.IsCancellationRequested,
+            batchDeadline.IsCancellationRequested && !token.IsCancellationRequested);
+    }
+
+    // Only attach diagnostic observations. A matching passive SHA never promotes existing
+    // route readiness. A definitive failed recheck conservatively removes an old inspected state.
+    internal static ToolProfileSnapshot ApplyCurrent(ToolProfileSnapshot current, PassiveToolInspectionResult result)
+    {
+        if (result.Cancelled || !result.IsCurrent(current)) return current;
+        var completed = result.Rows.Where(row => row.Outcome is not
+            (ToolExecutableOutcome.NotRun or ToolExecutableOutcome.Cancelled))
+            .ToDictionary(row => row.Id, StringComparer.OrdinalIgnoreCase);
+        return current with
+        {
+            Pins = current.Pins.Select(pin =>
+            {
+                if (!completed.TryGetValue(pin.Id, out var diagnostic)) return pin;
+                bool failed = diagnostic.Outcome != ToolExecutableOutcome.Matched;
+                return pin with
+                {
+                    ExecutableDiagnostic = diagnostic,
+                    Readiness = failed ? ToolReadiness.Blocked : pin.Readiness,
+                    ReasonCode = failed ? diagnostic.ReasonCode : pin.Readiness == ToolReadiness.Blocked
+                        ? "TOOL_RECHECK_MATCHED_ROUTE_STATE_UNCHANGED" : pin.ReasonCode
+                };
+            }).ToArray()
+        };
     }
 }

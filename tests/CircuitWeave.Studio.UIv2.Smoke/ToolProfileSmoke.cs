@@ -258,6 +258,167 @@ internal static class ToolProfileSmoke
         {
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
+        checks += PassiveBatchChecksAsync().GetAwaiter().GetResult();
         return checks;
+    }
+
+    private static async Task<int> PassiveBatchChecksAsync()
+    {
+        int checks = 0;
+        void Check(bool ok, string name)
+        {
+            checks++;
+            if (!ok) throw new InvalidOperationException("Passive batch smoke: " + name);
+        }
+        const string sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        string root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "tool-batch-test-only"));
+        ExternalToolProfileEntry Entry(string id) => new(id, "1.0", Path.Combine(root, id + ".exe"), sha);
+        ExternalToolProfileEntry[] entries = [Entry("graphviz"), Entry("circt"), Entry("vvp"), Entry("missing"), Entry("denied")];
+        var settings = new ExternalToolStartupSettings(Path.Combine(root, "profile.json"),
+            Path.Combine(root, "report.json"), new ExternalToolProfile(Path.Combine(root, "report.json"), entries),
+            [], "Unrelated setup fault", false, "", [], null);
+        var snapshot = PassiveToolProfile.FromSettings(settings, true);
+        var plan = PassiveToolInspectionPlan.Create(snapshot)!;
+        Check(plan is not null && plan.Entries.Count == entries.Length && snapshot.Readiness == ToolReadiness.Blocked,
+            "a globally blocked but parsed profile can be passively inspected without changing policy");
+        Check(PassiveToolInspectionPlan.Create(snapshot, "CIRCT")?.Entries.Single().Id == "circt" &&
+            PassiveToolInspectionPlan.Create(snapshot, "not-a-pin") is null,
+            "selected ID resolves only against exact current profile membership");
+        Check(PassiveToolInspectionPlan.Create(PassiveToolProfile.MarkStale(snapshot)) is null &&
+            PassiveToolInspectionPlan.Create(snapshot with { Pins = snapshot.Pins.Take(1).ToArray() }) is null &&
+            PassiveToolInspectionPlan.Create(snapshot with { Pins = [.. snapshot.Pins, snapshot.Pins[0]] }) is null &&
+            PassiveToolInspectionPlan.Create(snapshot with { Pins = snapshot.Pins.Select(p =>
+                p with { ExecutablePath = Path.Combine(root, "different.exe") }).ToArray() }) is null,
+            "stale, incomplete, duplicate and substituted row path refuse before any reader");
+        int calls = 0, active = 0, maximum = 0;
+        var bothEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var progress = new System.Collections.Concurrent.ConcurrentQueue<PassiveToolInspectionProgress>();
+        async Task<DeclaredExecutableObservation> Fake(string path, CancellationToken token)
+        {
+            Interlocked.Increment(ref calls);
+            int now = Interlocked.Increment(ref active);
+            int seen;
+            do { seen = Volatile.Read(ref maximum); }
+            while (now > seen && Interlocked.CompareExchange(ref maximum, now, seen) != seen);
+            if (now == 2) bothEntered.TrySetResult();
+            try
+            {
+                await bothEntered.Task.WaitAsync(token);
+                token.ThrowIfCancellationRequested();
+                return Path.GetFileNameWithoutExtension(path) switch
+                {
+                    "missing" => throw new FileNotFoundException(),
+                    "denied" => throw new UnauthorizedAccessException(),
+                    "circt" => new(path, 42, sha, false),
+                    "vvp" => new(path, 42, new string('b', 64), true),
+                    _ => new(path, 42, sha, true)
+                };
+            }
+            finally { Interlocked.Decrement(ref active); }
+        }
+        var result = await PassiveToolInspectionBatch.RunAsync(plan!, Fake,
+            new InlineProgress<PassiveToolInspectionProgress>(progress.Enqueue), CancellationToken.None,
+            TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15));
+        Check(calls == entries.Length && maximum == 2 && active == 0 && result.Completed == entries.Length,
+            "bounded parallel readers drain before batch completion");
+        Check(result.Rows.Select(row => row.Outcome).SequenceEqual(new[]
+            { ToolExecutableOutcome.Matched, ToolExecutableOutcome.UnsupportedPe,
+              ToolExecutableOutcome.IdentityMismatch, ToolExecutableOutcome.NotFound, ToolExecutableOutcome.AccessDenied }),
+            "matched, unsupported image, hash mismatch, missing and permission refusal stay distinct");
+        Check(progress.Count == entries.Length && progress.All(p => ReferenceEquals(p.Plan, plan)) &&
+            result.Rows.All(row => row.CheckedUtc is not null),
+            "per-pin progress and timestamps carry exact plan identity");
+        var applied = PassiveToolInspectionBatch.ApplyCurrent(snapshot, result);
+        Check(applied.Pins.All(pin => pin.Readiness == ToolReadiness.Blocked) &&
+            applied.Pins[0].ExecutableDiagnostic?.Outcome == ToolExecutableOutcome.Matched &&
+            !applied.CanApproveOrRun && applied.Approval == "NotRun",
+            "passive observations remain separate from blocked execution capability");
+        Check(ReferenceEquals(PassiveToolInspectionBatch.ApplyCurrent(applied, result), applied),
+            "old batch cannot update replacement snapshots");
+        var replacement = snapshot with { };
+        Check(ReferenceEquals(PassiveToolInspectionBatch.ApplyCurrent(replacement, result), replacement),
+            "even same-pin replacement snapshot rejects old result");
+        Check(PassiveToolProfile.MarkStale(applied).Pins.All(pin => pin.ExecutableDiagnostic is null),
+            "profile replacement invalidates observations");
+
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        var never = await PassiveToolInspectionBatch.RunAsync(plan!, (_, _) =>
+            throw new InvalidOperationException("cancelled batch started a reader"), null, cancelled.Token,
+            TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15));
+        Check(never.Cancelled && never.Rows.All(row => row.Outcome == ToolExecutableOutcome.NotRun) &&
+            ReferenceEquals(PassiveToolInspectionBatch.ApplyCurrent(snapshot, never), snapshot),
+            "pre-cancelled batch never reads and cannot publish");
+
+        var one = PassiveToolInspectionPlan.Create(snapshot, "graphviz")!;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var midCancel = new CancellationTokenSource();
+        var pending = PassiveToolInspectionBatch.RunAsync(one, async (path, _) =>
+        {
+            entered.SetResult();
+            await release.Task;
+            return new(path, 42, sha, true);
+        }, null, midCancel.Token, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        midCancel.Cancel();
+        Check(!pending.IsCompleted, "cancellation does not release a still-running reader");
+        release.SetResult();
+        var late = await pending;
+        Check(late.Cancelled && late.Rows.Single().Outcome == ToolExecutableOutcome.Cancelled &&
+            ReferenceEquals(PassiveToolInspectionBatch.ApplyCurrent(snapshot, late), snapshot),
+            "late return after cancellation never becomes matched or published");
+
+        var timeout = await PassiveToolInspectionBatch.RunAsync(one, async (path, token) =>
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return new(path, 42, sha, true);
+        }, null, CancellationToken.None, TimeSpan.FromMilliseconds(20), TimeSpan.FromSeconds(5));
+        Check(!timeout.Cancelled && !timeout.DeadlineExpired &&
+            timeout.Rows.Single().Outcome == ToolExecutableOutcome.TimedOut,
+            "cooperative per-pin timeout remains distinct from user cancellation");
+        var deadline = await PassiveToolInspectionBatch.RunAsync(plan!, async (path, token) =>
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return new(path, 42, sha, true);
+        }, null, CancellationToken.None, TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(20));
+        Check(deadline.DeadlineExpired && !deadline.Cancelled &&
+            deadline.Rows.All(row => row.Outcome is ToolExecutableOutcome.NotRun or ToolExecutableOutcome.TimedOut) &&
+            deadline.Rows.Count(row => row.Outcome == ToolExecutableOutcome.TimedOut) <= PassiveToolInspectionBatch.MaximumConcurrency,
+            "whole-batch deadline leaves unstarted rows NotRun, never completed");
+        var retry = await PassiveToolInspectionBatch.RunAsync(one, (path, _) =>
+            Task.FromResult(new DeclaredExecutableObservation(path, 42, sha, true)),
+            null, CancellationToken.None, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15));
+        Check(retry.Rows.Single().Outcome == ToolExecutableOutcome.Matched &&
+            !retry.Cancelled && !retry.DeadlineExpired,
+            "retry after cancellation/timeout can complete with a new owner operation");
+        var refusal = await PassiveToolInspectionBatch.RunAsync(one, (_, _) =>
+            throw new InvalidDataException("test-only damaged image"), null, CancellationToken.None,
+            TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15));
+        Check(refusal.Rows.Single().Outcome == ToolExecutableOutcome.ReadFailed,
+            "bounded reader refusal does not turn into a match");
+        var configured = PassiveToolProfile.FromSettings(settings with { Problem = null }, true);
+        var configuredPlan = PassiveToolInspectionPlan.Create(configured, "graphviz")!;
+        var configuredMatch = await PassiveToolInspectionBatch.RunAsync(configuredPlan, (path, _) =>
+            Task.FromResult(new DeclaredExecutableObservation(path, 42, sha, true)), null,
+            CancellationToken.None, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15));
+        Check(PassiveToolInspectionBatch.ApplyCurrent(configured, configuredMatch).Pins[0].Readiness ==
+            ToolReadiness.Configured, "batch match cannot promote a configured executable to action-ready");
+        var inspected = PassiveToolProfile.RecordInspection(configured, "graphviz",
+            new(entries[0].ExecutablePath, 42, sha, true));
+        Check(inspected.Pins[0].ExecutableDiagnostic is { Outcome: ToolExecutableOutcome.Matched, WindowsX64Pe: true },
+            "existing manual inspection publishes observed SHA/PE evidence");
+        var recheckPlan = PassiveToolInspectionPlan.Create(inspected, "graphviz")!;
+        var recheck = await PassiveToolInspectionBatch.RunAsync(recheckPlan, (path, _) =>
+            Task.FromResult(new DeclaredExecutableObservation(path, 42, new string('b', 64), true)), null,
+            CancellationToken.None, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15));
+        Check(PassiveToolInspectionBatch.ApplyCurrent(inspected, recheck).Pins[0].Readiness == ToolReadiness.Blocked,
+            "failed recheck removes old inspected readiness");
+        return checks;
+    }
+
+    private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
     }
 }
