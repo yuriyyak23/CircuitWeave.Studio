@@ -87,8 +87,8 @@ public sealed record DocumentWorkspace(
             Artifacts = Artifacts.Deactivate(),
             StageSecondary = StageSecondary == view ? null : StageSecondary,
             Active = view,
-            BackHistory = Push(BackHistory, Active),
-            ForwardHistory = []
+            BackHistory = Active == view ? BackHistory : Push(BackHistory, Active),
+            ForwardHistory = Active == view ? ForwardHistory : []
         }).Remember(view).RememberDocument(DocumentTabMruEntry.ForStage(
             new StageTabKey(ProjectId, Revision, view)));
     }
@@ -112,7 +112,11 @@ public sealed record DocumentWorkspace(
         if (StageSecondary is not null) return this with { StageSecondary = null };
         WorkbenchView? secondary = Tabs.Where(view => view != Active)
             .Cast<WorkbenchView?>().FirstOrDefault();
-        return secondary is null ? this : this with { StageSecondary = secondary };
+        return secondary is null ? this : this with
+        {
+            StageSecondary = secondary,
+            Artifacts = Artifacts with { Secondary = null }
+        };
     }
 
     public DocumentWorkspace Back()
@@ -123,6 +127,7 @@ public sealed record DocumentWorkspace(
         {
             Artifacts = Artifacts.Deactivate(),
             Active = destination,
+            StageSecondary = StageSecondary == destination ? null : StageSecondary,
             BackHistory = BackHistory.Skip(1).ToArray(),
             ForwardHistory = Push(ForwardHistory, Active)
         }).Remember(destination).RememberDocument(DocumentTabMruEntry.ForStage(
@@ -137,6 +142,7 @@ public sealed record DocumentWorkspace(
         {
             Artifacts = Artifacts.Deactivate(),
             Active = destination,
+            StageSecondary = StageSecondary == destination ? null : StageSecondary,
             ForwardHistory = ForwardHistory.Skip(1).ToArray(),
             BackHistory = Push(BackHistory, Active)
         }).Remember(destination).RememberDocument(DocumentTabMruEntry.ForStage(
@@ -167,7 +173,7 @@ public sealed record DocumentWorkspace(
         DocumentWorkspace result = (this with
         {
             Tabs = rest, Active = active, Recent = remainingRecent,
-            StageSecondary = StageSecondary == view ? null : StageSecondary,
+            StageSecondary = StageSecondary == view || StageSecondary == active ? null : StageSecondary,
             DocumentMru = DocumentMru.Where(x => x.Stage?.View != view).ToArray(),
             BackHistory = BackHistory.Where(rest.Contains).Take(MaxHistory).ToArray(),
             ForwardHistory = ForwardHistory.Where(rest.Contains).Take(MaxHistory).ToArray()
@@ -180,21 +186,23 @@ public sealed record DocumentWorkspace(
     /// <summary>Only an exact inspection in the accepted session may open a separate tab.</summary>
     public DocumentWorkspace OpenArtifact(StudioWorkspaceSession? session, ArtifactDocumentIdentity key)
     {
-        DocumentWorkspace opened = this with { Artifacts = Artifacts.Open(session, Revision, key) };
-        return opened.ActiveArtifact is { } active && active.IsAdmitted(session, Revision)
-            ? opened.RememberDocument(DocumentTabMruEntry.ForArtifact(active)) : opened;
+        if (!IsScopedArtifact(key)) return this;
+        ArtifactTabState next = Artifacts.Open(session, Revision, key);
+        if (ReferenceEquals(next, Artifacts) || next.Active is not { } active) return this;
+        return (this with { Artifacts = next }).RememberDocument(DocumentTabMruEntry.ForArtifact(active));
     }
 
     public DocumentWorkspace ActivateArtifact(StudioWorkspaceSession? session, ArtifactDocumentIdentity key)
     {
-        DocumentWorkspace activated = this with { Artifacts = Artifacts.Activate(session, Revision, key) };
-        return activated.ActiveArtifact is { } active && active.IsAdmitted(session, Revision)
-            ? activated.RememberDocument(DocumentTabMruEntry.ForArtifact(active)) : activated;
+        if (!IsScopedArtifact(key)) return this;
+        ArtifactTabState next = Artifacts.Activate(session, Revision, key);
+        if (ReferenceEquals(next, Artifacts) || next.Active is not { } active) return this;
+        return (this with { Artifacts = next }).RememberDocument(DocumentTabMruEntry.ForArtifact(active));
     }
 
     public DocumentWorkspace CloseArtifact(ArtifactDocumentIdentity key)
     {
-        if (!Artifacts.Tabs.Any(t => t.Key == key)) return this;
+        if (!IsScopedArtifact(key) || !Artifacts.Tabs.Any(t => t.Key == key)) return this;
         ArtifactTabState closed = Artifacts.Close(key);
         if (closed.Tabs.Any(t => t.Key == key)) return this;
         DocumentWorkspace next = this with
@@ -209,10 +217,10 @@ public sealed record DocumentWorkspace(
     }
 
     public DocumentWorkspace PinArtifact(ArtifactDocumentIdentity key) =>
-        this with { Artifacts = Artifacts.Pin(key) };
+        IsScopedArtifact(key) ? WithArtifacts(Artifacts.Pin(key)) : this;
 
     public DocumentWorkspace MoveArtifact(ArtifactDocumentIdentity key, int index) =>
-        this with { Artifacts = Artifacts.Move(key, index) };
+        IsScopedArtifact(key) ? WithArtifacts(Artifacts.Move(key, index)) : this;
 
     /// <summary>Resolve an in-strip move against the tab model that began the drag.</summary>
     public (ArtifactDocumentIdentity Key, int Index)? ResolveArtifactDrop(
@@ -229,14 +237,34 @@ public sealed record DocumentWorkspace(
         return (Artifacts.Tabs[sourceIndex - start].Key, destinationIndex - start);
     }
 
-    public DocumentWorkspace ToggleArtifactSplit() =>
-        this with { Artifacts = Artifacts.ToggleSplit() };
+    public DocumentWorkspace ToggleArtifactSplit()
+    {
+        ArtifactTabState next = Artifacts.ToggleSplit();
+        return ReferenceEquals(next, Artifacts) ? this : this with
+        {
+            Artifacts = next,
+            StageSecondary = next.Secondary is not null ? null : StageSecondary
+        };
+    }
 
-    public DocumentWorkspace ShowSecondaryArtifact(ArtifactDocumentIdentity key) =>
-        this with { Artifacts = Artifacts.ShowSecondary(key) };
+    public DocumentWorkspace ShowSecondaryArtifact(ArtifactDocumentIdentity key)
+    {
+        if (!IsScopedArtifact(key)) return this;
+        ArtifactTabState next = Artifacts.ShowSecondary(key);
+        return next.Secondary != key ? this :
+            ReferenceEquals(next, Artifacts) && StageSecondary is null ? this :
+            this with { Artifacts = next, StageSecondary = null };
+    }
+
+    private bool IsScopedArtifact(ArtifactDocumentIdentity key) =>
+        ProjectId is not null && key.Revision == Revision &&
+        string.Equals(ProjectId, key.ProjectId, StringComparison.Ordinal);
+
+    private DocumentWorkspace WithArtifacts(ArtifactTabState next) =>
+        ReferenceEquals(Artifacts, next) ? this : this with { Artifacts = next };
 
     public DocumentWorkspace SelectArtifactLine(ArtifactDocumentIdentity key, int line, int count) =>
-        this with { Artifacts = Artifacts.SelectLine(key, line, count) };
+        IsScopedArtifact(key) ? WithArtifacts(Artifacts.SelectLine(key, line, count)) : this;
 
     public DocumentWorkspace CycleDocumentRecent(StudioWorkspaceSession? session, bool reverse = false)
     {
