@@ -404,7 +404,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 WaveformFileExport.WriteNew(destination, session.ProjectPath, extension, text);
                 setDiagnostic("Saved UI-derived transitions. Observation remains Unqualified.");
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
                 InvalidOperationException or ArgumentException or System.Runtime.InteropServices.COMException)
             {
                 if (CurrentExport())
