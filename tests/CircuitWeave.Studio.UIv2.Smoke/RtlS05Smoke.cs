@@ -431,6 +431,11 @@ internal static class RtlS05Smoke
         Check(!longLineIndex.Page(0).VisibleText.Contains("FAR_TOKEN", StringComparison.Ordinal),
               "text outside a 512-character visible window never copied as displayed");
 
+        Check(longLineIndex.Page(0, 1, int.MinValue).SelectedWindowStartColumn == 1 &&
+              longLineIndex.Page(0, 1, int.MinValue).VisibleText == longLineIndex.Page(0, 1, 1).VisibleText &&
+              longLineIndex.Page(0, 1, int.MaxValue).SelectedWindowStartColumn > 1,
+              "extreme selected columns clamp without signed overflow");
+
         var emojiIndex = RtlIndexedTextProjection.Build(farDocument with {
             Text = new string('x', 511) + "\U0001F600" + "Y\n"
         });
@@ -461,12 +466,16 @@ internal static class RtlS05Smoke
         });
         Check(excessiveLines.LineCount == RtlIndexedTextProjection.MaxIndexedLines &&
               excessiveLines.Partial, "line count budget is bounded and marked partial");
+        Check(excessiveLines.CapturedCharacters == RtlIndexedTextProjection.MaxIndexedLines * 2 &&
+              excessiveLines.CapturedCharacters < (RtlIndexedTextProjection.MaxIndexedLines + 20) * 2,
+              "reported indexed character coverage stops at actual line-budget cursor");
         var exactlyBudgetedLines = RtlIndexedTextProjection.Build(farDocument with {
             Text = string.Concat(Enumerable.Repeat("x\n",
                 RtlIndexedTextProjection.MaxIndexedLines))
         });
         Check(exactlyBudgetedLines.LineCount == RtlIndexedTextProjection.MaxIndexedLines &&
-              exactlyBudgetedLines.Partial,
+              exactlyBudgetedLines.Partial &&
+              exactlyBudgetedLines.CapturedCharacters == RtlIndexedTextProjection.MaxIndexedLines * 2,
               "terminal empty line omitted by max-line budget is explicitly PARTIAL");
         Check(RtlIndexedTextProjection.Build(farDocument with { Text = "a\r\n" })
               .LineCount == 2, "trailing CRLF retains terminal empty line");

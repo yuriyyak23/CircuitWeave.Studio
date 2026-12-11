@@ -123,8 +123,9 @@ public sealed class RtlIndexedTextProjection
             else partial = true;
         }
         partial |= cursor < cap;
+        // A line-budget stop can leave characters below the character cap unindexed.
         return new(artifact.Identity, text, lines.ToArray(), markers.ToArray(),
-            cap, partial);
+            cursor, partial);
     }
 
     public bool TryLine(string? input, out int line) =>
@@ -147,7 +148,7 @@ public sealed class RtlIndexedTextProjection
             bool focused = i + 1 == selectedLine;
             int offset = focused
                 ? Math.Max(0, Math.Min(Math.Max(0, span.Length - 1),
-                    Math.Max(0, selectedColumn - 1)) - 96)
+                    selectedColumn > 1 ? selectedColumn - 1 : 0) - 96)
                 : 0;
             // Never start inside a UTF-16 surrogate pair.
             if (offset > 0 && offset < span.Length &&
