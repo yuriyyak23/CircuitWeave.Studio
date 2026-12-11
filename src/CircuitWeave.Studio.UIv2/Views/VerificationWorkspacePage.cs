@@ -83,8 +83,12 @@ internal sealed class VerificationWorkspacePage : Component<VerificationPageProp
             "Qualified" => EvidenceRowStatus.Qualified,
             _ => null
         };
-        EvidenceMatrixSnapshot matrix = EvidenceMatrixProjector.Build(session, revision, Props.Stale);
-        QualificationScopePreview qualification = QualificationScopeProjector.Build(session, revision, Props.Stale);
+        // Both projections are bounded, inert metadata. Reuse them only for the
+        // exact accepted session instance, revision and freshness; local view state
+        // must not rebuild the inventory or turn a previous session into authority.
+        var projectionKey = new EvidenceProjectionKey(session, revision, Props.Stale);
+        var (matrix, qualification) = UseMemo(() => projectionKey.Build(),
+            new object?[] { projectionKey });
         EvidenceTablePage table = EvidenceTableProjection.Select(matrix,
             methodFilter, statusFilter, query, sort, page);
         EvidenceMatrixRow? current = selected?.Resolve(matrix, session, revision, Props.Stale);

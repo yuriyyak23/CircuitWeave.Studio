@@ -2,6 +2,31 @@ using CircuitWeave.Studio.Integration;
 
 namespace CircuitWeave.Studio.UIv2.Evidence;
 
+/// <summary>
+/// Render-local dependency for inert evidence projections, not a publication or trust cache.
+/// Equal-looking replacement sessions are distinct even at the same revision.
+/// </summary>
+internal readonly struct EvidenceProjectionKey(StudioWorkspaceSession? session, long revision, bool stale)
+    : IEquatable<EvidenceProjectionKey>
+{
+    public StudioWorkspaceSession? Session { get; } = session;
+    public long Revision { get; } = revision;
+    public bool Stale { get; } = stale;
+
+    public bool Equals(EvidenceProjectionKey other) =>
+        ReferenceEquals(Session, other.Session) && Revision == other.Revision && Stale == other.Stale;
+
+    public override bool Equals(object? obj) => obj is EvidenceProjectionKey other && Equals(other);
+
+    public override int GetHashCode() => HashCode.Combine(
+        Session is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Session),
+        Revision, Stale);
+
+    public (EvidenceMatrixSnapshot Matrix, QualificationScopePreview Qualification) Build() =>
+        (EvidenceMatrixProjector.Build(Session, Revision, Stale),
+         QualificationScopeProjector.Build(Session, Revision, Stale));
+}
+
 /// <summary>Bounded matrix paging; sorting/search never changes proof status or reads files.</summary>
 public sealed record EvidenceTablePage(IReadOnlyList<EvidenceMatrixRow> Rows,
     int Matches, int Page, int Pages);
