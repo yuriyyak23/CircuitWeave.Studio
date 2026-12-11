@@ -1,3 +1,4 @@
+using CircuitWeave.Studio.UIv2.Commands;
 using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.UIv2.DesignSystem;
 using CircuitWeave.Studio.UIv2.Safety;
@@ -98,6 +99,38 @@ internal static class CommonUiLocalizationSmoke
             "Density padding ordering");
         Check(compact.SettingsSpacing < balanced.SettingsSpacing &&
             balanced.SettingsSpacing < comfortable.SettingsSpacing, "Settings spacing ordering");
+
+        // Source-wired descriptions preserve EN wording and do not claim native acceptance.
+        Pair(language => UiStrings.ShortcutDescription(WorkspaceShortcut.OpenPublication, language),
+            "Native publication picker", "Системный диалог выбора публикации");
+        Pair(language => UiStrings.ShortcutDescription(WorkspaceShortcut.NextRecent, language),
+            "Switch to most recently used other document", "Перейти к другому последнему использованному документу");
+        Pair(language => UiStrings.ShortcutDescription(WorkspaceShortcut.PreviousRecent, language),
+            "Switch to least recent other document", "Перейти к другому наименее недавно использованному документу");
+        Pair(language => UiStrings.ShortcutDescription(WorkspaceShortcut.CloseActive, language),
+            "Close active non-Overview document", "Закрыть активный документ, кроме обзора");
+        Pair(language => UiStrings.ShortcutDescription(WorkspaceShortcut.QuickOpen, language),
+            "Quick Open known views", "Быстрое открытие известных представлений");
+        Pair(language => UiStrings.ShortcutDescription(WorkspaceShortcut.CommandPalette, language),
+            "UI-only Command Palette", "Палитра команд только интерфейса");
+        Pair(language => UiStrings.ShortcutDescription(WorkspaceShortcut.DismissPalette, language),
+            "Dismiss quick navigation when open", "Закрыть быструю навигацию, если она открыта");
+        Pair(language => UiStrings.ShortcutDescription(WorkspaceShortcut.Back, language),
+            "Back in open stage tab history", "Назад по истории открытых вкладок этапов");
+        Pair(language => UiStrings.ShortcutDescription(WorkspaceShortcut.Forward, language),
+            "Forward in open stage tab history", "Вперёд по истории открытых вкладок этапов");
+        Pair(language => UiStrings.ShortcutDescription(WorkspaceShortcut.ExactDefinition, language),
+            "Go to exact published source location in Traceability (current HWIR only)", "Перейти к точному опубликованному положению исходника в Traceability (только актуальный HWIR)");
+        Pair(language => UiStrings.ShortcutDescription(WorkspaceShortcut.None, language),
+            "No shell shortcut", "Нет команды оболочки");
+        Pair(language => UiStrings.ShortcutDescription((WorkspaceShortcut)12345, language),
+            "Unknown shell shortcut", "Неизвестная команда оболочки");
+        Check(WorkspaceShortcutIndex.Resolve("F12", false, false, false) == WorkspaceShortcut.ExactDefinition,
+            "F12 remains source-wired");
+        Check(WorkspaceShortcutIndex.Resolve("F", true, false, false) == WorkspaceShortcut.None,
+            "Ctrl+F remains view-local");
+        Check(WorkspaceShortcutIndex.Resolve("F12", true, false, false) == WorkspaceShortcut.None,
+            "Modified F12 is not the exact definition command");
         return checks;
     }
 }

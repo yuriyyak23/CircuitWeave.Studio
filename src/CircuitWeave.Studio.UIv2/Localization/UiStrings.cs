@@ -1,3 +1,4 @@
+using CircuitWeave.Studio.UIv2.Commands;
 using CircuitWeave.Studio.UIv2.Safety;
 
 namespace CircuitWeave.Studio.UIv2.Localization;
@@ -92,4 +93,21 @@ public static class UiStrings
             DisplayTrust.Stale => "Может отображаться только предыдущий принятый снимок.",
             _ => "Полномочия отсутствуют"
         };
+
+    /// <summary>Source-wired shell command help only, not a capability or availability check.</summary>
+    public static string ShortcutDescription(WorkspaceShortcut shortcut, UiLanguage language) => shortcut switch
+    {
+        WorkspaceShortcut.OpenPublication => Label("Native publication picker", "Системный диалог выбора публикации", language),
+        WorkspaceShortcut.NextRecent => Label("Switch to most recently used other document", "Перейти к другому последнему использованному документу", language),
+        WorkspaceShortcut.PreviousRecent => Label("Switch to least recent other document", "Перейти к другому наименее недавно использованному документу", language),
+        WorkspaceShortcut.CloseActive => Label("Close active non-Overview document", "Закрыть активный документ, кроме обзора", language),
+        WorkspaceShortcut.QuickOpen => Label("Quick Open known views", "Быстрое открытие известных представлений", language),
+        WorkspaceShortcut.CommandPalette => Label("UI-only Command Palette", "Палитра команд только интерфейса", language),
+        WorkspaceShortcut.DismissPalette => Label("Dismiss quick navigation when open", "Закрыть быструю навигацию, если она открыта", language),
+        WorkspaceShortcut.Back => Label("Back in open stage tab history", "Назад по истории открытых вкладок этапов", language),
+        WorkspaceShortcut.Forward => Label("Forward in open stage tab history", "Вперёд по истории открытых вкладок этапов", language),
+        WorkspaceShortcut.ExactDefinition => Label("Go to exact published source location in Traceability (current HWIR only)", "Перейти к точному опубликованному положению исходника в Traceability (только актуальный HWIR)", language),
+        WorkspaceShortcut.None => Label("No shell shortcut", "Нет команды оболочки", language),
+        _ => Label("Unknown shell shortcut", "Неизвестная команда оболочки", language)
+    };
 }
