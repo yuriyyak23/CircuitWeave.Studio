@@ -4,6 +4,8 @@ using CircuitWeave.Studio.UIv2.Navigation;
 using CircuitWeave.Studio.UIv2.Commands;
 using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.UIv2.Services;
+using CircuitWeave.Studio.UIv2.Settings;
+using CircuitWeave.Studio.UIv2.Safety;
 
 // Synthetic, TEST-ONLY fixtures; never hardware evidence.
 internal static class OverviewCapabilitiesSmoke
@@ -61,6 +63,25 @@ internal static class OverviewCapabilitiesSmoke
         Check(CommandPaletteIndex.Find(new string(' ', 129)).Count == 0 &&
               CommandPaletteIndex.FindVisibleCommands(new string(' ', 129)).Count == 0,
             "overlong input is rejected before trimming");
+
+        Check(OverviewRecentHints.Project(null).Count == 0 &&
+              OverviewRecentHints.Project([]).Count == 0, "empty recent hints are not invented");
+        string[] recentInput = Enumerable.Range(0, UiPreferenceStore.MaxRecent + 2)
+            .Select(i => "test-only/" + i + "/studio.project.json").ToArray();
+        Check(OverviewRecentHints.Project(recentInput).SequenceEqual(recentInput.Take(UiPreferenceStore.MaxRecent)),
+            "recent hints preserve exact order and are capped at the existing preference limit");
+        Check(OverviewRecentHints.Project(["A/studio.project.json", "", "a/studio.project.json",
+                " B/studio.project.json"]).SequenceEqual(["A/studio.project.json", " B/studio.project.json"]),
+            "recent presentation removes blanks and duplicates without rewriting path identity");
+        Check(OverviewRecentHints.Project(["unavailable-test-path"]).Single() == "unavailable-test-path",
+            "recent presentation does not read or admit a path");
+        Check(UiStrings.NoProject(UiLanguage.English) == "No project" &&
+              UiStrings.NoProject(UiLanguage.Russian) == "Нет проекта" &&
+              UiStrings.SnapshotRevision(42, UiLanguage.English) == "Snapshot 42",
+            "status uses existing bilingual project labels and invariant revision");
+        Check(RunPolicyPresentation.RequestedMode(UiCSharpHlsModePreference.Qualification, UiLanguage.English) ==
+              "Qualification" && RunPolicyPresentation.CompactAcceptedPolicy(UiLanguage.English).Contains("NotEstablished"),
+            "requested qualification preference cannot establish the accepted policy");
 
         var empty = StageOverviewProjector.Build(null, false, 0);
         Check(empty.Count == 8 && empty.All(x =>

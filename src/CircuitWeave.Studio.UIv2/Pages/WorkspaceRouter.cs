@@ -68,7 +68,9 @@ internal static class WorkspaceRouter
         Action<StudioCSharpHlsRoot>? openCSharpHlsSource = null,
         Action<StudioCSharpHlsRoot>? openCSharpHlsHwirEndpoint = null,
         Action<StudioCSharpHlsRoot>? openCSharpHlsRtlEndpoint = null,
-        OperationState<PhysicalOperationKind>? physicalOperation = null) => view switch
+        OperationState<PhysicalOperationKind>? physicalOperation = null,
+        Action? importCSharp = null, IReadOnlyList<string>? recentPublications = null,
+        Action<string>? openRecentPublication = null) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision,
@@ -77,7 +79,9 @@ internal static class WorkspaceRouter
                 IsSelected: isSelected, SelectCSharpHlsRoot: selectCSharpHlsRoot,
                 OpenCSharpHlsSource: openCSharpHlsSource,
                 OpenCSharpHlsHwirEndpoint: openCSharpHlsHwirEndpoint,
-                OpenCSharpHlsRtlEndpoint: openCSharpHlsRtlEndpoint)),
+                OpenCSharpHlsRtlEndpoint: openCSharpHlsRtlEndpoint,
+                ImportCSharp: importCSharp, RecentPublications: recentPublications,
+                OpenRecentPublication: openRecentPublication, ToolProfile: toolProfile, ToolsLoading: toolsLoading)),
         WorkbenchView.ImportTemplate => Microsoft.UI.Reactor.Factories.Component<
             ImportTemplatePage, ImportTemplatePageProps>(new(importTemplateState,
                 browseImportSource, browseImportDestination, createImportTemplate,
