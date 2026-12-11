@@ -96,6 +96,39 @@ internal static class EvidenceS07Smoke
                 "test-graph", "top", "TEST ONLY", [], []);
             var session = new StudioWorkspaceSession(Path.Combine(root, "studio.project.json"),
                 project, graph, [inspected], null, null, null, null, []);
+            // The memo dependency uses reference identity, not record equality.
+            var memoKey = new EvidenceProjectionKey(session, 7, false);
+            var sameMemoKey = new EvidenceProjectionKey(session, 7, false);
+            var memoReplacement = session with { };
+            var replacementMemoKey = new EvidenceProjectionKey(memoReplacement, 7, false);
+            check(memoKey.Equals(sameMemoKey) && ((object)memoKey).Equals(sameMemoKey) &&
+                  memoKey.GetHashCode() == sameMemoKey.GetHashCode(),
+                "S07 memo dependency is stable for the same accepted session/revision/freshness");
+            check(!memoKey.Equals(replacementMemoKey) && !((object)memoKey).Equals(replacementMemoKey),
+                "S07 memo dependency rejects an equal-looking replacement session at the same revision");
+            check(!memoKey.Equals(new EvidenceProjectionKey(session, 8, false)) &&
+                  !memoKey.Equals(new EvidenceProjectionKey(session, 7, true)) &&
+                  !memoKey.Equals(new EvidenceProjectionKey(null, 7, false)),
+                "S07 memo dependency invalidates on revision, stale and missing-session changes");
+            var memoProjection = memoKey.Build();
+            var replacementMemoProjection = replacementMemoKey.Build();
+            check(memoProjection.Matrix.IsBoundTo(session) &&
+                  !memoProjection.Matrix.IsBoundTo(memoReplacement) &&
+                  replacementMemoProjection.Matrix.IsBoundTo(memoReplacement) &&
+                  !replacementMemoProjection.Matrix.IsBoundTo(session),
+                "S07 rebuilt projections are bound to their exact accepted session");
+            check(memoProjection.Matrix.Rows.Single().Status == EvidenceRowStatus.Unqualified &&
+                  memoProjection.Qualification.Gate == "Blocked",
+                "S07 memo projection never promotes producer evidence into qualification");
+            var staleMemoProjection = new EvidenceProjectionKey(session, 7, true).Build();
+            check(staleMemoProjection.Matrix.Stale && staleMemoProjection.Qualification.Stale &&
+                  staleMemoProjection.Qualification.Gate == "Blocked",
+                "S07 stale memo dependency builds a stale blocked projection");
+            var missingMemoProjection = new EvidenceProjectionKey(null, 7, false).Build();
+            check(missingMemoProjection.Matrix.Rows.Single().Status == EvidenceRowStatus.NotRun &&
+                  missingMemoProjection.Qualification.Gate == "Blocked",
+                "S07 missing session does not retain previous evidence or qualification");
+
             var blockedSession = session with
             {
                 Artifacts = [inspected with { ActualSha256 = otherSha }]
