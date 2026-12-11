@@ -255,6 +255,23 @@ internal static class BindingMatrixChecks
             { Rows = large.Rows.Concat(large.Rows).ToArray() }).Total == 0,
             "S02 over-budget or ambiguous triage input is refused");
 
+        var triageRow = matrix.Rows[0];
+        check(BindingTriageProjection.Build(matrix with { Rows =
+            [triageRow with { ManifestArtifactId = "foreign" }] }).Total == 0 &&
+            BindingTriageProjection.Build(matrix with { Rows =
+            [triageRow with { ManifestSha256 = b }] }).Total == 0,
+            "S02 triage refuses mixed manifest identity and digest");
+        check(BindingTriageProjection.Build(matrix with { Rows =
+            [triageRow with { ReasonCode = "" }] }).Total == 0 &&
+            BindingTriageProjection.Build(matrix with { Rows =
+            [triageRow with { Resolution = (BindingMatrixResolution)99 }] }).Total == 0,
+            "S02 triage refuses malformed reason or resolution without fabricated counts");
+        var reorderedTriage = BindingTriageProjection.Build(large with
+            { Rows = large.Rows.Reverse().ToArray() });
+        check(reorderedTriage.Reasons.SequenceEqual(triage.Reasons) &&
+            reorderedTriage.Providers.SequenceEqual(triage.Providers),
+            "S02 group counts and first exact ordinal binding are independent of input order");
+
         var similarProvider = Load(report with { Bindings =
         [
             entry,
