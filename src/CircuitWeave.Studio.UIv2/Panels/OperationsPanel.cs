@@ -29,11 +29,16 @@ internal sealed class OperationsPanel : Component<OperationsProps>
             row.Phase is OperationPhase.Starting or OperationPhase.Running or
                 OperationPhase.Cancelling or OperationPhase.CleaningUp;
 
+        int active = snapshot.Rows.Count(IsActive);
+        int retained = snapshot.Rows.Count - active;
         return VStack(4,
             TextBlock(L("OPERATIONS / LANE OBSERVATIONS", "ОПЕРАЦИИ / СОСТОЯНИЯ")).Bold().FontSize(12),
+            TextBlock(L("Active: ", "Активные: ") + active + " · " +
+                L("Retained outcomes: ", "Сохранённые итоги: ") + retained).FontSize(11)
+                .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
             snapshot.Rows.Count == 0
                 ? TextBlock(L("No observed tool or physical operation.", "Нет наблюдаемых инструментальных операций."))
-                : VStack(3, ForEach(snapshot.Rows, row =>
+                : VStack(3, ForEach(snapshot.Rows.OrderByDescending(IsActive).ToArray(), row =>
                 {
                     bool canCancel = row.CanRequestCancel && Props.RequestCancel is not null;
                     string subject = DiagnosticPresentation.Preview(row.Subject ?? "", 100);
@@ -55,6 +60,14 @@ internal sealed class OperationsPanel : Component<OperationsProps>
                         IsActive(row) ? TextBlock(L("Progress indeterminate", "Точный прогресс неизвестен")).FontSize(11) : Empty(),
                         row.CancelReason != OperationCancelReason.None ?
                             TextBlock(L("Cancel reason: ", "Причина отмены: ") + row.CancelReason).FontSize(11) : Empty(),
+                        row.CancelReason == OperationCancelReason.ContextChanged ?
+                            TextBlock(L("Context retired; do not apply result to current workspace.",
+                                "Контекст сменён; результат не относится к текущей рабочей области."))
+                                .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap) : Empty(),
+                        row.Phase == OperationPhase.Terminal ?
+                            TextBlock(L("Last observed lane outcome; not current publication evidence.",
+                                "Последний итог операции; не доказательство текущей публикации."))
+                                .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap) : Empty(),
                         row.HandedOff ? TextBlock(L("Viewer handed off; exit/cleanup not established.",
                             "Viewer передан владельцу; выход и очистка не подтверждены."))
                             .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap).FontSize(11) : Empty(),

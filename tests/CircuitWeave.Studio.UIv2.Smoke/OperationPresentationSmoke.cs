@@ -69,6 +69,12 @@ internal static class OperationPresentationSmoke
         Page match = read(diagnostics, "DIAGNOSTIC 119", 0, default);
         Check(match.Complete && match.Matches == 1 && match.Rows.Single().Index == 119,
             "search covers beyond first page and preserves original ordinal");
+        Page filteredLast = read(diagnostics, "DIAGNOSTIC 119", int.MaxValue, default);
+        Check(filteredLast.Index == 0 && filteredLast.Rows.Single().Index == 119,
+            "filtered page clamped to actual matches");
+        Page noMatch = read(diagnostics, "absent", 1, default);
+        Check(noMatch.Index == 0 && noMatch.Matches == 0 && noMatch.Rows.Length == 0,
+            "empty search has canonical page zero");
         Page empty = read([], "x", 0, default);
         Check(empty.Complete && empty.Matches == 0 && empty.Rows.Length == 0, "empty inventory");
         Page longEntry = read([new string('x', 5000) + "needle"], "needle", 0, default);
@@ -81,10 +87,68 @@ internal static class OperationPresentationSmoke
         Page preview = read(["a\0b" + new string('x', 5000)], "", 0, default);
         Check(!preview.Rows.Single().Preview.Contains('\0') &&
             preview.Rows.Single().Preview.Contains("preview truncated"), "sanitized bounded preview");
+        Page surrogate = read([new string('a', 349) + "\U0001F600x"], "", 0, default);
+        Check(!surrogate.Rows.Single().Preview.Any(char.IsSurrogate),
+            "truncation does not split a surrogate pair");
         using CancellationTokenSource stop = new();
         stop.Cancel();
         try { _ = read(diagnostics, "x", 0, stop.Token); Check(false, "cancel rejected"); }
         catch (OperationCanceledException) { Check(true, "pre-cancelled search"); }
         return count;
     }
+
+    // BASE can link this adapter to BuildIndex/ReadPage in its serialized
+    // registration PR. The read-count assertions prove no full rescan on paging.
+    internal static int RunIndex(
+        Func<IReadOnlyList<string>, string, CancellationToken,
+            Func<IReadOnlyList<string>, int, CancellationToken, Page>> create)
+    {
+        int count = 0;
+        void Check(bool value, string name)
+        {
+            if (!value) throw new InvalidOperationException("Diagnostic index: " + name);
+            count++;
+        }
+
+        var rows = new CountingDiagnostics(Enumerable.Range(0, 120)
+            .Select(i => "same diagnostic " + i).ToArray());
+        var page = create(rows, "SAME", default);
+        Check(rows.Reads == 120, "query scans corpus once");
+        Page first = page(rows, 0, default);
+        Check(first.Matches == 120 && first.Scanned == 120 && first.Rows.Length == 50 &&
+            rows.Reads == 170, "first page reads only its entries");
+        Page next = page(rows, 1, default);
+        Check(next.Rows[0].Index == 50 && rows.Reads == 220, "next page does not rescan");
+        Page last = page(rows, int.MaxValue, default);
+        Check(last.Index == 2 && last.Rows.Length == 20 && rows.Reads == 240,
+            "clamped last page without rescan");
+        var replacement = new CountingDiagnostics(Enumerable.Range(0, 120)
+            .Select(i => "same diagnostic " + i).ToArray());
+        try { _ = page(replacement, 0, default); Check(false, "replacement refused"); }
+        catch (InvalidOperationException) { Check(replacement.Reads == 0, "different list refused before reads"); }
+        using CancellationTokenSource stop = new();
+        stop.Cancel();
+        try { _ = page(rows, 0, stop.Token); Check(false, "cancel refused"); }
+        catch (OperationCanceledException) { Check(rows.Reads == 240, "cancelled page performs no reads"); }
+
+        var unfiltered = create(rows, "", default);
+        Check(rows.Reads == 240, "unfiltered index requires no corpus scan");
+        Check(unfiltered(rows, 1, default).Rows[0].Index == 50 && rows.Reads == 290,
+            "unfiltered page direct access");
+        return count;
+    }
+
+    private sealed class CountingDiagnostics(string[] values) : IReadOnlyList<string>
+    {
+        internal int Reads { get; private set; }
+        public int Count => values.Length;
+        public string this[int index]
+        {
+            get { Reads++; return values[index]; }
+        }
+        public IEnumerator<string> GetEnumerator() =>
+            ((IEnumerable<string>)values).GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
 }
