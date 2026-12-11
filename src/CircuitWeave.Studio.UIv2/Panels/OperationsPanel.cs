@@ -33,7 +33,7 @@ internal sealed class OperationsPanel : Component<OperationsProps>
             TextBlock(L("OPERATIONS / LANE OBSERVATIONS", "ОПЕРАЦИИ / СОСТОЯНИЯ")).Bold().FontSize(12),
             snapshot.Rows.Count == 0
                 ? TextBlock(L("No observed tool or physical operation.", "Нет наблюдаемых инструментальных операций."))
-                : ForEach(snapshot.Rows, row =>
+                : VStack(3, ForEach(snapshot.Rows, row =>
                 {
                     bool canCancel = row.CanRequestCancel && Props.RequestCancel is not null;
                     string subject = DiagnosticPresentation.Preview(row.Subject ?? "", 100);
@@ -63,7 +63,7 @@ internal sealed class OperationsPanel : Component<OperationsProps>
                                 "Очистка не подтверждена; проверьте хост. Повторный запуск не разрешён."))
                                 .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap).FontSize(11) : Empty())
                         .WithKey(row.Lane.ToString());
-                }),
+                })),
             TextBlock(L("Lane observations only; no publication or qualification claim.",
                 "Только состояния операций; без утверждения о публикации или квалификации."))
                 .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap));

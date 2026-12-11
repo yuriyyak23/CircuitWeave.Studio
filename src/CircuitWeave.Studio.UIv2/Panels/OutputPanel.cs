@@ -17,7 +17,7 @@ internal sealed record OutputProps(StudioWorkspaceSession? Session, string Messa
 internal sealed class OutputPanel : Component<OutputProps>
 {
     private sealed record Draft(object? Scope, string Query);
-    private sealed record Filter(object? Scope, string Query, int Page);
+    private sealed record Filter(object? Scope, string Query, int Page, long Generation = 0);
     private sealed record Request(StudioWorkspaceSession Session, string Query, int Page);
     private sealed record Result(Request Request, DiagnosticDisplayPage? Page, string? Error);
 
@@ -36,9 +36,10 @@ internal sealed class OutputPanel : Component<OutputProps>
 
         string query = ReferenceEquals(filter.Scope, scope) ? filter.Query : "";
         int pageIndex = ReferenceEquals(filter.Scope, scope) ? filter.Page : 0;
+        long generation = ReferenceEquals(filter.Scope, scope) ? filter.Generation : 0;
         string searchText = ReferenceEquals(draft.Scope, scope) ? draft.Query : "";
         Request? request = UseMemo(() => session is null ? null : new Request(session, query, pageIndex),
-            scope, query, pageIndex);
+            scope, query, pageIndex, generation);
 
         UseEffect(() =>
         {
@@ -95,15 +96,17 @@ internal sealed class OutputPanel : Component<OutputProps>
             string bounded = DiagnosticPresentation.BoundQuery(text);
             setDraft(new Draft(scope, bounded));
             string next = bounded.Trim();
-            if (next != query || pageIndex != 0) _activeRequest = null;
-            setFilter(new Filter(scope, next, 0));
+            // A same-query Find is also an explicit retry after an unavailable
+            // or rejected delivery. Retire the prior request before rerender.
+            _activeRequest = null;
+            setFilter(new Filter(scope, next, 0, generation + 1));
         }
         void Go(int index)
         {
             if (!ResultCurrent() || result?.Page is not { } page || index < 0 ||
                 index >= page.PageCount || index == pageIndex) return;
             _activeRequest = null;
-            setFilter(new Filter(scope, query, index));
+            setFilter(new Filter(scope, query, index, generation + 1));
         }
 
         Element Diagnostics()
@@ -139,7 +142,7 @@ internal sealed class OutputPanel : Component<OutputProps>
             return VStack(3,
                 TextBox(searchText, value =>
                 {
-                    if (SessionCurrent()) setDraft(new Draft(scope, DiagnosticPresentation.BoundQuery(value)));
+                    if (RequestCurrent()) setDraft(new Draft(scope, DiagnosticPresentation.BoundQuery(value)));
                 }, placeholderText: L("Search diagnostic text", "Поиск по тексту диагностики"))
                     .AutomationName(L("Search published diagnostics", "Поиск по диагностикам публикации")),
                 HStack(4,
