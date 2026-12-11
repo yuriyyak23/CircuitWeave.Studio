@@ -1,6 +1,30 @@
 # 09 — Живая матрица остатка и доказательств
 
-## Checkpoint · 2026-12-12 UTC · GitHub review
+## Post-merge code review · 2026-12-11 UTC
+
+Studio `bf3fa8169bc67a60878c3faa27b1e399f83edf1b`, tree `77f64a7af15a22eb941ed878b75aa2a19a50d6a2`; Core `4e63e4fb995906f4b5d0f14f380a015b0fe70ef2`; HB `30a230584249baeb53481a320b131bedbc1901c3`. #264 merged at bd6ffbc9203acaa42001b796a03300132b06d458. Compared each PR file's blob SHA with the recursive tree; 23/23 exact matches across these disjoint PRs, no overwrite of their changed files at this head. This is byte-retention evidence, not proof of correct behavior.
+
+| PR / existing scope | Reviewed merged implementation | Evidence / next check |
+|---|---|---|
+| #263 / UX2,NATIVE-01 | Reload harness fixed viewport, exact pin rechecks outside timer, failed sample phase, no false summary | 1/1 blob retained; compiled/executed at combined SHA not established. QA native NotRun. |
+| #264 / AUD-01,ACCEPT-01 | Existing 08/09/11 coordination changes | 3/3 retained; no I/R grant. |
+| #265 / UX1 | Bilingual UiStrings and AccessibleLabels + CommonUiLocalizationSmoke | 3/3 retained; test source not invoked by shared smoke Program. BASE #154; consumer localization wiring outstanding. |
+| #266 / S02,UX2 | Bounded matrix order/page memoization and captured revision guard | 3/3 retained; BindingMatrixChecks registered. Combined CI pending; native speedup unmeasured. |
+| #267 / S07,UX2 | Exact-reference/revision/freshness memo of inert projections | 3/3 retained; EvidenceS07Smoke registered. No authority change or measured latency claim. |
+| #268 / UX1,STATE-02 | Direct Settings categories and bounded bilingual search, save/close via existing callbacks | 3/3 retained; SettingsLocalizationSmoke registered. Native old wizard selectors incompatible; Apply/dirty/stale-write remains separate. |
+| #269 / UX1,UX2 | Bounded paged Explorer search, cancellation/current session delivery, isolated smoke project | 4/4 retained; neither inspected workflow invokes standalone smoke. Dispatch rejection not classified; owner review required. |
+| #270 / UX1,UX2 | Passive tool catalog/pin join with search, readiness and sorting | 3/3 retained; ToolCenterLayoutSmoke registered. Localization/memo refinement separate, no execution permission. |
+
+Exact combined [Windows run 48890572573](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/48890572573) and [external run 48890572539](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/48890572539) remained queued/incomplete at observation; external Windows contracts job started, other jobs pending. Other queued/cancelled runs are not acceptance. Prior ff40705b Windows 48889171796 Passed, external 48889171903 cancelled; do not transfer. Core/HB read-only pins unchanged, prior CI blockers remain open. No build/test/native execution initiated by this reviewer.
+
+Source-level cross-slice findings (not reproduced runtime failures):
+- QA: [SettingsSetupPage L162–207](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/bf3fa8169bc67a60878c3faa27b1e399f83edf1b/src/CircuitWeave.Studio.UIv2/Settings/SettingsSetupPage.cs#L162-L207) replaced wizard; [BlockedModePreferenceScenario L120–143](https://github.com/yuriyyak23/CircuitWeave.Studio/blob/bf3fa8169bc67a60878c3faa27b1e399f83edf1b/tests/CircuitWeave.Studio.UIv2.NativeE2E/BlockedModePreferenceScenario.cs#L120-L143), L171–174 and L477–489 still call next/previous and require old step labels. Native registration still lacks explicit HWIR/startup/unmapped-definition helpers. Preserve original negative coverage during adaptation.
+- SHELL: MainMenuBar L33–36 presents unavailable commands; ShellPalettePanel L45–56 executes first match regardless of button enablement (L81–86). StudioRoot L1921–1961 still guards refresh/cancel; this is a presentation mismatch, not a bypass. StatusBar L8–21 still hardcodes EN despite #265 helpers; coordinate language and QA selectors. StudioRoot L1998–2055 cancellation/drain may short-circuit remaining owners on exception or await indefinitely; L1257–1296 physical dispatcher rejection does not classify terminal result. Existing LIFE owner must address, preserve quarantine.
+- BASE: CommonUiLocalizationSmoke not invoked from shared UIv2.Smoke Program. Standalone ProjectExplorer.Smoke not invoked in ui-v2-windows.yml or external-tools-gates.yml. Compilation and registration are not execution. EXT15 2.7.0/2.7.2 mismatch remains prior failure; exact combined packaging pending.
+
+All six owner handoffs actually posted to existing GitHub threads; links in 11. No new issue/backlog, no production write, no native or producer gate promotion.
+
+## Historical checkpoint · 2026-12-12 · prior GitHub review
 
 Read-only review before docs PR; no native execution or independently rerun producer evidence. Exact refs at observation: Studio `ff40705b8ae979a6281e3766e40231fe02562fe9` (tree `fbf951cd8487913a3c24ebe65dec735f4febc6af`), Core `4e63e4fb995906f4b5d0f14f380a015b0fe70ef2`, HB `30a230584249baeb53481a320b131bedbc1901c3`. Studio advanced one docs-only commit from `745b3516043d91f356538a64096cbe29d31e375b`; [Windows](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/48889171796) and [external](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/48889171903) were both in progress at observation. Do not copy previous PASS or Failed to this head.
 

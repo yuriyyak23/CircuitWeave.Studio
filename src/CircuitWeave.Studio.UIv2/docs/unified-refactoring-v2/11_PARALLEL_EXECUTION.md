@@ -2,7 +2,22 @@
 
 **Статус:** детализация существующего плана для review; не ADR, не новый реестр, не разрешение запуска. [08](08_EXECUTION_AND_ACCEPTANCE.md) — единственный backlog; [09](09_TRACEABILITY.md) — evidence; [Mode execution](../mode-activation/07_EXECUTION_AND_TRACEABILITY.md) — D/I/R и ownership. R0–R6, U0–U8, F0–F5, все 22 UI-ID и A0–A8 сохраняются. Ни один PASS не переносится между SHA/host/scope.
 
-## UX handoffs · 2026-12-12 · D-only proposals
+## Post-merge owner handoffs · 2026-12-11 UTC
+
+#264 and #263/#265–270 merged; current pinned review base `bf3fa8169bc67a60878c3faa27b1e399f83edf1b` / tree `77f64a7af15a22eb941ed878b75aa2a19a50d6a2`. Exact 23 retained blobs and scoped findings in [09](09_TRACEABILITY.md#post-merge-code-review--2026-12-11-utc). The following are handoffs within the existing work packages, **not new backlog IDs or confirmed write reservations**. They were posted in the existing coordination threads. At final pre-write check #271 (S01 layout) and #272 (DESIGN tokens/localization) open; their file sets do not overlap this docs PR. They do constrain source/test reservations; no duplicate implementation.
+
+| Existing owner / recipient | Next code slice and shared boundary | Handoff |
+|---|---|---|
+| SHELL / STATE-LIFE | Common pure command availability for menu/palette keyboard/button, existing root guards; exception-safe independent cancellation and bounded shutdown, no worker UI calls; Settings dirty/Apply/close semantics separately | [#134](https://github.com/yuriyyak23/CircuitWeave.Studio/issues/134#issuecomment-7637464799) |
+| BASE | Shared smoke registration for CommonUiLocalizationSmoke and standalone Explorer command in applicable CI; preserve all assertions and exact existing registration | [#154](https://github.com/yuriyyak23/CircuitWeave.Studio/issues/154#issuecomment-7637465620) |
+| QA + BASE | Adapt old wizard UIA to direct categories, preserve EN/RU draft/picker/invalid-byte/focus coverage; register explicit startup/F12/HWIR helpers without default dispatch | [#172](https://github.com/yuriyyak23/CircuitWeave.Studio/issues/172#issuecomment-7637466479) |
+| DESIGN + SHELL | Consume accepted bilingual helpers in status props/callsite, coordinate #272 and QA; preserve exact producer codes, accepted/requested distinction, invariant revision | [#262](https://github.com/yuriyyak23/CircuitWeave.Studio/issues/262#issuecomment-7637467257) |
+| BASE / release | Align EXT15 exact SDK identity and custody with current pin, no wildcard or downgrade; positive/negative selector tests and actual candidate build | [#191](https://github.com/yuriyyak23/CircuitWeave.Studio/issues/191#issuecomment-7637467976) |
+| WORKSPACE, TOOL, P/E/Q via existing owner | Explorer dispatcher rejection/retired request tests; passive Tool Center localization and bounded immutable memo; local stage content-first review, exact identity and measured bounds | [#200](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/200#issuecomment-7637468726) |
+
+COORD and actual owner confirm exact paths and base before any production write. Shared Program, workflow, StudioRoot, localization/tokens stay serialized with their owners. No production PR on behalf of another owner. D independent work may proceed only with applicable reservation; A0–A8 and D-008 remain unchanged. Current combined CI pending, native NotRun. Next reconciliation after actual merged SHA and CI, not PR status alone.
+
+## UX handoffs · 2026-12-12 · D-only proposals (previous snapshot)
 
 Base Studio `ff40705b8ae979a6281e3766e40231fe02562fe9` / tree `fbf951cd8487913a3c24ebe65dec735f4febc6af`; upstream pins and CI observations in [09](09_TRACEABILITY.md). Existing COORD/SHELL/CONTRACT/BASE/P/E/Q/QA roles remain authoritative. No new owner, backlog or gate. At observation no open PRs; 20 open reservation issues remain, including #134, #191, #172/#182, #202/#212/#221/#243, #233/#251, #183; #200 contains earlier handoffs. An open issue does not establish an active lock, a merged PR does not release a reservation automatically. The following candidate path sets are **not reservations**; COORD and relevant owner must confirm exact file/test paths, base SHA, shared seam and applicable gate before write. Recheck all current PR files and comments immediately before write/publication. One writer per shared file; do not claim a mutex.
 
