@@ -57,6 +57,34 @@ internal sealed record DiagnosticDisplayPage(int Total, int Matches, int Scanned
     internal bool HasNext => PageIndex + 1 < PageCount;
 }
 
+// A single query index over one exact admitted diagnostics list. The array
+// stays private; paging never re-scans the search corpus or holds preview strings.
+internal sealed class DiagnosticSearchIndex
+{
+    private readonly IReadOnlyList<string> _source;
+    private readonly int[]? _matches;
+
+    internal DiagnosticSearchIndex(IReadOnlyList<string> source, int total,
+        int[]? matches, int scanned, bool searchComplete)
+    {
+        _source = source;
+        _matches = matches;
+        Total = total;
+        Scanned = scanned;
+        SearchComplete = searchComplete;
+    }
+
+    internal int Total { get; }
+    internal int Matches => _matches?.Length ?? Total;
+    internal int Scanned { get; }
+    internal bool SearchComplete { get; }
+
+    internal bool MatchesSource(IReadOnlyList<string> source) =>
+        ReferenceEquals(_source, source) && source.Count == Total;
+
+    internal int SourceIndex(int match) => _matches is null ? match : _matches[match];
+}
+
 // Only admitted in-memory diagnostic strings are read. No file reads, parsing,
 // severity guesses, source mapping, or execution authority.
 internal static class DiagnosticPresentation
@@ -72,27 +100,22 @@ internal static class DiagnosticPresentation
         query is null ? "" : query[..Math.Min(query.Length, QueryLimit)];
 
     internal static DiagnosticDisplayPage Read(IReadOnlyList<string> diagnostics, string? query,
-        int requestedPage, CancellationToken token = default)
+        int requestedPage, CancellationToken token = default) =>
+        ReadPage(diagnostics, BuildIndex(diagnostics, query, token), requestedPage, token);
+
+    internal static DiagnosticSearchIndex BuildIndex(IReadOnlyList<string> diagnostics, string? query,
+        CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(diagnostics);
         token.ThrowIfCancellationRequested();
         string needle = BoundQuery(query).Trim();
         int total = diagnostics.Count;
-        int page = Math.Clamp(requestedPage, 0, total == 0 ? 0 : (total - 1) / PageSize);
-        int start = page * PageSize;
-        List<DiagnosticDisplayRow> rows = new(PageSize);
         if (needle.Length == 0)
-        {
-            for (int i = start; i < total && rows.Count < PageSize; i++)
-            {
-                token.ThrowIfCancellationRequested();
-                rows.Add(new(i, Preview(diagnostics[i])));
-            }
-            return new(total, total, 0, true, page, rows.AsReadOnly());
-        }
+            return new(diagnostics, total, null, 0, true);
 
-        int scanned = 0, characters = 0, matches = 0;
+        int scanned = 0, characters = 0;
         bool complete = true;
+        List<int> matches = [];
         for (int i = 0; i < total && i < SearchRowLimit; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -102,14 +125,33 @@ internal static class DiagnosticPresentation
             characters += length;
             scanned++;
             if (length != value.Length) complete = false;
-            if (value.AsSpan(0, length).IndexOf(needle.AsSpan(), StringComparison.OrdinalIgnoreCase) < 0)
-                continue;
-            if (matches >= start && rows.Count < PageSize)
-                rows.Add(new(i, Preview(value)));
-            matches++;
+            if (value.AsSpan(0, length).IndexOf(needle.AsSpan(), StringComparison.OrdinalIgnoreCase) >= 0)
+                matches.Add(i);
         }
         token.ThrowIfCancellationRequested();
-        return new(total, matches, scanned, complete && scanned == total, page, rows.AsReadOnly());
+        return new(diagnostics, total, matches.ToArray(), scanned, complete && scanned == total);
+    }
+
+    // Only the original exact list is eligible for reuse. The owner additionally
+    // binds the index to the accepted session/revision and query. No trust cache.
+    internal static DiagnosticDisplayPage ReadPage(IReadOnlyList<string> diagnostics,
+        DiagnosticSearchIndex index, int requestedPage, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!index.MatchesSource(diagnostics))
+            throw new InvalidOperationException("Diagnostic search index belongs to a different snapshot.");
+        int matches = index.Matches;
+        int page = Math.Clamp(requestedPage, 0, matches == 0 ? 0 : (matches - 1) / PageSize);
+        int start = page * PageSize;
+        List<DiagnosticDisplayRow> rows = new(PageSize);
+        for (int i = start; i < matches && rows.Count < PageSize; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            int original = index.SourceIndex(i);
+            rows.Add(new(original, Preview(diagnostics[original])));
+        }
+        token.ThrowIfCancellationRequested();
+        return new(index.Total, matches, index.Scanned, index.SearchComplete, page, rows.AsReadOnly());
     }
 
     // Do not allocate a normalized copy of an arbitrarily large diagnostic.
@@ -125,6 +167,10 @@ internal static class DiagnosticPresentation
             char c = value[scanned++];
             if (!char.IsControl(c) || c is '\n' or '\t') text.Append(c);
         }
+        // A bounded preview must not split a valid UTF-16 surrogate pair.
+        if (scanned < value.Length && text.Length > 0 &&
+            char.IsHighSurrogate(text[text.Length - 1]) && char.IsLowSurrogate(value[scanned]))
+            text.Length--;
         return scanned < value.Length ? text.ToString() + "… [preview truncated]" : text.ToString();
     }
 }
