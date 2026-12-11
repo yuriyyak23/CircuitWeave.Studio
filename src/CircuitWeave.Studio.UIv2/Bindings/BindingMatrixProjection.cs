@@ -71,6 +71,10 @@ public sealed record BindingRowSelection(ArtifactDocumentIdentity Document, stri
     }
 }
 
+/// <summary>A bounded page of sorted authoring rows; not hardware evidence.</summary>
+public sealed record BindingMatrixPage(int MatchCount, int PageCount, int Index,
+    IReadOnlyList<BindingMatrixRow> Rows);
+
 /// <summary>
 /// Bounded, side-effect-free presentation of an already inspected typed v0.2 report.
 /// No "verified"/"resolved" status is accepted from the authoring document.
@@ -210,6 +214,46 @@ public static class BindingMatrixProjection
         string? providerVersion = null, bool exactVersion = false)
     {
         ArgumentNullException.ThrowIfNull(rows);
+        return OrderMatches(rows, query, status, sort, provider, descending, reasonCode,
+                exactProvider, providerVersion, exactVersion)
+            .Skip((int)Math.Min((long)Math.Max(0, page) * PageSize, int.MaxValue))
+            .Take(PageSize).ToArray();
+    }
+
+    /// <summary>Prepare bounded rows once for the exact snapshot and filter/sort inputs.</summary>
+    public static IReadOnlyList<BindingMatrixRow> PrepareRows(BindingMatrixSnapshot? snapshot,
+        string? query, string? status, string? sort, string? provider = null,
+        bool descending = false, string? reasonCode = null, bool exactProvider = false,
+        string? providerVersion = null, bool exactVersion = false)
+    {
+        if (snapshot is null || snapshot.Availability != BindingMatrixAvailability.Inspected ||
+            snapshot.Rows.Count > MaxRows)
+            return Array.Empty<BindingMatrixRow>();
+        return OrderMatches(snapshot.Rows, query, status, sort, provider, descending,
+            reasonCode, exactProvider, providerVersion, exactVersion).ToArray();
+    }
+
+    /// <summary>Clamp the displayed page without filtering or sorting again.</summary>
+    public static BindingMatrixPage GetPage(IReadOnlyList<BindingMatrixRow> ordered, int page)
+    {
+        ArgumentNullException.ThrowIfNull(ordered);
+        if (ordered.Count > MaxRows)
+            return new(0, 1, 0, Array.Empty<BindingMatrixRow>());
+        int count = ordered.Count;
+        int pages = Math.Max(1, (count + PageSize - 1) / PageSize);
+        int index = Math.Clamp(page, 0, pages - 1);
+        int start = index * PageSize;
+        var visible = new BindingMatrixRow[Math.Min(PageSize, count - start)];
+        for (int i = 0; i < visible.Length; i++)
+            visible[i] = ordered[start + i];
+        return new(count, pages, index, visible);
+    }
+
+    private static IOrderedEnumerable<BindingMatrixRow> OrderMatches(
+        IReadOnlyList<BindingMatrixRow> rows, string? query, string? status, string? sort,
+        string? provider, bool descending, string? reasonCode, bool exactProvider,
+        string? providerVersion, bool exactVersion)
+    {
         IEnumerable<BindingMatrixRow> filtered = Matches(rows, query, status, provider,
             reasonCode, exactProvider, providerVersion, exactVersion);
         IOrderedEnumerable<BindingMatrixRow> ordered = sort switch
@@ -239,9 +283,7 @@ public static class BindingMatrixProjection
                 ? filtered.OrderByDescending(r => r.Source, StringComparer.Ordinal)
                 : filtered.OrderBy(r => r.Source, StringComparer.Ordinal)
         };
-        return ordered.ThenBy(r => r.BindingId, StringComparer.Ordinal)
-            .Skip((int)Math.Min((long)Math.Max(0, page) * PageSize, int.MaxValue))
-            .Take(PageSize).ToArray();
+        return ordered.ThenBy(r => r.BindingId, StringComparer.Ordinal);
     }
 
     public static int Count(IReadOnlyList<BindingMatrixRow> rows,
