@@ -39,6 +39,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     private CancellationTokenSource? _gtkWaveOperation;
     private GtkWaveUiScope? _gtkWaveScope;
     private GtkWaveUiScope? _gtkWaveSelectionScope;
+    private GtkWavePreviewSelection? _gtkWaveActiveSelection;
     private sealed record Prepared(StudioWorkspaceSession Session, long Revision,
         WaveformPreviewIndex Index, WaveformSignalHierarchy Hierarchy);
     private const int SignalColumnWidth = 225;
@@ -134,6 +135,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             setGtkWaveDiagnostic(null);
             setGtkWaveBusy(_gtkWaveOperation is not null);
             _gtkWaveSelectionScope = null;
+            _gtkWaveActiveSelection = null;
             _gtkWaveOperation?.Cancel();
             setBookmarks([]);
             setRangeStart(null);
@@ -208,6 +210,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         {
             _gtkWaveOperation?.Cancel();
             _gtkWaveSelectionScope = null;
+            _gtkWaveActiveSelection = null;
             setGtkWaveSelection(null);
             setGtkWaveDiagnostic(null);
             setGtkWaveBusy(_gtkWaveOperation is not null);
@@ -215,6 +218,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             {
                 if (ReferenceEquals(_gtkWaveScope, gtkWaveScope)) _gtkWaveScope = null;
                 _gtkWaveSelectionScope = null;
+                _gtkWaveActiveSelection = null;
                 _gtkWaveOperation?.Cancel();
             };
         }, new object?[] { gtkWaveScope });
@@ -227,6 +231,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             !busy && GtkWaveUiScope.CanStart(gtkWaveScope, _gtkWaveScope, _gtkWaveOperation);
         bool gtkWavePreviewCurrent = gtkWaveScope is not null &&
             ReferenceEquals(_gtkWaveSelectionScope, gtkWaveScope) &&
+            ReferenceEquals(_gtkWaveActiveSelection, gtkWaveSelection) &&
             GtkWaveActionPolicy.IsCurrent(gtkWaveSelection, session, revision, Props.Stale, artifact, toolProfile);
 
         bool OwnGtkWave(CancellationTokenSource operation) => CurrentGtkWave() &&
@@ -236,7 +241,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             if (ReferenceEquals(_gtkWaveOperation, operation))
             {
                 _gtkWaveOperation = null;
-                if (_gtkWaveScope is not null) setGtkWaveBusy(false);
+                if (_exportMounted) setGtkWaveBusy(false);
             }
             operation.Dispose();
         }
@@ -253,6 +258,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             {
                 setGtkWaveBusy(true);
                 _gtkWaveSelectionScope = null;
+                _gtkWaveActiveSelection = null;
                 setGtkWaveSelection(null);
                 setGtkWaveDiagnostic("Checking the exact GTKWave runtime and VCD bytes; no process will be launched.");
                 ViewerOpenResult result = await prepare(session, revision, artifact.AbsolutePath,
@@ -266,8 +272,9 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 if (result.Preview is { } preview)
                 {
                     _gtkWaveSelectionScope = gtkWaveScope;
-                    setGtkWaveSelection(new GtkWavePreviewSelection(session, revision,
-                        artifact.Artifact.Id, artifact.ActualSha256, gtkWaveProfileIdentity, preview));
+                    _gtkWaveActiveSelection = new GtkWavePreviewSelection(session, revision,
+                        artifact.Artifact.Id, artifact.ActualSha256, gtkWaveProfileIdentity, preview);
+                    setGtkWaveSelection(_gtkWaveActiveSelection);
                 }
                 setGtkWaveDiagnostic(result.Diagnostic);
             }
@@ -282,6 +289,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             if (!gtkWavePreviewCurrent || !CurrentGtkWave() ||
                 !GtkWaveUiScope.CanStart(gtkWaveScope, _gtkWaveScope, _gtkWaveOperation) ||
                 gtkWaveSelection is null || session is null ||
+                !ReferenceEquals(_gtkWaveSelectionScope, gtkWaveScope) ||
+                !ReferenceEquals(_gtkWaveActiveSelection, gtkWaveSelection) ||
                 !GtkWaveActionPolicy.IsCurrent(gtkWaveSelection, Props.Session, Props.Revision,
                     Props.Stale, artifact, toolProfile) || Props.OpenGtkWave is not { } open) return;
             GtkWavePreviewSelection selection = gtkWaveSelection;
@@ -292,6 +301,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 setGtkWaveBusy(true);
                 // The exact reviewed preview is one UI intent; a new action requires preparation.
                 _gtkWaveSelectionScope = null;
+                _gtkWaveActiveSelection = null;
                 setGtkWaveSelection(null);
                 setGtkWaveDiagnostic("Opening the exact reviewed VCD in the pinned GTKWave profile…");
                 ViewerOpenResult result = await open(session, revision, selection.Preview, operation.Token);
