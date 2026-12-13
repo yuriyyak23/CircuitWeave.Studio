@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "cwstudio.project/v1",
+  "projectId": "synthetic-8080-style-alu-u4-20261213",
+  "title": "8080-style six-output ALU — SyntheticOnly / CandidateOnly",
+  "defaultGraphArtifactId": "alu-hwir",
+  "artifacts": [
+    {
+      "id": "alu-hwir",
+      "kind": "hardwareIr",
+      "relativePath": "artifacts/canonical.hwir.json",
+      "mediaType": "application/json",
+      "sha256": "95e65ea34bef0dc845cc5943487751a9f7427e9a8ec67d46462698730bb3a43e",
+      "byteLength": 66178
+    },
+    {
+      "id": "alu-rtl",
+      "kind": "systemVerilog",
+      "relativePath": "artifacts/candidate.sv",
+      "mediaType": "text/x-systemverilog",
+      "sha256": "27e8525b81d98d2c0d1c957714485936537ab7695963cd0081b031012d65caa3",
+      "byteLength": 1557
+    }
+  ]
+}

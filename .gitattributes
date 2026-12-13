@@ -14,6 +14,9 @@ samples/HybridCPU/hybridcpu.concept.graph.json text eol=lf
 samples/HybridCPU/studio.project.json text eol=lf
 samples/HybridCPU/CSharpSample/sample-source-inventory.json -text !eol
 samples/HybridCPU/CSharpSample/sample-captured-sources.json -text !eol
+samples/ALU8080/artifacts/** -text !eol
+# The pinned CIRCT candidate preserves its generated final blank line.
+samples/ALU8080/artifacts/candidate.sv whitespace=-blank-at-eof
 
 ###############################################################################
 # Set default behavior for command prompt diff.
