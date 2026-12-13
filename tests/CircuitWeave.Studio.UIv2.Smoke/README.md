@@ -20,3 +20,13 @@ dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke/CircuitWeave.Studio.UI
 ```
 
 The run passed 19 checks. [Log](../../TempEnv/gethigh-r3-lastgood-smoke-20261211-r4/run.log) is 9,261 B / SHA-256 `a6b14e7b40d513dcf82bc94ff44a5947a90a1f4635fa87dad668e3d1ff9da07c`; it includes 16 pre-existing nullable compiler warnings from the wider smoke project, followed by the targeted passes. `Program.cs` is 91,077 B / SHA-256 `0855b7386e8102634e9c7ea7336bbdcad0d7d21f671afb64bdd6eaabcb66508e`; `WorkspaceLoadCoordinatorSmoke.cs` is 48,348 B / SHA-256 `f40b1acc94017e23a52f1c5db610dbb4b60606bc12913bad957b14ba27811174`.
+
+## Synthetic ALU ordinary import
+
+Run the ordinary UIv2 project route against the pinned SyntheticOnly ALU package (Core artifacts, shared workspace path):
+
+```powershell
+dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke/CircuitWeave.Studio.UIv2.Smoke.csproj -c Release -- --synthetic-alu-ordinary-import C:\Users\Yuriy\Desktop\CircuitWeave-main\artifacts\csharp-hls\studio-import\20261213-synthetic-alu-uiv2-r1\studio.project.json
+```
+
+This checks normal manifest loading, selected `module:synthetic_alu` graph and `StructuralOnly` trust, byte pins, digest refusal and in-memory last accepted state retention. The [package notes and pins](../../../CircuitWeave-main/artifacts/csharp-hls/studio-import/20261213-synthetic-alu-uiv2-r1/README.md) and [run receipt](../../../CircuitWeave-main/artifacts/csharp-hls/studio-import/20261213-synthetic-alu-uiv2-r1/loader-verification/receipt.json) are cross-repository diagnostic artifacts. They make no actual 8080, RTL lineage, publication, qualification or native GUI claim.
