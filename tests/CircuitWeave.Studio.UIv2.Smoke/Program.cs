@@ -34,7 +34,7 @@ bool freshGetValueRetention = args.Length == 4 && args[0] == "--fresh-getvalue-r
 bool acceptedWorkspaceStateOnly = args.Length == 1 && args[0] == "--accepted-workspace-state";
 bool traceabilityPublication = args.Length == 2 && args[0] == "--traceability-publication";
 bool csharpHlsPublicationHandoff = args.Length == 1 && args[0] == "--csharp-hls-publication-handoff";
-bool syntheticAluOrdinaryImport = args.Length == 2 && args[0] == "--synthetic-alu-ordinary-import";
+bool syntheticAluOrdinaryImport = (args.Length is 1 or 2) && args[0] == "--synthetic-alu-ordinary-import";
 if (args.Length != 0 && !syntheticAluOrdinaryImport && !traceabilityPublication && !csharpHlsPublicationHandoff && !acceptedWorkspaceStateOnly && !workspaceLoadCoordinatorOnly && !freshGetHighLastGood && !freshGetValueRetention && !physicalOperationStateOnly && !toolOperationStateOnly && !ownedOperationStateOnly && !runPolicyCompatibilityOnly && !processIsolationReceiptOnly)
 {
     throw new ArgumentException("Usage: run without arguments for contract fixtures, --accepted-workspace-state for isolated UI-STATE-03 checks, --workspace-load-coordinator for isolated UI-STATE-04 checks, --fresh-gethigh-r3-last-good <studio.project.json> <loader-receipt.json> <new-isolation-root> for pinned r3 refusal/cancellation retention checks, --physical-operation-state for isolated UI-STATE-05 checks, --tool-operation-state for isolated UI-STATE-06 checks, --owned-operation-state for isolated UI-STATE-07 checks, --run-policy-compatibility for isolated UI-MODE-01/UI-COMPAT-01 checks, --csharp-hls-publication-handoff for project-open handoff checks, --synthetic-alu-ordinary-import <studio.project.json> for SyntheticOnly structural import/refusal checks, or --traceability-publication <studio.project.json> to inspect a real publication through StudioWorkspaceLoader and TraceabilityProjector.");
@@ -61,7 +61,9 @@ if (processIsolationReceiptOnly)
 
 if (syntheticAluOrdinaryImport)
 {
-    Console.WriteLine($"SyntheticOnly ALU ordinary UIv2 import smoke passed: {await SyntheticAluOrdinaryImportSmoke.RunAsync(args[1])} checks.");
+    string projectPath = args.Length == 2 ? args[1] :
+        Path.Combine(AppContext.BaseDirectory, "Fixtures", "SyntheticAlu", "studio.project.json");
+    Console.WriteLine($"SyntheticOnly ALU ordinary UIv2 import smoke passed: {await SyntheticAluOrdinaryImportSmoke.RunAsync(projectPath)} checks.");
     return;
 }
 

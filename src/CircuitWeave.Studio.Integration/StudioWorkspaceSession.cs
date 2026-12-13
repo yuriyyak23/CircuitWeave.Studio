@@ -62,7 +62,8 @@ public sealed record StudioWorkspaceSession(
     IReadOnlyList<StudioYosysNetlistPreview>? YosysNetlistPreviews = null,
     StudioCSharpHlsDesignIndex? CSharpHlsDesignIndex = null,
     string? ProjectManifestSha256 = null,
-    StudioCSharpHlsProducerReceipt? CSharpHlsProducerReceipt = null)
+    StudioCSharpHlsProducerReceipt? CSharpHlsProducerReceipt = null,
+    StudioSyntheticAluExperiment? SyntheticAluExperiment = null)
 {
     /// <summary>
     /// Whether every admitted artifact was pinned by the publication manifest. This describes

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "cwstudio.project/v1",
+  "projectId": "synthetic-alu-carry-uiv2-20261213-r1",
+  "title": "SyntheticOnly 8-bit ALU with carry — UIv2 structural import",
+  "defaultGraphArtifactId": "synthetic-alu-hwir",
+  "artifacts": [
+    {
+      "id": "synthetic-alu-hwir",
+      "kind": "hardwareIr",
+      "relativePath": "alu-multi-output.hwir.json",
+      "mediaType": "application/json",
+      "sha256": "b93885cc4d2a593c9115c1351637ceef264f39c4550afa286320a7215db25125",
+      "byteLength": 4400
+    }
+  ]
+}

@@ -67,4 +67,17 @@ public sealed record StudioProjectManifest(
     IReadOnlyList<StudioArtifactReference> Artifacts,
     string? DefaultGraphArtifactId = null);
 
+/// <summary>
+/// Read-only, byte-bound summary for the synthetic ALU8080 sample experiment.
+/// These fields describe inspected bundle contents and never raise graph trust.
+/// </summary>
+public sealed record StudioSyntheticAluExperiment(
+    string Scope, string Qualification, string Admission,
+    string RequestedMode, string EffectiveMode,
+    string SourceToRtl, string ActualOpsAdc,
+    string RunId, string Top, string RequestSha256, string ValidatorDigest,
+    string Checks, IReadOnlyList<string> ArtifactPaths,
+    int VerifiedArtifactCount, int DeclaredArtifactCount,
+    string ManifestSha256);
+
 public sealed record StudioSelection(string? NodeId, string? SignalId, string? SourcePath);

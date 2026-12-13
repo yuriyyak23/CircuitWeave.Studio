@@ -23,10 +23,28 @@ The run passed 19 checks. [Log](../../TempEnv/gethigh-r3-lastgood-smoke-20261211
 
 ## Synthetic ALU ordinary import
 
-Run the ordinary UIv2 project route against the pinned SyntheticOnly ALU package (Core artifacts, shared workspace path):
+Run the ordinary UIv2 project route against the tracked [SyntheticOnly ALU fixture](Fixtures/SyntheticAlu/studio.project.json). The smoke copies it into an isolated temporary package before import:
 
 ```powershell
-dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke/CircuitWeave.Studio.UIv2.Smoke.csproj -c Release -- --synthetic-alu-ordinary-import C:\Users\Yuriy\Desktop\CircuitWeave-main\artifacts\csharp-hls\studio-import\20261213-synthetic-alu-uiv2-r1\studio.project.json
+dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke/CircuitWeave.Studio.UIv2.Smoke.csproj -c Release -- --synthetic-alu-ordinary-import
 ```
 
-This checks normal manifest loading, selected `module:synthetic_alu` graph and `StructuralOnly` trust, byte pins, digest refusal and in-memory last accepted state retention. The [package notes and pins](../../../CircuitWeave-main/artifacts/csharp-hls/studio-import/20261213-synthetic-alu-uiv2-r1/README.md) and [run receipt](../../../CircuitWeave-main/artifacts/csharp-hls/studio-import/20261213-synthetic-alu-uiv2-r1/loader-verification/receipt.json) are cross-repository diagnostic artifacts. They make no actual 8080, RTL lineage, publication, qualification or native GUI claim.
+This checks normal manifest loading, selected `module:synthetic_alu` graph and `StructuralOnly` trust, byte pins, digest refusal and in-memory last accepted state retention. The tracked HWIR fixture is byte-identical to the [Core artifact package](../../../CircuitWeave-main/artifacts/csharp-hls/studio-import/20261213-synthetic-alu-uiv2-r1/README.md). The default tracked-fixture [run receipt](../../../CircuitWeave-main/artifacts/csharp-hls/studio-import/20261213-synthetic-alu-uiv2-r1/clean-fixture-verification/receipt.json) is 1,872 B / SHA-256 `887bf45b4d460bb751b236ff6aa3aba94c8203aef23e0df7c9119c98a7e5fde6`; the separate [explicit package-path receipt](../../../CircuitWeave-main/artifacts/csharp-hls/studio-import/20261213-synthetic-alu-uiv2-r1/loader-verification/receipt.json) records the source package run. These diagnostic receipts make no actual 8080, RTL lineage, Core publication, qualification or native GUI claim.
+
+## Historical `samples/ALU8080` r1/r2 import runs · 2026-12-13
+
+Use the explicit ordinary-loader route:
+
+```powershell
+dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke/CircuitWeave.Studio.UIv2.Smoke.csproj --configuration Release --no-restore -- --synthetic-alu-ordinary-import samples/ALU8080/studio.project.json
+```
+
+On SDK `11.0.101`, Studio HEAD `1584231efccf106f040af6bbf18d06e8033fe166`, this passed 7 checks for `module:synthetic_selected_carry_alu`, selector, result, CY, AC, Z, S and P visibility, exact manifest pins, digest-mutation refusal and last accepted in-memory state retention. The source package and bounded [receipt](../../../CircuitWeave-main/artifacts/csharp-hls/studio-import/20261213-u4-alu8080-sample-uiv2-r1/receipt.json) record the exact input pins. Trust is `StructuralOnly`; the sample is SyntheticOnly/CandidateOnly and does not establish actual 8080 semantics, Source→RTL lineage, disk/pointer transaction, qualification or native GUI.
+
+The r2 rerun additionally rehashed **every** declared project artifact, including the separately pinned SystemVerilog file, against both the manifest and loaded inspection. It exited `0` with 7 checks. Its [receipt](../../../CircuitWeave-main/artifacts/csharp-hls/studio-import/20261213-u4-alu8080-sample-uiv2-r2/receipt.json) and [run log](../../../CircuitWeave-main/artifacts/csharp-hls/studio-import/20261213-u4-alu8080-sample-uiv2-r2/run.log) are retained as historical evidence.
+
+## 2026-12-14 r3 experiment-manifest integrity
+
+The current smoke validates all 12 entries in `samples/ALU8080/experiment-manifest.json`, including package-contained paths, exact lengths/SHA-256 and fixed `SyntheticOnly/CandidateOnly/NotAdmitted`, `Unmapped`, and `NotEstablished` statuses. It refuses a one-byte artifact mutation and status-promotion mutation, then continues through the ordinary loader import, digest refusal and last accepted in-memory state retention.
+
+The focused command above exited `0` with 11 checks on SDK `11.0.101` (Studio HEAD `1584231efccf106f040af6bbf18d06e8033fe166`; Core HEAD `bc68c1a08ff6625ae040b4143662b3cd48b6c7d9`). The [r3 receipt](../../../CircuitWeave-main/artifacts/csharp-hls/studio-import/20261213-u4-alu8080-sample-uiv2-r3/receipt.json) is 880 B / SHA-256 `2512ee124052f8a8149a5771e927863adb7ed6c961602c76fdda1bc34c0d2af6`; its [log](../../../CircuitWeave-main/artifacts/csharp-hls/studio-import/20261213-u4-alu8080-sample-uiv2-r3/run.log) is 134 B / SHA-256 `f8cd325f51b42864218c21d9ddf1869e7d0aeaddf295192efd972ef080f38263`. The ancestor-directory symlink escape probe is implemented but explicitly `Skipped` because this host denied link creation. The Windows workflow restores the standalone smoke project and runs this exact sample after the UIv2 build; its clean-checkout result is pending. This remains a synthetic StructuralOnly consumer check, not Actual8080 import, publication, qualification, or RTL lineage.

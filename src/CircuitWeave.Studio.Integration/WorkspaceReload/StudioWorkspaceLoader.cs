@@ -16,6 +16,7 @@ namespace CircuitWeave.Studio.Integration;
 /// </summary>
 public sealed class StudioWorkspaceLoader
 {
+    private const string SyntheticAluExperimentMediaType = "application/vnd.circuitweave.synthetic-alu-experiment+json";
     private const long MaxArtifactBytes = 32L * 1024 * 1024;
     private const long MaxProjectBytes = 128L * 1024 * 1024;
     private const int MaxPhysicalReportPreviews = 8;
@@ -239,6 +240,26 @@ public sealed class StudioWorkspaceLoader
             await AssertPointerUnchangedAsync(fullPath, pointerBytes, cancellationToken)
                 .ConfigureAwait(false);
 
+            StudioSyntheticAluExperiment? syntheticAluExperiment = null;
+            StudioArtifactInspection[] experimentManifests = inspections.Where(item =>
+                item.Artifact.Kind == StudioArtifactKind.CandidateRunProvenance &&
+                item.Artifact.MediaType == SyntheticAluExperimentMediaType).ToArray();
+            if (experimentManifests.Length > 1)
+                return new(null, "Project contains duplicate experiment manifests.");
+            if (experimentManifests.Length == 1)
+            {
+                StudioArtifactInspection inspection = experimentManifests[0];
+                byte[] capturedBytes = await ReadBoundedAsync(pinnedFiles[inspection.Artifact.Id],
+                    64 * 1024, cancellationToken).ConfigureAwait(false);
+                if (!inspection.HasDeclaredDigest || inspection.Artifact.ByteLength is null ||
+                    inspection.Artifact.ByteLength != inspection.ActualSize ||
+                    !string.Equals(Convert.ToHexString(SHA256.HashData(capturedBytes)),
+                        inspection.ActualSha256, StringComparison.OrdinalIgnoreCase))
+                    return new(null, "Experiment manifest is not bound to its captured project byte pin.");
+                syntheticAluExperiment = ReadSyntheticAluExperiment(capturedBytes, inspections,
+                    inspection.ActualSha256, cancellationToken);
+            }
+
             StudioArtifactInspection? hwirArtifact = project.DefaultGraphArtifactId is null ? null :
                 inspections.FirstOrDefault(a => a.Artifact.Id == project.DefaultGraphArtifactId &&
                                                 a.Artifact.Kind == StudioArtifactKind.HardwareIr);
@@ -266,6 +287,10 @@ public sealed class StudioWorkspaceLoader
                     Notice = "READ ONLY / STRUCTURAL ONLY — no independently qualified C#↔RTL proof.",
                     Nodes = Array.AsReadOnly(hwir.Value.Nodes.ToArray()), Edges = Array.AsReadOnly(hwir.Value.Edges.ToArray()) };
             }
+            if (syntheticAluExperiment is { } experiment &&
+                (!string.Equals(project.ProjectId, "synthetic-8080-style-alu-u4-20261213", StringComparison.Ordinal) ||
+                 !string.Equals(graph.TopModuleId, "module:" + experiment.Top, StringComparison.Ordinal)))
+                return new(null, "Synthetic ALU experiment identity/top does not match the imported project graph.");
 
             StudioImportedSourceMap? sourceMap = null;
             StudioArtifactInspection? source = inspections.FirstOrDefault(a => a.Artifact.Kind == StudioArtifactKind.SourceMap);
@@ -1491,7 +1516,7 @@ public sealed class StudioWorkspaceLoader
                 smtDuplicateRetryCrosscheck, smtNominationRepeatCandidate, typedSlotFactsRunReceipt,
                 Array.AsReadOnly(physicalReportPreviews.ToArray()),
                 Array.AsReadOnly(yosysNetlistPreviews.ToArray()), csharpHlsDesignIndex,
-                Convert.ToHexString(SHA256.HashData(pointerBytes))), null);
+                Convert.ToHexString(SHA256.HashData(pointerBytes)), SyntheticAluExperiment: syntheticAluExperiment), null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or
@@ -1509,6 +1534,116 @@ public sealed class StudioWorkspaceLoader
                 catch (IOException) { /* best-effort cleanup of canceled imports */ }
                 catch (UnauthorizedAccessException) { /* best-effort cleanup */ }
             }
+        }
+    }
+
+    private static StudioSyntheticAluExperiment ReadSyntheticAluExperiment(byte[] bytes,
+        IReadOnlyList<StudioArtifactInspection> inspections, string manifestSha256,
+        CancellationToken cancellationToken)
+    {
+        using JsonDocument document = JsonDocument.Parse(bytes,
+            new JsonDocumentOptions { MaxDepth = 8, CommentHandling = JsonCommentHandling.Disallow });
+        JsonElement root = document.RootElement;
+        static string RequiredString(JsonElement element, string name, int maximumLength)
+        {
+            if (!element.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.String)
+                throw new InvalidDataException("Synthetic ALU experiment is missing string field: " + name);
+            string text = value.GetString() ?? string.Empty;
+            if (text.Length == 0 || text.Length > maximumLength || text.Any(char.IsControl))
+                throw new InvalidDataException("Synthetic ALU experiment field is invalid: " + name);
+            return text;
+        }
+
+        static void RequireExactFields(JsonElement element, IReadOnlySet<string> expected, string label)
+        {
+            if (element.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException(label + " must be a JSON object.");
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (JsonProperty property in element.EnumerateObject())
+                if (!expected.Contains(property.Name) || !seen.Add(property.Name))
+                    throw new InvalidDataException(label + " contains an unknown or duplicate field: " + property.Name);
+            if (!seen.SetEquals(expected))
+                throw new InvalidDataException(label + " is missing a required field.");
+        }
+
+        string[] rootFields = ["schema", "scope", "qualification", "admission", "requestedMode", "effectiveMode",
+            "sourceToRtl", "actualOpsAdc", "runId", "top", "requestSha256", "validatorDigest", "checks", "artifacts"];
+        RequireExactFields(root, new HashSet<string>(rootFields, StringComparer.Ordinal), "Experiment manifest");
+        if (RequiredString(root, "schema", 128) != "circuitweave.synthetic-alu-experiment/v1")
+            throw new InvalidDataException("Unsupported experiment manifest schema.");
+        string scope = RequiredString(root, "scope", 64);
+        string qualification = RequiredString(root, "qualification", 64);
+        string admission = RequiredString(root, "admission", 64);
+        string requestedMode = RequiredString(root, "requestedMode", 64);
+        string effectiveMode = RequiredString(root, "effectiveMode", 64);
+        string sourceToRtl = RequiredString(root, "sourceToRtl", 64);
+        string actualOpsAdc = RequiredString(root, "actualOpsAdc", 64);
+        if (scope != "SyntheticOnly" || qualification != "CandidateOnly" || admission != "NotAdmitted" ||
+            requestedMode != "Prototype" || effectiveMode != "Prototype" || sourceToRtl != "Unmapped" ||
+            actualOpsAdc != "NotEstablished")
+            throw new InvalidDataException("Experiment manifest contains a promoted or unsupported status.");
+
+        string runId = RequiredString(root, "runId", 256);
+        string top = RequiredString(root, "top", 512);
+        string requestSha256 = RequiredString(root, "requestSha256", 64);
+        string validatorDigest = RequiredString(root, "validatorDigest", 64);
+        string checks = RequiredString(root, "checks", 4096);
+        static bool IsSha256(string text) => text.Length == 64 &&
+            text.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+        if (!IsSha256(requestSha256) || !IsSha256(validatorDigest))
+            throw new InvalidDataException("Experiment manifest digest fields must be lowercase SHA-256 values.");
+
+        if (!root.TryGetProperty("artifacts", out JsonElement artifactRows) ||
+            artifactRows.ValueKind != JsonValueKind.Array || artifactRows.GetArrayLength() != 12)
+            throw new InvalidDataException("Experiment manifest must declare exactly 12 artifact pins.");
+        var inspectedByPath = new Dictionary<string, StudioArtifactInspection>(StringComparer.Ordinal);
+        foreach (StudioArtifactInspection inspection in inspections)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string path = NormalizeExperimentPath(inspection.Artifact.RelativePath);
+            if (!inspectedByPath.TryAdd(path, inspection))
+                throw new InvalidDataException("Project contains duplicate normalized artifact paths.");
+        }
+
+        var seenPaths = new HashSet<string>(StringComparer.Ordinal);
+        List<string> artifactPaths = new List<string>(12);
+        foreach (JsonElement row in artifactRows.EnumerateArray())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            RequireExactFields(row, new HashSet<string>(["path", "bytes", "sha256"], StringComparer.Ordinal),
+                "Experiment artifact pin");
+            if (!row.TryGetProperty("path", out JsonElement pathElement) || pathElement.ValueKind != JsonValueKind.String ||
+                !row.TryGetProperty("bytes", out JsonElement lengthElement) || !lengthElement.TryGetInt64(out long expectedLength) || expectedLength < 0 ||
+                !row.TryGetProperty("sha256", out JsonElement digestElement) || digestElement.ValueKind != JsonValueKind.String)
+                throw new InvalidDataException("Experiment artifact pin is malformed.");
+            string rawPath = pathElement.GetString() ?? string.Empty;
+            string path = NormalizeExperimentPath(rawPath);
+            if (!string.Equals(rawPath, path, StringComparison.Ordinal) || !seenPaths.Add(path))
+                throw new InvalidDataException("Experiment artifact path is noncanonical or duplicated.");
+            string expectedDigest = digestElement.GetString() ?? string.Empty;
+            if (!IsSha256(expectedDigest) || !inspectedByPath.TryGetValue(path, out StudioArtifactInspection? inspection))
+                throw new InvalidDataException("Experiment artifact is absent from the imported project: " + path);
+            if (!inspection.HasDeclaredDigest || inspection.Artifact.ByteLength is null ||
+                inspection.ActualSize != expectedLength || inspection.Artifact.ByteLength != expectedLength ||
+                !string.Equals(inspection.ActualSha256, expectedDigest, StringComparison.Ordinal) ||
+                !string.Equals(inspection.Artifact.Sha256, expectedDigest, StringComparison.Ordinal))
+                throw new InvalidDataException("Experiment artifact pin differs from captured project bytes: " + path);
+            artifactPaths.Add(path);
+        }
+        return new(scope, qualification, admission, requestedMode, effectiveMode, sourceToRtl,
+            actualOpsAdc, runId, top, requestSha256, validatorDigest, checks,
+            Array.AsReadOnly(artifactPaths.ToArray()), artifactPaths.Count, artifactRows.GetArrayLength(),
+            manifestSha256.ToLowerInvariant());
+
+        static string NormalizeExperimentPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || path.Length > 4096 || Path.IsPathRooted(path) ||
+                path.Contains('\\') || path.Contains(':'))
+                throw new InvalidDataException("Experiment artifact path must be a canonical relative path.");
+            string[] segments = path.Split('/');
+            if (segments.Any(segment => segment.Length == 0 || segment is "." or ".." || segment.Any(char.IsControl)))
+                throw new InvalidDataException("Experiment artifact path contains an invalid segment.");
+            return path;
         }
     }
 

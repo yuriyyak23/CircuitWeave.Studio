@@ -320,6 +320,22 @@ internal sealed class ProjectOverviewPage : Component<OverviewProps>
                             TextBlock(T("Artifact SHA-256 or byte length is missing or does not match the inspection. The files may belong to different publication generations."))
                         ).Padding(9)).Background(Theme.CardBackground)
                         : Empty(),
+                    Props.Session.SyntheticAluExperiment is { } experiment
+                        ? Border(VStack(4,
+                            TextBlock(T("Experiment bundle · integrity checked, SyntheticOnly")).Bold(),
+                            TextBlock(T("Scope") + ": " + experiment.Scope + " · " + experiment.Qualification +
+                                " · " + experiment.Admission + " · graph " + Props.Session.Graph.Trust),
+                            TextBlock(T("Mode") + ": " + experiment.RequestedMode + " → " + experiment.EffectiveMode +
+                                " · Actual ADC " + experiment.ActualOpsAdc + " · Source→RTL " + experiment.SourceToRtl),
+                            TextBlock(T("Top") + ": " + experiment.Top + " · " + T("Run") + ": " + experiment.RunId +
+                                " · request SHA-256 " + experiment.RequestSha256).FontSize(11).TextWrapping(TextWrapping.Wrap),
+                            TextBlock(T("Experiment artifact pins") + $": {experiment.VerifiedArtifactCount}/{experiment.DeclaredArtifactCount} verified · " +
+                                string.Join("\n", experiment.ArtifactPaths)).FontSize(11).TextWrapping(TextWrapping.Wrap),
+                            TextBlock(T("Checks") + ": " + experiment.Checks).FontSize(11).TextWrapping(TextWrapping.Wrap),
+                            TextBlock(T("Validator SHA-256") + ": " + experiment.ValidatorDigest).FontSize(11).TextWrapping(TextWrapping.Wrap),
+                            TextBlock(T("Manifest SHA-256") + ": " + experiment.ManifestSha256).FontSize(11).TextWrapping(TextWrapping.Wrap)
+                        ).Padding(9)).Background(Theme.CardBackground)
+                        : Empty(),
                     VStack(3,
                         Button(T(Props.ManifestWatchEnabled ? "Stop watching publication manifest" : "Watch publication manifest"),
                             Props.ToggleManifestWatch)

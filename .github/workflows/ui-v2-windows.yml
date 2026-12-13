@@ -76,6 +76,11 @@ jobs:
       - name: Pure contract smoke
         if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release
+      - name: Synthetic ALU ordinary UIv2 import smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
+        run: |
+          dotnet restore tests/CircuitWeave.Studio.UIv2.Smoke/CircuitWeave.Studio.UIv2.Smoke.csproj
+          dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke/CircuitWeave.Studio.UIv2.Smoke.csproj --configuration Release --no-restore -- --synthetic-alu-ordinary-import samples/ALU8080/studio.project.json
       - name: Workspace reload smoke
         if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.WorkspaceReload.Smoke -c Release
