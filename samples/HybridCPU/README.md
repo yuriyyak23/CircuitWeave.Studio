@@ -28,6 +28,12 @@ The other entries in the Studio tool catalog are not all active capabilities on 
 
 A separate Icarus Verilog 12.0 WSL runtime completed 263 explicitly requested testbench checks against the handwritten sample RTL in the bounded guest. It is **not** in the active tool profile and the result is simulation sanity only, not equivalence proof, synthesis evidence, producer verification or signoff. Reproduction, exact runtime identities and limits are recorded in [the physical experiment notes](physical-experiment/icarus-wsl/README.md).
 
+### Runtime pin audit · 2026-12-13
+
+The non-WinUI audit command `pwsh -NoProfile -File samples/HybridCPU/Verify-And-RepairRuntimeTools.ps1 -ReportPath artifacts/runtime-tools-audit/20261213/runtime-tools-audit.json` exited 1. Its [machine-readable report](../../artifacts/runtime-tools-audit/20261213/runtime-tools-audit.json) is 145,666 bytes with SHA-256 `3D62C431C5DE88CC981C0DA6ED2DCF143464D67B3259A44DA1B636CCCE855227`. It made no repairs and changed no pins.
+
+Windows runtime maps and executable pins were exact except `nextpnrIce40Runtime.pythonTree`: the 10,535-file, 250,381,978-byte tree had an identity SHA mismatch. WSL Yosys config-map audit was Blocked (300 pins: 26 exact, 15 missing, 259 SHA mismatches); its lock audit was Blocked (304 pins: 27 exact, 18 missing, 259 length-and-SHA mismatches), and the sandbox `bwrap` file was missing. OpenROAD and OpenSTA WSL runtimes were `EvidenceUnavailable`; nextpnr WSL runtime was `LockPinMismatch`. Package search found one exact archive, one present with a hash mismatch, and nine absent. These results do not authorize replacing system binaries, substituting packages, downloading unverified archives, or changing pins. Recheck when exact pinned package sources and complete per-file locks are available.
+
 
 ## Physical Design
 

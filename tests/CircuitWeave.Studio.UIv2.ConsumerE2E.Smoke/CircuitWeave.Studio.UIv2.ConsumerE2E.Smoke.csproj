@@ -23,6 +23,11 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlIndexedTextProjection.cs" Link="RtlIndexedTextProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Rtl/RtlPhysicalHandoff.cs" Link="RtlPhysicalHandoff.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Safety/UiSafetyPolicy.cs" Link="UiSafetyPolicy.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Safety/TrustPresentation.cs" Link="TrustPresentation.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Settings/UiPreferenceStore.cs" Link="UiPreferenceStore.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/DesignSystem/VisualDensity.cs" Link="VisualDensity.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Localization/UiStrings.cs" Link="UiStrings.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Commands/WorkspaceShortcutIndex.cs" Link="WorkspaceShortcutIndex.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/State/ArtifactDocumentIdentity.cs" Link="ArtifactDocumentIdentity.cs" />
   </ItemGroup>
 </Project>
