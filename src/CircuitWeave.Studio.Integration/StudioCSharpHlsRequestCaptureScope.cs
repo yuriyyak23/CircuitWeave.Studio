@@ -107,6 +107,20 @@ public static class StudioCSharpHlsRequestCaptureScope
         throw new InvalidDataException("Core request capture coverage is unsupported.");
     }
 
+    // New-version diagnostic readers share the existing inherited profile checks.
+    // Describe() above remains the legacy execution/approval summary and refuses v17.
+    internal static void ValidateIncomingVersionSnapshot(JsonElement envelope, JsonElement snapshot)
+    {
+        ValidateLanguageVersions(snapshot, depth: 0);
+        ValidateProjectOutputTypes(snapshot, depth: 0);
+        CSharpHlsNuGetBuildEffectProfileReaderV1.ValidateTree(snapshot, requireAtLeastOne: false,
+            allowNullGeneratorInputs: true);
+        RequireProfileLocation(envelope, snapshot, "nuGetBuildEffects", generatorInputs: true);
+        CSharpHlsFrameworkReferenceProfileReaderV1.ValidateTree(snapshot, requireAtLeastOne: false);
+        RequireProfileLocation(envelope, snapshot, "frameworkReferenceProfile", generatorInputs: false);
+        ValidateProjectNodeTfmsAndEdges(snapshot, root: true, depth: 0);
+    }
+
     private static bool ContainsIncomingGlobalProperties(JsonElement element)
     {
         if (element.ValueKind == JsonValueKind.Object)
