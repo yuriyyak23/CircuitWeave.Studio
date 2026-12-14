@@ -1,4 +1,8 @@
 using System.Text;
+using System.Text.Json.Nodes;
+using CircuitWeave.Studio.UIv2.Graph;
+using CircuitWeave.Studio.UIv2.Rtl;
+using CircuitWeave.Studio.UIv2.State;
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
 using CircuitWeave.Studio.UIv2.Navigation;
@@ -289,6 +293,96 @@ else
             observed.ActualSize == artifact.ByteLength &&
             string.Equals(observed.ActualSha256, artifact.Sha256, StringComparison.OrdinalIgnoreCase)) == 1),
         "repository sample pins every artifact's exact bytes while retaining unverified sample trust");
+
+    // D-only derived corpus: copy the exact checked-in HWIR bytes and pin
+    // into a distinct HWIR-only project. No producer or tool is invoked.
+    // Reusing the artifact ID and digest deliberately exercises project scope.
+    var originalGraph = session.Artifacts.Single(a => a.Artifact.Id == "hwir-preview");
+    var originalIdentity = ArtifactDocumentIdentity.Capture(session, 1, originalGraph);
+    var originalCapture = HwirGraphCapture.Inspect(session, 1).Capture;
+    Check(originalIdentity is not null && originalCapture is not null &&
+        originalIdentity.IsAdmitted(session, 1) && originalCapture.IsCurrent(session, 1),
+        "full sample admits the original HWIR document and graph at revision 1");
+    var originalRtl = RtlWorkspaceProjection.From(session, 1);
+    Check(originalRtl.Count == 1 && originalRtl[0].CanDisplay,
+        "full sample has an admitted RTL preview before the HWIR-only control");
+
+    string scratch = Path.Combine(Path.GetTempPath(), "cw-hwir-only-consumer-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(scratch);
+    try
+    {
+        JsonObject doc = JsonNode.Parse(await File.ReadAllTextAsync(projectPath))!.AsObject();
+        JsonNode graphRow = doc["artifacts"]!.AsArray().Single(a =>
+            a!["id"]!.GetValue<string>() == originalGraph.Artifact.Id)!;
+        doc["artifacts"] = new JsonArray(graphRow.DeepClone());
+        const string controlId = "rf6-derived-hwir-only-control";
+        doc["projectId"] = controlId;
+        doc["title"] = "RF6 derived HWIR-only test control - NOT VERIFIED";
+        string relative = originalGraph.Artifact.RelativePath;
+        string target = Path.Combine(scratch, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.Copy(originalGraph.AbsolutePath, target);
+        string controlPath = Path.Combine(scratch, "studio.project.json");
+        await File.WriteAllTextAsync(controlPath, doc.ToJsonString());
+
+        var controlLoad = await new StudioWorkspaceLoader().OpenAsync(controlPath);
+        Check(controlLoad.Success && controlLoad.Value is not null,
+            "ordinary loader admits the derived HWIR-only project: " + controlLoad.Error);
+        var control = controlLoad.Value!;
+        Check(control.Project.ProjectId == controlId && control.Artifacts.Count == 1 &&
+            control.Graph.Trust == StudioDocumentTrust.StructuralOnly &&
+            control.Graph.TopModuleId == session.Graph.TopModuleId &&
+            control.CSharpHlsDesignIndex is null && control.CSharpHlsProducerReceipt is null,
+            "HWIR-only control retains structural graph without inventing producer receipt or index");
+
+        var controlInspection = control.Artifacts.Single();
+        var controlIdentity = ArtifactDocumentIdentity.Capture(control, 1, controlInspection);
+        var controlCapture = HwirGraphCapture.Inspect(control, 1).Capture;
+        Check(controlIdentity is not null && controlCapture is not null &&
+            controlIdentity.ArtifactId == originalIdentity!.ArtifactId &&
+            controlIdentity.Sha256 == originalIdentity.Sha256 &&
+            controlInspection.ActualSize == originalGraph.ActualSize &&
+            controlCapture.IsCurrent(control, 1),
+            "identical admitted graph bytes have an independent control-project identity");
+        Check(!originalIdentity!.IsAdmitted(control, 1) && !controlIdentity!.IsAdmitted(session, 1) &&
+            !originalCapture!.IsCurrent(control, 1) && !controlCapture!.IsCurrent(session, 1),
+            "same artifact ID and digest cannot cross project boundaries at the same revision");
+        Check(!controlIdentity!.IsAdmitted(control, 2) && !controlCapture!.IsCurrent(control, 2),
+            "same project and bytes cannot reuse graph or document identity at another revision");
+
+        var controlRows = StageOverviewProjector.Build(control, stale: false, revision: 1);
+        Check(controlRows.Count == 8 && controlRows.Single(row => row.Stage.Id == StageId.Hwir)
+            is { Artifact: OverviewArtifactState.Inspected, ObservedItems: > 0 },
+            "HWIR-only project exposes the structural stage in the eight-stage overview");
+        Check(controlRows.Where(row => row.Stage.Id is not (StageId.Hwir or StageId.Physical))
+            .All(row => row.Artifact == OverviewArtifactState.Absent && row.ObservedItems == 0) &&
+            controlRows.Single(row => row.Stage.Id == StageId.Physical).Artifact == OverviewArtifactState.NotAssessed,
+            "other stages cannot inherit absent artifacts from the full sample");
+        Check(controlRows.All(row => row.Execution == OverviewExecutionState.Unknown &&
+            row.Evidence == OverviewEvidenceState.Unknown && row.Tool == OverviewToolState.NotInspected),
+            "all eight HWIR-only stages remain passive and unqualified");
+        var controlPhysical = PhysicalWorkspaceProjection.Build(control, stale: false);
+        Check(RtlWorkspaceProjection.From(control, 1).Count == 0 &&
+            PhysicalWorkspaceProjection.FindRtlExperimentInput(control, false) is null &&
+            controlPhysical.Prerequisites.Single(row => row.Name == "Published RTL candidate").State ==
+                PhysicalPrerequisiteState.Absent && !controlPhysical.CanDisplayMetrics && !controlPhysical.CanClaimSignoff,
+            "S05/S08 cannot borrow an RTL preview, experiment subject, metrics or signoff from the full sample");
+        var missingRoot = await CSharpHlsRootSelection.SelectAsync(control, "missing-root");
+        Check(!missingRoot.Success && missingRoot.Value is null,
+            "unindexed HWIR-only publication cannot fabricate a selected Core root");
+        var staleControl = StageOverviewProjector.Build(control, stale: true, revision: 1);
+        Check(staleControl.All(row => row.Artifact == OverviewArtifactState.Stale &&
+            row.ObservedItems == 0 && (row.Guide is null || !row.Guide.CanOpen)) &&
+            PhysicalWorkspaceProjection.FindRtlExperimentInput(control, true) is null,
+            "stale HWIR-only observation has no current stage items or guided actions");
+        Check(originalIdentity!.IsAdmitted(session, 1) && originalCapture!.IsCurrent(session, 1) &&
+            RtlWorkspaceProjection.From(session, 1).SequenceEqual(originalRtl),
+            "inspection of the independent control leaves the full sample's graph and RTL projection intact");
+    }
+    finally
+    {
+        Directory.Delete(scratch, recursive: true);
+    }
 }
 
 IReadOnlyList<StageOverviewRow> overview = StageOverviewProjector.Build(session, stale: false, revision: 1);
