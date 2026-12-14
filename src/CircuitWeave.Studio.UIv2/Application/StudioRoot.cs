@@ -399,7 +399,7 @@ internal sealed class StudioRoot : Component
             if (finish && _settingsDraft is { } draft && _settingsBaseline is { } baseline)
             {
                 UiUserPreferences current = _preferences;
-                var completion = UiPreferenceStore.CommitSettings(baseline, draft, current,
+                var completion = SettingsWizardDraftPolicy.CommitSettings(baseline, draft, current,
                     () => SettingsCurrent() && ReferenceEquals(current, _preferences),
                     WritePreferences, closeAfterSave, out string reason);
                 if (completion is null)

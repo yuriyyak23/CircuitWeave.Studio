@@ -223,32 +223,6 @@ public static class UiPreferenceStore
         };
     }
 
-    internal delegate bool PreferenceWriter(UiUserPreferences candidate, out string reason);
-
-    // A session-value match is not a disk receipt. Even a clean draft requires
-    // confirmation after a failed Recent/profile write.
-    internal static SettingsCommitCompletion? CommitSettings(UiUserPreferences baseline,
-        UiUserPreferences draft, UiUserPreferences current, Func<bool> ownerCurrent,
-        PreferenceWriter write, bool closeAfterSave, out string reason)
-    {
-        if (!ownerCurrent())
-        {
-            reason = "Settings owner retired";
-            return null;
-        }
-        var plan = SettingsWizardDraftPolicy.PlanCommit(baseline, draft, current);
-        if (!plan.CanCommit || plan.Candidate is not { } candidate)
-        {
-            reason = "Conflicting local preferences";
-            return null;
-        }
-        if (!write(candidate, out reason)) return null;
-        var completion = SettingsWizardDraftPolicy.ConfirmCompletion(plan, candidate,
-            ownerCurrent(), closeAfterSave);
-        if (completion is null) reason = "Settings owner retired";
-        return completion;
-    }
-
     public static bool TrySave(UiUserPreferences value, out string reason, string? file = null)
     {
         string? temporary = null;
