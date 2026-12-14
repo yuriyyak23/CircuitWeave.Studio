@@ -59,8 +59,71 @@ jobs:
         id: uiv2_build
         run: dotnet build CircuitWeave.Studio.UIv2.slnx -c Release -p:Platform=x64 --no-restore
       - name: Build native UI acceptance harness (no GUI execution)
+        id: native_harness_build
         if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet build tests/CircuitWeave.Studio.UIv2.NativeE2E -c Release
+      - name: Native harness CLI refusal smoke (no GUI execution)
+        if: ${{ !cancelled() && steps.native_harness_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          # Invoke only malformed opt-ins against the compiled managed harness.
+          # The nonexistent inputs are a second guard against any apphost launch.
+          $PSNativeCommandUseErrorActionPreference = $false
+          $harness = Join-Path $PWD 'tests/CircuitWeave.Studio.UIv2.NativeE2E/bin/Release/net11.0-windows/CircuitWeave.Studio.UIv2.NativeE2E.dll'
+          if (-not (Test-Path -LiteralPath $harness -PathType Leaf)) { throw 'Compiled native harness missing' }
+          $missing = Join-Path $env:RUNNER_TEMP ("cw-native-cli-refusal-" + [Guid]::NewGuid().ToString('N'))
+          if (Test-Path -LiteralPath $missing) { throw 'Refusal sentinel path exists' }
+          $app = Join-Path $missing 'CircuitWeave.Studio.UIv2.exe'
+          $manifest = Join-Path $missing 'studio.project.json'
+          $profile = Join-Path $missing 'external-tools.local.json'
+          $pin = '0' * 64
+          $common = @('--confirm-disposable-account', $app, $manifest, $profile, $pin, $pin, $pin)
+          $empty = @('--confirm-disposable-account', $app, $profile, $pin, $pin)
+          $script:checks = 0
+          function Assert-Refused([string] $name, [string[]] $caseArgs) {
+            $output = & dotnet $harness @caseArgs 2>&1
+            $exitCode = $LASTEXITCODE
+            $text = ($output | Out-String)
+            if ($exitCode -ne 2 -or $text -notmatch 'Usage: NativeE2E --mode-preference' -or
+                $text -match 'INFO native preference|passive-native-case-completed|startup-benchmark-completed') {
+              throw "Native CLI refusal failed: $name; exit=$exitCode; output=$text"
+            }
+            if (Test-Path -LiteralPath $missing) { throw "Refusal touched sentinel path: $name" }
+            $script:checks++
+            Write-Output "PASS native CLI refuses $name before pinned launch"
+          }
+          Assert-Refused 'missing scenario' @('--mode-preference')
+          Assert-Refused 'unknown scenario' (@('--mode-preference', 'unknown') + $common)
+          Assert-Refused 'missing confirmation' (@('--mode-preference', 'no-project', '--not-confirmed') + $empty[1..4])
+          Assert-Refused 'no-project missing digest' (@('--mode-preference', 'no-project') + $empty[0..3])
+          Assert-Refused 'no-project with publication arguments' (@('--mode-preference', 'no-project') + $common)
+          Assert-Refused 'no-project extra flag' (@('--mode-preference', 'no-project') + $empty + @('--project'))
+          Assert-Refused 'shell-explorer extra flag' (@('--mode-preference', 'shell-explorer') + $common + @('--extra'))
+          Assert-Refused 'unmapped-f12 extra flag' (@('--mode-preference', 'unmapped-f12') + $common + @('--extra'))
+          Assert-Refused 'shell-output missing count' (@('--mode-preference', 'shell-output') + $common)
+          Assert-Refused 'shell-output negative count' (@('--mode-preference', 'shell-output') + $common + @('--expected-diagnostic-count', '-1'))
+          Assert-Refused 'shell-output excessive count' (@('--mode-preference', 'shell-output') + $common + @('--expected-diagnostic-count', '20001'))
+          Assert-Refused 'shell-output signed count' (@('--mode-preference', 'shell-output') + $common + @('--expected-diagnostic-count', '+1'))
+          Assert-Refused 'shell-output duplicate count' (@('--mode-preference', 'shell-output') + $common + @('--expected-diagnostic-count', '1', '--expected-diagnostic-count', '2'))
+          Assert-Refused 'tool-center missing expectation' (@('--mode-preference', 'passive-tool-center') + $common)
+          Assert-Refused 'tool-center unknown readiness' (@('--mode-preference', 'passive-tool-center') + $common + @('--expected-readiness', 'Passed', '--expected-reason', 'code'))
+          Assert-Refused 'tool-center malformed reason' (@('--mode-preference', 'passive-tool-center') + $common + @('--expected-readiness', 'Configured', '--expected-reason', 'bad/reason'))
+          Assert-Refused 'tool-center extra expectation' (@('--mode-preference', 'passive-tool-center') + $common + @('--expected-readiness', 'Blocked', '--expected-reason', 'code', '--extra'))
+          foreach ($scenario in @('reload-benchmark', 'startup-benchmark', 'hwir-benchmark', 'rtl-benchmark', 'waveform-benchmark')) {
+            Assert-Refused "$scenario missing counts" (@('--mode-preference', $scenario) + $common)
+            Assert-Refused "$scenario excessive warmups" (@('--mode-preference', $scenario) + $common + @('--warmup-count', '11', '--sample-count', '1'))
+            Assert-Refused "$scenario zero samples" (@('--mode-preference', $scenario) + $common + @('--warmup-count', '0', '--sample-count', '0'))
+            Assert-Refused "$scenario excessive samples" (@('--mode-preference', $scenario) + $common + @('--warmup-count', '0', '--sample-count', '101'))
+            Assert-Refused "$scenario swapped flags" (@('--mode-preference', $scenario) + $common + @('--sample-count', '1', '--warmup-count', '0'))
+          }
+          Assert-Refused 'draft duplicate contrast' (@('--mode-preference', 'draft') + $common + @('--high-contrast', 'on', '--high-contrast', 'off'))
+          Assert-Refused 'draft unsupported DPI' (@('--mode-preference', 'draft') + $common + @('--viewport', '1366', '768', '97'))
+          Assert-Refused 'invalid missing preference digest' (@('--mode-preference', 'invalid') + $common)
+          Assert-Refused 'persisted mode extra flag' (@('--mode-preference', 'Prototype') + $common + @('--extra'))
+          if ($script:checks -ne 46) { throw "Native CLI refusal inventory incomplete: $script:checks" }
+          Write-Output "PASS native CLI refusal smoke: $script:checks checks; malformed arguments only; native GUI/EDA NotRun"
+          # The last intentional refusal returned 2. Report success only after every assertion.
+          exit 0
       - name: Accepted workspace state smoke
         if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --accepted-workspace-state
