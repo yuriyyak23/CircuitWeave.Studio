@@ -596,13 +596,29 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                 : pinnedProbe is not null
                     ? WaveformCursorResolution.FromProbe(pinnedProbe.Observation, at)
                     : WaveformCursorResolution.FromIndexed(indexedActive, at);
+        // Only a current admitted preview contributes to this passive
+        // observation. It is not a scenario sample or indexed proof.
+        WaveformTickObservation tickObservation = current && associated &&
+            model is not null && active is not null
+            ? model.ObserveTick(active.HierarchicalName, at)
+            : WaveformTickObservation.Unavailable;
+        string tickObservationDescription = tickObservation.Kind == ObservedTickKind.Unavailable
+            ? "Before/after preview unavailable: exact tick coverage or signal association missing."
+            : "Preview before tick: " + (tickObservation.Before is { } before
+                ? UiSafetyPolicy.Preview(before, 64) : "Unknown") +
+              " · after tick: " + (tickObservation.After is { } after
+                ? UiSafetyPolicy.Preview(after, 64) : "Unknown") +
+              " · events: " + tickObservation.EventCount +
+              " · " + (tickObservation.Edge is { } edge ? edge + " logic edge" :
+                tickObservation.Kind == ObservedTickKind.MultipleEvents
+                    ? "multiple same-tick events; no single edge inferred" : "no single known edge");
         string cursorDescription = cursorReading.State switch
         {
             WaveformCursorState.Observed =>
                 UiSafetyPolicy.Preview(cursorReading.Bits, 64) +
                 " (last observed at tick " + cursorReading.ObservedAt + ")",
             WaveformCursorState.BeforeFirstObservation => "Unknown: no earlier observed VCD event",
-            _ => checkedIndex is null ? "Preview interval unavailable" :
+            _ => checkedIndex is null ? "Preview tick unavailable or incomplete" :
                 "Unresolved: indexed page/carry-in incomplete; use Probe exact tick"
         };
 
@@ -1198,6 +1214,13 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                 " · width=" + active.Width + " · value@" + at + "=" +
                                                 cursorDescription)
                                                 .FontFamily("Cascadia Mono").FontSize(12).TextWrapping(TextWrapping.Wrap),
+                                            active is null ? Empty() :
+                                                VStack(2,
+                                                    TextBlock(tickObservationDescription)
+                                                        .FontSize(11).TextWrapping(TextWrapping.Wrap)
+                                                        .AutomationName("Selected signal before and after preview tick"),
+                                                    TextBlock("Raw observations only; no clock cycle, reset/enable behavior or reference comparison established.")
+                                                        .FontSize(11).Opacity(0.72).TextWrapping(TextWrapping.Wrap)),
                                             HStack(6,
                                                 Button("Probe exact tick", () => _ = ProbeCursorAsync())
                                                     .IsEnabled(!busy && !probing && !seekingEdge && checkedIndex is not null &&

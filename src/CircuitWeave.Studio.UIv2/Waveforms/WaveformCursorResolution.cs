@@ -54,7 +54,8 @@ public static class WaveformCursorResolution
         string exactCode, ulong tick)
     {
         ArgumentNullException.ThrowIfNull(index);
-        if (tick > index.PreviewEnd) return WaveformCursorReading.Unresolved;
+        if (!index.CoversCompleteTick(tick) || !index.HasDeclaredCode(exactCode))
+            return WaveformCursorReading.Unresolved;
         StudioVcdTransition? sample = index.AtOrBefore(exactCode, tick);
         return sample is null ? WaveformCursorReading.BeforeFirst :
             new(WaveformCursorState.Observed, sample.Value, sample.Timestamp);
