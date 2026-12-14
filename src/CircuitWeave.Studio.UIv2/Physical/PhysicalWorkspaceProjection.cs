@@ -85,46 +85,68 @@ public static class PhysicalWorkspaceProjection
         session.Artifacts.Count <= MaxInspectedArtifacts &&
         session.Project.Artifacts.Count <= MaxInspectedArtifacts;
 
+    // A Core publication without an explicit selected root is not a legacy
+    // single-RTL experiment. Do not lose its design subject at this boundary.
+    private static bool HasCoreHlsSubject(StudioWorkspaceSession session) =>
+        session.SelectedCSharpHlsRootId is not null ||
+        session.CSharpHlsDesignIndex is not null ||
+        session.CSharpHlsProducerReceipt is not null;
+
+    // A user draft or lexical handoff is a legacy hint, not a way to
+    // change the selected Core subject. Empty current legacy drafts are kept.
+    internal static string ResolveExperimentTop(PhysicalRtlExperimentInput? input,
+        string? currentDraft, string? currentHint) =>
+        input is null ? "" : input.ProducerTop ?? currentDraft ?? currentHint ?? "";
+
     public static PhysicalRtlExperimentInput? FindRtlExperimentInput(
         StudioWorkspaceSession? session, bool stale)
     {
         if (session is null || stale || !WithinInventoryBudget(session))
             return null;
 
-        if (session.SelectedCSharpHlsRootId is { } selectedRootId)
+        if (HasCoreHlsSubject(session))
         {
-            // An explicit root must resolve uniquely; never throw or fall back
-            // to a publication-wide candidate on an ambiguous selection.
+            // Core subjects must resolve an explicit root; even a unique RTL
+            // artifact or published default cannot substitute for selection.
+            if (session.SelectedCSharpHlsRootId is not { } selectedRootId ||
+                string.IsNullOrWhiteSpace(selectedRootId) ||
+                (session.RtlPreviews?.Count ?? 0) > MaxInspectedArtifacts)
+                return null;
             StudioCSharpHlsRoot[] roots = session.CSharpHlsDesignIndex?.Roots
                 .Where(item => item.RootId == selectedRootId).Take(2).ToArray() ?? [];
             if (roots.Length != 1) return null;
             StudioCSharpHlsRoot root = roots[0];
             if (root.Status != "CandidateHwirPublished" ||
                 root.RtlStatus != "CandidateOnly" || root.RtlArtifactId is not { Length: > 0 } rtlId ||
-                root.RtlSha256 is not { Length: 64 } rtlSha ||
+                root.RtlSha256 is not { Length: 64 } rtlSha || !IsSha256(rtlSha) ||
                 root.ModuleName is not { Length: > 0 } top || !IsExperimentTop(top))
                 return null;
 
             StudioArtifactInspection[] exact = session.Artifacts.Where(item =>
                 item.Artifact.Kind == StudioArtifactKind.SystemVerilog && item.Artifact.Id == rtlId).Take(2).ToArray();
-            StudioRtlPreview[] previews = session.RtlPreviews?.Where(item => item.ArtifactId == rtlId &&
-                string.Equals(item.Sha256, rtlSha, StringComparison.OrdinalIgnoreCase) &&
-                item.Size == exact.FirstOrDefault()?.ActualSize).Take(2).ToArray() ?? [];
-            if (exact.Length != 1 || previews.Length != 1 || !HasExactManifestMembership(session, exact[0]) ||
-                !string.Equals(exact[0].ActualSha256, rtlSha, StringComparison.OrdinalIgnoreCase) ||
-                previews[0].Text is not { } rtlText || previews[0].UnavailableReason is not null)
+            if (exact.Length != 1 || !HasExactManifestMembership(session, exact[0]) ||
+                !string.Equals(exact[0].ActualSha256, rtlSha, StringComparison.OrdinalIgnoreCase))
                 return null;
 
-            RtlDocumentIdentity identity = new(session.Project.ProjectId, 1, rtlId, rtlSha);
+            // Reuse the S05 decoded-preview identity checks. In particular,
+            // count every preview with this ID BEFORE comparing its pins.
+            // No re-open of files or independently inferred RTL identity.
+            var documents = RtlWorkspaceProjection.From(session, 1);
+            if (documents.Count != 1 || !documents[0].CanDisplay ||
+                documents[0].Identity.ArtifactId != rtlId ||
+                !string.Equals(documents[0].Identity.Sha256, rtlSha, StringComparison.OrdinalIgnoreCase))
+                return null;
             RtlIndexedTextProjection indexed;
             try
             {
-                indexed = RtlIndexedTextProjection.Build(new RtlArtifactDocument(identity,
-                    exact[0].ActualSize, rtlText, null));
+                indexed = RtlIndexedTextProjection.Build(documents[0]);
             }
             catch (InvalidDataException) { return null; }
-            if (indexed.Partial || indexed.Markers.Count(marker =>
-                    RtlPhysicalHandoff.SimpleModuleHint(marker.Preview) == top) != 1)
+            // The lexical marker list is bounded separately from line coverage.
+            // At its ceiling, another same-name marker may have been omitted.
+            // This is a conservative candidate check, not an HDL parser.
+            if (indexed.Partial || indexed.Markers.Count >= RtlIndexedTextProjection.MaxTextMarkers ||
+                indexed.Markers.Count(marker => RtlPhysicalHandoff.SimpleModuleHint(marker.Preview) == top) != 1)
                 return null;
 
             return new(rtlId, exact[0].ActualSha256, exact[0].ActualSize, root.RootId, top);
@@ -255,11 +277,11 @@ public static class PhysicalWorkspaceProjection
         bool structurallyInspected = supportedNetlistJson && uniqueNetlist &&
             structuralPreview is { HasSummary: true };
         PhysicalRtlExperimentInput? selectedRtlInput = FindRtlExperimentInput(session, stale);
-        bool hasSelectedRoot = session.SelectedCSharpHlsRootId is not null;
+        bool hasCoreHlsSubject = HasCoreHlsSubject(session);
         bool selectedCSharpHlsRoot = selectedRtlInput?.ProducerRootId is not null;
-        // An explicitly selected root owns the subject scope. The mere presence
-        // of a unique publication-wide RTL artifact does not resolve that root.
-        bool exactRtlCandidate = hasSelectedRoot ? selectedCSharpHlsRoot : uniqueRtlCandidate;
+        // A Core subject requires its selected root even when the publication
+        // contains just one otherwise valid RTL artifact.
+        bool exactRtlCandidate = hasCoreHlsSubject ? selectedCSharpHlsRoot : uniqueRtlCandidate;
         PhysicalPrerequisiteState structureState = stale ? PhysicalPrerequisiteState.Stale :
             incomplete ? PhysicalPrerequisiteState.Unknown :
             netlists.Length == 0 ? PhysicalPrerequisiteState.Absent :
@@ -285,14 +307,14 @@ public static class PhysicalWorkspaceProjection
                 rtlCandidates.Length == 0 ? "No SystemVerilog artifact in the accepted manifest." :
                 selectedCSharpHlsRoot ? "Selected Core HLS root " + selectedRtlInput!.ProducerRootId + " binds exact RTL artifact " +
                     selectedRtlInput.ArtifactId + " and module " + selectedRtlInput.ProducerTop + "; candidate only, RTL mapping Unmapped, and no target-bound constraints/library." :
-                hasSelectedRoot ? "Selected Core HLS root has no unique, matching RTL/top candidate; no publication-wide fallback." :
+                hasCoreHlsSubject ? "Core HLS subject has no explicit, unique, matching root/RTL/top candidate; no publication-wide fallback." :
                 rtlCandidates.Length > 1 ? "Multiple SystemVerilog artifacts are present; no exact design top/run binding selects one." :
                 uniqueRtlCandidate ? "One SystemVerilog artifact has exact manifest ID/SHA/length integrity; it remains a candidate, with no admitted top or Source/HWIR lineage." :
                 "The SystemVerilog artifact is not one exact, internally consistent manifest member.",
                 selectedCSharpHlsRoot
                     ? "Keep Stage 8 physical actions blocked until this same publication binds target, constraints and library."
-                    : hasSelectedRoot
-                        ? "Resolve the selected root's exact RTL/top binding before physical inspection or experiment."
+                    : hasCoreHlsSubject
+                        ? "Resolve the explicit selected root's exact RTL/top binding before physical inspection or experiment."
                         : "Inspect the RTL candidate; require producer-published Source/HWIR/RTL endpoints and exact top/run binding."),
             new PhysicalPrerequisite("Synthesis netlist", netlistState,
                 incomplete ? "Inventory exceeds bounded scan; completeness unknown." :

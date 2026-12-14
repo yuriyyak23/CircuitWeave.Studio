@@ -234,11 +234,11 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 setExperiment?.Invoke((Props.Session, Props.Revision, Props.Handoff.TopHint));
             return static () => { };
         }, Props.Handoff, Props.Session, Props.Revision, Props.Stale);
-        string experimentTop = ReferenceEquals(experiment.Session, Props.Session) &&
-            experiment.Revision == Props.Revision ? experiment.Top :
-            experimentInput?.ProducerTop ??
-            (Props.Handoff?.IsCurrent(Props.Session, Props.Revision, Props.Stale) == true
-                ? Props.Handoff.TopHint : "");
+        string experimentTop = PhysicalWorkspaceProjection.ResolveExperimentTop(experimentInput,
+            ReferenceEquals(experiment.Session, Props.Session) && experiment.Revision == Props.Revision
+                ? experiment.Top : null,
+            Props.Handoff?.IsCurrent(Props.Session, Props.Revision, Props.Stale) == true
+                ? Props.Handoff.TopHint : null);
         UseEffect(() =>
         {
             _routeMounted = true;
@@ -609,13 +609,15 @@ internal sealed class PhysicalWorkspacePage : Component<PhysicalPageProps>
                 ? TextBlock(L("RTL lexical top hint · review before running; not a validated module identity."))
                     .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap) : Empty(),
             coreHlsPhysicalTargetMissing
-                ? TextBlock("Selected Core HLS root and RTL top are exact candidates. Stage 8 physical actions remain blocked because this publication has no target-bound constraints or library.")
+                ? TextBlock("Selected Core HLS root and RTL top are exact candidates. Only generic structural analysis is available; target-specific actions remain blocked because this publication has no target-bound constraints or library.")
                     .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
                 : Empty(),
-            TextBox(experimentTop, value => setExperiment?.Invoke(
-                    (Props.Session, Props.Revision, value[..Math.Min(value.Length, 129)])),
-                placeholderText: L("Top module"))
-                .AutomationName(L("Top module")),
+            experimentInput.ProducerTop is not null
+                ? InspectorLine(L("Top module"), experimentTop)
+                : TextBox(experimentTop, value => setExperiment?.Invoke(
+                        (Props.Session, Props.Revision, value[..Math.Min(value.Length, 129)])),
+                    placeholderText: L("Top module"))
+                    .AutomationName(L("Top module")),
             evidence && PhysicalWorkspaceProjection.IsExperimentTop(experimentTop)
                 ? InspectorLine(L("Generic Yosys script"),
                     "read_verilog -sv input.sv; hierarchy -top " + experimentTop + "; proc; opt; write_json")
