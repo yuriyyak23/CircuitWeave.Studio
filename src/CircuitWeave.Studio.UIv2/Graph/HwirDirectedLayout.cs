@@ -42,9 +42,15 @@ internal static class HwirDirectedLayout
             n => n.Node.Id,
             n => n.Node.Kind == StudioGraphNodeKind.InputPort ? 0 : 1,
             StringComparer.Ordinal);
-        // Repeated bounded relaxation is deterministic even with cycles.
-        // Structural Instantiates edges are not signal-flow dependencies.
-        HwirGraphProjection.PlacedEdge[] flow = slice.Edges.Where(e => e.Edge.Kind != StudioGraphEdgeKind.Instantiates)
+        // Rank only explicit data/drive edges. An already typed Register is a
+        // sequential boundary: its incoming values belong to the next state,
+        // not to the combinational dependency rank of its current output.
+        // Clock/reset/protocol/unknown edges remain visible but never rank nodes.
+        // This is a bounded presentation heuristic, not cycle detection or HWIR
+        // validation; it does not recognize registers from names or edge labels.
+        HwirGraphProjection.PlacedEdge[] flow = slice.Edges.Where(e =>
+                (e.Edge.Kind is StudioGraphEdgeKind.Data or StudioGraphEdgeKind.Drives) &&
+                e.To.Node.Kind != StudioGraphNodeKind.Register)
             .OrderBy(e => e.Edge.Id, StringComparer.Ordinal).ToArray();
         for (int pass = 0; pass < MaxColumn; pass++)
         {
