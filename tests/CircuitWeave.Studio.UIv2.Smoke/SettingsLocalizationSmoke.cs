@@ -188,6 +188,48 @@ internal static class SettingsLocalizationSmoke
         Check(SettingsCategoryPolicy.Search("сброс внешнего вида").SequenceEqual(new[] { 1 }) &&
             SettingsCategoryPolicy.Search("clear path hint").SequenceEqual(new[] { 3 }),
             "search finds actual new staged actions");
+        // Same write-delegate seam used by StudioRoot, not only the pure merge.
+        int writes = 0;
+        bool ownerCurrent = true;
+        bool writeSucceeds = true;
+        bool retireDuringWrite = false;
+        UiUserPreferences? observed = null;
+        bool Write(UiUserPreferences candidate, out string reason)
+        {
+            writes++;
+            observed = candidate;
+            if (retireDuringWrite) ownerCurrent = false;
+            reason = writeSucceeds ? "" : "Injected refusal";
+            return writeSucceeds;
+        }
+        var appliedThroughWriter = UiPreferenceStore.CommitSettings(baseline, draft, current,
+            () => ownerCurrent, Write, false, out _);
+        Check(appliedThroughWriter is { CloseSettings: false } && writes == 1 &&
+            observed is not null && observed.Recent.SequenceEqual(current.Recent) &&
+            observed.Language == current.Language && observed.Theme == draft.Theme,
+            "actual commit delegate merges current Recent and disjoint edits; Apply stays open");
+        var refusedConflict = UiPreferenceStore.CommitSettings(baseline, draft,
+            baseline with { Theme = UiThemeChoice.Light }, () => ownerCurrent, Write, true, out _);
+        Check(refusedConflict is null && writes == 1, "conflict never reaches preference writer");
+        writeSucceeds = false;
+        Check(UiPreferenceStore.CommitSettings(baseline, draft, current,
+            () => ownerCurrent, Write, true, out string failedReason) is null &&
+            failedReason == "Injected refusal" && writes == 2,
+            "failed persistence does not advance baseline or close");
+        writeSucceeds = true;
+        var cleanSave = UiPreferenceStore.CommitSettings(current, current, current,
+            () => ownerCurrent, Write, true, out _);
+        Check(cleanSave is { CloseSettings: true } && writes == 3,
+            "clean Save still requires durable writer confirmation");
+        ownerCurrent = false;
+        Check(UiPreferenceStore.CommitSettings(baseline, draft, current,
+            () => ownerCurrent, Write, true, out _) is null && writes == 3,
+            "retired owner cannot write");
+        ownerCurrent = true;
+        retireDuringWrite = true;
+        Check(UiPreferenceStore.CommitSettings(baseline, draft, current,
+            () => ownerCurrent, Write, true, out _) is null && writes == 4,
+            "retired completion never advances baseline or closes");
         return checks;
     }
 }

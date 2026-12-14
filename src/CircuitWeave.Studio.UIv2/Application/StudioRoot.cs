@@ -65,6 +65,11 @@ internal sealed class StudioRoot : Component
     private ManifestWatchIdentity? _manifestWatchIdentity;
     private long _manifestWatchGeneration;
     private bool _setupPathViewActive;
+    // UI-thread authority; hooks only render these same immutable values.
+    private UiUserPreferences _preferences = StartupOptions.Preferences;
+    private UiUserPreferences? _settingsBaseline;
+    private UiUserPreferences? _settingsDraft;
+    private bool _preferenceWriteActive;
     private string? _selectedToolProfile;
     private AcceptedWorkspaceState _acceptedWorkspace = AcceptedWorkspaceState.Initial;
     // Pending load only; freshness lives exclusively in AcceptedWorkspaceState.
@@ -137,9 +142,9 @@ internal sealed class StudioRoot : Component
             UseState("Pin the current admitted project, then independently validate the secondary.");
         ComparisonPair pair = comparePair ?? ComparisonPair.Empty;
         (UiUserPreferences preferences, Action<UiUserPreferences>? setPreferences) =
-            UseState(StartupOptions.Preferences);
+            UseState(_preferences);
         (UiUserPreferences? wizardDraft, Action<UiUserPreferences?>? setWizardDraft) =
-            UseState<UiUserPreferences?>(null);
+            UseState<UiUserPreferences?>(_settingsDraft);
         (int wizardStep, Action<int>? setWizardStep) = UseState(0);
         (PassiveSetupInspection inspection, Action<PassiveSetupInspection>? setInspection) =
             UseState(PassiveSetupInspection.NotRun);
@@ -328,17 +333,50 @@ internal sealed class StudioRoot : Component
             _ => ElementTheme.Default
         };
 
+        // All preference writes are synchronous on the UI owner, without an
+        // await or a second writer. Old async callbacks merge against the field.
+        bool WritePreferences(UiUserPreferences candidate, out string reason)
+        {
+            if (_closing || _preferenceWriteActive)
+            {
+                reason = "Preference writer unavailable";
+                return false;
+            }
+            _preferenceWriteActive = true;
+            try { return UiPreferenceStore.TrySave(candidate, out reason); }
+            finally { _preferenceWriteActive = false; }
+        }
+        void PublishPreferences(UiUserPreferences next)
+        {
+            _preferences = next;
+            setPreferences(next);
+        }
+        void PublishDraft(UiUserPreferences? next)
+        {
+            _settingsDraft = next;
+            setWizardDraft(next);
+        }
+        void DiscardSettingsDraft()
+        {
+            _settingsBaseline = null;
+            PublishDraft(null);
+        }
+        bool SettingsCurrent() => DocumentsCurrent() &&
+            ReferenceEquals(docs, _acceptedWorkspace.Documents) &&
+            docs.Active == WorkbenchView.Settings && docs.ActiveArtifact is null &&
+            wizardDraft is not null && ReferenceEquals(wizardDraft, _settingsDraft);
+
         void BeginSettings()
         {
-            if (!DocumentsCurrent()) return;
+            if (!DocumentsCurrent() || !ReferenceEquals(docs, _acceptedWorkspace.Documents) ||
+                _preferenceWriteActive) return;
             _setupPathGate.Cancel();
             _setupInspectionGate.Cancel();
-            bool settingsTabAlreadyOpen = docs.Tabs.Contains(WorkbenchView.Settings);
-            bool resumeOpenDraft = settingsTabAlreadyOpen && wizardDraft is not null;
-            setWizardDraft(SettingsWizardDraftPolicy.SelectDraft(
-                settingsTabAlreadyOpen, wizardDraft, preferences));
-            if (!resumeOpenDraft)
+            if (!docs.Tabs.Contains(WorkbenchView.Settings) || _settingsDraft is null)
             {
+                _settingsBaseline = _preferences;
+                // New identity retires callbacks from a closed/reopened tab.
+                PublishDraft(_preferences with { });
                 setInspection(PassiveSetupInspection.NotRun);
                 setWizardStep(0);
                 setSetupMessage("");
@@ -347,31 +385,40 @@ internal sealed class StudioRoot : Component
         }
         void ChangeDraft(UiUserPreferences next)
         {
-            if (!DocumentsCurrent() || docs.Active != WorkbenchView.Settings) return;
+            if (!SettingsCurrent() || _preferenceWriteActive) return;
             _setupInspectionGate.Cancel();
             _setupPathGate.Cancel();
             setInspection(PassiveSetupInspection.NotRun);
-            setWizardDraft(next);
+            PublishDraft(next);
         }
-        void ExitSettings(bool finish)
+        void ExitSettings(bool finish, bool closeAfterSave = true)
         {
-            if (!DocumentsCurrent() || docs.Active != WorkbenchView.Settings) return;
+            if (!SettingsCurrent() || _preferenceWriteActive) return;
             _setupInspectionGate.Cancel();
             _setupPathGate.Cancel();
-            if (finish && wizardDraft is not null)
+            if (finish && _settingsDraft is { } draft && _settingsBaseline is { } baseline)
             {
-                if (!UiPreferenceStore.TrySave(wizardDraft, out string reason))
+                UiUserPreferences current = _preferences;
+                var completion = UiPreferenceStore.CommitSettings(baseline, draft, current,
+                    () => SettingsCurrent() && ReferenceEquals(current, _preferences),
+                    WritePreferences, closeAfterSave, out string reason);
+                if (completion is null)
                 {
                     setSetupMessage("Settings not saved: " + reason + ". Previous preferences retained.");
                     return;
                 }
-                setPreferences(wizardDraft);
-                // A confirmed profile hint applies to the current Tool Center capture.
-                if (!string.Equals(wizardDraft.ProfilePath, preferences.ProfilePath,
-                    StringComparison.OrdinalIgnoreCase))
-                    _ = LoadToolsAsync(wizardDraft.ProfilePath);
+                PublishPreferences(completion.Baseline);
+                _settingsBaseline = completion.Baseline;
+                PublishDraft(completion.Baseline with { });
+                setInspection(PassiveSetupInspection.NotRun);
+                setSetupMessage("Local preferences saved. Approval remains unchanged.");
+                if (!string.Equals(completion.Baseline.ProfilePath, current.ProfilePath,
+                    StringComparison.Ordinal))
+                    _ = LoadToolsAsync(completion.Baseline.ProfilePath);
+                if (!completion.CloseSettings) return;
             }
-            setWizardDraft(null);
+            else if (finish) return;
+            DiscardSettingsDraft();
             CommitDocuments(docs.Close(WorkbenchView.Settings));
         }
         async Task PickSetupPathAsync(string kind)
@@ -466,9 +513,11 @@ internal sealed class StudioRoot : Component
             if (!DocumentsCurrent()) return;
             if (view == WorkbenchView.Settings)
             {
+                if (_preferenceWriteActive || !ReferenceEquals(docs, _acceptedWorkspace.Documents) ||
+                    !ReferenceEquals(wizardDraft, _settingsDraft)) return;
                 _setupInspectionGate.Cancel();
                 _setupPathGate.Cancel();
-                setWizardDraft(null);
+                DiscardSettingsDraft();
             }
             if (view == WorkbenchView.ImportTemplate)
             {
@@ -1086,6 +1135,14 @@ internal sealed class StudioRoot : Component
                 StudioWorkspaceSession accepted = prepared.Session;
                 BindingMatrixSnapshot projection = prepared.Bindings;
                 DocumentWorkspace nextDocuments = prepared.CreateDocuments(_acceptedWorkspace.Documents);
+                // Settings is a global document, not a retired publication tab.
+                if (_settingsDraft is not null &&
+                    _acceptedWorkspace.Documents.Tabs.Contains(WorkbenchView.Settings) &&
+                    !nextDocuments.Tabs.Contains(WorkbenchView.Settings))
+                {
+                    WorkbenchView active = nextDocuments.Active;
+                    nextDocuments = nextDocuments.Open(WorkbenchView.Settings).Activate(active);
+                }
                 SourceEditorUiState nextEditor = SourceEditorUiState.Initial(accepted.Project.ProjectId, nextDocuments.Revision)
                     with { LocalCSharpInputs = prepared.Solution?.CSharpInputs ?? [] };
                 AcceptedWorkspaceState? nextAccepted = _acceptedWorkspace.TryAccept(
@@ -1118,12 +1175,14 @@ internal sealed class StudioRoot : Component
                     RetirePublicationContext(replaced: true);
                 }
                 if (_closing || !_loadGate.Owns(ticket)) return true;
-                UiUserPreferences remembered = UiPreferenceStore.RememberAccepted(preferences, accepted.ProjectPath);
-                setPreferences(remembered);
-                bool recentPersisted = UiPreferenceStore.TrySave(remembered, out _);
+                UiUserPreferences remembered = UiPreferenceStore.RememberAccepted(_preferences, accepted.ProjectPath);
+                bool recentPersisted = WritePreferences(remembered, out _);
+                // Retain session Recent on disk refusal, as before.
+                PublishPreferences(remembered);
                 _setupInspectionGate.Cancel();
                 _setupPathGate.Cancel();
-                setWizardDraft(null);
+                if (!_acceptedWorkspace.Documents.Tabs.Contains(WorkbenchView.Settings))
+                    DiscardSettingsDraft();
                 setMessage(accepted.SourceInventory?.IsLocalDraft == true
                     ? "Local C# draft loaded · compiler not run · dependencies incomplete · no HWIR"
                     : (request.Kind == WorkspaceOpenKind.Solution ? "Studio solution loaded · " : "") +
@@ -1840,7 +1899,7 @@ internal sealed class StudioRoot : Component
                 string? chosen = await ProjectPicker.PickToolProfileAsync();
                 if (chosen is null || owned.Token.IsCancellationRequested || !DocumentsCurrent()) return;
                 UiUserPreferences? staged = UiPreferenceStore.StagePickedPath(
-                    preferences, "profile", chosen, isCurrent: true);
+                    _preferences, "profile", chosen, isCurrent: true);
                 if (staged is null)
                 {
                     setMessage("Profile path refused · expected a fully qualified external-tools.local.json path.");
@@ -1850,10 +1909,11 @@ internal sealed class StudioRoot : Component
                 // This persists only an untrusted local path hint, never tool pins
                 // or approval. Inspection stays available for this session if the
                 // preference write is denied, and the old disk value is preserved.
-                setPreferences(staged);
-                if (wizardDraft is { } setupDraft)
-                    setWizardDraft(UiPreferenceStore.ReconcileProfileSelection(setupDraft, staged));
-                bool saved = UiPreferenceStore.TrySave(staged, out string saveReason);
+                bool saved = WritePreferences(staged, out string saveReason);
+                PublishPreferences(staged);
+                // Preserve independently edited draft; report same-field conflicts.
+                _setupInspectionGate.Cancel();
+                _setupPathGate.Cancel();
                 setMessage(saved
                     ? "Tool profile path saved as a local hint · approval remains NotRun; no process started."
                     : "Tool profile selected for this session; path was not saved · " + saveReason);
@@ -2323,7 +2383,11 @@ internal sealed class StudioRoot : Component
                 () => _ = BrowseAsync(), recent => _ = OpenAsync(new(recent)),
                 kind => _ = PickSetupPathAsync(kind), () => _ = InspectSetupAsync(),
                 CopyPinCommand, () => _ = OpenSetupInstructionsAsync(),
-                () => ExitSettings(true), () => ExitSettings(false)),
+                () => ExitSettings(true), () => ExitSettings(false),
+                 _settingsBaseline is { } settingsBaseline && wizardDraft is not null
+                     ? new SettingsCommitControls(settingsBaseline, preferences,
+                         _preferenceWriteActive, () => ExitSettings(true, closeAfterSave: false))
+                     : null),
             BeginSettings, wizardDraft?.Language ?? preferences.Language,
             graphvizReady: GraphvizActionPolicy.CanRun(tools, toolsLoading,
                 currentWorkspace: workspace is not null && !stale && !busy && DocumentsCurrent(),
