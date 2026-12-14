@@ -78,6 +78,9 @@ internal static class EvidenceS07Smoke
             matrix with { Rows = [row with { Identity = id with { ViewKind = "Code" } }] },
             matrix with { Rows = [row with { ReportSha256 = otherSha }] },
             matrix with { Rows = [row with { Identity = null, Status = EvidenceRowStatus.Blocked }] },
+            matrix with { Rows = [row with { Key = "no-reports", Identity = null,
+                Status = EvidenceRowStatus.NotRun, Method = EvidenceMethod.Unknown,
+                ArtifactIds = "None", ReportSha256 = sha }] },
             matrix with { Rows = [row, row with { Identity = null }], TotalRows = 2 }
         })
         {
@@ -90,8 +93,9 @@ internal static class EvidenceS07Smoke
                     "S07 ambiguous/invalid identity on either side refuses counts and deltas");
         }
 
-        var empty = matrix with { Rows = [row with { Key = "no-reports", Identity = null,
-            Status = EvidenceRowStatus.NotRun, ArtifactState = EvidenceArtifactState.Absent }] };
+        var empty = matrix with { Rows = [new EvidenceMatrixRow("no-reports", null,
+            "No verification evidence", "Unknown", EvidenceMethod.Unknown, "NotRun", "NotRun",
+            EvidenceRowStatus.NotRun, "No verification report is published.", "None")] };
         var emptyComparison = EvidenceTableProjection.Compare(empty, matrix);
         check(emptyComparison.InventoryComplete && emptyComparison.ExactMatches == 0 &&
               emptyComparison.OnlyLeft == 0 && emptyComparison.OnlyRight == 1,

@@ -205,7 +205,9 @@ public static class EvidenceTableProjection
                     // Other identity-less diagnostics may hide refused/ambiguous reports.
                     if (snapshot.Rows.Count == 1 && row.Key == "no-reports" &&
                         row.Status == EvidenceRowStatus.NotRun &&
-                        row.ArtifactState == EvidenceArtifactState.Absent)
+                        row.Method == EvidenceMethod.Unknown && row.ArtifactIds == "None" &&
+                        row.ArtifactState == EvidenceArtifactState.Absent &&
+                        row.ReportSha256 is null && row.Bytes is null)
                         continue;
                     return false;
                 }
