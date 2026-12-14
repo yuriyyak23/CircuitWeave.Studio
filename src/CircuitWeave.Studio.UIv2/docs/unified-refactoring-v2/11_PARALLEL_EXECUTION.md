@@ -4,7 +4,7 @@
 
 ## RF0 BASE post-merge handoffs · 2026-12-14 UTC
 
-Base `6900c6d143541d6cfb7d17dcb495a0125d37ae8b` / tree `ccf09b9f67328b063d627bdec7c48683204a1a97`. [09 evidence](09_TRACEABILITY.md#rf0-base-post-merge-evidence--2026-12-14-utc). #311/#312 accepted and all six blobs retained; Combined master [Windows](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/49416581153) in_progress, [external](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/49416581066) in progress, EXT15 job Passed at observation. These are existing scope refinements, not new reservations or a replacement for 08.
+Base `6900c6d143541d6cfb7d17dcb495a0125d37ae8b` / tree `ccf09b9f67328b063d627bdec7c48683204a1a97`. [09 evidence](09_TRACEABILITY.md#rf0-base-post-merge-evidence--2026-12-14-utc). #311/#312 accepted and all six blobs retained; Combined master [Windows](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/49416581153) Passed, [external](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/49416581066) in progress, EXT15 job Passed at observation. These are existing scope refinements, not new reservations or a replacement for 08.
 
 | Existing owner / scope | Next action |
 |---|---|
