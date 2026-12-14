@@ -63,6 +63,79 @@ internal static class EvidenceS07Smoke
                   leftIncomplete.Explanation.Contains("unavailable", StringComparison.Ordinal),
                 "S07 incomplete inventory never reports whole-snapshot matches or absences");
         }
+        // TEST ONLY: an ambiguous or refused inventory is not an empty inventory.
+        foreach (var invalid in new[]
+        {
+            matrix with { Rows = [row, row], TotalRows = 2 },
+            matrix with { Rows = [row, row with
+                { Identity = id with { Sha256 = sha.ToUpperInvariant() } }], TotalRows = 2 },
+            matrix with { Rows = [row, row with
+                { Identity = id with { Sha256 = otherSha } }], TotalRows = 2 },
+            matrix with { Rows = [row with { Identity = id with { Sha256 = "not-a-digest" } }] },
+            matrix with { Rows = [row with { Identity = id with { Sha256 = new string('g', 64) } }] },
+            matrix with { Rows = [row with { Identity = id with { ProjectId = "other-project" } }] },
+            matrix with { Rows = [row with { Identity = id with { ArtifactId = "" } }] },
+            matrix with { Rows = [row with { Identity = id with { ViewKind = "Code" } }] },
+            matrix with { Rows = [row with { ReportSha256 = otherSha }] },
+            matrix with { Rows = [row with { Identity = null, Status = EvidenceRowStatus.Blocked }] },
+            matrix with { Rows = [row with { Key = "no-reports", Identity = null,
+                Status = EvidenceRowStatus.NotRun, Method = EvidenceMethod.Unknown,
+                ArtifactIds = "None", ReportSha256 = sha }] },
+            matrix with { Rows = [row, row with { Identity = null }], TotalRows = 2 }
+        })
+        {
+            foreach (var refused in new[] { EvidenceTableProjection.Compare(invalid, matrix),
+                         EvidenceTableProjection.Compare(matrix, invalid) })
+                check(!refused.InventoryComplete && refused.ExactMatches == 0 &&
+                      refused.OnlyLeft == 0 && refused.OnlyRight == 0 &&
+                      refused.TotalChangedRows == 0 && refused.ChangedRows.Count == 0 &&
+                      refused.Explanation.Contains("unavailable", StringComparison.Ordinal),
+                    "S07 ambiguous/invalid identity on either side refuses counts and deltas");
+        }
+
+        var empty = matrix with { Rows = [new EvidenceMatrixRow("no-reports", null,
+            "No verification evidence", "Unknown", EvidenceMethod.Unknown, "NotRun", "NotRun",
+            EvidenceRowStatus.NotRun, "No verification report is published.", "None")] };
+        var emptyComparison = EvidenceTableProjection.Compare(empty, matrix);
+        check(emptyComparison.InventoryComplete && emptyComparison.ExactMatches == 0 &&
+              emptyComparison.OnlyLeft == 0 && emptyComparison.OnlyRight == 1,
+            "S07 explicit empty-inventory placeholder remains comparable");
+        var normalized = EvidenceTableProjection.Compare(matrix,
+            matrix with { Rows = [row with { Identity = id with { Sha256 = sha.ToUpperInvariant() } }] });
+        check(normalized.InventoryComplete && normalized.ExactMatches == 1 &&
+              normalized.TotalChangedRows == 0,
+            "S07 raw report SHA hex case does not change byte identity");
+        var otherProject = EvidenceTableProjection.Compare(matrix, matrix with
+        {
+            ProjectId = "other-project",
+            Rows = [row with { Identity = id with { ProjectId = "other-project" } }]
+        });
+        check(otherProject.InventoryComplete && !otherProject.SameProject &&
+              otherProject.ExactMatches == 0 && otherProject.OnlyLeft == 1 && otherProject.OnlyRight == 1,
+            "S07 valid distinct projects retain separate report identities");
+
+        foreach (var (changed, field) in new (EvidenceMatrixRow, string)[]
+        {
+            (row with { IndependentEvidence = "TEST ONLY observation" }, nameof(EvidenceMatrixRow.IndependentEvidence)),
+            (row with { IndependentVerifier = "TEST ONLY authority label" }, nameof(EvidenceMatrixRow.IndependentVerifier)),
+            (row with { Target = "TEST ONLY different target" }, nameof(EvidenceMatrixRow.Target)),
+            (row with { RtlDigest = otherSha }, nameof(EvidenceMatrixRow.RtlDigest)),
+            (row with { Assumptions = "TEST ONLY changed domain" }, nameof(EvidenceMatrixRow.Assumptions)),
+            (row with { Coverage = "TEST ONLY changed coverage" }, nameof(EvidenceMatrixRow.Coverage)),
+            (row with { ArtifactState = EvidenceArtifactState.Stale }, nameof(EvidenceMatrixRow.ArtifactState)),
+            (row with { Status = EvidenceRowStatus.Qualified }, nameof(EvidenceMatrixRow.Status))
+        })
+        {
+            var diff = EvidenceTableProjection.Compare(matrix, matrix with { Rows = [changed] });
+            check(diff.InventoryComplete && diff.ExactMatches == 1 && diff.TotalChangedRows == 1 &&
+                  diff.ChangedRows.Single().ChangedFields.SequenceEqual(new[] { field }) &&
+                  diff.Explanation.Contains(field, StringComparison.Ordinal) &&
+                  !changed.IsIndependentlyQualified && !changed.CanNavigateToMismatch,
+                "S07 same report bytes expose metadata-only changes, never infer authority");
+        }
+        check(row.Status == EvidenceRowStatus.Unqualified && !row.IsIndependentlyQualified,
+            "S07 comparison does not mutate or promote source evidence");
+
         var manyRows = Enumerable.Range(0, 40).Select(i => row with
         {
             Identity = id with { ArtifactId = "delta-" + i }
