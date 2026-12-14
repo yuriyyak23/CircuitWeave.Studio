@@ -2,6 +2,20 @@
 
 **Статус:** детализация существующего плана для review; не ADR, не новый реестр, не разрешение запуска. [08](08_EXECUTION_AND_ACCEPTANCE.md) — единственный backlog; [09](09_TRACEABILITY.md) — evidence; [Mode execution](../mode-activation/07_EXECUTION_AND_TRACEABILITY.md) — D/I/R и ownership. R0–R6, U0–U8, F0–F5, все 22 UI-ID и A0–A8 сохраняются. Ни один PASS не переносится между SHA/host/scope.
 
+## RF0 registered QA handoffs · 2026-12-14 UTC
+
+Base `f0aab5d4484bac02a3fa2cc109c544cc47e23d08` / tree `bd11f0dd140bbc8434d8fdf818579c30c0d8abc0`. [09 evidence](09_TRACEABILITY.md#rf0-registered-qa-evidence--2026-12-14-utc). #321/#325/#326 accepted; exact 5/5 retained. These are existing scope refinements, not new backlog or write authority.
+
+| Existing owner / scope | Next action |
+|---|---|
+| BASE / CI-03, NATIVE-01 | #314/#321 and #326 accepted; no duplicate registration. #331 draft adds malformed CLI gate only; verify exact hosted CI. Dedicated native GUI observations remain QA-owned, NotRun. |
+| SHELL / LIFE-01/02/03 | #325 helper merged, #328 exclusively owns root wiring. [Review](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/328#issuecomment-7717775314): include retained ProjectLoadGate cancellation failures in uncertainty; physical rejected completion separate. No second root writer. |
+| SHELL / UX1, STATE-02 | #317 settings and #323 passive Check all wiring present. Preserve these in lifecycle changes; actual OPS/StatusBar, automatic passive triggers and native acceptance remain separate. |
+| CONTRACT / QA | No actual paired execution or fresh producer receipt grant. Historical EXT12 fixed fixture absent; owner must establish exact source before registration. Existing CandidatePublicationBoundary workflow stays intact. |
+| COORD | Compare exact post-merge blobs, record actual new head CI, no PASS transfer from cancelled/queued runs. Full ST-M/A/native inventory still open. |
+
+Independent local D slices may continue under existing reservations; shared activation requires accepted lifecycle and negotiated contracts. No change to D-008 or I/R/P/E/Q gates.
+
 ## RF0 BASE post-merge handoffs · 2026-12-14 UTC
 
 Base `6900c6d143541d6cfb7d17dcb495a0125d37ae8b` / tree `ccf09b9f67328b063d627bdec7c48683204a1a97`. [09 evidence](09_TRACEABILITY.md#rf0-base-post-merge-evidence--2026-12-14-utc). #311/#312 accepted and all six blobs retained; Combined master [Windows](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/49416581153) Passed, [external](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/49416581066) in progress, EXT15 job Passed at observation. These are existing scope refinements, not new reservations or a replacement for 08.
