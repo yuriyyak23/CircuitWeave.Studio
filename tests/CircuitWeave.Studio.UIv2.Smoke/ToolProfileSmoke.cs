@@ -433,9 +433,12 @@ internal static class ToolProfileSmoke
             automatic.TryClaim(true, 2, eligible: true) &&
             !automatic.TryClaim(true, 2, eligible: true),
             "profile change while old lane drains waits for admission, then starts once");
+        long priorVisit = automatic.VisitVersion;
         automatic.Observe(false, 2);
-        Check(automatic.TryClaim(true, 2, eligible: true),
-            "foreground revisit rearms same profile");
+        automatic.Observe(true, 2);
+        Check(automatic.VisitVersion != priorVisit &&
+            automatic.TryClaim(true, 2, eligible: true),
+            "foreground revisit rearms same profile even if renders coalesce");
         automatic.Observe(false, 3);
         Check(!automatic.TryClaim(false, 4, eligible: true) &&
             automatic.TryClaim(true, 4, eligible: true),

@@ -225,11 +225,16 @@ internal sealed class PassiveToolAutoCheck
     private bool _visible;
     private long _profileEpoch;
     private bool _claimed;
+    // Render dependency for a leave/reenter sequence coalesced into one frame.
+    internal long VisitVersion { get; private set; }
 
     internal void Observe(bool visible, long profileEpoch)
     {
         if (_visible != visible || _profileEpoch != profileEpoch)
+        {
             _claimed = false;
+            VisitVersion++;
+        }
         _visible = visible;
         _profileEpoch = profileEpoch;
     }

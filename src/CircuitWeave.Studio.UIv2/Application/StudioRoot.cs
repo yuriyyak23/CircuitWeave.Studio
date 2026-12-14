@@ -1251,6 +1251,7 @@ internal sealed class StudioRoot : Component
             InvalidatePublicationToolState();
             _selectedToolProfile = selectedProfile;
             _toolProfileEpoch++;
+            _autoToolCheck.Observe(ToolCenterVisible(_acceptedWorkspace.Documents), _toolProfileEpoch);
             setBatchStatus(null);
             _toolOperations.Cancel(ToolOperationKind.InspectPin, OperationCancelReason.ContextChanged);
             PublishToolOperations();
@@ -2280,7 +2281,7 @@ internal sealed class StudioRoot : Component
         string automaticInspectionKey = $"{ToolCenterVisible(docs)}:{docs.Revision}:{toolProfileEpoch}:" +
             $"{toolsLoading}:{tools.Readiness}:{tools.Pins.Count}:{toolOperations.Inspection.RunId}:" +
             $"{toolOperations.Inspection.Phase}:{toolOperations.Verible.Phase}:{toolOperations.Iverilog.Phase}:" +
-            inspectionReleaseVersion;
+            $"{inspectionReleaseVersion}:{_autoToolCheck.VisitVersion}";
         UseEffect(() =>
         {
             if (!_closing && DocumentsCurrent() &&
