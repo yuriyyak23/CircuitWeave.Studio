@@ -117,6 +117,9 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
         Element Refresh = Button("Refresh passive inventory", Props.Refresh)
             .IsEnabled(!Props.Loading && !Props.Inspecting)
             .AutomationName("Refresh local tool setup without starting processes");
+        Element CheckAll = Button("Check all · passive SHA", () => Props.InspectAll?.Invoke())
+            .IsEnabled(Props.InspectAll is not null && !Props.Loading && !Props.Inspecting)
+            .AutomationName("Check all configured executable pins without starting processes");
         Element OpenSetup = Button("Settings & Setup", Props.OpenSetup)
             .AutomationName("Open setup wizard and recent publications");
         Element CancelInspection = Button("Cancel inspection", Props.CancelInspection)
@@ -124,8 +127,9 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
             .AutomationName("Cancel executable SHA inspection; no approval is granted");
 
         Element Toolbar = compact
-            ? VStack(6, ChooseProfile, Refresh, OpenSetup, CancelInspection)
-            : HStack(9, ChooseProfile, Refresh, OpenSetup, CancelInspection);
+            ? VStack(6, ChooseProfile, Refresh, CheckAll, CancelInspection, OpenSetup)
+            : VStack(6, HStack(9, ChooseProfile, Refresh, OpenSetup),
+                HStack(9, CheckAll, CancelInspection));
 
         Element Search() => TextBox(query,
             text => setQuery(ToolCatalogProjection.BoundQuery(text)),
@@ -240,6 +244,10 @@ internal sealed class ToolCenterWorkspacePage : Component<ToolCenterPageProps>
                 " · approval " + snapshot.Approval +
                 (Props.Loading ? " · reading…" : Props.Inspecting ? " · checking SHA…" : ""))
                 .Bold().Padding(5),
+            Props.PassiveBatchStatus is { } batch
+                ? TextBlock(batch).FontSize(12).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                    .AutomationName("Passive executable inspection progress")
+                : Empty(),
             ScrollView(VStack(8,
                 TextBlock("Profile JSON (local, not project): " + PathText(settings?.ProfilePath)).FontSize(12),
                 TextBlock("Profile path is saved as an untrusted local hint; approval and runtime pins are never saved here.")

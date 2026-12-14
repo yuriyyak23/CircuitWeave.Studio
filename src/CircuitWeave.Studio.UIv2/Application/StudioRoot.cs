@@ -54,6 +54,13 @@ internal sealed class StudioRoot : Component
     private readonly ProjectLoadGate _toolSettingsGate = new();
     private readonly ToolOperationCoordinator _toolOperations = new();
     private long _toolProfileEpoch;
+    // The existing root owns the machine-local snapshot; the hook renders it.
+    private ToolProfileSnapshot _currentToolProfile = ToolProfileSnapshot.NotLoaded;
+    private PassiveToolInspectionPlan? _activeInspectionPlan;
+    private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
+    }
     private bool _closing;
     private readonly OwnedOperationGroup _rootOperations = new();
     private readonly GtkWaveJobLifetime _viewerJobs = new();
@@ -85,8 +92,9 @@ internal sealed class StudioRoot : Component
         DocumentWorkspace docs = renderedWorkspace.Documents;
         bool stale = renderedWorkspace.IsStale;
         string? path = renderedWorkspace.Path;
-        (ToolProfileSnapshot tools, Action<ToolProfileSnapshot>? setTools) = UseState(ToolProfileSnapshot.NotLoaded);
+        (ToolProfileSnapshot tools, Action<ToolProfileSnapshot>? setTools) = UseState(_currentToolProfile);
         (bool toolsLoading, Action<bool>? setToolsLoading) = UseState(false);
+        (string? batchStatus, Action<string?>? setBatchStatus) = UseState<string?>(null);
         (ToolOperationSnapshot toolOperations, Action<ToolOperationSnapshot>? setToolOperations) =
             UseState(_toolOperations.Snapshot);
         bool toolInspecting = toolOperations.Inspection.IsActive;
@@ -1222,6 +1230,12 @@ internal sealed class StudioRoot : Component
 
         // Tool setup is machine-local and independent of an accepted hardware publication.
         // Reads are cancellable and cannot publish a superseded profile or inspected pin.
+        void PublishTools(ToolProfileSnapshot next)
+        {
+            _currentToolProfile = next;
+            setTools(next);
+        }
+
         async Task LoadToolsAsync(string? selectedProfile)
         {
             using var owned = _rootOperations.TryEnter("LoadToolsAsync");
@@ -1229,13 +1243,14 @@ internal sealed class StudioRoot : Component
             InvalidatePublicationToolState();
             _selectedToolProfile = selectedProfile;
             _toolProfileEpoch++;
+            setBatchStatus(null);
             _toolOperations.Cancel(ToolOperationKind.InspectPin, OperationCancelReason.ContextChanged);
             PublishToolOperations();
             OperationTicket ticket;
             try { ticket = _toolSettingsGate.Begin(); }
             catch (ObjectDisposedException) { return; }
             setToolsLoading(true);
-            setTools(PassiveToolProfile.MarkStale(tools));
+            PublishTools(PassiveToolProfile.MarkStale(_currentToolProfile));
             try
             {
                 // Tool Center keeps the large nextpnr Python-tree recapture out of
@@ -1253,7 +1268,7 @@ internal sealed class StudioRoot : Component
                 catch (DirectoryNotFoundException) { existsOrRefused = false; }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
                     System.Security.SecurityException or ArgumentException or NotSupportedException) { }
-                setTools(PassiveToolProfile.FromSettings(settings, existsOrRefused));
+                PublishTools(PassiveToolProfile.FromSettings(settings, existsOrRefused));
             }
             catch (OperationCanceledException) when (ticket.Token.IsCancellationRequested) { }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
@@ -1261,7 +1276,7 @@ internal sealed class StudioRoot : Component
                 NotSupportedException or System.Text.Json.JsonException)
             {
                 if (_toolSettingsGate.IsCurrent(ticket))
-                    setTools(new ToolProfileSnapshot(null, ToolReadiness.Blocked,
+                    PublishTools(new ToolProfileSnapshot(null, ToolReadiness.Blocked,
                         "TOOL_SETTINGS_REFUSED_" + ex.GetType().Name, [],
                         "Read-only local setup failed; no tool was launched."));
             }
@@ -1587,7 +1602,8 @@ internal sealed class StudioRoot : Component
             !_acceptedWorkspace.IsStale && physicalContextEpoch == _physicalContextEpoch &&
             toolProfileEpoch == _toolProfileEpoch;
 
-        bool InspectionCurrent() => !_closing && toolProfileEpoch == _toolProfileEpoch;
+        bool InspectionCurrent() => !_closing && toolProfileEpoch == _toolProfileEpoch &&
+            ReferenceEquals(tools, _currentToolProfile);
 
         async Task<ToolOperationDelivery<TResult>> RunToolAsync<TResult>(
             ToolOperationKind kind, string subject, Func<CancellationToken, Task<TResult>> run,
@@ -1612,9 +1628,11 @@ internal sealed class StudioRoot : Component
                 !_toolOperations.MatchesRenderedRun(ToolOperationKind.InspectPin, toolOperations) ||
                 tools.Readiness != ToolReadiness.Configured) return;
             ToolProfileSnapshot expected = tools;
-            ToolProfileRow? pin = expected.Pins.SingleOrDefault(row =>
-                string.Equals(row.Id, id, StringComparison.OrdinalIgnoreCase));
-            if (pin is null) return;
+            // Reuse the exact bounded plan admission even for the old single action.
+            var single = PassiveToolInspectionPlan.Create(expected, id);
+            if (single is null) return;
+            var pin = single.Entries[0];
+            setBatchStatus(null);
             // Keep the existing pin-inspection invalidation of RTL actions.
             _toolOperations.Cancel(ToolOperationKind.VeribleLint, OperationCancelReason.ContextChanged);
             _toolOperations.Cancel(ToolOperationKind.Iverilog, OperationCancelReason.ContextChanged);
@@ -1624,11 +1642,67 @@ internal sealed class StudioRoot : Component
                 _ => ToolRunStatus.CompletedUnqualified, InspectionCurrent);
             if (!delivery.Current) return;
             if (delivery.Result is { } binary && delivery.Outcome == ToolRunStatus.CompletedUnqualified)
-                setTools(PassiveToolProfile.RecordInspection(expected, id, binary));
+                PublishTools(PassiveToolProfile.RecordInspection(expected, id, binary));
             else if (delivery.Outcome != ToolRunStatus.Cancelled)
-                setTools(PassiveToolProfile.RefuseInspection(expected, id,
+                PublishTools(PassiveToolProfile.RefuseInspection(expected, id,
                     delivery.Error is InvalidDataException ? "TOOL_SHA_MISMATCH_OR_INVALID" :
                     "TOOL_EXECUTABLE_UNAVAILABLE_OR_REFUSED"));
+        }
+
+        bool CanCheckAll() => !toolsLoading && InspectionCurrent() &&
+            _activeInspectionPlan is null && _toolOperations.CanStart(ToolOperationKind.InspectPin) &&
+            _toolOperations.MatchesRenderedRun(ToolOperationKind.InspectPin, toolOperations) &&
+            PassiveToolInspectionPlan.Create(tools) is not null;
+
+        async Task InspectAllToolsAsync()
+        {
+            if (!CanCheckAll()) return;
+            var plan = PassiveToolInspectionPlan.Create(tools);
+            if (plan is null) return;
+            _activeInspectionPlan = plan;
+            int reported = 0;
+            bool OwnsPlan() => InspectionCurrent() && ReferenceEquals(_activeInspectionPlan, plan);
+            try
+            {
+                // Same conflict invalidation and same existing inspection lane as Inspect SHA.
+                _toolOperations.Cancel(ToolOperationKind.VeribleLint, OperationCancelReason.ContextChanged);
+                _toolOperations.Cancel(ToolOperationKind.Iverilog, OperationCancelReason.ContextChanged);
+                PublishToolOperations();
+                setBatchStatus($"Passive check: 0/{plan.Entries.Count} reported");
+                var progress = new InlineProgress<PassiveToolInspectionProgress>(update =>
+                {
+                    // Optional presentation only; a rejected dispatch does not
+                    // release ownership or publish a result from a worker thread.
+                    DispatchToolCancellation(() =>
+                    {
+                        if (!OwnsPlan() || !_toolOperations.Snapshot.Inspection.IsActive ||
+                            !plan.AcceptsProgress(_currentToolProfile, update)) return;
+                        reported++;
+                        setBatchStatus($"Passive check: {reported}/{plan.Entries.Count} reported");
+                    });
+                });
+                var delivery = await RunToolAsync(ToolOperationKind.InspectPin, "All configured pins",
+                    token => PassiveToolInspectionBatch.RunAsync(plan, progress, token),
+                    result => result.Cancelled ? ToolRunStatus.Cancelled : ToolRunStatus.CompletedUnqualified,
+                    OwnsPlan);
+                if (!OwnsPlan() || !delivery.Current) return;
+                if (delivery.Outcome == ToolRunStatus.CompletedUnqualified && delivery.Result is { } result &&
+                    ReferenceEquals(result.Plan, plan) && result.IsCurrent(_currentToolProfile))
+                {
+                    // Finish progress before publishing the replacement snapshot.
+                    setBatchStatus((result.DeadlineExpired ? "Passive check deadline · " : "Passive check finished · ") +
+                        $"{result.Completed}/{plan.Entries.Count} observed · approval NotRun");
+                    PublishTools(PassiveToolInspectionBatch.ApplyCurrent(_currentToolProfile, result));
+                }
+                else
+                    setBatchStatus(delivery.Outcome == ToolRunStatus.Cancelled
+                        ? "Passive check cancelled · previous observations retained"
+                        : "Passive check not completed · " + delivery.Outcome);
+            }
+            finally
+            {
+                if (ReferenceEquals(_activeInspectionPlan, plan)) _activeInspectionPlan = null;
+            }
         }
 
         async Task InspectNextpnrVersionAsync(string id)
@@ -2407,6 +2481,8 @@ internal sealed class StudioRoot : Component
             openCSharpHlsSource: OpenCSharpHlsSource,
             openCSharpHlsHwirEndpoint: OpenCSharpHlsHwirEndpoint,
             openCSharpHlsRtlEndpoint: root => _ = OpenCSharpHlsRtlEndpointAsync(root),
+            inspectAllTools: CanCheckAll() ? () => _ = InspectAllToolsAsync() : null,
+            passiveBatchStatus: batchStatus,
             preparePhysical: hint =>
             {
                 if (!CanUseCurrentPublication() || !hint.IsCurrent(workspace, docs.Revision, stale)) return;

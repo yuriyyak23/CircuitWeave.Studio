@@ -328,6 +328,11 @@ internal static class ToolProfileSmoke
         Check(progress.Count == entries.Length && progress.All(p => ReferenceEquals(p.Plan, plan)) &&
             result.Rows.All(row => row.CheckedUtc is not null),
             "per-pin progress and timestamps carry exact plan identity");
+        Check(progress.All(p => plan!.AcceptsProgress(snapshot, p)) &&
+            !plan!.AcceptsProgress(snapshot with { }, progress.First()) &&
+            !plan.AcceptsProgress(snapshot, progress.First() with
+            { Diagnostic = progress.First().Diagnostic with { Id = "foreign" } }),
+            "exact plan and snapshot reject stale or foreign progress");
         var applied = PassiveToolInspectionBatch.ApplyCurrent(snapshot, result);
         Check(applied.Pins.All(pin => pin.Readiness == ToolReadiness.Blocked) &&
             applied.Pins[0].ExecutableDiagnostic?.Outcome == ToolExecutableOutcome.Matched &&
@@ -414,6 +419,14 @@ internal static class ToolProfileSmoke
             CancellationToken.None, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15));
         Check(PassiveToolInspectionBatch.ApplyCurrent(inspected, recheck).Pins[0].Readiness == ToolReadiness.Blocked,
             "failed recheck removes old inspected readiness");
+        var unstarted = new PassiveToolInspectionResult(recheckPlan,
+            [ToolExecutableDiagnostic.Failure("graphviz", ToolExecutableOutcome.NotRun, "TOOL_INSPECTION_NOT_RUN")],
+            false, true);
+        var partial = PassiveToolInspectionBatch.ApplyCurrent(inspected, unstarted);
+        Check(partial.Pins[0].ExecutableDiagnostic?.Outcome == ToolExecutableOutcome.NotRun &&
+            partial.Pins[0].Readiness == ToolReadiness.Configured &&
+            partial.Approval == "NotRun" && !partial.CanApproveOrRun,
+            "deadline-unstarted row cannot present old match or inspected readiness");
         return checks;
     }
 
