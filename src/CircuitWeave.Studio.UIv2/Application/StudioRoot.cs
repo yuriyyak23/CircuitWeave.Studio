@@ -177,6 +177,9 @@ internal sealed class StudioRoot : Component
         {
             if (ReferenceEquals(next, _acceptedWorkspace)) return;
             _acceptedWorkspace = next;
+            // Observe the actual document transition even if rapid navigation
+            // coalesces intermediate renders.
+            _autoToolCheck.Observe(ToolCenterVisible(next.Documents), _toolProfileEpoch);
             setAcceptedWorkspace(next);
         }
 
@@ -1665,8 +1668,8 @@ internal sealed class StudioRoot : Component
             documents.Active == WorkbenchView.Tools && documents.ActiveArtifact is null;
 
         bool CanAutoCheck() => _activeInspectionPlan is null &&
-            DocumentsCurrent() && ReferenceEquals(docs, _acceptedWorkspace.Documents) &&
-            ToolCenterVisible(docs) && CanCheckAll() &&
+            DocumentsCurrent() && ToolCenterVisible(docs) &&
+            ToolCenterVisible(_acceptedWorkspace.Documents) && CanCheckAll() &&
             // Automatic observation must not cancel an ongoing RTL action.
             !_toolOperations.Snapshot.Verible.IsActive && !_toolOperations.Snapshot.Iverilog.IsActive;
 
@@ -2280,10 +2283,11 @@ internal sealed class StudioRoot : Component
             inspectionReleaseVersion;
         UseEffect(() =>
         {
-            if (!_closing && DocumentsCurrent() && ReferenceEquals(docs, _acceptedWorkspace.Documents) &&
+            if (!_closing && DocumentsCurrent() &&
+                ToolCenterVisible(docs) == ToolCenterVisible(_acceptedWorkspace.Documents) &&
                 toolProfileEpoch == _toolProfileEpoch)
             {
-                _autoToolCheck.Observe(ToolCenterVisible(docs), toolProfileEpoch);
+                _autoToolCheck.Observe(ToolCenterVisible(_acceptedWorkspace.Documents), toolProfileEpoch);
                 if (CanAutoCheck()) _ = InspectAllToolsAsync(automatic: true);
             }
             return () => { };
