@@ -2,6 +2,20 @@
 
 **Статус:** детализация существующего плана для review; не ADR, не новый реестр, не разрешение запуска. [08](08_EXECUTION_AND_ACCEPTANCE.md) — единственный backlog; [09](09_TRACEABILITY.md) — evidence; [Mode execution](../mode-activation/07_EXECUTION_AND_TRACEABILITY.md) — D/I/R и ownership. R0–R6, U0–U8, F0–F5, все 22 UI-ID и A0–A8 сохраняются. Ни один PASS не переносится между SHA/host/scope.
 
+## RF0 BASE post-merge handoffs · 2026-12-14 UTC
+
+Base `6900c6d143541d6cfb7d17dcb495a0125d37ae8b` / tree `ccf09b9f67328b063d627bdec7c48683204a1a97`. [09 evidence](09_TRACEABILITY.md#rf0-base-post-merge-evidence--2026-12-14-utc). #311/#312 accepted and all six blobs retained; Combined master [Windows](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/49416581153) in_progress, [external](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/49416581066) in progress, EXT15 job Passed at observation. These are existing scope refinements, not new reservations or a replacement for 08.
+
+| Existing owner / scope | Next action |
+|---|---|
+| BASE / CI-02, CI-03 | No duplicate release/managed registration repair. Verify combined CI, route actual regressions to BASE; residual accessibility wrapper tests only with serialized #154/#262 scope. |
+| BASE + QA / NATIVE-01 | #314 draft exclusively owns NativeE2E Program.cs for six passive cases; review and compile only in hosted CI. Other shell-context/no-project registration separately after #314 and owner confirmation; actual pinned host execution NotRun. |
+| SHELL / LIFE-01/02/03, STATE-02 | [#134](https://github.com/yuriyyak23/CircuitWeave.Studio/issues/134#issuecomment-7716953234): independent stop attempts, bounded drain, terminal delivery uncertainty/quarantine; one root writer. Settings durable commit (#317 draft) and TOOL batch remain separate serialized seams. No shared production writes by BASE. |
+| CONTRACT / COMPAT-02, MODE-02, PUBLISH-01 | [#200](https://github.com/yuriyyak23/CircuitWeave.Studio/issues/200#issuecomment-7716954615): negotiated v17/v11 and transition receipt/identity; read-only consumer preparation after path confirmation, preserve explicit execution refusal. |
+| DESIGN / TOOL / WORKSPACE | Independent local D slices after exact path reservation. No competing state or compiler pipeline. |
+
+RF1/RF5 independent D work and RF2 draft preparation may proceed after owner reservations; shared RF2 activation/merge requires accepted applicable lifecycle seam and negotiated contracts. Do not equate packaging or managed projection checks with I/R. No A0–A8 or D-008 change.
+
 ## Serialized shared-seam handoffs · 2026-12-11 UTC
 
 Review base `f2a12fb99ac16fefed38a1474d3e4026fd224caa` / tree `5875580b753e668438af64e7f9db58e2263097ce`. All #271–289 merged, exact 53/53 retained blobs, current combined CI pending. Findings in [09](09_TRACEABILITY.md#shared-seam-integration-review--2026-12-11-utc). These are existing package handoffs, not new backlog, write reservations or activation authority. At observation #290 S02, #291 DESIGN, #292 SET, #293 S05, #294 S08 open with disjoint paths from this docs PR. Do not duplicate those local D slices.

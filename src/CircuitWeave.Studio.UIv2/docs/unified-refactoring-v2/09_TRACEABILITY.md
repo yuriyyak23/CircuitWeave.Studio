@@ -1,5 +1,18 @@
 # 09 — Живая матрица остатка и доказательств
 
+## RF0 BASE post-merge evidence · 2026-12-14 UTC
+
+Pinned Studio master `6900c6d143541d6cfb7d17dcb495a0125d37ae8b` / tree `ccf09b9f67328b063d627bdec7c48683204a1a97`, Core `db3078d52461b7c689641d15086a15f1e0e88fef` / tree `7b50a4f021b045e05a4ac3a4167ed0b8f716a34a`, HB `4b40712a7a504e9140133cc31180c4da9e5940e0` / tree `101f1c77a2f0d24a0f3cf55d5ab45be4af699138`. The [actual compare](https://github.com/yuriyyak23/CircuitWeave.Studio/compare/b782acda82c23d69aee692152b20397c485bd2cb...6900c6d143541d6cfb7d17dcb495a0125d37ae8b) contains exactly six changed paths; both accepted PR comparisons match all six resulting blob SHAs. Retention is not execution evidence.
+
+| Existing scope | Exact PR head and retained paths | Evidence at that head |
+|---|---|---|
+| CI-02 / RF0.2 | [#311](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/311), `110717548e7cfbafdc2e407790ccc799cb2293f6`, 3/3 packaging blobs | [EXT15 job 152101961361](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/49415534053/job/152101961361) steps 5/7 Passed: 20 selector controls, actual unsigned publish/pack/verify, 622 files, 110789950 B, archive SHA256 `AE8D69D5DCC8FC55253389DF2EEFE813CDF189D9CF0ACAC21A07FF00735CCFAE`. Native install/launch/rollback NotRun. |
+| CI-03 / RF0.3 | [#312](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/312), `3f0e6c78bf23760e0292e38de2a6b79829fdaf51`, 3/3 Program/csproj/workflow blobs | [Windows job 152102890985](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/49415805948/job/152102890985) success; steps 18–22 Passed, 411 newly registered checks. Common localization 197, syntax palette 70, operation presentation 21, index 8, isolation receipt 19, document workspace 64, Explorer 23, Inspector 9. Structural binding is not live isolation or native evidence. |
+| Native registration / NATIVE-01 | [#314](https://github.com/yuriyyak23/CircuitWeave.Studio/pull/314), draft only | Six explicit opt-in passive cases, no accepted native run; [harness CI](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/49416966809) does not execute GUI. |
+| Combined master | [Windows job 152105608410](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/49416581153/job/152105608410); [EXT15 job 152105671085](https://github.com/yuriyyak23/CircuitWeave.Studio/actions/runs/49416581066/job/152105671085) | Windows in_progress, EXT15 Passed, full external in progress at observation; pending checks do not inherit earlier PASS. |
+
+Current owner handoffs: [SHELL #134](https://github.com/yuriyyak23/CircuitWeave.Studio/issues/134#issuecomment-7716953234), [QA #172](https://github.com/yuriyyak23/CircuitWeave.Studio/issues/172#issuecomment-7717052844), [CONTRACT #200](https://github.com/yuriyyak23/CircuitWeave.Studio/issues/200#issuecomment-7716954615). Upstream request v17/capture v11, transition receipt and approved atomic policy remain unresolved; no production P/E/Q or qualification. Full ST-M/previous PR inventory and independent native execution remain open. No external tools, local build or workflow dispatch performed by COORD.
+
 ## Shared-seam integration review · 2026-12-11 UTC
 
 Studio `f2a12fb99ac16fefed38a1474d3e4026fd224caa`, tree `5875580b753e668438af64e7f9db58e2263097ce`, Core `4e63e4fb995906f4b5d0f14f380a015b0fe70ef2`, HB `30a230584249baeb53481a320b131bedbc1901c3`. #283 merged dd27f249ceec6a40877ab1f2571fb161426db013. All #271–289 merged, every changed path's blob SHA compared with the combined tree: 53/53 exact matches, no overwritten candidate files. This is retention, not proof of correct execution.
