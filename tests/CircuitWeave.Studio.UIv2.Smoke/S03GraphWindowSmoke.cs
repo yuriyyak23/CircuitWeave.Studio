@@ -134,6 +134,93 @@ internal static class S03GraphWindowSmoke
                 far.Edges.Select(e => e.Edge.Id)),
             "directed layout preserves pagination metadata and published edges");
 
+        // Existing typed graph contract only: no Core lowering or runtime fallback.
+        // Compare ranks with and without sequential feedback/control connections.
+        var typedNodes = new StudioGraphNode[]
+        {
+            new("module:seq", "seq", StudioGraphNodeKind.Module),
+            new("in", "in", StudioGraphNodeKind.InputPort, "seq"),
+            new("r0", "r0", StudioGraphNodeKind.Register, "seq"),
+            new("r1", "r1", StudioGraphNodeKind.Register, "seq"),
+            new("mix", "mix", StudioGraphNodeKind.Operation, "seq"),
+            new("next", "next", StudioGraphNodeKind.Operation, "seq"),
+            new("out", "out", StudioGraphNodeKind.OutputPort, "seq"),
+            new("clock", "clock", StudioGraphNodeKind.ClockDomain, "seq")
+        };
+        var typedData = new StudioGraphEdge[]
+        {
+            new("input", "in", "mix", StudioGraphEdgeKind.Data),
+            new("current0", "r0", "mix", StudioGraphEdgeKind.Data),
+            new("current1", "r1", "mix", StudioGraphEdgeKind.Data),
+            new("compute", "mix", "next", StudioGraphEdgeKind.Data),
+            new("drive", "next", "out", StudioGraphEdgeKind.Drives)
+        };
+        var extraEdges = new StudioGraphEdge[]
+        {
+            new("feedback0", "next", "r0", StudioGraphEdgeKind.Data),
+            new("feedback1", "mix", "r1", StudioGraphEdgeKind.Drives),
+            new("clock0", "clock", "r0", StudioGraphEdgeKind.Clock),
+            new("reset0", "in", "r1", StudioGraphEdgeKind.Reset),
+            // Synthetic non-data back edges exercise rank filtering, not legal HWIR.
+            new("control-back", "next", "mix", StudioGraphEdgeKind.Reset),
+            new("clock-back", "next", "mix", StudioGraphEdgeKind.Clock),
+            new("protocol-back", "next", "mix", StudioGraphEdgeKind.Protocol),
+            new("unknown-back", "next", "mix", StudioGraphEdgeKind.Unknown)
+        };
+        var typedGraph = new StudioGraphSnapshot(StudioContractVersions.Graph,
+            "TEST-ONLY/sequential-rank", "module:seq", "S03 synthetic typed graph",
+            typedNodes, typedData, Trust: StudioDocumentTrust.StructuralOnly);
+        HwirGraphProjection.Slice Layout(StudioGraphSnapshot graph) =>
+            HwirDirectedLayout.Arrange(HwirGraphProjection.Index.Create(graph).Project(
+                null, null, HwirGraphProjection.GroupBy.Module, collapsed, 1, false, false));
+        var dataOnly = Layout(typedGraph);
+        var fullGraph = typedGraph with { Edges = typedData.Concat(extraEdges).ToArray() };
+        var full = Layout(fullGraph);
+        var reversed = Layout(fullGraph with
+        {
+            Nodes = fullGraph.Nodes.Reverse().ToArray(),
+            Edges = fullGraph.Edges.Reverse().ToArray()
+        });
+        double X(HwirGraphProjection.Slice slice, string id) =>
+            slice.Nodes.Single(n => n.Node.Id == id).X;
+        Check(X(full, "r0") < X(full, "mix") && X(full, "r1") < X(full, "mix") &&
+            X(full, "mix") < X(full, "next") && X(full, "next") < X(full, "out"),
+            "typed register outputs rank before next-state logic without feedback saturation");
+        Check(full.Nodes.All(n => X(dataOnly, n.Node.Id) == n.X),
+            "register writes and non-data back edges do not change combinational ranks");
+        Check(full.Nodes.All(n => reversed.Nodes.Any(p => p.Node.Id == n.Node.Id &&
+            p.X == n.X && p.Y == n.Y)),
+            "sequential layout coordinates are deterministic under input permutation");
+        Check(full.Edges.Select(e => e.Edge).ToHashSet().SetEquals(fullGraph.Edges) &&
+            full.Edges.Count == fullGraph.Edges.Count && full.MatchedEdges == fullGraph.Edges.Count &&
+            full.Edges.All(e => e.Edge.FromId == e.From.Node.Id && e.Edge.ToId == e.To.Node.Id),
+            "rank filtering preserves every exact published feedback/control edge and endpoint");
+
+        var scalar = typedGraph with
+        {
+            Nodes = typedNodes.Where(n => n.Kind is not (StudioGraphNodeKind.Register or
+                StudioGraphNodeKind.ClockDomain)).ToArray(),
+            Edges = typedData.Where(e => e.Id is not ("current0" or "current1")).ToArray()
+        };
+        var scalarLayout = Layout(scalar);
+        Check(X(scalarLayout, "in") < X(scalarLayout, "mix") &&
+            X(scalarLayout, "mix") < X(scalarLayout, "next") &&
+            X(scalarLayout, "next") < X(scalarLayout, "out"),
+            "legacy scalar DAG still ranks exact data/drive dependencies");
+        using (var layoutCancellation = new CancellationTokenSource())
+        {
+            layoutCancellation.Cancel();
+            try
+            {
+                _ = HwirDirectedLayout.Arrange(full, layoutCancellation.Token);
+                Check(false, "cancelled sequential layout must not complete");
+            }
+            catch (OperationCanceledException)
+            {
+                Check(true, "cancelled sequential layout refused");
+            }
+        }
+
         // A self-loop extends beyond the node card. Fit must keep its routed
         // geometry inside the viewport in both drawing modes.
         var fitNode = laidOut.Nodes[0];
