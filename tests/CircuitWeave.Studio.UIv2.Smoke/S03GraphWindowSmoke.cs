@@ -292,6 +292,54 @@ internal static class S03GraphWindowSmoke
             incompleteCycle.MatchedEdges == cyclicLayout.MatchedEdges,
             "filtered cycle ranks only visible edges and preserves incomplete-window metadata");
 
+        // Roles reuse the exact visible SCC calculation and typed endpoints;
+        // rank/coordinates alone cannot distinguish a cycle from a register input.
+        HwirGraphProjection.LayoutEdgeRole Role(HwirGraphProjection.Slice slice, string id) =>
+            slice.Edges.Single(e => e.Edge.Id == id).Role;
+        Check(Role(full, "feedback0") == HwirGraphProjection.LayoutEdgeRole.RegisterInput &&
+            Role(full, "feedback1") == HwirGraphProjection.LayoutEdgeRole.RegisterInput &&
+            Role(full, "current0") == HwirGraphProjection.LayoutEdgeRole.SignalDependency,
+            "typed register input and output dependencies have distinct local roles");
+        Check(Role(full, "clock0") == HwirGraphProjection.LayoutEdgeRole.Clock &&
+            Role(full, "reset0") == HwirGraphProjection.LayoutEdgeRole.Reset &&
+            Role(full, "control-back") == HwirGraphProjection.LayoutEdgeRole.Reset &&
+            Role(full, "protocol-back") == HwirGraphProjection.LayoutEdgeRole.Protocol &&
+            Role(full, "unknown-back") == HwirGraphProjection.LayoutEdgeRole.Unknown,
+            "non-data roles preserve published edge kinds regardless of direction");
+        Check(Role(cyclicLayout, "ab") == HwirGraphProjection.LayoutEdgeRole.VisibleCycle &&
+            Role(cyclicLayout, "ba") == HwirGraphProjection.LayoutEdgeRole.VisibleCycle &&
+            Role(cyclicLayout, "ab-parallel") == HwirGraphProjection.LayoutEdgeRole.VisibleCycle &&
+            Role(cyclicLayout, "self") == HwirGraphProjection.LayoutEdgeRole.VisibleCycle &&
+            Role(cyclicLayout, "exit") == HwirGraphProjection.LayoutEdgeRole.SignalDependency,
+            "visible SCC role covers exact cycle/self/parallel edges but not its exit");
+        Check(Role(outputCycle, "output-back") == HwirGraphProjection.LayoutEdgeRole.VisibleCycle &&
+            Role(incompleteCycle, "ab") == HwirGraphProjection.LayoutEdgeRole.SignalDependency &&
+            Role(incompleteCycle, "self") == HwirGraphProjection.LayoutEdgeRole.VisibleCycle,
+            "filtered re-arrangement recomputes local roles rather than carrying stale SCC metadata");
+        Check(full.Edges.All(e => Role(reversed, e.Edge.Id) == e.Role) &&
+            cyclicLayout.Edges.All(e => Role(cyclicReverse, e.Edge.Id) == e.Role),
+            "roles remain deterministic under input permutation");
+        var structuralRoles = Layout(typedGraph with
+        {
+            Edges = typedData.Concat(new StudioGraphEdge[]
+            {
+                new("ownership", "module:seq", "r0", StudioGraphEdgeKind.Data),
+                new("hierarchy", "module:seq", "r1", StudioGraphEdgeKind.Instantiates),
+                new("input-back", "mix", "in", StudioGraphEdgeKind.Data)
+            }).ToArray()
+        });
+        Check(Role(structuralRoles, "ownership") == HwirGraphProjection.LayoutEdgeRole.OutsideRankGraph &&
+            Role(structuralRoles, "hierarchy") == HwirGraphProjection.LayoutEdgeRole.Structural &&
+            Role(structuralRoles, "input-back") == HwirGraphProjection.LayoutEdgeRole.OutsideRankGraph,
+            "structural or excluded rank edges never masquerade as register or cycle dependencies");
+        Check(HwirGraphProjection.EdgeMarker(HwirGraphProjection.LayoutEdgeRole.RegisterInput) == "R" &&
+            HwirGraphProjection.EdgeMarker(HwirGraphProjection.LayoutEdgeRole.VisibleCycle) == "C" &&
+            HwirGraphProjection.EdgeMarker(HwirGraphProjection.LayoutEdgeRole.Reset) == "›" &&
+            HwirGraphProjection.DescribeRole(HwirGraphProjection.LayoutEdgeRole.Unclassified) == "Not arranged" &&
+            HwirGraphProjection.DescribeRole(HwirGraphProjection.LayoutEdgeRole.VisibleCycle) ==
+                "Visible rank-cycle edge",
+            "text markers and inspector labels distinguish roles without color or proof claims");
+
         // A self-loop extends beyond the node card. Fit must keep its routed
         // geometry inside the viewport in both drawing modes.
         var fitNode = laidOut.Nodes[0];

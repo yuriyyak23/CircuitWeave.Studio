@@ -507,7 +507,8 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 // Explicit hit target: this button selects the *published* edge,
                 // not a new junction at a line crossing.
                 HwirDirectedLayout.Point hit = route[route.Count / 2];
-                shapes.Add(Button("›", () =>
+                string role = HwirGraphProjection.DescribeRole(link.Role);
+                shapes.Add(Button(HwirGraphProjection.EdgeMarker(link.Role), () =>
                     {
                         setSelectedEdgeId(link.Edge.Id);
                         setInspectorOpen(true);
@@ -515,9 +516,9 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                     .Width(26).Height(26)
                     .Canvas(hit.X * zoom + panX - 13, hit.Y * zoom + panY - 13)
                     .AutomationName("Inspect published HWIR edge " +
-                        UiSafetyPolicy.Preview(link.Edge.Id, 100))
+                        UiSafetyPolicy.Preview(link.Edge.Id, 100) + " · " + role)
                     .ToolTip("Published " + link.Edge.Kind + " edge " +
-                        UiSafetyPolicy.Preview(link.Edge.Id, 100))
+                        UiSafetyPolicy.Preview(link.Edge.Id, 100) + " · " + role)
                     .WithKey("edge-hit:" + link.Edge.Id));
             }
             foreach (HwirGraphProjection.PlacedNode placed in slice.Nodes)
@@ -565,8 +566,9 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                     .WithKey("node:" + node.Id));
             }
             StudioGraphNode? selectedNode = index?.Find(Props.SelectedId);
-            StudioGraphEdge? selectedEdge = selectedEdgeId is null ? null :
-                slice.Edges.FirstOrDefault(e => e.Edge.Id == selectedEdgeId)?.Edge;
+            HwirGraphProjection.PlacedEdge? selectedLink = selectedEdgeId is null ? null :
+                slice.Edges.FirstOrDefault(e => e.Edge.Id == selectedEdgeId);
+            StudioGraphEdge? selectedEdge = selectedLink?.Edge;
             Element details;
             if (selectedEdge is not null)
                 details = VStack(7,
@@ -574,6 +576,11 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                     TextBlock(T("ID: ") + selectedEdge.Id)
                         .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
                     TextBlock(T("Kind: ") + selectedEdge.Kind),
+                    TextBlock(T("Layout role: ") +
+                        HwirGraphProjection.DescribeRole(selectedLink!.Role))
+                        .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap),
+                    TextBlock(T("Visible window only · not hardware admission or proof."))
+                        .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap).FontSize(11),
                     TextBlock(T("Pin / bus width: Unknown (not published)")),
                     TextBlock(T("Label: ") + (selectedEdge.Label ?? T("Unknown"))),
                     Button(T("From · ") + UiSafetyPolicy.Preview(selectedEdge.FromId, 35),
@@ -847,6 +854,7 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                 ScrollView(VStack(4,
                     ForEach(edgeRows, item =>
                         Button(item.Edge.Kind + "  ·  " +
+                            HwirGraphProjection.DescribeRole(item.Role) + "  ·  " +
                             UiSafetyPolicy.Preview(item.Edge.Id, 48) + "  ·  " +
                             UiSafetyPolicy.Preview(item.Edge.FromId, 34) + " → " +
                             UiSafetyPolicy.Preview(item.Edge.ToId, 34),
@@ -856,7 +864,8 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                                 setInspectorOpen(true); setAutoFit(true); setMode(0);
                             })
                             .AutomationName("Inspect directed HWIR edge on canvas " +
-                                UiSafetyPolicy.Preview(item.Edge.Id, 100))
+                                UiSafetyPolicy.Preview(item.Edge.Id, 100) + " · " +
+                                HwirGraphProjection.DescribeRole(item.Role))
                             .WithKey("edge-row:" + item.Edge.Id))
                 ).Padding(4)).Grid(row: 3, column: 0));
         }
@@ -1078,6 +1087,12 @@ internal sealed class HwirWorkspacePage : Component<HwirPageProps>
                     Button("Next ›", () => MoveWindow(currentWindow + 1))
                         .IsEnabled(canNavigateWindows && currentWindow + 1 < windowCount)
                         .AutomationName("Next bounded HWIR graph window, Page Down")),
+                view is not null && mode == 0 && view.Edges.Any(e =>
+                    e.Role is HwirGraphProjection.LayoutEdgeRole.RegisterInput or
+                        HwirGraphProjection.LayoutEdgeRole.VisibleCycle)
+                    ? TextBlock(T("R: register input · C: visible rank-cycle edge · layout only"))
+                        .FontSize(11).TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                    : Empty(),
                 compact && mode == 0 ? HStack(8,
                     TextBlock(showOverviewEdges
                         ? "Compact overview · all window edges"
