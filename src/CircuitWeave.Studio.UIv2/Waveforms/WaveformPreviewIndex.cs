@@ -6,6 +6,18 @@ namespace CircuitWeave.Studio.UIv2.Waveforms;
 /// <summary>UI-only observation segment. Null is Unknown, never inferred zero.</summary>
 public sealed record WaveformSegment(ulong Start, ulong End, string? Value);
 
+public enum ObservedTickKind { Unavailable, NoEvent, SingleEvent, MultipleEvents }
+public enum ObservedLogicEdge { Rising, Falling }
+
+/// <summary>Raw VCD values immediately before and after all events at one covered tick.
+/// A single known logic edge is not a clock-cycle or state-transition contract.</summary>
+public sealed record WaveformTickObservation(ObservedTickKind Kind,
+    string? Before, string? After, int? EventCount, ObservedLogicEdge? Edge)
+{
+    public static WaveformTickObservation Unavailable { get; } =
+        new(ObservedTickKind.Unavailable, null, null, null, null);
+}
+
 public sealed record WaveformPreviewRow(
     StudioSignalDescription Signal,
     IReadOnlyList<WaveformSegment> Segments,
@@ -66,15 +78,18 @@ public sealed class WaveformPreviewIndex
     public const int CanvasWidth = 580;
     private readonly IReadOnlyDictionary<string, StudioVcdTransition[]> _byCode;
     private readonly IReadOnlyDictionary<string, StudioSignalDescription> _byName;
+    private readonly IReadOnlyDictionary<string, int> _declaredWidths;
 
     private WaveformPreviewIndex(StudioVcdTimeline source, ulong previewEnd,
         IReadOnlyDictionary<string, StudioVcdTransition[]> byCode,
-        IReadOnlyDictionary<string, StudioSignalDescription> byName)
+        IReadOnlyDictionary<string, StudioSignalDescription> byName,
+        IReadOnlyDictionary<string, int> declaredWidths)
     {
         Source = source;
         PreviewEnd = previewEnd;
         _byCode = byCode;
         _byName = byName;
+        _declaredWidths = declaredWidths;
     }
 
     public StudioSignalDescription? FindSignal(string name) =>
@@ -125,7 +140,7 @@ public sealed class WaveformPreviewIndex
         ulong observedEnd = source.Truncated ? (hasPrevious ? previous : 0UL) : source.LastTimestamp;
         return new(source, observedEnd,
             grouped.ToDictionary(pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.Ordinal),
-            byName);
+            byName, widths);
     }
 
     private StudioVcdTransition[] Get(string code) =>
@@ -153,6 +168,36 @@ public sealed class WaveformPreviewIndex
             else high = mid;
         }
         return low;
+    }
+
+    // A truncated reader may stop in the middle of the final timestamp.
+    // PreviewEnd is still useful for navigation, but not a complete sample.
+    internal bool CoversCompleteTick(ulong tick) =>
+        tick <= PreviewEnd && (!Source.Truncated || tick < PreviewEnd);
+
+    internal bool HasDeclaredCode(string code) => _declaredWidths.ContainsKey(code);
+
+    public WaveformTickObservation ObserveTick(string exactSignalName, ulong tick)
+    {
+        if (!CoversCompleteTick(tick) || FindSignal(exactSignalName) is not { } signal)
+            return WaveformTickObservation.Unavailable;
+
+        StudioVcdTransition[] changes = Get(signal.VcdCode);
+        int first = Lower(changes, tick), beyond = Upper(changes, tick);
+        int count = beyond - first;
+        string? before = first == 0 ? null : changes[first - 1].Value;
+        string? after = beyond == 0 ? null : changes[beyond - 1].Value;
+        ObservedLogicEdge? edge = count == 1 && signal.Width == 1
+            ? (before, after) switch
+            {
+                ("0", "1") => ObservedLogicEdge.Rising,
+                ("1", "0") => ObservedLogicEdge.Falling,
+                _ => null
+            }
+            : null;
+        return new(count == 0 ? ObservedTickKind.NoEvent :
+                count == 1 ? ObservedTickKind.SingleEvent : ObservedTickKind.MultipleEvents,
+            before, after, count, edge);
     }
 
     public StudioVcdTransition? AtOrBefore(string code, ulong tick)

@@ -156,10 +156,56 @@ internal static class WaveformSmoke
         check(truncated.PreviewEnd == 20 &&
               RejectRange(() => truncated.Slice(a, new WaveformTickWindow(0, 10_000))),
             "S06 truncated preview tail does not become observed");
+        check(WaveformCursorResolution.FromPreview(truncated, "!", 20).State ==
+                  WaveformCursorState.Unresolved &&
+              WaveformCursorResolution.FromPreview(truncated, "!", 19).Bits == "x" &&
+              truncated.ObserveTick(a.HierarchicalName, 20) == WaveformTickObservation.Unavailable &&
+              truncated.ObserveTick(a.HierarchicalName, 21) == WaveformTickObservation.Unavailable,
+            "S06 truncated final timestamp may contain omitted same-tick events; no final value or edge inferred");
         var empty = WaveformPreviewIndex.Create(new StudioVcdTimeline("test-only/v1", catalog,
             [], 0, Truncated: true));
         check(empty.PreviewEnd == 0 && empty.AtOrBefore("!", 0) is null,
             "S06 empty VCD does not manufacture value");
+        check(WaveformCursorResolution.FromPreview(empty, "!", 0).State ==
+                  WaveformCursorState.Unresolved &&
+              empty.ObserveTick(a.HierarchicalName, 0) == WaveformTickObservation.Unavailable,
+            "S06 empty truncated preview cannot establish complete tick zero");
+        check(WaveformCursorResolution.FromPreview(projection, "unknown-code", 20).State ==
+                  WaveformCursorState.Unresolved &&
+              projection.ObserveTick("top.missing", 20) == WaveformTickObservation.Unavailable,
+            "S06 unknown signal is unavailable, not a known signal without samples");
+
+        // TEST ONLY: these are raw observed VCD event boundaries, not cycles or
+        // reference behavior. Preserve exact ordering and X/Z without inference.
+        var observed = WaveformPreviewIndex.Create(new StudioVcdTimeline("test-only/v1", catalog,
+            [new(0, a.HierarchicalName, "!", "0"),
+             new(5, a.HierarchicalName, "!", "1"),
+             new(10, a.HierarchicalName, "!", "0"),
+             new(15, a.HierarchicalName, "!", "x"),
+             new(20, a.HierarchicalName, "!", "1"),
+             new(25, a.HierarchicalName, "!", "0"),
+             new(25, a.HierarchicalName, "!", "1"),
+             new(30, bus.HierarchicalName, "#", "10xz")], 40));
+        check(observed.ObserveTick(a.HierarchicalName, 0) ==
+                  new WaveformTickObservation(ObservedTickKind.SingleEvent, null, "0", 1, null) &&
+              observed.ObserveTick(alias.HierarchicalName, 5) ==
+                  new WaveformTickObservation(ObservedTickKind.SingleEvent, "0", "1", 1, ObservedLogicEdge.Rising) &&
+              observed.ObserveTick(a.HierarchicalName, 10) ==
+                  new WaveformTickObservation(ObservedTickKind.SingleEvent, "1", "0", 1, ObservedLogicEdge.Falling),
+            "S06 first observation is not an edge; exact known rising/falling aliases are observed");
+        check(observed.ObserveTick(a.HierarchicalName, 12) ==
+                  new WaveformTickObservation(ObservedTickKind.NoEvent, "0", "0", 0, null) &&
+              observed.ObserveTick(a.HierarchicalName, 20) ==
+                  new WaveformTickObservation(ObservedTickKind.SingleEvent, "x", "1", 1, null) &&
+              observed.ObserveTick(a.HierarchicalName, 25) ==
+                  new WaveformTickObservation(ObservedTickKind.MultipleEvents, "1", "1", 2, null) &&
+              observed.ObserveTick(bus.HierarchicalName, 30) ==
+                  new WaveformTickObservation(ObservedTickKind.SingleEvent, null, "10xz", 1, null),
+            "S06 hold, unknown-to-known, same-tick pulses and bus values do not become clock edges");
+        check(huge.ObserveTick(a.HierarchicalName, max) ==
+                  new WaveformTickObservation(ObservedTickKind.SingleEvent, "1", "0", 1, ObservedLogicEdge.Falling) &&
+              observed.ObserveTick(a.HierarchicalName, 41) == WaveformTickObservation.Unavailable,
+            "S06 full unsigned final tick and out-of-range observation remain exact");
 
         var denseEvents = Enumerable.Range(0, 1_000)
             .Select(i => new StudioVcdTransition((ulong)i, "top.a", "!", (i % 2).ToString()))
