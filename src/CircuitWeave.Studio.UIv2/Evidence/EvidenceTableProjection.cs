@@ -85,7 +85,11 @@ public sealed record EvidenceTablePage(IReadOnlyList<EvidenceMatrixRow> Rows,
 
 public sealed record EvidenceReportDelta(string ArtifactId, string Sha256,
     string MethodBefore, string MethodAfter, string ScopeBefore, string ScopeAfter,
-    string StatusBefore, string StatusAfter, string ProducerBefore, string ProducerAfter);
+    string StatusBefore, string StatusAfter, string ProducerBefore, string ProducerAfter)
+{
+    // Diagnostic field names only; these changes never establish proof or authority.
+    public IReadOnlyList<string> ChangedFields { get; init; } = [];
+}
 
 public sealed record EvidenceSnapshotDifference(int ExactMatches, int OnlyLeft,
     int OnlyRight, bool SameProject, bool SameRevision, string Explanation)
@@ -185,40 +189,115 @@ public static class EvidenceTableProjection
                 "Visible rows cannot establish missing or identical reports.")
                 { InventoryComplete = false };
 
-        // Duplicated row identities are ambiguous and never joined.
-        static (string ProjectId, string ArtifactId, string Digest, string ViewKind) Key(
-            EvidenceMatrixRow row) =>
-            (row.Identity!.ProjectId, row.Identity.ArtifactId,
-                row.Identity.Sha256.ToLowerInvariant(), row.Identity.ViewKind);
-        Dictionary<(string ProjectId, string ArtifactId, string Digest, string ViewKind), EvidenceMatrixRow> a = left.Rows.Where(r => r.Identity is not null)
-            .GroupBy(Key).Where(g => g.Count() == 1)
-            .ToDictionary(g => g.Key, g => g.First());
-        Dictionary<(string ProjectId, string ArtifactId, string Digest, string ViewKind), EvidenceMatrixRow> b = right.Rows.Where(r => r.Identity is not null)
-            .GroupBy(Key).Where(g => g.Count() == 1)
-            .ToDictionary(g => g.Key, g => g.First());
+        // Index the complete bounded inventory, not just unique groups surviving a filter.
+        // An ambiguous or malformed report must not appear absent or unchanged.
+        static bool TryIndex(EvidenceMatrixSnapshot snapshot,
+            out Dictionary<(string ProjectId, string ArtifactId, string Digest, string ViewKind), EvidenceMatrixRow> index)
+        {
+            index = new();
+            if (string.IsNullOrWhiteSpace(snapshot.ProjectId)) return false;
+            var artifactViews = new HashSet<(string ArtifactId, string ViewKind)>();
+            foreach (EvidenceMatrixRow row in snapshot.Rows)
+            {
+                if (row.Identity is not { } identity)
+                {
+                    // The projector emits one explicit empty-inventory placeholder.
+                    // Other identity-less diagnostics may hide refused/ambiguous reports.
+                    if (snapshot.Rows.Count == 1 && row.Key == "no-reports" &&
+                        row.Status == EvidenceRowStatus.NotRun &&
+                        row.ArtifactState == EvidenceArtifactState.Absent)
+                        continue;
+                    return false;
+                }
+
+                if (!string.Equals(identity.ProjectId, snapshot.ProjectId, StringComparison.Ordinal) ||
+                    string.IsNullOrWhiteSpace(identity.ArtifactId) ||
+                    identity.ViewKind != "VerificationReport" ||
+                    identity.Sha256 is not { Length: 64 } ||
+                    !identity.Sha256.All(char.IsAsciiHexDigit) ||
+                    (row.ReportSha256 is not null &&
+                     !string.Equals(row.ReportSha256, identity.Sha256, StringComparison.OrdinalIgnoreCase)))
+                    return false;
+
+                // Even two different digests for one artifact/view in the SAME snapshot
+                // are ambiguous. A changed digest across snapshots is merely unmatched.
+                if (!artifactViews.Add((identity.ArtifactId, identity.ViewKind)) ||
+                    !index.TryAdd((identity.ProjectId, identity.ArtifactId,
+                        identity.Sha256.ToLowerInvariant(), identity.ViewKind), row))
+                    return false;
+            }
+            return true;
+        }
+
+        if (!TryIndex(left, out var a) || !TryIndex(right, out var b))
+            return new(0, 0, 0, sameProject, sameProject && left.Revision == right.Revision,
+                "Comparison unavailable: at least one evidence inventory has ambiguous, invalid " +
+                "or unbound report identity. Missing or identical reports cannot be established.")
+                { InventoryComplete = false };
+
         int exact = sameProject ? a.Keys.Intersect(b.Keys).Count() : 0;
-        List<EvidenceReportDelta> changes = new List<EvidenceReportDelta>();
+        List<EvidenceReportDelta> changes = new();
+        var changedFields = new SortedSet<string>(StringComparer.Ordinal);
         if (sameProject)
-            foreach (((string ProjectId, string ArtifactId, string Digest, string ViewKind) key, EvidenceMatrixRow? before) in a)
+            foreach (((string ProjectId, string ArtifactId, string Digest, string ViewKind) key, EvidenceMatrixRow before) in a)
             {
                 if (!b.TryGetValue(key, out EvidenceMatrixRow? after)) continue;
-                if (before.Method == after.Method && before.Scope == after.Scope &&
-                    before.Status == after.Status &&
-                    before.ProducerReport == after.ProducerReport) continue;
+                IReadOnlyList<string> fields = MetadataChanges(before, after);
+                if (fields.Count == 0) continue;
+                changedFields.UnionWith(fields);
                 changes.Add(new EvidenceReportDelta(key.ArtifactId, key.Digest,
                     before.Method.ToString(), after.Method.ToString(),
-                    before.Scope, after.Scope, before.Status.ToString(),
-                    after.Status.ToString(), before.ProducerReport, after.ProducerReport));
+                    before.Scope, after.Scope, before.Status.ToString(), after.Status.ToString(),
+                    before.ProducerReport, after.ProducerReport)
+                    { ChangedFields = fields });
             }
+        string explanation = "Only identical project/artifact/SHA/view identities are comparable. " +
+            "Unmatched claims have NO established identity relation. " +
+            "Metadata changes are display diffs, not hardware proof.";
+        if (changedFields.Count != 0)
+            explanation += " Changed metadata fields: " + string.Join(", ", changedFields) + ".";
         return new(exact, a.Count - exact, b.Count - exact, sameProject,
-            sameProject && left.Revision == right.Revision,
-            "Only identical project/artifact/SHA/view identities are comparable. " +
-            "Unmatched or duplicated claims have NO established identity relation. " +
-            "Statement/scope/status changes are display diffs, not hardware proof.")
+            sameProject && left.Revision == right.Revision, explanation)
         {
             TotalChangedRows = changes.Count,
             ChangedRows = changes.OrderBy(d => d.ArtifactId, StringComparer.Ordinal)
                 .Take(32).ToArray()
         };
+    }
+
+    private static IReadOnlyList<string> MetadataChanges(EvidenceMatrixRow before, EvidenceMatrixRow after)
+    {
+        List<string> fields = new();
+        void Add(bool changed, string name)
+        {
+            if (changed) fields.Add(name);
+        }
+
+        Add(before.Claim != after.Claim, nameof(EvidenceMatrixRow.Claim));
+        Add(before.Scope != after.Scope, nameof(EvidenceMatrixRow.Scope));
+        Add(before.Method != after.Method, nameof(EvidenceMatrixRow.Method));
+        Add(before.ProducerReport != after.ProducerReport, nameof(EvidenceMatrixRow.ProducerReport));
+        Add(before.IndependentEvidence != after.IndependentEvidence, nameof(EvidenceMatrixRow.IndependentEvidence));
+        Add(before.Status != after.Status, nameof(EvidenceMatrixRow.Status));
+        Add(before.FailReason != after.FailReason, nameof(EvidenceMatrixRow.FailReason));
+        Add(before.ArtifactIds != after.ArtifactIds, nameof(EvidenceMatrixRow.ArtifactIds));
+        Add(before.ArtifactState != after.ArtifactState, nameof(EvidenceMatrixRow.ArtifactState));
+        Add(before.Tool != after.Tool, nameof(EvidenceMatrixRow.Tool));
+        Add(before.GoldenDigest != after.GoldenDigest, nameof(EvidenceMatrixRow.GoldenDigest));
+        Add(before.SourceDigest != after.SourceDigest, nameof(EvidenceMatrixRow.SourceDigest));
+        Add(before.HwirDigest != after.HwirDigest, nameof(EvidenceMatrixRow.HwirDigest));
+        Add(before.RtlDigest != after.RtlDigest, nameof(EvidenceMatrixRow.RtlDigest));
+        Add(before.Target != after.Target, nameof(EvidenceMatrixRow.Target));
+        Add(before.ToolchainDigest != after.ToolchainDigest, nameof(EvidenceMatrixRow.ToolchainDigest));
+        Add(before.LockDigest != after.LockDigest, nameof(EvidenceMatrixRow.LockDigest));
+        Add(before.IndependentVerifier != after.IndependentVerifier, nameof(EvidenceMatrixRow.IndependentVerifier));
+        Add(before.Assumptions != after.Assumptions, nameof(EvidenceMatrixRow.Assumptions));
+        Add(before.Coverage != after.Coverage, nameof(EvidenceMatrixRow.Coverage));
+        Add(before.Counterexample != after.Counterexample, nameof(EvidenceMatrixRow.Counterexample));
+        Add(before.MismatchLink != after.MismatchLink, nameof(EvidenceMatrixRow.MismatchLink));
+        Add(before.Bytes != after.Bytes, nameof(EvidenceMatrixRow.Bytes));
+        Add(!string.Equals(before.ReportSha256, after.ReportSha256, StringComparison.OrdinalIgnoreCase),
+            nameof(EvidenceMatrixRow.ReportSha256));
+        return fields.AsReadOnly();
     }
 }
