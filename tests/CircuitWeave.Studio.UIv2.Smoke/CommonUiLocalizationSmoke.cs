@@ -1,3 +1,4 @@
+using CircuitWeave.Studio.UIv2.Accessibility;
 using CircuitWeave.Studio.UIv2.Commands;
 using CircuitWeave.Studio.UIv2.Localization;
 using CircuitWeave.Studio.UIv2.DesignSystem;
@@ -131,6 +132,80 @@ internal static class CommonUiLocalizationSmoke
             "Ctrl+F remains view-local");
         Check(WorkspaceShortcutIndex.Resolve("F12", true, false, false) == WorkspaceShortcut.None,
             "Modified F12 is not the exact definition command");
+        // Exercise the real public accessibility wrappers, not only their
+        // localization dependency. Producer identities are opaque strings.
+        foreach (string value in new[] { "Loading", "NotRun", "CWHLS1017",
+            "node:Ω/0 {0}", "  exact-id  ", "" })
+        {
+            Pair(language => AccessibleLabels.OpenStage(value, language),
+                "Open engineering stage " + value, "Открыть инженерный этап " + value);
+            Pair(language => AccessibleLabels.InspectNode(value, language),
+                "Inspect published graph node " + value, "Просмотреть опубликованный узел графа " + value);
+            Pair(language => AccessibleLabels.CloseTab(value, language),
+                "Close document " + value, "Закрыть документ " + value);
+            Check(AccessibleLabels.OpenStage(value) == "Open engineering stage " + value,
+                "Legacy accessible stage name: " + value);
+            Check(AccessibleLabels.InspectNode(value) == "Inspect published graph node " + value,
+                "Legacy accessible node name: " + value);
+            Check(AccessibleLabels.CloseTab(value) == "Close document " + value,
+                "Legacy accessible document name: " + value);
+        }
+        Pair(AccessibleLabels.OpenPublicationFor, "Open validated CircuitWeave publication",
+            "Открыть проверенную публикацию CircuitWeave");
+        Check(AccessibleLabels.OpenPublication == "Open validated CircuitWeave publication",
+            "Legacy accessible publication name");
+
+        var wired = new (string Chord, string Key, bool Ctrl, bool Shift, bool Alt, WorkspaceShortcut Command)[]
+        {
+            ("Ctrl+O", "O", true, false, false, WorkspaceShortcut.OpenPublication),
+            ("Ctrl+Tab", "Tab", true, false, false, WorkspaceShortcut.NextRecent),
+            ("Ctrl+Shift+Tab", "Tab", true, true, false, WorkspaceShortcut.PreviousRecent),
+            ("Ctrl+W", "W", true, false, false, WorkspaceShortcut.CloseActive),
+            ("Ctrl+P", "P", true, false, false, WorkspaceShortcut.QuickOpen),
+            ("Ctrl+Shift+P", "P", true, true, false, WorkspaceShortcut.CommandPalette),
+            ("Esc", "Escape", false, false, false, WorkspaceShortcut.DismissPalette),
+            ("Alt+Left", "Left", false, false, true, WorkspaceShortcut.Back),
+            ("Alt+Right", "Right", false, false, true, WorkspaceShortcut.Forward),
+            ("F12", "F12", false, false, false, WorkspaceShortcut.ExactDefinition)
+        };
+        string[] intended = ["Ctrl+O", "Ctrl+Tab", "Ctrl+Shift+Tab", "Ctrl+W",
+            "Alt+Left", "Alt+Right", "Ctrl+Shift+P", "Ctrl+F", "F12"];
+        foreach (UiLanguage language in new[] { UiLanguage.English, UiLanguage.Russian, (UiLanguage)12345 })
+        {
+            var reference = KeyboardReference.WiredInSourceFor(language);
+            var designIntent = KeyboardReference.PlannedFor(language);
+            Check(reference.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(wired.Select(row => row.Chord)),
+                "Exact wired chord inventory: " + language);
+            Check(designIntent.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(intended),
+                "Historical intent inventory: " + language);
+            Check(!reference.ContainsKey("Ctrl+F") && designIntent.ContainsKey("Ctrl+F"),
+                "View-local find is intent, not shell wiring: " + language);
+            foreach (var row in wired)
+            {
+                Check(reference.TryGetValue(row.Chord, out string? description) &&
+                    description == UiStrings.ShortcutDescription(row.Command, language),
+                    "Reference description for " + row.Chord + ": " + language);
+            }
+            Check(designIntent["Ctrl+F"] == (language == UiLanguage.Russian
+                ? "Поиск в активном документе" : "Find in active document"), "View-local find label: " + language);
+            Check(designIntent["F12"] == (language == UiLanguage.Russian
+                ? "Перейти только к точному опубликованному положению исходника"
+                : "Go to exact published source location only"), "Exact-only F12 intent: " + language);
+        }
+        foreach (var row in wired)
+            Check(WorkspaceShortcutIndex.Resolve(row.Key, row.Ctrl, row.Shift, row.Alt) == row.Command,
+                "Wired reference resolves through actual index: " + row.Chord);
+        Check(ReferenceEquals(KeyboardReference.WiredInSource, KeyboardReference.WiredInSourceFor(UiLanguage.English)),
+            "Legacy wired reference remains English");
+        Check(ReferenceEquals(KeyboardReference.Planned, KeyboardReference.PlannedFor(UiLanguage.English)),
+            "Legacy design intent remains English");
+        Check(KeyboardReference.WiredInSourceFor((UiLanguage)12345).OrderBy(row => row.Key, StringComparer.Ordinal)
+            .SequenceEqual(KeyboardReference.WiredInSource.OrderBy(row => row.Key, StringComparer.Ordinal)),
+            "Unknown language uses English wired reference");
+        Check(KeyboardReference.PlannedFor((UiLanguage)12345).OrderBy(row => row.Key, StringComparer.Ordinal)
+            .SequenceEqual(KeyboardReference.Planned.OrderBy(row => row.Key, StringComparer.Ordinal)),
+            "Unknown language uses English design intent");
+        // Source mapping checks only: no native focus/UIA/Narrator or shortcut delivery claim.
         return checks;
     }
 }
