@@ -1650,13 +1650,13 @@ internal sealed class StudioRoot : Component
         }
 
         bool CanCheckAll() => !toolsLoading && InspectionCurrent() &&
-            _activeInspectionPlan is null && _toolOperations.CanStart(ToolOperationKind.InspectPin) &&
+            _toolOperations.CanStart(ToolOperationKind.InspectPin) &&
             _toolOperations.MatchesRenderedRun(ToolOperationKind.InspectPin, toolOperations) &&
             PassiveToolInspectionPlan.Create(tools) is not null;
 
         async Task InspectAllToolsAsync()
         {
-            if (!CanCheckAll()) return;
+            if (_activeInspectionPlan is not null || !CanCheckAll()) return;
             var plan = PassiveToolInspectionPlan.Create(tools);
             if (plan is null) return;
             _activeInspectionPlan = plan;
@@ -1675,7 +1675,8 @@ internal sealed class StudioRoot : Component
                     // release ownership or publish a result from a worker thread.
                     DispatchToolCancellation(() =>
                     {
-                        if (!OwnsPlan() || !_toolOperations.Snapshot.Inspection.IsActive ||
+                        if (!OwnsPlan() ||
+                            _toolOperations.Snapshot.Inspection.Phase != OperationPhase.Running ||
                             !plan.AcceptsProgress(_currentToolProfile, update)) return;
                         reported++;
                         setBatchStatus($"Passive check: {reported}/{plan.Entries.Count} reported");
@@ -1685,7 +1686,12 @@ internal sealed class StudioRoot : Component
                     token => PassiveToolInspectionBatch.RunAsync(plan, progress, token),
                     result => result.Cancelled ? ToolRunStatus.Cancelled : ToolRunStatus.CompletedUnqualified,
                     OwnsPlan);
-                if (!OwnsPlan() || !delivery.Current) return;
+                if (!OwnsPlan()) return;
+                if (!delivery.Current)
+                {
+                    setBatchStatus("Passive check result not delivered · " + delivery.Outcome);
+                    return;
+                }
                 if (delivery.Outcome == ToolRunStatus.CompletedUnqualified && delivery.Result is { } result &&
                     ReferenceEquals(result.Plan, plan) && result.IsCurrent(_currentToolProfile))
                 {
