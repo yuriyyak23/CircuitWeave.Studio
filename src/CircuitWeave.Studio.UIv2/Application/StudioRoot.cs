@@ -2142,32 +2142,46 @@ internal sealed class StudioRoot : Component
                 args.Cancel = true;
                 if (_closing) return;
                 _closing = true;
-                setMessage("Closing · waiting for owned operations and viewer jobs to return. Dismiss any open native file picker.");
                 try
                 {
-                    DisposeManifestWatcher();
-                    _loadGate.Cancel();
-                    _rtlEndpointGate.Cancel();
-                    _bindingChoiceGate.Cancel();
-                    _comparisonGate.Cancel();
-                    _templateGate.Cancel();
-                    _toolSettingsGate.Cancel();
-                    _setupInspectionGate.Cancel();
-                    _setupPathGate.Cancel();
-                    Task rootDrain = _rootOperations.StopAsync();
-                    Task physicalDrain = _physicalLane.StopAsync();
-                    Task toolsDrain = _toolOperations.StopAsync();
-                    PublishPhysicalOperation();
-                    PublishToolOperations();
-                    // Prevent new handoff before awaiting any provider or viewer job.
-                    Task<bool> viewerDrain = _viewerJobs.StopAsync();
-                    await Task.WhenAll(rootDrain, physicalDrain, toolsDrain, viewerDrain);
-                    bool viewersCleaned = await viewerDrain;
+                    bool viewersCleaned = false;
+                    // Every stop is attempted on the owner thread before the
+                    // bounded asynchronous wait; no owner is released by the deadline.
+                    ShutdownDrainResult drain = await ShutdownDrain.RunAsync(
+                    [
+                        ("close notice", ShutdownDrain.Synchronous(() => setMessage(
+                            "Closing · waiting for owned operations and viewer jobs to return. Dismiss any open native file picker."))),
+                        ("manifest watcher", ShutdownDrain.Synchronous(DisposeManifestWatcher)),
+                        ("load", ShutdownDrain.Synchronous(_loadGate.Cancel)),
+                        ("RTL endpoint", ShutdownDrain.Synchronous(_rtlEndpointGate.Cancel)),
+                        ("binding choice", ShutdownDrain.Synchronous(_bindingChoiceGate.Cancel)),
+                        ("comparison", ShutdownDrain.Synchronous(_comparisonGate.Cancel)),
+                        ("template", ShutdownDrain.Synchronous(_templateGate.Cancel)),
+                        ("tool settings", ShutdownDrain.Synchronous(_toolSettingsGate.Cancel)),
+                        ("setup inspection", ShutdownDrain.Synchronous(_setupInspectionGate.Cancel)),
+                        ("setup path", ShutdownDrain.Synchronous(_setupPathGate.Cancel)),
+                        ("root operations", _rootOperations.StopAsync),
+                        ("physical lane", _physicalLane.StopAsync),
+                        ("tool lanes", _toolOperations.StopAsync),
+                        // Prevent new viewer handoff before waiting for returns.
+                        ("viewer jobs", async () => { viewersCleaned = await _viewerJobs.StopAsync(); }),
+                        ("physical presentation", ShutdownDrain.Synchronous(PublishPhysicalOperation)),
+                        ("tool presentation", ShutdownDrain.Synchronous(PublishToolOperations))
+                    ], TimeSpan.FromSeconds(15));
                     allowClose = true;
-                    if (_physicalLane.State.Outcome == ToolRunStatus.CleanupUnconfirmed ||
+                    if (!drain.AllReturned || _physicalLane.State.Outcome == ToolRunStatus.CleanupUnconfirmed ||
                         _toolOperations.Snapshot.HasUnconfirmedCleanup || _rootOperations.CleanupUnconfirmed || !viewersCleaned)
                     {
-                        setMessage("Cleanup unconfirmed · host inspection required. Close again to exit without a cleanup claim.");
+                        _rootOperations.ReportCleanupUnconfirmed();
+                        string details = string.Join("; ", new[]
+                        {
+                            drain.DeadlineExpired ? "drain deadline expired" : "",
+                            drain.FailedScopes.Count > 0 ? "failed: " + string.Join(", ", drain.FailedScopes) : "",
+                            drain.PendingScopes.Count > 0 ? "pending: " + string.Join(", ", drain.PendingScopes) : ""
+                        }.Where(value => value.Length > 0));
+                        if (!closeEffectRetired)
+                            setMessage("Cleanup unconfirmed · host inspection required. Close again to exit without a cleanup claim." +
+                                (details.Length > 0 ? " " + details : ""));
                         return;
                     }
                     if (closeEffectRetired) return;
@@ -2192,7 +2206,9 @@ internal sealed class StudioRoot : Component
                 catch (Exception ex)
                 {
                     allowClose = true;
-                    setMessage("Close drain failed (" + ex.GetType().Name + ") · host inspection required. Close again to exit without a cleanup claim.");
+                    _rootOperations.ReportCleanupUnconfirmed();
+                    if (!closeEffectRetired)
+                        setMessage("Close drain failed (" + ex.GetType().Name + ") · host inspection required. Close again to exit without a cleanup claim.");
                 }
             }
             if (appWindow is not null) appWindow.Closing += OnClosing;
@@ -2203,20 +2219,26 @@ internal sealed class StudioRoot : Component
             return () =>
             {
                 closeEffectRetired = true;
-                if (appWindow is not null) appWindow.Closing -= OnClosing;
-                DisposeManifestWatcher();
-                _bindingChoiceGate.Dispose();
-                _comparisonGate.Dispose();
-                _templateGate.Dispose();
-                _rootOperations.RequestStop();
-                _viewerJobs.RequestStop();
-                _toolOperations.Dispose();
-                _physicalLane.Dispose();
-                _toolSettingsGate.Dispose();
-                _setupInspectionGate.Dispose();
-                _setupPathGate.Dispose();
-                _rtlEndpointGate.Dispose();
-                _loadGate.Dispose();
+                _closing = true;
+                TransitionCleanup(() =>
+                {
+                    if (appWindow is not null) appWindow.Closing -= OnClosing;
+                });
+                // Retired effect: attempt every independent owner cleanup even
+                // if another throws; never publish from a retired callback.
+                TransitionCleanup(DisposeManifestWatcher);
+                TransitionCleanup(_bindingChoiceGate.Dispose);
+                TransitionCleanup(_comparisonGate.Dispose);
+                TransitionCleanup(_templateGate.Dispose);
+                TransitionCleanup(_rootOperations.RequestStop);
+                TransitionCleanup(_viewerJobs.RequestStop);
+                TransitionCleanup(_toolOperations.Dispose);
+                TransitionCleanup(_physicalLane.Dispose);
+                TransitionCleanup(_toolSettingsGate.Dispose);
+                TransitionCleanup(_setupInspectionGate.Dispose);
+                TransitionCleanup(_setupPathGate.Dispose);
+                TransitionCleanup(_rtlEndpointGate.Dispose);
+                TransitionCleanup(_loadGate.Dispose);
             };
         }, "startup-only");
 
