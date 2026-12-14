@@ -2,11 +2,34 @@
 # Remove only the root optional WinAppSDK restart helper from disposable publish
 # staging, after joining the restored win-x64 package inventory to exact bytes.
 # This does not admit any extra executable to the archive.
+# Read the single literal, unconditional UIv2 PackageReference. Fail closed if
+# the project changes to a different versioning mechanism; do not infer a pin
+# from the restored cache or silently accept whatever version was restored.
+function Get-EXT15WindowsAppSdkPin {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$ProjectPath)
+    [xml]$project = Get-Content -LiteralPath $ProjectPath -Raw
+    $refs = @($project.SelectNodes('/Project/ItemGroup/PackageReference') |
+        Where-Object { $_.GetAttribute('Include') -ieq 'Microsoft.WindowsAppSDK' })
+    if ($refs.Count -ne 1 -or $refs[0].HasAttribute('Condition') -or
+        $refs[0].ParentNode.HasAttribute('Condition') -or
+        $refs[0].HasAttribute('Update') -or $refs[0].HasAttribute('VersionOverride') -or
+        $null -ne $refs[0].SelectSingleNode('Version|VersionOverride')) {
+        throw 'EXT15 requires one unconditional literal WindowsAppSDK PackageReference.'
+    }
+    $pin = $refs[0].GetAttribute('Version')
+    if ($pin -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') {
+        throw 'EXT15 requires an exact literal WindowsAppSDK version.'
+    }
+    return $pin
+}
+
 function Remove-EXT15OptionalRestartAgent {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Stage,
-        [Parameter(Mandatory)][string]$AssetsPath
+        [Parameter(Mandatory)][string]$AssetsPath,
+        [Parameter(Mandatory)][ValidatePattern('\A[0-9]+\.[0-9]+\.[0-9]+\z')][string]$WindowsAppSdkPin
     )
     $ErrorActionPreference = 'Stop'
     $candidate = Join-Path $Stage 'RestartAgent.exe'
@@ -27,8 +50,9 @@ function Remove-EXT15OptionalRestartAgent {
     $targetKeys = @($assets.targets.Keys | Where-Object { $_ -clike '*/win-x64' })
     if ($targetKeys.Count -ne 1) { throw 'EXT15 requires one restored win-x64 target.' }
     $target = $assets.targets[$targetKeys[0]]
-    if (-not $target.Contains('Microsoft.WindowsAppSDK/2.7.0')) {
-        throw 'EXT15 optional restart helper requires the pinned WindowsAppSDK 2.7.0 target.'
+    $metaKeys = @($target.Keys | Where-Object { $_ -like 'Microsoft.WindowsAppSDK/*' })
+    if ($metaKeys.Count -ne 1 -or $metaKeys[0] -cne "Microsoft.WindowsAppSDK/$WindowsAppSdkPin") {
+        throw "EXT15 optional restart helper requires the exact pinned WindowsAppSDK $WindowsAppSdkPin target."
     }
     $allowedPaths = @(
         'runtimes-framework/win-x64/native/RestartAgent.exe',

@@ -1,6 +1,8 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'Select-EXT15UiV2Payload.ps1')
+$project = Join-Path $PSScriptRoot '../../src/CircuitWeave.Studio.UIv2/CircuitWeave.Studio.UIv2.csproj'
+$windowsAppSdkPin = Get-EXT15WindowsAppSdkPin -ProjectPath $project
 $root = Join-Path ([IO.Path]::GetTempPath()) ('cw-ext15-select-' + [Guid]::NewGuid().ToString('N'))
 $stage = Join-Path $root 'stage'
 $cache = Join-Path $root 'cache'
@@ -16,8 +18,9 @@ function Assert-Selection([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw "FAIL: $Message" }
     Write-Output "PASS: $Message"
 }
-function Write-Inventory([string]$PackageKey, [string]$Asset) {
-    $target = @{ 'Microsoft.WindowsAppSDK/2.7.0' = @{} }
+function Write-Inventory([string]$PackageKey, [string]$Asset, [string[]]$MetaVersions = @($windowsAppSdkPin)) {
+    $target = @{}
+    foreach ($pin in $MetaVersions) { $target["Microsoft.WindowsAppSDK/$pin"] = @{} }
     $target[$PackageKey] = @{}
     $libraries = @{}
     $libraries[$PackageKey] = @{
@@ -31,14 +34,16 @@ function Write-Inventory([string]$PackageKey, [string]$Asset) {
         packageFolders = $folders
     } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $assetPath -Encoding utf8NoBOM
 }
-function Reject-Selection([string]$Message) {
+function Reject-Selection([string]$Message, [string]$Reason = '*does not match exactly one approved restored SDK package identity*') {
+    $before = (Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash
     $refused = $false
-    try { Remove-EXT15OptionalRestartAgent -Stage $stage -AssetsPath $assetPath }
+    try { Remove-EXT15OptionalRestartAgent -Stage $stage -AssetsPath $assetPath -WindowsAppSdkPin $windowsAppSdkPin }
     catch {
-        if ($_.Exception.Message -notlike '*does not match exactly one approved restored SDK package identity*') { throw }
+        if ($_.Exception.Message -notlike $Reason) { throw }
         $refused = $true
     }
-    Assert-Selection ($refused -and (Test-Path -LiteralPath $staged)) $Message
+    Assert-Selection ($refused -and (Test-Path -LiteralPath $staged) -and
+        (Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash -ceq $before) $Message
 }
 $dumpPackage = 'Microsoft.NETCore.App.Runtime.win-x64'
 $dumpVersion = '11.0.0'
@@ -90,11 +95,19 @@ try {
     Reject-Selection 'unlisted asset remains and refuses'
     Write-Inventory 'Unrelated.Package/2.0.0-test' $relative
     Reject-Selection 'unapproved package remains and refuses'
+    $otherPin = if ($windowsAppSdkPin -ceq '2.7.0') { '2.7.2' } else { '2.7.0' }
+    $wrongPinReason = '*requires the exact pinned WindowsAppSDK*'
+    Write-Inventory $package $relative @($otherPin)
+    Reject-Selection 'different restored SDK pin refuses without deletion' $wrongPinReason
+    Write-Inventory $package $relative @()
+    Reject-Selection 'missing restored SDK pin refuses without deletion' $wrongPinReason
+    Write-Inventory $package $relative @($windowsAppSdkPin, $otherPin)
+    Reject-Selection 'ambiguous restored SDK pins refuse without deletion' $wrongPinReason
     Write-Inventory $package $relative
-    Remove-EXT15OptionalRestartAgent -Stage $stage -AssetsPath $assetPath
+    Remove-EXT15OptionalRestartAgent -Stage $stage -AssetsPath $assetPath -WindowsAppSdkPin $windowsAppSdkPin
     Assert-Selection (-not (Test-Path -LiteralPath $staged)) 'exact optional restored asset removed from staging'
     Assert-Selection ((Test-Path -LiteralPath $restored) -and (Test-Path -LiteralPath $other)) 'restore cache and unexpected executable untouched'
-    Remove-EXT15OptionalRestartAgent -Stage $stage -AssetsPath $assetPath
+    Remove-EXT15OptionalRestartAgent -Stage $stage -AssetsPath $assetPath -WindowsAppSdkPin $windowsAppSdkPin
     Assert-Selection (Test-Path -LiteralPath $other) 'absent optional asset does not remove other files'
 
     New-Item -ItemType Directory -Path (Split-Path -Parent $dumpRestored) -Force | Out-Null
