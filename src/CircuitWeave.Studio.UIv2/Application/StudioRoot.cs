@@ -57,6 +57,9 @@ internal sealed class StudioRoot : Component
     // The existing root owns the machine-local snapshot; the hook renders it.
     private ToolProfileSnapshot _currentToolProfile = ToolProfileSnapshot.NotLoaded;
     private PassiveToolInspectionPlan? _activeInspectionPlan;
+    private readonly PassiveToolAutoCheck _autoToolCheck = new();
+    // Render wake-up only, not a second operation state or ticket.
+    private long _inspectionReleaseVersion;
     private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
     {
         public void Report(T value) => report(value);
@@ -95,6 +98,8 @@ internal sealed class StudioRoot : Component
         (ToolProfileSnapshot tools, Action<ToolProfileSnapshot>? setTools) = UseState(_currentToolProfile);
         (bool toolsLoading, Action<bool>? setToolsLoading) = UseState(false);
         (string? batchStatus, Action<string?>? setBatchStatus) = UseState<string?>(null);
+        (long inspectionReleaseVersion, Action<long>? setInspectionReleaseVersion) =
+            UseState(_inspectionReleaseVersion);
         (ToolOperationSnapshot toolOperations, Action<ToolOperationSnapshot>? setToolOperations) =
             UseState(_toolOperations.Snapshot);
         bool toolInspecting = toolOperations.Inspection.IsActive;
@@ -1654,21 +1659,40 @@ internal sealed class StudioRoot : Component
             _toolOperations.MatchesRenderedRun(ToolOperationKind.InspectPin, toolOperations) &&
             PassiveToolInspectionPlan.Create(tools) is not null;
 
-        async Task InspectAllToolsAsync()
+        // Only the foreground Tool Center initiates automatic local reads.
+        // A hidden profile refresh will be checked on the next foreground visit.
+        static bool ToolCenterVisible(DocumentWorkspace documents) =>
+            documents.Active == WorkbenchView.Tools && documents.ActiveArtifact is null;
+
+        bool CanAutoCheck() => _activeInspectionPlan is null &&
+            DocumentsCurrent() && ReferenceEquals(docs, _acceptedWorkspace.Documents) &&
+            ToolCenterVisible(docs) && CanCheckAll() &&
+            // Automatic observation must not cancel an ongoing RTL action.
+            !_toolOperations.Snapshot.Verible.IsActive && !_toolOperations.Snapshot.Iverilog.IsActive;
+
+        async Task InspectAllToolsAsync(bool automatic = false)
         {
-            if (_activeInspectionPlan is not null || !CanCheckAll()) return;
+            if (_activeInspectionPlan is not null || !CanCheckAll() ||
+                (automatic && !CanAutoCheck())) return;
             var plan = PassiveToolInspectionPlan.Create(tools);
             if (plan is null) return;
+            // Manual Check all also consumes this visit's automatic opportunity;
+            // an explicit retry is never blocked by the one-shot policy.
+            if (!_autoToolCheck.TryClaim(ToolCenterVisible(_acceptedWorkspace.Documents),
+                _toolProfileEpoch, eligible: true) && automatic) return;
             _activeInspectionPlan = plan;
             int reported = 0;
             bool OwnsPlan() => InspectionCurrent() && ReferenceEquals(_activeInspectionPlan, plan);
             try
             {
                 // Same conflict invalidation and same existing inspection lane as Inspect SHA.
-                _toolOperations.Cancel(ToolOperationKind.VeribleLint, OperationCancelReason.ContextChanged);
-                _toolOperations.Cancel(ToolOperationKind.Iverilog, OperationCancelReason.ContextChanged);
+                if (!automatic)
+                {
+                    _toolOperations.Cancel(ToolOperationKind.VeribleLint, OperationCancelReason.ContextChanged);
+                    _toolOperations.Cancel(ToolOperationKind.Iverilog, OperationCancelReason.ContextChanged);
+                }
                 PublishToolOperations();
-                setBatchStatus($"Passive check: 0/{plan.Entries.Count} reported");
+                setBatchStatus($"{(automatic ? "Automatic passive check" : "Passive check")}: 0/{plan.Entries.Count} reported");
                 var progress = new InlineProgress<PassiveToolInspectionProgress>(update =>
                 {
                     // Optional presentation only; a rejected dispatch does not
@@ -1707,7 +1731,13 @@ internal sealed class StudioRoot : Component
             }
             finally
             {
-                if (ReferenceEquals(_activeInspectionPlan, plan)) _activeInspectionPlan = null;
+                if (ReferenceEquals(_activeInspectionPlan, plan))
+                {
+                    _activeInspectionPlan = null;
+                    // Terminal notification can precede this finally. Wake the
+                    // effect after release so a new profile cannot lose its turn.
+                    if (!_closing) setInspectionReleaseVersion(++_inspectionReleaseVersion);
+                }
             }
         }
 
@@ -2241,6 +2271,23 @@ internal sealed class StudioRoot : Component
                 TransitionCleanup(_loadGate.Dispose);
             };
         }, "startup-only");
+
+        // Observe navigation/profile/lane changes after rendering, never start
+        // work inside Render. Result publication does not create another visit.
+        string automaticInspectionKey = $"{ToolCenterVisible(docs)}:{docs.Revision}:{toolProfileEpoch}:" +
+            $"{toolsLoading}:{tools.Readiness}:{tools.Pins.Count}:{toolOperations.Inspection.RunId}:" +
+            $"{toolOperations.Inspection.Phase}:{toolOperations.Verible.Phase}:{toolOperations.Iverilog.Phase}:" +
+            inspectionReleaseVersion;
+        UseEffect(() =>
+        {
+            if (!_closing && DocumentsCurrent() && ReferenceEquals(docs, _acceptedWorkspace.Documents) &&
+                toolProfileEpoch == _toolProfileEpoch)
+            {
+                _autoToolCheck.Observe(ToolCenterVisible(docs), toolProfileEpoch);
+                if (CanAutoCheck()) _ = InspectAllToolsAsync(automatic: true);
+            }
+            return () => { };
+        }, automaticInspectionKey);
 
         bool primaryCurrent = pair.Primary?.IsCurrent(workspace, docs.Revision) == true && !stale;
         ComparisonPageProps compareProps = new(

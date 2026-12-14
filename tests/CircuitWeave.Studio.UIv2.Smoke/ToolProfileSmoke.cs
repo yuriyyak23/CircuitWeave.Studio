@@ -419,6 +419,28 @@ internal static class ToolProfileSmoke
             CancellationToken.None, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15));
         Check(PassiveToolInspectionBatch.ApplyCurrent(inspected, recheck).Pins[0].Readiness == ToolReadiness.Blocked,
             "failed recheck removes old inspected readiness");
+        var automatic = new PassiveToolAutoCheck();
+        Check(!automatic.TryClaim(false, 1, eligible: true) &&
+            !automatic.TryClaim(true, 1, eligible: false),
+            "hidden Tool Center and busy lane cannot consume automatic opportunity");
+        Check(automatic.TryClaim(true, 1, eligible: true) &&
+            !automatic.TryClaim(true, 1, eligible: true),
+            "opening admits one automatic batch, render/terminal/cancellation never repeat it");
+        automatic.Observe(true, 1);
+        Check(!automatic.TryClaim(true, 1, eligible: true),
+            "same profile result and repeated observation do not rearm");
+        Check(!automatic.TryClaim(true, 2, eligible: false) &&
+            automatic.TryClaim(true, 2, eligible: true) &&
+            !automatic.TryClaim(true, 2, eligible: true),
+            "profile change while old lane drains waits for admission, then starts once");
+        automatic.Observe(false, 2);
+        Check(automatic.TryClaim(true, 2, eligible: true),
+            "foreground revisit rearms same profile");
+        automatic.Observe(false, 3);
+        Check(!automatic.TryClaim(false, 4, eligible: true) &&
+            automatic.TryClaim(true, 4, eligible: true),
+            "hidden profile refresh waits for next foreground visit");
+
         var unstarted = new PassiveToolInspectionResult(recheckPlan,
             [ToolExecutableDiagnostic.Failure("graphviz", ToolExecutableOutcome.NotRun, "TOOL_INSPECTION_NOT_RUN")],
             false, true);
