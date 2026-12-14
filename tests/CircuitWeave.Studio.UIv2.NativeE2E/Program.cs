@@ -1055,11 +1055,14 @@ static void CaptureUiRoutedDef(AutomationElement window, string uiResult, string
 // Separate passive opt-in: never fall through to the existing tool-running scenarios.
 static int RunModePreferenceScenario(string[] options)
 {
-    const string usage = "Usage: NativeE2E --mode-preference <draft|invalid|pending-picker-shutdown|reload-benchmark|startup-benchmark|hwir-benchmark|rtl-benchmark|waveform-benchmark|unmapped-f12|passive-tool-center|Prototype|Engineering|Qualification> --confirm-disposable-account <UIv2.exe> <studio.project.json> <external-tools.local.json> <apphost-sha256> <manifest-sha256> <profile-sha256> [draft: --viewport <width> <height> <dpi>] [draft: --high-contrast <on|off>] [invalid: --invalid-preference-sha256 <sha256>] [*-benchmark: --warmup-count <0..10> --sample-count <1..100>] [passive-tool-center: --expected-readiness <Configured|Blocked> --expected-reason <code>]";
-    if (options.Length < 9 || options[2] != "--confirm-disposable-account" ||
+    const string usage = "Usage: NativeE2E --mode-preference <draft|invalid|pending-picker-shutdown|reload-benchmark|startup-benchmark|hwir-benchmark|rtl-benchmark|waveform-benchmark|unmapped-f12|passive-tool-center|shell-explorer|shell-output|Prototype|Engineering|Qualification> --confirm-disposable-account <UIv2.exe> <studio.project.json> <external-tools.local.json> <apphost-sha256> <manifest-sha256> <profile-sha256> [draft: --viewport <width> <height> <dpi>] [draft: --high-contrast <on|off>] [invalid: --invalid-preference-sha256 <sha256>] [*-benchmark: --warmup-count <0..10> --sample-count <1..100>] [passive-tool-center: --expected-readiness <Configured|Blocked> --expected-reason <code>] [shell-output: --expected-diagnostic-count <0..20000>]\n" +
+        "   or: NativeE2E --mode-preference no-project --confirm-disposable-account <UIv2.exe> <external-tools.local.json> <apphost-sha256> <profile-sha256>";
+    bool noProject = options.Length >= 2 && options[1] == "no-project";
+    if ((noProject ? options.Length != 7 : options.Length < 9) || options[2] != "--confirm-disposable-account" ||
         options[1] is not ("draft" or "invalid" or "pending-picker-shutdown" or "reload-benchmark" or
              "startup-benchmark" or "hwir-benchmark" or "rtl-benchmark" or "waveform-benchmark" or
-             "unmapped-f12" or "passive-tool-center" or "Prototype" or "Engineering" or "Qualification"))
+             "unmapped-f12" or "passive-tool-center" or "shell-explorer" or "shell-output" or "no-project" or
+             "Prototype" or "Engineering" or "Qualification"))
     {
         Console.Error.WriteLine(usage);
         return 2;
@@ -1070,6 +1073,7 @@ static int RunModePreferenceScenario(string[] options)
     bool? expectedHighContrast = null;
     string? invalidPreferencePin = null;
     int warmupCount = 0, sampleCount = 0;
+    int expectedDiagnosticCount = 0;
     string? expectedReadiness = null, expectedReason = null;
     if (scenario is "reload-benchmark" or "startup-benchmark" or "hwir-benchmark" or
         "rtl-benchmark" or "waveform-benchmark")
@@ -1098,6 +1102,17 @@ static int RunModePreferenceScenario(string[] options)
         }
         expectedReadiness = options[10];
         expectedReason = options[12];
+    }
+    else if (scenario == "shell-output")
+    {
+        if (options.Length != 11 || options[9] != "--expected-diagnostic-count" ||
+            !int.TryParse(options[10], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out expectedDiagnosticCount) ||
+            expectedDiagnosticCount is < 0 or > 20_000)
+        {
+            Console.Error.WriteLine(usage);
+            return 2;
+        }
     }
     else if (scenario == "draft")
     {
@@ -1128,7 +1143,7 @@ static int RunModePreferenceScenario(string[] options)
     }
     else if (scenario == "invalid" && options.Length == 11 && options[9] == "--invalid-preference-sha256")
         invalidPreferencePin = options[10];
-    else if (options.Length != 9 || scenario == "invalid")
+    else if (!noProject && (options.Length != 9 || scenario == "invalid"))
     {
         Console.Error.WriteLine(usage);
         return 2;
@@ -1138,9 +1153,13 @@ static int RunModePreferenceScenario(string[] options)
         throw new InvalidOperationException("Native preference case requires a confirmed dedicated disposable interactive Windows account/desktop.");
 
     string executable = Path.GetFullPath(options[3]);
-    string manifest = Path.GetFullPath(options[4]);
-    string profile = Path.GetFullPath(options[5]);
-    string appPin = options[6], manifestPin = options[7], profilePin = options[8];
+    // The empty-workspace grammar has no manifest argument or manifest digest.
+    // These placeholders never reach a file operation or a launch argument.
+    string manifest = noProject ? string.Empty : Path.GetFullPath(options[4]);
+    string profile = Path.GetFullPath(options[noProject ? 4 : 5]);
+    string appPin = options[noProject ? 5 : 6];
+    string manifestPin = noProject ? string.Empty : options[7];
+    string profilePin = options[noProject ? 6 : 8];
     static void RequirePinnedFile(string file, string pin, string label)
     {
         if (pin.Length != 64 || !pin.All(Uri.IsHexDigit))
@@ -1155,7 +1174,7 @@ static int RunModePreferenceScenario(string[] options)
     void CheckInputs()
     {
         RequirePinnedFile(executable, appPin, "apphost");
-        RequirePinnedFile(manifest, manifestPin, "sample manifest");
+        if (!noProject) RequirePinnedFile(manifest, manifestPin, "sample manifest");
         RequirePinnedFile(profile, profilePin, "explicit profile");
     }
 
@@ -1207,8 +1226,11 @@ static int RunModePreferenceScenario(string[] options)
             WorkingDirectory = Path.GetDirectoryName(executable)!,
             UseShellExecute = false
         };
-        start.ArgumentList.Add("--project");
-        start.ArgumentList.Add(manifest);
+        if (!noProject)
+        {
+            start.ArgumentList.Add("--project");
+            start.ArgumentList.Add(manifest);
+        }
         start.ArgumentList.Add("--external-tools-profile");
         start.ArgumentList.Add(profile);
         Process launched = Process.Start(start) ??
@@ -1230,7 +1252,7 @@ static int RunModePreferenceScenario(string[] options)
             throw new InvalidOperationException("Owned native apphost is not foreground.");
         // Startup QA owns the ready observation and its timing; all other
         // callers retain the existing admitted-publication wait.
-        if (waitForAdmission)
+        if (waitForAdmission && !noProject)
         {
             string admitted = WaitForText(shell, text => text.Contains("Snapshot 1", StringComparison.Ordinal) &&
                 text.Contains("HybridCPU Studio examples", StringComparison.Ordinal) &&
@@ -1289,7 +1311,7 @@ static int RunModePreferenceScenario(string[] options)
 
         AutomationElement shell = Launch();
         if (scenario is "hwir-benchmark" or "rtl-benchmark" or "waveform-benchmark" or
-            "unmapped-f12" or "passive-tool-center")
+            "unmapped-f12" or "passive-tool-center" or "shell-explorer" or "shell-output" or "no-project")
         {
             Process observed = current ?? throw new InvalidOperationException("No owned native apphost.");
             void Navigate(string menu, string item)
@@ -1300,6 +1322,37 @@ static int RunModePreferenceScenario(string[] options)
                 CheckPassiveCheckpoint();
                 InvokeAny(shell, [menu], TimeSpan.FromSeconds(10));
                 InvokeAny(shell, [item], TimeSpan.FromSeconds(10));
+            }
+            // The context helpers require a wide, actually mounted Overview.
+            // Observe an existing label before deciding whether to toggle a pane.
+            // Never save/reset layout, infer visibility from a preference, or retry a toggle.
+            bool VisibleLabel(string name)
+            {
+                if (!ReferenceEquals(current, observed) || observed.HasExited ||
+                    shell.Current.ProcessId != observed.Id || GetForegroundWindow() != observed.MainWindowHandle)
+                    throw new InvalidOperationException("Pane observation lost its owned foreground shell.");
+                CheckPassiveCheckpoint();
+                AutomationElement[] matches = shell.FindAll(TreeScope.Descendants,
+                    new AndCondition(Automation.ControlViewCondition,
+                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text),
+                        new PropertyCondition(AutomationElement.NameProperty, name)))
+                    .Cast<AutomationElement>().Where(e => e.Current.ProcessId == observed.Id &&
+                        !e.Current.IsOffscreen).ToArray();
+                if (matches.Length > 1)
+                    throw new InvalidOperationException("Ambiguous native pane label: " + name);
+                return matches.Length == 1;
+            }
+            void EnsurePane(string label, string menuItem)
+            {
+                if (!VisibleLabel(label)) Navigate("View", menuItem);
+                Stopwatch timer = Stopwatch.StartNew();
+                while (timer.Elapsed < TimeSpan.FromSeconds(15))
+                {
+                    try { if (VisibleLabel(label)) return; }
+                    catch (ElementNotAvailableException) { }
+                    Thread.Sleep(100);
+                }
+                throw new TimeoutException("Required pane was not observed: " + label);
             }
             void OpenOverview() => Navigate("File", "Project Overview");
             void OpenHwir() => Navigate("Stages", "03 · HWIR");
@@ -1326,6 +1379,30 @@ static int RunModePreferenceScenario(string[] options)
                     NativeUnmappedDefinitionScenario.Run(shell, observed, disposableAccountConfirmed,
                         manifest, manifestPin, OpenHwir, CaptureKnownEdaProcessInstances);
                     break;
+                case "shell-explorer":
+                    EnsurePane("PROJECT EXPLORER", "Project Explorer");
+                    const string noInspector = "No object inspector for this stage. Published HWIR selection is not a selection in another stage.";
+                    EnsurePane(noInspector, "Inspector");
+                    if (!VisibleLabel("PROJECT EXPLORER") || !VisibleLabel(noInspector))
+                        throw new InvalidOperationException("Wide Overview must expose Explorer and Inspector together.");
+                    NativeShellContextScenario.RunExplorer(shell, observed, disposableAccountConfirmed,
+                        executable, appPin, manifest, manifestPin, profile, profilePin,
+                        () => Navigate("Window", "Close active document · Ctrl+W"),
+                        CaptureKnownEdaProcessInstances);
+                    break;
+                case "shell-output":
+                    EnsurePane("OUTPUT / DIAGNOSTICS", "Output / Diagnostics");
+                    NativeShellContextScenario.RunOutput(shell, observed, disposableAccountConfirmed,
+                        executable, appPin, manifest, manifestPin, profile, profilePin,
+                        expectedDiagnosticCount, () => Navigate("View", "Output / Diagnostics"),
+                        CaptureKnownEdaProcessInstances);
+                    break;
+                case "no-project":
+                    NativeNoProjectScenario.Run(shell, observed, disposableAccountConfirmed,
+                        executable, appPin, profile, profilePin,
+                        () => Navigate("Edit", "UI Commands · Ctrl+Shift+P"),
+                        CaptureKnownEdaProcessInstances);
+                    break;
                 case "passive-tool-center":
                     NativePassiveToolCenterScenario.Run(shell, observed, disposableAccountConfirmed,
                         executable, appPin, manifest, manifestPin, profile, profilePin,
@@ -1344,7 +1421,10 @@ static int RunModePreferenceScenario(string[] options)
             Console.WriteLine(JsonSerializer.Serialize(new
             {
                 kind = "passive-native-case-completed", scenario, pid = observed.Id,
-                warmupCount, sampleCount, apphostSha256 = appPin, manifestSha256 = manifestPin,
+                warmupCount, sampleCount, apphostSha256 = appPin,
+                manifestSha256 = noProject ? null : manifestPin,
+                projectArgumentOmitted = noProject,
+                expectedDiagnosticCount = scenario == "shell-output" ? (int?)expectedDiagnosticCount : null,
                 profileSha256 = profilePin, exitCode = observed.ExitCode,
                 inputPinsRechecked = true, budget = "NotEvaluated", acceptance = "NotEstablished"
             }));
