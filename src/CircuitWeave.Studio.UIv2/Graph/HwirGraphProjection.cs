@@ -24,7 +24,38 @@ internal static class HwirGraphProjection
         StudioGraphNode? Node, int Position, int Count, bool Wrapped, bool ExactId);
 
     internal sealed record PlacedNode(StudioGraphNode Node, string Group, double X, double Y);
-    internal sealed record PlacedEdge(StudioGraphEdge Edge, PlacedNode From, PlacedNode To);
+    // Presentation metadata only: no wire-schema, admission or proof meaning.
+    internal enum LayoutEdgeRole
+    {
+        Unclassified, Structural, SignalDependency, RegisterInput, VisibleCycle,
+        Clock, Reset, Protocol, Unknown, OutsideRankGraph
+    }
+
+    internal sealed record PlacedEdge(StudioGraphEdge Edge, PlacedNode From, PlacedNode To)
+    {
+        public LayoutEdgeRole Role { get; init; }
+    }
+
+    internal static string DescribeRole(LayoutEdgeRole role) => role switch
+    {
+        LayoutEdgeRole.Structural => "Structural",
+        LayoutEdgeRole.SignalDependency => "Signal dependency",
+        LayoutEdgeRole.RegisterInput => "Register input (state boundary)",
+        LayoutEdgeRole.VisibleCycle => "Visible rank-cycle edge",
+        LayoutEdgeRole.Clock => "Clock",
+        LayoutEdgeRole.Reset => "Reset",
+        LayoutEdgeRole.Protocol => "Protocol",
+        LayoutEdgeRole.Unknown => "Unknown",
+        LayoutEdgeRole.OutsideRankGraph => "Outside signal rank graph",
+        _ => "Not arranged"
+    };
+
+    internal static string EdgeMarker(LayoutEdgeRole role) => role switch
+    {
+        LayoutEdgeRole.RegisterInput => "R",
+        LayoutEdgeRole.VisibleCycle => "C",
+        _ => "›"
+    };
     internal sealed record Slice(
         IReadOnlyList<PlacedNode> Nodes, IReadOnlyList<PlacedEdge> Edges,
         int MatchedNodes, int MatchedEdges, bool Truncated, bool FocusTruncated)

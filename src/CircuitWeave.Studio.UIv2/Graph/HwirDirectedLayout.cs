@@ -45,7 +45,8 @@ internal static class HwirDirectedLayout
                 (e.Edge.Kind is StudioGraphEdgeKind.Data or StudioGraphEdgeKind.Drives) &&
                 e.To.Node.Kind != StudioGraphNodeKind.Register)
             .OrderBy(e => e.Edge.Id, StringComparer.Ordinal).ToArray();
-        Dictionary<string, int> columns = RankComponents(signal, flow, token);
+        Dictionary<string, int> columns = RankComponents(signal, flow, token,
+            out Dictionary<string, int> components);
 
         IGrouping<int, HwirGraphProjection.PlacedNode>[] buckets = signal.GroupBy(n => columns[n.Node.Id]).OrderBy(g => g.Key).ToArray();
         int largest = buckets.Select(g => g.Count()).DefaultIfEmpty(1).Max();
@@ -110,10 +111,19 @@ internal static class HwirDirectedLayout
             }
         }
         // Preserve original published identities, directions, kind, truncation
-        // flags and ordering. Only coordinates change.
+        // flags and ordering. Coordinates and local presentation roles are the
+        // only changes; recompute roles even when re-arranging a filtered slice.
         HwirGraphProjection.PlacedNode[] placed = slice.Nodes.Select(n => byId[n.Node.Id]).ToArray();
-        HwirGraphProjection.PlacedEdge[] edges = slice.Edges.Select(e => new HwirGraphProjection.PlacedEdge(
-            e.Edge, byId[e.Edge.FromId], byId[e.Edge.ToId])).ToArray();
+        HwirGraphProjection.PlacedEdge[] edges = slice.Edges.Select(e =>
+        {
+            token.ThrowIfCancellationRequested();
+            return e with
+            {
+                From = byId[e.Edge.FromId],
+                To = byId[e.Edge.ToId],
+                Role = ClassifyRole(e, components)
+            };
+        }).ToArray();
         return new(placed, edges, slice.MatchedNodes, slice.MatchedEdges,
             slice.Truncated, slice.FocusTruncated) { WindowStart = slice.WindowStart };
     }
@@ -125,7 +135,7 @@ internal static class HwirDirectedLayout
     // once. Parallel published edges contribute one component dependency.
     private static Dictionary<string, int> RankComponents(
         HwirGraphProjection.PlacedNode[] signal, HwirGraphProjection.PlacedEdge[] flow,
-        CancellationToken token)
+        CancellationToken token, out Dictionary<string, int> components)
     {
         if (signal.Length > HwirGraphProjection.MaxVisibleNodes ||
             flow.Length > HwirGraphProjection.MaxVisibleEdges)
@@ -212,8 +222,39 @@ internal static class HwirDirectedLayout
                 rank[i] = Math.Max(rank[i], Math.Min(MaxColumn, nonOutputMax + 1));
 
         token.ThrowIfCancellationRequested();
+        components = signal.Select((n, i) => (Id: n.Node.Id, Group: component[i]))
+            .ToDictionary(n => n.Id, n => n.Group, StringComparer.Ordinal);
         return signal.Select((n, i) => (Id: n.Node.Id, Column: rank[component[i]]))
             .ToDictionary(n => n.Id, n => n.Column, StringComparer.Ordinal);
+    }
+
+    // Use the same SCC result as layout, never coordinate direction, labels,
+    // component names or a second graph traversal. Register input describes
+    // an existing typed endpoint, not a proven feedback path or enable/reset pin.
+    private static HwirGraphProjection.LayoutEdgeRole ClassifyRole(
+        HwirGraphProjection.PlacedEdge edge, IReadOnlyDictionary<string, int> components)
+    {
+        return edge.Edge.Kind switch
+        {
+            StudioGraphEdgeKind.Instantiates => HwirGraphProjection.LayoutEdgeRole.Structural,
+            StudioGraphEdgeKind.Clock => HwirGraphProjection.LayoutEdgeRole.Clock,
+            StudioGraphEdgeKind.Reset => HwirGraphProjection.LayoutEdgeRole.Reset,
+            StudioGraphEdgeKind.Protocol => HwirGraphProjection.LayoutEdgeRole.Protocol,
+            StudioGraphEdgeKind.Data or StudioGraphEdgeKind.Drives => RankRole(),
+            _ => HwirGraphProjection.LayoutEdgeRole.Unknown
+        };
+
+        HwirGraphProjection.LayoutEdgeRole RankRole()
+        {
+            if (!components.TryGetValue(edge.Edge.FromId, out int from) ||
+                !components.TryGetValue(edge.Edge.ToId, out int to) ||
+                edge.To.Node.Kind == StudioGraphNodeKind.InputPort)
+                return HwirGraphProjection.LayoutEdgeRole.OutsideRankGraph;
+            if (edge.To.Node.Kind == StudioGraphNodeKind.Register)
+                return HwirGraphProjection.LayoutEdgeRole.RegisterInput;
+            return from == to ? HwirGraphProjection.LayoutEdgeRole.VisibleCycle :
+                HwirGraphProjection.LayoutEdgeRole.SignalDependency;
+        }
     }
 
     /// <summary>
