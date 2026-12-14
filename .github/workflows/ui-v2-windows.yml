@@ -88,6 +88,18 @@ jobs:
       - name: Pure contract smoke
         if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release
+      - name: Process-isolation receipt v1 smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
+        run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --process-isolation-receipt-v1
+      - name: Document workspace standalone smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
+        run: dotnet run --project tests/CircuitWeave.Studio.DocumentWorkspace.Smoke -c Release
+      - name: Project explorer standalone smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
+        run: dotnet run --project tests/CircuitWeave.Studio.ProjectExplorer.Smoke -c Release
+      - name: Object inspector standalone smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
+        run: dotnet run --project tests/CircuitWeave.Studio.ObjectInspector.Smoke -c Release
       - name: Synthetic ALU ordinary UIv2 import smoke
         if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: |

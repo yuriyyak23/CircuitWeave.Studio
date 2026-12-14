@@ -91,6 +91,9 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Localization/WorkspaceLayoutUiStrings.cs" Link="WorkspaceLayoutUiStrings.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Localization/PhysicalUiStrings.cs" Link="PhysicalUiStrings.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/DesignSystem/VisualDensity.cs" Link="VisualDensity.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/DesignSystem/SyntaxPalette.cs" Link="SyntaxPalette.cs" />
+    <Compile Include="../CircuitWeave.Studio.UIv2.DesignSystemCases/SyntaxPaletteChecks.cs" Link="SyntaxPaletteChecks.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Panels/OperationPresentation.cs" Link="OperationPresentation.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Integrations/ToolRouteCatalog.cs" Link="ToolRouteCatalog.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Tooling/ToolCenterLayoutProjection.cs" Link="ToolCenterLayoutProjection.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Optimization/OptimizationPreviewProjector.cs" Link="OptimizationPreviewProjector.cs" />
