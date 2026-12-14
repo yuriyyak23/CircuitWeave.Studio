@@ -133,6 +133,58 @@ internal static class OwnedOperationStateSmoke
             idleWithRegistration.CancellationFailureScopes.Count == 0,
             "idle stop waits for retained callbacks without inventing an active scope");
 
+        // TEST-ONLY aggregate owner stops: no native window or provider execution.
+        var attempted = new List<string>();
+        var pendingOwner = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int ownerThread = Environment.CurrentManagedThreadId;
+        bool ownerAffinity = true;
+        Task Record(string name, Func<Task> stop)
+        {
+            ownerAffinity &= Environment.CurrentManagedThreadId == ownerThread;
+            attempted.Add(name);
+            return stop();
+        }
+        ShutdownDrainResult bounded = await ShutdownDrain.RunAsync(
+        [
+            ("throw", () => Record("throw", () => throw new InvalidOperationException("TEST-ONLY stop failure"))),
+            ("pending", () => Record("pending", () => pendingOwner.Task)),
+            ("faulted", () => Record("faulted", () => Task.FromException(new IOException("TEST-ONLY fault")))),
+            ("cancelled", () => Record("cancelled", () => Task.FromCanceled(new CancellationToken(true)))),
+            ("last", () => Record("last", () => Task.CompletedTask))
+        ], TimeSpan.Zero);
+        Check(ownerAffinity && attempted.SequenceEqual(["throw", "pending", "faulted", "cancelled", "last"]),
+            "RF2 all independent stops attempted on owner thread despite earlier faults");
+        Check(bounded.DeadlineExpired && !bounded.AllReturned &&
+            bounded.FailedScopes.SequenceEqual(["throw", "faulted", "cancelled"]) &&
+            bounded.PendingScopes.SequenceEqual(["pending"]),
+            "RF2 deadline retains distinct failed and pending owners");
+        Check(!pendingOwner.Task.IsCompleted, "RF2 deadline does not release the pending owner");
+        pendingOwner.SetException(new IOException("TEST-ONLY late provider failure"));
+        Check(!bounded.AllReturned && bounded.PendingScopes.SequenceEqual(["pending"]),
+            "RF2 late fault cannot convert deadline into confirmed return");
+        var gateOwner = new OwnedOperationGroup();
+        using var stillOwned = gateOwner.TryEnter("pending-import")!;
+        ShutdownDrainResult heldDrain = await ShutdownDrain.RunAsync(
+            [("root", gateOwner.StopAsync)], TimeSpan.Zero);
+        Check(heldDrain.DeadlineExpired && !heldDrain.AllReturned &&
+            gateOwner.IsStopping && gateOwner.TryEnter("conflict") is null && !gateOwner.WhenIdle.IsCompleted,
+            "RF2 timed-out group retains custody and blocks conflicting starts");
+        stillOwned.Dispose();
+        await gateOwner.WhenIdle;
+        Check(!heldDrain.AllReturned && gateOwner.IsStopping && gateOwner.TryEnter("retry") is null,
+            "RF2 late lease return cannot reopen a stopped owner or change recorded deadline");
+        ShutdownDrainResult clean = await ShutdownDrain.RunAsync(
+            [("a", ShutdownDrain.Synchronous(() => attempted.Add("a"))),
+             ("b", () => Task.CompletedTask)], TimeSpan.Zero);
+        Check(clean.AllReturned && !clean.DeadlineExpired && clean.FailedScopes.Count == 0 &&
+            clean.PendingScopes.Count == 0 && attempted.Last() == "a",
+            "RF2 completed stops are distinguished from timeout");
+        ShutdownDrainResult refused = await ShutdownDrain.RunAsync(
+            [("failed", () => Task.FromException(new InvalidOperationException("TEST-ONLY"))),
+             ("returned", () => Task.CompletedTask)], TimeSpan.Zero);
+        Check(!refused.AllReturned && !refused.DeadlineExpired && refused.FailedScopes.SequenceEqual(["failed"]),
+            "RF2 completed fault is not a timeout or successful drain");
+
         // Final dispatch is a separate outcome, not proof of window exit or
         // cleanup. None of the rejected cases may invoke Close inline.
         var closeQueue = new Queue<Action>();
