@@ -1055,9 +1055,11 @@ static void CaptureUiRoutedDef(AutomationElement window, string uiResult, string
 // Separate passive opt-in: never fall through to the existing tool-running scenarios.
 static int RunModePreferenceScenario(string[] options)
 {
-    const string usage = "Usage: NativeE2E --mode-preference <draft|invalid|pending-picker-shutdown|reload-benchmark|Prototype|Engineering|Qualification> --confirm-disposable-account <UIv2.exe> <studio.project.json> <external-tools.local.json> <apphost-sha256> <manifest-sha256> <profile-sha256> [draft: --viewport <width> <height> <dpi>] [draft: --high-contrast <on|off>] [invalid: --invalid-preference-sha256 <sha256>] [reload-benchmark: --warmup-count <0..10> --sample-count <1..100>]";
+    const string usage = "Usage: NativeE2E --mode-preference <draft|invalid|pending-picker-shutdown|reload-benchmark|startup-benchmark|hwir-benchmark|rtl-benchmark|waveform-benchmark|unmapped-f12|passive-tool-center|Prototype|Engineering|Qualification> --confirm-disposable-account <UIv2.exe> <studio.project.json> <external-tools.local.json> <apphost-sha256> <manifest-sha256> <profile-sha256> [draft: --viewport <width> <height> <dpi>] [draft: --high-contrast <on|off>] [invalid: --invalid-preference-sha256 <sha256>] [*-benchmark: --warmup-count <0..10> --sample-count <1..100>] [passive-tool-center: --expected-readiness <Configured|Blocked> --expected-reason <code>]";
     if (options.Length < 9 || options[2] != "--confirm-disposable-account" ||
-        options[1] is not ("draft" or "invalid" or "pending-picker-shutdown" or "reload-benchmark" or "Prototype" or "Engineering" or "Qualification"))
+        options[1] is not ("draft" or "invalid" or "pending-picker-shutdown" or "reload-benchmark" or
+             "startup-benchmark" or "hwir-benchmark" or "rtl-benchmark" or "waveform-benchmark" or
+             "unmapped-f12" or "passive-tool-center" or "Prototype" or "Engineering" or "Qualification"))
     {
         Console.Error.WriteLine(usage);
         return 2;
@@ -1068,7 +1070,9 @@ static int RunModePreferenceScenario(string[] options)
     bool? expectedHighContrast = null;
     string? invalidPreferencePin = null;
     int warmupCount = 0, sampleCount = 0;
-    if (scenario == "reload-benchmark")
+    string? expectedReadiness = null, expectedReason = null;
+    if (scenario is "reload-benchmark" or "startup-benchmark" or "hwir-benchmark" or
+        "rtl-benchmark" or "waveform-benchmark")
     {
         if (options.Length != 13 || options[9] != "--warmup-count" || options[11] != "--sample-count" ||
             !int.TryParse(options[10], System.Globalization.NumberStyles.None,
@@ -1080,6 +1084,20 @@ static int RunModePreferenceScenario(string[] options)
             Console.Error.WriteLine(usage);
             return 2;
         }
+    }
+    else if (scenario == "passive-tool-center")
+    {
+        if (options.Length != 13 || options[9] != "--expected-readiness" ||
+            options[10] is not ("Configured" or "Blocked") || options[11] != "--expected-reason" ||
+            !System.Text.RegularExpressions.Regex.IsMatch(options[12],
+                @"\A[A-Za-z0-9_-]{1,100}\z",
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+        {
+            Console.Error.WriteLine(usage);
+            return 2;
+        }
+        expectedReadiness = options[10];
+        expectedReason = options[12];
     }
     else if (scenario == "draft")
     {
@@ -1178,7 +1196,7 @@ static int RunModePreferenceScenario(string[] options)
             throw new InvalidOperationException("Passive native case observed a new known EDA process.");
     }
 
-    AutomationElement Launch()
+    AutomationElement Launch(bool waitForAdmission = true)
     {
         CheckInputs();
         CheckPassiveCheckpoint();
@@ -1201,6 +1219,8 @@ static int RunModePreferenceScenario(string[] options)
         AutomationElement shell = WaitForWindow(launched, TimeSpan.FromSeconds(45));
         string image = launched.MainModule?.FileName ??
             throw new InvalidOperationException("Cannot inspect the launched native apphost image.");
+        if (!Path.GetFullPath(image).Equals(executable, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Launched image path differs from the pinned apphost path.");
         RequirePinnedFile(image, appPin, "process image file");
         if (shell.Current.ProcessId != launched.Id)
             throw new InvalidOperationException("Native window does not belong to the owned process.");
@@ -1208,10 +1228,15 @@ static int RunModePreferenceScenario(string[] options)
         shell.SetFocus();
         if (GetForegroundWindow() != launched.MainWindowHandle)
             throw new InvalidOperationException("Owned native apphost is not foreground.");
-        string admitted = WaitForText(shell, text => text.Contains("Snapshot 1", StringComparison.Ordinal) &&
-            text.Contains("HybridCPU Studio examples", StringComparison.Ordinal) &&
-            !text.Contains("STALE · previous accepted snapshot", StringComparison.Ordinal), TimeSpan.FromSeconds(45));
-        RequireContains(admitted, "Structural only · not verified");
+        // Startup QA owns the ready observation and its timing; all other
+        // callers retain the existing admitted-publication wait.
+        if (waitForAdmission)
+        {
+            string admitted = WaitForText(shell, text => text.Contains("Snapshot 1", StringComparison.Ordinal) &&
+                text.Contains("HybridCPU Studio examples", StringComparison.Ordinal) &&
+                !text.Contains("STALE · previous accepted snapshot", StringComparison.Ordinal), TimeSpan.FromSeconds(45));
+            RequireContains(admitted, "Structural only · not verified");
+        }
         CheckPassiveCheckpoint();
         return shell;
     }
@@ -1240,7 +1265,91 @@ static int RunModePreferenceScenario(string[] options)
 
     try
     {
+        if (scenario == "startup-benchmark")
+        {
+            // No initial unmeasured process. The existing Launch registers
+            // each fresh process before waiting; the QA helper checks every exit.
+            NativePassiveStartupBenchmark.Run(disposableAccountConfirmed,
+                executable, appPin, manifest, manifestPin, profile, profilePin,
+                warmupCount, sampleCount, () =>
+                {
+                    AutomationElement launchedShell = Launch(waitForAdmission: false);
+                    return (current ?? throw new InvalidOperationException("No owned native apphost."), launchedShell);
+                }, CloseOrderly, CaptureKnownEdaProcessInstances);
+            CheckInputs();
+            CheckPassiveCheckpoint();
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                kind = "startup-benchmark-completed", warmupCount, sampleCount,
+                apphostSha256 = appPin, manifestSha256 = manifestPin, profileSha256 = profilePin,
+                inputPinsRechecked = true, budget = "NotEvaluated", acceptance = "NotEstablished"
+            }));
+            return 0;
+        }
+
         AutomationElement shell = Launch();
+        if (scenario is "hwir-benchmark" or "rtl-benchmark" or "waveform-benchmark" or
+            "unmapped-f12" or "passive-tool-center")
+        {
+            Process observed = current ?? throw new InvalidOperationException("No owned native apphost.");
+            void Navigate(string menu, string item)
+            {
+                if (!ReferenceEquals(current, observed) || observed.HasExited ||
+                    shell.Current.ProcessId != observed.Id || GetForegroundWindow() != observed.MainWindowHandle)
+                    throw new InvalidOperationException("Passive navigation lost its owned foreground shell.");
+                CheckPassiveCheckpoint();
+                InvokeAny(shell, [menu], TimeSpan.FromSeconds(10));
+                InvokeAny(shell, [item], TimeSpan.FromSeconds(10));
+            }
+            void OpenOverview() => Navigate("File", "Project Overview");
+            void OpenHwir() => Navigate("Stages", "03 · HWIR");
+            switch (scenario)
+            {
+                case "hwir-benchmark":
+                    NativeHwirStageBenchmark.Run(shell, observed, disposableAccountConfirmed,
+                        executable, appPin, manifest, manifestPin, profile, profilePin,
+                        warmupCount, sampleCount, OpenOverview, OpenHwir, CaptureKnownEdaProcessInstances);
+                    break;
+                case "rtl-benchmark":
+                    NativeRtlWaveformStageBenchmark.RunRtl(shell, observed, disposableAccountConfirmed,
+                        executable, appPin, manifest, manifestPin, profile, profilePin,
+                        warmupCount, sampleCount, OpenOverview,
+                        () => Navigate("Stages", "05 · SystemVerilog"), CaptureKnownEdaProcessInstances);
+                    break;
+                case "waveform-benchmark":
+                    NativeRtlWaveformStageBenchmark.RunWaveform(shell, observed, disposableAccountConfirmed,
+                        executable, appPin, manifest, manifestPin, profile, profilePin,
+                        warmupCount, sampleCount, OpenOverview,
+                        () => Navigate("Stages", "06 · Simulation"), CaptureKnownEdaProcessInstances);
+                    break;
+                case "unmapped-f12":
+                    NativeUnmappedDefinitionScenario.Run(shell, observed, disposableAccountConfirmed,
+                        manifest, manifestPin, OpenHwir, CaptureKnownEdaProcessInstances);
+                    break;
+                case "passive-tool-center":
+                    NativePassiveToolCenterScenario.Run(shell, observed, disposableAccountConfirmed,
+                        executable, appPin, manifest, manifestPin, profile, profilePin,
+                        expectedReadiness!, expectedReason!,
+                        () => Navigate("Tools", "Tool Center · passive profile inspector"),
+                        CaptureKnownEdaProcessInstances);
+                    break;
+            }
+            if (!ReferenceEquals(current, observed) || shell.Current.ProcessId != observed.Id)
+                throw new InvalidOperationException("Passive native case lost its original owned shell.");
+            CloseOrderly(observed);
+            if (!observed.HasExited || observed.ExitCode != 0)
+                throw new InvalidOperationException("Passive native case did not observe natural zero exit.");
+            CheckInputs();
+            CheckPassiveCheckpoint();
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                kind = "passive-native-case-completed", scenario, pid = observed.Id,
+                warmupCount, sampleCount, apphostSha256 = appPin, manifestSha256 = manifestPin,
+                profileSha256 = profilePin, exitCode = observed.ExitCode,
+                inputPinsRechecked = true, budget = "NotEvaluated", acceptance = "NotEstablished"
+            }));
+            return 0;
+        }
         if (scenario == "reload-benchmark")
         {
             // Observe only the existing passive refresh action; the QA helper
