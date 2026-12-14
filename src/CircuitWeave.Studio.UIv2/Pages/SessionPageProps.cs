@@ -47,4 +47,5 @@ internal sealed record RtlPageProps(StudioWorkspaceSession? Session, bool Stale,
 internal sealed record ToolCenterPageProps(ToolProfileSnapshot Profile,
     bool Loading, bool Inspecting, Action BrowseProfile, Action Refresh,
     Action<string> Inspect, Action CancelInspection, Action OpenSetup,
-    Action<string> InspectNextpnrVersion);
+    Action<string> InspectNextpnrVersion, Action? InspectAll = null,
+    string? PassiveBatchStatus = null);

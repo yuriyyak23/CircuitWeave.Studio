@@ -231,6 +231,11 @@ internal sealed class PassiveToolInspectionPlan
         Entries = Array.AsReadOnly(entries);
     }
 
+    internal bool AcceptsProgress(ToolProfileSnapshot current, PassiveToolInspectionProgress progress) =>
+        ReferenceEquals(Snapshot, current) && current.Readiness != ToolReadiness.Stale &&
+        ReferenceEquals(progress.Plan, this) &&
+        Entries.Any(entry => string.Equals(entry.Id, progress.Diagnostic.Id, StringComparison.Ordinal));
+
     internal static PassiveToolInspectionPlan? Create(ToolProfileSnapshot snapshot, string? selectedId = null)
     {
         if (snapshot.CurrentSettings?.Profile is not { } profile ||
@@ -357,14 +362,22 @@ internal static class PassiveToolInspectionBatch
     internal static ToolProfileSnapshot ApplyCurrent(ToolProfileSnapshot current, PassiveToolInspectionResult result)
     {
         if (result.Cancelled || !result.IsCurrent(current)) return current;
-        var completed = result.Rows.Where(row => row.Outcome is not
-            (ToolExecutableOutcome.NotRun or ToolExecutableOutcome.Cancelled))
-            .ToDictionary(row => row.Id, StringComparer.OrdinalIgnoreCase);
+        var observations = result.Rows.ToDictionary(row => row.Id, StringComparer.OrdinalIgnoreCase);
         return current with
         {
             Pins = current.Pins.Select(pin =>
             {
-                if (!completed.TryGetValue(pin.Id, out var diagnostic)) return pin;
+                if (!observations.TryGetValue(pin.Id, out var diagnostic)) return pin;
+                // Unstarted deadline rows must not display an old match as if
+                // observed in this batch. Do not promote blocked route readiness.
+                if (diagnostic.Outcome == ToolExecutableOutcome.NotRun)
+                    return pin with
+                    {
+                        ExecutableDiagnostic = diagnostic,
+                        Readiness = pin.Readiness == ToolReadiness.Inspected ? ToolReadiness.Configured : pin.Readiness,
+                        ReasonCode = "TOOL_INSPECTION_NOT_RUN"
+                    };
+                if (diagnostic.Outcome == ToolExecutableOutcome.Cancelled) return pin;
                 bool failed = diagnostic.Outcome != ToolExecutableOutcome.Matched;
                 return pin with
                 {

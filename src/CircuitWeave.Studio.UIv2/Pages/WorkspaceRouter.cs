@@ -70,7 +70,8 @@ internal static class WorkspaceRouter
         Action<StudioCSharpHlsRoot>? openCSharpHlsRtlEndpoint = null,
         OperationState<PhysicalOperationKind>? physicalOperation = null,
         Action? importCSharp = null, IReadOnlyList<string>? recentPublications = null,
-        Action<string>? openRecentPublication = null) => view switch
+        Action<string>? openRecentPublication = null, Action? inspectAllTools = null,
+        string? passiveBatchStatus = null) => view switch
     {
         WorkbenchView.Overview => Microsoft.UI.Reactor.Factories.Component<
             ProjectOverviewPage, OverviewProps>(new(session, navigate, browse, stale, revision,
@@ -138,7 +139,8 @@ internal static class WorkspaceRouter
         WorkbenchView.Tools => Microsoft.UI.Reactor.Factories.Component<
             ToolCenterWorkspacePage, ToolCenterPageProps>(new(toolProfile, toolsLoading,
                 toolInspecting, browseToolProfile, refreshTools,
-                inspectTool, cancelToolInspection, openSetup, inspectNextpnrVersion)),
+                inspectTool, cancelToolInspection, openSetup, inspectNextpnrVersion,
+                inspectAllTools, passiveBatchStatus)),
         WorkbenchView.Settings => Microsoft.UI.Reactor.Factories.Component<
             SettingsSetupPage, SettingsSetupProps>(settings),
         WorkbenchView.Comparison => Microsoft.UI.Reactor.Factories.Component<
