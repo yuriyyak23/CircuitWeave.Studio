@@ -163,6 +163,21 @@ jobs:
       - name: Object inspector standalone smoke
         if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.ObjectInspector.Smoke -c Release
+      - name: Artifact document standalone scope smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
+        run: dotnet run --project tests/CircuitWeave.Studio.ArtifactDocument.Smoke/CircuitWeave.Studio.ArtifactDocument.Smoke.csproj -c Release
+      - name: Schema contract standalone smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
+        run: dotnet run --project tests/CircuitWeave.Studio.SchemaContract.Smoke/CircuitWeave.Studio.SchemaContract.Smoke.csproj -c Release
+      - name: Source navigation standalone smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
+        run: dotnet run --project tests/CircuitWeave.Studio.SourceNavigation.Smoke/CircuitWeave.Studio.SourceNavigation.Smoke.csproj -c Release
+      - name: SystemVerilog source standalone smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
+        run: dotnet run --project tests/CircuitWeave.Studio.RtlSource.Smoke/CircuitWeave.Studio.RtlSource.Smoke.csproj -c Release
+      - name: Evidence explorer standalone refusal smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
+        run: dotnet run --project tests/CircuitWeave.Studio.EvidenceExplorer.Smoke/CircuitWeave.Studio.EvidenceExplorer.Smoke.csproj -c Release
       - name: Synthetic ALU ordinary UIv2 import smoke
         if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: |
