@@ -1,41 +1,80 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
+using CircuitWeave.Studio.UIv2.Graph;
 
 namespace CircuitWeave.Studio.UIv2.Navigation;
 
-public enum StageDataState { NoProject, NoArtifact, AvailableUnqualified }
+public enum StageDataState { NoProject, NoArtifact, AvailableUnqualified, NotAssessed }
+public enum StageFreshness { NotEstablished, AcceptedSnapshot, Stale }
+public enum StageExecutionState { NotEstablished }
+public enum StageCapabilityState { NotEstablished }
+public enum StageObservationTrust { Unknown, Unqualified }
 
-public sealed record StageAvailability(StageId Stage, StageDataState State, int Artifacts, string Detail);
+/// <summary>Passive observation of an accepted snapshot, not an execution receipt.
+/// Artifacts counts observations in that snapshot, including retained stale data.</summary>
+public sealed record StageAvailability(StageId Stage, StageDataState State, int Artifacts, string Detail)
+{
+    public StageFreshness Freshness { get; init; }
+    public StageExecutionState Execution => StageExecutionState.NotEstablished;
+    public StageCapabilityState Capability => StageCapabilityState.NotEstablished;
+    public int CurrentItems => Freshness == StageFreshness.AcceptedSnapshot &&
+        State == StageDataState.AvailableUnqualified ? Artifacts : 0;
+    public StageObservationTrust Trust => CurrentItems > 0
+        ? StageObservationTrust.Unqualified : StageObservationTrust.Unknown;
+    public string? InspectionRefusal { get; init; }
+}
 
-/// <summary>Presence-only projection. File admission is owned exclusively by StudioWorkspaceLoader.</summary>
+/// <summary>Shared passive projection; never admits files or establishes live-run,
+/// tool capability or independent evidence. The existing loader owns admission.</summary>
 public static class StageAvailabilityProjector
 {
-    public static StageAvailability For(StageId stage, StudioWorkspaceSession? session)
+    public static StageAvailability For(StageId stage, StudioWorkspaceSession? session) =>
+        For(stage, session, stale: false, revision: 0);
+
+    public static StageAvailability For(StageId stage, StudioWorkspaceSession? session, bool stale, long revision)
     {
         if (session is null) return new(stage, StageDataState.NoProject, 0, "Open a validated publication.");
-        int found = stage switch
+        StageFreshness freshness = stale ? StageFreshness.Stale : StageFreshness.AcceptedSnapshot;
+        if (stage == StageId.Physical)
+            return new(stage, StageDataState.NotAssessed, 0,
+                "Physical report admission is not connected in UIv2; no signoff can be inferred.")
+            { Freshness = freshness };
+
+        // Reuse the graph workspace guard for exact manifest identity, digest,
+        // size, selected root and top. A graph DTO alone is not data availability.
+        string? refusal = null;
+        int found;
+        if (stage == StageId.Hwir)
         {
-            StageId.Sources => (session.SourceInventory is null ? 0 : 1) +
-                               (session.CapturedSourceTexts?.Count ?? 0),
-            StageId.Bindings => Count(session, StudioArtifactKind.HardwareBindings),
-            StageId.Hwir => session.Graph.Nodes.Count,
-            StageId.Optimization => Count(session, StudioArtifactKind.Mlir),
-            StageId.Rtl => Count(session, StudioArtifactKind.SystemVerilog),
-            StageId.Simulation => Count(session, StudioArtifactKind.VcdWaveform,
-                StudioArtifactKind.FstWaveform, StudioArtifactKind.RetireTrace),
-            StageId.Verification => Count(session, StudioArtifactKind.VerificationReport),
-            StageId.Physical => 0,
-            _ => 0
-        };
+            var (capture, reason) = HwirGraphCapture.Inspect(session, revision);
+            found = capture?.Graph.Nodes.Count ?? 0;
+            if (found == 0) refusal = reason;
+        }
+        else
+        {
+            found = stage switch
+            {
+                StageId.Sources => (session.SourceInventory is null ? 0 : 1) +
+                                   (session.CapturedSourceTexts?.Count ?? 0),
+                StageId.Bindings => Count(session, StudioArtifactKind.HardwareBindings),
+                StageId.Optimization => Count(session, StudioArtifactKind.Mlir),
+                StageId.Rtl => Count(session, StudioArtifactKind.SystemVerilog),
+                StageId.Simulation => Count(session, StudioArtifactKind.VcdWaveform,
+                    StudioArtifactKind.FstWaveform, StudioArtifactKind.RetireTrace),
+                StageId.Verification => Count(session, StudioArtifactKind.VerificationReport),
+                _ => 0
+            };
+        }
+
         return new(stage, found > 0 ? StageDataState.AvailableUnqualified :
-            StageDataState.NoArtifact, found, found > 0
-            ? "Published data available · NOT a verified execution result."
-            : stage == StageId.Physical
-                ? "Physical report admission is not connected in UIv2; no signoff can be inferred."
-                : "No matching admitted artifact in this snapshot.");
+            StageDataState.NoArtifact, found, stale
+            ? "Retained snapshot is stale; revalidation is required."
+            : found > 0
+                ? "Published data available · NOT a verified execution result."
+                : "No matching admitted artifact in this snapshot.")
+        { Freshness = freshness, InspectionRefusal = refusal };
     }
 
     private static int Count(StudioWorkspaceSession s, params StudioArtifactKind[] kinds) =>
         s.Artifacts.Count(a => kinds.Contains(a.Artifact.Kind));
 }
-

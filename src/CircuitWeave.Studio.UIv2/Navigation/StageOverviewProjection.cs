@@ -1,6 +1,5 @@
 using CircuitWeave.Studio.Contracts;
 using CircuitWeave.Studio.Integration;
-using CircuitWeave.Studio.UIv2.Graph;
 using CircuitWeave.Studio.UIv2.State;
 using CircuitWeave.Studio.UIv2.Settings;
 
@@ -25,6 +24,9 @@ public sealed record StageOverviewRow(
     string NextAction)
 {
     public OverviewGuidedTask? Guide { get; init; }
+    // Existing display facets are compatibility projections. New consumers can
+    // use the same passive axes without reconstructing a stage from file counts.
+    public StageAvailability? Availability { get; init; }
 }
 
 /// <summary>
@@ -38,33 +40,18 @@ public static class StageOverviewProjector
     {
         return StageCatalog.All.Select(stage =>
         {
-            StageAvailability available = StageAvailabilityProjector.For(stage.Id, session);
-            // S03's graph DTO can be present without uniquely admitted HWIR bytes.
-            // The existing graph workspace uses this same SHA/size/unique-ID guard.
-            string? hwirRefusal = null;
-            int displayItems = available.Artifacts;
-            if (session is not null && !stale && stage.Id == StageId.Hwir)
-            {
-                var (capture, reason) = HwirGraphCapture.Inspect(session, revision);
-                if (capture is null || session.Graph.Nodes.Count == 0)
-                {
-                    displayItems = 0;
-                    hwirRefusal = reason;
-                }
-            }
-
-            OverviewArtifactState artifact = session is null
+            StageAvailability available = StageAvailabilityProjector.For(stage.Id, session, stale, revision);
+            int displayItems = available.CurrentItems;
+            OverviewArtifactState artifact = available.State == StageDataState.NoProject
                 ? OverviewArtifactState.NoProject
-                : stale ? OverviewArtifactState.Stale
-                : stage.Id == StageId.Physical ? OverviewArtifactState.NotAssessed
-                : stage.Id == StageId.Hwir ? (displayItems > 0
-                    ? OverviewArtifactState.Inspected : OverviewArtifactState.Absent)
-                : available.State == StageDataState.AvailableUnqualified
-                    ? OverviewArtifactState.Inspected
-                    : OverviewArtifactState.Absent;
+                : available.Freshness == StageFreshness.Stale ? OverviewArtifactState.Stale
+                : available.State switch
+                {
+                    StageDataState.NotAssessed => OverviewArtifactState.NotAssessed,
+                    StageDataState.AvailableUnqualified => OverviewArtifactState.Inspected,
+                    _ => OverviewArtifactState.Absent
+                };
 
-            // Physical reports require separate host-pinned scope admission.
-            // StageAvailability currently counts zero here: do not infer 'absent'.
             string artifactText = artifact switch
             {
                 OverviewArtifactState.NoProject => "No project",
@@ -80,8 +67,8 @@ public static class StageOverviewProjector
             };
 
             OverviewEvidenceState evidence =
-                session is not null && !stale && stage.Id == StageId.Verification &&
-                artifact == OverviewArtifactState.Inspected
+                stage.Id == StageId.Verification &&
+                available.Trust == StageObservationTrust.Unqualified
                     ? OverviewEvidenceState.Unqualified
                     : OverviewEvidenceState.Unknown;
 
@@ -93,8 +80,8 @@ public static class StageOverviewProjector
                         ? "Inspect the published data in this read-only workspace; no proof is implied."
                         : stage.Id == StageId.Physical
                             ? "Inspect target, corner and report prerequisites inside Physical Design."
-                            : stage.Id == StageId.Hwir && hwirRefusal is not null
-                                ? "HWIR unavailable: " + hwirRefusal
+                            : stage.Id == StageId.Hwir && available.InspectionRefusal is { } refusal
+                                ? "HWIR unavailable: " + refusal
                                 : MissingInput(stage.Id);
 
             return new StageOverviewRow(stage, artifact, OverviewExecutionState.Unknown,
@@ -102,7 +89,8 @@ public static class StageOverviewProjector
                 artifact == OverviewArtifactState.Inspected ? displayItems : 0,
                 artifactText, action)
             {
-                Guide = GuideFor(stage.Id, session, revision, artifact, action)
+                Guide = GuideFor(stage.Id, session, revision, artifact, action),
+                Availability = available
             };
         }).ToArray();
     }

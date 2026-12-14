@@ -90,6 +90,13 @@ internal static class OverviewCapabilitiesSmoke
             x.Evidence == OverviewEvidenceState.Unknown &&
             x.Tool == OverviewToolState.NotInspected),
             "all empty facets are unknown/no-project");
+        Check(empty.All(x => x.Availability is
+            { State: StageDataState.NoProject, Freshness: StageFreshness.NotEstablished,
+                Execution: StageExecutionState.NotEstablished, Capability: StageCapabilityState.NotEstablished,
+                Trust: StageObservationTrust.Unknown, CurrentItems: 0 }),
+            "RF2 no project cannot establish any stage execution, capability or trust");
+        Check(StageAvailabilityProjector.For(StageId.Physical, null, true, 5).State == StageDataState.NoProject,
+            "RF2 stale flag without an accepted snapshot does not invent a project");
         Check(OverviewUiStrings.Translate("Project Overview", UiLanguage.Russian) == "Обзор проекта" &&
             OverviewUiStrings.StageTitle(StageId.Hwir, UiLanguage.Russian) == "HWIR" &&
             OverviewUiStrings.StageTitle(StageId.Sources, UiLanguage.Russian) == "Исходники" &&
@@ -196,6 +203,19 @@ internal static class OverviewCapabilitiesSmoke
             admitted.Execution == OverviewExecutionState.Unknown &&
             admitted.Tool == OverviewToolState.NotInspected,
             "graph integrity does not imply proof, execution or tool approval");
+        var graphAvailability = StageAvailabilityProjector.For(StageId.Hwir, session, false, 5);
+        Check(graphAvailability == admitted.Availability &&
+            graphAvailability is { State: StageDataState.AvailableUnqualified,
+                Freshness: StageFreshness.AcceptedSnapshot, Artifacts: 1, CurrentItems: 1,
+                Trust: StageObservationTrust.Unqualified, Execution: StageExecutionState.NotEstablished,
+                Capability: StageCapabilityState.NotEstablished },
+            "RF2 Overview consumes the same passive HWIR observation without granting a live run");
+        Check(StageAvailabilityProjector.For(StageId.Hwir, session, false, -1) is
+            { State: StageDataState.NoArtifact, CurrentItems: 0, Trust: StageObservationTrust.Unknown },
+            "RF2 invalid graph revision is refused by the existing identity guard");
+        Check(StageAvailabilityProjector.For(StageId.Hwir, session with { Artifacts = [] }, false, 5) is
+            { State: StageDataState.NoArtifact, CurrentItems: 0, Trust: StageObservationTrust.Unknown },
+            "RF2 common projector rejects graph DTO without exact admitted bytes");
 
         Check(Row(session with { Artifacts = [] }).Artifact == OverviewArtifactState.Absent,
             "unbound graph DTO is not advertised as admitted HWIR");
@@ -221,6 +241,14 @@ internal static class OverviewCapabilitiesSmoke
             staleRow.Evidence == OverviewEvidenceState.Unknown &&
             staleRow.NextAction.Contains("Revalidate", StringComparison.Ordinal),
             "stale graph cannot preserve current inspection/qualified status");
+        Check(staleRow.Availability is { State: StageDataState.AvailableUnqualified,
+            Freshness: StageFreshness.Stale, Artifacts: 1, CurrentItems: 0,
+            Trust: StageObservationTrust.Unknown, Execution: StageExecutionState.NotEstablished,
+            Capability: StageCapabilityState.NotEstablished },
+            "RF2 historical observation remains distinct from current availability and trust");
+        Check(StageAvailabilityProjector.For(StageId.Optimization, session, true, 5) is
+            { State: StageDataState.NoArtifact, Freshness: StageFreshness.Stale, CurrentItems: 0 },
+            "RF2 freshness and missing data are independent");
 
         var all = StageOverviewProjector.Build(session, false, 5);
         Check(all.Count == 8 && all.Count(x => x.Artifact == OverviewArtifactState.Inspected) == 1,
@@ -232,6 +260,13 @@ internal static class OverviewCapabilitiesSmoke
         Check(all.Single(x => x.Stage.Id == StageId.Physical).Artifact ==
             OverviewArtifactState.NotAssessed,
             "missing independent physical adapter is not signoff or asserted absence");
+        Check(all.Single(x => x.Stage.Id == StageId.Physical).Availability is
+            { State: StageDataState.NotAssessed, Freshness: StageFreshness.AcceptedSnapshot,
+                Artifacts: 0, CurrentItems: 0, Trust: StageObservationTrust.Unknown },
+            "RF2 physical zero count is NotAssessed, not observed absence");
+        Check(all.All(x => x.Availability is
+            { Execution: StageExecutionState.NotEstablished, Capability: StageCapabilityState.NotEstablished }),
+            "RF2 all passive observations lack execution and capability authority");
         var readyGuide = admitted.Guide;
         Check(readyGuide is { CanOpen: true } && staleRow.Guide is { CanOpen: false } &&
             empty.Where(x => x.Guide is not null).All(x => x.Guide is { CanOpen: false }) &&
