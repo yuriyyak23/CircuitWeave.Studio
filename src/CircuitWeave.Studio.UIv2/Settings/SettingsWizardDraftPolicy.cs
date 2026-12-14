@@ -51,6 +51,32 @@ internal static class SettingsWizardDraftPolicy
         return new SettingsCommitCompletion(confirmedDurable!, closeAfterSave);
     }
 
+    internal delegate bool PreferenceWriter(UiUserPreferences candidate, out string reason);
+
+    // A session-value match is not a disk receipt. Even a clean draft requires
+    // confirmation after a failed Recent/profile write.
+    internal static SettingsCommitCompletion? CommitSettings(UiUserPreferences baseline,
+        UiUserPreferences draft, UiUserPreferences current, Func<bool> ownerCurrent,
+        PreferenceWriter write, bool closeAfterSave, out string reason)
+    {
+        if (!ownerCurrent())
+        {
+            reason = "Settings owner retired";
+            return null;
+        }
+        var plan = PlanCommit(baseline, draft, current);
+        if (!plan.CanCommit || plan.Candidate is not { } candidate)
+        {
+            reason = "Conflicting local preferences";
+            return null;
+        }
+        if (!write(candidate, out reason)) return null;
+        var completion = ConfirmCompletion(plan, candidate,
+            ownerCurrent(), closeAfterSave);
+        if (completion is null) reason = "Settings owner retired";
+        return completion;
+    }
+
     /// <summary>Pure three-way plan for the sole preference writer. Recompute under
     /// its existing write gate; never persist or grant approval here. Recent comes from current.</summary>
     internal static SettingsCommitPlan PlanCommit(UiUserPreferences baseline,
