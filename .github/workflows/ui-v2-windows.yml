@@ -122,6 +122,8 @@ jobs:
           Assert-Refused 'persisted mode extra flag' (@('--mode-preference', 'Prototype') + $common + @('--extra'))
           if ($script:checks -ne 46) { throw "Native CLI refusal inventory incomplete: $script:checks" }
           Write-Output "PASS native CLI refusal smoke: $script:checks checks; malformed arguments only; native GUI/EDA NotRun"
+          # The last intentional refusal returned 2. Report success only after every assertion.
+          exit 0
       - name: Accepted workspace state smoke
         if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.UIv2.Smoke -c Release -- --accepted-workspace-state
