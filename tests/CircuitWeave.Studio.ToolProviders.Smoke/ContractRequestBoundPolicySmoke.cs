@@ -21,6 +21,7 @@ internal static class ContractRequestBoundPolicySmoke
     public static void Run()
     {
         ContractCaptureBindingReceiptSmoke.Run();
+        ContractTransitionResultSmoke.Run();
         foreach (StudioCSharpHlsValidationMode mode in Enum.GetValues<StudioCSharpHlsValidationMode>())
         {
             byte[] session = Session(mode);
