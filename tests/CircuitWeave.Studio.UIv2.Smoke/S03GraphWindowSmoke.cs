@@ -221,6 +221,77 @@ internal static class S03GraphWindowSmoke
             }
         }
 
+        // Visible SCC groups are purely presentational. The deliberately
+        // cyclic test graph is NOT an admitted circuit or a full-graph verdict.
+        var cyclicNodes = new StudioGraphNode[]
+        {
+            new("module:cycle", "cycle", StudioGraphNodeKind.Module),
+            new("input", "input", StudioGraphNodeKind.InputPort, "cycle"),
+            new("a", "a", StudioGraphNodeKind.Operation, "cycle"),
+            new("b", "b", StudioGraphNodeKind.Operation, "cycle"),
+            new("c", "c", StudioGraphNodeKind.Operation, "cycle"),
+            new("d", "d", StudioGraphNodeKind.Operation, "cycle"),
+            new("out", "out", StudioGraphNodeKind.OutputPort, "cycle"),
+            new("isolated", "isolated", StudioGraphNodeKind.Operation, "cycle")
+        };
+        var cycleEdges = new StudioGraphEdge[]
+        {
+            new("into", "input", "a", StudioGraphEdgeKind.Data),
+            new("ab", "a", "b", StudioGraphEdgeKind.Data),
+            new("ba", "b", "a", StudioGraphEdgeKind.Data),
+            new("ab-parallel", "a", "b", StudioGraphEdgeKind.Data),
+            new("exit", "b", "c", StudioGraphEdgeKind.Data),
+            new("self", "c", "c", StudioGraphEdgeKind.Data),
+            new("cd", "c", "d", StudioGraphEdgeKind.Data),
+            new("drive", "d", "out", StudioGraphEdgeKind.Drives)
+        };
+        var cyclicGraph = new StudioGraphSnapshot(StudioContractVersions.Graph,
+            "TEST-ONLY/visible-scc", "module:cycle", "S03 synthetic cyclic layout",
+            cyclicNodes, cycleEdges, Trust: StudioDocumentTrust.StructuralOnly);
+        var cyclicLayout = Layout(cyclicGraph);
+        Check(X(cyclicLayout, "input") < X(cyclicLayout, "a") &&
+            X(cyclicLayout, "a") == X(cyclicLayout, "b") &&
+            X(cyclicLayout, "b") < X(cyclicLayout, "c") &&
+            X(cyclicLayout, "c") < X(cyclicLayout, "d") &&
+            X(cyclicLayout, "d") < X(cyclicLayout, "out"),
+            "visible SCC is one rank and does not saturate downstream ranks");
+        var withoutParallel = Layout(cyclicGraph with
+        { Edges = cycleEdges.Where(e => e.Id != "ab-parallel").ToArray() });
+        Check(cyclicLayout.Nodes.All(n => X(withoutParallel, n.Node.Id) == n.X),
+            "parallel component edges do not alter topological ranks");
+        var cyclicReverse = Layout(cyclicGraph with
+        { Nodes = cyclicNodes.Reverse().ToArray(), Edges = cycleEdges.Reverse().ToArray() });
+        Check(cyclicLayout.Nodes.All(n => cyclicReverse.Nodes.Any(p =>
+            p.Node.Id == n.Node.Id && p.X == n.X && p.Y == n.Y)),
+            "SCC layout is deterministic under input permutation");
+        Check(cyclicLayout.Edges.Select(e => e.Edge).ToHashSet().SetEquals(cycleEdges) &&
+            cyclicLayout.Edges.Count == cycleEdges.Length &&
+            cyclicLayout.MatchedEdges == cycleEdges.Length &&
+            cyclicLayout.Edges.All(e => e.Edge.FromId == e.From.Node.Id && e.Edge.ToId == e.To.Node.Id),
+            "SCC rank keeps all original cycle, self-loop and parallel edges");
+        Check(X(cyclicLayout, "isolated") == X(cyclicLayout, "a"),
+            "disconnected operation remains at its baseline rank");
+        var outputCycle = Layout(cyclicGraph with
+        {
+            Edges = cycleEdges.Append(new StudioGraphEdge("output-back", "out", "d",
+                StudioGraphEdgeKind.Data)).ToArray()
+        });
+        Check(X(outputCycle, "d") == X(outputCycle, "out") &&
+            X(outputCycle, "c") < X(outputCycle, "d"),
+            "output alignment never splits a visible SCC");
+        var incompleteCycle = HwirDirectedLayout.Arrange(cyclicLayout with
+        {
+            Edges = cyclicLayout.Edges.Where(e => e.Edge.Id != "ba").ToArray(),
+            Truncated = true,
+            FocusTruncated = true,
+            WindowStart = 56
+        });
+        Check(X(incompleteCycle, "a") < X(incompleteCycle, "b") &&
+            incompleteCycle.Truncated && incompleteCycle.FocusTruncated &&
+            incompleteCycle.WindowStart == 56 &&
+            incompleteCycle.MatchedEdges == cyclicLayout.MatchedEdges,
+            "filtered cycle ranks only visible edges and preserves incomplete-window metadata");
+
         // A self-loop extends beyond the node card. Fit must keep its routed
         // geometry inside the viewport in both drawing modes.
         var fitNode = laidOut.Nodes[0];

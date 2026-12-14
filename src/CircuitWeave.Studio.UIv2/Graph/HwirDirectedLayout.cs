@@ -38,42 +38,14 @@ internal static class HwirDirectedLayout
         HwirGraphProjection.PlacedNode[] signal = slice.Nodes.Where(n => n.Node.Kind is not
             (StudioGraphNodeKind.Module or StudioGraphNodeKind.Instance))
             .OrderBy(n => n.Node.Id, StringComparer.Ordinal).ToArray();
-        Dictionary<string, int> columns = signal.ToDictionary(
-            n => n.Node.Id,
-            n => n.Node.Kind == StudioGraphNodeKind.InputPort ? 0 : 1,
-            StringComparer.Ordinal);
         // Rank only explicit data/drive edges. An already typed Register is a
-        // sequential boundary: its incoming values belong to the next state,
-        // not to the combinational dependency rank of its current output.
+        // sequential boundary: incoming values do not rank its current output.
         // Clock/reset/protocol/unknown edges remain visible but never rank nodes.
-        // This is a bounded presentation heuristic, not cycle detection or HWIR
-        // validation; it does not recognize registers from names or edge labels.
         HwirGraphProjection.PlacedEdge[] flow = slice.Edges.Where(e =>
                 (e.Edge.Kind is StudioGraphEdgeKind.Data or StudioGraphEdgeKind.Drives) &&
                 e.To.Node.Kind != StudioGraphNodeKind.Register)
             .OrderBy(e => e.Edge.Id, StringComparer.Ordinal).ToArray();
-        for (int pass = 0; pass < MaxColumn; pass++)
-        {
-            token.ThrowIfCancellationRequested();
-            bool changed = false;
-            foreach (HwirGraphProjection.PlacedEdge? edge in flow)
-            {
-                token.ThrowIfCancellationRequested();
-                if (!columns.TryGetValue(edge.Edge.FromId, out int from) ||
-                    !columns.TryGetValue(edge.Edge.ToId, out int to) ||
-                    edge.Edge.FromId == edge.Edge.ToId ||
-                    edge.To.Node.Kind == StudioGraphNodeKind.InputPort)
-                    continue;
-                int next = Math.Min(MaxColumn, from + 1);
-                if (next > to) { columns[edge.Edge.ToId] = next; changed = true; }
-            }
-            if (!changed) break;
-        }
-        int nonOutputMax = signal.Where(n => n.Node.Kind != StudioGraphNodeKind.OutputPort)
-            .Select(n => columns[n.Node.Id]).DefaultIfEmpty(0).Max();
-        foreach (HwirGraphProjection.PlacedNode? output in signal.Where(n => n.Node.Kind == StudioGraphNodeKind.OutputPort))
-            columns[output.Node.Id] = Math.Max(columns[output.Node.Id],
-                Math.Min(MaxColumn, nonOutputMax + 1));
+        Dictionary<string, int> columns = RankComponents(signal, flow, token);
 
         IGrouping<int, HwirGraphProjection.PlacedNode>[] buckets = signal.GroupBy(n => columns[n.Node.Id]).OrderBy(g => g.Key).ToArray();
         int largest = buckets.Select(g => g.Count()).DefaultIfEmpty(1).Max();
@@ -144,6 +116,104 @@ internal static class HwirDirectedLayout
             e.Edge, byId[e.Edge.FromId], byId[e.Edge.ToId])).ToArray();
         return new(placed, edges, slice.MatchedNodes, slice.MatchedEdges,
             slice.Truncated, slice.FocusTruncated) { WindowStart = slice.WindowStart };
+    }
+
+    // Condense strongly connected components of the *visible* rank graph.
+    // These are layout groups, not a legality diagnostic: a truncated or
+    // filtered slice cannot establish absence of a full-design cycle.
+    // Both DFS passes have depth <= MaxVisibleNodes, and the DAG is traversed
+    // once. Parallel published edges contribute one component dependency.
+    private static Dictionary<string, int> RankComponents(
+        HwirGraphProjection.PlacedNode[] signal, HwirGraphProjection.PlacedEdge[] flow,
+        CancellationToken token)
+    {
+        if (signal.Length > HwirGraphProjection.MaxVisibleNodes ||
+            flow.Length > HwirGraphProjection.MaxVisibleEdges)
+            throw new ArgumentException("HWIR layout requires a bounded graph window.");
+
+        var ids = signal.Select((n, i) => (Id: n.Node.Id, Index: i))
+            .ToDictionary(n => n.Id, n => n.Index, StringComparer.Ordinal);
+        int count = signal.Length;
+        var outgoing = Enumerable.Range(0, count).Select(_ => new List<int>()).ToArray();
+        var incoming = Enumerable.Range(0, count).Select(_ => new List<int>()).ToArray();
+        foreach (var edge in flow)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!ids.TryGetValue(edge.Edge.FromId, out int from) ||
+                !ids.TryGetValue(edge.Edge.ToId, out int to) ||
+                signal[to].Node.Kind == StudioGraphNodeKind.InputPort)
+                continue;
+            outgoing[from].Add(to);
+            incoming[to].Add(from);
+        }
+
+        // Kosaraju: deterministic DFS finishing order, followed by reverse DFS.
+        bool[] visited = new bool[count];
+        var finish = new List<int>(count);
+        void Visit(int node)
+        {
+            token.ThrowIfCancellationRequested();
+            if (visited[node]) return;
+            visited[node] = true;
+            foreach (int next in outgoing[node]) Visit(next);
+            finish.Add(node);
+        }
+        for (int i = 0; i < count; i++) Visit(i);
+
+        int[] component = Enumerable.Repeat(-1, count).ToArray();
+        int componentCount = 0;
+        void Assign(int node, int group)
+        {
+            token.ThrowIfCancellationRequested();
+            if (component[node] >= 0) return;
+            component[node] = group;
+            foreach (int previous in incoming[node]) Assign(previous, group);
+        }
+        for (int i = finish.Count - 1; i >= 0; i--)
+            if (component[finish[i]] < 0)
+                Assign(finish[i], componentCount++);
+
+        var successors = Enumerable.Range(0, componentCount).Select(_ => new HashSet<int>()).ToArray();
+        int[] indegree = new int[componentCount];
+        int[] rank = new int[componentCount];
+        bool[] outputOnly = Enumerable.Repeat(true, componentCount).ToArray();
+        for (int i = 0; i < count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            int group = component[i];
+            if (signal[i].Node.Kind != StudioGraphNodeKind.InputPort) rank[group] = 1;
+            if (signal[i].Node.Kind != StudioGraphNodeKind.OutputPort) outputOnly[group] = false;
+            foreach (int next in outgoing[i])
+            {
+                int target = component[next];
+                if (group != target && successors[group].Add(target)) indegree[target]++;
+            }
+        }
+
+        var ready = new Queue<int>();
+        for (int i = 0; i < componentCount; i++)
+            if (indegree[i] == 0) ready.Enqueue(i);
+        while (ready.TryDequeue(out int group))
+        {
+            token.ThrowIfCancellationRequested();
+            foreach (int target in successors[group])
+            {
+                rank[target] = Math.Max(rank[target], Math.Min(MaxColumn, rank[group] + 1));
+                if (--indegree[target] == 0) ready.Enqueue(target);
+            }
+        }
+        int nonOutputMax = 0;
+        for (int i = 0; i < componentCount; i++)
+            if (!outputOnly[i]) nonOutputMax = Math.Max(nonOutputMax, rank[i]);
+        // Keep legacy output alignment for sinks, without splitting an SCC
+        // that also contains non-output nodes or moving a source of another rank.
+        for (int i = 0; i < componentCount; i++)
+            if (outputOnly[i] && successors[i].Count == 0)
+                rank[i] = Math.Max(rank[i], Math.Min(MaxColumn, nonOutputMax + 1));
+
+        token.ThrowIfCancellationRequested();
+        return signal.Select((n, i) => (Id: n.Node.Id, Column: rank[component[i]]))
+            .ToDictionary(n => n.Id, n => n.Column, StringComparer.Ordinal);
     }
 
     /// <summary>
