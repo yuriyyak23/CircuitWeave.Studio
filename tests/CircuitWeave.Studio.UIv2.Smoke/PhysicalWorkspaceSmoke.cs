@@ -473,6 +473,16 @@ internal static class PhysicalWorkspaceSmoke
                   new RtlTextMarker(4, "module helper("), false) is null &&
               !(selectedTopHandoff with { TopHint = "helper" }).IsCurrent(multiModuleSession, 7, false),
             "S08 selected Core top cannot be replaced by another lexical module hint");
+        var selectedInput = PhysicalWorkspaceProjection.FindRtlExperimentInput(multiModuleSession, false);
+        var legacyInput = PhysicalWorkspaceProjection.FindRtlExperimentInput(Session(multiModuleRtl), false);
+        check(selectedInput is not null && legacyInput is not null &&
+              PhysicalWorkspaceProjection.ResolveExperimentTop(selectedInput, "helper", "helper") == "hls_add" &&
+              PhysicalWorkspaceProjection.ResolveExperimentTop(selectedInput, "", null) == "hls_add" &&
+              PhysicalWorkspaceProjection.ResolveExperimentTop(legacyInput, "manual", "hint") == "manual" &&
+              PhysicalWorkspaceProjection.ResolveExperimentTop(legacyInput, "", "hint") == "" &&
+              PhysicalWorkspaceProjection.ResolveExperimentTop(legacyInput, null, "hint") == "hint" &&
+              PhysicalWorkspaceProjection.ResolveExperimentTop(null, "old", "old") == "",
+            "S08 setup top respects selected Core subject, current legacy draft and unavailable input");
 
         // The text index may cover the whole document while its marker list
         // is saturated. A hidden duplicate must not look like a unique top.

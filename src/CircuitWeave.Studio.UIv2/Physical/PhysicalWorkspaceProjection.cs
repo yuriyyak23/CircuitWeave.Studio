@@ -92,6 +92,12 @@ public static class PhysicalWorkspaceProjection
         session.CSharpHlsDesignIndex is not null ||
         session.CSharpHlsProducerReceipt is not null;
 
+    // A user draft or lexical handoff is a legacy hint, not a way to
+    // change the selected Core subject. Empty current legacy drafts are kept.
+    internal static string ResolveExperimentTop(PhysicalRtlExperimentInput? input,
+        string? currentDraft, string? currentHint) =>
+        input is null ? "" : input.ProducerTop ?? currentDraft ?? currentHint ?? "";
+
     public static PhysicalRtlExperimentInput? FindRtlExperimentInput(
         StudioWorkspaceSession? session, bool stale)
     {
