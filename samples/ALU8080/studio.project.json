@@ -105,8 +105,8 @@
       "kind": "candidateRunProvenance",
       "relativePath": "experiment-manifest.json",
       "mediaType": "application/vnd.circuitweave.synthetic-alu-experiment+json",
-      "sha256": "5ee6d5d5a3ff1277eda888e99105a2e5d0284fcd21b7d2e72d935056402c372d",
-      "byteLength": 2711
+      "sha256": "ec20a6c6eae4e9512667fe000291732a969537aedced44a78baea9ebd2c26019",
+      "byteLength": 2634
     }
   ]
 }

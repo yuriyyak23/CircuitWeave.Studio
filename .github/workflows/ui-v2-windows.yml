@@ -9,6 +9,7 @@ on:
       - 'src/**'
       - 'tests/**'
       - 'samples/**'
+      - 'samples/ALU8080/**'
       - 'eng/packaging/**'
       - '.gitattributes'
       - 'Directory.Build.*'
@@ -41,6 +42,17 @@ jobs:
             throw "SDK mismatch: expected '$expected', observed '$actual'"
           }
           Write-Output "SDK_PIN_MATCH: $actual"
+      - name: Setup Python for manifest integrity gate
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify raw Git integrity of synthetic ALU experiment
+        shell: pwsh
+        run: |
+          python tests/ALU8080GitIntegrity/verify_git_manifest_integrity.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/ALU8080GitIntegrity/verify_git_manifest_integrity.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Restore UIv2
         run: dotnet restore CircuitWeave.Studio.UIv2.slnx
       - name: Build UIv2 Release x64

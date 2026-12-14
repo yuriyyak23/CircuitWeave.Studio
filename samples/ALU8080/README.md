@@ -39,3 +39,14 @@ The targeted UIv2 project Release build exited `0` with 0 warnings and 0 errors.
 The inherited run record reports 131,072 vectors across all byte pairs and carry-in values, a positive RTL simulation, and detection of inverted-carry and swapped-carry/aux-carry mutations. The exact vector file and testbench are included for repeatable examination. This is a `SyntheticOnly`, `CandidateOnly`, `NotAdmitted` Prototype experiment. It is not a capture of `emu8080.Core`, does not prove actual `Ops.ADC` ordered effects, has no accepted Source→RTL lineage (`Unmapped`), and is not qualification evidence. The ToolBridge profile is Proposed; this sample does not promote its status.
 
 The immutable source package is Core `artifacts/csharp-hls/contract-verifications/20261213-u4-alu-rtl-cbba2663/evidence.zip`; `experiment-manifest.json` records byte lengths and SHA-256 values for the included artifacts. No Studio.WinUI project is involved.
+
+## Raw Git integrity gate
+
+The outer `studio.project.json` pin now binds the LF-normalized Git bytes of `experiment-manifest.json`; `.gitattributes` fixes both JSON manifests to LF while keeping the experiment artifacts byte-preserved. The focused verifier compares worktree bytes to raw `HEAD` blobs for the project, experiment manifest, and all 12 pinned artifacts, then checks the outer and inner lengths/SHA-256 pins:
+
+```powershell
+python tests/ALU8080GitIntegrity/verify_git_manifest_integrity.py
+python tests/ALU8080GitIntegrity/verify_git_manifest_integrity.py --self-test
+```
+
+Run the positive check from a clean checkout. It refuses when any sample file differs from its committed Git blob; the self-test confirms the raw-byte mutation is refused. The `ui-v2-windows` workflow runs both checks independently of the UIv2 build. This gate establishes repository byte integrity only; it does not change `SyntheticOnly`, `CandidateOnly`, `NotAdmitted`, or Actual8080 status.
