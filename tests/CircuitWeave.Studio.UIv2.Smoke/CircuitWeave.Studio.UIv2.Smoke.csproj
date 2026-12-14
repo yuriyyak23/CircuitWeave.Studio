@@ -67,6 +67,8 @@
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Commands/StudioCommandId.cs" Link="StudioCommandId.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Commands/CommandPaletteIndex.cs" Link="CommandPaletteIndex.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Commands/WorkspaceShortcutIndex.cs" Link="WorkspaceShortcutIndex.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Accessibility/AccessibleLabels.cs" Link="AccessibleLabels.cs" />
+    <Compile Include="../../src/CircuitWeave.Studio.UIv2/Accessibility/KeyboardReference.cs" Link="KeyboardReference.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Safety/TrustPresentation.cs" Link="TrustPresentation.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Safety/UiSafetyPolicy.cs" Link="UiSafetyPolicy.cs" />
     <Compile Include="../../src/CircuitWeave.Studio.UIv2/Services/ProjectLoadGate.cs" Link="ProjectLoadGate.cs" />
