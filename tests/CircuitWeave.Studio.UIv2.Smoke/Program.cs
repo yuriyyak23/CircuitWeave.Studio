@@ -21,6 +21,7 @@ using CircuitWeave.Studio.UIv2.Traceability;
 using CircuitWeave.Studio.UIv2.Qa;
 using CircuitWeave.Studio.UIv2.Import;
 using CircuitWeave.Studio.UIv2.Bindings;
+using CircuitWeave.Studio.UIv2.Panels;
 
 bool runPolicyCompatibilityOnly = args.Length == 1 && args[0] == "--run-policy-compatibility";
 bool processIsolationReceiptOnly = args.Length == 1 && args[0] == "--process-isolation-receipt-v1";
@@ -136,6 +137,32 @@ if (args.Length == 0)
     RunLaneSmoke(nameof(QualificationScopeProjectionSmoke), () => QualificationScopeProjectionSmoke.Run(Check));
     RunLaneSmoke(nameof(FpgaQualificationScopeSmoke), () => FpgaQualificationScopeSmoke.Run(Check));
     RunLaneSmoke(nameof(AsicQualificationScopeSmoke), () => AsicQualificationScopeSmoke.Run(Check));
+    RunLaneSmoke(nameof(CommonUiLocalizationSmoke), () => checks += CommonUiLocalizationSmoke.Run());
+    RunLaneSmoke(nameof(SyntaxPaletteChecks), () => checks += SyntaxPaletteChecks.Run());
+
+    // Adapt the production projection to the owner-authored fixture's neutral DTOs.
+    // No copy of production selection, cancellation or pagination logic.
+    static OperationPresentationSmoke.Page ToSmokePage(DiagnosticDisplayPage page) =>
+        new(page.Total, page.Matches, page.Scanned, page.SearchComplete, page.PageIndex,
+            page.Rows.Select(row => (row.Index, row.Preview)).ToArray());
+    RunLaneSmoke(nameof(OperationPresentationSmoke), () => checks += OperationPresentationSmoke.Run(
+        (tools, physical) => OperationPresentation.Build(tools, physical).Rows
+            .Select(row => new OperationPresentationSmoke.Row(row.Lane.ToString(), row.RunId,
+                row.Phase, row.Outcome, row.CanRequestCancel, row.HandedOff)).ToArray(),
+        (renderedTools, renderedPhysical, liveTools, livePhysical) =>
+            OperationPresentation.MatchesCancelable(
+                OperationPresentation.Build(renderedTools, renderedPhysical).Rows
+                    .Single(row => row.Lane == OperationDisplayLane.Graphviz),
+                liveTools, livePhysical),
+        (diagnostics, query, page, token) =>
+            ToSmokePage(DiagnosticPresentation.Read(diagnostics, query, page, token))));
+    RunLaneSmoke(nameof(OperationPresentationSmoke) + ".RunIndex", () =>
+        checks += OperationPresentationSmoke.RunIndex((diagnostics, query, token) =>
+        {
+            var index = DiagnosticPresentation.BuildIndex(diagnostics, query, token);
+            return (source, page, pageToken) =>
+                ToSmokePage(DiagnosticPresentation.ReadPage(source, index, page, pageToken));
+        }));
 }
 
 checks += await RunPolicyCompatibilitySmoke.RunAsync();
