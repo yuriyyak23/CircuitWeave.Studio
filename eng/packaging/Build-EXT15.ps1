@@ -48,7 +48,8 @@ try {
             # Pack admits no extra executable. Omit only the exact restored
             # optional restart/crash-dump helpers from this disposable candidate.
             $assetsPath = Join-Path (Split-Path -Parent $project) 'obj/project.assets.json'
-            Remove-EXT15OptionalRestartAgent -Stage $stage -AssetsPath $assetsPath
+            $windowsAppSdkPin = Get-EXT15WindowsAppSdkPin -ProjectPath $project
+            Remove-EXT15OptionalRestartAgent -Stage $stage -AssetsPath $assetsPath -WindowsAppSdkPin $windowsAppSdkPin
             Remove-EXT15OptionalCreateDump -Stage $stage -AssetsPath $assetsPath
         }
         Invoke-Dotnet @('run', '--project', $console, '-c', 'Release', '--no-build', '--',
