@@ -87,6 +87,64 @@ internal sealed class OwnedOperationGroup
     }
 }
 
+// Aggregates existing UI-owned stop calls without owning operations or processes.
+internal sealed record ShutdownDrainResult(bool DeadlineExpired,
+    IReadOnlyList<string> FailedScopes, IReadOnlyList<string> PendingScopes)
+{
+    internal bool AllReturned => !DeadlineExpired && FailedScopes.Count == 0 && PendingScopes.Count == 0;
+}
+
+internal static class ShutdownDrain
+{
+    internal static Func<Task> Synchronous(Action stop) => () =>
+    {
+        stop();
+        return Task.CompletedTask;
+    };
+
+    // Invoke each stop on the calling owner thread, even if a previous stop throws.
+    // The deadline bounds the asynchronous wait, not synchronous cancellation
+    // callbacks; moving such callbacks to a worker would violate owner affinity.
+    internal static async Task<ShutdownDrainResult> RunAsync(
+        IReadOnlyList<(string Scope, Func<Task> Stop)> stops, TimeSpan timeout)
+    {
+        if (timeout < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout));
+        var pending = new List<(string Scope, Task<bool> Completion)>(stops.Count);
+        foreach (var (scope, stop) in stops)
+            pending.Add((scope, ObserveAsync(stop)));
+
+        bool expired = false;
+        try
+        {
+            await Task.WhenAll(pending.Select(item => item.Completion))
+                .WaitAsync(timeout).ConfigureAwait(false);
+        }
+        catch (TimeoutException) { expired = true; }
+
+        var failed = new List<string>();
+        var outstanding = new List<string>();
+        foreach (var (scope, completion) in pending)
+        {
+            if (!completion.IsCompletedSuccessfully) outstanding.Add(scope);
+            else if (!completion.Result) failed.Add(scope);
+        }
+        // A late return cannot retroactively make this deadline successful.
+        return new(expired, failed.AsReadOnly(), outstanding.AsReadOnly());
+    }
+
+    private static async Task<bool> ObserveAsync(Func<Task> stop)
+    {
+        // Observe late faults even after the aggregate wait expires. Do not
+        // change UI state or release any operation from this continuation.
+        try
+        {
+            await stop().ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
+}
+
 // The final window-close dispatch is not a drain or cleanup receipt.
 // Rejection never falls back to calling the native window inline.
 internal static class ShutdownCloseDelivery
