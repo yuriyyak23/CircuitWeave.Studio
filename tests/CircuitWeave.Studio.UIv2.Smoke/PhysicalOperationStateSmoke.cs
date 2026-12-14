@@ -108,6 +108,153 @@ internal static class PhysicalOperationStateSmoke
             throwingCallbacks.TryComplete(throwingTicket, ToolRunStatus.CompletedUnqualified) &&
             throwingCallbacks.State.Outcome == ToolRunStatus.CleanupUnconfirmed && !throwingCallbacks.CanStart,
             "callback failure terminally quarantines lane after provider return");
+        // TEST-ONLY owner/dispatcher delegates. No native UI or tool execution.
+        // A dedicated worker cannot be inlined by a task scheduler on the owner.
+        T OnWorker<T>(Func<T> action)
+        {
+            var completed = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var worker = new Thread(() =>
+            {
+                try { completed.TrySetResult(action()); }
+                catch (Exception ex) { completed.TrySetException(ex); }
+            });
+            worker.Start();
+            worker.Join();
+            return completed.Task.GetAwaiter().GetResult();
+        }
+        using var rejectedLane = new PhysicalOperationLane();
+        Check(rejectedLane.TryBegin(PhysicalOperationKind.Yosys, "reject", "top", out var rejectedTicket) &&
+            rejectedLane.TryMarkRunning(rejectedTicket), "RF2 rejected delivery starts");
+        var rejected = rejectedLane.TryCreateTerminalDelivery(rejectedTicket)!;
+        Check(rejected is not null && rejectedLane.TryCreateTerminalDelivery(rejectedTicket) is null &&
+            rejectedLane.TryCreateTerminalDelivery(other) is null,
+            "RF2 exactly one receipt for exact token and epoch");
+        bool rejectedCallback = false;
+        // Hold the test owner thread while a worker completes the receipt;
+        // no real dispatcher or synchronization context is needed.
+        var rejectedOutcome = OnWorker(() => rejected.DispatchAsync(
+            _ => false, () => { rejectedCallback = true; return true; }, TimeSpan.Zero)
+            .GetAwaiter().GetResult());
+        Check(rejectedOutcome == PhysicalTerminalDeliveryOutcome.DispatcherRejected &&
+            !rejectedCallback && rejectedLane.State.Phase == OperationPhase.Running &&
+            !rejectedLane.WhenIdle.IsCompleted && rejectedLane.HasTerminalDeliveryFailure,
+            "RF2 rejected worker delivery records failure without changing UI lane");
+        Check(!OnWorker(rejectedLane.ReconcileTerminalDelivery) &&
+            rejectedLane.State.IsActive, "RF2 worker cannot reconcile lane state");
+        Check(rejectedLane.ReconcileTerminalDelivery() && !rejectedLane.ReconcileTerminalDelivery() &&
+            rejectedLane.State.Outcome == ToolRunStatus.CleanupUnconfirmed &&
+            rejectedLane.WhenIdle.IsCompleted && !rejectedLane.CanStart,
+            "RF2 exact owner reconciles once into terminal quarantine");
+        Check(!rejectedLane.TryBegin(PhysicalOperationKind.OpenSta, "next", "top", out _),
+            "RF2 failed delivery cannot reopen physical lane");
+
+        using var queueLane = new PhysicalOperationLane();
+        Check(queueLane.TryBegin(PhysicalOperationKind.Yosys, "queue", "top", out var queueTicket),
+            "RF2 queue timeout starts");
+        var queued = queueLane.TryCreateTerminalDelivery(queueTicket)!;
+        Action? lateCallback = null;
+        int lateCalls = 0;
+        var queuedOutcome = await queued.DispatchAsync(callback => { lateCallback = callback; return true; },
+            () => { lateCalls++; return true; }, TimeSpan.Zero);
+        lateCallback!();
+        lateCallback!();
+        Check(queuedOutcome == PhysicalTerminalDeliveryOutcome.QueueDeadlineExpired && lateCalls == 0 &&
+            queueLane.State.IsActive && !queueLane.CanStart,
+            "RF2 expired queue revokes even duplicate late callbacks without releasing lane");
+        Check(queueLane.ReconcileTerminalDelivery() && queueLane.State.Outcome == ToolRunStatus.CleanupUnconfirmed,
+            "RF2 queue expiry reconciles on owner");
+
+        using var successLane = new PhysicalOperationLane();
+        Check(successLane.TryBegin(PhysicalOperationKind.Yosys, "success", "top", out var successTicket),
+            "RF2 successful delivery starts");
+        var successful = successLane.TryCreateTerminalDelivery(successTicket)!;
+        Action? duplicateCallback = null;
+        int successfulCalls = 0;
+        bool reentrantBlocked = false;
+        var successfulOutcome = await successful.DispatchAsync(callback =>
+        {
+            duplicateCallback = callback;
+            callback();
+            callback();
+            return true;
+        }, () =>
+        {
+            successfulCalls++;
+            if (!successLane.TryBeginCleanup(successTicket) ||
+                !successLane.TryComplete(successTicket, ToolRunStatus.CompletedUnqualified)) return false;
+            reentrantBlocked = !successLane.CanStart &&
+                !successLane.TryBegin(PhysicalOperationKind.OpenSta, "reentrant", "top", out _);
+            return true;
+        }, TimeSpan.Zero);
+        Check(successfulOutcome == PhysicalTerminalDeliveryOutcome.Delivered && successfulCalls == 1 &&
+            reentrantBlocked && successLane.CanStart && !successLane.HasTerminalDeliveryFailure,
+            "RF2 successful terminal callback runs once; no replacement before receipt");
+        Check(successLane.TryBegin(PhysicalOperationKind.OpenSta, "replacement", "top", out var replacementTicket),
+            "RF2 replacement allowed only after successful delivery");
+        duplicateCallback!();
+        Check(successfulCalls == 1 && !successLane.ReconcileTerminalDelivery() &&
+            successLane.State.RunId == replacementTicket.Epoch && successLane.State.IsActive,
+            "RF2 late prior callback cannot mutate replacement");
+
+        using var postCommitLane = new PhysicalOperationLane();
+        Check(postCommitLane.TryBegin(PhysicalOperationKind.Yosys, "postcommit", "top", out var postCommitTicket),
+            "RF2 postcommit presentation failure starts");
+        var postCommit = postCommitLane.TryCreateTerminalDelivery(postCommitTicket)!;
+        var postCommitOutcome = await postCommit.DispatchAsync(callback => { callback(); return true; }, () =>
+        {
+            if (!postCommitLane.TryBeginCleanup(postCommitTicket) ||
+                !postCommitLane.TryComplete(postCommitTicket, ToolRunStatus.CompletedUnqualified)) return false;
+            throw new InvalidOperationException("TEST-ONLY terminal presentation failure");
+        }, TimeSpan.Zero);
+        Check(postCommitOutcome == PhysicalTerminalDeliveryOutcome.CallbackFailed &&
+            postCommitLane.State.Outcome == ToolRunStatus.CompletedUnqualified && !postCommitLane.CanStart,
+            "RF2 postcommit failure blocks replacement before owner reconciliation");
+        Check(postCommitLane.ReconcileTerminalDelivery() &&
+            postCommitLane.State.Outcome == ToolRunStatus.CleanupUnconfirmed && !postCommitLane.CanStart,
+            "RF2 exact completed ticket quarantined after presentation failure");
+
+        using var wrongThreadLane = new PhysicalOperationLane();
+        Check(wrongThreadLane.TryBegin(PhysicalOperationKind.Yosys, "thread", "top", out var threadTicket),
+            "RF2 wrong-thread dispatcher starts");
+        var wrongThread = wrongThreadLane.TryCreateTerminalDelivery(threadTicket)!;
+        bool wrongThreadCallback = false;
+        var wrongThreadOutcome = OnWorker(() => wrongThread.DispatchAsync(
+            callback => { callback(); return true; },
+            () => { wrongThreadCallback = true; return true; }, TimeSpan.Zero).GetAwaiter().GetResult());
+        Check(wrongThreadOutcome == PhysicalTerminalDeliveryOutcome.WrongOwnerThread &&
+            !wrongThreadCallback && wrongThreadLane.State.IsActive,
+            "RF2 invalid inline worker dispatch cannot execute UI finalization");
+        Check(wrongThreadLane.ReconcileTerminalDelivery() && wrongThreadLane.State.Outcome == ToolRunStatus.CleanupUnconfirmed,
+            "RF2 wrong-thread receipt quarantined on owner");
+
+        using var missingLane = new PhysicalOperationLane();
+        Check(missingLane.TryBegin(PhysicalOperationKind.Yosys, "missing", "top", out var missingTicket),
+            "RF2 missing dispatcher starts");
+        var missing = missingLane.TryCreateTerminalDelivery(missingTicket)!;
+        Check(await missing.DispatchAsync(null, () => true, TimeSpan.Zero) ==
+            PhysicalTerminalDeliveryOutcome.DispatcherUnavailable, "RF2 missing dispatcher distinct");
+        await missingLane.StopAsync();
+        Check(missingLane.State.Outcome == ToolRunStatus.CleanupUnconfirmed && !missingLane.CanStart &&
+            missingLane.WhenIdle.IsCompleted, "RF2 shutdown reconciles failed receipt without fake clean");
+
+        using var throwLane = new PhysicalOperationLane();
+        Check(throwLane.TryBegin(PhysicalOperationKind.Yosys, "throw", "top", out var throwTicket),
+            "RF2 throwing dispatcher starts");
+        var thrown = throwLane.TryCreateTerminalDelivery(throwTicket)!;
+        Check(await thrown.DispatchAsync(_ => throw new InvalidOperationException("TEST-ONLY enqueue"),
+            () => true, TimeSpan.Zero) == PhysicalTerminalDeliveryOutcome.DispatcherFailed &&
+            throwLane.ReconcileTerminalDelivery(), "RF2 throwing enqueue recorded and quarantined");
+
+        using var retiredLane = new PhysicalOperationLane();
+        Check(retiredLane.TryBegin(PhysicalOperationKind.Yosys, "retired", "top", out var retiredTicket),
+            "RF2 retired owner starts");
+        var retired = retiredLane.TryCreateTerminalDelivery(retiredTicket)!;
+        retiredLane.Dispose();
+        Check(await retired.DispatchAsync(callback => { callback(); return true; },
+            () => retiredLane.TryBeginCleanup(retiredTicket), TimeSpan.Zero) ==
+            PhysicalTerminalDeliveryOutcome.CallbackRefused &&
+            !retiredLane.ReconcileTerminalDelivery() && !retiredLane.CanStart,
+            "RF2 retired owner refuses callback without resurrecting state");
         return checks;
     }
 }
