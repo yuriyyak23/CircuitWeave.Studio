@@ -244,6 +244,48 @@ internal static class Program
                 afterRefusal.Identity.Revision == accepted.Identity.Revision && !afterRefusal.IsStale,
                 "last-good session, tabs/documents, bindings and revision retain exact identities after refusal");
 
+            // The very same bytes that passed the CandidateOnly reader must not
+            // acquire producer-receipt authority when attached to a valid ordinary
+            // publication. Use the actual gateway, not a fabricated success result.
+            OperationTicket wrongRoleTicket = gate.Begin();
+            WorkspaceLoadResult wrongRole = await coordinator.PrepareAsync(
+                new WorkspaceLoadRequest(samplePath,
+                    ProducerRequestSha256: expected.RequestSha256, ProducerReceiptBytes: handoffBytes),
+                accepted.Documents, [], wrongRoleTicket.Token);
+            Check(wrongRole.Status == WorkspaceLoadStatus.Refused && wrongRole.Prepared is null &&
+                wrongRole.Error is not null &&
+                wrongRole.Error.StartsWith("Core C# HLS receipt rejected:", StringComparison.Ordinal),
+                "caller-pinned candidate handoff cannot be used as a producer receipt");
+            Check(wrongRole.RevalidationPath is null &&
+                wrongRole.ObservedPublication is { } observed &&
+                observed.Project.ProjectId == acceptedSession.Project.ProjectId &&
+                observed.ProjectManifestSha256 == acceptedSession.ProjectManifestSha256 &&
+                observed.CSharpHlsProducerReceipt is null && bindingReads == 0,
+                "ordinary sample observation is distinct from producer admission; no binding projection or fallback");
+            Check(ReferenceEquals(accepted.TryRetainAfterUnprepared(
+                accepted.Identity, gate, wrongRoleTicket, wrongRole), accepted),
+                "wrong-role receipt on unchanged current publication retains exact fresh last-good state");
+
+            // Missing one half of the producer pair must not silently select the
+            // ordinary route, even when the candidate path is a valid publication.
+            foreach (WorkspaceLoadRequest incomplete in new[]
+            {
+                new WorkspaceLoadRequest(samplePath, ProducerRequestSha256: expected.RequestSha256),
+                new WorkspaceLoadRequest(samplePath, ProducerReceiptBytes: handoffBytes)
+            })
+            {
+                OperationTicket incompleteTicket = gate.Begin();
+                WorkspaceLoadResult incompleteResult = await coordinator.PrepareAsync(
+                    incomplete, accepted.Documents, [], incompleteTicket.Token);
+                Check(incompleteResult.Status == WorkspaceLoadStatus.Refused &&
+                    incompleteResult.Prepared is null && incompleteResult.ObservedPublication is null &&
+                    incompleteResult.RevalidationPath is null && bindingReads == 0,
+                    "incomplete producer pair refuses before publication observation or binding projection");
+                Check(ReferenceEquals(accepted.TryRetainAfterUnprepared(
+                    accepted.Identity, gate, incompleteTicket, incompleteResult), accepted),
+                    "incomplete producer pair retains exact last-good state");
+            }
+
             OperationTicket cancellationTicket = gate.Begin();
             using var cancellation = new CancellationTokenSource();
             cancellation.Cancel();
@@ -262,6 +304,22 @@ internal static class Program
                 ReferenceEquals(afterCancellation.Bindings, acceptedBindings) &&
                 afterCancellation.Identity.Revision == accepted.Identity.Revision && !afterCancellation.IsStale,
                 "cancelled candidate preserves the exact last-good session, tabs, bindings and revision");
+
+            // Positive control: only the explicitly ordinary route can prepare the
+            // same sample without producer evidence. Prepared is not committed.
+            OperationTicket ordinaryTicket = gate.Begin();
+            WorkspaceLoadResult ordinary = await coordinator.PrepareAsync(
+                new WorkspaceLoadRequest(samplePath), accepted.Documents, [], ordinaryTicket.Token);
+            Check(ordinary.Status == WorkspaceLoadStatus.Prepared &&
+                ordinary.Prepared is { } prepared &&
+                prepared.Session.Project.ProjectId == acceptedSession.Project.ProjectId &&
+                prepared.Session.ProjectManifestSha256 == acceptedSession.ProjectManifestSha256 &&
+                prepared.Session.CSharpHlsProducerReceipt is null && bindingReads == 1,
+                "explicit ordinary route prepares unchanged sample without producer authority");
+            Check(ReferenceEquals(accepted.Session, acceptedSession) &&
+                ReferenceEquals(accepted.Documents, acceptedDocuments) &&
+                ReferenceEquals(accepted.Bindings, acceptedBindings),
+                "ordinary preparation alone does not commit accepted workspace");
         }
         finally
         {
