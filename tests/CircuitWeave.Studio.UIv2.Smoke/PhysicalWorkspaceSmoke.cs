@@ -378,7 +378,7 @@ internal static class PhysicalWorkspaceSmoke
             CSharpHlsDesignIndex = new(CSharpHlsDesignIndexReader.SchemaV2, "csharp-snapshot",
                 DigestA, csharpRoot.RootId, [csharpRoot]),
             SelectedCSharpHlsRootId = csharpRoot.RootId,
-            RtlPreviews = [new(csharpRtl.Artifact.Id, "test-only/rtl-csharp-add.sv", csharpRtlSha,
+            RtlPreviews = [new(csharpRtl.Artifact.Id, csharpRtl.AbsolutePath, csharpRtlSha,
                 true, csharpRtlBytes.Length, csharpRtlText, null)]
         };
         PhysicalRtlExperimentInput? selectedCsharpRootRtl =
@@ -393,7 +393,7 @@ internal static class PhysicalWorkspaceSmoke
         check(PhysicalWorkspaceProjection.FindRtlExperimentInput(multiRootSession with
                 { SelectedCSharpHlsRootId = "unknown-root" }, false) is null &&
               PhysicalWorkspaceProjection.FindRtlExperimentInput(multiRootSession with
-                { RtlPreviews = [new(csharpRtl.Artifact.Id, "test-only/rtl-csharp-add.sv", csharpRtlSha,
+                { RtlPreviews = [new(csharpRtl.Artifact.Id, csharpRtl.AbsolutePath, csharpRtlSha,
                     true, csharpRtlBytes.Length, csharpRtlText.Replace("hls_add", "wrong_top", StringComparison.Ordinal), null)] }, false) is null,
             "S08 selected Core HLS root refuses unknown selection and producer-top/RTL marker mismatch");
 
@@ -416,6 +416,8 @@ internal static class PhysicalWorkspaceSmoke
         foreach (var refusedPhysicalSelection in new[]
         {
             singleRootSession with { SelectedCSharpHlsRootId = "unknown-root" },
+            singleRootSession with { SelectedCSharpHlsRootId = null },
+            singleRootSession with { SelectedCSharpHlsRootId = "" },
             singleRootSession with { CSharpHlsDesignIndex = null },
             singleRootSession with
             {
@@ -426,7 +428,17 @@ internal static class PhysicalWorkspaceSmoke
             WithPhysicalRoot(csharpRoot with { RtlStatus = "NotRun" }),
             WithPhysicalRoot(csharpRoot with { RtlSha256 = DigestB }),
             WithPhysicalRoot(csharpRoot with { ModuleName = "wrong_top" }),
-            singleRootSession with { RtlPreviews = [] }
+            singleRootSession with { RtlPreviews = [] },
+            singleRootSession with
+                { RtlPreviews = [singleRootSession.RtlPreviews![0] with { HasDeclaredDigest = false }] },
+            singleRootSession with
+                { RtlPreviews = [singleRootSession.RtlPreviews![0] with { AbsolutePath = "test-only/wrong-rtl" }] },
+            singleRootSession with
+                { RtlPreviews = [singleRootSession.RtlPreviews![0],
+                    singleRootSession.RtlPreviews![0] with { Sha256 = DigestB }] },
+            singleRootSession with
+                { RtlPreviews = [singleRootSession.RtlPreviews![0],
+                    singleRootSession.RtlPreviews![0] with { Size = csharpRtlBytes.Length + 1 }] }
         })
         {
             PhysicalWorkspaceData refusedPhysical = PhysicalWorkspaceProjection.Build(refusedPhysicalSelection, false);
@@ -436,6 +448,54 @@ internal static class PhysicalWorkspaceSmoke
                   !refusedPhysical.CanClaimSignoff,
                 "S08 explicit unresolved root refuses without throwing or falling back to unique publication RTL");
         }
+        // TEST ONLY: two real marker names in the same digest-bound document
+        // do not let an S05 handoff replace the producer-selected top.
+        string multiModuleText = csharpRtlText + "module helper();\nendmodule\n";
+        byte[] multiModuleBytes = Encoding.UTF8.GetBytes(multiModuleText);
+        string multiModuleSha = Convert.ToHexString(SHA256.HashData(multiModuleBytes));
+        StudioArtifactInspection multiModuleRtl = Artifact(csharpRtl.Artifact.Id,
+            StudioArtifactKind.SystemVerilog, "text/plain", multiModuleSha, multiModuleSha,
+            multiModuleBytes.Length, multiModuleBytes.Length);
+        StudioWorkspaceSession multiModuleSession = WithPhysicalRoot(csharpRoot with
+            { RtlSha256 = multiModuleSha }) with
+        {
+            Project = Session(multiModuleRtl).Project,
+            Artifacts = [multiModuleRtl],
+            RtlPreviews = [new(multiModuleRtl.Artifact.Id, multiModuleRtl.AbsolutePath,
+                multiModuleSha, true, multiModuleBytes.Length, multiModuleText, null)]
+        };
+        var rootDocument = new RtlDocumentIdentity(multiModuleSession.Project.ProjectId, 7,
+            multiModuleRtl.Artifact.Id, multiModuleSha);
+        var selectedTopHandoff = RtlPhysicalHandoff.Capture(multiModuleSession, 7, rootDocument,
+            new RtlTextMarker(2, "module hls_add("), false);
+        check(selectedTopHandoff is not null && selectedTopHandoff.IsCurrent(multiModuleSession, 7, false) &&
+              RtlPhysicalHandoff.Capture(multiModuleSession, 7, rootDocument,
+                  new RtlTextMarker(4, "module helper("), false) is null &&
+              !(selectedTopHandoff with { TopHint = "helper" }).IsCurrent(multiModuleSession, 7, false),
+            "S08 selected Core top cannot be replaced by another lexical module hint");
+
+        // The text index may cover the whole document while its marker list
+        // is saturated. A hidden duplicate must not look like a unique top.
+        string saturatedText = csharpRtlText + string.Concat(Enumerable.Range(0,
+            RtlIndexedTextProjection.MaxTextMarkers).Select(i => "module extra_" + i + "();\nendmodule\n")) +
+            "module hls_add();\nendmodule\n";
+        byte[] saturatedBytes = Encoding.UTF8.GetBytes(saturatedText);
+        string saturatedSha = Convert.ToHexString(SHA256.HashData(saturatedBytes));
+        StudioArtifactInspection saturatedRtl = Artifact(csharpRtl.Artifact.Id,
+            StudioArtifactKind.SystemVerilog, "text/plain", saturatedSha, saturatedSha,
+            saturatedBytes.Length, saturatedBytes.Length);
+        var saturatedSession = WithPhysicalRoot(csharpRoot with { RtlSha256 = saturatedSha }) with
+        {
+            Project = Session(saturatedRtl).Project,
+            Artifacts = [saturatedRtl],
+            RtlPreviews = [new(saturatedRtl.Artifact.Id, saturatedRtl.AbsolutePath, saturatedSha,
+                true, saturatedBytes.Length, saturatedText, null)]
+        };
+        check(PhysicalWorkspaceProjection.FindRtlExperimentInput(saturatedSession, false) is null &&
+              PhysicalWorkspaceProjection.Build(saturatedSession, false).Prerequisites[0].State ==
+                  PhysicalPrerequisiteState.NotSupported,
+            "S08 saturated marker inventory cannot establish candidate top uniqueness");
+
         check(PhysicalWorkspaceProjection.FindRtlExperimentInput(singleRootSession, true) is null &&
               PhysicalWorkspaceProjection.Build(singleRootSession, true).Prerequisites[0].State ==
                   PhysicalPrerequisiteState.Stale,
