@@ -24,10 +24,16 @@ public static class CSharpHlsNuGetBuildEffectProfileReaderV1
 
     public static bool HasProfile(JsonElement node) => Contains(node, depth: 0);
 
-    public static void ValidateTree(JsonElement node, bool requireAtLeastOne)
+    public static void ValidateTree(JsonElement node, bool requireAtLeastOne) =>
+        ValidateTree(node, requireAtLeastOne, allowNullGeneratorInputs: false);
+
+    // Core capture v11 serializes a missing nullable generatorInputs member as
+    // JSON null. Only the new-version diagnostic caller opts into that form.
+    // Present profile fields, including null, still require full validation.
+    public static void ValidateTree(JsonElement node, bool requireAtLeastOne, bool allowNullGeneratorInputs)
     {
         int count = 0;
-        Validate(node, depth: 0, ref count);
+        Validate(node, depth: 0, ref count, allowNullGeneratorInputs);
         if (requireAtLeastOne && count == 0)
             throw new InvalidDataException("Versioned project data is missing a pinned NuGet build-effect profile.");
     }
@@ -41,12 +47,13 @@ public static class CSharpHlsNuGetBuildEffectProfileReaderV1
         return ProjectReferences(node).Any(child => Contains(child, depth + 1));
     }
 
-    private static void Validate(JsonElement node, int depth, ref int count)
+    private static void Validate(JsonElement node, int depth, ref int count, bool allowNullGeneratorInputs)
     {
         if (depth > MaximumDepth || node.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Core project graph is malformed or too deep.");
         RequireUnique(node, "Core project node");
-        if (node.TryGetProperty("generatorInputs", out JsonElement inputs))
+        if (node.TryGetProperty("generatorInputs", out JsonElement inputs) &&
+            !(allowNullGeneratorInputs && inputs.ValueKind == JsonValueKind.Null))
         {
             RequireObject(inputs, "Core generatorInputs");
             RequireUnique(inputs, "Core generatorInputs");
@@ -58,7 +65,7 @@ public static class CSharpHlsNuGetBuildEffectProfileReaderV1
             }
         }
         foreach (JsonElement child in ProjectReferences(node))
-            Validate(child, depth + 1, ref count);
+            Validate(child, depth + 1, ref count, allowNullGeneratorInputs);
     }
 
     private static void ValidateProfile(JsonElement profile)
