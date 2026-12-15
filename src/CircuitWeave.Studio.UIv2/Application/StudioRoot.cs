@@ -106,6 +106,13 @@ internal sealed class StudioRoot : Component
         long physicalContextEpoch = _physicalContextEpoch;
         (OperationState<PhysicalOperationKind> physicalOperation, Action<OperationState<PhysicalOperationKind>>? setPhysicalOperation) =
             UseState(_physicalLane.State);
+        // Receipt completion is not a second lane state; this hook only
+        // invalidates presentation after the one-shot callback has returned.
+        var (_, setPhysicalDeliveryRun) = UseState(0);
+        bool physicalDeliveryFailed = _physicalLane.HasTerminalDeliveryFailure;
+        bool physicalPayloadBlocked = physicalDeliveryFailed ||
+            (_physicalLane.State.Phase == OperationPhase.Terminal &&
+                _physicalLane.TerminalDeliveryOutcome is null && !_physicalLane.CanStart);
         bool physicalYosysRunning = physicalOperation.IsRunning(PhysicalOperationKind.Yosys);
         bool physicalNextpnrRunning = physicalOperation.IsRunning(PhysicalOperationKind.Nextpnr);
         bool physicalOpenRoadRunning = physicalOperation.IsRunning(PhysicalOperationKind.OpenRoad);
@@ -1286,8 +1293,20 @@ internal sealed class StudioRoot : Component
             Func<TResult, ToolRunStatus> status, Func<ToolRunStatus, string, TResult> makeResult,
             Action? onStart = null) where TResult : class
         {
-            if (!_physicalLane.TryBegin(kind, artifactId, top, out OperationTicket ticket)) return;
+            if (_closing || !_physicalLane.TryBegin(kind, artifactId, top, out OperationTicket ticket)) return;
+            PhysicalTerminalDelivery? delivery = _physicalLane.TryCreateTerminalDelivery(ticket);
+            if (delivery is null)
+            {
+                // Receipt creation is required before any provider is invoked.
+                if (_physicalLane.TryBeginCleanup(ticket))
+                    _physicalLane.TryComplete(ticket, ToolRunStatus.CleanupUnconfirmed);
+                PublishPhysicalOperation();
+                return;
+            }
+            Func<Action, bool>? enqueue = ReactorApp.UIDispatcher is { } dispatcher
+                ? callback => dispatcher.TryEnqueue(() => callback()) : null;
             TResult? result = null;
+            string? failureDetail = null;
             ToolRunStatus outcome = ToolRunStatus.ProcessFailed;
             try
             {
@@ -1295,7 +1314,7 @@ internal sealed class StudioRoot : Component
                 setResult(null);
                 onStart?.Invoke();
                 if (_physicalLane.TryMarkRunning(ticket)) PublishPhysicalOperation();
-                result = await Task.Run(() => run(ticket.Token), ticket.Token).ConfigureAwait(false);
+                result = await Task.Run(() => run(ticket.Token), ticket.Token);
                 outcome = status(result);
                 if (!Enum.IsDefined(outcome)) outcome = ToolRunStatus.ProcessFailed;
             }
@@ -1310,46 +1329,62 @@ internal sealed class StudioRoot : Component
             catch (Exception ex)
             {
                 outcome = ToolRunStatus.ProcessFailed;
-                result = makeResult(outcome, "Physical action failed (" + ex.GetType().Name + ").");
+                failureDetail = "Physical action failed (" + ex.GetType().Name + ").";
             }
             finally
             {
-                // A failed dispatcher enqueue never releases the lane from a worker
-                // thread. On unmount the owner cancels/disposes it, not the callback.
-                TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                if (ReactorApp.UIDispatcher?.TryEnqueue(() =>
+                // The worker can record delivery failure, never release or
+                // mutate the UI lane. The callback claims the exact ticket once.
+                PhysicalTerminalDeliveryOutcome disposition = await delivery.DispatchAsync(enqueue, () =>
                 {
+                    if (!_physicalLane.TryBeginCleanup(ticket)) return false;
+                    if (!_physicalLane.TryComplete(ticket, outcome)) return false;
+                    if (_closing) return true; // drain only; no retired UI payload
+                    PublishPhysicalOperation();
+                    OperationState<PhysicalOperationKind> committed = _physicalLane.State;
+                    ToolRunStatus terminal = committed.Outcome!.Value;
+                    bool CurrentPayload() => DocumentsCurrent() && !_acceptedWorkspace.IsStale &&
+                        physicalContextEpoch == _physicalContextEpoch &&
+                        _physicalLane.State.RunId == ticket.Epoch &&
+                        _physicalLane.State.CancelReason is not
+                            (OperationCancelReason.ContextChanged or OperationCancelReason.Shutdown);
+                    const string notice = "Physical cleanup unconfirmed · further physical runs blocked in this Studio session; inspect host cleanup.";
+                    if (terminal == ToolRunStatus.CleanupUnconfirmed && !_closing)
+                        setMessage(notice);
+                    if (CurrentPayload())
+                    {
+                        TResult payload = terminal == ToolRunStatus.Cancelled
+                            ? makeResult(terminal, "Physical experiment cancelled; provider task has returned.")
+                            : result is not null && status(result) == terminal ? result
+                                : makeResult(terminal, terminal == ToolRunStatus.CleanupUnconfirmed
+                                    ? notice : failureDetail ?? "Physical action ended without a captured result.");
+                        // Presentation can reenter navigation; check again at delivery.
+                        if (CurrentPayload()) setResult(payload);
+                    }
+                    return true;
+                }, TimeSpan.FromSeconds(5));
+
+                void RefreshReceipt()
+                {
+                    if (!delivery.IsOwnerThread || _closing || _physicalLane.State.RunId != ticket.Epoch)
+                        return;
                     try
                     {
-                        if (!_physicalLane.TryBeginCleanup(ticket)) return;
+                        if (disposition != PhysicalTerminalDeliveryOutcome.Delivered)
+                            _physicalLane.ReconcileTerminalDelivery();
                         PublishPhysicalOperation();
-                        bool current = DocumentsCurrent() && !_acceptedWorkspace.IsStale &&
-                            physicalContextEpoch == _physicalContextEpoch &&
-                            _physicalLane.State.CancelReason != OperationCancelReason.ContextChanged;
-                        if (!_physicalLane.TryComplete(ticket, outcome)) return;
-                        PublishPhysicalOperation();
-                        ToolRunStatus terminal = _physicalLane.State.Outcome!.Value;
-                        if (terminal == ToolRunStatus.CleanupUnconfirmed)
-                        {
-                            const string notice = "Physical cleanup unconfirmed · further physical runs blocked in this Studio session; inspect host cleanup.";
-                            setMessage(notice);
-                            if (current) setResult(result is not null && status(result) == terminal
-                                ? result : makeResult(terminal, notice));
-                        }
-                        else if (current)
-                        {
-                            setResult(terminal == ToolRunStatus.Cancelled
-                                ? makeResult(terminal, "Physical experiment cancelled; provider task has returned.")
-                                : result is not null && status(result) == terminal
-                                    ? result : makeResult(terminal, "Physical action ended without a captured result."));
-                        }
+                        setPhysicalDeliveryRun?.Invoke(ticket.Epoch);
                     }
-                    catch (Exception ex) { completion.TrySetException(ex); }
-                    finally { completion.TrySetResult(); }
-                }) == true)
+                    catch (Exception) { _rootOperations.ReportCleanupUnconfirmed(); }
+                }
+
+                // Prefer the captured owner continuation. If the context was
+                // lost, request only a presentation refresh, not a result retry.
+                if (delivery.IsOwnerThread) RefreshReceipt();
+                else
                 {
-                    try { await completion.Task.ConfigureAwait(false); }
-                    catch (Exception) { /* UI finalization failed; never retry or release on this worker. */ }
+                    try { enqueue?.Invoke(RefreshReceipt); }
+                    catch (Exception) { /* receipt remains latched; next owner render/stop reconciles */ }
                 }
             }
         }
@@ -2145,6 +2180,14 @@ internal sealed class StudioRoot : Component
             var appWindow = nativeWindow?.AppWindow;
             bool allowClose = false;
             bool closeEffectRetired = false;
+            string[] GateFailureScopes() => new (string Scope, ProjectLoadGate Gate)[]
+            {
+                ("load", _loadGate), ("RTL endpoint", _rtlEndpointGate),
+                ("binding choice", _bindingChoiceGate), ("comparison", _comparisonGate),
+                ("template", _templateGate), ("tool settings", _toolSettingsGate),
+                ("setup inspection", _setupInspectionGate), ("setup path", _setupPathGate)
+            }.Where(item => item.Gate.LastCancellationCallbackFailure is not null)
+                .Select(item => item.Scope).ToArray();
             async void OnClosing(Microsoft.UI.Windowing.AppWindow sender,
                 Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
             {
@@ -2162,14 +2205,14 @@ internal sealed class StudioRoot : Component
                         ("close notice", ShutdownDrain.Synchronous(() => setMessage(
                             "Closing · waiting for owned operations and viewer jobs to return. Dismiss any open native file picker."))),
                         ("manifest watcher", ShutdownDrain.Synchronous(DisposeManifestWatcher)),
-                        ("load", ShutdownDrain.Synchronous(_loadGate.Cancel)),
-                        ("RTL endpoint", ShutdownDrain.Synchronous(_rtlEndpointGate.Cancel)),
-                        ("binding choice", ShutdownDrain.Synchronous(_bindingChoiceGate.Cancel)),
-                        ("comparison", ShutdownDrain.Synchronous(_comparisonGate.Cancel)),
-                        ("template", ShutdownDrain.Synchronous(_templateGate.Cancel)),
-                        ("tool settings", ShutdownDrain.Synchronous(_toolSettingsGate.Cancel)),
-                        ("setup inspection", ShutdownDrain.Synchronous(_setupInspectionGate.Cancel)),
-                        ("setup path", ShutdownDrain.Synchronous(_setupPathGate.Cancel)),
+                        ("load", ShutdownDrain.Synchronous(_loadGate.StopForShutdown)),
+                        ("RTL endpoint", ShutdownDrain.Synchronous(_rtlEndpointGate.StopForShutdown)),
+                        ("binding choice", ShutdownDrain.Synchronous(_bindingChoiceGate.StopForShutdown)),
+                        ("comparison", ShutdownDrain.Synchronous(_comparisonGate.StopForShutdown)),
+                        ("template", ShutdownDrain.Synchronous(_templateGate.StopForShutdown)),
+                        ("tool settings", ShutdownDrain.Synchronous(_toolSettingsGate.StopForShutdown)),
+                        ("setup inspection", ShutdownDrain.Synchronous(_setupInspectionGate.StopForShutdown)),
+                        ("setup path", ShutdownDrain.Synchronous(_setupPathGate.StopForShutdown)),
                         ("root operations", _rootOperations.StopAsync),
                         ("physical lane", _physicalLane.StopAsync),
                         ("tool lanes", _toolOperations.StopAsync),
@@ -2179,7 +2222,9 @@ internal sealed class StudioRoot : Component
                         ("tool presentation", ShutdownDrain.Synchronous(PublishToolOperations))
                     ], TimeSpan.FromSeconds(15));
                     allowClose = true;
-                    if (!drain.AllReturned || _physicalLane.State.Outcome == ToolRunStatus.CleanupUnconfirmed ||
+                    string[] retainedGateFailures = GateFailureScopes();
+                    if (!drain.AllReturned || retainedGateFailures.Length > 0 ||
+                        _physicalLane.HasTerminalDeliveryFailure || _physicalLane.State.Outcome == ToolRunStatus.CleanupUnconfirmed ||
                         _toolOperations.Snapshot.HasUnconfirmedCleanup || _rootOperations.CleanupUnconfirmed || !viewersCleaned)
                     {
                         _rootOperations.ReportCleanupUnconfirmed();
@@ -2187,7 +2232,9 @@ internal sealed class StudioRoot : Component
                         {
                             drain.DeadlineExpired ? "drain deadline expired" : "",
                             drain.FailedScopes.Count > 0 ? "failed: " + string.Join(", ", drain.FailedScopes) : "",
-                            drain.PendingScopes.Count > 0 ? "pending: " + string.Join(", ", drain.PendingScopes) : ""
+                            drain.PendingScopes.Count > 0 ? "pending: " + string.Join(", ", drain.PendingScopes) : "",
+                            retainedGateFailures.Length > 0 ? "gate cancellation failures: " + string.Join(", ", retainedGateFailures) : "",
+                            _physicalLane.HasTerminalDeliveryFailure ? "physical terminal delivery: " + _physicalLane.TerminalDeliveryOutcome : ""
                         }.Where(value => value.Length > 0));
                         if (!closeEffectRetired)
                             setMessage("Cleanup unconfirmed · host inspection required. Close again to exit without a cleanup claim." +
@@ -2199,7 +2246,19 @@ internal sealed class StudioRoot : Component
                         ? callback => dispatcher.TryEnqueue(() => callback()) : null;
                     Action? requestClose = nativeWindow is null ? null : () =>
                     {
-                        if (!closeEffectRetired) nativeWindow.Close();
+                        if (closeEffectRetired) return;
+                        string[] lateGateFailures = GateFailureScopes();
+                        if (lateGateFailures.Length > 0 || _physicalLane.HasTerminalDeliveryFailure ||
+                            _rootOperations.CleanupUnconfirmed || _viewerJobs.CleanupUnconfirmed ||
+                            _physicalLane.State.Outcome == ToolRunStatus.CleanupUnconfirmed ||
+                            _toolOperations.Snapshot.HasUnconfirmedCleanup)
+                        {
+                            _rootOperations.ReportCleanupUnconfirmed();
+                            setMessage("Cleanup unconfirmed · host inspection required. Close again to exit without a cleanup claim." +
+                                (lateGateFailures.Length > 0 ? " Gate cancellation failures: " + string.Join(", ", lateGateFailures) : ""));
+                            return;
+                        }
+                        nativeWindow.Close();
                     };
                     if (!ShutdownCloseDelivery.TrySchedule(enqueueClose, requestClose, failure =>
                         {
@@ -2237,20 +2296,29 @@ internal sealed class StudioRoot : Component
                 // Retired effect: attempt every independent owner cleanup even
                 // if another throws; never publish from a retired callback.
                 TransitionCleanup(DisposeManifestWatcher);
-                TransitionCleanup(_bindingChoiceGate.Dispose);
-                TransitionCleanup(_comparisonGate.Dispose);
-                TransitionCleanup(_templateGate.Dispose);
+                TransitionCleanup(_bindingChoiceGate.StopForShutdown);
+                TransitionCleanup(_comparisonGate.StopForShutdown);
+                TransitionCleanup(_templateGate.StopForShutdown);
                 TransitionCleanup(_rootOperations.RequestStop);
                 TransitionCleanup(_viewerJobs.RequestStop);
                 TransitionCleanup(_toolOperations.Dispose);
                 TransitionCleanup(_physicalLane.Dispose);
-                TransitionCleanup(_toolSettingsGate.Dispose);
-                TransitionCleanup(_setupInspectionGate.Dispose);
-                TransitionCleanup(_setupPathGate.Dispose);
-                TransitionCleanup(_rtlEndpointGate.Dispose);
-                TransitionCleanup(_loadGate.Dispose);
+                TransitionCleanup(_toolSettingsGate.StopForShutdown);
+                TransitionCleanup(_setupInspectionGate.StopForShutdown);
+                TransitionCleanup(_setupPathGate.StopForShutdown);
+                TransitionCleanup(_rtlEndpointGate.StopForShutdown);
+                TransitionCleanup(_loadGate.StopForShutdown);
             };
         }, "startup-only");
+
+        // A dispatcher refusal can also prevent the immediate refresh. On the
+        // next owner render reconcile the receipt, never retry its payload.
+        UseEffect(() =>
+        {
+            if (!_closing && _physicalLane.ReconcileTerminalDelivery())
+                PublishPhysicalOperation();
+            return () => { };
+        }, $"physical-delivery:{_physicalLane.State.RunId}:{_physicalLane.TerminalDeliveryOutcome}");
 
         // Observe navigation/profile/lane changes after rendering, never start
         // work inside Render. Result publication does not create another visit.
@@ -2494,16 +2562,16 @@ internal sealed class StudioRoot : Component
             () => _ = LoadToolsAsync(_selectedToolProfile),
             id => _ = InspectToolAsync(id), CancelToolInspection,
             id => _ = InspectNextpnrVersionAsync(id),
-            physicalOperation.CanStart && !_closing ? (artifactId, top, analysisMode) => _ = RunPhysicalYosysAsync(artifactId, top, analysisMode) : null,
-            physicalYosysRunning, physicalYosysResult, CancelPhysicalYosys,
-            physicalOperation.CanStart && !_closing ? (artifactId, top) => _ = RunPhysicalNextpnrAsync(artifactId, top) : null,
-            physicalNextpnrRunning, physicalNextpnrResult, CancelPhysicalNextpnr,
-            physicalOperation.CanStart && !_closing ? (artifactId, top) => _ = RunPhysicalOpenRoadAsync(artifactId, top) : null,
-            physicalOpenRoadRunning, physicalOpenRoadResult, CancelPhysicalOpenRoad,
-            physicalOperation.CanStart && !_closing ? (artifactId, top) => _ = RunPhysicalPowerAsync(artifactId, top) : null,
-            physicalPowerRunning, physicalPowerResult, CancelPhysicalPower,
-            physicalOperation.CanStart && !_closing ? (artifactId, top) => _ = RunPhysicalOpenStaAsync(artifactId, top) : null,
-            physicalOpenStaRunning, physicalOpenStaResult, CancelPhysicalOpenSta,
+            physicalOperation.CanStart && _physicalLane.CanStart && !_closing ? (artifactId, top, analysisMode) => _ = RunPhysicalYosysAsync(artifactId, top, analysisMode) : null,
+            physicalYosysRunning, physicalPayloadBlocked ? null : physicalYosysResult, CancelPhysicalYosys,
+            physicalOperation.CanStart && _physicalLane.CanStart && !_closing ? (artifactId, top) => _ = RunPhysicalNextpnrAsync(artifactId, top) : null,
+            physicalNextpnrRunning, physicalPayloadBlocked ? null : physicalNextpnrResult, CancelPhysicalNextpnr,
+            physicalOperation.CanStart && _physicalLane.CanStart && !_closing ? (artifactId, top) => _ = RunPhysicalOpenRoadAsync(artifactId, top) : null,
+            physicalOpenRoadRunning, physicalPayloadBlocked ? null : physicalOpenRoadResult, CancelPhysicalOpenRoad,
+            physicalOperation.CanStart && _physicalLane.CanStart && !_closing ? (artifactId, top) => _ = RunPhysicalPowerAsync(artifactId, top) : null,
+            physicalPowerRunning, physicalPayloadBlocked ? null : physicalPowerResult, CancelPhysicalPower,
+            physicalOperation.CanStart && _physicalLane.CanStart && !_closing ? (artifactId, top) => _ = RunPhysicalOpenStaAsync(artifactId, top) : null,
+            physicalOpenStaRunning, physicalPayloadBlocked ? null : physicalOpenStaResult, CancelPhysicalOpenSta,
             definitionTarget, traceBaseline, pinTraceBaseline, OpenArtifact, compareProps,
             RepositorySamplePath, sample => _ = OpenAsync(new(sample,
                 ExpectedProjectId: RepositorySampleLocator.ExpectedProjectId)),
@@ -2602,10 +2670,13 @@ internal sealed class StudioRoot : Component
         if (_closing) statusMessage = message;
         else if (_rootOperations.CleanupUnconfirmed || _viewerJobs.CleanupUnconfirmed)
             statusMessage = "Cleanup unconfirmed · host inspection required · " + statusMessage;
+        if (!_closing && physicalDeliveryFailed)
+            statusMessage = "Physical cleanup unconfirmed · terminal delivery " + _physicalLane.TerminalDeliveryOutcome +
+                " · host inspection required · " + statusMessage;
         if (toolLifecycleNotice.Length > 0) statusMessage = string.Join(" · ",
             new[] { statusMessage, toolLifecycleNotice }.Where(value => !string.IsNullOrEmpty(value)));
         Element output = Component<OutputPanel, OutputProps>(new(workspace,
-            setupMessage.Length == 0 ? statusMessage : setupMessage));
+            setupMessage.Length == 0 || physicalDeliveryFailed ? statusMessage : setupMessage));
         Element status = Component<StatusBar, StatusBarProps>(new(
             workspace?.Project.Title ?? "No project", docs.Revision,
             workspace is not null, busy, statusMessage,
