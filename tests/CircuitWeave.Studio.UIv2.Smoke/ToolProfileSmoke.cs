@@ -484,6 +484,66 @@ internal static class ToolProfileSmoke
             automatic.TryClaim(true, 4, eligible: true),
             "hidden profile refresh waits for next foreground visit");
 
+        // Exercise the same owner used by StudioRoot, without a second runner
+        // or UI dispatcher. Admission still belongs to the actual operation lane.
+        var owner = new ToolCenterProfileOwner();
+        long epoch1 = owner.BeginRefresh("first", visible: true);
+        Check(owner.State.Loading && owner.State.SelectedProfile == "first" &&
+            !owner.CanPlan(epoch1, owner.State.Snapshot),
+            "owner publishes loading/epoch/selection atomically and refuses inspection");
+        Check(owner.TryCompleteRefresh(epoch1, configured) && !owner.State.Loading &&
+            ReferenceEquals(owner.State.Snapshot, configured),
+            "current load installs exact snapshot and retires loading together");
+        var oldPlan = owner.TryBeginBatch(epoch1, configured, visible: true, automatic: true)!;
+        Check(oldPlan is not null && owner.OwnsBatch(epoch1, oldPlan) &&
+            owner.TryBeginBatch(epoch1, configured, visible: true, automatic: false) is null,
+            "one active plan across automatic and manual routes");
+        var firstProgress = new PassiveToolInspectionProgress(oldPlan, configuredMatch.Rows.Single());
+        Check(owner.TryReport(epoch1, oldPlan, firstProgress, out int firstCount) && firstCount == 1 &&
+            !owner.TryReport(epoch1, oldPlan, firstProgress, out int duplicateCount) && duplicateCount == 1,
+            "duplicate progress cannot inflate reported count");
+        long epoch2 = owner.BeginRefresh("second", visible: true);
+        var replacementProfile = configured with { };
+        Check(epoch2 != epoch1 && owner.State.Loading && owner.HasActiveBatch &&
+            !owner.TryCompleteRefresh(epoch1, configured) && !owner.TryEndRefresh(epoch1) &&
+            !owner.TryReport(epoch1, oldPlan, firstProgress, out _),
+            "refresh rejects old load/progress without prematurely releasing active plan");
+        Check(owner.TryCompleteRefresh(epoch2, replacementProfile) &&
+            !owner.CanPlan(epoch2, replacementProfile) &&
+            !owner.TryApplyBatch(epoch1, oldPlan, configuredMatch),
+            "new profile cannot claim lane before old exact finally");
+        long beforeRelease = owner.State.ReleaseVersion;
+        Check(owner.ReleaseBatch(oldPlan) && !owner.ReleaseBatch(oldPlan) &&
+            owner.State.ReleaseVersion == beforeRelease + 1 &&
+            owner.CanPlan(epoch2, replacementProfile),
+            "exact old finally releases once and wakes new profile");
+        var currentPlan = owner.TryBeginBatch(epoch2, replacementProfile, visible: true, automatic: true)!;
+        Check(currentPlan is not null && !owner.ReleaseBatch(oldPlan) &&
+            !owner.TryApplyBatch(epoch2, currentPlan, configuredMatch) &&
+            owner.OwnsBatch(epoch2, currentPlan),
+            "foreign result and retired finally cannot mutate replacement plan");
+        var currentResult = await PassiveToolInspectionBatch.RunAsync(currentPlan,
+            (path, _) => Task.FromResult(new DeclaredExecutableObservation(path, 42, sha, true)),
+            null, CancellationToken.None, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15));
+        Check(!owner.TryApplyBatch(epoch2, currentPlan, currentResult with { Cancelled = true }) &&
+            owner.TryApplyBatch(epoch2, currentPlan, currentResult) &&
+            !ReferenceEquals(owner.State.Snapshot, replacementProfile) &&
+            !owner.State.Snapshot.CanApproveOrRun && owner.State.Snapshot.Approval == "NotRun",
+            "current terminal observation applies once, cancellation and approval remain separate");
+        Check(owner.ReleaseBatch(currentPlan) &&
+            owner.TryBeginBatch(epoch2, owner.State.Snapshot, visible: true, automatic: true) is null,
+            "terminal/release does not rearm the same automatic visit");
+        var manualPlan = owner.TryBeginBatch(epoch2, owner.State.Snapshot, visible: true, automatic: false)!;
+        Check(manualPlan is not null && owner.ReleaseBatch(manualPlan),
+            "manual retry is not blocked by consumed auto opportunity");
+        var observedProfile = owner.State.Snapshot;
+        Check(!owner.TryRecordInspection(epoch1, configured, "graphviz",
+            new(entries[0].ExecutablePath, 42, sha, true)) &&
+            owner.TryRecordInspection(epoch2, observedProfile, "graphviz",
+                new(entries[0].ExecutablePath, 42, sha, true)) &&
+            !owner.TryRefuseInspection(epoch2, observedProfile, "graphviz", "stale"),
+            "single-pin routes share exact current owner and refuse old completions");
+
         var unstarted = new PassiveToolInspectionResult(recheckPlan,
             [ToolExecutableDiagnostic.Failure("graphviz", ToolExecutableOutcome.NotRun, "TOOL_INSPECTION_NOT_RUN")],
             false, true);
