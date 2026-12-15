@@ -225,6 +225,9 @@ jobs:
       - name: Compare raw repository, checkout and copied fixture bytes
         if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
         shell: pwsh
+        env:
+          FIXTURE_PROVIDER_BUILD_OUTCOME: ${{ steps.providers.outcome }}
+          FIXTURE_UI_BUILD_OUTCOME: ${{ steps.ui.outcome }}
         run: |
           $ErrorActionPreference = 'Stop'
           $root = 'tests/CircuitWeave.Studio.ToolProviders.Smoke/Fixtures'
@@ -282,6 +285,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate corpus' }
           $expectedPaths = @($pins.Keys | ForEach-Object { "$root/$_" })
           $errors = [System.Collections.Generic.List[string]]::new()
+          # A failed build provides no attributable output, even if a stale
+          # bin directory happens to exist. Keep independent raw/checkout and
+          # successful-owner checks, but the complete gate must still fail.
+          $buildOutcomes = [ordered]@{
+            ToolProviders = $env:FIXTURE_PROVIDER_BUILD_OUTCOME
+            UIv2 = $env:FIXTURE_UI_BUILD_OUTCOME
+          }
+          foreach ($owner in $buildOutcomes.Keys) {
+            $outcome = $buildOutcomes[$owner]
+            if ($outcome -cne 'success') {
+              Write-Output "FIXTURE_COPY_STAGE: stage=$owner status=NotRun reason=BuildNotSuccessful buildOutcome=$outcome"
+              $errors.Add("$owner copied fixture evidence unavailable: build outcome '$outcome'")
+            } else {
+              Write-Output "FIXTURE_COPY_STAGE: stage=$owner status=Checking buildOutcome=$outcome"
+            }
+          }
           if (@(Compare-Object -ReferenceObject $expectedPaths -DifferenceObject $tracked -CaseSensitive).Count -ne 0) {
             $errors.Add('Tracked fixture corpus differs from the pinned list')
           }
@@ -318,10 +337,19 @@ jobs:
             if ($blob.Sha -cne $expectedSha -or $blob.Length -ne $expectedLength) {
               $errors.Add("$name repository pin mismatch")
             }
-            $locations = [ordered]@{ checkout = $source; ToolProviders = "$providerOutput/$name" }
+            $locations = [ordered]@{ checkout = $source }
+            if ($buildOutcomes['ToolProviders'] -ceq 'success') {
+              $locations['ToolProviders'] = "$providerOutput/$name"
+            } else {
+              Write-Output "FIXTURE_BYTES: file=$name stage=ToolProviders status=NotRun reason=BuildNotSuccessful expectedBytes=$expectedLength expectedSha256=$expectedSha"
+            }
             # UIv2.Smoke links the six mode fixtures, not the negative/boundary subdirectories.
             if ($name.StartsWith('csharp-hls-run-policy-v1-', [StringComparison]::Ordinal)) {
-              $locations['UIv2'] = "$uiOutput/$name"
+              if ($buildOutcomes['UIv2'] -ceq 'success') {
+                $locations['UIv2'] = "$uiOutput/$name"
+              } else {
+                Write-Output "FIXTURE_BYTES: file=$name stage=UIv2 status=NotRun reason=BuildNotSuccessful expectedBytes=$expectedLength expectedSha256=$expectedSha"
+              }
             }
             foreach ($stage in $locations.Keys) {
               $file = $locations[$stage]
