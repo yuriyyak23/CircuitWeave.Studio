@@ -1,4 +1,6 @@
 using System.Text;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using CircuitWeave.Studio.UIv2.Graph;
 using CircuitWeave.Studio.UIv2.Rtl;
@@ -383,6 +385,143 @@ else
     {
         Directory.Delete(scratch, recursive: true);
     }
+}
+
+
+if (args.Length == 0)
+{
+    // Test-only v2 index over existing structural sample bytes. This is not a
+    // producer receipt, canonical HWIR proof or source-to-RTL equivalence claim.
+    string repository = FindRepositoryRoot();
+    string secondManifest = Path.Combine(repository, "samples", "Actual8080", "candidate-projects",
+        "GetHigh", "studio.project.json");
+    string scratch = Path.Combine(Path.GetTempPath(), "cw-mixed-root-consumer-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(scratch);
+    try
+    {
+        JsonObject first = JsonNode.Parse(await File.ReadAllTextAsync(projectPath))!.AsObject();
+        JsonObject second = JsonNode.Parse(await File.ReadAllTextAsync(secondManifest))!.AsObject();
+        JsonObject CopyPinned(JsonObject manifest, string manifestPath, string id, string relative)
+        {
+            var row = manifest["artifacts"]!.AsArray().Single(a => a!["id"]!.GetValue<string>() == id)!
+                .DeepClone().AsObject();
+            string source = Path.Combine(Path.GetDirectoryName(manifestPath)!, row["relativePath"]!.GetValue<string>());
+            File.Copy(source, Path.Combine(scratch, relative));
+            row["relativePath"] = relative;
+            return row;
+        }
+        JsonObject graphA = CopyPinned(first, projectPath, "hwir-preview", "a.hwir.json");
+        JsonObject graphB = CopyPinned(second, secondManifest, "a00-candidate-graph", "b.hwir.json");
+        JsonObject rtlA = CopyPinned(first, projectPath, "scalar_addw.sample.sv", "a.sv");
+        string Field(JsonObject row, string name) => row[name]!.GetValue<string>();
+        // Property order and explicit nulls follow the v2 reader's canonical
+        // wire DTO. Distinct test context pins are never producer credentials.
+        object Root(string id, string module, JsonObject graph, JsonObject? rtl) => new
+        {
+            rootId = id, status = "CandidateHwirPublished", code = "TEST",
+            message = "Synthetic mixed-root loader control",
+            symbolIdentitySha256 = (string?)null, sourcePath = (string?)null,
+            sourceSha256 = (string?)null, declarationStart = (int?)null, declarationLength = (int?)null,
+            moduleName = module, designArtifactId = Field(graph, "id"),
+            designArtifactSha256 = Field(graph, "sha256"),
+            canonicalHwirSha256 = Field(graph, "sha256"), validatorDigest = (string?)null,
+            rtlStatus = rtl is null ? "NotRun" : "CandidateOnly", rtlMapping = "Unmapped",
+            rtlArtifactId = rtl is null ? null : Field(rtl, "id"),
+            rtlArtifactSha256 = rtl is null ? null : Field(rtl, "sha256"),
+            rtlCode = "TEST", rtlMessage = "Test only", diagnostics = (object?)null,
+            diagnosticsTruncated = false, sourceHwirMappingStatus = "Unmapped",
+            sourceHwirMappings = (object?)null, sourceHwirMappingsOmitted = 0
+        };
+        const string rootA = "test-a-rtl";
+        const string rootB = "test-b-hwir";
+        byte[] index = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = CSharpHlsDesignIndexReader.SchemaV2,
+            snapshotSha256 = new string('a', 64), companionSha256 = new string('b', 64),
+            defaultRootId = rootA,
+            roots = new[] { Root(rootA, "scalar_addw_preview", graphA, rtlA),
+                Root(rootB, "get_high_u16", graphB, null) },
+            sourceOffsetUnit = "utf16"
+        });
+        const string indexPath = "index.json";
+        await File.WriteAllBytesAsync(Path.Combine(scratch, indexPath), index);
+        var indexRow = new JsonObject
+        {
+            ["id"] = CSharpHlsDesignIndexReader.ArtifactId, ["kind"] = "candidateRunProvenance",
+            ["relativePath"] = indexPath, ["mediaType"] = "application/json",
+            ["sha256"] = Convert.ToHexStringLower(SHA256.HashData(index)), ["byteLength"] = index.Length
+        };
+        first["projectId"] = "rf6-derived-mixed-root-control";
+        first["title"] = "RF6 synthetic mixed-root loader control - NOT VERIFIED";
+        first["artifacts"] = new JsonArray(graphA, graphB, rtlA, indexRow);
+        string manifestPath = Path.Combine(scratch, "studio.project.json");
+        await File.WriteAllTextAsync(manifestPath, first.ToJsonString());
+
+        var opened = await new StudioWorkspaceLoader().OpenAsync(manifestPath);
+        Check(opened.Success && opened.Value is not null, "mixed-root manifest loads: " + opened.Error);
+        var mixed = opened.Value!;
+        Check(mixed.CSharpHlsDesignIndex is { Roots.Count: 2 } &&
+            mixed.CSharpHlsDesignIndex.DefaultRootId == rootA && mixed.CSharpHlsProducerReceipt is null &&
+            mixed.Artifacts.Count == 4, "synthetic index is admitted as inventory only, without producer receipt");
+
+        var aResult = await CSharpHlsRootSelection.SelectAsync(mixed, rootA);
+        Check(aResult.Success && aResult.Value is not null, "select HWIR+RTL root: " + aResult.Error);
+        var a = aResult.Value!;
+        var aGraph = HwirGraphCapture.Inspect(a, 1).Capture;
+        var aRtl = RtlWorkspaceProjection.From(a, 1);
+        Check(aGraph is { SelectedRootId: rootA } && aGraph.ArtifactId == Field(graphA, "id") &&
+            aGraph.Sha256 == Field(graphA, "sha256") && aGraph.Graph.Trust == StudioDocumentTrust.StructuralOnly &&
+            aRtl.Count == 1 && aRtl[0].CanDisplay && aRtl[0].Identity.ArtifactId == Field(rtlA, "id") &&
+            PhysicalWorkspaceProjection.FindRtlExperimentInput(a, false) is
+                { ProducerRootId: rootA, ProducerTop: "scalar_addw_preview" },
+            "S03/S05/S08 agree on exact HWIR+RTL root without proof");
+        var bResult = await CSharpHlsRootSelection.SelectAsync(a, rootB);
+        Check(bResult.Success && bResult.Value is not null, "select HWIR-only root: " + bResult.Error);
+        var b = bResult.Value!;
+        var bGraph = HwirGraphCapture.Inspect(b, 2).Capture;
+        Check(bGraph is { SelectedRootId: rootB } && bGraph.ArtifactId == Field(graphB, "id") &&
+            bGraph.Sha256 == Field(graphB, "sha256") && bGraph.Graph.Trust == StudioDocumentTrust.StructuralOnly &&
+            b.RtlPreviews is { Count: 0 } && b.RtlText is null && b.RtlArtifactPath is null,
+            "HWIR-only selection replaces graph and clears decoded RTL");
+        Check(RtlWorkspaceProjection.From(b, 2).Count == 0 &&
+            PhysicalWorkspaceProjection.FindRtlExperimentInput(b, false) is null &&
+            PhysicalWorkspaceProjection.Build(b, false).Prerequisites.Single(p => p.Name == "Published RTL candidate")
+                .State == PhysicalPrerequisiteState.NotSupported,
+            "publication-wide sibling RTL cannot become selected-root S05/S08 input");
+        Check(!aGraph!.IsCurrent(b, 2) && !bGraph!.IsCurrent(a, 1) &&
+            b.ProjectManifestSha256 == a.ProjectManifestSha256 &&
+            ReferenceEquals(a.Artifacts, b.Artifacts) && ReferenceEquals(a.CSharpHlsDesignIndex, b.CSharpHlsDesignIndex),
+            "root switch changes graph identity, not admitted publication inventory");
+        var rows = StageOverviewProjector.Build(b, stale: false, revision: 2);
+        Check(rows.Count == 8 && rows.All(row => row.Execution == OverviewExecutionState.Unknown &&
+            row.Evidence == OverviewEvidenceState.Unknown && row.Tool == OverviewToolState.NotInspected),
+            "mixed-root overview grants no execution, evidence or tool authority");
+        var missing = await CSharpHlsRootSelection.SelectAsync(b, "missing-root");
+        Check(!missing.Success && missing.Value is null && bGraph!.IsCurrent(b, 2),
+            "unknown root refusal preserves prior view");
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        bool cancelledSelection = false;
+        try { _ = await CSharpHlsRootSelection.SelectAsync(b, rootA, cancelled.Token); }
+        catch (OperationCanceledException) { cancelledSelection = true; }
+        Check(cancelledSelection && bGraph!.IsCurrent(b, 2), "cancelled selection cannot replace prior view");
+        var backResult = await CSharpHlsRootSelection.SelectAsync(b, rootA);
+        Check(backResult.Success && backResult.Value is not null, "switch back to HWIR+RTL: " + backResult.Error);
+        var back = backResult.Value!;
+        var backGraph = HwirGraphCapture.Inspect(back, 3).Capture;
+        var backRtl = RtlWorkspaceProjection.From(back, 3);
+        Check(backGraph is { SelectedRootId: rootA } && backGraph.ArtifactId == aGraph!.ArtifactId &&
+            !aGraph.IsCurrent(back, 3) && backRtl.Count == 1 && backRtl[0].CanDisplay &&
+            backRtl[0].Identity.ArtifactId == aRtl[0].Identity.ArtifactId &&
+            backRtl[0].Identity.Sha256 == aRtl[0].Identity.Sha256 &&
+            back.ProjectManifestSha256 == mixed.ProjectManifestSha256 && back.CSharpHlsProducerReceipt is null,
+            "A-B-A round trip restores exact root bytes at a new revision without receipt promotion");
+        Check(aGraph.IsCurrent(a, 1) && bGraph!.IsCurrent(b, 2) &&
+            PhysicalWorkspaceProjection.FindRtlExperimentInput(back, true) is null &&
+            !PhysicalWorkspaceProjection.Build(back, false).CanClaimSignoff,
+            "prior immutable views remain intact; stale or candidate data cannot claim signoff");
+    }
+    finally { Directory.Delete(scratch, recursive: true); }
 }
 
 IReadOnlyList<StageOverviewRow> overview = StageOverviewProjector.Build(session, stale: false, revision: 1);
