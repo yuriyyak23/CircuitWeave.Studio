@@ -49,3 +49,10 @@ dotnet tests/CircuitWeave.Studio.ToolProviders.Smoke/bin/Release/net11.0/Circuit
 ~~~
 
 [Реальный запрос PairStep](../../../CircuitWeave-main/docs/current/PACKED-INTEROP-2026-12-16.md) проверен двумя production readers до границы CandidateOnly. Legacy host отказывает transition stdout. Полный live host остаётся Blocked до восстановления проверенного runtime и появления versioned receipt для transition с привязкой к политике и изоляции. Владельцы — Studio Runtime и Core/Studio Host.
+
+## 2026-12-16 — packed port validation
+
+Studio.Integration Release build passed with 0 warnings and 0 errors. Result provenance validation now rejects invalid or colliding packed ports and storage paths, including v3 return-port collisions. ToolProviders full smoke passed (exit 0), including ContractTransitionResultSmoke and ContractRequestEnvelopeSmoke. The rebuild used SDK 11.0.101, Release, -m:1 -nr:false --no-restore -t:Rebuild -p:BuildProjectReferences=false -p:DebugType=none -p:Optimize=false -p:EnableSourceLink=false -p:RunAnalyzers=false -p:UseSharedCompilation=false. Project references were built separately.
+
+[Build](../evidence/studio-uiv2-checks/20261216-packed-ports/build.txt) — 356 B, SHA-256 663582c5cfdce05c734e845a0573fffa7eee65430173e637d29c55768fba329c.
+[Full smoke](../evidence/studio-uiv2-checks/20261216-packed-ports/smoke.txt) — 107978 B, SHA-256 cbe8505297076c99fdbb683fadfa0e1c37c1e44ee956f72a05aad18354921c43. Executed the rebuilt ToolProviders.Smoke DLL without arguments.
