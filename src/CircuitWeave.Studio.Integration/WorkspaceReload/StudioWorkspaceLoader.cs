@@ -1499,7 +1499,7 @@ public sealed class StudioWorkspaceLoader
 
             await AssertPointerUnchangedAsync(fullPath, pointerBytes, cancellationToken)
                 .ConfigureAwait(false);
-            return new(new(fullPath, project, graph, Array.AsReadOnly(inspections.ToArray()),
+            StudioWorkspaceSession session = new(fullPath, project, graph, Array.AsReadOnly(inspections.ToArray()),
                 sourceMap, signals, rtlText, rtlPath,
                 Array.AsReadOnly(diagnostics.ToArray()), buildState, timeline,
                 Array.AsReadOnly(traceDocuments.ToArray()), Array.AsReadOnly(mlirPreviews.ToArray()), sourceInventory, bridgeProvenance, capturedSourceTexts, sourceDependencies, schedulerCall,
@@ -1516,7 +1516,10 @@ public sealed class StudioWorkspaceLoader
                 smtDuplicateRetryCrosscheck, smtNominationRepeatCandidate, typedSlotFactsRunReceipt,
                 Array.AsReadOnly(physicalReportPreviews.ToArray()),
                 Array.AsReadOnly(yosysNetlistPreviews.ToArray()), csharpHlsDesignIndex,
-                Convert.ToHexString(SHA256.HashData(pointerBytes)), SyntheticAluExperiment: syntheticAluExperiment), null);
+                Convert.ToHexString(SHA256.HashData(pointerBytes)), SyntheticAluExperiment: syntheticAluExperiment);
+            CompiledDesignCatalog? catalog = CompiledDesignCatalog.Project(session);
+            cancellationToken.ThrowIfCancellationRequested();
+            return new(session with { DesignCatalog = catalog }, null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or

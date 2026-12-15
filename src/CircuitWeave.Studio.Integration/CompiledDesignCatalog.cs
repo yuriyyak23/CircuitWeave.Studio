@@ -1,0 +1,201 @@
+using CircuitWeave.Studio.Contracts;
+
+namespace CircuitWeave.Studio.Integration;
+
+public enum StudioCompiledDesignCatalogKind { SourceOnly, ManifestDefault, CSharpHlsDesignIndex }
+public enum StudioCatalogArtifactPinStatus { Pinned, Unpinned, Unavailable }
+public enum StudioCompiledDesignStatus { StructuralPreview, CandidateHwirPublished, NeedsContract, Refused }
+
+// The manifest byte hash is the publication revision. A design ID is local to
+// this exact revision, not a path, root ordinal, execution selector or cache key
+// that may be reused across publications.
+public sealed record StudioCompiledDesignKey(string ProjectId, string ManifestSha256, string DesignId);
+
+public sealed record StudioCatalogArtifact(
+    string ArtifactId, StudioArtifactKind Kind, StudioCatalogArtifactPinStatus PinStatus,
+    string? RawSha256, long? ByteLength, string? MediaType);
+
+public sealed record StudioCompiledDesign(
+    StudioCompiledDesignKey Key, string? RootId, string? ModuleName, string? TopModuleId,
+    string? ProfileId, StudioCompiledDesignStatus Status,
+    StudioCatalogArtifact? Hwir, string? CanonicalHwirSha256,
+    StudioCatalogArtifact? Rtl, string? RtlStatus, string? RtlMapping);
+
+// Immutable metadata projection of one already-loaded workspace. Nothing here
+// reopens files, grants execution, upgrades evidence or replaces read-at-use.
+public sealed class CompiledDesignCatalog
+{
+    private CompiledDesignCatalog(string projectId, string manifestSha256, string manifestSchema,
+        StudioCompiledDesignCatalogKind kind, string graphSnapshotId, string graphTopModuleId,
+        string? designIndexSchema, string? coreSnapshotSha256, string? companionSha256,
+        StudioCatalogArtifact? designIndexArtifact, StudioCompiledDesignKey? defaultDesign,
+        IReadOnlyList<StudioCompiledDesign> designs, IReadOnlyList<StudioCatalogArtifact> publicationArtifacts)
+    {
+        ProjectId = projectId; ManifestSha256 = manifestSha256; ManifestSchema = manifestSchema;
+        Kind = kind; PreviewGraphSnapshotId = graphSnapshotId; PreviewGraphTopModuleId = graphTopModuleId;
+        DesignIndexSchema = designIndexSchema; CoreSnapshotSha256 = coreSnapshotSha256;
+        CompanionSha256 = companionSha256; DesignIndexArtifact = designIndexArtifact;
+        DefaultDesign = defaultDesign; Designs = designs; PublicationArtifacts = publicationArtifacts;
+    }
+
+    public string ProjectId { get; }
+    public string ManifestSha256 { get; }
+    public string ManifestSchema { get; }
+    public StudioCompiledDesignCatalogKind Kind { get; }
+    // The loaded default graph is a preview, not necessarily an indexed root.
+    public string PreviewGraphSnapshotId { get; }
+    public string PreviewGraphTopModuleId { get; }
+    public string? DesignIndexSchema { get; }
+    public string? CoreSnapshotSha256 { get; }
+    public string? CompanionSha256 { get; }
+    public StudioCatalogArtifact? DesignIndexArtifact { get; }
+    public StudioCompiledDesignKey? DefaultDesign { get; }
+    public IReadOnlyList<StudioCompiledDesign> Designs { get; }
+    // Publication-level inventory only. No implied association with every root.
+    public IReadOnlyList<StudioCatalogArtifact> PublicationArtifacts { get; }
+    public bool CanAuthorizeExecution => false;
+    public const string EvidenceBoundary = "Load-time metadata and byte pins only; no current file, semantic, execution, target or independent qualification claim.";
+
+    public StudioCompiledDesign? Find(StudioCompiledDesignKey key) =>
+        key.ProjectId == ProjectId && key.ManifestSha256 == ManifestSha256
+            ? Designs.SingleOrDefault(d => d.Key == key) : null;
+
+    // Project the loader's accepted data, not a new import route. The nullable
+    // result preserves legacy sessions whose original manifest bytes are absent.
+    public static CompiledDesignCatalog? Project(StudioWorkspaceSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (!Digest(session.ProjectManifestSha256)) return null;
+        string manifestSha = session.ProjectManifestSha256!.ToLowerInvariant();
+        StudioProjectManifest manifest = session.Project;
+        if (string.IsNullOrWhiteSpace(manifest.ProjectId))
+            throw new InvalidDataException("Catalog publication identity is missing.");
+
+        var manifestRows = UniqueById(manifest.Artifacts, a => a.Id);
+        var inspected = UniqueById(session.Artifacts, a => a.Artifact.Id);
+        var artifacts = new Dictionary<string, StudioCatalogArtifact>(StringComparer.Ordinal);
+        foreach (var row in manifestRows.Values)
+        {
+            StudioCatalogArtifactPinStatus status = StudioCatalogArtifactPinStatus.Unavailable;
+            string? sha = null;
+            long? size = null;
+            if (inspected.TryGetValue(row.Id, out var item) && item.Artifact == row)
+            {
+                status = StudioCatalogArtifactPinStatus.Unpinned;
+                if (item.HasDeclaredDigest && Digest(row.Sha256) && Digest(item.ActualSha256) &&
+                    row.ByteLength is >= 0 && row.ByteLength == item.ActualSize &&
+                    string.Equals(row.Sha256, item.ActualSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    status = StudioCatalogArtifactPinStatus.Pinned;
+                    sha = item.ActualSha256.ToLowerInvariant();
+                    size = item.ActualSize;
+                }
+            }
+            artifacts.Add(row.Id, new(row.Id, row.Kind, status, sha, size, row.MediaType));
+        }
+        var inventory = Array.AsReadOnly(artifacts.Values.OrderBy(a => a.ArtifactId, StringComparer.Ordinal).ToArray());
+        var designs = new List<StudioCompiledDesign>();
+        StudioCompiledDesignKey Key(string id) => new(manifest.ProjectId, manifestSha, id);
+        StudioCompiledDesignKey? defaultKey = null;
+        StudioCatalogArtifact? indexPin = null;
+        StudioCompiledDesignCatalogKind kind;
+        var index = session.CSharpHlsDesignIndex;
+        if (index is not null)
+        {
+            kind = StudioCompiledDesignCatalogKind.CSharpHlsDesignIndex;
+            if (index.Schema is not (CSharpHlsDesignIndexReader.SchemaV2 or CSharpHlsDesignIndexReader.SchemaV3) ||
+                !Digest(index.SnapshotSha256) || !Digest(index.CompanionSha256) ||
+                index.Roots is not { Count: >= 1 and <= 60 } ||
+                index.Roots.Select(r => r.RootId).Distinct(StringComparer.Ordinal).Count() != index.Roots.Count)
+                throw new InvalidDataException("Catalog design index identity is invalid.");
+            indexPin = RequiredArtifact(artifacts, CSharpHlsDesignIndexReader.ArtifactId, StudioArtifactKind.CandidateRunProvenance);
+            foreach (var root in index.Roots)
+            {
+                var status = root.Status switch
+                {
+                    "CandidateHwirPublished" => StudioCompiledDesignStatus.CandidateHwirPublished,
+                    "NeedsContract" => StudioCompiledDesignStatus.NeedsContract,
+                    "Refused" => StudioCompiledDesignStatus.Refused,
+                    _ => throw new InvalidDataException("Unknown indexed design status.")
+                };
+                if (string.IsNullOrWhiteSpace(root.RootId) ||
+                    root.RtlStatus is not ("CandidateOnly" or "NotRun" or "Refused") ||
+                    (status == StudioCompiledDesignStatus.CandidateHwirPublished) != (root.HwirArtifactId is not null) ||
+                    (root.RtlStatus == "CandidateOnly") != (root.RtlArtifactId is not null))
+                    throw new InvalidDataException("Indexed design artifact roles contradict status.");
+                StudioCatalogArtifact? hwir = BindRoot(artifacts, root.HwirArtifactId, root.HwirSha256, StudioArtifactKind.HardwareIr);
+                StudioCatalogArtifact? rtl = BindRoot(artifacts, root.RtlArtifactId, root.RtlSha256, StudioArtifactKind.SystemVerilog);
+                // Without a manifest-pinned index, the association is not a
+                // manifest-bound claim even if an individual artifact is pinned.
+                if (indexPin.PinStatus != StudioCatalogArtifactPinStatus.Pinned)
+                {
+                    hwir = WithoutPin(hwir);
+                    rtl = WithoutPin(rtl);
+                }
+                // Root ModuleName is producer metadata; TopModuleId and profile
+                // are not inferred from filenames, a preview, or naming conventions.
+                string? top = root.HwirArtifactId is not null && root.HwirArtifactId == manifest.DefaultGraphArtifactId
+                    ? session.Graph.TopModuleId : null;
+                designs.Add(new(Key(root.RootId), root.RootId, root.ModuleName, top, null, status,
+                    hwir, NormalizeOptionalDigest(root.CanonicalHwirSha256), rtl, root.RtlStatus, root.RtlMapping));
+            }
+            var selected = designs.SingleOrDefault(d => d.Key.DesignId == index.DefaultRootId);
+            if (selected is null || selected.Status != StudioCompiledDesignStatus.CandidateHwirPublished)
+                throw new InvalidDataException("Catalog indexed default is absent or not published.");
+            defaultKey = selected.Key;
+        }
+        else if (manifest.DefaultGraphArtifactId is { } id)
+        {
+            kind = StudioCompiledDesignCatalogKind.ManifestDefault;
+            defaultKey = Key(id);
+            // Existing default graph only. No guessed root/profile, no first RTL,
+            // no recognition of transition publications from artifact filenames.
+            designs.Add(new(defaultKey, null, null, session.Graph.TopModuleId, null,
+                StudioCompiledDesignStatus.StructuralPreview,
+                RequiredArtifact(artifacts, id, StudioArtifactKind.HardwareIr), null, null, null, null));
+        }
+        else
+        {
+            kind = StudioCompiledDesignCatalogKind.SourceOnly;
+        }
+        return new(manifest.ProjectId, manifestSha, manifest.SchemaVersion, kind,
+            session.Graph.SnapshotId, session.Graph.TopModuleId, index?.Schema,
+            NormalizeOptionalDigest(index?.SnapshotSha256), NormalizeOptionalDigest(index?.CompanionSha256),
+            indexPin, defaultKey, designs.AsReadOnly(), inventory);
+    }
+
+    private static Dictionary<string, T> UniqueById<T>(IEnumerable<T> rows, Func<T, string> key)
+    {
+        var result = new Dictionary<string, T>(StringComparer.Ordinal);
+        foreach (var row in rows)
+            if (!result.TryAdd(key(row), row))
+                throw new InvalidDataException("Duplicate artifact ID in catalog input.");
+        return result;
+    }
+
+    private static StudioCatalogArtifact RequiredArtifact(Dictionary<string, StudioCatalogArtifact> rows,
+        string id, StudioArtifactKind kind) =>
+        rows.TryGetValue(id, out var row) && row.Kind == kind ? row
+            : throw new InvalidDataException("Catalog artifact identity or role is absent.");
+
+    private static StudioCatalogArtifact? BindRoot(Dictionary<string, StudioCatalogArtifact> rows,
+        string? id, string? sha, StudioArtifactKind kind)
+    {
+        if (id is null)
+        {
+            if (sha is not null) throw new InvalidDataException("Catalog root has digest without artifact ID.");
+            return null;
+        }
+        if (!Digest(sha)) throw new InvalidDataException("Catalog root artifact digest is missing.");
+        var row = RequiredArtifact(rows, id, kind);
+        if (row.PinStatus == StudioCatalogArtifactPinStatus.Pinned &&
+            !string.Equals(row.RawSha256, sha, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Catalog root and manifest artifact digest differ.");
+        return row;
+    }
+    private static StudioCatalogArtifact? WithoutPin(StudioCatalogArtifact? row) =>
+        row is { PinStatus: StudioCatalogArtifactPinStatus.Pinned }
+            ? row with { PinStatus = StudioCatalogArtifactPinStatus.Unpinned, RawSha256 = null, ByteLength = null } : row;
+    private static bool Digest(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
+    private static string? NormalizeOptionalDigest(string? value) => Digest(value) ? value!.ToLowerInvariant() : null;
+}
