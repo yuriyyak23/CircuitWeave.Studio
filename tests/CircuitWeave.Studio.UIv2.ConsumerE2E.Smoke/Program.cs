@@ -520,6 +520,66 @@ if (args.Length == 0)
             PhysicalWorkspaceProjection.FindRtlExperimentInput(back, true) is null &&
             !PhysicalWorkspaceProjection.Build(back, false).CanClaimSignoff,
             "prior immutable views remain intact; stale or candidate data cannot claim signoff");
+
+        // A selected root must re-read the exact admitted bytes, not reuse
+        // a graph/preview from a previous selection. Mutate only disposable
+        // copies, retain the original length, and restore each input in finally.
+        async Task RefuseChangedRoot(string relativePath, string targetRoot,
+            StudioWorkspaceSession prior, HwirGraphCapture priorCapture, long revision,
+            bool expectRtl)
+        {
+            string target = Path.Combine(scratch, relativePath);
+            byte[] original = await File.ReadAllBytesAsync(target);
+            byte[] changed = (byte[])original.Clone();
+            // Change an interior ASCII letter without changing file length.
+            // Admission must reject the changed digest before parsing.
+            int letter = Array.FindIndex(original, value => value == (byte)'a');
+            if (letter < 0) throw new InvalidDataException("Test fixture has no mutation byte.");
+            changed[letter] = (byte)'b';
+            var priorRtl = RtlWorkspaceProjection.From(prior, revision);
+            string? priorManifest = prior.ProjectManifestSha256;
+            try
+            {
+                await File.WriteAllBytesAsync(target, changed);
+                Check(new FileInfo(target).Length == original.Length &&
+                    !SHA256.HashData(changed).SequenceEqual(SHA256.HashData(original)),
+                    "same-length mutation changes the selected artifact digest: " + relativePath);
+                var refused = await CSharpHlsRootSelection.SelectAsync(prior, targetRoot);
+                Check(!refused.Success && refused.Value is null &&
+                    !string.IsNullOrWhiteSpace(refused.Error),
+                    "selected root refuses changed bytes at read-at-use: " + relativePath);
+                var reloaded = await new StudioWorkspaceLoader().OpenAsync(manifestPath);
+                Check(!reloaded.Success && reloaded.Value is null,
+                    "full publication revalidation refuses the same changed bytes: " + relativePath);
+                Check(priorCapture.IsCurrent(prior, revision) &&
+                    prior.ProjectManifestSha256 == priorManifest &&
+                    prior.CSharpHlsProducerReceipt is null &&
+                    RtlWorkspaceProjection.From(prior, revision).SequenceEqual(priorRtl) &&
+                    (priorRtl.Count > 0) == expectRtl,
+                    "refusal leaves the prior in-memory view intact, not revalidated: " + relativePath);
+                var staleRows = StageOverviewProjector.Build(prior, stale: true, revision: revision);
+                Check(staleRows.All(row => row.Artifact == OverviewArtifactState.Stale &&
+                    row.ObservedItems == 0 && (row.Guide is null || !row.Guide.CanOpen)) &&
+                    PhysicalWorkspaceProjection.FindRtlExperimentInput(prior, true) is null,
+                    "explicit stale observation grants no current stage items or physical input: " + relativePath);
+            }
+            finally
+            {
+                await File.WriteAllBytesAsync(target, original);
+            }
+
+            var restored = await CSharpHlsRootSelection.SelectAsync(prior, targetRoot);
+            Check(restored.Success && restored.Value is not null &&
+                restored.Value.SelectedCSharpHlsRootId == targetRoot &&
+                restored.Value.ProjectManifestSha256 == priorManifest &&
+                restored.Value.CSharpHlsProducerReceipt is null,
+                "restored exact bytes allow explicit root selection without receipt promotion: " + relativePath);
+            var revalidated = await new StudioWorkspaceLoader().OpenAsync(manifestPath);
+            Check(revalidated.Success && revalidated.Value?.ProjectManifestSha256 == priorManifest,
+                "restored publication passes full loader revalidation: " + relativePath);
+        }
+        await RefuseChangedRoot("b.hwir.json", rootB, back, backGraph!, 3, expectRtl: true);
+        await RefuseChangedRoot("a.sv", rootA, b, bGraph!, 2, expectRtl: false);
     }
     finally { Directory.Delete(scratch, recursive: true); }
 }
