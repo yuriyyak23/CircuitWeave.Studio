@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace CircuitWeave.Studio.Integration;
 
-public enum StudioCSharpHlsTransitionProfile { ExplicitClocked, DirectPacked }
+public enum StudioCSharpHlsTransitionProfile { ExplicitClocked, DirectPacked, BoundedRam, RetainedSchedule }
 public enum StudioCSharpHlsTransitionPublicationStatus { Blocked, CandidateOnly }
 public enum StudioCSharpHlsTransitionEvidenceStatus { StdoutOnly, ProvenancePinsMatched }
 public enum StudioCSharpHlsTransitionRtlReport { NotRun, ManagedCandidateReported }
@@ -15,7 +15,8 @@ public sealed record StudioCSharpHlsTransitionExpectedV1(
     StudioCSharpHlsTransitionProfile Profile, string RequestSha256, string CoreSnapshotSha256,
     string CompanionSha256, string ProducerImageSha256, string ProducerSourceSnapshotSha256,
     string? CaptureSha256, string? CaptureReceiptBytesSha256, string? PackedStateSelectionBytesSha256,
-    bool ManagedRtlRequested);
+    bool ManagedRtlRequested,
+    string? RetainedScheduleBytesSha256 = null, int ExpectedLatencyCycles = 1);
 
 // This is a diagnostic observation, not a Studio producer receipt or a loaded
 // publication. No path is opened, no artifact is admitted, no verification or
@@ -25,15 +26,21 @@ public sealed record StudioCSharpHlsTransitionResultV1(
     StudioCSharpHlsTransitionEvidenceStatus EvidenceStatus, string StdoutBytesSha256,
     string RequestSha256, string CoreSnapshotSha256, string StudioSnapshotSha256,
     string HwirSha256, string ProvenanceSha256, string? ValidatorDigest,
-    StudioCSharpHlsTransitionRtlReport ManagedRtl, string? RtlSha256)
+    StudioCSharpHlsTransitionRtlReport ManagedRtl, string? RtlSha256,
+    string? RetainedScheduleBytesSha256 = null, int? ReportedLatencyCycles = null, int? ReportedInitiationInterval = null)
 {
+    // Stdout carries no schema/profile, schedule or timing. Profile is the
+    // requested form until independently pinned provenance has been matched.
+    public bool ProfileProvenanceMatched => EvidenceStatus == StudioCSharpHlsTransitionEvidenceStatus.ProvenancePinsMatched;
     public bool CanAdmitPublication => false;
     public bool IndependentlyVerified => false;
     public const string AdmissionBlocker = "Transition stdout lacks a versioned publication receipt, manifest byte pin and toolchain identity. Atomic publication/policy binding and artifact read-at-use are not established.";
 }
 
 // Mirrors the unversioned stdout emitted by Core PublishTransition at the
-// reviewed upstream revision and the two versioned candidate provenance records.
+// reviewed upstream revision and the four versioned candidate provenance records.
+// Legacy clocked/packed provenance and the new explicit-null schedule member
+// are exact alternatives, not an open-ended field compatibility rule.
 // Deliberately separate from CSharpHlsProducerReceiptReader (scalar v1).
 public static class CSharpHlsTransitionResultReader
 {
@@ -43,6 +50,10 @@ public static class CSharpHlsTransitionResultReader
     public const string PackedSchema = "circuitweave.csharp-hls-packed-transition-candidate/v1";
     public const string ClockedProfile = "hwp-clocked-sync-enable-v1";
     public const string PackedProfile = "hwp-packed-transition-v1";
+    public const string RamSchema = "circuitweave.csharp-hls-ram-candidate/v1";
+    public const string RamProfile = "hwp-bounded-ram-1r1w-v1";
+    public const string ScheduledSchema = "circuitweave.csharp-hls-scheduled-candidate/v1";
+    public const string ScheduledProfile = "hwp-clocked-fixed-pipeline-v1";
     private const string ManagedEmitter = "managed-clocked-systemverilog/v1";
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
@@ -88,7 +99,8 @@ public static class CSharpHlsTransitionResultReader
             var rtlReport = emitted ? StudioCSharpHlsTransitionRtlReport.ManagedCandidateReported
                 : StudioCSharpHlsTransitionRtlReport.NotRun;
 
-            string? validator = null;
+            string? validator = null, schedulePin = null;
+            int? latency = null, initiationInterval = null;
             var evidence = StudioCSharpHlsTransitionEvidenceStatus.StdoutOnly;
             if (!provenance.IsEmpty)
             {
@@ -96,14 +108,32 @@ public static class CSharpHlsTransitionResultReader
                 Match(Sha(evidenceBytes), provenancePin, "provenance raw bytes");
                 using JsonDocument provenanceDocument = Parse(evidenceBytes);
                 JsonElement record = provenanceDocument.RootElement;
-                Fields(record, ["schema", "status", "requestSha256", "snapshotSha256", "captureSha256",
+                string[] required = ["schema", "status", "requestSha256", "snapshotSha256", "captureSha256",
                     "companionSha256", "producerImageSha256", "producerSourceSnapshotSha256",
                     "captureReceiptSha256", "matchedPackedStateSha256", "profileId", "transition", "writes",
                     "latencyCycles", "initiationInterval", "hwirSha256", "validatorDigest",
-                    "rtl", "rtlSha256", "emitter", "verification", "independentlyVerified"]);
-                bool packed = expected.Profile == StudioCSharpHlsTransitionProfile.DirectPacked;
-                Match(Text(record, "schema", 96), packed ? PackedSchema : ClockedSchema, "provenance schema");
-                Match(Text(record, "profileId", 96), packed ? PackedProfile : ClockedProfile, "transition profile");
+                    "rtl", "rtlSha256", "emitter", "verification", "independentlyVerified"];
+                bool scheduled = expected.Profile == StudioCSharpHlsTransitionProfile.RetainedSchedule;
+                bool ram = expected.Profile == StudioCSharpHlsTransitionProfile.BoundedRam;
+                bool hasScheduleField = record.ValueKind == JsonValueKind.Object &&
+                    record.TryGetProperty("scheduleSha256", out _);
+                // Only legacy clocked/packed may omit this field. Current Core
+                // emits it for every profile; unscheduled forms must pin null.
+                if (scheduled || ram || hasScheduleField)
+                    Fields(record, [.. required, "scheduleSha256"]);
+                else Fields(record, required);
+                var (schema, profile) = expected.Profile switch
+                {
+                    StudioCSharpHlsTransitionProfile.ExplicitClocked => (ClockedSchema, ClockedProfile),
+                    StudioCSharpHlsTransitionProfile.DirectPacked => (PackedSchema, PackedProfile),
+                    StudioCSharpHlsTransitionProfile.BoundedRam => (RamSchema, RamProfile),
+                    StudioCSharpHlsTransitionProfile.RetainedSchedule => (ScheduledSchema, ScheduledProfile),
+                    _ => throw new InvalidDataException("Unknown expected transition profile.")
+                };
+                Match(Text(record, "schema", 96), schema, "provenance schema");
+                Match(Text(record, "profileId", 96), profile, "transition profile");
+                schedulePin = hasScheduleField ? NullableHash(record, "scheduleSha256") : null;
+                Match(schedulePin, expected.RetainedScheduleBytesSha256, "retained schedule raw bytes");
                 Match(Text(record, "status", 32), "CandidateOnly", "provenance status");
                 Match(Hash(record, "requestSha256"), request, "provenance request");
                 Match(Hash(record, "snapshotSha256"), snapshot, "provenance Core snapshot");
@@ -120,18 +150,22 @@ public static class CSharpHlsTransitionResultReader
                 Match(NullableText(record, "emitter", 96), emitted ? ManagedEmitter : null, "managed emitter");
                 Match(Text(record, "verification", 32), "NotRun", "verification");
                 RequireFalse(record, "independentlyVerified");
-                if (record.GetProperty("latencyCycles").GetInt32() != 1 ||
-                    record.GetProperty("initiationInterval").GetInt32() != 1)
+                latency = record.GetProperty("latencyCycles").GetInt32();
+                initiationInterval = record.GetProperty("initiationInterval").GetInt32();
+                if (latency != expected.ExpectedLatencyCycles || initiationInterval != 1)
                     throw new InvalidDataException("Unexpected transition timing claim.");
-                // Opaque semantic payloads: validate only the bounded structural
-                // containers. Core owns all clock/state/write semantics.
-                if (record.GetProperty("transition").ValueKind != JsonValueKind.Object ||
-                    record.GetProperty("writes").ValueKind != JsonValueKind.Array)
-                    throw new InvalidDataException("Malformed transition provenance containers.");
+                // No semantic interpretation. Current Core emits a null transition
+                // and empty writes for a schedule, and an object with empty writes
+                // for RAM. Neither may masquerade as an ordinary clocked equation.
+                JsonElement writes = record.GetProperty("writes");
+                if (record.GetProperty("transition").ValueKind != (scheduled ? JsonValueKind.Null : JsonValueKind.Object) ||
+                    writes.ValueKind != JsonValueKind.Array ||
+                    ((scheduled || ram) && writes.GetArrayLength() != 0))
+                    throw new InvalidDataException("Malformed or mixed transition provenance containers.");
                 evidence = StudioCSharpHlsTransitionEvidenceStatus.ProvenancePinsMatched;
             }
             return new(expected.Profile, publication, evidence, Sha(stdoutBytes), request, snapshot,
-                studioSnapshot, hwir, provenancePin, validator, rtlReport, rtl);
+                studioSnapshot, hwir, provenancePin, validator, rtlReport, rtl, schedulePin, latency, initiationInterval);
         }
         catch (JsonException ex) { throw new InvalidDataException("Malformed transition JSON.", ex); }
         catch (DecoderFallbackException ex) { throw new InvalidDataException("Malformed transition UTF-8.", ex); }
@@ -148,8 +182,14 @@ public static class CSharpHlsTransitionResultReader
             !OptionalDigest(expected.CaptureSha256) || !OptionalDigest(expected.CaptureReceiptBytesSha256) ||
             !OptionalDigest(expected.PackedStateSelectionBytesSha256) ||
             (expected.CaptureReceiptBytesSha256 is not null && expected.CaptureSha256 is null) ||
-            (expected.Profile == StudioCSharpHlsTransitionProfile.DirectPacked &&
-                expected.PackedStateSelectionBytesSha256 is not null))
+            (expected.Profile != StudioCSharpHlsTransitionProfile.ExplicitClocked &&
+                expected.PackedStateSelectionBytesSha256 is not null) ||
+            !OptionalDigest(expected.RetainedScheduleBytesSha256) ||
+            (expected.Profile == StudioCSharpHlsTransitionProfile.RetainedSchedule) !=
+                (expected.RetainedScheduleBytesSha256 is not null) ||
+            (expected.Profile == StudioCSharpHlsTransitionProfile.RetainedSchedule
+                ? expected.ExpectedLatencyCycles is < 1 or > 64
+                : expected.ExpectedLatencyCycles != 1))
             throw new InvalidDataException("Transition expected context is invalid.");
     }
 
