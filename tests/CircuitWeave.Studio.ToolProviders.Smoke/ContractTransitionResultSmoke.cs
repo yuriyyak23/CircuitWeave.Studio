@@ -217,6 +217,15 @@ internal static class ContractTransitionResultSmoke
             else
                 contradictory["registerControls"] = new JsonObject();
             RefusePackedDescriptor(contradictory, expected);
+            JsonObject collidingPort = (JsonObject)transition.DeepClone();
+            collidingPort["outputPorts"]!["Low"] = "clk";
+            RefusePackedDescriptor(collidingPort, expected);
+            if (version == "v3")
+            {
+                JsonObject collidingReturn = (JsonObject)transition.DeepClone();
+                collidingReturn["returnPort"] = "low_out";
+                RefusePackedDescriptor(collidingReturn, expected);
+            }
         }
 
         // Keep the new v3 positive paired with a strict receiver-domain refusal.
