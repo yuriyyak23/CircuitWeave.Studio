@@ -24,6 +24,7 @@ internal static class ContractRequestBoundPolicySmoke
         ContractTransitionResultSmoke.Run();
         ContractIncomingContextSmoke.Run();
         ContractRequestEnvelopeSmoke.Run();
+        ContractDesignCatalogSmoke.Run();
         foreach (StudioCSharpHlsValidationMode mode in Enum.GetValues<StudioCSharpHlsValidationMode>())
         {
             byte[] session = Session(mode);
