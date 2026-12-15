@@ -123,6 +123,105 @@ internal sealed record SettingsCommitPlan(UiUserPreferences? Candidate,
 
 internal sealed record SettingsCommitCompletion(UiUserPreferences Baseline, bool CloseSettings);
 
+/// <summary>Single in-process, UI-thread preference owner. No navigation,
+/// Reactor, project loading, approval, or additional persistence mechanism.
+/// The caller supplies exact document/operation custody and renders snapshots.
+/// Kept in the existing linked policy unit to avoid shared test registration edits.</summary>
+internal sealed class SettingsPreferenceOwner(
+    UiUserPreferences initial, SettingsWizardDraftPolicy.PreferenceWriter persist)
+{
+    internal UiUserPreferences Current { get; private set; } = initial;
+    internal UiUserPreferences? Baseline { get; private set; }
+    internal UiUserPreferences? Draft { get; private set; }
+    internal bool IsWriting { get; private set; }
+
+    internal bool Begin(bool tabAlreadyOpen)
+    {
+        if (IsWriting || (tabAlreadyOpen && Draft is not null)) return false;
+        Baseline = Current;
+        Draft = Current with { };
+        return true;
+    }
+
+    internal bool TryChange(UiUserPreferences expected, UiUserPreferences next)
+    {
+        if (IsWriting || !ReferenceEquals(expected, Draft)) return false;
+        Draft = next;
+        return true;
+    }
+
+    internal void Discard()
+    {
+        if (IsWriting) return;
+        Baseline = null;
+        Draft = null;
+    }
+
+    internal SettingsCommitCompletion? Commit(UiUserPreferences expected,
+        Func<bool> ownerCurrent, bool closeAfterSave, out string reason)
+    {
+        if (IsWriting || Draft is not { } draft || Baseline is not { } baseline ||
+            !ReferenceEquals(expected, draft) || !ownerCurrent())
+        {
+            reason = "Settings owner retired or unavailable";
+            return null;
+        }
+        UiUserPreferences current = Current;
+        bool Owns() => ownerCurrent() && ReferenceEquals(Current, current) &&
+            ReferenceEquals(Draft, draft) && ReferenceEquals(Baseline, baseline);
+        IsWriting = true;
+        try
+        {
+            var completion = SettingsWizardDraftPolicy.CommitSettings(baseline, draft, current,
+                Owns, persist, closeAfterSave, out reason);
+            if (completion is null) return null;
+            Current = completion.Baseline;
+            Baseline = completion.Baseline;
+            Draft = completion.Baseline with { };
+            return completion;
+        }
+        finally { IsWriting = false; }
+    }
+
+    // Recent and profile selection intentionally retain session hints even on
+    // refused persistence. They never alter the independently editable draft.
+    internal bool RememberAccepted(string path, Func<bool> ownerCurrent, out string reason) =>
+        WriteSessionHint(UiPreferenceStore.RememberAccepted(Current, path), ownerCurrent, out reason);
+
+    internal SettingsProfileSelection? SelectProfile(string? path, Func<bool> ownerCurrent)
+    {
+        if (IsWriting || !ownerCurrent()) return null;
+        var candidate = UiPreferenceStore.StagePickedPath(Current, "profile", path, isCurrent: true);
+        if (candidate is null) return null;
+        bool saved = WriteSessionHint(candidate, ownerCurrent, out string reason);
+        return ReferenceEquals(Current, candidate) ? new(saved, reason) : null;
+    }
+
+    private bool WriteSessionHint(UiUserPreferences candidate, Func<bool> ownerCurrent, out string reason)
+    {
+        if (IsWriting || !ownerCurrent())
+        {
+            reason = "Preference writer unavailable";
+            return false;
+        }
+        IsWriting = true;
+        try
+        {
+            bool saved = persist(candidate, out reason);
+            if (ownerCurrent()) Current = candidate;
+            else
+            {
+                reason = "Preference owner retired";
+                return false;
+            }
+            return saved;
+        }
+        finally { IsWriting = false; }
+    }
+}
+
+internal sealed record SettingsProfileSelection(bool Persisted, string Reason);
+
 
 // The existing shell owns the integer selection and draft lifetime. Keep the
 // category map with this linked Settings policy until BASE approves a file split.

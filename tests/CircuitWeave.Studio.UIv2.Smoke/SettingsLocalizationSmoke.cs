@@ -230,6 +230,53 @@ internal static class SettingsLocalizationSmoke
         Check(SettingsWizardDraftPolicy.CommitSettings(baseline, draft, current,
             () => ownerCurrent, Write, true, out _) is null && writes == 4,
             "retired completion never advances baseline or closes");
+        // Exercise the same stateful owner instantiated by StudioRoot.
+        // No real settings file, WinUI, or external tool is involved.
+        var session = new SettingsPreferenceOwner(baseline, Write);
+        ownerCurrent = true;
+        retireDuringWrite = false;
+        writeSucceeds = true;
+        Check(session.Begin(false) && session.Draft is not null &&
+            !ReferenceEquals(session.Draft, session.Current),
+            "owner opens a distinct draft identity");
+        var firstDraft = session.Draft!;
+        Check(session.TryChange(firstDraft, firstDraft with { Theme = UiThemeChoice.Dark }) &&
+            !session.TryChange(firstDraft, firstDraft with { Theme = UiThemeChoice.Light }) &&
+            !session.Begin(true), "stale edit refused; open draft resumes");
+        string recentPath = System.IO.Path.GetFullPath("studio.project.json");
+        Check(session.RememberAccepted(recentPath, () => ownerCurrent, out _) &&
+            session.Current.Recent.Contains(recentPath) &&
+            session.Draft!.Theme == UiThemeChoice.Dark,
+            "Recent merge retains staged draft");
+        var appliedOwner = session.Commit(session.Draft!, () => ownerCurrent, false, out _);
+        Check(appliedOwner is { CloseSettings: false } &&
+            session.Current.Theme == UiThemeChoice.Dark &&
+            session.Current.Recent.Contains(recentPath) &&
+            !SettingsWizardDraftPolicy.HasChanges(session.Baseline!, session.Draft!),
+            "owner Apply advances current and baseline while retaining Recent");
+        var stagedDraft = session.Draft!;
+        string profilePath = System.IO.Path.GetFullPath("external-tools.local.json");
+        writeSucceeds = false;
+        var hint = session.SelectProfile(profilePath, () => ownerCurrent);
+        Check(hint is { Persisted: false } && session.Current.ProfilePath == profilePath &&
+            ReferenceEquals(session.Draft, stagedDraft),
+            "failed profile persistence is session-only and does not rewrite draft");
+        Check(session.Commit(stagedDraft, () => ownerCurrent, true, out _) is null &&
+            ReferenceEquals(session.Draft, stagedDraft), "failed Save retains draft");
+        writeSucceeds = true;
+        Check(session.Commit(stagedDraft, () => ownerCurrent, true, out _) is { CloseSettings: true } &&
+            session.Current.ProfilePath == profilePath,
+            "later confirmed Save merges current profile hint");
+        session.Discard();
+        Check(session.Draft is null && session.Baseline is null &&
+            session.Commit(stagedDraft, () => ownerCurrent, true, out _) is null &&
+            session.Begin(false) && !ReferenceEquals(session.Draft, stagedDraft),
+            "discard retires old callbacks and reopen starts a new identity");
+        var beforeRetired = session.Current;
+        retireDuringWrite = true;
+        Check(session.Commit(session.Draft!, () => ownerCurrent, true, out _) is null &&
+            ReferenceEquals(session.Current, beforeRetired) && !session.IsWriting,
+            "retired completion leaves owner unchanged and releases synchronous guard");
         return checks;
     }
 }
