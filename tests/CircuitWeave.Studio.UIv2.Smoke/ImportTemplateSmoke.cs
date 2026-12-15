@@ -25,6 +25,71 @@ internal static class ImportTemplateSmoke
         Directory.CreateDirectory(outputRoot);
         try
         {
+            // TEST-ONLY authoring draft. No MSBuild evaluation or producer execution.
+            string projectPath = Path.Combine(directory, "src", "Device.csproj");
+            byte[] contextBytes = System.Text.Encoding.UTF8.GetBytes(
+                """{"schemaVersion":"circuitweave.csharp-hls-semantic-context/v1","configuration":"Release"}""");
+            var expectedContext = contextBytes.ToArray();
+            var captureDraft = CSharpHlsProjectCaptureDraft.Create(directory, projectPath, contextBytes);
+            Check(captureDraft.ReadRoot == Path.GetFullPath(directory) &&
+                captureDraft.ProjectPath == Path.GetFullPath(projectPath) &&
+                captureDraft.RelativeProject == "src/Device.csproj" && captureDraft.Configuration == "Release",
+                "project capture draft preserves exact lexical selection and explicit configuration");
+            contextBytes[0] = 0;
+            byte[] copy = captureDraft.CopySemanticContext();
+            copy[0] = 0;
+            Check(captureDraft.CopySemanticContext().SequenceEqual(expectedContext),
+                "caller and returned byte arrays cannot mutate frozen draft");
+            Check(captureDraft.RequireTargetHint("net10.0") == "net10.0" &&
+                captureDraft.RequireTargetHint("net11.0") == "net11.0" &&
+                !CSharpHlsProjectCaptureDraft.IsSupportedTargetHint(null),
+                "manual TFM choices preserve current host-supported hints without a default");
+            bool Refuses(Action action)
+            {
+                try { action(); return false; }
+                catch (InvalidDataException) { return true; }
+            }
+            Check(Refuses(() => captureDraft.RequireTargetHint(null)) &&
+                Refuses(() => captureDraft.RequireTargetHint("net8.0")) &&
+                Refuses(() => captureDraft.RequireTargetHint(" net11.0")),
+                "missing or unsupported target hint refused");
+            Check(Refuses(() => CSharpHlsProjectCaptureDraft.Create(directory,
+                    Path.Combine(directory + "-outside", "Other.csproj"), expectedContext)) &&
+                Refuses(() => CSharpHlsProjectCaptureDraft.Create(directory, "relative.csproj", expectedContext)) &&
+                Refuses(() => CSharpHlsProjectCaptureDraft.Create(directory, Path.Combine(directory, "Other.sln"), expectedContext)),
+                "outside, relative and unsupported solution inputs refused before capture");
+            Check(Refuses(() => CSharpHlsProjectCaptureDraft.Create(directory, projectPath, ReadOnlyMemory<byte>.Empty)) &&
+                Refuses(() => CSharpHlsProjectCaptureDraft.Create(directory, projectPath,
+                    System.Text.Encoding.UTF8.GetBytes("{}"))) &&
+                Refuses(() => CSharpHlsProjectCaptureDraft.Create(directory, projectPath,
+                    System.Text.Encoding.UTF8.GetBytes("{"))),
+                "empty, missing configuration and malformed context refused");
+            Check(Refuses(() => CSharpHlsProjectCaptureDraft.Create(directory, projectPath,
+                    System.Text.Encoding.UTF8.GetBytes("""{"schemaVersion":"circuitweave.csharp-hls-semantic-context/v1","configuration":"AnyCPU"}"""))) &&
+                Refuses(() => CSharpHlsProjectCaptureDraft.Create(directory, projectPath,
+                    System.Text.Encoding.UTF8.GetBytes("""{"schemaVersion":"circuitweave.csharp-hls-semantic-context/v2","configuration":"Debug"}"""))),
+                "unknown configuration and schema refused");
+            string contextFile = Path.Combine(directory, "semantic-context.json");
+            File.WriteAllBytes(contextFile, expectedContext);
+            Check(CSharpHlsProjectCaptureDraft.ReadSemanticContextAsync(contextFile, CancellationToken.None)
+                    .GetAwaiter().GetResult().SequenceEqual(expectedContext),
+                "bounded read preserves exact context bytes");
+            File.WriteAllBytes(contextFile, Array.Empty<byte>());
+            Check(Refuses(() => CSharpHlsProjectCaptureDraft.ReadSemanticContextAsync(contextFile, CancellationToken.None)
+                    .GetAwaiter().GetResult()), "empty file refused before allocation");
+            using (var oversized = new FileStream(contextFile, FileMode.Open, FileAccess.Write))
+                oversized.SetLength(12L * 1024 * 1024 + 1);
+            Check(Refuses(() => CSharpHlsProjectCaptureDraft.ReadSemanticContextAsync(contextFile, CancellationToken.None)
+                    .GetAwaiter().GetResult()), "oversized file refused before allocation");
+            using (var stoppedRead = new CancellationTokenSource())
+            {
+                stoppedRead.Cancel();
+                bool cancelledRead = false;
+                try { _ = CSharpHlsProjectCaptureDraft.ReadSemanticContextAsync(contextFile, stoppedRead.Token).GetAwaiter().GetResult(); }
+                catch (OperationCanceledException) { cancelledRead = true; }
+                Check(cancelledRead, "cancelled context read does not open or admit input");
+            }
+
             File.WriteAllText(publication, originalPublication);
             File.WriteAllText(source, originalSource);
             ImportTemplateScan analyzed = ImportTemplateWorkflow.AnalyzeAsync(
