@@ -39,7 +39,6 @@ public static class CSharpHlsCaptureBindingReceiptReaderV1
     public const string SnapshotDomain = "hardwarebridge/core-hls-compilation-snapshot/v1";
     public const int MaximumReceiptBytes = 32 * 1024;
     private const int MaximumRequestBytes = 384 * 1024 * 1024;
-    private const string WrapperSchema = "circuitweave.csharp-hls-transition-request/v1";
     private const string RequestPrefix = "circuitweave.csharp-hls-request/v";
     private static readonly JsonSerializerOptions Wire = new()
     {
@@ -160,32 +159,12 @@ public static class CSharpHlsCaptureBindingReceiptReaderV1
 
     private static ReadOnlyMemory<byte> ExtractScalar(ReadOnlyMemory<byte> bytes, string pin)
     {
-        var reader = new Utf8JsonReader(bytes.Span, new JsonReaderOptions { MaxDepth = 17 });
-        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject ||
-            !Next(ref reader, "schemaVersion") || reader.TokenType != JsonTokenType.String ||
-            !reader.ValueTextEquals(WrapperSchema) || !Next(ref reader, "transition") ||
-            reader.TokenType != JsonTokenType.StartObject)
-            throw new InvalidDataException("Malformed explicit transition envelope.");
-        long contractStart = reader.TokenStartIndex;
-        reader.Skip();
-        if (reader.BytesConsumed - contractStart > 16 * 1024 ||
-            !Next(ref reader, "requestSha256") || reader.TokenType != JsonTokenType.String ||
-            !reader.ValueTextEquals(pin) || !Next(ref reader, "request") ||
-            reader.TokenType != JsonTokenType.StartObject)
-            throw new InvalidDataException("Explicit transition contract or scalar pin mismatch.");
-        int start = checked((int)reader.TokenStartIndex);
-        reader.Skip();
-        int length = checked((int)reader.BytesConsumed - start);
-        if (!reader.Read() || reader.TokenType != JsonTokenType.EndObject || reader.Read())
-            throw new InvalidDataException("Unexpected explicit transition envelope fields.");
-        ReadOnlyMemory<byte> inner = bytes.Slice(start, length);
-        if (Sha(inner.Span) != pin)
-            throw new InvalidDataException("Explicit transition inner request byte pin mismatch.");
-        return inner;
+        var parts = CSharpHlsTransitionEnvelopeBytes.Read(bytes);
+        if (parts.ScalarSha256 != pin)
+            throw new InvalidDataException("Explicit transition scalar pin differs from capture receipt.");
+        return parts.Scalar;
     }
 
-    private static bool Next(ref Utf8JsonReader reader, string name) =>
-        reader.Read() && reader.TokenType == JsonTokenType.PropertyName && reader.ValueTextEquals(name) && reader.Read();
     private static string Text(JsonElement element, string name) =>
         element.GetProperty(name).GetString() ?? throw new InvalidDataException("Null capture binding field: " + name);
     private static bool Identity(string? value, int max) =>
