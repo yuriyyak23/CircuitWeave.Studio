@@ -70,6 +70,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         (IReadOnlyList<string>? pinned, Action<IReadOnlyList<string>?> setPinned) =
             UseState<IReadOnlyList<string>?>(null);
         (string? selected, Action<string?> setSelected) = UseState<string?>(null);
+        (PreviewClockSelection? clockSelection, Action<PreviewClockSelection?> setClockSelection) =
+            UseState<PreviewClockSelection?>(null);
         (WaveformTickWindow window, Action<WaveformTickWindow> setWindow) =
             UseState(new WaveformTickWindow(0, 0));
         (ulong cursor, Action<ulong> setCursor) = UseState(0UL);
@@ -123,6 +125,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             setScope("");
             setPinned(null);
             setSelected(null);
+            setClockSelection(null);
             setWindow(new(0, 0));
             setCursor(0);
             setMarkerA(null);
@@ -637,6 +640,41 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
 
         bool IsCurrentCapture() => current && !Props.Stale &&
             ReferenceEquals(Props.Session, session) && Props.Revision == revision;
+
+        PreviewClockSelection? clock = clockSelection is { } chosenClock &&
+            chosenClock.IsCurrent(session, revision, model, artifact, Props.Stale) && current
+            ? chosenClock : null;
+        // A stale episode clears the user draft even if the same publication
+        // later becomes current again.
+        UseEffect(() =>
+        {
+            if (Props.Stale || (clockSelection is not null && clock is null))
+                setClockSelection(null);
+            return static () => { };
+        }, session, revision, model, artifact, Props.Stale);
+        bool clockNavigationEnabled = clock is not null && !busy && !probing && !seekingEdge;
+        ulong? PreviousClockEdge(ObservedLogicEdge polarity) =>
+            clock is null ? null : model!.AdjacentLogicEdge(clock.SignalName, at, polarity, false);
+        ulong? NextClockEdge(ObservedLogicEdge polarity) =>
+            clock is null ? null : model!.AdjacentLogicEdge(clock.SignalName, at, polarity, true);
+        void SelectClock()
+        {
+            if (!IsCurrentCapture()) return;
+            var candidate = PreviewClockSelection.Capture(session, revision, model,
+                artifact, active?.HierarchicalName, Props.Stale);
+            if (candidate is not null) setClockSelection(candidate);
+        }
+        void SeekClock(ulong? tick)
+        {
+            if (!clockNavigationEnabled || !IsCurrentCapture() || clock is null ||
+                !clock.IsCurrent(Props.Session, Props.Revision, model, artifact, Props.Stale) ||
+                tick is not { } target) return;
+            Seek(target);
+        }
+        ulong? previousRising = PreviousClockEdge(ObservedLogicEdge.Rising);
+        ulong? nextRising = NextClockEdge(ObservedLogicEdge.Rising);
+        ulong? previousFalling = PreviousClockEdge(ObservedLogicEdge.Falling);
+        ulong? nextFalling = NextClockEdge(ObservedLogicEdge.Falling);
 
         WaveformTickWindow? markerWindow = WaveformTickWindow.Between(markerA, markerB, last);
         WaveformTickWindow? selectedWindow = WaveformTickWindow.Between(rangeStart, rangeEnd, last);
@@ -1221,6 +1259,27 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                         .AutomationName("Selected signal before and after preview tick"),
                                                     TextBlock("Raw observations only; no clock cycle, reset/enable behavior or reference comparison established.")
                                                         .FontSize(11).Opacity(0.72).TextWrapping(TextWrapping.Wrap)),
+                                            VStack(3,
+                                                TextBlock(clock is null ? "Clock candidate: not selected" :
+                                                    "Clock candidate: " + UiSafetyPolicy.Preview(clock.SignalName, 100))
+                                                    .FontSize(12).TextWrapping(TextWrapping.Wrap),
+                                                ToolRow(
+                                                    Button("Use selected signal as clock", SelectClock)
+                                                        .IsEnabled(current && associated && active is { Width: 1 })
+                                                        .AutomationName("Choose exact one-bit preview signal as local clock candidate"),
+                                                    Button("Clear clock", () => setClockSelection(null))
+                                                        .IsEnabled(clock is not null),
+                                                    Button("Prev rising", () => SeekClock(previousRising))
+                                                        .IsEnabled(clockNavigationEnabled && previousRising is not null),
+                                                    Button("Next rising", () => SeekClock(nextRising))
+                                                        .IsEnabled(clockNavigationEnabled && nextRising is not null),
+                                                    Button("Prev falling", () => SeekClock(previousFalling))
+                                                        .IsEnabled(clockNavigationEnabled && previousFalling is not null),
+                                                    Button("Next falling", () => SeekClock(nextFalling))
+                                                        .IsEnabled(clockNavigationEnabled && nextFalling is not null)),
+                                                TextBlock("Known single-event logic edges inside the bounded preview only. " +
+                                                    "No inferred clock period or cycle numbering; full indexed tail is not searched.")
+                                                    .FontSize(11).Opacity(0.72).TextWrapping(TextWrapping.Wrap)),
                                             HStack(6,
                                                 Button("Probe exact tick", () => _ = ProbeCursorAsync())
                                                     .IsEnabled(!busy && !probing && !seekingEdge && checkedIndex is not null &&

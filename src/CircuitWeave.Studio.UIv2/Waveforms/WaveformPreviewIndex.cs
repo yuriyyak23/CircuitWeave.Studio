@@ -79,17 +79,22 @@ public sealed class WaveformPreviewIndex
     private readonly IReadOnlyDictionary<string, StudioVcdTransition[]> _byCode;
     private readonly IReadOnlyDictionary<string, StudioSignalDescription> _byName;
     private readonly IReadOnlyDictionary<string, int> _declaredWidths;
+    private readonly IReadOnlyDictionary<string, LogicEdgeTicks> _logicEdges;
+
+    private sealed record LogicEdgeTicks(ulong[] Rising, ulong[] Falling);
 
     private WaveformPreviewIndex(StudioVcdTimeline source, ulong previewEnd,
         IReadOnlyDictionary<string, StudioVcdTransition[]> byCode,
         IReadOnlyDictionary<string, StudioSignalDescription> byName,
-        IReadOnlyDictionary<string, int> declaredWidths)
+        IReadOnlyDictionary<string, int> declaredWidths,
+        IReadOnlyDictionary<string, LogicEdgeTicks> logicEdges)
     {
         Source = source;
         PreviewEnd = previewEnd;
         _byCode = byCode;
         _byName = byName;
         _declaredWidths = declaredWidths;
+        _logicEdges = logicEdges;
     }
 
     public StudioSignalDescription? FindSignal(string name) =>
@@ -138,9 +143,41 @@ public sealed class WaveformPreviewIndex
 
         // A truncated preview does NOT cover the full source LastTimestamp.
         ulong observedEnd = source.Truncated ? (hasPrevious ? previous : 0UL) : source.LastTimestamp;
+        // One linear pass on the existing worker. Each retained edge consumes
+        // one event, so the total number of edge ticks is bounded by the preview.
+        Dictionary<string, LogicEdgeTicks> edges = new(StringComparer.Ordinal);
+        foreach (var (code, changes) in grouped)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (widths[code] != 1 || changes.Count < 2) continue;
+            List<ulong> rising = new(), falling = new();
+            for (int first = 0; first < changes.Count;)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                ulong tick = changes[first].Timestamp;
+                if (source.Truncated && tick >= observedEnd) break;
+                int beyond = first + 1;
+                while (beyond < changes.Count && changes[beyond].Timestamp == tick)
+                {
+                    if ((beyond & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
+                    beyond++;
+                }
+                if (first > 0 && beyond - first == 1)
+                {
+                    switch (ClassifyKnownEdge(changes[first - 1].Value, changes[first].Value))
+                    {
+                        case ObservedLogicEdge.Rising: rising.Add(tick); break;
+                        case ObservedLogicEdge.Falling: falling.Add(tick); break;
+                    }
+                }
+                first = beyond;
+            }
+            if (rising.Count != 0 || falling.Count != 0)
+                edges.Add(code, new(rising.ToArray(), falling.ToArray()));
+        }
         return new(source, observedEnd,
             grouped.ToDictionary(pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.Ordinal),
-            byName, widths);
+            byName, widths, edges);
     }
 
     private StudioVcdTransition[] Get(string code) =>
@@ -188,16 +225,37 @@ public sealed class WaveformPreviewIndex
         string? before = first == 0 ? null : changes[first - 1].Value;
         string? after = beyond == 0 ? null : changes[beyond - 1].Value;
         ObservedLogicEdge? edge = count == 1 && signal.Width == 1
-            ? (before, after) switch
-            {
-                ("0", "1") => ObservedLogicEdge.Rising,
-                ("1", "0") => ObservedLogicEdge.Falling,
-                _ => null
-            }
-            : null;
+            ? ClassifyKnownEdge(before, after) : null;
         return new(count == 0 ? ObservedTickKind.NoEvent :
                 count == 1 ? ObservedTickKind.SingleEvent : ObservedTickKind.MultipleEvents,
             before, after, count, edge);
+    }
+
+    private static ObservedLogicEdge? ClassifyKnownEdge(string? before, string? after) =>
+        (before, after) switch
+        {
+            ("0", "1") => ObservedLogicEdge.Rising,
+            ("1", "0") => ObservedLogicEdge.Falling,
+            _ => null
+        };
+
+    /// <summary>Strict adjacent known logic edge inside the bounded preview only.
+    /// No assertion about intervening unobserved full-capture events or cycles.</summary>
+    public ulong? AdjacentLogicEdge(string exactSignalName, ulong tick,
+        ObservedLogicEdge polarity, bool forward)
+    {
+        if (FindSignal(exactSignalName) is not { Width: 1 } signal ||
+            !_logicEdges.TryGetValue(signal.VcdCode, out var edges)) return null;
+        ulong[] ticks = polarity switch
+        {
+            ObservedLogicEdge.Rising => edges.Rising,
+            ObservedLogicEdge.Falling => edges.Falling,
+            _ => []
+        };
+        int found = Array.BinarySearch(ticks, tick);
+        int adjacent = found >= 0 ? found + (forward ? 1 : -1) :
+            ~found - (forward ? 0 : 1);
+        return adjacent >= 0 && adjacent < ticks.Length ? ticks[adjacent] : null;
     }
 
     public StudioVcdTransition? AtOrBefore(string code, ulong tick)
@@ -270,4 +328,38 @@ public sealed class WaveformPreviewIndex
             ulong.TryParse(input, NumberStyles.None, CultureInfo.InvariantCulture, out tick) &&
             tick <= last;
     }
+}
+
+// A local user-selected clock candidate, never a published clock domain.
+// Reference custody prevents an equal-looking replacement preview or artifact
+// from inheriting the selection. No persistence or execution authority.
+internal sealed class PreviewClockSelection
+{
+    private readonly object _session;
+    private readonly long _revision;
+    private readonly WaveformPreviewIndex _preview;
+    private readonly object _artifact;
+    public string SignalName { get; }
+
+    private PreviewClockSelection(object session, long revision,
+        WaveformPreviewIndex preview, object artifact, string signalName)
+    {
+        _session = session;
+        _revision = revision;
+        _preview = preview;
+        _artifact = artifact;
+        SignalName = signalName;
+    }
+
+    internal static PreviewClockSelection? Capture(object? session, long revision,
+        WaveformPreviewIndex? preview, object? artifact, string? signalName, bool stale) =>
+        !stale && session is not null && revision > 0 && preview is not null &&
+        artifact is not null && signalName is not null &&
+        preview.FindSignal(signalName) is { Width: 1 }
+            ? new(session, revision, preview, artifact, signalName) : null;
+
+    internal bool IsCurrent(object? session, long revision, WaveformPreviewIndex? preview,
+        object? artifact, bool stale) => !stale &&
+        ReferenceEquals(_session, session) && _revision == revision &&
+        ReferenceEquals(_preview, preview) && ReferenceEquals(_artifact, artifact);
 }

@@ -207,6 +207,47 @@ internal static class WaveformSmoke
               observed.ObserveTick(a.HierarchicalName, 41) == WaveformTickObservation.Unavailable,
             "S06 full unsigned final tick and out-of-range observation remain exact");
 
+        // TEST ONLY: navigation uses only the same known single-event
+        // edges accepted by ObserveTick, with strict direction and polarity.
+        check(observed.AdjacentLogicEdge(a.HierarchicalName, 0, ObservedLogicEdge.Rising, true) == 5 &&
+              observed.AdjacentLogicEdge(alias.HierarchicalName, 5, ObservedLogicEdge.Rising, false) is null &&
+              observed.AdjacentLogicEdge(alias.HierarchicalName, 5, ObservedLogicEdge.Rising, true) is null &&
+              observed.AdjacentLogicEdge(a.HierarchicalName, 5, ObservedLogicEdge.Falling, true) == 10 &&
+              observed.AdjacentLogicEdge(a.HierarchicalName, 10, ObservedLogicEdge.Falling, false) is null &&
+              observed.AdjacentLogicEdge(a.HierarchicalName, 40, ObservedLogicEdge.Falling, false) == 10,
+            "S06 strict preview edge navigation skips unknowns and same-tick multiple events, respects aliases");
+        check(observed.AdjacentLogicEdge(bus.HierarchicalName, 0, ObservedLogicEdge.Rising, true) is null &&
+              observed.AdjacentLogicEdge("top.missing", 0, ObservedLogicEdge.Rising, true) is null &&
+              empty.AdjacentLogicEdge(a.HierarchicalName, 0, ObservedLogicEdge.Rising, true) is null &&
+              huge.AdjacentLogicEdge(a.HierarchicalName, max - 1, ObservedLogicEdge.Falling, true) == max &&
+              huge.AdjacentLogicEdge(a.HierarchicalName, max, ObservedLogicEdge.Falling, true) is null,
+            "S06 edge navigation refuses buses/missing signals and does not overflow at uint64 max");
+        var truncatedClock = WaveformPreviewIndex.Create(new StudioVcdTimeline("test-only/v1", catalog,
+            [new(0, a.HierarchicalName, "!", "0"),
+             new(5, a.HierarchicalName, "!", "1"),
+             new(10, a.HierarchicalName, "!", "0")], 50, Truncated: true));
+        check(truncatedClock.AdjacentLogicEdge(a.HierarchicalName, 0, ObservedLogicEdge.Rising, true) == 5 &&
+              truncatedClock.AdjacentLogicEdge(a.HierarchicalName, 5, ObservedLogicEdge.Falling, true) is null &&
+              truncatedClock.AdjacentLogicEdge(a.HierarchicalName, 50, ObservedLogicEdge.Rising, false) == 5,
+            "S06 truncated final tick is excluded, backward preview navigation from indexed tail is bounded");
+
+        object clockSession = new(), clockArtifact = new();
+        var clockCandidate = PreviewClockSelection.Capture(clockSession, 7, observed,
+            clockArtifact, alias.HierarchicalName, false);
+        check(clockCandidate is not null && clockCandidate.SignalName == alias.HierarchicalName &&
+              clockCandidate.IsCurrent(clockSession, 7, observed, clockArtifact, false) &&
+              !clockCandidate.IsCurrent(clockSession, 8, observed, clockArtifact, false) &&
+              !clockCandidate.IsCurrent(new object(), 7, observed, clockArtifact, false) &&
+              !clockCandidate.IsCurrent(clockSession, 7, observed, new object(), false) &&
+              !clockCandidate.IsCurrent(clockSession, 7, WaveformPreviewIndex.Create(observed.Source), clockArtifact, false) &&
+              !clockCandidate.IsCurrent(clockSession, 7, observed, clockArtifact, true),
+            "S06 explicit clock candidate requires exact session, revision, preview, artifact and current state");
+        check(PreviewClockSelection.Capture(clockSession, 7, observed, null, a.HierarchicalName, false) is null &&
+              PreviewClockSelection.Capture(clockSession, 7, observed, clockArtifact, bus.HierarchicalName, false) is null &&
+              PreviewClockSelection.Capture(clockSession, 7, observed, clockArtifact, "top.missing", false) is null &&
+              PreviewClockSelection.Capture(clockSession, 7, observed, clockArtifact, a.HierarchicalName, true) is null,
+            "S06 clock candidate cannot be inferred from a bus, missing association or stale publication");
+
         var denseEvents = Enumerable.Range(0, 1_000)
             .Select(i => new StudioVcdTransition((ulong)i, "top.a", "!", (i % 2).ToString()))
             .ToArray();
