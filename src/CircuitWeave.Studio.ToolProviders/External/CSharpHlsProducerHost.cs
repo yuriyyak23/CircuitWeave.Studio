@@ -369,8 +369,8 @@ public sealed class CSharpHlsRunApproval
 /// <summary>Successful output is temporary until the caller admits it through Studio's loader.</summary>
 public sealed class CSharpHlsProducerRun : IAsyncDisposable
 {
-    private int _kept;
-    private int _disposed;
+    // 0 = temporary, 1 = retained, 2 = disposed
+    private int _state;
     internal CSharpHlsProducerRun(string stageRoot, string publicationPath, byte[] producerReceipt,
         byte[] producerResponse, string? atomicReceiptSha256, CSharpHlsHostReceipt hostReceipt)
     { StageRoot = stageRoot; PublicationPath = publicationPath; ProducerReceipt = producerReceipt;
@@ -384,11 +384,15 @@ public sealed class CSharpHlsProducerRun : IAsyncDisposable
     public CSharpHlsHostReceipt HostReceipt { get; }
 
     /// <summary>Call only after StudioWorkspaceLoader and the producer receipt reader admit the publication.</summary>
-    public void KeepPublication() => Interlocked.Exchange(ref _kept, 1);
+    public void KeepPublication()
+    {
+        int previous = Interlocked.CompareExchange(ref _state, 1, 0);
+        if (previous == 2) throw new ObjectDisposedException(nameof(CSharpHlsProducerRun));
+    }
 
     public ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) == 0 && Volatile.Read(ref _kept) == 0)
+        if (Interlocked.Exchange(ref _state, 2) == 0)
             CSharpHlsProducerHost.RemoveStage(StageRoot);
         return ValueTask.CompletedTask;
     }

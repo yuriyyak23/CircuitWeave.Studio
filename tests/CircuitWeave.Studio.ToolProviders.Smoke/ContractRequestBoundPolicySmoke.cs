@@ -20,6 +20,7 @@ internal static class ContractRequestBoundPolicySmoke
 
     public static void Run()
     {
+        RunProducerLifetime();
         ContractCaptureBindingReceiptSmoke.Run();
         ContractTransitionResultSmoke.Run();
         ContractIncomingContextSmoke.Run();
@@ -101,6 +102,27 @@ internal static class ContractRequestBoundPolicySmoke
             StudioRunPolicyRouteStatus.LegacyStrictRouteSupported, "legacy omission preserved");
         Check(CSharpHlsRunPolicyCompatibility.AssessRoute((StudioCSharpHlsValidationMode)99) ==
             StudioRunPolicyRouteStatus.InvalidRequestedMode, "invalid mode cannot fall back");
+    }
+
+    private static void RunProducerLifetime()
+    {
+        // A nonexistent, unique stage keeps this lifetime test independent of runtime tools.
+        string Stage() => Path.Combine(Path.GetTempPath(), "cw-lifetime-" + Guid.NewGuid().ToString("N"));
+        var disposed = new CSharpHlsProducerRun(Stage(), "unused", [], [], null, null!);
+        disposed.DisposeAsync().GetAwaiter().GetResult();
+        bool refused = false;
+        try { disposed.KeepPublication(); }
+        catch (ObjectDisposedException) { refused = true; }
+        Check(refused, "disposed producer run cannot retain a removed publication");
+        var retained = new CSharpHlsProducerRun(Stage(), "unused", [], [], null, null!);
+        retained.KeepPublication();
+        retained.KeepPublication();
+        retained.DisposeAsync().GetAwaiter().GetResult();
+        retained.DisposeAsync().GetAwaiter().GetResult();
+        refused = false;
+        try { retained.KeepPublication(); }
+        catch (ObjectDisposedException) { refused = true; }
+        Check(refused, "disposed retained run cannot be retained again");
     }
 
     private static async Task CheckPreviewApprovalLifecycleAsync()

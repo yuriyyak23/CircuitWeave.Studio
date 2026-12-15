@@ -1,0 +1,7 @@
+  CircuitWeave.Studio.ToolProviders -> C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\src\CircuitWeave.Studio.ToolProviders\bin\Release\net11.0\CircuitWeave.Studio.ToolProviders.dll
+
+Сборка успешно завершена.
+    Предупреждений: 0
+    Ошибок: 0
+
+Прошло времени 00:00:05.98

@@ -56,3 +56,8 @@ Studio.Integration Release build passed with 0 warnings and 0 errors. Result pro
 
 [Build](../evidence/studio-uiv2-checks/20261216-packed-ports/build.txt) — 356 B, SHA-256 663582c5cfdce05c734e845a0573fffa7eee65430173e637d29c55768fba329c.
 [Full smoke](../evidence/studio-uiv2-checks/20261216-packed-ports/smoke.txt) — 107978 B, SHA-256 cbe8505297076c99fdbb683fadfa0e1c37c1e44ee956f72a05aad18354921c43. Executed the rebuilt ToolProviders.Smoke DLL without arguments.
+## 2026-12-16 — producer lifetime
+
+KeepPublication теперь атомарно удерживает временную публикацию или отклоняет уже освобождённый run с ObjectDisposedException. Повторный Keep до Dispose и повторный Dispose безопасны. Добавлены проверки обоих порядков вызова.
+
+SDK 11.0.101, Release, single-node, no-restore, SourceLink/analyzers/shared compilation disabled. Сборка ToolProviders, rebuild smoke и --csharp-hls-run-policy-smoke завершились с кодом 0. [Host build](../evidence/studio-uiv2-checks/20261216-producer-lifetime/host-build.txt) — 336 B, SHA-256 fc780765dfe14b2109ad1a37de7883e66c55d4e2b4654e71d4a18adebaca0545. [Smoke build](../evidence/studio-uiv2-checks/20261216-producer-lifetime/smoke-build.txt) — 356 B, SHA-256 241758344b176a63dcba24ef71c7a312c9a1f478435be19b7b551696155123f9. [Smoke](../evidence/studio-uiv2-checks/20261216-producer-lifetime/smoke.txt) — 82436 B, SHA-256 f0ad9fb445cfdc54b9462e936011483ba867ca8039362944f255e7596c4e825a.
