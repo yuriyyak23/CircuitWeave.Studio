@@ -324,6 +324,64 @@ internal static class PrototypeArtifactScopeChecks
             RtlHwirObservation.InspectedByteIdentity &&
             HwirGraphCapture.Inspect(wrongGraphOnly, 7).Capture is null,
             "HWIR byte observation is not the graph/top consistency check");
+        // Synthetic retained reader results: these do not exercise the v3
+        // decoder or establish a real source/HWIR/RTL mapping.
+        var location = new StudioCSharpHlsRtlLocation("src/m1.cs", 2, 3,
+            "result-node", "m1", "result", 1, 1);
+        var mappedRoot = root1 with { RtlMapping = "ExactLocationCandidate", ExactRtlLocation = location };
+        var mapped = shared with
+        {
+            CSharpHlsDesignIndex = idx with
+            { Schema = CSharpHlsDesignIndexReader.SchemaV3, Roots = [sharedRoot, mappedRoot] }
+        };
+        var mappedDoc = RtlWorkspaceProjection.From(mapped, 7).Single();
+        Check(mappedDoc.CanDisplay && mappedDoc.LocationObservation == RtlLocationObservation.ExactLocationCandidate &&
+            mappedDoc.LocationCandidate == location && mappedDoc.LocationObservationText.Contains("read-only"),
+            "retain one scoped v3 exact location as an unqualified read-only observation");
+        Check(RtlWorkspaceProjection.From(shared, 7).Single().LocationObservation == RtlLocationObservation.Unmapped &&
+            publicationWide.LocationObservation == RtlLocationObservation.Unscoped &&
+            publicationWide.LocationCandidate is null,
+            "unmapped and publication-wide states never invent a candidate");
+        var movedLocation = mapped with
+        {
+            CSharpHlsDesignIndex = mapped.CSharpHlsDesignIndex! with
+            { Roots = [sharedRoot, mappedRoot with { ExactRtlLocation = location with { RtlColumn = 2 } }] }
+        };
+        var movedDocs = RtlWorkspaceProjection.From(movedLocation, 7);
+        Check(movedDocs[0].Identity != mappedDoc.Identity &&
+            RtlArtifactSelection.Resolve(movedDocs, "fixture", 7, mappedDoc.Identity, false) is null &&
+            RtlWorkspaceProjection.DescribeScope(movedLocation, [mappedDoc], 7, false).StartsWith("Unavailable"),
+            "a changed retained endpoint retires old document identity even with identical bytes");
+        foreach (var unsupportedMap in new[]
+        {
+            mapped with { CSharpHlsDesignIndex = mapped.CSharpHlsDesignIndex! with
+                { Schema = CSharpHlsDesignIndexReader.SchemaV2 } },
+            mapped with { CSharpHlsDesignIndex = mapped.CSharpHlsDesignIndex! with
+                { Roots = [sharedRoot, mappedRoot with { ExactRtlLocation = null }] } },
+            mapped with { CSharpHlsDesignIndex = mapped.CSharpHlsDesignIndex! with
+                { Roots = [sharedRoot, mappedRoot with { RtlMapping = "Unmapped" }] } },
+            mapped with { CSharpHlsDesignIndex = mapped.CSharpHlsDesignIndex! with
+                { Roots = [sharedRoot, mappedRoot with { RtlMapping = "Future" }] } },
+            mapped with { CSharpHlsDesignIndex = mapped.CSharpHlsDesignIndex! with
+                { Roots = [sharedRoot, mappedRoot with { ExactRtlLocation = location with { RtlLine = 0 } }] } },
+            mapped with { Artifacts = mapped.Artifacts.Where(i => i.Artifact.Id != h1.Id).ToArray() }
+        })
+        {
+            var observation = RtlWorkspaceProjection.From(unsupportedMap, 7).Single();
+            Check(observation.CanDisplay && observation.LocationObservation == RtlLocationObservation.Unavailable &&
+                observation.LocationCandidate is null,
+                "inconsistent schema, status, endpoint or HWIR pin cannot display an exact location");
+        }
+        var unavailableRtl = mapped with { RtlPreviews = [] };
+        var unavailableDoc = RtlWorkspaceProjection.From(unavailableRtl, 7).Single();
+        Check(!unavailableDoc.CanDisplay && unavailableDoc.LocationObservation == RtlLocationObservation.Unavailable &&
+            unavailableDoc.LocationCandidate is null,
+            "missing decoded RTL preview prevents location presentation");
+        var siblingMapped = mapped with { SelectedCSharpHlsRootId = "zero", Graph = Graph("m0") };
+        var siblingDoc = RtlWorkspaceProjection.From(siblingMapped, 7).Single();
+        Check(siblingDoc.LocationObservation == RtlLocationObservation.Unmapped &&
+            siblingDoc.LocationCandidate is null && siblingDoc.Identity != mappedDoc.Identity,
+            "same RTL bytes in a sibling root cannot inherit the mapped endpoint");
         return count;
     }
 }
