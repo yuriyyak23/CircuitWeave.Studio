@@ -1299,6 +1299,37 @@ internal sealed class RtlWorkspacePage : Component<RtlPageProps>
                         ? Border(ScrollView(VStack(8,
                             TextBlock("EXACT IDENTITY").Bold().FontSize(11),
                             WorkspaceChrome.Line("Selected Core root", session.SelectedCSharpHlsRootId ?? "Not selected"),
+                            WorkspaceChrome.Line("Document root", selected?.Identity.SelectedRootId ?? "Not selected"),
+                            WorkspaceChrome.Line("Producer-reported top",
+                                UiSafetyPolicy.Preview(selected?.Identity.ProducerTop, 128)),
+                            WorkspaceChrome.Line("HWIR artifact (reported)",
+                                UiSafetyPolicy.Preview(selected?.Identity.HwirArtifactId, 128)),
+                            TextBlock(selected?.HwirObservationText ?? "HWIR byte identity unavailable")
+                                .FontSize(11).TextWrapping(TextWrapping.Wrap),
+                            TextBlock("Reported HWIR raw SHA-256").Bold().FontSize(11),
+                            TextBlock(UiSafetyPolicy.Preview(selected?.Identity.HwirSha256, 64))
+                                .FontFamily("Cascadia Mono").FontSize(10)
+                                .TextWrapping(TextWrapping.Wrap).IsTextSelectionEnabled(),
+                            TextBlock("Reported canonical HWIR SHA-256").Bold().FontSize(11),
+                            TextBlock(UiSafetyPolicy.Preview(selected?.Identity.CanonicalHwirSha256, 64))
+                                .FontFamily("Cascadia Mono").FontSize(10)
+                                .TextWrapping(TextWrapping.Wrap).IsTextSelectionEnabled(),
+                            WorkspaceChrome.Line("Design index",
+                                UiSafetyPolicy.Preview(selected?.Identity.DesignIndexSchema, 128)),
+                            TextBlock("Reported frozen snapshot SHA-256").Bold().FontSize(11),
+                            TextBlock(UiSafetyPolicy.Preview(selected?.Identity.SnapshotSha256, 64))
+                                .FontFamily("Cascadia Mono").FontSize(10)
+                                .TextWrapping(TextWrapping.Wrap).IsTextSelectionEnabled(),
+                            TextBlock("Reported companion SHA-256").Bold().FontSize(11),
+                            TextBlock(UiSafetyPolicy.Preview(selected?.Identity.CompanionSha256, 64))
+                                .FontFamily("Cascadia Mono").FontSize(10)
+                                .TextWrapping(TextWrapping.Wrap).IsTextSelectionEnabled(),
+                            TextBlock("Retained publication manifest SHA-256").Bold().FontSize(11),
+                            TextBlock(UiSafetyPolicy.Preview(selected?.Identity.PublicationManifestSha256, 64))
+                                .FontFamily("Cascadia Mono").FontSize(10)
+                                .TextWrapping(TextWrapping.Wrap).IsTextSelectionEnabled(),
+                            TextBlock("Byte identity is not a source/HWIR/RTL equivalence verdict.")
+                                .FontSize(11).TextWrapping(TextWrapping.Wrap),
                             WorkspaceChrome.Line("Artifact", selected?.Identity.ArtifactId),
                             WorkspaceChrome.Line("Revision", selected?.Identity.Revision.ToString()),
                             WorkspaceChrome.Line("Bytes", selected?.Size.ToString()),
