@@ -17,6 +17,11 @@ samples/HybridCPU/CSharpSample/sample-captured-sources.json -text !eol
 samples/ALU8080/artifacts/** -text !eol
 samples/ALU8080/experiment-manifest.json text eol=lf
 samples/ALU8080/studio.project.json text eol=lf
+samples/ALU8080/physical/sky130hd/*.sh text eol=lf
+samples/ALU8080/physical/sky130hd/*.py text eol=lf
+samples/ALU8080/physical/sky130hd/*.tcl text eol=lf
+samples/ALU8080/physical/sky130hd/*.sdc text eol=lf
+samples/ALU8080/physical/sky130hd/*.json text eol=lf
 # The pinned CIRCT candidate preserves its generated final blank line.
 samples/ALU8080/artifacts/candidate.sv whitespace=-blank-at-eof
 

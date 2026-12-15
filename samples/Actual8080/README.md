@@ -180,3 +180,8 @@ Windows runtime/tool pins matched. The nextpnr Python tree had 1 SHA mismatch am
 ## Launcher evidence paths · 2026-12-15
 
 The root containers and candidate index were refreshed after the b45 evidence manifest was recorded. The three historical byte sequences are preserved under `snapshots/20261210T173645206Z-b45dc39d2a104d29bce6efd348369ccd/root-refresh-preimage/`; their sizes and hashes match the unchanged b45 manifest. The Candidate and UIv2 launchers resolve those three evidence entries there and continue checking every manifest pin. Candidate separately validates the b107 index and containers. Both PowerShell `-VerifyOnly` checks exited 0. A subsequent Candidate launch reached the UIv2 host command, but Windows refused to start it with insufficient memory resources; native GUI acceptance remains `NotRun`. The Publication launcher still requires an admitted compatible publication and does not promote the evidence-only snapshot.
+
+
+## Open all stages in UIv2
+
+[Actual8080-AllStages.cwsolution](Actual8080-AllStages.cwsolution) opens the verified GetLow b107 candidate with Overview and all eight stage tabs. HWIR is initially selected. Stage visibility is independent of evidence availability. The candidate graph remains StructuralOnly, canonical HWIR is NotRun (HWI0301), and Source→RTL is Unmapped.

@@ -61,7 +61,9 @@ public static class CSharpHlsTransitionResultReader
             JsonElement root = document.RootElement;
             Fields(root, ["status", "code", "publication", "studioSnapshot", "snapshotDigest", "hwirSha256",
                 "requestSha256", "publicationStatus", "provenanceSha256", "rtlEmitted", "rtlSha256",
-                "independentlyVerified"]);
+                "independentlyVerified"], optionalField: "scheduleSha256");
+            if (root.TryGetProperty("scheduleSha256", out var schedule) && schedule.ValueKind != JsonValueKind.Null)
+                throw new InvalidDataException("Scheduled candidates require a schedule-aware reader.");
             Match(Text(root, "status", 32), "CandidateOnly", "stdout status");
             Match(Text(root, "code", 32), "CWHLS0000", "stdout code");
             // Path is untrusted display metadata. Validate bounded text and discard;
@@ -100,7 +102,9 @@ public static class CSharpHlsTransitionResultReader
                     "companionSha256", "producerImageSha256", "producerSourceSnapshotSha256",
                     "captureReceiptSha256", "matchedPackedStateSha256", "profileId", "transition", "writes",
                     "latencyCycles", "initiationInterval", "hwirSha256", "validatorDigest",
-                    "rtl", "rtlSha256", "emitter", "verification", "independentlyVerified"]);
+                    "rtl", "rtlSha256", "emitter", "verification", "independentlyVerified"], optionalField: "scheduleSha256");
+                if (record.TryGetProperty("scheduleSha256", out var evidenceSchedule) && evidenceSchedule.ValueKind != JsonValueKind.Null)
+                    throw new InvalidDataException("Unexpected transition schedule identity.");
                 bool packed = expected.Profile == StudioCSharpHlsTransitionProfile.DirectPacked;
                 Match(Text(record, "schema", 96), packed ? PackedSchema : ClockedSchema, "provenance schema");
                 Match(Text(record, "profileId", 96), packed ? PackedProfile : ClockedProfile, "transition profile");
@@ -128,6 +132,8 @@ public static class CSharpHlsTransitionResultReader
                 if (record.GetProperty("transition").ValueKind != JsonValueKind.Object ||
                     record.GetProperty("writes").ValueKind != JsonValueKind.Array)
                     throw new InvalidDataException("Malformed transition provenance containers.");
+                if (packed)
+                    ValidatePackedDescriptor(record.GetProperty("transition"));
                 evidence = StudioCSharpHlsTransitionEvidenceStatus.ProvenancePinsMatched;
             }
             return new(expected.Profile, publication, evidence, Sha(stdoutBytes), request, snapshot,
@@ -153,6 +159,73 @@ public static class CSharpHlsTransitionResultReader
             throw new InvalidDataException("Transition expected context is invalid.");
     }
 
+    private static void ValidatePackedDescriptor(JsonElement descriptor)
+    {
+        Fields(descriptor, ["schema", "moduleName", "semanticId", "clockPort", "resetPort", "resetBits",
+            "enablePort", "selection", "outputPorts"], optionalField: "registerControls");
+        string schema = Text(descriptor, "schema", 96);
+        bool mixedWidth = schema switch
+        {
+            "circuitweave.packed-transition/v1" => false,
+            "circuitweave.packed-transition/v2" => true,
+            _ => throw new InvalidDataException("Unknown packed transition descriptor schema.")
+        };
+        JsonElement selection = descriptor.GetProperty("selection");
+        Fields(selection, ["assemblyName", "sourcePath", "sourceSha256", "methodDocumentationId",
+            "stateOrdinal", "stateRefKind", "packedWidth", "fields"]);
+        _ = Hash(selection, "sourceSha256");
+        _ = Text(selection, "assemblyName", 512);
+        _ = Text(selection, "sourcePath", 4096);
+        _ = Text(selection, "methodDocumentationId", 2048);
+        Match(Text(selection, "stateRefKind", 16), "Ref", "packed state reference");
+        int width = selection.GetProperty("packedWidth").GetInt32();
+        if (width is < 1 or > 4096 || selection.GetProperty("stateOrdinal").GetInt32() < 0)
+            throw new InvalidDataException("Invalid packed state dimensions.");
+        JsonElement fields = selection.GetProperty("fields");
+        JsonElement outputs = descriptor.GetProperty("outputPorts");
+        bool hasControls = descriptor.TryGetProperty("registerControls", out JsonElement controls) &&
+            controls.ValueKind != JsonValueKind.Null;
+        if (fields.ValueKind != JsonValueKind.Array || fields.GetArrayLength() is < 1 or > 16 ||
+            outputs.ValueKind != JsonValueKind.Object || outputs.EnumerateObject().Count() != fields.GetArrayLength() ||
+            hasControls != mixedWidth)
+            throw new InvalidDataException("Invalid packed state layout.");
+        string? sharedReset = NullableText(descriptor, "resetBits", 64);
+        if (mixedWidth && sharedReset is not null || !mixedWidth && sharedReset is null)
+            throw new InvalidDataException("Invalid packed reset representation.");
+        if (hasControls && (controls.ValueKind != JsonValueKind.Object ||
+            controls.EnumerateObject().Count() != fields.GetArrayLength()))
+            throw new InvalidDataException("Invalid packed register controls.");
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var occupied = new bool[width];
+        foreach (JsonElement field in fields.EnumerateArray())
+        {
+            Fields(field, ["fieldName", "leastSignificantBit", "width"]);
+            string name = Text(field, "fieldName", 128);
+            int start = field.GetProperty("leastSignificantBit").GetInt32();
+            int size = field.GetProperty("width").GetInt32();
+            if (!names.Add(name) || start < 0 || size < 1 || size > 64 || start > width - size ||
+                !outputs.TryGetProperty(name, out _))
+                throw new InvalidDataException("Invalid packed field.");
+            for (int bit = start; bit < start + size; bit++)
+            {
+                if (occupied[bit]) throw new InvalidDataException("Overlapping packed fields.");
+                occupied[bit] = true;
+            }
+            _ = Text(outputs, name, 128);
+            string? reset = sharedReset;
+            if (hasControls)
+            {
+                if (!controls.TryGetProperty(name, out JsonElement control))
+                    throw new InvalidDataException("Missing packed register control.");
+                Fields(control, ["resetBits", "enablePort"]);
+                reset = Text(control, "resetBits", 64);
+                _ = NullableText(control, "enablePort", 128);
+            }
+            if (reset is null || reset.Length != size || reset.Any(bit => bit is not ('0' or '1')))
+                throw new InvalidDataException("Invalid packed register reset.");
+        }
+    }
+
     private static byte[] Freeze(ReadOnlySpan<byte> bytes, int limit)
     {
         if (bytes.Length < 1 || bytes.Length > limit)
@@ -165,12 +238,12 @@ public static class CSharpHlsTransitionResultReader
         new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false,
             AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
 
-    private static void Fields(JsonElement root, string[] fields)
+    private static void Fields(JsonElement root, string[] fields, string? optionalField = null)
     {
         if (root.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Expected transition object.");
         var missing = new HashSet<string>(fields, StringComparer.Ordinal);
         foreach (JsonProperty property in root.EnumerateObject())
-            if (!missing.Remove(property.Name))
+            if (!missing.Remove(property.Name) && !string.Equals(property.Name, optionalField, StringComparison.Ordinal))
                 throw new InvalidDataException("Unknown or duplicate transition field.");
         if (missing.Count != 0) throw new InvalidDataException("Missing transition field.");
     }

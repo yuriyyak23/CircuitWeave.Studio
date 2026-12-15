@@ -57,4 +57,39 @@ Run the positive check from a clean checkout. It refuses when any sample file di
 
 ## SKY130 HD sample inputs · 2026-12-15
 
-`physical/sky130hd/geometry-manifest.json` and `sample-virtual-clock.sdc` describe a diagnostic setup for `synthetic_selected_carry_alu`: 100 µm die, 5 µm core inset, 25% placement density and a 10 ns virtual clock. These are sample assumptions, not product timing or signoff constraints. Liberty, technology LEF, merged LEF and license bytes were reconstructed from local CRLF copies and match the original HybridCPU SKY130 HD lock lengths and SHA-256 exactly. Yosys and OpenROAD execution is `NotRun` until their complete pinned runtimes and execution prerequisites are available; no physical evidence or target qualification is claimed.
+`physical/sky130hd/geometry-manifest.json` and `sample-virtual-clock.sdc` describe a diagnostic setup for `synthetic_selected_carry_alu`: 100 µm die, 5 µm core inset, 25% placement density and a 10 ns virtual clock. These are sample assumptions, not product timing or signoff constraints. Liberty, technology LEF, merged LEF and license bytes were reconstructed from local CRLF copies and match the original HybridCPU SKY130 HD lock lengths and SHA-256 exactly. The 2026-12-15 run below records the current execution status.
+
+## SKY130 HD sample run · 2026-12-15
+
+The isolated Yosys 0.52 runtime matched all 304 file pins before execution. Two bounded CLI runs synthesized and mapped `synthetic_selected_carry_alu` with ABC and the pinned SKY130 HD typical-corner Liberty. The mapped design uses 42 cells of 14 library types. The sum of their Liberty areas is **332.8192 µm²**. The repeated mapped Verilog and statistics JSON matched byte for byte. The run remains `SyntheticOnly / CandidateOnly / NotAdmitted` and Source→RTL remains `Unmapped`. Actual `Ops.ADC` remains `NotEstablished`. The historical 131,072-vector simulation applies to the pinned RTL.
+
+The process-local `PATH` workaround restored WSL invocation from Codex PowerShell. Both registered distros are WSL 2 under WSL 3.0.5.0. The independent Ubuntu Snapshot signature and index checks established the exact `util-linux` archive used for `prlimit` and `setpriv`. The project runtime remains in an isolated staging directory.
+
+The exact OpenROAD package and its installed package files were verified. The historical 369-file closure lock is missing and resolved system dependencies differ from the historical Ubuntu package manifest. The combined preflight returned `Blocked` before tool execution. Floorplan, placement, routing and experimental STA are `NotRun`, with physical evidence `EvidenceUnavailable`. The Studio EDA runtime owner can unblock the run by supplying the original closure lock and matching isolated files. The standalone Studio area action hit its 20-second wall limit on both the available smoke build and a fresh build of the current ToolProviders smoke project. The mapped artifacts above came from the sample CLI boundary.
+
+The ordinary UIv2 loader accepted an isolated workspace with the pinned mapped JSON and passed 21 checks. A passive native UIv2 session displayed its unqualified structural summary of 1 module, 9 ports and 42 cells. The project still displayed `CandidateOnly / StructuralOnly` and the physical workspace showed no admitted receipt. The ancestor-directory symlink smoke remains skipped on this host.
+
+The [run receipt](physical/sky130hd/receipt-2026-12-15.json) records commands, exit codes, hashes, the mutation refusals and the remaining closure pins. The local [mapped Verilog](../../TempEnv/20261215-alu8080-sky130hd/yosys-run-r2/alu_mapped.v), [statistics](../../TempEnv/20261215-alu8080-sky130hd/yosys-run-r2/yosys-stat.json), [mapped JSON](../../TempEnv/20261215-alu8080-sky130hd/yosys-run-r2/alu_mapped.json) and [UIv2 workspace](../../TempEnv/20261215-alu8080-sky130hd/uiv2-mapped-workspace/studio.project.json) are under the ignored `TempEnv` tree.
+
+To replay the sample CLI on this checkout, use a fresh output directory and shorten `PATH` for the calling PowerShell process. From the repository root:
+
+```powershell
+$before = $env:Path
+try {
+    $env:Path = "$env:SystemRoot\System32;$env:ProgramFiles\dotnet"
+    $repo = '/mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main'
+    $runner = "$repo/samples/ALU8080/physical/sky130hd/run-alu-sky130hd-place-probe.sh"
+    $runtime = "$repo/TempEnv/yosys-wsl-runtime-audit"
+    $results = "$repo/TempEnv/alu-sky130hd-replay-$(Get-Date -Format yyyyMMddTHHmmss)"
+    wsl.exe -d Ubuntu --exec /usr/bin/env "CW_YOSYS_RUNTIME=$runtime" "CW_RESULT_DIR=$results" /bin/bash $runner --yosys-only
+} finally {
+    $env:Path = $before
+}
+```
+
+The `--all` mode uses `Ubuntu-24.04` and requires the original OpenROAD closure. `CW_OPENROAD_LOCK` and `CW_OPENROAD_RUNTIME` can point at isolated verified copies.
+
+
+## Physical Design module selection
+
+The [local Physical input workspace](../../TempEnv/20261215-alu8080-sky130hd/uiv2-physical-alu/studio.project.json) keeps the pinned testbench as experiment provenance and exposes only `alu-rtl` as design RTL. In SystemVerilog, select the line 2 module marker, then choose **Prepare selected module for Physical Design**. The resulting editable top hint is `synthetic_selected_carry_alu`. The loader passed 21 checks and the native Physical Design view displayed the expected artifact and top. The [follow-up record](../../TempEnv/20261215-alu8080-sky130hd/followup.json) includes the OpenROAD preflight refusal.

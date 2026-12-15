@@ -1,0 +1,591 @@
+{
+  "schema": "circuitweave.synthetic-alu-sky130hd-sample-receipt/v1",
+  "date": "2026-12-15",
+  "repositoryHead": "ccc735105a19b41dbc4e2440febcb20e935041af",
+  "scope": "SyntheticOnly",
+  "qualification": "CandidateOnly",
+  "admission": "NotAdmitted",
+  "graphTrust": "StructuralOnly",
+  "sourceToRtl": "Unmapped",
+  "actualOpsAdc": "NotEstablished",
+  "top": "synthetic_selected_carry_alu",
+  "stages": {
+    "yosysSynthesis": "CompletedUnqualified",
+    "sky130hdLibertyMapping": "CompletedUnqualified",
+    "openroadPreflight": "Blocked",
+    "floorplan": "NotRun",
+    "placement": "NotRun",
+    "routing": "NotRun",
+    "sampleSta": "NotRun",
+    "physicalEvidence": "EvidenceUnavailable",
+    "signoff": "NotRun"
+  },
+  "priorSimulation": {
+    "vectors": 131072,
+    "outputs": [
+      "result",
+      "cy",
+      "ac",
+      "z",
+      "s",
+      "p"
+    ],
+    "manifest": {
+      "path": "samples/ALU8080/experiment-manifest.json",
+      "bytes": 2634,
+      "sha256": "ec20a6c6eae4e9512667fe000291732a969537aedced44a78baea9ebd2c26019"
+    },
+    "newExecution": "NotRun"
+  },
+  "host": {
+    "windowsHost": "Windows 10.0.26300.10253, AMD64, PowerShell 7.6.9, session 1, non-elevated",
+    "wsl": "3.0.5.0",
+    "kernel": "6.18.58.1-1",
+    "distributions": [
+      {
+        "name": "Ubuntu",
+        "release": "26.04.1 LTS",
+        "wslArchitecture": 2
+      },
+      {
+        "name": "Ubuntu-24.04",
+        "release": "24.04.5 LTS",
+        "wslArchitecture": 2
+      }
+    ]
+  },
+  "wslAccess": {
+    "status": "RestoredWithProcessLocalPath",
+    "observedCause": "Inherited PATH of 32638 characters reproduces native creation error 8 for whoami.exe and wsl.exe. Reducing the parent PowerShell PATH restores both. Restoring the inherited PATH reproduces error 8 for whoami.exe.",
+    "pathChars": {
+      "process": 32638,
+      "userRegistry": 30762,
+      "machineRegistry": 398
+    },
+    "nativeError": 8,
+    "aBa": [
+      "original:error 8",
+      "short PATH:exit 0",
+      "restored PATH:error 8"
+    ],
+    "readOnlyLogs": "Queried System events showed no Event 2004 or matching WSL/Hyper-V failure. Hyper-V Compute channels denied the non-elevated session.",
+    "temporaryPowerShellPath": "C:\\Windows\\System32;C:\\Program Files\\dotnet",
+    "log": {
+      "path": "TempEnv/20261215-alu8080-sky130hd/wsl-path-ab-a.log",
+      "bytes": 1129,
+      "sha256": "b4bcf4f93f1f045c8780dae8f5af0757e48aa8f7bcc625da1832c4ad156459fc"
+    }
+  },
+  "inputs": [
+    {
+      "path": "samples/ALU8080/artifacts/candidate.sv",
+      "bytes": 1557,
+      "sha256": "27e8525b81d98d2c0d1c957714485936537ab7695963cd0081b031012d65caa3"
+    },
+    {
+      "path": "samples/ALU8080/physical/sky130hd/sample-virtual-clock.sdc",
+      "bytes": 444,
+      "sha256": "7b0b8b4c13848122c43da8d14fb4e9a2924d923f1f1c84fcb81ad7acefa05ed4"
+    },
+    {
+      "path": "samples/ALU8080/physical/sky130hd/sky130_fd_sc_hd__tt_025C_1v80.lib",
+      "bytes": 12800135,
+      "sha256": "ec0e1067a35c8bf20b11e58d1e8ac53326067e4dac84a125cc1b917a3518d0d9"
+    },
+    {
+      "path": "samples/ALU8080/physical/sky130hd/tech.lef",
+      "bytes": 18031,
+      "sha256": "8e99b4e8b016db0713029ebcae6b2cc2aedd9c2c49682e2f23521dd0b1a2085e"
+    },
+    {
+      "path": "samples/ALU8080/physical/sky130hd/cells.lef",
+      "bytes": 2258431,
+      "sha256": "44180aaa0068b1fcb0789f128b090304c01ad48f511d3f7afa66c90b3e176ec5"
+    },
+    {
+      "path": "samples/ALU8080/physical/sky130hd/LICENSE.txt",
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "samples/ALU8080/physical/sky130hd/geometry-manifest.json",
+      "bytes": 3428,
+      "sha256": "4c008ac9977e609f0d1e04cc013d7f5d7d810f6fb7ecb873b954b7ca0e8e8f16"
+    },
+    {
+      "path": "samples/ALU8080/physical/sky130hd/run-alu-sky130hd-place-probe.sh",
+      "bytes": 4600,
+      "sha256": "65edd457d5f460e01f6ed02ffbc2a4f2640d3b32b95660e73b0c6fa7d1fd3bb3"
+    },
+    {
+      "path": "samples/ALU8080/physical/sky130hd/verify-alu-sky130hd-inputs.py",
+      "bytes": 5283,
+      "sha256": "ad60ccea6bb1011f0bd87279b20d1e1198803010440c8bc3df97749458851487"
+    },
+    {
+      "path": "samples/ALU8080/physical/sky130hd/alu-sky130hd-place-probe.tcl",
+      "bytes": 599,
+      "sha256": "31d4b5038c227cf1c10df02b02ff15ee0e10623fbb56c6a8a2f268fa753a1c11"
+    },
+    {
+      "path": "samples/HybridCPU/physical-experiment/asic/sky130hd/lock.json",
+      "bytes": 1658,
+      "sha256": "15034e9048a84e60c563be39fd01c95ab3f0ce47b71779ee68a45e30a6c01f95"
+    }
+  ],
+  "yosys": {
+    "runtimeStatus": "VerifiedIsolated",
+    "stagedPath": "TempEnv/yosys-wsl-runtime-audit",
+    "version": "Yosys 0.52 (git sha1 fee39a3284c90249e1d9684cf6944ffbbcbb8f90)",
+    "expectedFileCount": 304,
+    "exactFileCount": 304,
+    "exactTotalBytes": 110793001.0,
+    "initialLocal": {
+      "direct": 27,
+      "crlfToLf": 259,
+      "absent": 18
+    },
+    "originalLocalAudit": {
+      "path": "TempEnv/yosys-wsl-runtime-audit/audit.json",
+      "bytes": 70719,
+      "sha256": "f7b309c6d69f616cb4e708b9e6e199c7fae144987f3e471e416ef077ed89bf4c"
+    },
+    "fullAudit": {
+      "path": "TempEnv/20261215-alu8080-sky130hd/Ubuntu-final-yosys-audit.json",
+      "bytes": 259128,
+      "sha256": "08c7506cb896b8db441b24ca3d2c9a2e33eee54ea4f5ab176d70103c7e8acf46"
+    },
+    "lock": {
+      "path": "samples/HybridCPU/yosys-wsl-runtime.lock.json",
+      "bytes": 51076,
+      "sha256": "a08b8e580c9acb7ea1d33a032facba367c1d1f7372b39dfd97b02af676f31bfb"
+    },
+    "canonicalLfLockSha256": "58f8164fd2df472bf7407a838a0edf0eded88cfe51cfc9c3e0e9435a2a30e4e3",
+    "executable": {
+      "path": "TempEnv/yosys-wsl-runtime-audit/usr/bin/yosys",
+      "bytes": 18031176,
+      "sha256": "30aa795bec7533dac08bad56309edb6ac70dd33f017c28082d3c1dae1012112f"
+    },
+    "abc": {
+      "path": "TempEnv/yosys-wsl-runtime-audit/usr/bin/yosys-abc",
+      "bytes": 13279944,
+      "sha256": "21869d0f63b6a2962ad7e54044e7a694f6cc392db6443ad7bf70cdb8ad6ca16a"
+    },
+    "bwrap": {
+      "path": "TempEnv/yosys-wsl-runtime-audit/usr/bin/bwrap",
+      "bytes": 80424,
+      "sha256": "523da3e7399044be5163aee6f57a77a6bef7454376e28f0a0627920bae1b76b6"
+    },
+    "cgroupHelper": {
+      "path": "TempEnv/yosys-wsl-runtime-audit/usr/bin/cw-cgroup-dir",
+      "bytes": 822800,
+      "sha256": "3951e8dda3a65d97661d93f6ce8bb1fc4b59ad63464525e7e203ea87a9182ece"
+    },
+    "runNobody": {
+      "path": "TempEnv/yosys-wsl-runtime-audit/usr/bin/cw-run-nobody",
+      "bytes": 831512,
+      "sha256": "9e2d4cd50a7a5c4fd104748964e52d4c0720f7c60bfb4c1541d5dafb4a9f2179"
+    },
+    "prlimit": {
+      "path": "TempEnv/yosys-wsl-runtime-audit/usr/bin/prlimit",
+      "bytes": 27616,
+      "sha256": "cb28811cb3902773c1a0f3ac0ea554c7a1e232724e9d4cae055ede54b65a7bc4"
+    },
+    "setpriv": {
+      "path": "TempEnv/yosys-wsl-runtime-audit/usr/bin/setpriv",
+      "bytes": 47576,
+      "sha256": "86965a019d37dc11d176ce8cbe9f5f5f8f37027c95e03cb4a8cad4c73d940993"
+    },
+    "recoveredHelper": {
+      "gcc": "13.3.0-6ubuntu2~24.04.1",
+      "command": "gcc -static-pie -O2 wsl-run-nobody.c -o cw-run-nobody"
+    },
+    "utilLinux": {
+      "version": "2.41.3-3ubuntu2.2",
+      "snapshot": "20260915T000000Z",
+      "archive": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/util-linux_2.41.3-3ubuntu2.2_amd64.deb",
+        "bytes": 1069858,
+        "sha256": "11fd410b1d3797b1e9127b68302160213c15e1553745fb6982e270b1e32d1f2a"
+      },
+      "signatureKey": "F6ECB3762474EDA9D21B7022871920D1991BC93C",
+      "signatureAndIndexStatus": "Verified"
+    },
+    "boundary": "Pinned loader, prlimit and bwrap. Read-only runtime/inputs, separate output mount, unshared namespaces, uid/gid 65534, capabilities dropped. CLI limits: 180 s wall/CPU, 4 GiB address space, 100 MiB per file, process limit 32. The Studio area action has its own wall limit.",
+    "synthScript": "read_verilog -sv /input/candidate.sv; hierarchy -check -top synthetic_selected_carry_alu; synth -top synthetic_selected_carry_alu -noabc; check -assert; dfflibmap -liberty /input/sky130_fd_sc_hd__tt_025C_1v80.lib; abc -liberty /input/sky130_fd_sc_hd__tt_025C_1v80.lib; clean; tee -q -o /output/yosys-stat.json stat -top synthetic_selected_carry_alu -liberty /input/sky130_fd_sc_hd__tt_025C_1v80.lib -json; write_verilog -noattr -noexpr /output/alu_mapped.v; write_json /output/alu_mapped.json",
+    "metrics": {
+      "mappedInstances": 42,
+      "libertyCellTypes": 14,
+      "libertyAreaUm2": 332.8192,
+      "modules": 1,
+      "ports": 9
+    },
+    "repeatVerilogAndStatistics": "ByteIdentical",
+    "outputs": [
+      {
+        "path": "TempEnv/20261215-alu8080-sky130hd/yosys-run-r1/alu_mapped.v",
+        "bytes": 4622,
+        "sha256": "480e53be0e189a2730d6a74b02110460f54e7423f10f52361d1cd230fd0c3f63"
+      },
+      {
+        "path": "TempEnv/20261215-alu8080-sky130hd/yosys-run-r1/yosys-stat.json",
+        "bytes": 2337,
+        "sha256": "7a532eb909b9ded1329477d2ee05c2eade2052a562e8d0e1281af03dbff81e53"
+      },
+      {
+        "path": "TempEnv/20261215-alu8080-sky130hd/yosys-run-r2/alu_mapped.v",
+        "bytes": 4622,
+        "sha256": "480e53be0e189a2730d6a74b02110460f54e7423f10f52361d1cd230fd0c3f63"
+      },
+      {
+        "path": "TempEnv/20261215-alu8080-sky130hd/yosys-run-r2/yosys-stat.json",
+        "bytes": 2337,
+        "sha256": "7a532eb909b9ded1329477d2ee05c2eade2052a562e8d0e1281af03dbff81e53"
+      },
+      {
+        "path": "TempEnv/20261215-alu8080-sky130hd/yosys-run-r2/alu_mapped.json",
+        "bytes": 21514,
+        "sha256": "9e2722a25c26d5085d9705813dd7216ca18c131c579f709196b9344421bcf946"
+      },
+      {
+        "path": "TempEnv/20261215-alu8080-sky130hd/yosys-run-r2/yosys.log",
+        "bytes": 33670,
+        "sha256": "47453abe9cf4a3438aef3c7d01fb6e3769feb92209c6b866f717f8e3ec3b8813"
+      },
+      {
+        "path": "TempEnv/20261215-alu8080-sky130hd/yosys-run-r2/yosys-version.log",
+        "bytes": 63,
+        "sha256": "239d92e36e753a9dff4e79d97878ed5d55304b675d411895ec57508bc134e28e"
+      }
+    ],
+    "studioAreaHost": {
+      "status": "Blocked",
+      "reason": "20-second wall limit in both the prior and rebuilt current smoke executable",
+      "owner": "Studio ToolProviders",
+      "condition": "Identify the host phase hitting its existing wall deadline and rerun with the same exact isolated runtime and unchanged policy."
+    }
+  },
+  "openroad": {
+    "runtimeStatus": "Blocked",
+    "packageStatus": "VerifiedExact",
+    "versionFromPackageMetadata": "26Q2-1164-g08f67ee5ec",
+    "packageLock": {
+      "path": "samples/HybridCPU/physical-experiment/asic/openroad-runtime.lock.json",
+      "bytes": 2098,
+      "sha256": "b7d841e9d95669559501628caaf3f2d0a7cae415b50da3b0c36fdf189d29f4a4"
+    },
+    "archive": {
+      "path": "TempEnv/20261215-alu8080-sky130hd/openroad_26Q2-1164-g08f67ee5ec_amd64-ubuntu-24.04.deb",
+      "bytes": 63800256,
+      "sha256": "f3f1eeaa18f327503f72cc45dcef5b1514ec2e89726ec53b4553bf4f951168a3"
+    },
+    "url": "https://vaultlink.precisioninno.com/api/releases/26Q2-1164-g08f67ee5ec/openroad_26Q2-1164-g08f67ee5ec_amd64-ubuntu-24.04.deb/download",
+    "installedBinary": {
+      "path": "/usr/bin/openroad",
+      "bytes": 89508784,
+      "sha256": "fcd7dcfc37d329bd43a7ede75805319a2e70e6879da11d42b4fd1c2e50e645c3"
+    },
+    "license": {
+      "path": "/usr/share/doc/openroad/copyright",
+      "bytes": 1564,
+      "sha256": "e4c62605dedc27267ba0b1b987f6f86355b4e20362ebdeb07a59a792a260d29b"
+    },
+    "archivePackageInventory": {
+      "path": "TempEnv/20261215-alu8080-sky130hd/openroad-archive-inventory.json",
+      "bytes": 3082733,
+      "sha256": "6b1357d8269f530bd884d783e25f8ef877b7697bb3420d22d7d28b5fa87c0b03"
+    },
+    "packageFileInventoryCounts": {
+      "entries": 12837,
+      "regularFiles": 11484,
+      "installedRegularFileDrift": 0,
+      "symlinkDrift": 0
+    },
+    "packageBaseline": {
+      "manifest": {
+        "path": "samples/HybridCPU/physical-experiment/asic/openroad-ubuntu-24.04-packages.json",
+        "bytes": 66798,
+        "sha256": "647d7613294d6f569085d1fc667098e84100b69d68cacfd1c7d6a1bbd9e69e39"
+      },
+      "verifiedCanonicalLfSha256": "2c302b879968fe4114583c0e6ecb15dde259705cdf5741ba9696c5c48c58b844",
+      "expected": 570,
+      "observed": 726,
+      "changed": 89,
+      "extra": 156,
+      "missing": 0,
+      "delta": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/openroad-package-delta.json",
+        "bytes": 22774,
+        "sha256": "ee572a702bccc9b304a712e0b848ccfc74d0aaabf5269470ac52bae1327b7a9f"
+      }
+    },
+    "observed": {
+      "elfPaths": 133,
+      "coveredByPinnedDeb": 90,
+      "unresolvedAtLdd": 0,
+      "knownVersionDriftPaths": 10,
+      "ownershipNotResolvedByInitialQuery": 2,
+      "tclFiles": 320,
+      "inventory": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/openroad-observed-dependencies.json",
+        "bytes": 135474,
+        "sha256": "759a8894c44fd38de1caf3edb328bf91a5869c3e6688d70d776a21a9e6ff8ecd"
+      },
+      "classification": "ComputedLiveInventory"
+    },
+    "expectedClosure": {
+      "fileCount": 369,
+      "bytes": 232526881,
+      "lockFileSha256": "7d2face7158f70c352d9c69b4828a072d806edba6ae92e6c0938809d794d938b",
+      "identitySha256": "3e470fdfcefd4a55c7ca7c03dc4461e53c927ad1d52cfba0ed9035531d7da4d3",
+      "expectedPath": "samples/HybridCPU/physical-experiment/asic/openroad-wsl-runtime.lock.json",
+      "status": "EvidenceUnavailable"
+    },
+    "olderSampleRunnerLockSha256": "7b5e67856fed8b2b92456840a371c13f601af2a28602d09bac5e6ce087f50b18",
+    "blockerOwner": "Studio EDA runtime custodian",
+    "repeatCondition": "Recover the independently pinned 369-file closure lock and exact runtime bytes. Stage and verify them in Ubuntu-24.04 before rerunning the combined probe."
+  },
+  "negativeCases": [
+    {
+      "input": "one-bit mutation in a copy of the exact 444-byte SDC",
+      "status": "Refused",
+      "exitCode": 1,
+      "resultDirectoryCreated": false
+    },
+    {
+      "input": "one-bit mutation at byte offset 100 in a copy of bwrap",
+      "status": "Refused",
+      "exitCode": 1,
+      "resultDirectoryCreated": false
+    },
+    {
+      "input": "missing independently pinned OpenROAD closure lock",
+      "status": "Blocked",
+      "exitCode": 1,
+      "resultDirectoryCreated": false
+    }
+  ],
+  "uiV2": {
+    "ordinaryLoader": "Passed",
+    "ordinaryLoaderChecks": 21,
+    "ancestorDirectorySymlinkProbe": "Skipped",
+    "isolatedWorkspace": {
+      "path": "TempEnv/20261215-alu8080-sky130hd/uiv2-mapped-workspace/studio.project.json",
+      "bytes": 4376,
+      "sha256": "7c5d22ef579abfa54254d71343606412069a840be319cd7b1fca50213dde33f8"
+    },
+    "nativePassive": "Observed",
+    "nativePreview": "Unqualified Yosys JSON structural summary: 1 module, 9 ports, 42 cells",
+    "nativeEvidence": {
+      "path": "TempEnv/20261215-alu8080-sky130hd/uiv2-mapped-native.txt",
+      "bytes": 1277,
+      "sha256": "560c4494d695df623297d2126c1bb843339c0bc9089d758623d8e39934baf8db"
+    },
+    "nativeLaunch": "CircuitWeave.Studio.UIv2.exe --project <absolute path to the isolated studio.project.json>",
+    "nativeAppHost": {
+      "path": "src/CircuitWeave.Studio.UIv2/bin/x64/Debug/net11.0-windows10.0.22621.0/win-x64/CircuitWeave.Studio.UIv2.exe",
+      "bytes": 223744,
+      "sha256": "7f76315f86b6727ecf5ab7f188801cca7522183ba9266b815489981f1c098e53"
+    },
+    "nativeInteractiveEdaAcceptance": "NotRun",
+    "nativeProcessState": "Running in its isolated project at end of visual check"
+  },
+  "commands": {
+    "wslVersion": {
+      "command": "wsl.exe --version",
+      "exitCode": 0
+    },
+    "wslList": {
+      "command": "wsl.exe --list --verbose",
+      "exitCode": 0
+    },
+    "wslUbuntu": {
+      "command": "wsl.exe -d Ubuntu --exec /usr/bin/id",
+      "exitCode": 0
+    },
+    "wslNoble": {
+      "command": "wsl.exe -d Ubuntu-24.04 --exec /usr/bin/id",
+      "exitCode": 0
+    },
+    "yosysLiveUbuntu": {
+      "command": "wsl.exe -d Ubuntu --exec /usr/bin/python3 /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd/audit-yosys.py /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/yosys-wsl-runtime-audit /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd Ubuntu",
+      "exitCode": 0,
+      "log": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/Ubuntu-yosys-audit.log",
+        "bytes": 1140,
+        "sha256": "93ead6541078644a4845543bc491150c3afcf469b0ea4e391b8f53a9a411108a"
+      }
+    },
+    "yosysLiveNoble": {
+      "command": "wsl.exe -d Ubuntu-24.04 --exec /usr/bin/python3 /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd/audit-yosys.py /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/yosys-wsl-runtime-audit /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd Ubuntu-24.04",
+      "exitCode": 0,
+      "log": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/Ubuntu-24.04-yosys-audit.log",
+        "bytes": 130,
+        "sha256": "802ebaf7de0ca7301c744957b93d72450b16dc3d0561d6b235e2d6a7d48e7656"
+      }
+    },
+    "yosysHelper": {
+      "command": "wsl.exe -d Ubuntu-24.04 --exec /bin/bash /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd/rebuild-yosys-helper.sh /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd",
+      "exitCode": 0,
+      "log": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/rebuild-yosys-helper.log",
+        "bytes": 1256,
+        "sha256": "ff1343f9ae03143d16ba0d9ca6c47ba22302f1e8df54fc3456c7b984dc443468"
+      }
+    },
+    "ubuntuSnapshot": {
+      "command": "wsl.exe -d Ubuntu --exec /usr/bin/python3 /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd/verify-ubuntu-snapshot.py /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd",
+      "exitCode": 0,
+      "log": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/util-linux-snapshot-signature.log",
+        "bytes": 791,
+        "sha256": "35cfed4c5c2ba5cf23a0d826b1166937eb2fe225ce0ae723c276afbf9dae2e97"
+      }
+    },
+    "exactToolsFromUtilLinux": {
+      "command": "wsl.exe -d Ubuntu --exec /bin/bash /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd/check-util-linux-archives.sh /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd",
+      "exitCode": 0,
+      "log": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/util-linux-candidates.log",
+        "bytes": 1130,
+        "sha256": "0d208dcee7d4759f8eeb86375a1883c9d9b7fa611a9193cc72ab86953d2dfb47"
+      }
+    },
+    "yosysFinal": {
+      "command": "wsl.exe -d Ubuntu --exec /usr/bin/python3 /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd/audit-yosys.py /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/yosys-wsl-runtime-audit /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd Ubuntu-final",
+      "exitCode": 0,
+      "log": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/yosys-final-audit.log",
+        "bytes": 31,
+        "sha256": "e2e8d69851ce8da0c77d442fb5b1519757527ad363d8d796ed66834456aed907"
+      }
+    },
+    "openroadProvenance": {
+      "command": "wsl.exe -d Ubuntu-24.04 --exec /usr/bin/python3 /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd/audit-openroad.py /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd",
+      "exitCode": 0,
+      "log": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/openroad-archive-audit.log",
+        "bytes": 1610,
+        "sha256": "923a9d4462006b89b143528945c8343e193aa1111aaae1df3d77505f3bd0734b"
+      }
+    },
+    "runnerSyntax": {
+      "command": "wsl.exe -d Ubuntu-24.04 --exec /bin/bash -n /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/ALU8080/physical/sky130hd/run-alu-sky130hd-place-probe.sh",
+      "exitCode": 0
+    },
+    "inputs": {
+      "command": "wsl.exe -d Ubuntu-24.04 --exec /bin/bash /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/ALU8080/physical/sky130hd/run-alu-sky130hd-place-probe.sh --verify-inputs",
+      "exitCode": 0,
+      "log": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/alu-inputs.log",
+        "bytes": 620,
+        "sha256": "6ce7885a2917d80df85ae6e3fb0b67a877d2d96c8a15e807c6d192674c42b6d1"
+      }
+    },
+    "mutatedSdc": {
+      "command": "wsl.exe -d Ubuntu-24.04 --exec /usr/bin/env CW_SDC_PATH=/mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd/bad-sample-virtual-clock.sdc /bin/bash /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/ALU8080/physical/sky130hd/run-alu-sky130hd-place-probe.sh --verify-inputs",
+      "exitCode": 1,
+      "log": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/alu-inputs-negative.log",
+        "bytes": 153,
+        "sha256": "2646ae8cfb82678edac5028aca40cf831bf45c36d35dddc040f9a537813fafcc"
+      }
+    },
+    "yosysRun1": {
+      "command": "wsl.exe -d Ubuntu --exec /usr/bin/env CW_YOSYS_RUNTIME=/mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/yosys-wsl-runtime-audit CW_RESULT_DIR=/mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd/yosys-run-r1 /bin/bash /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/ALU8080/physical/sky130hd/run-alu-sky130hd-place-probe.sh --yosys-only",
+      "exitCode": 0,
+      "log": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/yosys-run-r1.log",
+        "bytes": 721,
+        "sha256": "75d351d69dd9be1a97d8d421a0f28c298de790dec668292302b33ac92a6168ea"
+      }
+    },
+    "yosysRun2": {
+      "command": "wsl.exe -d Ubuntu --exec /usr/bin/env CW_YOSYS_RUNTIME=/mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/yosys-wsl-runtime-audit CW_RESULT_DIR=/mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd/yosys-run-r2 /bin/bash /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/ALU8080/physical/sky130hd/run-alu-sky130hd-place-probe.sh --yosys-only",
+      "exitCode": 0,
+      "log": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/yosys-run-r2.log",
+        "bytes": 721,
+        "sha256": "75d351d69dd9be1a97d8d421a0f28c298de790dec668292302b33ac92a6168ea"
+      }
+    },
+    "openroadPrerequisiteRefusal": {
+      "command": "wsl.exe -d Ubuntu-24.04 --exec /usr/bin/env CW_YOSYS_RUNTIME=/mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/yosys-wsl-runtime-audit CW_RESULT_DIR=/mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd/openroad-refused /bin/bash /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/ALU8080/physical/sky130hd/run-alu-sky130hd-place-probe.sh --all",
+      "exitCode": 1,
+      "log": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/openroad-refused.log",
+        "bytes": 846,
+        "sha256": "2467f0f35cab186ccfcb0fdffac6af84ab1295d2729b19a529928acd74850688"
+      }
+    },
+    "mutatedYosysRuntime": {
+      "command": "wsl.exe -d Ubuntu --exec /usr/bin/env CW_YOSYS_RUNTIME=/mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd/bad-runtime CW_RESULT_DIR=/mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/TempEnv/20261215-alu8080-sky130hd/yosys-pin-refused /bin/bash /mnt/c/Users/Yuriy/Desktop/CircuitWeave-Studio-main/samples/ALU8080/physical/sky130hd/run-alu-sky130hd-place-probe.sh --yosys-only",
+      "exitCode": 1,
+      "log": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/yosys-pin-refused.log",
+        "bytes": 770,
+        "sha256": "14d8246f6a95082991cfcbb22fa294c7c4dd4df5d87ead75715c3c2f6a6ef7b3"
+      }
+    },
+    "originalUiLoader": {
+      "command": "dotnet run --configuration Release --no-restore --project tests/CircuitWeave.Studio.UIv2.Smoke/CircuitWeave.Studio.UIv2.Smoke.csproj -- --synthetic-alu-ordinary-import samples/ALU8080/studio.project.json",
+      "exitCode": 0,
+      "log": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/uiv2-loader.log",
+        "bytes": 9096,
+        "sha256": "942744bf6c37a861d49d1cf4b678c113ef5430a021e74d3e3f057167cd797d22"
+      }
+    },
+    "mappedUiLoader": {
+      "command": "dotnet tests/CircuitWeave.Studio.UIv2.Smoke/bin/Release/net11.0/CircuitWeave.Studio.UIv2.Smoke.dll --synthetic-alu-ordinary-import TempEnv/20261215-alu8080-sky130hd/uiv2-mapped-workspace/studio.project.json",
+      "exitCode": 0,
+      "log": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/uiv2-mapped-loader-r2.log",
+        "bytes": 134,
+        "sha256": "a39949daf410ef907891f600e4a6ec779f7ec71940992b169a980f011feb4589"
+      }
+    },
+    "studioYosysHostReplay": {
+      "command": "dotnet tests/CircuitWeave.Studio.ToolProviders.Smoke/bin/Release/net11.0/CircuitWeave.Studio.ToolProviders.Smoke.dll --yosys-wsl-sky130-area-experiment TempEnv/20261215-alu8080-sky130hd/external-tools-alu.local.json samples/ALU8080/artifacts/candidate.sv synthetic_selected_carry_alu TempEnv/20261215-alu8080-sky130hd/physical-experiment/asic/alu-yosys-host-stat.json",
+      "exitCode": -532462766,
+      "log": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/yosys-studio-host-replay.log",
+        "bytes": 429,
+        "sha256": "1a380751fa9a89231e131f400dc988cbb9c51155355203ecd9c890c3190bea4e"
+      }
+    },
+    "studioYosysCurrent": {
+      "command": "dotnet tests/CircuitWeave.Studio.ToolProviders.Smoke/bin/Release/net11.0/CircuitWeave.Studio.ToolProviders.Smoke.dll --yosys-wsl-sky130-area-experiment TempEnv/20261215-alu8080-sky130hd/external-tools-alu.local.json samples/ALU8080/artifacts/candidate.sv synthetic_selected_carry_alu TempEnv/20261215-alu8080-sky130hd/physical-experiment/asic/alu-yosys-host-stat.json",
+      "exitCode": -532462766,
+      "log": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/yosys-studio-host-current.log",
+        "bytes": 429,
+        "sha256": "1a380751fa9a89231e131f400dc988cbb9c51155355203ecd9c890c3190bea4e"
+      }
+    },
+    "studioYosysBuild": {
+      "command": "dotnet build tests/CircuitWeave.Studio.ToolProviders.Smoke/CircuitWeave.Studio.ToolProviders.Smoke.csproj --configuration Release --no-restore --disable-build-servers -m:1 -p:UseSharedCompilation=false",
+      "exitCode": 0,
+      "log": {
+        "path": "TempEnv/20261215-alu8080-sky130hd/yosys-studio-host-build-r2.log",
+        "bytes": 1740,
+        "sha256": "6a96d2e435cbe21d748a39b131dfbd4217d52ac98d87baec458eeadb2cafa8f1"
+      }
+    },
+    "aluGitIntegrity": {
+      "command": "python tests/ALU8080GitIntegrity/verify_git_manifest_integrity.py",
+      "exitCode": 0,
+      "checkedFiles": 14
+    },
+    "aluGitIntegrityNegative": {
+      "command": "python tests/ALU8080GitIntegrity/verify_git_manifest_integrity.py --self-test",
+      "exitCode": 0,
+      "rawByteMutationRefused": true
+    },
+    "diffCheck": {
+      "command": "git diff --check",
+      "exitCode": 0
+    }
+  }
+}

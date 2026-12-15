@@ -1,0 +1,94 @@
+{
+  "schema": "circuitweave.sample-only-physical-inputs/v1",
+  "scope": "SyntheticOnly",
+  "qualification": "CandidateOnly",
+  "target": "SKY130 HD sample experiment",
+  "targetStatus": "CollateralExact_YosysMapped_OpenROADBlocked",
+  "top": "synthetic_selected_carry_alu",
+  "rtlPath": "../../artifacts/candidate.sv",
+  "rtlSha256": "27e8525b81d98d2c0d1c957714485936537ab7695963cd0081b031012d65caa3",
+  "constraints": "sample-virtual-clock.sdc",
+  "geometry": {
+    "dieMicrons": [
+      0,
+      0,
+      100,
+      100
+    ],
+    "coreMicrons": [
+      5,
+      5,
+      95,
+      95
+    ],
+    "targetDensity": 0.25,
+    "source": "HybridCPU physical-experiment ASIC sample README",
+    "status": "ArbitrarySampleOnly"
+  },
+  "timingAssumptions": {
+    "virtualClockPeriodNs": 10.0,
+    "inputDelayNs": 1.0,
+    "outputDelayNs": 1.0,
+    "inputTransitionNs": 0.1,
+    "outputLoadPf": 0.005,
+    "source": "HybridCPU sample virtual-clock STA recipe"
+  },
+  "collateral": {
+    "liberty": {
+      "path": "sky130_fd_sc_hd__tt_025C_1v80.lib",
+      "expectedLength": 12800135,
+      "expectedSha256": "ec0e1067a35c8bf20b11e58d1e8ac53326067e4dac84a125cc1b917a3518d0d9",
+      "observedLength": 12800135,
+      "observedSha256": "ec0e1067a35c8bf20b11e58d1e8ac53326067e4dac84a125cc1b917a3518d0d9",
+      "status": "Exact"
+    },
+    "techLef": {
+      "expectedLength": 18031,
+      "expectedSha256": "8e99b4e8b016db0713029ebcae6b2cc2aedd9c2c49682e2f23521dd0b1a2085e",
+      "status": "Exact",
+      "destination": "tech.lef",
+      "observedLength": 18031,
+      "observedSha256": "8e99b4e8b016db0713029ebcae6b2cc2aedd9c2c49682e2f23521dd0b1a2085e"
+    },
+    "mergedLef": {
+      "expectedLength": 2258431,
+      "expectedSha256": "44180aaa0068b1fcb0789f128b090304c01ad48f511d3f7afa66c90b3e176ec5",
+      "status": "Exact",
+      "destination": "cells.lef",
+      "observedLength": 2258431,
+      "observedSha256": "44180aaa0068b1fcb0789f128b090304c01ad48f511d3f7afa66c90b3e176ec5"
+    },
+    "license": {
+      "path": "LICENSE.txt",
+      "expectedLength": 11358,
+      "expectedSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "status": "Exact",
+      "observedLength": 11358,
+      "observedSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    }
+  },
+  "flowStatus": "Blocked",
+  "assumptions": [
+    "Combinational RTL; no real clock domain",
+    "100x100 um die, 5 um core inset and 25% placement density are arbitrary sample geometry",
+    "Virtual clock delays are diagnostic only",
+    "No board/package/timing acceptance claim"
+  ],
+  "constraintsSha256": "7b0b8b4c13848122c43da8d14fb4e9a2924d923f1f1c84fcb81ad7acefa05ed4",
+  "collateralRecovery": "LF bytes reconstructed from local CRLF files and verified against original pinned lengths and SHA-256",
+  "collateralLock": "../../../HybridCPU/physical-experiment/asic/sky130hd/lock.json",
+  "constraintsLength": 444,
+  "rtlLength": 1557,
+  "stages": {
+    "yosysSynthesis": "CompletedUnqualified",
+    "sky130hdLibertyMapping": "CompletedUnqualified",
+    "openroadPreflight": "Blocked",
+    "floorplan": "NotRun",
+    "placement": "NotRun",
+    "routing": "NotRun",
+    "sampleSta": "NotRun",
+    "physicalEvidence": "EvidenceUnavailable",
+    "signoff": "NotRun"
+  },
+  "receiptPath": "receipt-2026-12-15.json"
+}
