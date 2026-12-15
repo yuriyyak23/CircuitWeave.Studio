@@ -1,5 +1,6 @@
 using CircuitWeave.Studio.UIv2.State;
 using CircuitWeave.Studio.UIv2.Import;
+using CircuitWeave.Studio.UIv2.Services;
 
 internal static class OwnedOperationStateSmoke
 {
@@ -184,6 +185,80 @@ internal static class OwnedOperationStateSmoke
              ("returned", () => Task.CompletedTask)], TimeSpan.Zero);
         Check(!refused.AllReturned && !refused.DeadlineExpired && refused.FailedScopes.SequenceEqual(["failed"]),
             "RF2 completed fault is not a timeout or successful drain");
+
+        // TEST-ONLY gate shutdown: the real gate records callback failures
+        // rather than throwing during ordinary supersession. Shutdown must
+        // retire admission and surface both current and historical failures.
+        using var priorGate = new ProjectLoadGate();
+        OperationTicket priorTicket = priorGate.Begin();
+        using var priorFailure = priorTicket.Token.Register(() =>
+            throw new InvalidOperationException("TEST-ONLY prior gate callback"));
+        priorGate.Cancel();
+        var priorObservation = priorGate.LastCancellationCallbackFailure;
+        OperationTicket replacementGateTicket = priorGate.Begin();
+        Check(priorObservation is { Scope: "supersede" } &&
+            priorObservation.Epoch == priorTicket.Epoch &&
+            priorGate.IsCurrent(replacementGateTicket),
+            "RF2 ordinary gate replacement preserves prior failure and remains usable");
+        using var currentGate = new ProjectLoadGate();
+        OperationTicket currentTicket = currentGate.Begin();
+        bool callbackSawRetired = false, callbackBeginRefused = false;
+        using var currentFailure = currentTicket.Token.Register(() =>
+        {
+            callbackSawRetired = !currentGate.Owns(currentTicket) && !currentGate.IsCurrent(currentTicket);
+            try { currentGate.Begin(); }
+            catch (ObjectDisposedException) { callbackBeginRefused = true; }
+            throw new InvalidOperationException("TEST-ONLY current gate callback");
+        });
+        using var cleanGate = new ProjectLoadGate();
+        OperationTicket cleanTicket = cleanGate.Begin();
+        bool cleanCancellation = false;
+        using var cleanRegistration = cleanTicket.Token.Register(() => cleanCancellation = true);
+
+        ShutdownDrainResult gateShutdown = await ShutdownDrain.RunAsync(
+        [
+            ("prior gate", ShutdownDrain.Synchronous(priorGate.StopForShutdown)),
+            ("current gate", ShutdownDrain.Synchronous(currentGate.StopForShutdown)),
+            ("clean gate", ShutdownDrain.Synchronous(cleanGate.StopForShutdown))
+        ], TimeSpan.Zero);
+        Check(!gateShutdown.AllReturned && !gateShutdown.DeadlineExpired &&
+            gateShutdown.FailedScopes.SequenceEqual(["prior gate", "current gate"]) &&
+            gateShutdown.PendingScopes.Count == 0,
+            "RF2 drain records historical and current gate failures but still attempts clean gate");
+        Check(ReferenceEquals(priorGate.LastCancellationCallbackFailure, priorObservation) &&
+            replacementGateTicket.Token.IsCancellationRequested && !priorGate.Owns(replacementGateTicket),
+            "RF2 clean replacement cancellation cannot erase historical gate uncertainty");
+        Check(callbackSawRetired && callbackBeginRefused &&
+            currentGate.LastCancellationCallbackFailure is { Scope: "dispose" } &&
+            currentGate.LastCancellationCallbackFailure.Epoch == currentTicket.Epoch,
+            "RF2 stop revokes gate before throwing or reentrant callback");
+        Check(cleanCancellation && cleanTicket.Token.IsCancellationRequested &&
+            !cleanGate.Owns(cleanTicket) && cleanGate.LastCancellationCallbackFailure is null,
+            "RF2 independent clean gate is stopped after earlier failures");
+        bool lateApplied = false;
+        Check(!priorGate.TryApply(replacementGateTicket, () => lateApplied = true) &&
+            !currentGate.TryApply(currentTicket, () => lateApplied = true) &&
+            !cleanGate.TryApply(cleanTicket, () => lateApplied = true) && !lateApplied,
+            "RF2 stopped gates reject late delivery");
+        bool cleanBeginRefused = false;
+        try { cleanGate.Begin(); }
+        catch (ObjectDisposedException) { cleanBeginRefused = true; }
+        Check(cleanBeginRefused, "RF2 shutdown cannot reopen clean gate");
+        ShutdownDrainResult repeatGateShutdown = await ShutdownDrain.RunAsync(
+        [
+            ("prior gate", ShutdownDrain.Synchronous(priorGate.StopForShutdown)),
+            ("current gate", ShutdownDrain.Synchronous(currentGate.StopForShutdown)),
+            ("clean gate", ShutdownDrain.Synchronous(cleanGate.StopForShutdown))
+        ], TimeSpan.Zero);
+        Check(!repeatGateShutdown.AllReturned &&
+            repeatGateShutdown.FailedScopes.SequenceEqual(gateShutdown.FailedScopes) &&
+            repeatGateShutdown.PendingScopes.Count == 0,
+            "RF2 repeated shutdown never erases retained cancellation failures");
+        using var emptyGate = new ProjectLoadGate();
+        ShutdownDrainResult emptyGateShutdown = await ShutdownDrain.RunAsync(
+            [("empty", ShutdownDrain.Synchronous(emptyGate.StopForShutdown))], TimeSpan.Zero);
+        Check(emptyGateShutdown.AllReturned && emptyGate.LastCancellationCallbackFailure is null,
+            "RF2 unused gate stop does not invent a failure");
 
         // Final dispatch is a separate outcome, not proof of window exit or
         // cleanup. None of the rejected cases may invoke Close inline.
