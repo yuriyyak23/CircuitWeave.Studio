@@ -333,6 +333,46 @@ internal static class ToolProfileSmoke
             !plan.AcceptsProgress(snapshot, progress.First() with
             { Diagnostic = progress.First().Diagnostic with { Id = "foreign" } }),
             "exact plan and snapshot reject stale or foreign progress");
+        // The existing root calls IsCurrent before reporting completion and
+        // ApplyCurrent for the actual projection. Reject malformed envelopes at both.
+        Check(result.IsCurrent(snapshot), "complete exact ordered result is admitted");
+        var badRows = new[]
+        {
+            result.Rows.Take(1).ToArray(),
+            result.Rows.Reverse().ToArray(),
+            result.Rows.Select((row, i) => i == 1 ? result.Rows[0] : row).ToArray(),
+            result.Rows.Select((row, i) => i == 0 ? row with { Id = "foreign" } : row).ToArray(),
+            result.Rows.Select((row, i) => i == 0 ? row with { Id = row.Id.ToUpperInvariant() } : row).ToArray()
+        };
+        Check(badRows.All(rows =>
+        {
+            var malformed = result with { Rows = rows };
+            return !malformed.IsCurrent(snapshot) &&
+                ReferenceEquals(PassiveToolInspectionBatch.ApplyCurrent(snapshot, malformed), snapshot);
+        }), "truncated, reordered, duplicate, foreign and case-substituted result envelopes refuse atomically");
+        var falseMatches = new[]
+        {
+            result.Rows[0] with { ObservedSha256 = new string('b', 64) },
+            result.Rows[0] with { WindowsX64Pe = false },
+            result.Rows[0] with { ObservedBytes = null },
+            result.Rows[0] with { CheckedUtc = null }
+        };
+        Check(falseMatches.All(row =>
+        {
+            var malformed = result with { Rows = [row, .. result.Rows.Skip(1)] };
+            return !malformed.IsCurrent(snapshot) &&
+                ReferenceEquals(PassiveToolInspectionBatch.ApplyCurrent(snapshot, malformed), snapshot) &&
+                !plan!.AcceptsProgress(snapshot, new(plan, row));
+        }), "inconsistent matched evidence refuses terminal projection and progress");
+        var impossible = result with
+        {
+            Rows = [result.Rows[0] with { Outcome = ToolExecutableOutcome.NotRun }, .. result.Rows.Skip(1)]
+        };
+        Check(!impossible.IsCurrent(snapshot) &&
+            !((result with { Cancelled = true, DeadlineExpired = true }).IsCurrent(snapshot)) &&
+            !((result with { Rows = [result.Rows[0] with { Outcome = ToolExecutableOutcome.Cancelled },
+                .. result.Rows.Skip(1)] }).IsCurrent(snapshot)),
+            "unstarted or cancelled rows require compatible batch disposition");
         var applied = PassiveToolInspectionBatch.ApplyCurrent(snapshot, result);
         Check(applied.Pins.All(pin => pin.Readiness == ToolReadiness.Blocked) &&
             applied.Pins[0].ExecutableDiagnostic?.Outcome == ToolExecutableOutcome.Matched &&

@@ -265,7 +265,7 @@ internal sealed class PassiveToolInspectionPlan
     internal bool AcceptsProgress(ToolProfileSnapshot current, PassiveToolInspectionProgress progress) =>
         ReferenceEquals(Snapshot, current) && current.Readiness != ToolReadiness.Stale &&
         ReferenceEquals(progress.Plan, this) &&
-        Entries.Any(entry => string.Equals(entry.Id, progress.Diagnostic.Id, StringComparison.Ordinal));
+        Entries.Any(entry => PassiveToolInspectionProjection.MatchesEntry(entry, progress.Diagnostic));
 
     internal static PassiveToolInspectionPlan? Create(ToolProfileSnapshot snapshot, string? selectedId = null)
     {
@@ -303,9 +303,10 @@ internal sealed record PassiveToolInspectionProgress(PassiveToolInspectionPlan P
 internal sealed record PassiveToolInspectionResult(PassiveToolInspectionPlan Plan,
     IReadOnlyList<ToolExecutableDiagnostic> Rows, bool Cancelled, bool DeadlineExpired)
 {
-    // Do not merge a completed or partial result into a different snapshot, even with the same IDs.
+    // Root also uses this predicate before reporting terminal completion.
+    // Bind both the exact snapshot and the complete ordered result envelope.
     internal bool IsCurrent(ToolProfileSnapshot snapshot) =>
-        ReferenceEquals(Plan.Snapshot, snapshot) && snapshot.Readiness != ToolReadiness.Stale;
+        PassiveToolInspectionProjection.IsCurrent(snapshot, this);
 
     internal int Completed => Rows.Count(row => row.Outcome is not
         (ToolExecutableOutcome.NotRun or ToolExecutableOutcome.Cancelled));
@@ -388,12 +389,55 @@ internal static class PassiveToolInspectionBatch
             batchDeadline.IsCancellationRequested && !token.IsCancellationRequested);
     }
 
+    // Compatibility seam for the existing root. Result admission and projection
+    // no longer belong to the asynchronous file reader.
+    internal static ToolProfileSnapshot ApplyCurrent(ToolProfileSnapshot current, PassiveToolInspectionResult result) =>
+        PassiveToolInspectionProjection.ApplyCurrent(current, result);
+}
+
+/// <summary>Pure bounded terminal/progress projection. No operation ownership,
+/// scheduling, filesystem reads, UI dispatch or approval. A complete result
+/// is indexed by the exact immutable plan, not by arbitrary diagnostic IDs.</summary>
+internal static class PassiveToolInspectionProjection
+{
+    internal static bool MatchesEntry(ExternalToolProfileEntry entry, ToolExecutableDiagnostic diagnostic)
+    {
+        if (diagnostic is null || !string.Equals(entry.Id, diagnostic.Id, StringComparison.Ordinal) ||
+            !Enum.IsDefined(diagnostic.Outcome)) return false;
+        // A matched row must carry the same pinned digest and positive PE/size
+        // observation. This is only consistency checking of provider observations,
+        // never a new file read, execution approval or path-custody receipt.
+        return diagnostic.Outcome != ToolExecutableOutcome.Matched ||
+            (diagnostic.CheckedUtc is not null && diagnostic.ObservedBytes is > 0 &&
+             diagnostic.WindowsX64Pe == true &&
+             string.Equals(entry.ExecutableSha256, diagnostic.ObservedSha256,
+                 StringComparison.OrdinalIgnoreCase));
+    }
+
+    internal static bool IsCurrent(ToolProfileSnapshot snapshot, PassiveToolInspectionResult result)
+    {
+        if (!ReferenceEquals(result.Plan.Snapshot, snapshot) ||
+            snapshot.Readiness == ToolReadiness.Stale ||
+            result.Rows.Count != result.Plan.Entries.Count ||
+            result.Rows.Count is 0 or > PassiveToolInspectionPlan.MaximumPins ||
+            (result.Cancelled && result.DeadlineExpired)) return false;
+        for (int i = 0; i < result.Rows.Count; i++)
+        {
+            ToolExecutableDiagnostic row = result.Rows[i];
+            if (!MatchesEntry(result.Plan.Entries[i], row)) return false;
+            if (row.Outcome == ToolExecutableOutcome.Cancelled && !result.Cancelled) return false;
+            if (row.Outcome == ToolExecutableOutcome.NotRun &&
+                !result.Cancelled && !result.DeadlineExpired) return false;
+        }
+        return true;
+    }
+
     // Only attach diagnostic observations. A matching passive SHA never promotes existing
     // route readiness. A definitive failed recheck conservatively removes an old inspected state.
     internal static ToolProfileSnapshot ApplyCurrent(ToolProfileSnapshot current, PassiveToolInspectionResult result)
     {
-        if (result.Cancelled || !result.IsCurrent(current)) return current;
-        var observations = result.Rows.ToDictionary(row => row.Id, StringComparer.OrdinalIgnoreCase);
+        if (result.Cancelled || !IsCurrent(current, result)) return current;
+        var observations = result.Rows.ToDictionary(row => row.Id, StringComparer.Ordinal);
         return current with
         {
             Pins = current.Pins.Select(pin =>
