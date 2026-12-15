@@ -1,5 +1,3 @@
-# HardwareBridge and Studio handoff
-
-The universal HardwareBridge owns the exact 8080 evaluation. The outstanding `CWHLS3001` gate requires an approved SDK/import closure and evaluated build effects, followed by exact Core pins and a fresh evaluation. See [Core status](../../../CircuitWeave-main/docs/current/STATUS.md).
-
-Studio passed ordinary loader acceptance for a machine-local retained replay as `CandidateOnly`. Source→RTL remains `Unmapped`, RTL verification `NotRun` and target qualification `NotEstablished`. See [Studio status](STATUS.md) and [owner tasks](BLOCKERS.md).
+# HardwareBridge → Studio
+Текущее состояние сведено в [STATUS](STATUS.md), открытые результаты в [общем TODO](../../../CircuitWeave-main/docs/TODO.md).
+Capture/request binding и v3 decoding существуют. Consumption остаётся DiagnosticOnly/NotAdmitted. Свежая stateful цепочка до принятой Studio publication остаётся NotRun.

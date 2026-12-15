@@ -125,6 +125,37 @@ internal static class ContractRequestEnvelopeSmoke
             packedResult.ScalarRequestSha256 is null && packedResult.Transition?.PackedMethodDocumentationId == "M:A.T.Step(A.State@)" &&
             packedResult.Transition.PackedStateOrdinal == 0 && packedResult.Transition.PackedFields.Count == 2 &&
             !packedResult.CanAuthorizeExecution, "direct packed exact ref selector and fields");
+        foreach (string version in new[] { "v2", "v3" })
+        {
+            JsonObject descriptor = Packed();
+            descriptor["schema"] = "circuitweave.packed-transition/" + version;
+            descriptor["resetBits"] = null;
+            descriptor["registerControls"] = new JsonObject
+            {
+                ["Low"] = new JsonObject { ["resetBits"] = new string('0', 16), ["enablePort"] = null },
+                ["High"] = new JsonObject { ["resetBits"] = new string('1', 16), ["enablePort"] = "en_high" }
+            };
+            JsonObject request = Request(Bytes(descriptor), true);
+            if (version == "v3")
+            {
+                descriptor["selection"]!["stateRefKind"] = "None";
+                descriptor["selection"]!["receiverDomain"] = "NonNullSelectedPaths";
+                descriptor["selection"]!["methodDocumentationId"] = "M:A.T.Step(A.State)";
+                request = Request(Bytes(descriptor), true);
+            }
+            byte[] companion = Bytes(descriptor), candidate = Bytes(request);
+            var projection = CSharpHlsRequestEnvelopeReader.Read(candidate,
+                Expected(candidate, companion, StudioCSharpHlsCaptureRequestForm.DirectPacked));
+            Check(projection.Transition?.PackedSchema == "circuitweave.packed-transition/" + version &&
+                projection.Transition.PackedFields[1].ResetBits == new string('1', 16), "per-register reset");
+            foreach (bool missing in new[] { false, true })
+            {
+                JsonObject invalid = (JsonObject)descriptor.DeepClone();
+                if (missing) invalid.Remove("resetBits"); else invalid["resetBits"] = new string('0', 16);
+                byte[] bad = Bytes(invalid), badRequest = Bytes(Request(bad, true));
+                Refuse(badRequest, Expected(badRequest, bad, StudioCSharpHlsCaptureRequestForm.DirectPacked));
+            }
+        }
         foreach (Action<JsonObject> mutate in new Action<JsonObject>[]
         {
             x => x["schema"] = "circuitweave.packed-transition/v2",

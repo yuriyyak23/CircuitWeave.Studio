@@ -156,7 +156,7 @@ internal static class ContractTransitionResultSmoke
                 ["schema"] = "circuitweave.packed-transition/" + version,
                 ["moduleName"] = "packed_fixture",
                 ["semanticId"] = "packed-fixture-" + version,
-                ["clockPort"] = "clk", ["resetPort"] = "reset", ["resetBits"] = mixedWidth ? null : "00000000",
+                ["clockPort"] = "clk", ["resetPort"] = "reset", ["resetBits"] = mixedWidth ? null : "0000",
                 ["enablePort"] = "enable", ["selection"] = selection,
                 ["outputPorts"] = new JsonObject { ["Low"] = "low_out", ["High"] = "high_out" }
             };
@@ -198,6 +198,18 @@ internal static class ContractTransitionResultSmoke
                 result.PublicationStatus == StudioCSharpHlsTransitionPublicationStatus.Blocked &&
                 !result.CanAdmitPublication && !result.IndependentlyVerified,
                 $"packed descriptor {version} accepted as diagnostic provenance only");
+            JsonObject wrongReset = (JsonObject)transition.DeepClone();
+            if (mixedWidth)
+                wrongReset["registerControls"]!["Low"]!["resetBits"] = "000";
+            else
+                wrongReset["resetBits"] = "000";
+            RefusePackedDescriptor(wrongReset, expected);
+            JsonObject contradictory = (JsonObject)transition.DeepClone();
+            if (mixedWidth)
+                contradictory["resetBits"] = "0000";
+            else
+                contradictory["registerControls"] = new JsonObject();
+            RefusePackedDescriptor(contradictory, expected);
         }
 
         // Keep the new v3 positive paired with a strict receiver-domain refusal.
