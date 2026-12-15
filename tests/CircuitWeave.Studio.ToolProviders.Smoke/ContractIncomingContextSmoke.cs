@@ -120,7 +120,7 @@ internal static class ContractIncomingContextSmoke
             catch (InvalidDataException) { legacyRefused = true; }
             Check(legacyRefused, "legacy approval scope refuses request v17");
             legacyRefused = false;
-            try { _ = CSharpHlsProjectCaptureHost.ValidateCaptureEnvelope(c, "net11.0", "Release", "/frozen"); }
+            try { _ = CSharpHlsProducerHost.ValidateCaptureEnvelope(c, "net11.0", "Release", "/frozen"); }
             catch (InvalidDataException) { legacyRefused = true; }
             Check(legacyRefused, "legacy capture host refuses capture v11");
         }
