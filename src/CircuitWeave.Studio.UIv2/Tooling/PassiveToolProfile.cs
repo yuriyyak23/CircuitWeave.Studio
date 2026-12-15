@@ -217,6 +217,37 @@ public sealed record ToolExecutableDiagnostic(string Id, ToolExecutableOutcome O
         new(id, outcome, reason, outcome == ToolExecutableOutcome.NotRun ? null : DateTimeOffset.UtcNow);
 }
 
+/// <summary>UI-thread one-shot trigger policy, not an operation owner or scheduler.
+/// One automatic opportunity per foreground visit/profile epoch. Manual retries
+/// remain available; cancellation and terminal results never rearm the visit.</summary>
+internal sealed class PassiveToolAutoCheck
+{
+    private bool _visible;
+    private long _profileEpoch;
+    private bool _claimed;
+    // Render dependency for a leave/reenter sequence coalesced into one frame.
+    internal long VisitVersion { get; private set; }
+
+    internal void Observe(bool visible, long profileEpoch)
+    {
+        if (_visible != visible || _profileEpoch != profileEpoch)
+        {
+            _claimed = false;
+            VisitVersion++;
+        }
+        _visible = visible;
+        _profileEpoch = profileEpoch;
+    }
+
+    internal bool TryClaim(bool visible, long profileEpoch, bool eligible)
+    {
+        Observe(visible, profileEpoch);
+        if (!visible || !eligible || _claimed) return false;
+        _claimed = true;
+        return true;
+    }
+}
+
 /// <summary>Immutable exact-snapshot work request. The existing SHELL operation owner owns admission,
 /// deduplication, epoch, dispatcher, cancellation and drain. This is not a second coordinator.</summary>
 internal sealed class PassiveToolInspectionPlan
