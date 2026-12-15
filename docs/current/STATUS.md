@@ -22,3 +22,30 @@ CanAdmitPublication в transition diagnostic reader остаётся false. Fres
 Последняя зафиксированная сборка Studio.Integration прошла без ошибок. При этой актуализации документации сборки, тесты и tool runs не выполнялись.
 
 [Общий TODO](../../../CircuitWeave-main/docs/TODO.md) · [Roadmap](../roadmap/README.md) · [История](../archive/2026-12-16/current/STATUS.md)
+
+## 2026-12-16 — CW-AUD-49 / CW-AUD-51, UIv2
+
+На HEAD 40fed7c8476861df704d0e3430db673135601e38 выполнена сборка UIv2 smoke SDK 11.0.101, Release, `-m:1 -nr:false --no-restore -p:EnableSourceLink=false` (0 ошибок, 20 предупреждений). Штатный loader на отдельной копии GetHigh r3 прошёл 19 проверок. Handoff проверил принятие, отказ и отмену, run-policy compatibility прошёл 60 проверок, workspace load coordinator — 54. Все четыре запуска завершились с кодом 0. [Логи](../evidence/studio-uiv2-checks/20261216-40fed7c/loader.txt) и [handoff](../evidence/studio-uiv2-checks/20261216-40fed7c/csharp-hls-publication-handoff.txt), [policy](../evidence/studio-uiv2-checks/20261216-40fed7c/run-policy-compatibility.txt), [coordinator](../evidence/studio-uiv2-checks/20261216-40fed7c/workspace-load-coordinator.txt).
+
+Shared reset v1 проверяется по ширине каждого поля. Добавлены проверки v2/v3 с индивидуальным reset, отсутствующего и противоречивого resetBits. Полный межпроектный маршрут требует отдельного production receipt. UIv2 сохраняет принятую публикацию при отказе и отмене открытия.
+
+Read-only runtime audit завершился с кодом 2, BlockedOrEvidenceUnavailable, repairApplied=false, NotRequested. [Отчёт](../evidence/studio-uiv2-checks/20261216-40fed7c/runtime-audit.json) содержит 145666 байт, SHA-256 13f34d9abf56b31182fa79ee3cfbb8058bd24ee5525d36b5c22de4580f97d387. Python tree nextpnr не совпадает с pin, Yosys WSL имеет отсутствующие и несовпадающие файлы, sandbox отсутствует, nextpnr WSL имеет LockPinMismatch, OpenROAD/OpenSTA имеют EvidenceUnavailable. Ремонт требует точного archive SHA и per-file pins.
+Pins логов
+
+- csharp-hls-publication-handoff.txt — 88 B, SHA-256 1e7156d6fab34c7e02743343fff45ca071fd2f09d05a81957ec5f651d16a118d
+- loader.txt — 2095 B, SHA-256 a4a175668a28171fa910cae7493ce353d9f657f00fad0b74326fb6efcd1dcb7e
+- run-policy-compatibility.txt — 50 B, SHA-256 a5f0b9454b521b6a592bec89c87551bcc6dd27fbdfb796b25da7056aa63b6c00
+- workspace-load-coordinator.txt — 38 B, SHA-256 c9b513ffc999b227103ac2e18c89a70b86ba3e322d615813963424fab1f26910
+
+### Повторная проверка CW-AUD-49
+
+На 40fed7c с локальным исправлением ContractTransitionResultSmoke старый positive case с пустым packed descriptor воспроизвёл Missing transition field. Он теперь использует общий валидный v1, пустой объект проверяется как отказ. Вложенный duplicate проверяется после перепривязки SHA. Оба reader прошли отдельно и в полном режиме --csharp-hls-run-policy-smoke, включая 390 случаев BaseRunPolicyBoundaryMatrix. [Лог](../evidence/studio-uiv2-checks/20261216-40fed7c/toolproviders-policy.txt) 82436 B, SHA-256 f0ad9fb445cfdc54b9462e936011483ba867ca8039362944f255e7596c4e825a.
+
+После блокировки sourcelink.json и устаревшей промежуточной сборки использована отдельная пересборка тестового проекта с уже собранными зависимостями. Оба кода выхода 0.
+
+~~~powershell
+dotnet build tests/CircuitWeave.Studio.ToolProviders.Smoke -t:Rebuild -p:BuildProjectReferences=false -p:DebugType=none -p:Optimize=false -c Release -m:1 -nr:false --no-restore -p:EnableSourceLink=false -p:RunAnalyzers=false -p:UseSharedCompilation=false
+dotnet tests/CircuitWeave.Studio.ToolProviders.Smoke/bin/Release/net11.0/CircuitWeave.Studio.ToolProviders.Smoke.dll --csharp-hls-run-policy-smoke
+~~~
+
+[Реальный запрос PairStep](../../../CircuitWeave-main/docs/current/PACKED-INTEROP-2026-12-16.md) проверен двумя production readers до границы CandidateOnly. Legacy host отказывает transition stdout. Полный live host остаётся Blocked до восстановления проверенного runtime и появления versioned receipt для transition с привязкой к политике и изоляции. Владельцы — Studio Runtime и Core/Studio Host.

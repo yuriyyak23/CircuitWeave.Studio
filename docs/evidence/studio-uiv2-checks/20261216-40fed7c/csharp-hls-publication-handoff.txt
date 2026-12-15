@@ -1,0 +1,1 @@
+UIv2 C# HLS publication handoff smoke PASS (accepted/refused/cancelled, no native UI).

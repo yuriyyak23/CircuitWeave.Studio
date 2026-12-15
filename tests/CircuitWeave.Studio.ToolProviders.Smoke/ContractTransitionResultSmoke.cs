@@ -28,7 +28,7 @@ internal static class ContractTransitionResultSmoke
                 ["producerSourceSnapshotSha256"] = Pin('5'), ["captureReceiptSha256"] = Pin('7'),
                 ["matchedPackedStateSha256"] = packed ? null : Pin('8'),
                 ["profileId"] = packed ? "hwp-packed-transition-v1" : "hwp-clocked-sync-enable-v1",
-                ["transition"] = new JsonObject(), ["writes"] = new JsonArray(),
+                ["transition"] = packed ? PackedDescriptor("v1") : new JsonObject(), ["writes"] = new JsonArray(),
                 ["latencyCycles"] = 1, ["initiationInterval"] = 1, ["hwirSha256"] = Pin('9'),
                 ["validatorDigest"] = Pin('a'), ["rtl"] = emit ? "CandidateOnly" : "NotRun",
                 ["rtlSha256"] = emit ? Pin('b') : null, ["emitter"] = emit ? "managed-clocked-systemverilog/v1" : null,
@@ -113,7 +113,7 @@ internal static class ContractTransitionResultSmoke
             byte[] duplicate = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(stdout)[..^1] + ",\"status\":\"CandidateOnly\"}");
             Refuse(0, duplicate, proof, expected);
             byte[] duplicateNested = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(proof).Replace(
-                "\"transition\":{}", "\"transition\":{\"x\":1,\"x\":2}", StringComparison.Ordinal));
+                "\"transition\":{", "\"transition\":{\"x\":1,\"x\":2" + (packed ? "," : ""), StringComparison.Ordinal));
             RefuseRebound(response, duplicateNested, expected);
             // Legacy HOST still refuses actual transition stdout; no scalar receipt is synthesized.
             bool legacyRefused = false;
@@ -124,52 +124,59 @@ internal static class ContractTransitionResultSmoke
         Console.WriteLine("PASS managed ContractTransitionResultSmoke (diagnostic-only synthetic wire controls).");
     }
 
+    private static JsonObject PackedDescriptor(string version)
+    {
+        bool individual = version is "v2" or "v3";
+        JsonObject selection = new()
+        {
+            ["assemblyName"] = "PackedFixture",
+            ["sourcePath"] = "fixtures/PackedFixture.cs",
+            ["sourceSha256"] = Pin('d'),
+            ["methodDocumentationId"] = version == "v3" ? "M:PackedFixture.Step(PackedFixture.State)" : "M:PackedFixture.Step(PackedFixture.State@)",
+            ["stateOrdinal"] = 0,
+            ["stateRefKind"] = "Ref",
+            ["packedWidth"] = 8,
+            ["fields"] = new JsonArray
+            {
+                new JsonObject { ["fieldName"] = "Low", ["leastSignificantBit"] = 0, ["width"] = 4 },
+                new JsonObject { ["fieldName"] = "High", ["leastSignificantBit"] = 4, ["width"] = 4 }
+            }
+        };
+        if (version == "v3")
+        {
+            selection["stateRefKind"] = "None";
+            selection["receiverDomain"] = "NonNullSelectedPaths";
+        }
+        JsonObject transition = new()
+        {
+            ["schema"] = "circuitweave.packed-transition/" + version,
+            ["moduleName"] = "packed_fixture",
+            ["semanticId"] = "packed-fixture-" + version,
+            ["clockPort"] = "clk", ["resetPort"] = "reset", ["resetBits"] = individual ? null : "0000",
+            ["enablePort"] = "enable", ["selection"] = selection,
+            ["outputPorts"] = new JsonObject { ["Low"] = "low_out", ["High"] = "high_out" }
+        };
+        if (individual)
+        {
+            transition["registerControls"] = new JsonObject
+            {
+                ["Low"] = new JsonObject { ["resetBits"] = "0000", ["enablePort"] = "enable_low" },
+                ["High"] = new JsonObject { ["resetBits"] = "0000", ["enablePort"] = "enable_high" }
+            };
+        }
+        if (version == "v3") transition["returnPort"] = "result";
+
+        return transition;
+    }
+
     private static void RunPackedDescriptorVersionFixtures()
     {
         var expected = new StudioCSharpHlsTransitionExpectedV1(StudioCSharpHlsTransitionProfile.DirectPacked,
             Pin('1'), Pin('2'), Pin('3'), Pin('4'), Pin('5'), Pin('6'), Pin('7'), null, false);
+        RefusePackedDescriptor(new JsonObject(), expected);
         foreach (string version in new[] { "v1", "v2", "v3" })
         {
-            bool mixedWidth = version is "v2" or "v3";
-            JsonObject selection = new()
-            {
-                ["assemblyName"] = "PackedFixture",
-                ["sourcePath"] = "fixtures/PackedFixture.cs",
-                ["sourceSha256"] = Pin('d'),
-                ["methodDocumentationId"] = "M:PackedFixture.Step(System.UInt16@)",
-                ["stateOrdinal"] = 0,
-                ["stateRefKind"] = "Ref",
-                ["packedWidth"] = 8,
-                ["fields"] = new JsonArray
-                {
-                    new JsonObject { ["fieldName"] = "Low", ["leastSignificantBit"] = 0, ["width"] = 4 },
-                    new JsonObject { ["fieldName"] = "High", ["leastSignificantBit"] = 4, ["width"] = 4 }
-                }
-            };
-            if (version == "v3")
-            {
-                selection["stateRefKind"] = "None";
-                selection["receiverDomain"] = "NonNullSelectedPaths";
-            }
-            JsonObject transition = new()
-            {
-                ["schema"] = "circuitweave.packed-transition/" + version,
-                ["moduleName"] = "packed_fixture",
-                ["semanticId"] = "packed-fixture-" + version,
-                ["clockPort"] = "clk", ["resetPort"] = "reset", ["resetBits"] = mixedWidth ? null : "0000",
-                ["enablePort"] = "enable", ["selection"] = selection,
-                ["outputPorts"] = new JsonObject { ["Low"] = "low_out", ["High"] = "high_out" }
-            };
-            if (mixedWidth)
-            {
-                transition["registerControls"] = new JsonObject
-                {
-                    ["Low"] = new JsonObject { ["resetBits"] = "0000", ["enablePort"] = "enable_low" },
-                    ["High"] = new JsonObject { ["resetBits"] = "0000", ["enablePort"] = "enable_high" }
-                };
-            }
-            if (version == "v3") transition["returnPort"] = "result";
-
+            JsonObject transition = PackedDescriptor(version);
             JsonObject provenance = new()
             {
                 ["schema"] = CSharpHlsTransitionResultReader.PackedSchema,
@@ -199,13 +206,13 @@ internal static class ContractTransitionResultSmoke
                 !result.CanAdmitPublication && !result.IndependentlyVerified,
                 $"packed descriptor {version} accepted as diagnostic provenance only");
             JsonObject wrongReset = (JsonObject)transition.DeepClone();
-            if (mixedWidth)
+            if (version != "v1")
                 wrongReset["registerControls"]!["Low"]!["resetBits"] = "000";
             else
                 wrongReset["resetBits"] = "000";
             RefusePackedDescriptor(wrongReset, expected);
             JsonObject contradictory = (JsonObject)transition.DeepClone();
-            if (mixedWidth)
+            if (version != "v1")
                 contradictory["resetBits"] = "0000";
             else
                 contradictory["registerControls"] = new JsonObject();

@@ -1,0 +1,22 @@
+PASS: exact fresh Studio project manifest pin
+PASS: exact CandidateOnly GetHigh graph pin
+PASS: exact Core candidate materialization receipt pin
+PASS: exact positive ordinary-loader receipt pin
+PASS: manifest schema and exact project identity
+PASS: Studio manifest binds exactly graph and Core receipt artifacts
+PASS: Core receipt retains exact r3 run and CandidateOnly scope
+PASS: prior loader receipt is positive-only StructuralOnly evidence
+PASS: actual ordinary loader admits the exact fresh GetHigh graph as the last-good workspace: success=True, error=, artifacts=2, manifestSha=233C42FD734F7412676D99E14CC67EE0B1F69397A8D7C507F6ECEEE8B6907C65
+PASS: last-good state captures exact admitted session, documents, bindings, and revision
+PASS: corruption is isolated; original pinned graph remains unchanged
+PASS: ordinary loader refuses the copied fresh project after graph size/SHA mutation
+PASS: fresh-project refusal retains exact last-good state and revision
+PASS: cancellation candidate passed the ordinary loader before preparation
+PASS: valid fresh project reaches binding barrier before commit
+PASS: explicit cancellation revokes commit while retaining terminal observation ownership
+PASS: barrier cancellation returns observed fresh bytes without a prepared replacement
+PASS: fresh-project cancellation retains exact last-good state and revision
+PASS: original fresh project, graph, and Core receipt remain byte-identical
+PIN run=20261211T025937615Z-8becdbf641654bb79180ffa9bec26827; project=989/233c42fd734f7412676d99e14cc67ee0b1f69397a8d7c507f6eceee8b6907c65; graph=7599/7a5ca5e97d7c032f494e1fc945fca470d8439a997cb4001b49a1a87c1c9d7213; Core receipt=2383/33de0c8c31fdd59fa295feb3f6c10192bf8dc8d5985abe242f8d39951addbec6; loader receipt=2547/3bb54b75a27a46b27a9b6f5e71cac3b7e6ae9bd992a7177d3cf72525d7d6e8d6
+ISOLATED copies=C:\Users\Yuriy\Desktop\CircuitWeave-Studio-main\TempEnv\cw-last-good-c8fce80b41cc41078e0ae173c8529a55; refusalGraph=7600/a6f538e40bc19116929f39578725b508a85ba930c1342b5f942b1a9e802026ef
+Fresh GetHigh r3 last-good smoke passed: 19 checks.
