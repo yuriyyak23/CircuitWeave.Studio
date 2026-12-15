@@ -167,17 +167,22 @@ public static class CSharpHlsTransitionResultReader
         bool mixedWidth = schema switch
         {
             "circuitweave.packed-transition/v1" => false,
-            "circuitweave.packed-transition/v2" => true,
+            "circuitweave.packed-transition/v2" or "circuitweave.packed-transition/v3" => true,
             _ => throw new InvalidDataException("Unknown packed transition descriptor schema.")
         };
         JsonElement selection = descriptor.GetProperty("selection");
         Fields(selection, ["assemblyName", "sourcePath", "sourceSha256", "methodDocumentationId",
-            "stateOrdinal", "stateRefKind", "packedWidth", "fields"]);
+            "stateOrdinal", "stateRefKind", "packedWidth", "fields"], optionalField: "receiverDomain");
+        if (schema == "circuitweave.packed-transition/v3")
+            Match(Text(selection, "receiverDomain", 32), "NonNullSelectedPaths", "receiver domain");
+        else if (selection.TryGetProperty("receiverDomain", out _))
+            throw new InvalidDataException("A legacy packed descriptor cannot specify an object receiver domain.");
         _ = Hash(selection, "sourceSha256");
         _ = Text(selection, "assemblyName", 512);
         _ = Text(selection, "sourcePath", 4096);
         _ = Text(selection, "methodDocumentationId", 2048);
-        Match(Text(selection, "stateRefKind", 16), "Ref", "packed state reference");
+        Match(Text(selection, "stateRefKind", 16),
+            schema == "circuitweave.packed-transition/v3" ? "None" : "Ref", "packed state reference");
         int width = selection.GetProperty("packedWidth").GetInt32();
         if (width is < 1 or > 4096 || selection.GetProperty("stateOrdinal").GetInt32() < 0)
             throw new InvalidDataException("Invalid packed state dimensions.");
