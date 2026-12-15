@@ -194,6 +194,79 @@ internal static class PrototypeArtifactScopeChecks
             RtlWorkspaceProjection.DescribeScope(partial, docs, 7, false).StartsWith("NotRun") &&
             RtlWorkspaceProjection.DescribeScope(selected, docs, 7, true).StartsWith("Stale"),
             "explicit refusal, missing stage and stale states precede cached preview");
+        // Root provenance is a separate identity dimension even if two
+        // roots publish the exact same inspected RTL artifact and bytes.
+        var sharedRoot = root0 with { RtlArtifactId = r1.Id, RtlSha256 = r1.Sha256 };
+        var shared = selected with
+        {
+            CSharpHlsDesignIndex = idx with { Roots = [sharedRoot, root1] }
+        };
+        var sharedOther = shared with { SelectedCSharpHlsRootId = "zero", Graph = Graph("m0") };
+        var sharedDocs = RtlWorkspaceProjection.From(shared, 7);
+        var otherDocs = RtlWorkspaceProjection.From(sharedOther, 7);
+        Check(sharedDocs.Single().CanDisplay && otherDocs.Single().CanDisplay &&
+            sharedDocs[0].Identity.ArtifactId == otherDocs[0].Identity.ArtifactId &&
+            sharedDocs[0].Identity.Sha256 == otherDocs[0].Identity.Sha256 &&
+            sharedDocs[0].Identity.SelectedRootId == "one" &&
+            otherDocs[0].Identity.SelectedRootId == "zero" &&
+            sharedDocs[0].Identity != otherDocs[0].Identity,
+            "shared RTL bytes never collapse separate selected root identities");
+        Check(RtlArtifactSelection.Resolve(otherDocs, "fixture", 7, sharedDocs[0].Identity,
+            false, allowInitialSelection: true) is null &&
+            RtlArtifactSelection.Resolve(otherDocs, "fixture", 7, otherDocs[0].Identity, false) == otherDocs[0] &&
+            RtlWorkspaceProjection.DescribeScope(sharedOther, sharedDocs, 7, false).StartsWith("Unavailable"),
+            "same-byte root switch invalidates prior selection and scope header without fallback");
+        var publicationWide = RtlWorkspaceProjection.From(shared with { SelectedCSharpHlsRootId = null }, 7)
+            .Single(doc => doc.Identity.ArtifactId == r1.Id);
+        Check(publicationWide.CanDisplay && publicationWide.Identity.SelectedRootId is null &&
+            publicationWide.Identity != sharedDocs[0].Identity &&
+            RtlWorkspaceProjection.DescribeScope(shared, [publicationWide], 7, false).StartsWith("Unavailable"),
+            "publication-wide inspection cannot stand in for selected-root document identity");
+        Check(sharedDocs[0].Identity.ProducerTop == "m1" &&
+            sharedDocs[0].Identity.HwirArtifactId == h1.Id &&
+            sharedDocs[0].Identity.HwirSha256 == b &&
+            sharedDocs[0].Identity.CanonicalHwirSha256 == a,
+            "retain reported top and distinct raw/canonical HWIR pins");
+        foreach (var changedRoot in new[]
+        {
+            root1 with { ModuleName = "changed" },
+            root1 with { HwirArtifactId = "changed-hwir" },
+            root1 with { HwirSha256 = c },
+            root1 with { CanonicalHwirSha256 = d }
+        })
+        {
+            var changed = shared with { CSharpHlsDesignIndex = idx with { Roots = [sharedRoot, changedRoot] } };
+            var changedDocs = RtlWorkspaceProjection.From(changed, 7);
+            Check(changedDocs.Count == 1 && changedDocs[0].Identity != sharedDocs[0].Identity &&
+                RtlArtifactSelection.Resolve(changedDocs, "fixture", 7, sharedDocs[0].Identity, false) is null &&
+                RtlWorkspaceProjection.DescribeScope(changed, sharedDocs, 7, false).StartsWith("Unavailable"),
+                "reported root provenance change invalidates cached RTL even when bytes are unchanged");
+        }
+        var sameDigestCase = shared with
+        {
+            CSharpHlsDesignIndex = idx with
+            { Roots = [sharedRoot, root1 with { HwirSha256 = b.ToUpperInvariant(), CanonicalHwirSha256 = a.ToUpperInvariant() }] }
+        };
+        Check(RtlWorkspaceProjection.From(sameDigestCase, 7).Single().Identity == sharedDocs[0].Identity,
+            "hexadecimal case alone does not fragment root HWIR identity");
+        var blank = shared with
+        {
+            SelectedCSharpHlsRootId = " ",
+            CSharpHlsDesignIndex = idx with { Roots = [sharedRoot, root1 with { RootId = " " }] }
+        };
+        Check(RtlWorkspaceProjection.From(blank, 7).Count == 0 &&
+            RtlWorkspaceProjection.DescribeScope(blank, sharedDocs, 7, false).StartsWith("Blocked"),
+            "blank explicit root cannot match a malformed blank index entry");
+        foreach (string status in new[] { "NotRun", "Refused" })
+        {
+            var contradictory = shared with
+            {
+                CSharpHlsDesignIndex = idx with { Roots = [sharedRoot, root1 with { RtlStatus = status }] }
+            };
+            Check(RtlWorkspaceProjection.From(contradictory, 7).Count == 0 &&
+                RtlWorkspaceProjection.DescribeScope(contradictory, sharedDocs, 7, false).StartsWith("Blocked"),
+                "status without RTL cannot silently describe contradictory nonempty pins");
+        }
         return count;
     }
 }

@@ -8,6 +8,16 @@ public sealed record RtlDocumentIdentity(
     string ProjectId, long Revision, string ArtifactId,
     string Sha256, bool ReadOnly = true, string ViewKind = "Code")
 {
+    // Root context participates in record equality. The positional identity
+    // and artifact-only lookup overloads remain source-compatible; those
+    // overloads locate bytes in an already scoped inventory, not a root.
+    // These are retained producer pins, not proof of HDL equivalence.
+    public string? SelectedRootId { get; init; }
+    public string? ProducerTop { get; init; }
+    public string? HwirArtifactId { get; init; }
+    public string? HwirSha256 { get; init; }
+    public string? CanonicalHwirSha256 { get; init; }
+
     public bool HasExactIdentity(string projectId, long revision, string sha256) =>
         ProjectId == projectId && Revision == revision &&
         Sha256.Equals(sha256, StringComparison.OrdinalIgnoreCase);

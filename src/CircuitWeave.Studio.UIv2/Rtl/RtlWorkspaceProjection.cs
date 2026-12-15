@@ -45,7 +45,14 @@ public static class RtlWorkspaceProjection
             string id = item.Artifact.Id;
             string digest = item.ActualSha256 ?? "";
             RtlDocumentIdentity identity = new RtlDocumentIdentity(
-                session.Project.ProjectId, acceptedRevision, id, digest);
+                session.Project.ProjectId, acceptedRevision, id, digest)
+            {
+                SelectedRootId = root?.RootId,
+                ProducerTop = root?.ModuleName,
+                HwirArtifactId = root?.HwirArtifactId,
+                HwirSha256 = root?.HwirSha256?.ToLowerInvariant(),
+                CanonicalHwirSha256 = root?.CanonicalHwirSha256?.ToLowerInvariant()
+            };
 
             string? failure = null;
             if (session.Artifacts.Count(x => string.Equals(x.Artifact.Id, id, StringComparison.Ordinal)) != 1)
@@ -100,7 +107,9 @@ public static class RtlWorkspaceProjection
         if (root is null || root.Status != "CandidateHwirPublished")
             return "Blocked · selected root absent, ambiguous or not published.";
         if (root.RtlStatus is "NotRun" or "Refused")
-            return root.RtlStatus + " · no RTL for selected root · " + root.RtlCode;
+            return root.RtlArtifactId is null && root.RtlSha256 is null
+                ? root.RtlStatus + " · no RTL for selected root · " + root.RtlCode
+                : "Blocked · selected root RTL status contradicts its artifact pins.";
         if (root.RtlStatus != "CandidateOnly" || acceptedRevision < 1 ||
             documents.Count != 1 || !documents[0].CanDisplay)
             return "Unavailable · selected root RTL identity or preview not established.";
@@ -118,6 +127,9 @@ public static class RtlWorkspaceProjection
 
     private static StudioCSharpHlsRoot? SelectedRoot(StudioWorkspaceSession session)
     {
+        if (string.IsNullOrWhiteSpace(session.SelectedCSharpHlsRootId) ||
+            session.SelectedCSharpHlsRootId.Length > 128)
+            return null;
         var roots = session.CSharpHlsDesignIndex?.Roots.Where(root =>
             root.RootId == session.SelectedCSharpHlsRootId).Take(2).ToArray();
         return roots is { Length: 1 } ? roots[0] : null;
