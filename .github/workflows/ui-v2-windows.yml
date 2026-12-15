@@ -178,6 +178,15 @@ jobs:
       - name: Evidence explorer standalone refusal smoke
         if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.EvidenceExplorer.Smoke/CircuitWeave.Studio.EvidenceExplorer.Smoke.csproj -c Release
+      - name: Schematic standalone projection smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
+        run: dotnet run --project tests/CircuitWeave.Studio.Schematic.Smoke/CircuitWeave.Studio.Schematic.Smoke.csproj -c Release
+      - name: Candidate trace comparison standalone smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
+        run: dotnet run --project tests/CircuitWeave.Studio.TraceCompare.Smoke/CircuitWeave.Studio.TraceCompare.Smoke.csproj -c Release
+      - name: Web content security standalone smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
+        run: dotnet run --project tests/CircuitWeave.Studio.WebContentSecurity.Smoke/CircuitWeave.Studio.WebContentSecurity.Smoke.csproj -c Release
       - name: Synthetic ALU ordinary UIv2 import smoke
         if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: |
