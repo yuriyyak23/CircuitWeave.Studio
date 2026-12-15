@@ -248,6 +248,69 @@ internal static class WaveformSmoke
               PreviewClockSelection.Capture(clockSession, 7, observed, clockArtifact, a.HierarchicalName, true) is null,
             "S06 clock candidate cannot be inferred from a bus, missing association or stale publication");
 
+        // TEST ONLY: the observation set is one covered timestamp, not a
+        // sampled hardware cycle or an expected-vs-observed comparison.
+        var edgePreview = WaveformPreviewIndex.Create(new StudioVcdTimeline("test-only/v1", catalog,
+            [new(0, a.HierarchicalName, "!", "0"),
+             new(5, bus.HierarchicalName, "#", "0011"),
+             new(10, a.HierarchicalName, "!", "1"),
+             new(10, bus.HierarchicalName, "#", "10xz"),
+             new(10, bus.HierarchicalName, "#", "1010"),
+             new(20, a.HierarchicalName, "!", "0")], 20));
+        var edgeClock = PreviewClockSelection.Capture(clockSession, 7, edgePreview,
+            clockArtifact, a.HierarchicalName, false)!;
+        var edgeSnapshot = edgeClock.ObserveAt(clockSession, 7, edgePreview, clockArtifact,
+            false, 10, [bus.HierarchicalName, alias.HierarchicalName, a.HierarchicalName]);
+        check(edgeSnapshot is { Status: ClockEdgeSnapshotStatus.Ready, Tick: 10,
+                  Edge: ObservedLogicEdge.Rising, Rows.Count: 3 } &&
+              edgeSnapshot.Rows[0].SignalName == bus.HierarchicalName &&
+              edgeSnapshot.Rows[0].Width == 4 &&
+              edgeSnapshot.Rows[0].Observation ==
+                  new WaveformTickObservation(ObservedTickKind.MultipleEvents, "0011", "1010", 2, null) &&
+              edgeSnapshot.Rows[1].SignalName == alias.HierarchicalName &&
+              edgeSnapshot.Rows[1].VcdCode == edgeSnapshot.Rows[2].VcdCode &&
+              edgeSnapshot.Rows[1].Observation == edgeSnapshot.Rows[2].Observation,
+            "S06 clock edge snapshot preserves requested row order, same-tick event count and alias identity");
+        var fallingSnapshot = edgeClock.ObserveAt(clockSession, 7, edgePreview,
+            clockArtifact, false, 20, [bus.HierarchicalName]);
+        check(fallingSnapshot is { Status: ClockEdgeSnapshotStatus.Ready, Edge: ObservedLogicEdge.Falling } &&
+              fallingSnapshot.Rows[0].Observation ==
+                  new WaveformTickObservation(ObservedTickKind.NoEvent, "1010", "1010", 0, null) &&
+              clockCandidate!.ObserveAt(clockSession, 7, observed, clockArtifact,
+                  false, 5, [bus.HierarchicalName])?.Rows[0].Observation ==
+                  new WaveformTickObservation(ObservedTickKind.NoEvent, null, null, 0, null),
+            "S06 clock edge observations retain no-event hold and missing first sample as Unknown");
+        check(edgeClock.ObserveAt(clockSession, 7, edgePreview, clockArtifact,
+                  false, 11, [bus.HierarchicalName]) is { Status: ClockEdgeSnapshotStatus.NotKnownEdge, Rows.Count: 0 } &&
+              observed.ObserveClockEdge(a.HierarchicalName, 25, [bus.HierarchicalName]) is
+                  { Status: ClockEdgeSnapshotStatus.NotKnownEdge, Rows.Count: 0 } &&
+              truncatedClock.ObserveClockEdge(a.HierarchicalName, 10, [bus.HierarchicalName]) is
+                  { Status: ClockEdgeSnapshotStatus.Unavailable, Rows.Count: 0 } &&
+              edgePreview.ObserveClockEdge(bus.HierarchicalName, 10, [a.HierarchicalName]) is
+                  { Status: ClockEdgeSnapshotStatus.Unavailable, Rows.Count: 0 },
+            "S06 observation set refuses non-edge, ambiguous clock, incomplete terminal tick and bus clock");
+        check(edgePreview.ObserveClockEdge(a.HierarchicalName, 10,
+                  [bus.HierarchicalName, "top.missing"]) is
+                  { Status: ClockEdgeSnapshotStatus.InvalidSignalPage, Rows.Count: 0 } &&
+              edgePreview.ObserveClockEdge(a.HierarchicalName, 10,
+                  [bus.HierarchicalName, bus.HierarchicalName]) is
+                  { Status: ClockEdgeSnapshotStatus.InvalidSignalPage, Rows.Count: 0 } &&
+              edgePreview.ObserveClockEdge(a.HierarchicalName, 10,
+                  Enumerable.Repeat(bus.HierarchicalName, WaveformPreviewIndex.VisibleRows + 1).ToArray()) is
+                  { Status: ClockEdgeSnapshotStatus.InvalidSignalPage, Rows.Count: 0 } &&
+              edgePreview.ObserveClockEdge(a.HierarchicalName, 10, []) is
+                  { Status: ClockEdgeSnapshotStatus.Ready, Rows.Count: 0 },
+            "S06 bounded snapshot never silently drops invalid, duplicate or oversized requested rows");
+        check(edgeClock.ObserveAt(clockSession, 8, edgePreview, clockArtifact,
+                  false, 10, [a.HierarchicalName]) is null &&
+              edgeClock.ObserveAt(clockSession, 7, edgePreview, clockArtifact,
+                  true, 10, [a.HierarchicalName]) is null &&
+              edgeClock.ObserveAt(clockSession, 7, observed, clockArtifact,
+                  false, 10, [a.HierarchicalName]) is null &&
+              edgeClock.ObserveAt(clockSession, 7, edgePreview, new object(),
+                  false, 10, [a.HierarchicalName]) is null,
+            "S06 clock observation set refuses stale, replaced preview, revision or artifact");
+
         var denseEvents = Enumerable.Range(0, 1_000)
             .Select(i => new StudioVcdTransition((ulong)i, "top.a", "!", (i % 2).ToString()))
             .ToArray();

@@ -72,6 +72,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         (string? selected, Action<string?> setSelected) = UseState<string?>(null);
         (PreviewClockSelection? clockSelection, Action<PreviewClockSelection?> setClockSelection) =
             UseState<PreviewClockSelection?>(null);
+        (bool showClockSamples, Action<bool> setShowClockSamples) = UseState(false);
         (WaveformTickWindow window, Action<WaveformTickWindow> setWindow) =
             UseState(new WaveformTickWindow(0, 0));
         (ulong cursor, Action<ulong> setCursor) = UseState(0UL);
@@ -126,6 +127,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             setPinned(null);
             setSelected(null);
             setClockSelection(null);
+            setShowClockSamples(false);
             setWindow(new(0, 0));
             setCursor(0);
             setMarkerA(null);
@@ -675,6 +677,44 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         ulong? nextRising = NextClockEdge(ObservedLogicEdge.Rising);
         ulong? previousFalling = PreviousClockEdge(ObservedLogicEdge.Falling);
         ulong? nextFalling = NextClockEdge(ObservedLogicEdge.Falling);
+
+        Element ClockSamplesPanel()
+        {
+            if (!showClockSamples || clock is null) return Empty();
+            ClockEdgeSnapshot? snapshot = clock.ObserveAt(session, revision, model,
+                artifact, Props.Stale, at, rowNames);
+            if (snapshot is null || snapshot.Status != ClockEdgeSnapshotStatus.Ready)
+                return TextBlock(snapshot?.Status switch
+                {
+                    ClockEdgeSnapshotStatus.NotKnownEdge =>
+                        "Cursor is not a known single-event edge of the selected clock candidate.",
+                    ClockEdgeSnapshotStatus.InvalidSignalPage =>
+                        "Clock observations unavailable: invalid pinned signal page.",
+                    _ => "Clock observations unavailable: current complete preview tick required."
+                }).FontSize(11).TextWrapping(TextWrapping.Wrap);
+
+            string SampleBits(string? value) => value is null
+                ? "Unknown" : UiSafetyPolicy.Preview(value, 64);
+            return VStack(4,
+                TextBlock("Clock candidate " + snapshot.Edge + " at tick " + snapshot.Tick +
+                    " · visible pinned page only").Bold().FontSize(12).TextWrapping(TextWrapping.Wrap),
+                TextBlock("Before all events / after all events at this VCD tick. " +
+                    "No intra-tick order, sampling phase, expected state or mismatch inferred; identical VCD codes are aliases.")
+                    .FontSize(11).TextWrapping(TextWrapping.Wrap),
+                snapshot.Rows.Count == 0 ? TextBlock("No pinned signals on this page.").FontSize(11) :
+                    VStack(3, snapshot.Rows.Select(sample =>
+                        (Element)VStack(1,
+                            TextBlock(UiSafetyPolicy.Preview(sample.SignalName, 100) +
+                                " · code=" + UiSafetyPolicy.Preview(sample.VcdCode, 16) +
+                                " · width=" + sample.Width).FontSize(11).TextWrapping(TextWrapping.Wrap),
+                            TextBlock("Before " + SampleBits(sample.Observation.Before) +
+                                " / after " + SampleBits(sample.Observation.After) +
+                                " · events " + sample.Observation.EventCount +
+                                (sample.Observation.Kind == ObservedTickKind.MultipleEvents
+                                    ? " · multiple events" : ""))
+                                .FontFamily("Cascadia Mono").FontSize(11).TextWrapping(TextWrapping.Wrap)))
+                        .ToArray()));
+        }
 
         WaveformTickWindow? markerWindow = WaveformTickWindow.Between(markerA, markerB, last);
         WaveformTickWindow? selectedWindow = WaveformTickWindow.Between(rangeStart, rangeEnd, last);
@@ -1267,7 +1307,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                     Button("Use selected signal as clock", SelectClock)
                                                         .IsEnabled(current && associated && active is { Width: 1 })
                                                         .AutomationName("Choose exact one-bit preview signal as local clock candidate"),
-                                                    Button("Clear clock", () => setClockSelection(null))
+                                                    Button("Clear clock", () => { setClockSelection(null); setShowClockSamples(false); })
                                                         .IsEnabled(clock is not null),
                                                     Button("Prev rising", () => SeekClock(previousRising))
                                                         .IsEnabled(clockNavigationEnabled && previousRising is not null),
@@ -1277,6 +1317,11 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                         .IsEnabled(clockNavigationEnabled && previousFalling is not null),
                                                     Button("Next falling", () => SeekClock(nextFalling))
                                                         .IsEnabled(clockNavigationEnabled && nextFalling is not null)),
+                                                Button(showClockSamples ? "Hide clock observations" : "Show clock observations",
+                                                        () => setShowClockSamples(!showClockSamples))
+                                                    .IsEnabled(clock is not null)
+                                                    .AutomationName("Toggle before and after observations for the visible pinned signals"),
+                                                ClockSamplesPanel(),
                                                 TextBlock("Known single-event logic edges inside the bounded preview only. " +
                                                     "No inferred clock period or cycle numbering; full indexed tail is not searched.")
                                                     .FontSize(11).Opacity(0.72).TextWrapping(TextWrapping.Wrap)),

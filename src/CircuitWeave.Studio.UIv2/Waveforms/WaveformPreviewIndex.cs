@@ -18,6 +18,16 @@ public sealed record WaveformTickObservation(ObservedTickKind Kind,
         new(ObservedTickKind.Unavailable, null, null, null, null);
 }
 
+// A snapshot shares one complete raw VCD tick, not an HDL sampling phase.
+// Each alias retains its exact name and shared VCD code.
+internal enum ClockEdgeSnapshotStatus { Unavailable, NotKnownEdge, InvalidSignalPage, Ready }
+
+internal sealed record ClockEdgeSignalObservation(string SignalName, string VcdCode,
+    int Width, WaveformTickObservation Observation);
+
+internal sealed record ClockEdgeSnapshot(ClockEdgeSnapshotStatus Status, ulong Tick,
+    ObservedLogicEdge? Edge, IReadOnlyList<ClockEdgeSignalObservation> Rows);
+
 public sealed record WaveformPreviewRow(
     StudioSignalDescription Signal,
     IReadOnlyList<WaveformSegment> Segments,
@@ -231,6 +241,34 @@ public sealed class WaveformPreviewIndex
             before, after, count, edge);
     }
 
+    // At most the current visible pin page, with no silent truncation,
+    // substitution, or partial result on an invalid requested signal identity.
+    internal ClockEdgeSnapshot ObserveClockEdge(string exactClockName, ulong tick,
+        IReadOnlyList<string> signalNames)
+    {
+        if (!CoversCompleteTick(tick) || FindSignal(exactClockName) is not { Width: 1 })
+            return new(ClockEdgeSnapshotStatus.Unavailable, tick, null, []);
+        WaveformTickObservation clock = ObserveTick(exactClockName, tick);
+        if (clock.Edge is not { } edge)
+            return new(ClockEdgeSnapshotStatus.NotKnownEdge, tick, null, []);
+        if (signalNames.Count > VisibleRows)
+            return new(ClockEdgeSnapshotStatus.InvalidSignalPage, tick, null, []);
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var rows = new List<ClockEdgeSignalObservation>(signalNames.Count);
+        foreach (string name in signalNames)
+        {
+            if (string.IsNullOrEmpty(name) || !seen.Add(name) ||
+                FindSignal(name) is not { } signal)
+                return new(ClockEdgeSnapshotStatus.InvalidSignalPage, tick, null, []);
+            WaveformTickObservation observation = ObserveTick(name, tick);
+            if (observation.Kind == ObservedTickKind.Unavailable)
+                return new(ClockEdgeSnapshotStatus.Unavailable, tick, null, []);
+            rows.Add(new(name, signal.VcdCode, signal.Width, observation));
+        }
+        return new(ClockEdgeSnapshotStatus.Ready, tick, edge, rows.AsReadOnly());
+    }
+
     private static ObservedLogicEdge? ClassifyKnownEdge(string? before, string? after) =>
         (before, after) switch
         {
@@ -362,4 +400,11 @@ internal sealed class PreviewClockSelection
         object? artifact, bool stale) => !stale &&
         ReferenceEquals(_session, session) && _revision == revision &&
         ReferenceEquals(_preview, preview) && ReferenceEquals(_artifact, artifact);
+
+    // Check the whole local selection scope again before exposing a snapshot.
+    internal ClockEdgeSnapshot? ObserveAt(object? session, long revision,
+        WaveformPreviewIndex? preview, object? artifact, bool stale, ulong tick,
+        IReadOnlyList<string> signalNames) =>
+        IsCurrent(session, revision, preview, artifact, stale)
+            ? _preview.ObserveClockEdge(SignalName, tick, signalNames) : null;
 }
