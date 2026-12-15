@@ -5,6 +5,8 @@ using System.Globalization;
 
 namespace CircuitWeave.Studio.UIv2.Rtl;
 
+public enum RtlHwirObservation { Unscoped, Unavailable, InspectedByteIdentity }
+
 /// <summary>
 /// UI-only projection of decoded bytes already accepted by StudioWorkspaceLoader.
 /// Never reopens a path, trusts an RTL name, or upgrades candidate evidence.
@@ -13,6 +15,14 @@ public sealed record RtlArtifactDocument(
     RtlDocumentIdentity Identity, long Size, string? Text, string? UnavailableReason)
 {
     public bool CanDisplay => Text is not null && UnavailableReason is null;
+    // Independent of RTL preview availability. Never a source/RTL equivalence claim.
+    public RtlHwirObservation HwirObservation { get; init; }
+    public string HwirObservationText => HwirObservation switch
+    {
+        RtlHwirObservation.InspectedByteIdentity => "HWIR byte identity inspected",
+        RtlHwirObservation.Unavailable => "HWIR byte identity unavailable",
+        _ => "HWIR root scope not selected"
+    };
 }
 
 public static class RtlWorkspaceProjection
@@ -39,6 +49,7 @@ public static class RtlWorkspaceProjection
         if (inspected.Length > MaxDocuments)
             return []; // Do not choose an arbitrary prefix when the inventory is over budget.
 
+        RtlHwirObservation hwirObservation = InspectRootHwir(session, root);
         List<RtlArtifactDocument> result = new List<RtlArtifactDocument>(inspected.Length);
         foreach (StudioArtifactInspection? item in inspected)
         {
@@ -51,7 +62,11 @@ public static class RtlWorkspaceProjection
                 ProducerTop = root?.ModuleName,
                 HwirArtifactId = root?.HwirArtifactId,
                 HwirSha256 = root?.HwirSha256?.ToLowerInvariant(),
-                CanonicalHwirSha256 = root?.CanonicalHwirSha256?.ToLowerInvariant()
+                CanonicalHwirSha256 = root?.CanonicalHwirSha256?.ToLowerInvariant(),
+                DesignIndexSchema = root is null ? null : session.CSharpHlsDesignIndex?.Schema,
+                SnapshotSha256 = root is null ? null : session.CSharpHlsDesignIndex?.SnapshotSha256?.ToLowerInvariant(),
+                CompanionSha256 = root is null ? null : session.CSharpHlsDesignIndex?.CompanionSha256?.ToLowerInvariant(),
+                PublicationManifestSha256 = root is null ? null : session.ProjectManifestSha256?.ToLowerInvariant()
             };
 
             string? failure = null;
@@ -90,7 +105,8 @@ public static class RtlWorkspaceProjection
                          ? "Invalid or binary decoded RTL preview." : null);
 
             result.Add(new(identity, item.ActualSize,
-                failure is null ? preview?.Text : null, failure));
+                failure is null ? preview?.Text : null, failure)
+            { HwirObservation = hwirObservation });
         }
         return result;
     }
@@ -122,7 +138,32 @@ public static class RtlWorkspaceProjection
         var expected = From(session, acceptedRevision);
         if (expected.Count != 1 || !expected[0].CanDisplay || expected[0] != documents[0])
             return "Unavailable · selected root RTL identity or preview not established.";
-        return "CandidateOnly · selected root RTL bytes · independent proof NotRun.";
+        return "CandidateOnly · selected root RTL bytes · " +
+            expected[0].HwirObservationText + " · independent proof NotRun.";
+    }
+
+    // Recheck the retained byte identity, not the graph or compiler semantics.
+    // The existing loader owns file custody and canonical interpretation. A
+    // missing/ambiguous HWIR does not erase otherwise inspectable RTL bytes.
+    private static RtlHwirObservation InspectRootHwir(
+        StudioWorkspaceSession session, StudioCSharpHlsRoot? root)
+    {
+        if (root is null) return RtlHwirObservation.Unscoped;
+        if (string.IsNullOrWhiteSpace(root.HwirArtifactId) || !IsSha256(root.HwirSha256))
+            return RtlHwirObservation.Unavailable;
+        var matches = session.Artifacts.Where(item => item.Artifact.Id == root.HwirArtifactId)
+            .Take(2).ToArray();
+        if (matches.Length != 1) return RtlHwirObservation.Unavailable;
+        var item = matches[0];
+        if (item.Artifact.Kind != StudioArtifactKind.HardwareIr ||
+            session.Project.Artifacts.Count(a => a.Id == root.HwirArtifactId) != 1 ||
+            !session.Project.Artifacts.Contains(item.Artifact) ||
+            !item.HasDeclaredDigest || item.ActualSize is <= 0 or > 32L * 1024 * 1024 ||
+            item.Artifact.ByteLength != item.ActualSize ||
+            !string.Equals(root.HwirSha256, item.Artifact.Sha256, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(root.HwirSha256, item.ActualSha256, StringComparison.OrdinalIgnoreCase))
+            return RtlHwirObservation.Unavailable;
+        return RtlHwirObservation.InspectedByteIdentity;
     }
 
     private static StudioCSharpHlsRoot? SelectedRoot(StudioWorkspaceSession session)

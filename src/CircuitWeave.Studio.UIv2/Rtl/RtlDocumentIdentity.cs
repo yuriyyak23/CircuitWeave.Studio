@@ -17,6 +17,12 @@ public sealed record RtlDocumentIdentity(
     public string? HwirArtifactId { get; init; }
     public string? HwirSha256 { get; init; }
     public string? CanonicalHwirSha256 { get; init; }
+    // Publication context distinguishes the same root/pins across frozen
+    // producer snapshots. Null remains the legacy unscoped inspection identity.
+    public string? DesignIndexSchema { get; init; }
+    public string? SnapshotSha256 { get; init; }
+    public string? CompanionSha256 { get; init; }
+    public string? PublicationManifestSha256 { get; init; }
 
     public bool HasExactIdentity(string projectId, long revision, string sha256) =>
         ProjectId == projectId && Revision == revision &&

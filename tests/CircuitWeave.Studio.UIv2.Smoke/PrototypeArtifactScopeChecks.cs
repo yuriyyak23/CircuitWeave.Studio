@@ -267,6 +267,63 @@ internal static class PrototypeArtifactScopeChecks
                 RtlWorkspaceProjection.DescribeScope(contradictory, sharedDocs, 7, false).StartsWith("Blocked"),
                 "status without RTL cannot silently describe contradictory nonempty pins");
         }
+        // Retained publication pins must also retire an otherwise identical
+        // root/RTL document without treating a receipt or digest as proof.
+        Check(sharedDocs[0].Identity.DesignIndexSchema == idx.Schema &&
+            sharedDocs[0].Identity.SnapshotSha256 == idx.SnapshotSha256 &&
+            sharedDocs[0].Identity.CompanionSha256 == idx.CompanionSha256 &&
+            sharedDocs[0].Identity.PublicationManifestSha256 == d &&
+            publicationWide.Identity.DesignIndexSchema is null &&
+            publicationWide.Identity.PublicationManifestSha256 is null,
+            "root-scoped documents carry retained publication pins; unscoped inspection stays unscoped");
+        foreach (var changedPublication in new[]
+        {
+            shared with { CSharpHlsDesignIndex = shared.CSharpHlsDesignIndex! with
+                { Schema = CSharpHlsDesignIndexReader.SchemaV2 } },
+            shared with { CSharpHlsDesignIndex = shared.CSharpHlsDesignIndex! with { SnapshotSha256 = c } },
+            shared with { CSharpHlsDesignIndex = shared.CSharpHlsDesignIndex! with { CompanionSha256 = c } },
+            shared with { ProjectManifestSha256 = c }
+        })
+        {
+            var changedDocs = RtlWorkspaceProjection.From(changedPublication, 7);
+            Check(changedDocs.Count == 1 && changedDocs[0].CanDisplay &&
+                changedDocs[0].Identity != sharedDocs[0].Identity &&
+                RtlArtifactSelection.Resolve(changedDocs, "fixture", 7, sharedDocs[0].Identity, false) is null &&
+                RtlWorkspaceProjection.DescribeScope(changedPublication, sharedDocs, 7, false).StartsWith("Unavailable"),
+                "publication pin change invalidates old root document and cached scope");
+        }
+        Check(sharedDocs[0].HwirObservation == RtlHwirObservation.InspectedByteIdentity &&
+            publicationWide.HwirObservation == RtlHwirObservation.Unscoped &&
+            RtlWorkspaceProjection.DescribeScope(shared, sharedDocs, 7, false)
+                .Contains("HWIR byte identity inspected"),
+            "matching raw HWIR identity is observed separately from root-scoped RTL display");
+        foreach (var inconsistentHwir in new[]
+        {
+            shared with { Artifacts = shared.Artifacts.Where(i => i.Artifact.Id != h1.Id).ToArray() },
+            shared with { Artifacts = shared.Artifacts.Append(Inspect(h1)).ToArray() },
+            shared with { Project = shared.Project with { Artifacts = shared.Project.Artifacts.Append(h1).ToArray() } },
+            shared with { Artifacts = shared.Artifacts.Select(i => i.Artifact.Id == h1.Id
+                ? i with { ActualSha256 = c } : i).ToArray() },
+            shared with { CSharpHlsDesignIndex = shared.CSharpHlsDesignIndex! with
+                { Roots = [sharedRoot, root1 with { HwirArtifactId = r1.Id, HwirSha256 = d }] } },
+            shared with { Artifacts = shared.Artifacts.Select(i => i.Artifact.Id == h1.Id
+                ? i with { ActualSize = i.ActualSize + 1 } : i).ToArray() }
+        })
+        {
+            var inspection = RtlWorkspaceProjection.From(inconsistentHwir, 7);
+            Check(inspection.Count == 1 && inspection[0].CanDisplay &&
+                inspection[0].HwirObservation == RtlHwirObservation.Unavailable &&
+                RtlWorkspaceProjection.DescribeScope(inconsistentHwir, inspection, 7, false)
+                    .Contains("HWIR byte identity unavailable") &&
+                RtlWorkspaceProjection.DescribeScope(inconsistentHwir, sharedDocs, 7, false)
+                    .StartsWith("Unavailable"),
+                "inconsistent HWIR cannot claim inspected identity or reuse old scope; RTL bytes remain viewable");
+        }
+        var wrongGraphOnly = shared with { Graph = Graph("unrelated") };
+        Check(RtlWorkspaceProjection.From(wrongGraphOnly, 7).Single().HwirObservation ==
+            RtlHwirObservation.InspectedByteIdentity &&
+            HwirGraphCapture.Inspect(wrongGraphOnly, 7).Capture is null,
+            "HWIR byte observation is not the graph/top consistency check");
         return count;
     }
 }
