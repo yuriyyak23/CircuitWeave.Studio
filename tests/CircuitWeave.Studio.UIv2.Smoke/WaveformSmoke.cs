@@ -433,6 +433,68 @@ internal static class WaveformSmoke
                 sameTick[0].ValueAt(20) == "0" &&
                 sameTick[1].ValueAt(20) == "0",
                 "S06 exact order of same-tick edges in two alias rows");
+            // TEST ONLY: full-capture point read can observe a known edge past
+            // the preview, with the selected clock included even if unpinned.
+            object querySession = new(), queryArtifact = new();
+            var shortPreview = WaveformPreviewIndex.Create(new StudioVcdTimeline(
+                "test-only/v1", pinned.Index.Catalog, [], 0, Truncated: true));
+            var queryClock = PreviewClockSelection.Capture(querySession, 1, shortPreview,
+                queryArtifact, "top.a", false)!;
+            var query = ClockIndexedQuery.Resolve(null, querySession, 1, pinned, queryClock,
+                51, ["top.bus", "top.alias"], true)!;
+            var indexedSnapshot = await query.ReadAsync(CancellationToken.None);
+            check(indexedSnapshot is { Status: ClockEdgeSnapshotStatus.Ready, Tick: 51,
+                  Edge: ObservedLogicEdge.Rising, Rows.Count: 2 } &&
+                indexedSnapshot.Rows[0].SignalName == "top.bus" &&
+                indexedSnapshot.Rows[0].Observation ==
+                    new WaveformTickObservation(ObservedTickKind.NoEvent, "1101", "1101", 0, null) &&
+                indexedSnapshot.Rows[1].Observation ==
+                    new WaveformTickObservation(ObservedTickKind.SingleEvent, "0", "1", 1, ObservedLogicEdge.Rising),
+                "S06 indexed clock observation beyond preview uses exact point and ordered visible rows");
+            var nonEdgeQuery = ClockIndexedQuery.Resolve(query, querySession, 1, pinned, queryClock,
+                20, ["top.bus"], true)!;
+            check((await nonEdgeQuery.ReadAsync(CancellationToken.None)) is
+                { Status: ClockEdgeSnapshotStatus.NotKnownEdge, Rows.Count: 0 },
+                "S06 indexed ambiguous same-tick clock is not a single edge");
+            var exactBatch = await PinnedVcdSummary.ReadViewportAsync(pinned,
+                ["top.a", "top.bus", "top.alias"], 51, 51);
+            var incompleteCarry = exactBatch.Rows[1] with { CarryIn = new VcdIndexedCarryIn(null, false) };
+            var incompletePage = exactBatch.Rows[1] with
+            {
+                Page = exactBatch.Rows[1].Page with
+                {
+                    NextCursor = new VcdRangeCursor(pinned.Index.IndexId, 0, 51, false, 51, 51, "top.bus")
+                }
+            };
+            check(query.Project(exactBatch with { Rows = [exactBatch.Rows[0], incompleteCarry, exactBatch.Rows[2]] }) is
+                    { Status: ClockEdgeSnapshotStatus.Unavailable, Rows.Count: 0 } &&
+                query.Project(exactBatch with { Rows = [exactBatch.Rows[0], incompletePage, exactBatch.Rows[2]] }) is
+                    { Status: ClockEdgeSnapshotStatus.Unavailable, Rows.Count: 0 } &&
+                query.Project(exactBatch with { IndexId = Guid.NewGuid() }) is
+                    { Status: ClockEdgeSnapshotStatus.Unavailable, Rows.Count: 0 } &&
+                query.Project(exactBatch with { Rows = [exactBatch.Rows[0], exactBatch.Rows[2], exactBatch.Rows[1]] }) is
+                    { Status: ClockEdgeSnapshotStatus.Unavailable, Rows.Count: 0 },
+                "S06 indexed point refuses whole result on incomplete carry/page, wrong index or reordered rows");
+            var changedScope = ClockIndexedQuery.Resolve(query, querySession, 1, pinned, queryClock,
+                52, ["top.bus", "top.alias"], true);
+            check(ReferenceEquals(query, ClockIndexedQuery.Resolve(query, querySession, 1, pinned, queryClock,
+                    51, ["top.bus", "top.alias"], true)) &&
+                !ReferenceEquals(query, ClockIndexedQuery.Resolve(changedScope, querySession, 1, pinned, queryClock,
+                    51, ["top.bus", "top.alias"], true)) &&
+                !ReferenceEquals(query, ClockIndexedQuery.Resolve(query, querySession, 1, pinned, queryClock,
+                    51, ["top.alias", "top.bus"], true)) &&
+                ClockIndexedQuery.Resolve(query, querySession, 1, pinned, queryClock,
+                    51, ["top.bus"], false) is null,
+                "S06 indexed point query scope refuses A-B-A, row reorder and ineligible capture");
+            bool stoppedPoint = false;
+            using (var stopPoint = new CancellationTokenSource())
+            {
+                stopPoint.Cancel();
+                try { _ = await query.ReadAsync(stopPoint.Token); }
+                catch (OperationCanceledException) { stoppedPoint = true; }
+            }
+            check(stoppedPoint, "S06 cancelled indexed point never publishes a snapshot");
+
             var partial = WaveformIndexedViewport.Project(
                 await PinnedVcdSummary.ReadViewportAsync(pinned, ["top.a", "top.bus"], 50, 210));
             check(!partial[0].PageComplete && partial[0].NextCursor is not null &&
@@ -650,6 +712,10 @@ internal static class WaveformSmoke
             }
             catch (InvalidDataException) { changed = true; }
             check(changed, "S06 stale indexed bytes refuse atomic multirow batch");
+            bool stalePointRefused = false;
+            try { _ = await query.ReadAsync(CancellationToken.None); }
+            catch (InvalidDataException) { stalePointRefused = true; }
+            check(stalePointRefused, "S06 indexed clock point refuses mutated SHA-pinned bytes");
 
             bool staleCursorRefused = false;
             try { _ = await PinnedVcdSummary.ReadCursorAsync(pinned, "top.a", 20); }

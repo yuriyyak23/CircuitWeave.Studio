@@ -1,5 +1,6 @@
 using System.Globalization;
 using CircuitWeave.Studio.Traces;
+using CircuitWeave.Studio.Traces.VcdIndex;
 
 namespace CircuitWeave.Studio.UIv2.Waveforms;
 
@@ -269,7 +270,7 @@ public sealed class WaveformPreviewIndex
         return new(ClockEdgeSnapshotStatus.Ready, tick, edge, rows.AsReadOnly());
     }
 
-    private static ObservedLogicEdge? ClassifyKnownEdge(string? before, string? after) =>
+    internal static ObservedLogicEdge? ClassifyKnownEdge(string? before, string? after) =>
         (before, after) switch
         {
             ("0", "1") => ObservedLogicEdge.Rising,
@@ -407,4 +408,98 @@ internal sealed class PreviewClockSelection
         IReadOnlyList<string> signalNames) =>
         IsCurrent(session, revision, preview, artifact, stale)
             ? _preview.ObserveClockEdge(SignalName, tick, signalNames) : null;
+}
+
+// Local request custody for an explicit full-capture point query. Returning to
+// a previous set of rows/tick creates a new scope, never revives a result.
+internal sealed class ClockIndexedQuery
+{
+    private readonly object _session;
+    private readonly long _revision;
+    private readonly PinnedVcdIndex _index;
+    private readonly PreviewClockSelection _clock;
+    private readonly ulong _tick;
+    private readonly string[] _visible;
+    private readonly string[] _requested;
+
+    private ClockIndexedQuery(object session, long revision, PinnedVcdIndex index,
+        PreviewClockSelection clock, ulong tick, IReadOnlyList<string> names)
+    {
+        _session = session;
+        _revision = revision;
+        _index = index;
+        _clock = clock;
+        _tick = tick;
+        _visible = names.ToArray();
+        _requested = _visible.Contains(clock.SignalName, StringComparer.Ordinal)
+            ? _visible : [clock.SignalName, .. _visible];
+    }
+
+    internal static ClockIndexedQuery? Resolve(ClockIndexedQuery? previous, object? session,
+        long revision, PinnedVcdIndex? index, PreviewClockSelection? clock, ulong tick,
+        IReadOnlyList<string> names, bool eligible)
+    {
+        if (!eligible || session is null || index is null || clock is null ||
+            tick > index.Index.LastTimestamp || names.Count > WaveformPreviewIndex.VisibleRows ||
+            names.Any(string.IsNullOrWhiteSpace) ||
+            names.Distinct(StringComparer.Ordinal).Count() != names.Count)
+            return null;
+        return previous is not null && ReferenceEquals(previous._session, session) &&
+            previous._revision == revision && ReferenceEquals(previous._index, index) &&
+            ReferenceEquals(previous._clock, clock) && previous._tick == tick &&
+            previous._visible.SequenceEqual(names, StringComparer.Ordinal)
+            ? previous : new(session, revision, index, clock, tick, names);
+    }
+
+    internal async Task<ClockEdgeSnapshot> ReadAsync(CancellationToken token)
+    {
+        // Exactly one existing SHA-revalidated batch; no paging, no per-row
+        // hash and no synthetic carry-in. Keep the existing reader bounds.
+        VcdViewportSnapshot batch = await PinnedVcdSummary.ReadViewportAsync(
+            _index, _requested, _tick, _tick, token).ConfigureAwait(false);
+        return Project(batch, token);
+    }
+
+    internal ClockEdgeSnapshot Project(VcdViewportSnapshot batch, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        ClockEdgeSnapshot Unavailable() =>
+            new(ClockEdgeSnapshotStatus.Unavailable, _tick, null, []);
+        if (batch.IndexId != _index.Index.IndexId || batch.Start != _tick ||
+            batch.End != _tick || batch.Rows.Count != _requested.Length ||
+            !batch.Rows.Select(r => r.Signal.HierarchicalName)
+                .SequenceEqual(_requested, StringComparer.Ordinal))
+            return Unavailable();
+
+        // Reuse the established identity/time/width validation. A point page
+        // still needs both a complete strict predecessor and all same-tick
+        // events; a complete null predecessor is Unknown, not a read failure.
+        var observed = new Dictionary<string, ClockEdgeSignalObservation>(StringComparer.Ordinal);
+        foreach (WaveformIndexedRow row in WaveformIndexedViewport.Project(batch, token))
+        {
+            token.ThrowIfCancellationRequested();
+            if (!row.CarryIn.Complete || !row.PageComplete ||
+                row.CarryIn.Transition is { } predecessor &&
+                    predecessor.HierarchicalName != row.Signal.HierarchicalName)
+                return Unavailable();
+            string? before = row.CarryIn.Transition?.Value;
+            int count = row.ObservedPage.Count;
+            string? after = count == 0 ? before : row.ObservedPage[^1].Value;
+            ObservedLogicEdge? edge = count == 1 && row.Signal.Width == 1
+                ? WaveformPreviewIndex.ClassifyKnownEdge(before, after) : null;
+            var observation = new WaveformTickObservation(
+                count == 0 ? ObservedTickKind.NoEvent :
+                count == 1 ? ObservedTickKind.SingleEvent : ObservedTickKind.MultipleEvents,
+                before, after, count, edge);
+            observed.Add(row.Signal.HierarchicalName, new(row.Signal.HierarchicalName,
+                row.Signal.VcdCode, row.Signal.Width, observation));
+        }
+        ClockEdgeSignalObservation clockRow = observed[_clock.SignalName];
+        if (clockRow.Width != 1) return Unavailable();
+        if (clockRow.Observation.Edge is not { } knownEdge)
+            return new(ClockEdgeSnapshotStatus.NotKnownEdge, _tick, null, []);
+        token.ThrowIfCancellationRequested();
+        return new(ClockEdgeSnapshotStatus.Ready, _tick, knownEdge,
+            Array.AsReadOnly(_visible.Select(name => observed[name]).ToArray()));
+    }
 }

@@ -28,6 +28,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
     private CancellationTokenSource? _indexOperation;
     private SimulationQueryScope? _exactPageScope;
     private SimulationQueryScope? _exactPageRequestScope;
+    private ClockIndexedQuery? _clockQuery;
+    private ClockIndexedQuery? _clockRequestScope;
     private CancellationTokenSource? _probeOperation;
     private CancellationTokenSource? _edgeOperation;
     private SimulationQueryScope? _cursorScope;
@@ -53,6 +55,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         StudioSignalCatalog Catalog, string Scope, string Query, int Page,
         WaveformSignalSearchPage Results, string? Error = null);
     private sealed record ExactProbe(SimulationQueryScope Scope, VcdIndexedCarryIn Observation);
+    private sealed record ExactClockRead(ClockIndexedQuery Scope, ClockEdgeSnapshot? Snapshot, string? Error);
 
     public override Element Render()
     {
@@ -73,6 +76,8 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         (PreviewClockSelection? clockSelection, Action<PreviewClockSelection?> setClockSelection) =
             UseState<PreviewClockSelection?>(null);
         (bool showClockSamples, Action<bool> setShowClockSamples) = UseState(false);
+        (ExactClockRead? exactClockRead, Action<ExactClockRead?> setExactClockRead) =
+            UseState<ExactClockRead?>(null);
         (WaveformTickWindow window, Action<WaveformTickWindow> setWindow) =
             UseState(new WaveformTickWindow(0, 0));
         (ulong cursor, Action<ulong> setCursor) = UseState(0UL);
@@ -128,6 +133,7 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
             setSelected(null);
             setClockSelection(null);
             setShowClockSamples(false);
+            setExactClockRead(null);
             setWindow(new(0, 0));
             setCursor(0);
             setMarkerA(null);
@@ -678,11 +684,72 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
         ulong? previousFalling = PreviousClockEdge(ObservedLogicEdge.Falling);
         ulong? nextFalling = NextClockEdge(ObservedLogicEdge.Falling);
 
+        // One exact point query shares the existing manual index/page owner.
+        // Query identity includes ordered visible names, not merely the cursor.
+        ClockIndexedQuery? clockQuery = _clockQuery = ClockIndexedQuery.Resolve(_clockQuery,
+            session, revision, checkedIndex, clock, at, rowNames,
+            showClockSamples && current && !Props.Stale && artifact is not null &&
+            checkedIndex is not null && string.Equals(checkedIndex.ObservedSha256,
+                artifact.ActualSha256, StringComparison.OrdinalIgnoreCase));
+        UseEffect(() =>
+        {
+            if (_clockRequestScope is not null && !ReferenceEquals(_clockRequestScope, _clockQuery))
+                _indexOperation?.Cancel();
+            return () =>
+            {
+                if (clockQuery is not null && ReferenceEquals(_clockRequestScope, clockQuery))
+                    _indexOperation?.Cancel();
+            };
+        }, new object?[] { clockQuery });
+        ExactClockRead? currentClockRead = exactClockRead is { } read &&
+            ReferenceEquals(read.Scope, clockQuery) ? read : null;
+
+        async Task ReadIndexedClockAsync()
+        {
+            if (!_exportMounted || !IsCurrentCapture() || clockQuery is null ||
+                !ReferenceEquals(clockQuery, _clockQuery) || _indexOperation is not null ||
+                _probeOperation is not null || _edgeOperation is not null) return;
+            CancellationTokenSource op = new();
+            _indexOperation = op;
+            _clockRequestScope = clockQuery;
+            bool CanPublishClock() => _exportMounted && ReferenceEquals(_indexOperation, op) &&
+                ReferenceEquals(_clockRequestScope, clockQuery) && ReferenceEquals(_clockQuery, clockQuery) &&
+                !op.IsCancellationRequested && IsCurrentCapture();
+            setBusy(true);
+            setExactClockRead(null);
+            try
+            {
+                ClockEdgeSnapshot result = await Task.Run(() => clockQuery.ReadAsync(op.Token), op.Token);
+                if (CanPublishClock()) setExactClockRead(new(clockQuery, result, null));
+            }
+            catch (OperationCanceledException) when (op.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or
+                ArgumentException or UnauthorizedAccessException or NotSupportedException)
+            {
+                if (CanPublishClock())
+                    setExactClockRead(new(clockQuery, null, UiSafetyPolicy.Preview(ex.Message, 180)));
+            }
+            finally
+            {
+                if (ReferenceEquals(_indexOperation, op))
+                {
+                    _clockRequestScope = null;
+                    _indexOperation = null;
+                    if (_exportMounted) setBusy(false);
+                }
+                op.Dispose();
+            }
+        }
+
         Element ClockSamplesPanel()
         {
             if (!showClockSamples || clock is null) return Empty();
-            ClockEdgeSnapshot? snapshot = clock.ObserveAt(session, revision, model,
-                artifact, Props.Stale, at, rowNames);
+            if (currentClockRead?.Error is { } exactError)
+                return TextBlock("Indexed observations Blocked: " + exactError)
+                    .FontSize(11).TextWrapping(TextWrapping.Wrap);
+            bool fromIndex = currentClockRead is not null;
+            ClockEdgeSnapshot? snapshot = fromIndex ? currentClockRead!.Snapshot :
+                clock.ObserveAt(session, revision, model, artifact, Props.Stale, at, rowNames);
             if (snapshot is null || snapshot.Status != ClockEdgeSnapshotStatus.Ready)
                 return TextBlock(snapshot?.Status switch
                 {
@@ -690,13 +757,16 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                         "Cursor is not a known single-event edge of the selected clock candidate.",
                     ClockEdgeSnapshotStatus.InvalidSignalPage =>
                         "Clock observations unavailable: invalid pinned signal page.",
-                    _ => "Clock observations unavailable: current complete preview tick required."
+                    _ => fromIndex
+                        ? "Indexed observations Unresolved: complete carry-in and same-tick page required for every row."
+                        : "Clock observations unavailable: current complete preview tick required; load index and read exact observations."
                 }).FontSize(11).TextWrapping(TextWrapping.Wrap);
 
             string SampleBits(string? value) => value is null
                 ? "Unknown" : UiSafetyPolicy.Preview(value, 64);
             return VStack(4,
-                TextBlock("Clock candidate " + snapshot.Edge + " at tick " + snapshot.Tick +
+                TextBlock((fromIndex ? "SHA-checked indexed" : "Preview") +
+                    " clock candidate " + snapshot.Edge + " at tick " + snapshot.Tick +
                     " · visible pinned page only").Bold().FontSize(12).TextWrapping(TextWrapping.Wrap),
                 TextBlock("Before all events / after all events at this VCD tick. " +
                     "No intra-tick order, sampling phase, expected state or mismatch inferred; identical VCD codes are aliases.")
@@ -1321,6 +1391,16 @@ internal sealed class SimulationWorkspacePage : Component<SessionPageProps>
                                                         () => setShowClockSamples(!showClockSamples))
                                                     .IsEnabled(clock is not null)
                                                     .AutomationName("Toggle before and after observations for the visible pinned signals"),
+                                                showClockSamples && clock is not null
+                                                    ? ToolRow(
+                                                        Button("Read indexed observations", () => _ = ReadIndexedClockAsync())
+                                                            .IsEnabled(clockQuery is not null && !busy && !probing && !seekingEdge)
+                                                            .AutomationName("Read SHA-checked before and after observations at current tick"),
+                                                        TextBlock(clockQuery is null ? "Load a current SHA-checked index." :
+                                                            _clockRequestScope is not null ? "Reading bounded exact point..." :
+                                                            "On-demand full-capture point only; incomplete rows refuse the whole result.")
+                                                            .FontSize(11).TextWrapping(TextWrapping.Wrap))
+                                                    : Empty(),
                                                 ClockSamplesPanel(),
                                                 TextBlock("Known single-event logic edges inside the bounded preview only. " +
                                                     "No inferred clock period or cycle numbering; full indexed tail is not searched.")
