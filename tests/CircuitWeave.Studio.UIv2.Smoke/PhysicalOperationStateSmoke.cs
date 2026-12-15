@@ -82,8 +82,19 @@ internal static class PhysicalOperationStateSmoke
         Check(!physicalDrain.IsCompleted && !stopping.CanStart && closing.Token.IsCancellationRequested,
             "physical shutdown waits for active task");
         Check(stopping.TryBeginCleanup(closing) && stopping.TryComplete(closing, ToolRunStatus.Cancelled) &&
-            physicalDrain.IsCompleted && !stopping.TryBegin(PhysicalOperationKind.OpenSta, "next", "top", out _),
-            "physical shutdown terminal releases drain but not new starts");
+            stopping.WhenIdle.IsCompletedSuccessfully && !stopping.CanStart &&
+            !stopping.TryBegin(PhysicalOperationKind.OpenSta, "next", "top", out _),
+            "physical terminal releases the lane idle signal but cannot restart during shutdown");
+        // StopAsync now awaits the lane idle signal in an async wrapper.
+        // RunContinuationsAsynchronously deliberately does not promise that
+        // this wrapper completes in the same call stack as TryComplete.
+        // Await a bounded drain instead of racing its continuation.
+        await physicalDrain.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(physicalDrain.IsCompletedSuccessfully &&
+            stopping.State is { Phase: OperationPhase.Terminal, Outcome: ToolRunStatus.Cancelled,
+                CancelReason: OperationCancelReason.Shutdown } &&
+            !stopping.CanStart && !stopping.TryBegin(PhysicalOperationKind.OpenSta, "next", "top", out _),
+            "physical shutdown drain completes with exact terminal outcome and no new starts");
         using var throwingCallbacks = new PhysicalOperationLane();
         Check(throwingCallbacks.TryBegin(PhysicalOperationKind.Yosys, "throwing", "top", out var throwingTicket) &&
             throwingCallbacks.TryMarkRunning(throwingTicket), "throwing callback lane starts");
