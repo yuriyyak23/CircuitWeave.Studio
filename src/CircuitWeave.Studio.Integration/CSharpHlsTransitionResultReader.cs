@@ -162,8 +162,11 @@ public static class CSharpHlsTransitionResultReader
     private static void ValidatePackedDescriptor(JsonElement descriptor)
     {
         Fields(descriptor, ["schema", "moduleName", "semanticId", "clockPort", "resetPort", "resetBits",
-            "enablePort", "selection", "outputPorts"], optionalField: "registerControls");
+            "enablePort", "selection", "outputPorts"], optionalField: "registerControls", secondOptional: "returnPort");
         string schema = Text(descriptor, "schema", 96);
+        if (descriptor.TryGetProperty("returnPort", out _) &&
+            (schema != "circuitweave.packed-transition/v3" || string.IsNullOrWhiteSpace(Text(descriptor, "returnPort", 128))))
+            throw new InvalidDataException("Unexpected packed method result port.");
         bool mixedWidth = schema switch
         {
             "circuitweave.packed-transition/v1" => false,
@@ -243,12 +246,12 @@ public static class CSharpHlsTransitionResultReader
         new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false,
             AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow });
 
-    private static void Fields(JsonElement root, string[] fields, string? optionalField = null)
+    private static void Fields(JsonElement root, string[] fields, string? optionalField = null, string? secondOptional = null)
     {
         if (root.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Expected transition object.");
         var missing = new HashSet<string>(fields, StringComparer.Ordinal);
         foreach (JsonProperty property in root.EnumerateObject())
-            if (!missing.Remove(property.Name) && !string.Equals(property.Name, optionalField, StringComparison.Ordinal))
+            if (!missing.Remove(property.Name) && property.Name != optionalField && property.Name != secondOptional)
                 throw new InvalidDataException("Unknown or duplicate transition field.");
         if (missing.Count != 0) throw new InvalidDataException("Missing transition field.");
     }

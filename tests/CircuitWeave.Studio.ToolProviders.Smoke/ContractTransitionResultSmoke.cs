@@ -13,6 +13,7 @@ internal static class ContractTransitionResultSmoke
 
     public static void Run()
     {
+        RunPackedDescriptorVersionFixtures();
         foreach (var profile in Enum.GetValues<StudioCSharpHlsTransitionProfile>())
         foreach (bool emit in new[] { false, true })
         {
@@ -121,6 +122,128 @@ internal static class ContractTransitionResultSmoke
             Check(legacyRefused, "legacy producer gate remains closed");
         }
         Console.WriteLine("PASS managed ContractTransitionResultSmoke (diagnostic-only synthetic wire controls).");
+    }
+
+    private static void RunPackedDescriptorVersionFixtures()
+    {
+        var expected = new StudioCSharpHlsTransitionExpectedV1(StudioCSharpHlsTransitionProfile.DirectPacked,
+            Pin('1'), Pin('2'), Pin('3'), Pin('4'), Pin('5'), Pin('6'), Pin('7'), null, false);
+        foreach (string version in new[] { "v1", "v2", "v3" })
+        {
+            bool mixedWidth = version is "v2" or "v3";
+            JsonObject selection = new()
+            {
+                ["assemblyName"] = "PackedFixture",
+                ["sourcePath"] = "fixtures/PackedFixture.cs",
+                ["sourceSha256"] = Pin('d'),
+                ["methodDocumentationId"] = "M:PackedFixture.Step(System.UInt16@)",
+                ["stateOrdinal"] = 0,
+                ["stateRefKind"] = "Ref",
+                ["packedWidth"] = 8,
+                ["fields"] = new JsonArray
+                {
+                    new JsonObject { ["fieldName"] = "Low", ["leastSignificantBit"] = 0, ["width"] = 4 },
+                    new JsonObject { ["fieldName"] = "High", ["leastSignificantBit"] = 4, ["width"] = 4 }
+                }
+            };
+            if (version == "v3")
+            {
+                selection["stateRefKind"] = "None";
+                selection["receiverDomain"] = "NonNullSelectedPaths";
+            }
+            JsonObject transition = new()
+            {
+                ["schema"] = "circuitweave.packed-transition/" + version,
+                ["moduleName"] = "packed_fixture",
+                ["semanticId"] = "packed-fixture-" + version,
+                ["clockPort"] = "clk", ["resetPort"] = "reset", ["resetBits"] = mixedWidth ? null : "00000000",
+                ["enablePort"] = "enable", ["selection"] = selection,
+                ["outputPorts"] = new JsonObject { ["Low"] = "low_out", ["High"] = "high_out" }
+            };
+            if (mixedWidth)
+            {
+                transition["registerControls"] = new JsonObject
+                {
+                    ["Low"] = new JsonObject { ["resetBits"] = "0000", ["enablePort"] = "enable_low" },
+                    ["High"] = new JsonObject { ["resetBits"] = "0000", ["enablePort"] = "enable_high" }
+                };
+            }
+            if (version == "v3") transition["returnPort"] = "result";
+
+            JsonObject provenance = new()
+            {
+                ["schema"] = CSharpHlsTransitionResultReader.PackedSchema,
+                ["status"] = "CandidateOnly", ["requestSha256"] = Pin('1'), ["snapshotSha256"] = Pin('2'),
+                ["captureSha256"] = Pin('6'), ["companionSha256"] = Pin('3'),
+                ["producerImageSha256"] = Pin('4'), ["producerSourceSnapshotSha256"] = Pin('5'),
+                ["captureReceiptSha256"] = Pin('7'), ["matchedPackedStateSha256"] = null,
+                ["profileId"] = CSharpHlsTransitionResultReader.PackedProfile,
+                ["transition"] = transition, ["writes"] = new JsonArray(), ["latencyCycles"] = 1,
+                ["initiationInterval"] = 1, ["hwirSha256"] = Pin('9'), ["validatorDigest"] = Pin('a'),
+                ["rtl"] = "NotRun", ["rtlSha256"] = null, ["emitter"] = null,
+                ["verification"] = "NotRun", ["independentlyVerified"] = false
+            };
+            byte[] proof = Bytes(provenance);
+            JsonObject response = new()
+            {
+                ["status"] = "CandidateOnly", ["code"] = "CWHLS0000", ["publication"] = "/untrusted/packed.json",
+                ["studioSnapshot"] = Pin('c'), ["snapshotDigest"] = Pin('2'), ["hwirSha256"] = Pin('9'),
+                ["requestSha256"] = Pin('1'), ["publicationStatus"] = "Blocked", ["provenanceSha256"] = Sha(proof),
+                ["rtlEmitted"] = false, ["rtlSha256"] = null, ["independentlyVerified"] = false
+            };
+            StudioCSharpHlsTransitionResultV1 result = CSharpHlsTransitionResultReader.Read(
+                0, Bytes(response), proof, expected);
+            Check(result.Profile == StudioCSharpHlsTransitionProfile.DirectPacked &&
+                result.EvidenceStatus == StudioCSharpHlsTransitionEvidenceStatus.ProvenancePinsMatched &&
+                result.PublicationStatus == StudioCSharpHlsTransitionPublicationStatus.Blocked &&
+                !result.CanAdmitPublication && !result.IndependentlyVerified,
+                $"packed descriptor {version} accepted as diagnostic provenance only");
+        }
+
+        // Keep the new v3 positive paired with a strict receiver-domain refusal.
+        var wrongDomain = new StudioCSharpHlsTransitionExpectedV1(StudioCSharpHlsTransitionProfile.DirectPacked,
+            Pin('1'), Pin('2'), Pin('3'), Pin('4'), Pin('5'), Pin('6'), Pin('7'), null, false);
+        JsonObject bad = new()
+        {
+            ["schema"] = "circuitweave.packed-transition/v3", ["moduleName"] = "packed_fixture",
+            ["semanticId"] = "packed-v3-bad", ["clockPort"] = "clk", ["resetPort"] = "reset",
+            ["enablePort"] = "enable", ["returnPort"] = "result",
+            ["selection"] = new JsonObject { ["assemblyName"] = "PackedFixture", ["sourcePath"] = "fixture.cs",
+                ["sourceSha256"] = Pin('d'), ["methodDocumentationId"] = "M:PackedFixture.Step()",
+                ["stateOrdinal"] = 0, ["stateRefKind"] = "None", ["receiverDomain"] = "Unknown",
+                ["packedWidth"] = 8, ["fields"] = new JsonArray { new JsonObject
+                    { ["fieldName"] = "Byte", ["leastSignificantBit"] = 0, ["width"] = 8 } } },
+            ["outputPorts"] = new JsonObject { ["Byte"] = "byte_out" }, ["resetBits"] = null,
+            ["registerControls"] = new JsonObject { ["Byte"] = new JsonObject
+                { ["resetBits"] = "00000000", ["enablePort"] = "enable_byte" } }
+        };
+        RefusePackedDescriptor(bad, wrongDomain);
+    }
+
+    private static void RefusePackedDescriptor(JsonObject transition,
+        StudioCSharpHlsTransitionExpectedV1 expected)
+    {
+        JsonObject provenance = new()
+        {
+            ["schema"] = CSharpHlsTransitionResultReader.PackedSchema, ["status"] = "CandidateOnly",
+            ["requestSha256"] = Pin('1'), ["snapshotSha256"] = Pin('2'), ["captureSha256"] = Pin('6'),
+            ["companionSha256"] = Pin('3'), ["producerImageSha256"] = Pin('4'),
+            ["producerSourceSnapshotSha256"] = Pin('5'), ["captureReceiptSha256"] = Pin('7'),
+            ["matchedPackedStateSha256"] = null, ["profileId"] = CSharpHlsTransitionResultReader.PackedProfile,
+            ["transition"] = transition, ["writes"] = new JsonArray(), ["latencyCycles"] = 1,
+            ["initiationInterval"] = 1, ["hwirSha256"] = Pin('9'), ["validatorDigest"] = Pin('a'),
+            ["rtl"] = "NotRun", ["rtlSha256"] = null, ["emitter"] = null,
+            ["verification"] = "NotRun", ["independentlyVerified"] = false
+        };
+        byte[] proof = Bytes(provenance);
+        JsonObject response = new()
+        {
+            ["status"] = "CandidateOnly", ["code"] = "CWHLS0000", ["publication"] = "/untrusted/packed.json",
+            ["studioSnapshot"] = Pin('c'), ["snapshotDigest"] = Pin('2'), ["hwirSha256"] = Pin('9'),
+            ["requestSha256"] = Pin('1'), ["publicationStatus"] = "Blocked", ["provenanceSha256"] = Sha(proof),
+            ["rtlEmitted"] = false, ["rtlSha256"] = null, ["independentlyVerified"] = false
+        };
+        Refuse(0, Bytes(response), proof, expected);
     }
 
     private static void RefuseRebound(JsonObject stdout, byte[] changed, StudioCSharpHlsTransitionExpectedV1 expected)

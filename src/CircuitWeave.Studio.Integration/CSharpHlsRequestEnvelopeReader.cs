@@ -9,12 +9,21 @@ public sealed record StudioCSharpHlsRequestEnvelopeExpectedV1(
     StudioCSharpHlsCaptureRequestForm Form, string RequestSha256, string CompanionSha256,
     string? CoreSnapshotSha256);
 public sealed record StudioCSharpHlsTransitionEquationV1(string RootId, string StateParameter, string OutputPort);
-public sealed record StudioCSharpHlsPackedFieldV1(string FieldName, int LeastSignificantBit, int Width, string OutputPort);
+public sealed record StudioCSharpHlsPackedFieldV1(string FieldName, int LeastSignificantBit, int Width, string OutputPort)
+{
+    public string? ResetBits { get; init; }
+    public string? EnablePort { get; init; }
+}
 public sealed record StudioCSharpHlsTransitionContractV1(
     string ModuleName, string SemanticId, string ClockPort, string ResetPort, string ResetBits,
     string EnablePort, IReadOnlyList<StudioCSharpHlsTransitionEquationV1> Equations,
     string? PackedMethodDocumentationId, int? PackedStateOrdinal, int? PackedWidth,
-    IReadOnlyList<StudioCSharpHlsPackedFieldV1> PackedFields);
+    IReadOnlyList<StudioCSharpHlsPackedFieldV1> PackedFields)
+{
+    public string? PackedSchema { get; init; }
+    public string? ReceiverDomain { get; init; }
+    public string? ReturnPort { get; init; }
+}
 public sealed record StudioCSharpHlsRequestEnvelopeV1(
     StudioCSharpHlsCaptureRequestForm Form, string RequestSchema, string ProfileId,
     string RequestSha256, string? ScalarRequestSha256, string CompanionSha256,
@@ -174,38 +183,56 @@ public static class CSharpHlsRequestEnvelopeReader
     {
         if (bytes.Length > 65536) throw new InvalidDataException("Packed contract exceeds 64 KiB.");
         var packed = JsonSerializer.Deserialize<Packed>(bytes, Wire) ?? throw new InvalidDataException("Missing packed contract.");
-        var names = Controls(packed.ModuleName, packed.SemanticId, packed.ClockPort, packed.ResetPort, packed.ResetBits, packed.EnablePort);
+        bool objectState = packed.Schema == "circuitweave.packed-transition/v3";
+        bool individual = objectState || packed.Schema == "circuitweave.packed-transition/v2";
+        var names = Controls(packed.ModuleName, packed.SemanticId, packed.ClockPort, packed.ResetPort,
+            packed.ResetBits, packed.EnablePort, individual);
         var s = packed.Selection;
-        if (packed.Schema != "circuitweave.packed-transition/v1" || s is null ||
+        if ((!individual && packed.Schema != "circuitweave.packed-transition/v1") || s is null ||
             packed.ModuleName != intent.ModuleName || packed.SemanticId != intent.SemanticId ||
-            s.StateRefKind != "Ref" || s.PackedWidth is < 1 or > 4096 ||
+            s.StateRefKind != (objectState ? "None" : "Ref") || s.PackedWidth is < 1 or > 4096 ||
+            s.ReceiverDomain != (objectState ? "NonNullSelectedPaths" : null) ||
             s.Fields is not { Length: >= 1 and <= 16 } || packed.OutputPorts is null ||
+            (individual ? packed.RegisterControls?.Count != s.Fields.Length : packed.RegisterControls is not null) ||
             packed.OutputPorts.Count != s.Fields.Length || (uint)s.StateOrdinal >= (uint)selector.ParameterTypes.Length ||
-            selector.ReturnType != "System.Void" || intent.ResultWidth != s.PackedWidth ||
+            (selector.ReturnType == "System.Void" ? packed.ReturnPort is not null :
+                !objectState || packed.ReturnPort is null || !Name(packed.ReturnPort) || !names.Add(packed.ReturnPort)) ||
+            intent.ResultWidth != s.PackedWidth ||
             intent.Signedness != "unsigned" || intent.Overflow != "wrap" ||
             intent.LatencyCycles != 1 || intent.InitiationInterval != 1 ||
             !Identity(s.AssemblyName, 128) || !SafePath(s.SourcePath) || !Digest(s.SourceSha256))
             throw new InvalidDataException("Packed selector, intent or layout is invalid.");
         string[] types = (string[])selector.ParameterTypes.Clone();
-        types[s.StateOrdinal] += "@";
+        if (!objectState) types[s.StateOrdinal] += "@";
         string docId = "M:" + selector.MetadataType + "." + selector.Member + "(" + string.Join(",", types) + ")";
         if (!Identity(s.MethodDocumentationId, 2048) || s.MethodDocumentationId != docId)
-            throw new InvalidDataException("Packed by-reference method documentation ID mismatch.");
+            throw new InvalidDataException("Packed method documentation ID mismatch.");
         var fields = new List<StudioCSharpHlsPackedFieldV1>();
+        var enables = new HashSet<string>(StringComparer.Ordinal) { packed.EnablePort };
         foreach (var field in s.Fields)
         {
-            if (field is null || !Name(field.FieldName) || !names.Add(field.FieldName) ||
-                field.Width != packed.ResetBits.Length || field.LeastSignificantBit < 0 ||
+            if (field?.FieldName is not { Length: > 0 and <= 128 } path || !path.Split('.').All(Name))
+                throw new InvalidDataException("Invalid packed storage path.");
+            string physical = path.Replace(".", "__", StringComparison.Ordinal);
+            var control = packed.RegisterControls?.GetValueOrDefault(path);
+            string? reset = individual ? control?.ResetBits : packed.ResetBits;
+            if (control?.EnablePort is { } enable && (!Name(enable) || enables.Add(enable) && !names.Add(enable)))
+                throw new InvalidDataException("Invalid packed register enable.");
+            if (!Name(physical) || !names.Add(physical) ||
+                reset is not { Length: >= 1 and <= 64 } || reset.Any(bit => bit is not ('0' or '1')) ||
+                field.Width != reset.Length || field.LeastSignificantBit < 0 ||
                 (long)field.LeastSignificantBit + field.Width > s.PackedWidth ||
                 fields.Any(f => field.LeastSignificantBit < f.LeastSignificantBit + f.Width &&
                     f.LeastSignificantBit < field.LeastSignificantBit + field.Width) ||
                 !packed.OutputPorts.TryGetValue(field.FieldName, out string? output) || !Name(output) || !names.Add(output))
                 throw new InvalidDataException("Packed field range or output identity is invalid.");
-            fields.Add(new(field.FieldName, field.LeastSignificantBit, field.Width, output));
+            fields.Add(new(field.FieldName, field.LeastSignificantBit, field.Width, output)
+                { ResetBits = reset, EnablePort = control?.EnablePort ?? packed.EnablePort });
         }
         MatchSource(snapshot, s.AssemblyName, s.SourcePath, s.SourceSha256);
-        return new(packed.ModuleName, packed.SemanticId, packed.ClockPort, packed.ResetPort, packed.ResetBits,
-            packed.EnablePort, Array.Empty<StudioCSharpHlsTransitionEquationV1>(), docId, s.StateOrdinal, s.PackedWidth, fields.AsReadOnly());
+        return new(packed.ModuleName, packed.SemanticId, packed.ClockPort, packed.ResetPort, packed.ResetBits ?? string.Empty,
+            packed.EnablePort, Array.Empty<StudioCSharpHlsTransitionEquationV1>(), docId, s.StateOrdinal, s.PackedWidth, fields.AsReadOnly())
+            { PackedSchema = packed.Schema, ReceiverDomain = s.ReceiverDomain, ReturnPort = packed.ReturnPort };
     }
 
     private static void MatchSource(JsonElement snapshot, string assembly, string path, string sourceSha256)
@@ -233,10 +260,11 @@ public static class CSharpHlsRequestEnvelopeReader
         Visit(snapshot, 0, "");
         if (matches != 1) throw new InvalidDataException("Selected source owner not found.");
     }
-    private static HashSet<string> Controls(string module, string semantic, string clock, string reset, string bits, string enable)
+    private static HashSet<string> Controls(string module, string semantic, string clock, string reset, string? bits, string enable,
+        bool individual = false)
     {
         if (!Name(module) || !SemanticId(semantic) || !Name(clock) || !Name(reset) || !Name(enable) ||
-            bits is not { Length: >= 1 and <= 64 } || bits.Any(c => c is not ('0' or '1')))
+            (individual ? bits is not null : bits is not { Length: >= 1 and <= 64 } || bits.Any(c => c is not ('0' or '1'))))
             throw new InvalidDataException("Transition control or reset identity invalid.");
         var names = new HashSet<string>(new[] { clock, reset, enable }, StringComparer.Ordinal);
         if (names.Count != 3) throw new InvalidDataException("Transition control ports collide.");
@@ -270,9 +298,11 @@ public static class CSharpHlsRequestEnvelopeReader
     private sealed record Clocked(string ModuleName, string SemanticId, string ClockPort, string ResetPort,
         string ResetBits, string EnablePort, StudioCSharpHlsTransitionEquationV1[] Results);
     private sealed record Packed(string Schema, string ModuleName, string SemanticId, string ClockPort, string ResetPort,
-        string ResetBits, string EnablePort, Selection Selection, Dictionary<string, string> OutputPorts);
+        string? ResetBits, string EnablePort, Selection Selection, Dictionary<string, string> OutputPorts,
+        Dictionary<string, RegisterControl>? RegisterControls = null, string? ReturnPort = null);
+    private sealed record RegisterControl(string ResetBits, string? EnablePort = null);
     private sealed record Selection(string AssemblyName, string SourcePath, string SourceSha256, string MethodDocumentationId,
-        int StateOrdinal, string StateRefKind, int PackedWidth, Slice[] Fields);
+        int StateOrdinal, string StateRefKind, int PackedWidth, Slice[] Fields, string? ReceiverDomain = null);
     private sealed record Slice(string FieldName, int LeastSignificantBit, int Width);
     private sealed record Companions(string SchemaVersion, string ProfileId, string SnapshotSha256, CompanionRoot[] Roots);
     private sealed record CompanionRoot(string RootId, string AssemblyName, string SourcePath, string SourceSha256,
