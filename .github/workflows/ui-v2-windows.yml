@@ -187,6 +187,12 @@ jobs:
       - name: Web content security standalone smoke
         if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: dotnet run --project tests/CircuitWeave.Studio.WebContentSecurity.Smoke/CircuitWeave.Studio.WebContentSecurity.Smoke.csproj -c Release
+      - name: Graph navigation standalone bounded projection smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
+        run: dotnet run --project tests/CircuitWeave.Studio.GraphNavigation.Smoke/CircuitWeave.Studio.GraphNavigation.Smoke.csproj -c Release
+      - name: Bindings and inert IP metadata standalone smoke
+        if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
+        run: dotnet run --project tests/CircuitWeave.Studio.BindingsExplorer.Smoke/CircuitWeave.Studio.BindingsExplorer.Smoke.csproj -c Release
       - name: Synthetic ALU ordinary UIv2 import smoke
         if: ${{ !cancelled() && steps.uiv2_build.outcome == 'success' }}
         run: |
